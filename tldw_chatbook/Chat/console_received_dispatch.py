@@ -374,6 +374,13 @@ async def _run_received_intent_bound(runtime, record, source):
     require_received_source(runtime, record, source)
     intent = record.received_intent
     controller, store = source.controller, source.store
+    if intent.inputs.tool_overrides.blocks_send:
+        from .console_tool_overrides import tool_override_send_refusal_reason
+
+        raise RuntimeError(
+            tool_override_send_refusal_reason(intent.inputs.tool_overrides)
+            or "Tool overrides prevent sending."
+        )
     from .console_prompt_mixins import MixinSnapshotUnavailableError
     preferences = intent.inputs.prompt_mixin_preferences
     if preferences is None:
@@ -488,6 +495,7 @@ async def _run_received_intent_bound(runtime, record, source):
         configuration,
         prompt_mixins=mixins,
         prompt_mixins_revision=preferences.revision,
+        disabled_tools=intent.inputs.tool_overrides.disabled_tools,
     )
     require_received_source(runtime, record, source)
     configuration = replace(
@@ -615,6 +623,13 @@ def accept_received_intent(
         raise RuntimeError("Console chat owner is unavailable.")
     if not store.session_inputs_are_current(intent.inputs, include_draft=intent._pressed_inputs is None):
         raise RuntimeError("Console input changed; Send again.")
+    if intent.inputs.tool_overrides.blocks_send:
+        from .console_tool_overrides import tool_override_send_refusal_reason
+
+        raise RuntimeError(
+            tool_override_send_refusal_reason(intent.inputs.tool_overrides)
+            or "Tool overrides prevent sending."
+        )
     if _configuration_preparation is not None:
         from .console_configuration_preparation import (
             require_received_configuration_preparation,
@@ -752,6 +767,13 @@ def accept_turn(
                 or not store.session_inputs_are_current(pressed, include_draft=False)
             ):
                 raise RuntimeError("Pressed Console input changed before admission.")
+            if pressed.tool_overrides.blocks_send:
+                from .console_tool_overrides import tool_override_send_refusal_reason
+
+                raise RuntimeError(
+                    tool_override_send_refusal_reason(pressed.tool_overrides)
+                    or "Tool overrides prevent sending."
+                )
         claim = store.claim_received_turn(
             request.session_id,
             request.turn_id,

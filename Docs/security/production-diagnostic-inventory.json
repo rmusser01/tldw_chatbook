@@ -841,8 +841,8 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
-      "call_count": 8,
-      "diagnostic_digest": "cbb7184252d2d18d494a",
+      "call_count": 9,
+      "diagnostic_digest": "b551b6a5f135fe3e0ded",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_store_first_persistence.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
@@ -866,6 +866,13 @@
       "diagnostic_digest": "a435da3bcedfac91a939",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_tool_activity.py",
+      "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
+    },
+    {
+      "call_count": 11,
+      "diagnostic_digest": "409af632179ec29924c7",
+      "owner": "TASK-492",
+      "path": "tldw_chatbook/Chat/console_tool_inventory.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
@@ -3386,6 +3393,13 @@
       "diagnostic_digest": "17e465f16a454cab4eec",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Console_Modules/terminal.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 4,
+      "diagnostic_digest": "878cb675d6611acf1101",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Console_Modules/tools_inspector_wiring.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {

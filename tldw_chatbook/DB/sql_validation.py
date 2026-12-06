@@ -65,6 +65,7 @@ SQL_RESERVED_KEYWORDS = _identifier_core.SQL_RESERVED_KEYWORDS
 VALID_TABLES = {
     "chachanotes": {
         "console_prompt_mixin_preferences",
+        "console_tool_override_preferences",
         "console_prompt_mixin_revisions",
         "console_prompt_mixin_attempts",
         "console_prompt_mixin_attempt_items",

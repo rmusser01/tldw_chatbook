@@ -62,6 +62,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import os
+from typing import TYPE_CHECKING
 
 from textual import on
 from textual.app import ComposeResult
@@ -117,6 +118,9 @@ from ...Widgets.Console.console_retrieval_scope_row import (
 from .agent import CONSOLE_AGENT_FLEET_SECTION_ID
 from .frame import frame_console_region
 from .rail_section_layout import outer_hint_required
+
+if TYPE_CHECKING:
+    from ...Chat.console_tool_inventory import ConsoleToolInventorySnapshot
 
 
 INSPECTOR_OUTER_HINT = "▼ more sections — scroll"
@@ -493,6 +497,9 @@ class ConsoleInspectorRail(Vertical):
         environment_open: bool = True,
         tasks_open: bool = True,
         agent_fleet_section_state: ConsoleInspectorSectionState | None = None,
+        tools_open: bool = False,
+        tools_snapshot: ConsoleToolInventorySnapshot | None = None,
+        mount_tools_section: bool = False,
         **kwargs,
     ) -> None:
         """Create the right rail from pre-computed display data.
@@ -610,6 +617,11 @@ class ConsoleInspectorRail(Vertical):
         self._tasks_open = tasks_open
         self._agent_fleet_section_state = agent_fleet_section_state or (
             ConsoleInspectorSectionState(rows=(), summary="")
+        )
+        self._tools_open = bool(tools_open)
+        self._tools_snapshot = tools_snapshot
+        self._mount_tools_section = bool(
+            mount_tools_section or tools_open or tools_snapshot is not None
         )
         self._reported_unknown_fingerprints: set[tuple[str, ...]] = set()
         self._outer_reconcile_scheduled = False
@@ -735,6 +747,117 @@ class ConsoleInspectorRail(Vertical):
                 },
             )
         )
+
+    def _tools_screen_wiring(self):
+        try:
+            screen = self.screen
+        except NoScreen:
+            return None, None
+        from . import tools_inspector_wiring
+
+        if not tools_inspector_wiring.handles_console_tools(screen):
+            return None, None
+        return screen, tools_inspector_wiring
+
+    def ensure_tools_section(self, *, tools_open: bool | None = None) -> Widget | None:
+        """Lazily mount ``#console-tools-section`` after Agents when Inspect opens."""
+        self._mount_tools_section = True
+        if tools_open is not None:
+            self._tools_open = bool(tools_open)
+        if not self.is_mounted:
+            return None
+        try:
+            return self.query_one("#console-tools-section")
+        except (NoMatches, QueryError):
+            pass
+        try:
+            body = self.query_one("#console-inspector-rail-body")
+            fleet_section = body.query_one("#console-agent-section-subagents")
+        except (NoMatches, QueryError):
+            return None
+        from ...Widgets.Console.console_tools_inspector_section import (
+            ConsoleToolsInspectorSection,
+        )
+
+        tools_section = ConsoleToolsInspectorSection(
+            self._tools_snapshot,
+            open=self._tools_open,
+            on_reconcile=self.request_outer_reconcile,
+            id="console-tools-section",
+        )
+        tools_section.styles.display = "block"
+        body.mount(tools_section, after=fleet_section)
+        self.request_outer_reconcile()
+        return tools_section
+
+    def on_console_tools_inspector_section_section_toggled(
+        self, event: Message
+    ) -> None:
+        screen, mod = self._tools_screen_wiring()
+        if mod is None:
+            return
+        event.stop()
+        self._tools_open = bool(getattr(event, "open", False))
+        mod.handle_section_toggled(screen, open=self._tools_open)
+
+    def on_console_tools_inspector_section_tool_toggle_requested(
+        self, event: Message
+    ) -> None:
+        screen, mod = self._tools_screen_wiring()
+        if mod is None:
+            return
+        event.stop()
+        mod.handle_tool_toggle_requested(screen, event.canonical_id)
+
+    def on_console_tools_inspector_section_group_toggle_requested(
+        self, event: Message
+    ) -> None:
+        screen, mod = self._tools_screen_wiring()
+        if mod is None:
+            return
+        event.stop()
+        mod.handle_group_toggle_requested(
+            screen,
+            event.group_id,
+            event.canonical_ids,
+            event.disabled,
+        )
+
+    def on_console_tools_inspector_section_reset_overrides_requested(
+        self, event: Message
+    ) -> None:
+        screen, mod = self._tools_screen_wiring()
+        if mod is None:
+            return
+        event.stop()
+        mod.handle_reset_overrides_requested(screen)
+
+    def on_console_tools_inspector_section_retry_save_requested(
+        self, event: Message
+    ) -> None:
+        screen, mod = self._tools_screen_wiring()
+        if mod is None:
+            return
+        event.stop()
+        mod.handle_retry_save_requested(screen)
+
+    def on_console_tools_inspector_section_refresh_requested(
+        self, event: Message
+    ) -> None:
+        screen, mod = self._tools_screen_wiring()
+        if mod is None:
+            return
+        event.stop()
+        mod.handle_refresh_requested(screen)
+
+    def on_console_tools_inspector_section_tool_details_requested(
+        self, event: Message
+    ) -> None:
+        screen, mod = self._tools_screen_wiring()
+        if mod is None:
+            return
+        event.stop()
+        mod.handle_tool_details_requested(screen, event.canonical_id)
 
     def request_outer_reconcile(self) -> None:
         """Coalesce Inspector owner invalidation behind local section demand."""
@@ -1329,6 +1452,8 @@ class ConsoleInspectorRail(Vertical):
 
     def _install_focus_recovery_callbacks(self) -> None:
         for section in self.query(ConsoleBoundedSection):
+            if section.section_id == "tools":
+                continue
             section._on_focus_recovery = lambda owned=section: (
                 self.recover_section_focus(owned)
             )
@@ -1870,6 +1995,20 @@ class ConsoleInspectorRail(Vertical):
                 else "none"
             )
             yield fleet_section
+
+            if self._mount_tools_section:
+                from ...Widgets.Console.console_tools_inspector_section import (
+                    ConsoleToolsInspectorSection,
+                )
+
+                tools_section = ConsoleToolsInspectorSection(
+                    self._tools_snapshot,
+                    open=self._tools_open,
+                    on_reconcile=self.request_outer_reconcile,
+                    id="console-tools-section",
+                )
+                tools_section.styles.display = "block"
+                yield tools_section
 
             with Vertical(id="console-run-inspector"):
                 yield ConsoleRunInspector(

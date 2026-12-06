@@ -6014,6 +6014,7 @@ class ConsoleSessionController:
         is testable without a running app. This is an explicit field list:
         a field missing from it is silently dropped on the way back.
         """
+        from .tools_inspector_wiring import serialize_tool_overrides_state
         return {
             "id": session.id,
             "title": session.title,
@@ -6035,6 +6036,7 @@ class ConsoleSessionController:
                 else session.prompt_mixin_preferences.raw
             ),
             "prompt_mixin_durable_revision": session.prompt_mixin_durable_revision,
+            **serialize_tool_overrides_state(session),
             "context_policy_overrides": session.context_policy_overrides.to_dict(),
             "thinking_history_policy": session.thinking_history_policy,
             "updated_at": session.updated_at,
@@ -6077,27 +6079,17 @@ class ConsoleSessionController:
         # this per-session helper runs, so this is the same object either way.
         store = getattr(self, "_console_chat_store", None)
         session_id = str(raw_session.get("id") or uuid.uuid4())
+        from .tools_inspector_wiring import restore_tool_overrides_kwargs
         session_kwargs: dict[str, Any] = dict(
             id=session_id,
             title=str(raw_session.get("title") or DEFAULT_CONSOLE_SESSION_TITLE),
-            workspace_id=str(
-                raw_session.get("workspace_id")
-                or (
-                    store.workspace_context.active_workspace_id
-                    if store is not None
-                    else None
-                )
-                or CONSOLE_GLOBAL_WORKSPACE_ID
-            ),
-            persisted_conversation_id=(
-                str(raw_session["persisted_conversation_id"])
-                if raw_session.get("persisted_conversation_id") is not None
-                else None
-            ),
+            workspace_id=str(raw_session.get("workspace_id") or (store.workspace_context.active_workspace_id if store is not None else None) or CONSOLE_GLOBAL_WORKSPACE_ID),
+            persisted_conversation_id=(str(raw_session["persisted_conversation_id"]) if raw_session.get("persisted_conversation_id") is not None else None),
             prompt_mixin_preferences=decode_mixin_preferences(raw_session.get("prompt_mixin_preferences")),
             prompt_mixin_durable_revision=(raw_session.get("prompt_mixin_durable_revision", 0)
                 if type(raw_session.get("prompt_mixin_durable_revision", 0)) is int
                 and raw_session.get("prompt_mixin_durable_revision", 0) >= 0 else 0),
+            **restore_tool_overrides_kwargs(raw_session),
             settings=self._restore_console_settings(raw_session.get("settings")),
             canonical_settings_baseline=self._restore_console_settings(
                 raw_session.get("canonical_settings_baseline")

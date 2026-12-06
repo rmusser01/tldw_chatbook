@@ -735,16 +735,18 @@ def _compose_native_child(
     # disclosure) nor invoke one; a stray direct call still gets a
     # graceful "Tool not permitted" ToolResult from invoke_tool's
     # skill branch, never reaching skill_runner.run.
-    child_allowed_tools = (
-        allowed_tools
-        if allowed_tools is not None
-        else tuple(
-            n
-            for n in config.allowed_tools
-            if n != native_host.SPAWN_TOOL_NAME
-            and not (
-                self.skill_runner is not None and self.skill_runner.is_skill_tool(n)
-            )
+    # Session tool overrides narrow parent `config.allowed_tools` before any
+    # child is composed; an explicit `allowed_tools=` override (e.g. a skill's)
+    # may narrow further but must never re-admit tools stripped from the parent.
+    parent_permitted = frozenset(config.allowed_tools)
+    requested_allowed = config.allowed_tools if allowed_tools is None else allowed_tools
+    child_allowed_tools = tuple(
+        n
+        for n in requested_allowed
+        if n in parent_permitted
+        and n != native_host.SPAWN_TOOL_NAME
+        and not (
+            self.skill_runner is not None and self.skill_runner.is_skill_tool(n)
         )
     )
     if isolation == "worktree":
@@ -820,6 +822,7 @@ def _compose_native_child(
         # built-in providers, populated for routed children.
         base_url=target.base_url,
         sampling_params=target.params,
+        disabled_runtime_tools=config.disabled_runtime_tools,
     )
     spawn_event_id = (
         self._resolved_control_event_id(

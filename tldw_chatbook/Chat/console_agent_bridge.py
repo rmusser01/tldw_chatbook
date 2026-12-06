@@ -3908,33 +3908,29 @@ def _non_colliding_skill_entries(
 
 
 def _compose_run_allowed_tools(
-    context: Mapping[str, Any],
-    builtin_names: tuple[str, ...],
-) -> tuple[str, ...]:
-    """Pure per-run allow-list: builtins, then eligible skill names, then spawn.
-
-    Kept as its own tiny pure helper (no registry construction) so the
-    allow-list composition itself -- the part that actually gates what a
-    run may call -- is directly unit-testable without also standing up a
-    ``ToolCatalogRegistry``/``SkillToolProvider``.
-
-    Args:
-        context: A ``get_context(mode="local")`` payload.
-        builtin_names: The run's builtin tool names, in registry order.
-
-    Returns:
-        ``builtin_names + eligible non-colliding skill names +
-        (SPAWN_TOOL_NAME,)``.
-    """
-    skill_names = tuple(
-        str(item["name"])
-        for item in _non_colliding_skill_entries(
-            context,
-            builtin_names,
-            library_names=LIBRARY_RESERVED_TOOL_NAMES,
+    context: Mapping[str, Any] | None = None,
+    builtin_names: tuple[str, ...] | None = None,
+    *,
+    builtin_provider: Any | None = None,
+    session_disabled_tools: Collection[str] = (),
+    **kwargs: Any,
+) -> Any:
+    """Compose the pure allow-list tuple or full narrowed registry and allow-list."""
+    if builtin_names is not None and builtin_provider is None and not kwargs:
+        skill_names = tuple(
+            str(item["name"])
+            for item in _non_colliding_skill_entries(
+                context or {}, builtin_names, library_names=LIBRARY_RESERVED_TOOL_NAMES
+            )
         )
+        allowed = tuple(builtin_names) + skill_names + (SPAWN_TOOL_NAME,)
+        if not session_disabled_tools:
+            return allowed
+        from .console_tool_override_enforcement import narrow_legacy_allowed_tools
+        return narrow_legacy_allowed_tools(allowed, builtin_names, skill_names, session_disabled_tools)
+    return _compose_run_registry_and_allowed(
+        context or {}, builtin_provider=builtin_provider, session_disabled_tools=session_disabled_tools, **kwargs
     )
-    return tuple(builtin_names) + skill_names + (SPAWN_TOOL_NAME,)
 
 
 def _non_colliding_mcp_names(
@@ -4088,6 +4084,7 @@ def _compose_prospective_hook_context(
         workspace_id=workspace_id,
         ephemeral=ephemeral,
         persona_policy_rules=configuration.persona_policy_rules,
+        session_disabled_tools=getattr(configuration, "disabled_tools", ()),
     )
 
     def requirements(definition):
@@ -4119,6 +4116,7 @@ def _compose_run_registry_and_allowed(
     *,
     mcp_provider: Any | None = None,
     builtin_gate: Any | None = None,
+    builtin_provider: Any | None = None,
     workspace_id: str | None = None,
     workspace_read_binding_ids: tuple[str, ...] | None = None,
     workspace_write_binding_ids: tuple[str, ...] | None = None,
@@ -4140,6 +4138,8 @@ def _compose_run_registry_and_allowed(
     canvas_authority: Any | None = None,
     preview_canvas_profile_snapshot: Any | None = None,
     storage_provider: Callable[[], Any] | None = None,
+    session_disabled_tools: Collection[str] = (),
+    _pre_override_sink: list | None = None,
 ) -> tuple[ToolCatalogRegistry, tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """Build a fresh per-run tool registry + allow-list from a skills snapshot.
 
@@ -4253,18 +4253,19 @@ def _compose_run_registry_and_allowed(
     if ordinary is not None:
         ordinary.check_local_sources()
     registry = ToolCatalogRegistry(ephemeral=ephemeral)
-    builtin_provider = BuiltinToolProvider(
-        gate=builtin_gate,
-        workspace_id=workspace_id,
-        workspace_read_binding_ids=workspace_read_binding_ids,
-        workspace_write_binding_ids=workspace_write_binding_ids,
-        workspace_binding_authority=workspace_binding_authority,
-        ephemeral=ephemeral,
-        diff_sink=diff_sink,
-        sandbox_root=scratch_root,
-        sandbox_lease=scratch_lease,
-        storage_provider=storage_provider,
-    )
+    if builtin_provider is None:
+        builtin_provider = BuiltinToolProvider(
+            gate=builtin_gate,
+            workspace_id=workspace_id,
+            workspace_read_binding_ids=workspace_read_binding_ids,
+            workspace_write_binding_ids=workspace_write_binding_ids,
+            workspace_binding_authority=workspace_binding_authority,
+            ephemeral=ephemeral,
+            diff_sink=diff_sink,
+            sandbox_root=scratch_root,
+            sandbox_lease=scratch_lease,
+            storage_provider=storage_provider,
+        )
     registry.register_provider(builtin_provider)
     builtin_names = tuple(entry.name for entry in builtin_provider.list_catalog())
     if ordinary is not None:
@@ -4355,6 +4356,7 @@ def _compose_run_registry_and_allowed(
         + profile_names
         + skill_names
     )
+    suppressed_mcp_names: tuple[str, ...] = ()
     if mcp_provider is not None and not ephemeral:
         collision_names = (
             set(builtin_names)
@@ -4379,6 +4381,9 @@ def _compose_run_registry_and_allowed(
         )
         for shadowed in shadowed_names:
             _warn_shadowed_mcp_name_once(shadowed)
+        if session_disabled_tools and mcp_names:
+            from .console_tool_override_enforcement import filter_mcp_names_with_suppressed
+            mcp_names, suppressed_mcp_names = filter_mcp_names_with_suppressed(mcp_names, mcp_provider, session_disabled_tools)
         if mcp_names:
             registry.register_provider(
                 _CollisionFilteredMCPProvider(mcp_provider, frozenset(mcp_names))
@@ -4413,6 +4418,9 @@ def _compose_run_registry_and_allowed(
                 ).advertised:
                     filtered.append(name)
             allowed_tools = tuple(filtered)
+            if suppressed_mcp_names:
+                from .console_tool_override_enforcement import filter_names_by_persona_policy
+                suppressed_mcp_names = filter_names_by_persona_policy(suppressed_mcp_names, persona_policy)
         # Per-run call caps: only ADVERTISED names can be invoked, so caps
         # are harvested from the (post-filter) allow-list's verdicts. An
         # empty caps map arms nothing -- `invoke_by_name` stays exactly as
@@ -4426,6 +4434,13 @@ def _compose_run_registry_and_allowed(
             if cap is not None:
                 caps[name] = int(cap)
         registry.set_run_tool_policy(RunToolPolicy(caps) if caps else None)
+    if _pre_override_sink is not None or session_disabled_tools:
+        from .console_tool_override_enforcement import narrow_composed_run_catalog
+        allowed_tools, builtin_names, local_names = narrow_composed_run_catalog(
+            registry, allowed_tools, builtin_names, local_names, suppressed_mcp_names,
+            session_disabled_tools, _pre_override_sink, mcp_provider=mcp_provider,
+            canvas_provider=canvas_provider, preview_canvas_profile_snapshot=preview_canvas_profile_snapshot,
+        )
     return registry, allowed_tools, builtin_names, local_names
 
 
@@ -4607,6 +4622,8 @@ def _compose_first_request_catalog(
     canvas_authority: Any | None,
     preview_canvas_profile_snapshot: Any | None,
     storage_provider: Callable[[], Any] | None,
+    session_disabled_tools: Collection[str] = (),
+    _pre_override_sink: list | None = None,
 ):
     """Compose the one actual catalog before message-dependent request planning."""
     fresh = bool(
@@ -4652,6 +4669,8 @@ def _compose_first_request_catalog(
                 canvas_authority=canvas_authority,
                 preview_canvas_profile_snapshot=preview_canvas_profile_snapshot,
                 storage_provider=storage_provider,
+                session_disabled_tools=session_disabled_tools,
+                _pre_override_sink=_pre_override_sink,
             )
         )
     else:
@@ -4661,9 +4680,16 @@ def _compose_first_request_catalog(
             entry.name for entry in registry.list_catalog() if entry.source == "builtin"
         )
         local_names = ()
+        if _pre_override_sink is not None or session_disabled_tools:
+            from .console_tool_override_enforcement import narrow_composed_run_catalog
+            allowed_tools, builtin_names, local_names = narrow_composed_run_catalog(
+                registry, allowed_tools, builtin_names, local_names, (),
+                session_disabled_tools, _pre_override_sink, mcp_provider=mcp_provider or registry,
+            )
+    allowed_set = frozenset(allowed_tools)
     skill_names = (
         frozenset(
-            str(item["name"])
+            name
             for item in _non_colliding_skill_entries(
                 context,
                 builtin_names,
@@ -4672,6 +4698,7 @@ def _compose_first_request_catalog(
                 profile_names=PROFILE_RESERVED_TOOL_NAMES,
                 canvas_names=CANVAS_RESERVED_TOOL_NAMES | CODE_REVIEW_RESERVED_TOOL_NAMES,
             )
+            if (name := str(item["name"])) in allowed_set
         )
         if skills_present and not ephemeral
         else frozenset()
@@ -4740,6 +4767,7 @@ def build_console_first_request_plan(
     progress_inbox_exists: bool = False,
     light_surface: bool = False,
     storage_provider: Callable[[], Any] | None = None,
+    session_disabled_tools: Collection[str] = (),
     _catalog: tuple | None = None,
 ) -> ConsoleFirstRequestPlan:
     """Build live/preview-identical first-request inputs without live effects.
@@ -4798,6 +4826,7 @@ def build_console_first_request_plan(
         ProfileContextSnapshot,
     )
 
+    pre_override_sink: list = []
     registry, allowed_tools, builtin_names, local_names, skill_names = (
         _catalog
         if _catalog is not None
@@ -4829,65 +4858,42 @@ def build_console_first_request_plan(
             canvas_authority=canvas_authority,
             preview_canvas_profile_snapshot=preview_canvas_profile_snapshot,
             storage_provider=storage_provider,
+            session_disabled_tools=session_disabled_tools,
+            _pre_override_sink=pre_override_sink,
         )
     )
+    from .console_tool_override_enforcement import narrow_first_request_cached_catalog
+    (
+        allowed_tools, builtin_names, local_names,
+        skill_names, pre_allowed_for_memory, pre_suppressed_mcp,
+    ) = narrow_first_request_cached_catalog(
+        _catalog is not None, pre_override_sink, registry, allowed_tools, builtin_names,
+        local_names, skill_names, session_disabled_tools, mcp_provider=mcp_provider,
+        canvas_provider=canvas_provider, preview_canvas_profile_snapshot=preview_canvas_profile_snapshot,
+    )
     user_source_names: tuple[str, ...] = ()
+    pre_user_source_names: tuple[str, ...] = ()
+    pre_user_mcp_names: tuple[str, ...] = ()
     if light_surface:
-        # TASK-34100.5.3 (owner ruling 2026-10-04, "Light surface by
-        # default"): the one place plain chat's offered surface is narrowed.
-        # Live dispatch and both previews pass through here, so what the
-        # previews count is what the send carries.
+        # TASK-34100.5.3: narrow plain chat to its light surface before planning.
         from tldw_chatbook.Agents import plain_chat_tool_surface as surface
+        from .console_tool_surface_preview import apply_first_request_light_surface
 
-        user_source_names = (
-            surface.provider_names(library_provider)
-            + surface.provider_names(raw_shell_provider)
-            + tuple(sorted(surface.user_mcp_tool_names(mcp_provider)))
-        )
-        light_tools = surface.light_surface_allowed_tools(
-            allowed_tools,
-            builtin_names=builtin_names,
-            local_names=surface.provider_names(local_provider),
-            user_source_names=user_source_names,
-        )
-        if _catalog is not None:
-            from tldw_chatbook.Agents.workflow_task_scope import (
-                current_planning_authorization,
+        allowed_tools, user_source_names, pre_user_source_names, pre_user_mcp_names, run_budget = (
+            apply_first_request_light_surface(
+                registry=registry, allowed_tools=allowed_tools, builtin_names=builtin_names,
+                local_names=local_names, library_provider=library_provider,
+                raw_shell_provider=raw_shell_provider, mcp_provider=mcp_provider,
+                local_provider=local_provider, ephemeral=ephemeral,
+                session_disabled_tools=session_disabled_tools,
+                has_cached_catalog=_catalog is not None,
+                run_budget=run_budget, default_budget=console_run_budget(),
             )
-
-            planning = current_planning_authorization()
-            if (
-                planning is not None
-                and planning.registry is registry
-                and planning.allowed == frozenset(allowed_tools)
-            ):
-                # The live planning catalog already bounds these reads.
-                workflow_local_tools = planning.allowed.intersection(
-                    local_names, {"fs_list", "fs_read"}
-                )
-            elif planning is None and local_provider is not None:
-                from .console_workflow_preparation import (
-                    current_workflow_execution_local_tools,
-                )
-
-                workflow_local_tools = current_workflow_execution_local_tools(
-                    registry, allowed_tools, local_provider
-                )
-            else:
-                workflow_local_tools = ()
-            light_tools = tuple(
-                name for name in allowed_tools
-                if name in light_tools or name in workflow_local_tools
-            )
-        allowed_tools = light_tools
-        user_source_names = tuple(
-            name for name in user_source_names if name in allowed_tools
         )
         install_skill_enabled = run_skill_script_enabled = False
         fork_chat_enabled = new_chat_enabled = worktree_merge_enabled = False
         spawn_override_enabled, spawn_override_targets = False, ()
         agent_definitions, fleet_max_live, progress_inbox_exists = (), 1, False
-        run_budget = surface.light_surface_budget(run_budget or console_run_budget())
     resolved_model = str(getattr(resolution, "model", "") or fallback_model)
     api_endpoint = str(
         getattr(resolution, "execution_key", "")
@@ -4933,6 +4939,12 @@ def build_console_first_request_plan(
         agent_messages, registry, frozenset(allowed_tools)
     )
     allowed_tools = plugin_tool_ceiling(agent_messages, allowed_tools)
+    if not light_surface:
+        pre_allowed_for_memory = plugin_tool_ceiling(agent_messages, pre_allowed_for_memory)
+    disabled_runtime_tools: frozenset[str] = frozenset()
+    if session_disabled_tools:
+        from .console_tool_override_enforcement import disabled_runtime_tool_names
+        disabled_runtime_tools = disabled_runtime_tool_names(session_disabled_tools)
     config = AgentConfig(
         model=resolved_model,
         system_prompt=direct_prompt,
@@ -4954,6 +4966,7 @@ def build_console_first_request_plan(
         native_tools=native_tools,
         reasoning_replay=getattr(resolution, "reasoning_replay", None),
         response_reserve_tokens=response_reserve,
+        disabled_runtime_tools=disabled_runtime_tools,
     )
     catalog_entries = None
     schema_loader = None
@@ -5178,49 +5191,20 @@ def build_console_first_request_plan(
         config,
         personal_context_block=profile_snapshot.serialized_block,
     )
+    from .console_tool_surface_preview import build_surface_capture_callback
+
     return ConsoleFirstRequestPlan(
-        registry=registry,
-        allowed_tools=allowed_tools,
-        builtin_names=builtin_names,
-        local_names=local_names,
-        skill_names=skill_names,
-        config=config,
-        schemas=schemas,
-        run_log=run_log,
-        messages=messages,
-        api_endpoint=api_endpoint,
-        profile_context_snapshot=profile_snapshot,
-        selected_provider=selected_provider,
-        # TASK-34100.5.3 review round 1: what the context meter re-plans.
-        tool_surface_inputs=functools.partial(
-            _capture_tool_surface_inputs, registry, allowed_tools, config, schema_flags
+        registry=registry, allowed_tools=allowed_tools, builtin_names=builtin_names,
+        local_names=local_names, skill_names=skill_names, config=config, schemas=schemas,
+        run_log=run_log, messages=messages, api_endpoint=api_endpoint,
+        profile_context_snapshot=profile_snapshot, selected_provider=selected_provider,
+        tool_surface_inputs=build_surface_capture_callback(
+            registry=registry, config=config, schema_flags=schema_flags,
+            pre_allowed_for_memory=pre_allowed_for_memory, pre_suppressed_mcp=pre_suppressed_mcp,
+            pre_user_source_names=pre_user_source_names, pre_user_mcp_names=pre_user_mcp_names,
+            mcp_provider=mcp_provider, disabled_runtime_tools=disabled_runtime_tools, light_surface=light_surface,
         ),
         user_source_names=user_source_names,
-    )
-
-
-def _capture_tool_surface_inputs(
-    registry: Any,
-    allowed_tools: tuple[str, ...],
-    config: AgentConfig,
-    schema_flags: Mapping[str, Any],
-) -> Any:
-    """Freeze one plan's schema-planner inputs for the context meter.
-
-    TASK-34100.5.3 review round 1: ``ConsoleAgentBridge.preview_tool_schemas``
-    re-runs the planner on these inputs against whatever resolution it is
-    asked about. The catalog is copied as schemas, so no provider is kept.
-    """
-    from tldw_chatbook.Chat.console_tool_surface_preview import (
-        SchemaCatalog,
-        ToolSurfacePlanInputs,
-    )
-
-    return ToolSurfacePlanInputs(
-        catalog=SchemaCatalog.from_registry(registry, allowed_tools),
-        allowed_tools=allowed_tools,
-        config=config,
-        schema_flags=dict(schema_flags),
     )
 
 
@@ -5842,6 +5826,11 @@ class ConsoleAgentBridge:
             self._tool_surface_memory = ToolSurfaceMemory()
         return self._tool_surface_memory
 
+    def session_disabled_tools(self, session_id: str | None) -> frozenset[str]:
+        """Return live per-session disabled canonical tool IDs, or empty."""
+        from .console_tool_surface_preview import session_disabled_tools_for_bridge
+        return session_disabled_tools_for_bridge(self, session_id)
+
     def _remember_tool_surface(
         self, session_id: str, plan: ConsoleFirstRequestPlan, *, light_surface: bool
     ) -> None:
@@ -5849,20 +5838,11 @@ class ConsoleAgentBridge:
         if plan.tool_surface_inputs is None:
             return
         try:
-            memory = self._surface_memory()
-            if light_surface:
-                from tldw_chatbook.Chat.console_tool_surface_preview import (
-                    SchemaCatalog,
-                )
-
-                memory.remember_light_sources(
-                    session_id,
-                    SchemaCatalog.from_registry(
-                        plan.registry, plan.user_source_names
-                    ).schemas, config=plan.config,
-                )
-            else:
-                memory.remember_full(session_id, plan.tool_surface_inputs())
+            from .console_tool_surface_preview import remember_tool_surface_from_plan
+            remember_tool_surface_from_plan(
+                self._surface_memory(), session_id, plan,
+                light_surface=light_surface, disabled_tools=self.session_disabled_tools(session_id),
+            )
         except Exception:  # noqa: BLE001 -- the meter never breaks a send
             logger.opt(exception=True).warning(
                 "ConsoleAgentBridge: could not record the tool surface for the meter"
@@ -5875,6 +5855,7 @@ class ConsoleAgentBridge:
         session_id: str | None = None,
         messages: Sequence[Mapping[str, Any]] = (),
         turn_skill_bindings: tuple[str, ...] = (),
+        disabled_tools: Collection[str] | None = None,
         _prepared: Any = None,
     ) -> Any:
         """Estimate the selected request using current prompt and admitted skills.
@@ -5883,17 +5864,10 @@ class ConsoleAgentBridge:
         reads the live switch; owned preflight supplies a one-pass observation
         without execution authority.
         """
-        from tldw_chatbook.Chat.console_tool_surface_preview import (
-            preview_tool_surface,
-        )
-
+        from .console_tool_surface_preview import preview_tool_surface
         return preview_tool_surface(
-            self,
-            resolution,
-            session_id=session_id,
-            messages=messages,
-            turn_skill_bindings=turn_skill_bindings,
-            _prepared=_prepared,
+            self, resolution, session_id=session_id, messages=messages,
+            turn_skill_bindings=turn_skill_bindings, disabled_tools=disabled_tools, _prepared=_prepared,
         )
 
     def preview_tool_schemas(
@@ -6058,6 +6032,7 @@ class ConsoleAgentBridge:
             personal_context_snapshot=personal_context_snapshot,
             progress_inbox_exists=self._send_binds_progress_inbox(session_id, ephemeral),
             light_surface=light_surface,
+            session_disabled_tools=self.session_disabled_tools(session_id),
         )
         if plan.run_log.requested:
             # A disposable preview cannot bind a real run-log writer, so it
@@ -6081,10 +6056,15 @@ class ConsoleAgentBridge:
         )
 
         config, runtime_schemas = plan.config, list(plan.schemas.runtime_schemas)
-        if _run_opens_fleet(plan.schemas, light_surface) and takes_late_progress(
-            runtime_schemas,
-            plan.schemas.active_schemas,
-            plan.schemas.schema_input_budget_tokens,
+        if (
+            _run_opens_fleet(plan.schemas, light_surface)
+            and takes_late_progress(
+                runtime_schemas,
+                plan.schemas.active_schemas,
+                plan.schemas.schema_input_budget_tokens,
+            )
+            and agent_models_constants.READ_AGENT_MESSAGES_TOOL_NAME
+            not in config.disabled_runtime_tools
         ):
             # As the run itself: a temporary chat's inbox opens after it plans.
             config = offer_progress_reader(config, runtime_schemas)
@@ -6220,6 +6200,7 @@ class ConsoleAgentBridge:
             light_surface=self.light_surface_for(
                 turn_skill_bindings, session_id=session_id
             ),
+            session_disabled_tools=self.session_disabled_tools(session_id),
         )
         return plan.profile_context_snapshot
 
@@ -6354,6 +6335,7 @@ class ConsoleAgentBridge:
         accepted_turn_id: str | None = None,
         parent_budget_deadline: float | None = None,
         on_primary_budget_settled: Callable[[RunBudget | bool], None] | None = None,
+        session_disabled_tools: Collection[str] = (),
     ) -> tuple[str, RunOutcome]:
         with self._prepare_native_reply(
             conversation_id=conversation_id,
@@ -6437,6 +6419,7 @@ class ConsoleAgentBridge:
             recovery_provider=recovery_provider,
             code_review_provider=code_review_provider,
             on_tool_surface_selected=on_tool_surface_selected,
+            session_disabled_tools=session_disabled_tools,
         ) as prepared:
             result = prepared.run_primary()
         return result
@@ -6554,6 +6537,7 @@ class ConsoleAgentBridge:
         recovery_provider: Any | None = None,
         code_review_provider: Any | None = None,
         on_tool_surface_selected: Callable[[int], None] | None = None,
+        session_disabled_tools: Collection[str] = (),
         _workflow_preparation: Any | None = None,
     ):
         from . import console_agent_preparation
@@ -6641,6 +6625,7 @@ class ConsoleAgentBridge:
             recovery_provider=recovery_provider,
             code_review_provider=code_review_provider,
             on_tool_surface_selected=on_tool_surface_selected,
+            session_disabled_tools=session_disabled_tools,
             _workflow_preparation=_workflow_preparation,
         ) as prepared:
             yield prepared

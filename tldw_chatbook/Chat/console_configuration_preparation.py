@@ -441,6 +441,7 @@ def _configuration_session_identity(session):
         session.identity_revision,
         session.generation_settings_revision,
         session.settings,
+        getattr(session, "tool_overrides", None),
         session.prompt_mixin_preferences.preferences.revision
         if session.prompt_mixin_preferences.preferences is not None
         else None,

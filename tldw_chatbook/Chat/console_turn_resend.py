@@ -141,6 +141,8 @@ async def _resend_turn(
         copy = await resend_echo(user) if resend_echo else RESEND_NOT_BROKEN_COPY
         return ConsoleSubmitResult(copy is None, False, copy or "")
     if any(attachment.data is not None for attachment in user.attachments):
+        if override_refusal := controller._tool_override_refusal_for_session(session_id):
+            return ConsoleSubmitResult(False, False, override_refusal)
         configuration = controller.resolve_turn_configuration_snapshot(session_id)
         block_reason = vision_block_reason(
             configuration.provider_selection.provider,
@@ -319,6 +321,13 @@ async def _replay_message(
                     "Original mix-ins are unavailable. Regenerate with current choices instead."
                     if original_assistant_id
                     else "Mix-ins are unavailable; draft kept."
+                )
+            if session.tool_overrides.blocks_send:
+                from .console_tool_overrides import tool_override_send_refusal_reason
+
+                return refused(
+                    tool_override_send_refusal_reason(session.tool_overrides)
+                    or "Tool overrides are unavailable before resending."
                 )
             configuration = replace(
                 controller.resolve_turn_configuration_snapshot(session_id),

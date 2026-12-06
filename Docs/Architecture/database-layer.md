@@ -143,6 +143,21 @@ reservation, while accepted/completed/uncertain attempts retain links and charge
 The existing restart audit requires review and cannot recover ephemeral bundles.
 Source, report and grant bodies are never stored in this link.
 
+## Console session tool overrides (ADR-373)
+
+ChaChaNotes v92 installs `chachanotes_tool_overrides.sql` (through
+`DB/ChaChaNotes_DB.py::_migrate_from_v91_to_v92` via `DB/chachanotes_sql_steps.py::run_sql_version_step`),
+adding the local-only `console_tool_override_preferences` satellite table
+(`conversation_id PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE`,
+`schema_version = 1`, CAS monotonic `revision >= 0`, and `overrides_json <= 131072`
+bytes). Like `console_prompt_mixin_preferences` (v86), the table carries zero
+sync triggers, is excluded from sync outbox payloads, is allowlisted in
+`DB/sql_validation.py`, and participates in ADR-126 backup/restore
+(`DB/recovery_core_schema.py`, `DB/recovery_core.py`, `DB/recovery_operations.py`,
+`Backup_Recovery/sqlite_validation.py`). CAS CRUD and fail-closed reads live in
+`DB/console_tool_overrides.py`, verified by
+`Tests/DB/test_chachanotes_tool_overrides_migration.py`.
+
 ## Replacement lineage from stored sequences (TASK-42130)
 
 ChaChaNotes v91 installs

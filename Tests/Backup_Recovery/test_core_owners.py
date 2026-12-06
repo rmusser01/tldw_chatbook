@@ -136,7 +136,7 @@ def test_schema_policy_matches_installed_store(core_store):
     assert policy.versions == (
         (owner._CURRENT_SCHEMA_VERSION, 4, 5)
         if name == "prompts"
-        else (owner._CURRENT_SCHEMA_VERSION, 90, 89, 88, 87, 86, 85, 84, 83, 82, 81, 80, 79, 78, 77, 76, 75)
+        else (owner._CURRENT_SCHEMA_VERSION, 91, 90, 89, 88, 87, 86, 85, 84, 83, 82, 81, 80, 79, 78, 77, 76, 75)
         if name == "chachanotes"
         else (5, 4)
         if name == "library_collections"
@@ -146,7 +146,7 @@ def test_schema_policy_matches_installed_store(core_store):
     )
     assert policy.schema_sql[0] == (owner._CURRENT_SCHEMA_VERSION, actual)
     assert len(policy.schema_sql) == (
-        66
+        70
         if name == "chachanotes"
         else 3
         if name == "prompts"
@@ -178,6 +178,7 @@ def test_schema_policy_matches_installed_store(core_store):
             CHACHANOTES_DROP_RESPONSE_REVISION_V88_TO_V89_SQL,
             CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL,
             CHACHANOTES_SEQUENCE_LINEAGE_V90_TO_V91_SQL,
+            CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL,
         )
 
         assert policy.schema_sql[-18:] == tuple(
@@ -203,6 +204,7 @@ def test_schema_policy_matches_installed_store(core_store):
             (88, 89, CHACHANOTES_DROP_RESPONSE_REVISION_V88_TO_V89_SQL),
             (89, 90, CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL),
             (90, 91, CHACHANOTES_SEQUENCE_LINEAGE_V90_TO_V91_SQL),
+            (91, 92, CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL),
         )
     elif name == "library_collections":
         from tldw_chatbook.DB.recovery_core_schema import COLLECTIONS_V4_TO_V5_SQL

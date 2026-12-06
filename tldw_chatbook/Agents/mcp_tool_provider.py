@@ -46,7 +46,7 @@ import sys
 import threading
 import time
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field as dataclass_field, replace
 from types import FunctionType, MethodType
@@ -531,6 +531,7 @@ class MCPToolProvider:
         maximum_tool_ids: frozenset[str] | None = None,
         maximum_definition_hashes: Mapping[str, str] | None = None,
         owned_profile_ids: frozenset[str] = frozenset(),
+        disabled_tool_ids: Collection[str] | None = None,
         _freeze_definition_maximum_on_compose: bool = False,
     ) -> None:
         """Build an uncomposed provider; call `compose_catalog()` before use.
@@ -630,6 +631,13 @@ class MCPToolProvider:
             {str(key): str(value) for key, value in maximum_definition_hashes.items()}
             if maximum_definition_hashes is not None
             else None
+        )
+        if isinstance(disabled_tool_ids, (str, bytes)):
+            raise TypeError(
+                "disabled_tool_ids must be a collection of canonical MCP hub tool ids, not str or bytes"
+            )
+        self._disabled_tool_ids: frozenset[str] = frozenset(
+            str(value) for value in (disabled_tool_ids or ())
         )
         self._catalog: list[ToolCatalogEntry] = []
         # llm_name -> (HubTool, EffectiveToolState as resolved at composition
@@ -938,12 +946,14 @@ class MCPToolProvider:
         # TASK-34100.13: both install paths (compose_catalog and the adopted
         # shared preparation) drop a built-in twin of a gated-off native tool.
         gated_off = getattr(self, "_gated_off_twins", frozenset())
+        disabled_tool_ids = getattr(self, "_disabled_tool_ids", frozenset())
         eligible = [
             tool
             for tool in hub_tools
             if not (
                 tool.server_key == "builtin:tldw_chatbook" and tool.name in gated_off
             )
+            and tool.tool_id not in disabled_tool_ids
             and effective.get((tool.server_key, tool.name), _FAIL_CLOSED_STATE).state
             != "deny"
             and (
@@ -1018,6 +1028,7 @@ class MCPToolProvider:
             None
             if self._maximum_definition_hashes is None
             else frozenset(self._maximum_definition_hashes.items()),
+            getattr(self, "_disabled_tool_ids", frozenset()),
         )
 
     def composition(self) -> tuple:
@@ -1347,6 +1358,8 @@ class MCPToolProvider:
         if entry is None:
             return None
         tool, _cached_state = entry
+        if tool.tool_id in getattr(self, "_disabled_tool_ids", frozenset()):
+            return None
         if self._server_session_character_write_refusal(tool) is not None:
             # TASK-33106: never ask about a call `invoke()` refuses outright --
             # an approval here could persist a grant for a call that cannot run.
@@ -1536,6 +1549,10 @@ class MCPToolProvider:
                 dispatch_state="not_started",
             )
         tool, _cached_state = entry
+        if tool.tool_id in getattr(self, "_disabled_tool_ids", frozenset()):
+            return ToolResult.blocked(
+                f"Tool disabled for this chat session: {tool.tool_id}"[:_MAX_ERROR_CHARS]
+            )
         call_args = dict(args or {})
 
         if current_mcp_invocation_policies():

@@ -10804,6 +10804,44 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
 .workflow-actions Button.workflow-action { width: $ds-width-fill; min-width: $ds-size-9; }
 #console-workflow-line { height: $ds-control-height-compact; width: $ds-width-full; border: none; text-align: left; }
 
+
+.console-tools-section { min-height: $ds-size-0; margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0; }
+.console-tools-section-header { min-height: $ds-control-height-compact; layout: horizontal; align: left middle; }
+.console-tools-section-title, .console-tools-group-title, .ctd-head { text-style: $ds-text-strong; }
+.console-tools-section-title, .console-tools-group-title, .console-tools-row-name, .console-tools-row { color: $ds-text-primary; }
+.console-tools-section-summary { text-align: right; }
+.console-tools-section-summary, .console-tools-banner, .console-tools-row-details, .console-tools-group-notice, .console-tools-empty-notice, .ctd-meta, .console-tools-row-disabled .console-tools-row-glyph, .console-tools-row-disabled .console-tools-row-name { color: $ds-text-muted; }
+.console-tools-section-toggle { min-width: $ds-size-3; text-style: $ds-text-strong; padding: $ds-space-0 $ds-space-1; border: none; }
+.console-tools-section-body { min-height: $ds-size-0; }
+.console-tools-controls { min-height: $ds-size-0; }
+.console-tools-section-title, .console-tools-section-summary, .console-tools-group-title, .console-tools-group-bulk, .console-tools-row-name, .console-tools-row-details { min-width: $ds-size-0; }
+.console-tools-section-title, .console-tools-section-summary, .console-tools-banner, .console-tools-group-title, .console-tools-row-name, .ctd-meta { text-wrap: nowrap; text-overflow: ellipsis; }
+.console-tools-toolbar, .console-tools-warning-actions { layout: horizontal; }
+.console-tools-util-btn { width: $ds-width-auto; min-width: $ds-size-0; height: $ds-control-height-compact; min-height: $ds-control-height-compact; border: none; padding: $ds-space-0 $ds-space-1; margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0; background: $ds-surface-raised; color: $ds-text-primary; }
+.console-tools-util-btn:hover { background: $ds-hover-bg; color: $ds-hover-fg; }
+.console-tools-section-toggle:focus, .console-tools-util-btn:focus { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
+.console-tools-util-active { background: $ds-action-focus; text-style: $ds-text-strong; }
+.console-tools-row-locked .console-tools-row-glyph { color: $ds-status-error-readable; }
+.console-tools-filter { min-height: $ds-control-height-compact; border: none; padding: $ds-space-0 $ds-space-1; background: $ds-surface-raised; color: $ds-text-primary; }
+.console-tools-filter:focus { height: $ds-size-1; min-height: $ds-size-1; max-height: $ds-size-1; border: none; border-left: thick $ds-active-fg; outline: none; padding: $ds-space-0 $ds-space-1; background: $ds-input-focus-bg; color: $ds-text-primary; }
+.console-tools-warning-strip, .ctd-mb { margin-bottom: $ds-space-1; }
+.console-tools-roving-target { min-height: $ds-control-height-compact; layout: horizontal; padding: $ds-space-0 $ds-space-1; }
+.console-tools-roving-target:focus { background: $ds-focus-bg; color: $ds-focus-fg; }
+.console-tools-group-header { background: $ds-surface-raised; color: $ds-text-primary; }
+.console-tools-group-bulk, .ctd-head { color: $ds-value-fg; }
+.console-tools-row-glyph { min-width: $ds-size-3; padding-right: $ds-space-1; }
+.console-tools-row-enabled .console-tools-row-glyph { color: $ds-status-ready; }
+.console-tools-row-plumbing .console-tools-row-glyph, .ctd-plumb { color: $ds-status-info; }
+.console-tools-row-locked .console-tools-row-name { color: $ds-text-disabled-readable; }
+.ctd-scr { align: center middle; }
+#console-tool-details-modal { width: $ds-size-76; max-width: $ds-percent-92; height: $ds-size-34; max-height: $ds-percent-92; background: $ds-surface-panel; }
+.ctd-meta { padding-right: $ds-space-1; }
+.ctd-badge { height: $ds-control-height-compact; }
+#console-tool-details-body { height: $ds-height-fill; min-height: $ds-size-4; scrollbar-size: 1 1; }
+.ctd-ortho { color: $ds-status-warning-readable; }
+#console-tool-details-actions { min-height: $ds-control-height-compact; margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0; }
+.ctd-act { width: $ds-width-auto; min-width: $ds-size-9; }
+
 /* ===== MODULE: features/_console_prompts.tcss ===== */
 
 

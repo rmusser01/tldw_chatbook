@@ -484,9 +484,9 @@ def test_legacy_native76_upgrade_preserves_exact_receipts(
 ):
     path = tmp_path / "legacy.sqlite"
     before = _legacy_native76(path, dictionary=dictionary, subscriptions=subscriptions)
-    from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V91_SCHEMAS
+    from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V92_SCHEMAS
     from tldw_chatbook.DB.recovery_operations import (
-        _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS,
+        _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS,
     )
 
     # The current lineage lists the two repaired-77 catalogs, then the two
@@ -496,9 +496,9 @@ def test_legacy_native76_upgrade_preserves_exact_receipts(
     catalog = tuple(
         (sql,)
         for sql in (
-            _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS[2 * native]
+            _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS[2 * native]
             if subscriptions
-            else CHACHANOTES_V91_SCHEMAS[native]
+            else CHACHANOTES_V92_SCHEMAS[native]
         )
     )
     for _ in range(2):
@@ -581,7 +581,11 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
         _CHAT_DICTIONARIES_UPDATED_TRIGGER,
     )
     from tldw_chatbook.DB.recovery_operations import (
+<<<<<<< HEAD
         _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS,
+=======
+        _SUBSCRIPTIONS_TOOL_OVERRIDES_V91_SCHEMAS,
+>>>>>>> 1005208907 (feat(console): add Inspector tool toggles, review modal, and per-session overrides (ADR-373))
     )
 
     path = tmp_path / "capture.sqlite"
@@ -605,7 +609,11 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
         # A fresh shared file pairs the current primary catalog with the
         # Subscriptions catalog that has idx_subscriptions_source (task-34399).
         expected = (
+<<<<<<< HEAD
             _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS[1]
+=======
+            _SUBSCRIPTIONS_TOOL_OVERRIDES_V91_SCHEMAS[1]
+>>>>>>> 1005208907 (feat(console): add Inspector tool toggles, review modal, and per-session overrides (ADR-373))
             if subscriptions
             else CHACHANOTES_V91_SCHEMAS[0]
         )

@@ -13,16 +13,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from uuid import UUID
 from types import MappingProxyType
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    Callable,
-    Dict,
-    List,
-    Mapping,
-    Optional,
-    cast,
-)
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional, cast
 
 if TYPE_CHECKING:
     from tldw_chatbook.Agents.goal_models import GoalProvisioning
@@ -30,97 +21,51 @@ if TYPE_CHECKING:
 from loguru import logger as _logger
 
 from tldw_chatbook.Chat.citation_trace_models import SealedCitationWrite
-from tldw_chatbook.Chat.citation_trace_repository import (
-    CitationPersistenceUnavailable,
-    CitationTraceRepository,
-)
+from tldw_chatbook.Chat.citation_trace_repository import CitationPersistenceUnavailable, CitationTraceRepository
 from tldw_chatbook.Chat.console_context_policy import ConsoleContextPolicyOverrides
 from tldw_chatbook.Chat.console_prompt_mixins import (
-    MixinAttemptWrite,
-    MixinForkState,
-    MixinPreferenceRead,
-    MixinPreferences,
-    MixinReplayRead,
+    MixinAttemptWrite, MixinForkState, MixinPreferenceRead, MixinPreferences, MixinReplayRead,
 )
-from tldw_chatbook.Chat.console_chat_fork import (
-    ConsoleChatForkSnapshot,
-    encode_console_fork_message_metadata,
-)
+from tldw_chatbook.Chat.console_chat_fork import ConsoleChatForkSnapshot, encode_console_fork_message_metadata
 from tldw_chatbook.Chat.console_context_repository import (
-    ConsoleContextRepository,
-    ContextPolicyReadResult,
-    ContextPolicyWriteResult,
-    ContextPolicyWriteStatus,
+    ConsoleContextRepository, ContextPolicyReadResult, ContextPolicyWriteResult, ContextPolicyWriteStatus,
 )
 from tldw_chatbook.Chat.console_dispatch_repository import ConsoleDispatchRepository
-from tldw_chatbook.Chat.console_dispatch_checkpoint import (
-    ConsoleDispatchCheckpoint,
-    ConsoleDurableTurnAcceptance,
-)
-from tldw_chatbook.Chat.console_library_policy_repository import (
-    ConsoleLibraryPolicyRepository,
-)
+from tldw_chatbook.Chat.console_dispatch_checkpoint import ConsoleDispatchCheckpoint, ConsoleDurableTurnAcceptance
+from tldw_chatbook.Chat.console_library_policy_repository import ConsoleLibraryPolicyRepository
 from tldw_chatbook.Chat.console_library_policy import (
-    ConsoleLibraryPolicyCandidate,
-    ConsoleLibraryPolicySnapshot,
-    ConsoleLibraryPolicyWriteStatus,
-    repairs_missing_policy,
+    ConsoleLibraryPolicyCandidate, ConsoleLibraryPolicySnapshot, ConsoleLibraryPolicyWriteStatus, repairs_missing_policy,
 )
 from tldw_chatbook.Chat.console_generation_settings_metadata import (
-    ConsoleGenerationSettingsReadResult,
-    ConsoleGenerationSettingsReadStatus,
-    ConsoleGenerationSettingsSnapshot,
-    ConsoleGenerationSettingsWriteResult,
-    ConsoleGenerationSettingsWriteStatus,
-    merge_console_generation_settings,
-    parse_console_generation_settings,
-    snapshot_from_session_settings,
-    strict_json_metadata_object,
+    ConsoleGenerationSettingsReadResult, ConsoleGenerationSettingsReadStatus, ConsoleGenerationSettingsSnapshot,
+    ConsoleGenerationSettingsWriteResult, ConsoleGenerationSettingsWriteStatus, merge_console_generation_settings,
+    parse_console_generation_settings, snapshot_from_session_settings, strict_json_metadata_object,
 )
 from tldw_chatbook.Chat.console_transaction_contribution import (
-    ConsoleExactNativeIdTransactionContribution,
-    ConsolePromotionTransactionContribution,
-    _scoped_console_transaction_writer,
+    ConsoleExactNativeIdTransactionContribution, ConsolePromotionTransactionContribution, _scoped_console_transaction_writer,
 )
-from tldw_chatbook.Chat.console_trace_repository import (
-    ConsoleTraceRepository,
-    TraceForkBoundary,
-)
+from tldw_chatbook.Chat.console_trace_repository import ConsoleTraceRepository, TraceForkBoundary
 from tldw_chatbook.Chat.console_semantic_revision import SemanticRevisionCoordinator
 if TYPE_CHECKING:
+    from tldw_chatbook.Chat.console_chat_models import ConsoleSessionToolOverrides
     from tldw_chatbook.Chat.response_rules.store import ResponseRuleStore
     from tldw_chatbook.Chat.console_voice_promotion import (
-        CompletedVoicePairCommit,
-        ResolvedVoicePromotionDestination,
-        VoicePromotionContext,
-        VoicePromotionIdentitySet,
+        CompletedVoicePairCommit, ResolvedVoicePromotionDestination, VoicePromotionContext, VoicePromotionIdentitySet,
     )
 from tldw_chatbook.Chat.console_prefill import PINNED_PREFILL_METADATA_KEY
 from tldw_chatbook.Chat.console_roleplay_metadata import (
-    ConsoleRoleplayContext,
-    merge_console_roleplay_context,
-    parse_console_roleplay_context,
+    ConsoleRoleplayContext, merge_console_roleplay_context, parse_console_roleplay_context,
 )
-from tldw_chatbook.Chat.console_session_endpoint_policy import (
-    ConsoleEndpointAdoptionReceipt,
-)
+from tldw_chatbook.Chat.console_session_endpoint_policy import ConsoleEndpointAdoptionReceipt
 from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 from tldw_chatbook.Chat.console_speech_preferences import (
-    ConsoleSpeechPreferences,
-    merge_console_speech_preferences,
-    parse_console_speech_preferences,
+    ConsoleSpeechPreferences, merge_console_speech_preferences, parse_console_speech_preferences,
 )
-from tldw_chatbook.Chat.conversation_local_marks_service import (
-    ConversationLocalMarksService,
-)
+from tldw_chatbook.Chat.conversation_local_marks_service import ConversationLocalMarksService
 from tldw_chatbook.Chat.library_activity import LibraryActivityContribution
 from tldw_chatbook.Chat.message_metadata import MessageMetadata
 from tldw_chatbook.DB.base_db import operation_owned_connection
-from tldw_chatbook.DB.ChaChaNotes_DB import (
-    CharactersRAGDB,
-    ConflictError,
-    TrajectoryRowWrite,
-)
+from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB, ConflictError, TrajectoryRowWrite
 from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
 
 if TYPE_CHECKING:
@@ -1271,6 +1216,22 @@ class ChatPersistenceService:
                 cursor, conversation_id, expected_revision=expected_revision, value=value
             )
 
+    def get_conversation_tool_overrides(self, conversation_id: str) -> "ConsoleSessionToolOverrides":
+        from tldw_chatbook.Chat import console_tool_override_persistence as _ovr
+        return _ovr.get_conversation_tool_overrides(self.db, conversation_id)
+
+    def save_conversation_tool_overrides(
+        self, *, conversation_id: str, expected_revision: int, value: "ConsoleSessionToolOverrides"
+    ) -> "ConsoleSessionToolOverrides":
+        from tldw_chatbook.Chat import console_tool_override_persistence as _ovr
+        return _ovr.save_conversation_tool_overrides(
+            self.db, conversation_id=conversation_id, expected_revision=expected_revision, value=value
+        )
+
+    def reset_conversation_tool_overrides(self, conversation_id: str) -> "ConsoleSessionToolOverrides":
+        from tldw_chatbook.Chat import console_tool_override_persistence as _ovr
+        return _ovr.reset_conversation_tool_overrides(self.db, conversation_id)
+
     def save_conversation_mixin_attempt(
         self,
         conversation_id: str,
@@ -1866,6 +1827,7 @@ class ChatPersistenceService:
         conversation_kwargs: Mapping[str, object],
         context_policy_overrides: ConsoleContextPolicyOverrides | None = None,
         project_context_json: str | None = None,
+        tool_overrides: Optional["ConsoleSessionToolOverrides"] = None,
     ) -> ConsoleDispatchCheckpoint:
         """Atomically create/validate and accept one durable Console turn.
 
@@ -1880,6 +1842,9 @@ class ChatPersistenceService:
         """
 
         self.validate_workspace_target(**conversation_kwargs)
+        if tool_overrides is not None:
+            from tldw_chatbook.Chat.console_tool_override_persistence import validate_tool_overrides_for_write
+            validate_tool_overrides_for_write(tool_overrides)
         with self.db.transaction(immediate=True) as cursor:
             conversation = cursor.execute(
                 "SELECT deleted FROM conversations WHERE id = ?",
@@ -1919,6 +1884,9 @@ class ChatPersistenceService:
                     self.db.set_conversation_console_project_context(
                         acceptance.conversation_id, project_context_json
                     )
+                if tool_overrides is not None and tool_overrides.disabled_tools:
+                    from tldw_chatbook.Chat.console_tool_override_persistence import save_initial_tool_overrides
+                    save_initial_tool_overrides(cursor, acceptance.conversation_id, tool_overrides)
             else:
                 if conversation["deleted"]:
                     raise RuntimeError("Durable conversation is unavailable.")
@@ -2031,9 +1999,13 @@ class ChatPersistenceService:
         contributions: Sequence[ConsolePromotionTransactionContribution] = (),
         trace_boundary: TraceForkBoundary | None = None,
         rule_adoption_session_id: str | None = None,
+        tool_overrides: Optional["ConsoleSessionToolOverrides"] = None,
     ) -> ConsoleLibraryPolicySnapshot:
         """Commit one temporary Console transcript and all Task-7 sidecars."""
         self.validate_workspace_target(**conversation_kwargs)
+        if tool_overrides is not None:
+            from tldw_chatbook.Chat.console_tool_override_persistence import validate_tool_overrides_for_write
+            validate_tool_overrides_for_write(tool_overrides)
         with self.db.transaction(immediate=True) as cursor:
             created_id = self.create_conversation(
                 conversation_id=conversation_id,
@@ -2093,6 +2065,9 @@ class ChatPersistenceService:
                     conversation_id,
                     project_context_json,
                 )
+            if tool_overrides is not None and tool_overrides.disabled_tools:
+                from tldw_chatbook.Chat.console_tool_override_persistence import save_initial_tool_overrides
+                save_initial_tool_overrides(cursor, conversation_id, tool_overrides)
             if rule_adoption_session_id is not None:
                 if self.response_rule_store is None:
                     raise RuntimeError("response_rules_owner_unbound")
@@ -2293,6 +2268,8 @@ class ChatPersistenceService:
                 target_id,
                 project_context_json,
             )
+            from tldw_chatbook.Chat.console_tool_override_persistence import apply_fork_tool_overrides
+            apply_fork_tool_overrides(cursor, snapshot, target_id)
             active_leaf = snapshot.messages[-1].persisted_message_id
             self.db.set_conversation_active_leaf(target_id, active_leaf)
         return ConsoleForkCommitResult(
@@ -2410,6 +2387,8 @@ class ChatPersistenceService:
         policy = self.console_library_policy_repository.read(target_id).durable_policy
         if policy is None:
             raise RuntimeError("Console fork target identity collision.")
+        from tldw_chatbook.Chat.console_tool_override_persistence import verify_fork_tool_overrides
+        verify_fork_tool_overrides(cursor, snapshot, target_id)
         return ConsoleForkCommitResult(
             conversation_id=target_id,
             active_leaf_message_id=active_leaf,

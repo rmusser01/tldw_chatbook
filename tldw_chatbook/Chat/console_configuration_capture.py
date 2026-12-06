@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from inspect import getattr_static
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -373,6 +373,7 @@ def capture_console_turn_configuration(
     tool_policy_profile_id: str | None,
     persona_policy_rules: Sequence[Mapping[str, Any]] | None,
     mcp_definition_maximum: Mapping[str, str] | None = None,
+    disabled_tools: Collection[str] | None = None,
     _mcp_definition_sources: Sequence[Sequence[str]] = (),
     _mcp_definition_complete: bool = False,
     _mcp_capture_pending: bool = False,
@@ -418,6 +419,23 @@ def capture_console_turn_configuration(
 
     attachment = _mcp_attachment_source(app, _capture_creator)
     session = next(item for item in store.sessions() if item.id == session_id)
+    session_overrides = getattr(session, "tool_overrides", None)
+    if session_overrides is not None:
+        if session_overrides.blocks_send:
+            from .console_tool_overrides import tool_override_send_refusal_reason
+
+            raise RuntimeError(
+                tool_override_send_refusal_reason(session_overrides)
+                or "Tool overrides prevent sending."
+            )
+        session_disabled_tools = frozenset(session_overrides.disabled_tools)
+    else:
+        session_disabled_tools = frozenset()
+    effective_disabled_tools = (
+        session_disabled_tools
+        if disabled_tools is None
+        else session_disabled_tools | frozenset(disabled_tools)
+    )
     held_scope = session.rag_scope_holder.scope
     workspace_id = store.session_workspace_id(session_id)
     if _captured_change_review is _UNSET_CAPTURED_DOMAIN:
@@ -457,6 +475,7 @@ def capture_console_turn_configuration(
         change_review_skipped_roots=skipped,
         tool_policy_profile_id=tool_policy_profile_id,
         persona_policy_rules=persona_policy_rules,
+        disabled_tools=effective_disabled_tools,
         presentation_context=presentation_context,
         library_policy_maximum=session.library_policy_holder.snapshot,
         library_scope_maximum=ConsoleLibraryItemScopeSnapshot(
