@@ -230,9 +230,11 @@ async def test_every_animated_card_renders_consecutive_frames():
                 assert splash.effect_handler is not None, "effect fell back to static"
                 assert splash.current_frame >= 1, "no frame ever rendered"
                 # Exercise the title and subtitle phase of absolute-clock presets.
-                splash.current_frame = max(splash.current_frame, int(6 / splash._animation_interval))
+                late_frame = max(splash.current_frame, int(6 / splash._animation_interval))
+                splash.current_frame = late_frame
                 splash._update_animation()
                 assert splash.effect_handler is not None, "late frame fell back to static"
+                assert splash.current_frame == late_frame + 1, "late frame did not advance"
             except Exception as exc:  # noqa: BLE001 - collected per card below
                 failures.append(f"{card_name}: {exc!r}")
             finally:
