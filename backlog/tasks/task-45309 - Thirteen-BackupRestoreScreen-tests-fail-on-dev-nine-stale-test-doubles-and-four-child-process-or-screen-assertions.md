@@ -1,6 +1,6 @@
 ---
 id: TASK-45309
-title: 'Thirteen BackupRestoreScreen tests fail on dev: stale Service doubles and three child-process or screen assertions'
+title: 'Thirteen BackupRestoreScreen tests fail on dev: nine stale test doubles and four child-process or screen assertions'
 status: To Do
 assignee: []
 created_date: '2026-12-06 11:00'
