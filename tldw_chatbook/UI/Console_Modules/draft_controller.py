@@ -1698,7 +1698,10 @@ class ConsoleDraftController:
         return buf_offset + shift
 
     def capture_improvement_snapshot(
-        self, *, selection: DraftSelection = None
+        self,
+        *,
+        selection: DraftSelection = None,
+        cursor_index: int | None = None,
     ) -> ComposerDraftSnapshot:
         """Capture an ADR-297 SHA-256-sealed snapshot of the current draft + chips."""
         segments = tuple(
@@ -1712,17 +1715,25 @@ class ConsoleDraftController:
             )
             for segment in self._assemble_segments()
         )
-        cursor_index = self._canonical_cursor_index()
+        draft_length = sum(len(segment.text) for segment in segments)
+        if cursor_index is None:
+            resolved_cursor = self._canonical_cursor_index()
+        else:
+            if type(cursor_index) is not int:
+                raise ComposerTransactionValidationError(
+                    "Composer snapshot cursor must be an integer."
+                )
+            resolved_cursor = max(0, min(cursor_index, draft_length))
         fingerprint = _snapshot_fingerprint(
             segments=segments,
-            cursor_index=cursor_index,
+            cursor_index=resolved_cursor,
             selection=selection,
             edit_serial=self._edit_serial,
             generation=self._generation,
         )
         snapshot = ComposerDraftSnapshot(
             segments=segments,
-            cursor_index=cursor_index,
+            cursor_index=resolved_cursor,
             selection=selection,
             edit_serial=self._edit_serial,
             generation=self._generation,
@@ -1764,10 +1775,14 @@ class ConsoleDraftController:
         snapshot: ComposerDraftSnapshot,
         *,
         current_selection: DraftSelection = None,
+        current_cursor_index: int | None = None,
     ) -> ComposerDraftSnapshot:
         """Validate shape and assert ``snapshot`` still matches live controller state."""
         validate_snapshot_shape(snapshot)
-        live = self.capture_improvement_snapshot(selection=current_selection)
+        live = self.capture_improvement_snapshot(
+            selection=current_selection,
+            cursor_index=current_cursor_index,
+        )
         if (
             snapshot.edit_serial != live.edit_serial
             or snapshot.generation != live.generation
@@ -1851,9 +1866,14 @@ class ConsoleDraftController:
         rewritten_model_text: str,
         *,
         current_selection: DraftSelection = None,
+        current_cursor_index: int | None = None,
     ) -> ComposerDraftSnapshot | None:
         """Validate ``snapshot`` + ``rewritten_model_text`` and apply if changed."""
-        self._assert_live_snapshot(snapshot, current_selection=current_selection)
+        self._assert_live_snapshot(
+            snapshot,
+            current_selection=current_selection,
+            current_cursor_index=current_cursor_index,
+        )
         rebuilt_segments, source_projection = validate_apply_parts(
             self._placeholder_secret, snapshot, rewritten_model_text
         )
@@ -1868,6 +1888,7 @@ class ConsoleDraftController:
         text: str,
         *,
         current_selection: DraftSelection = None,
+        current_cursor_index: int | None = None,
         collapse_large_pastes_enabled: bool = True,
     ) -> ComposerDraftSnapshot | None:
         """Replace ``snapshot`` with replacement ``text`` using paste collapse rules."""
@@ -1876,7 +1897,11 @@ class ConsoleDraftController:
             raise ComposerTransactionValidationError(
                 "Prompt replacement text must be a string."
             )
-        self._assert_live_snapshot(snapshot, current_selection=current_selection)
+        self._assert_live_snapshot(
+            snapshot,
+            current_selection=current_selection,
+            current_cursor_index=current_cursor_index,
+        )
         if not snapshot.segments and not text:
             return None
 
@@ -1937,11 +1962,14 @@ class ConsoleDraftController:
         expected_snapshot: ComposerDraftSnapshot,
         expected_projection: ComposerModelProjection,
         improved_text: str,
+        current_cursor_index: int | None = None,
     ) -> ComposerDraftSnapshot:
         """Validate snapshot, projection, and placeholders fail-closed, then apply."""
         validate_projection_shape(expected_projection)
         live = self._assert_live_snapshot(
-            expected_snapshot, current_selection=expected_snapshot.selection
+            expected_snapshot,
+            current_selection=expected_snapshot.selection,
+            current_cursor_index=current_cursor_index,
         )
 
         expected_proj_check = project_snapshot_with_secret(
@@ -1991,7 +2019,8 @@ class ConsoleDraftController:
         self._edit_serial = undo_state.snapshot.edit_serial
         self._generation += 1
         return self.capture_improvement_snapshot(
-            selection=undo_state.snapshot.selection
+            selection=undo_state.snapshot.selection,
+            cursor_index=undo_state.snapshot.cursor_index,
         )
 
     @staticmethod
@@ -2155,11 +2184,19 @@ class ConsoleDraftController:
         cursor_at_end: bool = True,
     ) -> str:
         """Return the most recent history suffix for a single-line non-raw prefix."""
-        if self._history is None or self._history_index != 0 or not cursor_at_end:
+        if (
+            self._history is None
+            or self._history_index != 0
+            or not cursor_at_end
+            or self._paste_chips
+        ):
             return ""
         if current_text is None:
             text = self._text
-            if self._cursor_loc != _offset_to_cursor_loc(text, len(text)):
+            if (
+                self._raw_cli_prefix_typed
+                or self._cursor_loc != _offset_to_cursor_loc(text, len(text))
+            ):
                 return ""
         else:
             text = current_text
@@ -2169,7 +2206,6 @@ class ConsoleDraftController:
             or "\r" in text
             or text.startswith("/")
             or text.startswith("! ")
-            or self._raw_cli_prefix_typed
         ):
             return ""
         match = self._history_complete(text)

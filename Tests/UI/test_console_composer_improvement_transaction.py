@@ -607,3 +607,46 @@ def test_take_improvement_undo_snapshot_consumes_the_single_pending_undo():
     assert composer.take_improvement_undo_snapshot() == before
     assert composer.take_improvement_undo_snapshot() is None
     assert composer.improvement_undo_available is False
+
+
+def test_snapshot_honors_cursor_canon_override_left_of_anchored_chip_and_restores():
+    composer = ConsoleComposerBar(paste_collapse_threshold=5)
+    composer.insert_text("hello ")
+    composer.insert_pasted_text("CHUNK_PAYLOAD")
+    composer.insert_text("world")
+
+    # Move caret right -> left across the anchored chip so _cursor_canon_override sits at its left edge
+    composer.set_cursor_index(6 + len("CHUNK_PAYLOAD"))
+    assert composer.move_cursor_left() is True
+    assert composer.cursor_index == 6
+    assert composer._cursor_canon_override == 6
+
+    left_snap = composer.capture_draft_snapshot()
+    assert left_snap.cursor_index == composer.cursor_index == 6
+
+    # Moving across the chip boundary invalidates staleness on validate, apply, and replace
+    assert composer.move_cursor_right() is True
+    assert composer.cursor_index == 6 + len("CHUNK_PAYLOAD")
+    projection = composer.project_snapshot_for_model(left_snap, request_nonce="side-check-1")
+    rewritten = projection.text.replace("hello", "hi")
+
+    with pytest.raises(ComposerTransactionValidationError, match="stale"):
+        composer.validate_improvement(left_snap, rewritten)
+    with pytest.raises(ComposerTransactionValidationError, match="stale"):
+        composer.apply_improvement(left_snap, rewritten)
+    with pytest.raises(ComposerTransactionValidationError, match="stale"):
+        composer.replace_snapshot_as_paste(left_snap, "replacement")
+
+    # Stepping back left restores matching live snapshot so apply succeeds, and restore_snapshot preserves left side
+    assert composer.move_cursor_left() is True
+    assert composer.cursor_index == 6
+    applied = composer.apply_improvement(left_snap, rewritten)
+    assert applied == left_snap
+    assert composer.draft_text() == "hi CHUNK_PAYLOADworld"
+
+    composer.restore_snapshot(left_snap)
+    assert composer.cursor_index == 6
+    assert composer._cursor_canon_override == 6
+    assert _semantic_snapshot(composer.capture_draft_snapshot()) == _semantic_snapshot(
+        left_snap
+    )

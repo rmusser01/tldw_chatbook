@@ -701,3 +701,40 @@ async def test_before_key_callback_runs_before_consumption_and_skips_escape():
         assert app.submits == 1
         assert app.submit_voice_flags == [True]
         assert app.chords == ["escape"]
+
+
+@pytest.mark.asyncio
+async def test_empty_clipboard_paste_is_noop_and_paste_chip_suppresses_ghost_text():
+    """Empty clipboard Ctrl+V causes zero edit churn; staged PasteChips suppress ghost text."""
+    intercepted: list[str] = []
+    controller = ConsoleDraftController(history=["fix the tests"])
+    app = _DraftHarnessApp(text="", controller=controller)
+    async with app.run_test(size=(60, 20)) as pilot:
+        editor = app.editor
+        editor._paste_interceptor = lambda text: (intercepted.append(text), True)[1]
+        await pilot.pause()
+
+        # Empty clipboard Ctrl+V returns early without interceptor or edit_serial bump
+        serial_before = controller.edit_serial
+        app.copy_to_clipboard("")
+        await pilot.press("ctrl+v")
+        await pilot.pause()
+        assert intercepted == []
+        assert controller.edit_serial == serial_before
+        assert editor.text == ""
+
+        # Typing matching prefix shows ghost_text; staging a PasteChip suppresses it cleanly
+        await pilot.press("f", "i")
+        await pilot.pause()
+        assert editor.ghost_text == "x the tests"
+
+        editor.load_text("")
+        controller.stage_paste_or_file("LARGE CHIP PAYLOAD", origin="paste", insert_anchor=0)
+        await pilot.press("f", "i")
+        await pilot.pause()
+        assert editor.text == "fi"
+        assert editor.ghost_text == ""
+        await pilot.press("right")
+        await pilot.pause()
+        assert editor.text == "fi"
+        assert app.ghost_accepts == []

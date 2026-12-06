@@ -347,8 +347,8 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     # the sync tick pushes the Release rows (Console_Modules/agent.py).
     # Lowered for ADR-210 Step 1 (Task 7): retired header speech switches and composer collapse handlers.
     # Lowered 2026-12-05 by Phase 2 Final Fix Wave: localized cold modal/citation imports and folded footer/reason chrome helpers.
-    # Lowered for ADR-375 Task 12: cut over ConsoleComposerBar to native ConsoleDraftTextArea and moved dispatch/paste helpers to composer_dispatch_gate.py.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24244, 738),
+    # Lowered for ADR-375 Task 12 & Phase 3 Final Fix Wave: cut over ConsoleComposerBar to native ConsoleDraftTextArea, moved dispatch/paste helpers to composer_dispatch_gate.py, and dismissed popovers on F6/Shift+F6 (exact measurement 24,239 / 738).
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24239, 738),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.

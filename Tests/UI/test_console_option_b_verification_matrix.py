@@ -25,7 +25,9 @@ from Tests.UI.test_theme_contrast import (
     _resolve_color,
 )
 from tldw_chatbook.Chat.console_raw_cli import RawCliRuntime
+from tldw_chatbook.Chat.prompt_history import PromptHistory
 from tldw_chatbook.UI.Console_Modules.draft_controller import (
+    ComposerTransactionValidationError,
     ConsoleDraftController,
     classify_console_raw_draft,
 )
@@ -149,6 +151,15 @@ async def test_option_b_five_viewport_geometry_paste_chips_tab_and_popup(
             assert composer.region.bottom <= footer.region.y
             assert transcript.region.height >= 10
             assert editor.region.height <= composer.effective_max_draft_rows()
+        elif size == (100, 30):
+            # 7-line draft at (100, 30) (max_rows=3) scrolled to middle row shows both ↑ and ↓ cues
+            composer.load_draft("\n".join(f"line {i}" for i in range(1, 8)))
+            editor.move_cursor((3, 0))
+            await pilot.pause(0.1)
+            overflow = composer.query_one("#console-draft-overflow", Static)
+            assert overflow.display is True
+            overflow_plain = str(getattr(overflow.content, "plain", overflow.content))
+            assert "↑ +" in overflow_plain and "↓ +" in overflow_plain
 
         # Large paste -> PASTE_CHIP in DeckTray (no blank first line), Ctrl+E expands exact payload
         composer.load_draft("")
@@ -206,7 +217,7 @@ async def test_option_b_five_viewport_geometry_paste_chips_tab_and_popup(
             assert transcript.region.height >= 9
             assert editor.region.height <= composer.effective_max_draft_rows()
 
-        # Control Deck Tab walk: leaf controls only, zero container stops
+        # Control Deck Tab & Shift+Tab walk: leaf controls only, zero container stops
         composer.focus()
         await pilot.pause(0.05)
         visited: list[str] = []
@@ -225,7 +236,45 @@ async def test_option_b_five_viewport_geometry_paste_chips_tab_and_popup(
             if cur.id:
                 visited.append(cur.id)
         assert "console-composer-menu" in visited
+        assert any(cid in {"console-send-message", "console-dictation"} for cid in visited)
         assert any(cid.startswith("console-deck-") for cid in visited)
+
+        visited_back: list[str] = []
+        for _ in range(12):
+            await pilot.press("shift+tab")
+            await pilot.pause(0.02)
+            cur = css_host.focused
+            assert cur is not None
+            assert cur is not composer
+            assert cur is not tray
+            assert cur.id != "console-composer-expanded"
+            if cur is start_focus:
+                break
+            if cur.id:
+                visited_back.append(cur.id)
+        assert "console-composer-menu" in visited_back
+        assert any(cid in {"console-send-message", "console-dictation"} for cid in visited_back)
+        assert any(cid.startswith("console-deck-") for cid in visited_back)
+
+        # F6 / Shift+F6 pane walk + auto-dismissal of open command drawer
+        await pilot.press("f6")
+        await pilot.pause(0.05)
+        assert console._console_workbench_focus_id_for_widget(css_host.focused) == "console-top-bar"
+        await pilot.press("shift+f6")
+        await pilot.pause(0.05)
+        assert css_host.focused is editor
+
+        await pilot.click("#console-composer-menu")
+        await pilot.pause(0.05)
+        drawer = console.query_one("#console-command-drawer")
+        assert drawer.is_open is True
+        await pilot.press("f6")
+        await pilot.pause(0.05)
+        assert drawer.is_open is False
+        assert console._console_workbench_focus_id_for_widget(css_host.focused) == "console-top-bar"
+        await pilot.press("shift+f6")
+        await pilot.pause(0.05)
+        assert css_host.focused is editor
 
         # Clickable slash command popup without tray/chips occlusion (with visible tray item)
         from tldw_chatbook.Chat.console_live_work import ConsoleLiveWorkLaunch
@@ -309,13 +358,15 @@ async def test_option_b_five_theme_contrast_no_color_and_ascii_chrome(
                 await pilot.pause(0.05)
                 assert editor.visible is True
 
-            # Stage multiline + overflow + PASTE_CHIP + Raw CLI under pure ASCII
-            composer.load_draft("line 1\nline 2\nline 3\nline 4\nline 5")
+            # Stage 7-line multiline overflow at (100, 30) (max_rows=3) scrolled to middle row under pure ASCII
+            composer.load_draft("\n".join(f"line {i}" for i in range(1, 8)))
+            editor.move_cursor((3, 0))
             await pilot.pause(0.1)
             overflow = composer.query_one("#console-draft-overflow", Static)
-            if overflow.display:
-                overflow_plain = str(getattr(overflow.content, "plain", overflow.content))
-                assert all(ord(ch) < 128 for ch in overflow_plain), overflow_plain
+            assert overflow.display is True
+            overflow_plain = str(getattr(overflow.content, "plain", overflow.content))
+            assert "^ +" in overflow_plain and "v +" in overflow_plain
+            assert all(ord(ch) < 128 for ch in overflow_plain), overflow_plain
 
             composer.load_draft("")
             css_host.post_message(Paste("\n" + "z" * 860))
@@ -362,7 +413,9 @@ async def test_option_b_five_theme_contrast_no_color_and_ascii_chrome(
             await pilot.press("escape")
             await pilot.pause(0.05)
 
-        # NO_COLOR=1 pass
+        set_ascii_glyph_mode(False)
+
+        # NO_COLOR=1 pass covering draft, DeckTray, StatusChips, and CommandDrawer
         monkeypatch.setenv("NO_COLOR", "1")
         _app2, host2 = _ready_host()
         css_host2 = _CssConsoleHarness(host2.app_instance)
@@ -370,9 +423,41 @@ async def test_option_b_five_theme_contrast_no_color_and_ascii_chrome(
             console2 = await _settled_console(css_host2, pilot2)
             composer2 = console2.query_one("#console-native-composer", ConsoleComposerBar)
             ed2 = composer2.query_one("#console-draft-input", ConsoleDraftTextArea)
+            tray2 = console2.query_one("#console-deck-tray", ConsoleDeckTray)
+            chips2 = console2.query_one("#console-status-chips")
+
+            assert "nocolor" in css_host2.pseudo_classes
             await pilot2.press("o", "k")
             await pilot2.pause(0.05)
             assert ed2.text == "ok"
+
+            css_host2.post_message(Paste("NO_COLOR_" + "n" * 600))
+            await pilot2.pause(0.1)
+            assert tray2.display is True
+            assert len(composer2.deck_tray_paste_chips()) == 1
+            tray2_text = " ".join(
+                str(getattr(node.content, "plain", node.content))
+                for node in tray2.query(Static)
+            )
+            assert "Pasted text" in tray2_text
+
+            assert chips2.display is True
+            assert chips2.rendered_plain_text().strip()
+
+            await pilot2.click("#console-composer-menu")
+            await pilot2.pause(0.05)
+            drawer2 = console2.query_one("#console-command-drawer")
+            assert drawer2.is_open is True
+            assert drawer2.visible_action_ids()
+            drawer2_labels = [
+                str(getattr(node.content, "plain", node.content))
+                for node in drawer2.query(Static)
+                if node.display
+            ]
+            assert any(label.strip() for label in drawer2_labels)
+            await pilot2.press("escape")
+            await pilot2.pause(0.05)
+            assert drawer2.is_open is False
     finally:
         set_ascii_glyph_mode(False)
 
@@ -588,3 +673,164 @@ async def test_option_b_voice_barge_in_before_consumption_and_escape_priority(
         assert hf_keys == 3
         assert rt_keys == ["x", "backspace", "enter"]
         assert editor.has_focus is True
+
+
+@pytest.mark.asyncio
+async def test_option_b_mounted_anchor_cursor_side_snapshot_staleness_and_restore() -> None:
+    """Important 1: mounted caret left of anchored PasteChip stays exact across snapshot/staleness/restore."""
+    _app, host = _ready_host()
+    css_host = _CssConsoleHarness(host.app_instance)
+
+    async with css_host.run_test(size=(140, 42)) as pilot:
+        console = await _settled_console(css_host, pilot)
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        composer.focus()
+        await pilot.pause(0.05)
+
+        composer.load_draft("hello world")
+        composer.set_cursor_index(6)
+        payload = "ANCHORED_" + ("A" * 600)
+        css_host.post_message(Paste(payload))
+        await pilot.pause(0.1)
+        assert composer.cursor_index == 6 + len(payload)
+
+        # Step left across chip boundary -> caret sits left of chip (index 6)
+        await pilot.press("left")
+        await pilot.pause(0.05)
+        assert composer.cursor_index == 6
+        assert composer._cursor_canon_override == 6
+
+        left_snap = composer.capture_draft_snapshot()
+        assert left_snap.cursor_index == composer.cursor_index == 6
+
+        # Stepping right across chip boundary invalidates staleness on validate, apply & replace
+        await pilot.press("right")
+        await pilot.pause(0.05)
+        assert composer.cursor_index == 6 + len(payload)
+        proj = composer.project_snapshot_for_model(left_snap, request_nonce="mounted-side-1")
+        rewritten = proj.text.replace("hello", "hi")
+
+        with pytest.raises(ComposerTransactionValidationError, match="stale"):
+            composer.validate_improvement(left_snap, rewritten)
+        with pytest.raises(ComposerTransactionValidationError, match="stale"):
+            composer.apply_improvement(left_snap, rewritten)
+        with pytest.raises(ComposerTransactionValidationError, match="stale"):
+            composer.replace_snapshot_as_paste(left_snap, "replacement")
+
+        # restore_snapshot restores exact left caret side on mounted composer & editor
+        composer.restore_snapshot(left_snap)
+        await pilot.pause(0.05)
+        assert composer.cursor_index == 6
+        assert composer._cursor_canon_override == 6
+        assert editor.cursor_location == (0, 6)
+        restored = composer.capture_draft_snapshot()
+        assert (
+            restored.segments,
+            restored.cursor_index,
+            restored.selection,
+            restored.edit_serial,
+        ) == (
+            left_snap.segments,
+            left_snap.cursor_index,
+            left_snap.selection,
+            left_snap.edit_serial,
+        )
+
+
+@pytest.mark.asyncio
+async def test_option_b_mounted_paste_chip_suppresses_ghost_completion_and_right_key() -> None:
+    """Important 2: staging a PasteChip clears ghost_text and Right never accepts false completion."""
+    _app, host = _ready_host()
+    css_host = _CssConsoleHarness(host.app_instance)
+
+    async with css_host.run_test(size=(140, 42)) as pilot:
+        console = await _settled_console(css_host, pilot)
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        history = PromptHistory("/nonexistent/prompt_history.jsonl")
+        history._entries = [{"input": "fix the tests", "timestamp": 0.0}]
+        history._loaded = True
+        composer.set_prompt_history(history)
+        composer.focus()
+        await pilot.pause(0.05)
+
+        await pilot.press("f", "i")
+        await pilot.pause(0.05)
+        assert editor.ghost_text == "x the tests"
+
+        payload = "LARGE_PASTE_" + ("G" * 600)
+        css_host.post_message(Paste(payload))
+        await pilot.pause(0.1)
+        assert len(composer.deck_tray_paste_chips()) == 1
+        assert editor.ghost_text == ""
+        assert composer.accept_ghost_text() is False
+
+        await pilot.press("right")
+        await pilot.pause(0.05)
+        assert "x the tests" not in composer.draft_text()
+        assert composer.draft_text() == "fi" + payload
+
+        # Moving left then right steps cleanly across the chip without ghost completion
+        await pilot.press("left")
+        await pilot.pause(0.05)
+        assert composer.cursor_index == 2
+        assert editor.ghost_text == ""
+        await pilot.press("right")
+        await pilot.pause(0.05)
+        assert composer.cursor_index == 2 + len(payload)
+        assert composer.draft_text() == "fi" + payload
+
+
+@pytest.mark.asyncio
+async def test_option_b_f6_and_shift_f6_dismiss_open_drawer_and_voice_popover() -> None:
+    """Important 3: F6 / Shift+F6 dismiss open CommandDrawer and ActionPopover while moving pane focus."""
+    _app, host = _ready_host()
+    css_host = _CssConsoleHarness(host.app_instance)
+
+    async with css_host.run_test(size=(140, 42)) as pilot:
+        console = await _settled_console(css_host, pilot)
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        drawer = console.query_one("#console-command-drawer")
+        voice_pop = console.query_one("#console-voice-popover")
+
+        # 1. CommandDrawer + F6 -> dismisses drawer and moves focus to top bar
+        await pilot.click("#console-composer-menu")
+        await pilot.pause(0.05)
+        assert drawer.is_open is True
+        await pilot.press("f6")
+        await pilot.pause(0.05)
+        assert drawer.is_open is False
+        assert console._console_workbench_focus_id_for_widget(css_host.focused) == "console-top-bar"
+
+        # 2. CommandDrawer + Shift+F6 -> dismisses drawer and returns focus cleanly to workbench
+        composer.focus()
+        await pilot.pause(0.05)
+        await pilot.press("alt+.")
+        await pilot.pause(0.05)
+        assert drawer.is_open is True
+        await pilot.press("shift+f6")
+        await pilot.pause(0.05)
+        assert drawer.is_open is False
+        assert css_host.focused is editor
+
+        # 3. ConsoleVoicePopover + F6 -> dismisses popover and moves focus to top bar
+        await pilot.click("#console-dictation-menu-trigger")
+        await pilot.pause(0.05)
+        assert voice_pop.is_open is True
+        await pilot.press("f6")
+        await pilot.pause(0.05)
+        assert voice_pop.is_open is False
+        assert console._console_workbench_focus_id_for_widget(css_host.focused) == "console-top-bar"
+
+        # 4. ConsoleVoicePopover + Shift+F6 -> dismisses popover and focuses composer
+        composer.focus()
+        await pilot.pause(0.05)
+        await pilot.click("#console-dictation-menu-trigger")
+        await pilot.pause(0.05)
+        assert voice_pop.is_open is True
+        await pilot.press("shift+f6")
+        await pilot.pause(0.05)
+        assert voice_pop.is_open is False
+        assert css_host.focused is editor

@@ -554,6 +554,22 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
             self._active_from_paste = prev_paste
             self._active_replaces_selection = prev_sel
 
+    def _sync_ghost_from_controller(
+        self, controller: Any, cursor_location: Location
+    ) -> None:
+        """Sync italic ghost completion from ``controller``, suppressing when chips exist."""
+        if (
+            controller is not None
+            and getattr(controller, "_history", None) is not None
+            and not getattr(controller, "paste_chips", ())
+        ):
+            self.ghost_text = controller.ghost_suffix(
+                self.text,
+                cursor_at_end=(cursor_location == self.document.end),
+            )
+        else:
+            self.ghost_text = ""
+
     def _sync_controller_after_edit(self) -> None:
         self._history_navigating = False
         controller = self._controller
@@ -569,13 +585,7 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
             from_paste=self._active_from_paste,
             replaces_selection=self._active_replaces_selection,
         )
-        if getattr(controller, "_history", None) is not None:
-            self.ghost_text = controller.ghost_suffix(
-                self.text,
-                cursor_at_end=(self.cursor_location == self.document.end),
-            )
-        else:
-            self.ghost_text = ""
+        self._sync_ghost_from_controller(controller, self.cursor_location)
 
     def load_draft_text(
         self,
@@ -624,11 +634,7 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         self.ghost_text = ""
         if self._controller is not None and not prev_suppress:
             self._controller.load_text(text, cursor_loc=self.cursor_location)
-            if getattr(self._controller, "_history", None) is not None:
-                self.ghost_text = self._controller.ghost_suffix(
-                    self.text,
-                    cursor_at_end=(self.cursor_location == self.document.end),
-                )
+            self._sync_ghost_from_controller(self._controller, self.cursor_location)
         self._sync_auto_height()
         self._reconcile_scroll_after_mutation()
         self._emit_overflow_if_changed()
@@ -702,13 +708,7 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
                     controller._cursor_loc = selection.end
                 if selection.end != (0, 1):
                     controller.clear_raw_cli_stage_one()
-                if getattr(controller, "_history", None) is not None:
-                    self.ghost_text = controller.ghost_suffix(
-                        self.text,
-                        cursor_at_end=(selection.end == self.document.end),
-                    )
-                else:
-                    self.ghost_text = ""
+                self._sync_ghost_from_controller(controller, selection.end)
             if self._selection_moved_callback is not None:
                 self._selection_moved_callback()
         self._emit_overflow_if_changed()
@@ -843,6 +843,8 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         if self.read_only:
             return
         clipboard = self.app.clipboard
+        if not clipboard:
+            return
         if self._paste_interceptor is not None and self._paste_interceptor(clipboard):
             return
         self._intercept_or_paste_text(clipboard)
@@ -1017,6 +1019,7 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
             not select
             and not self.read_only
             and self.ghost_text
+            and not getattr(self._controller, "paste_chips", ())
             and not self.selected_text
             and self.cursor_location == self.document.end
         ):
@@ -1112,6 +1115,7 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
 
         if (
             not self.ghost_text
+            or getattr(self._controller, "paste_chips", ())
             or self.selected_text
             or self.cursor_location != self.document.end
         ):

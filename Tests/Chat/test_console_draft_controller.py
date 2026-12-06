@@ -461,6 +461,27 @@ def test_ghost_suffix_contract() -> None:
     assert ctrl.ghost_suffix("! ", cursor_at_end=True) == ""
     assert ctrl.ghost_suffix("! l", cursor_at_end=True) == ""
 
+    # Raw CLI armed state suppresses implicit ghost_suffix() while explicit current_text checks prefix itself
+    ctrl.apply_text_edit("!", (0, 1), typed_key="!")
+    ctrl.apply_text_edit("! ", (0, 2), typed_key="space")
+    ctrl.apply_text_edit("! l", (0, 3), typed_key="l")
+    assert ctrl.raw_cli_prefix_typed is True
+    assert ctrl.ghost_suffix() == ""
+    assert ctrl.ghost_suffix("fi", cursor_at_end=True) == "x the tests"
+
+    # Staged PasteChips (paste or file) always suppress ghost_suffix()
+    ctrl.load_text("fi", cursor_loc=(0, 2))
+    assert ctrl.ghost_suffix() == "x the tests"
+    chip = ctrl.stage_paste_or_file("BIG PASTE PAYLOAD", origin="paste", insert_anchor=2)
+    assert ctrl.ghost_suffix() == ""
+    assert ctrl.ghost_suffix("fi", cursor_at_end=True) == ""
+    assert ctrl.remove_paste_chip(chip.chip_id) == chip
+    assert ctrl.ghost_suffix() == "x the tests"
+
+    ctrl.stage_paste_or_file("SECRET FILE", origin="file", label="secret.txt", insert_anchor=0)
+    assert ctrl.ghost_suffix() == ""
+    assert ctrl.ghost_suffix("fi", cursor_at_end=True) == ""
+
 
 def _arm_raw_cli(ctrl: ConsoleDraftController, suffix: str = "") -> None:
     ctrl.load_text("")
@@ -644,3 +665,42 @@ def test_apply_improvement_reports_staleness_before_hmac_check_for_foreign_file_
             expected_projection=other_proj,
             improved_text=other_proj.text.replace("Inspect", "Review"),
         )
+
+
+def test_controller_snapshot_honors_explicit_cursor_index_across_chip_boundary() -> None:
+    ctrl = ConsoleDraftController()
+    ctrl.apply_text_edit("hello world", (0, 6))
+    ctrl.stage_paste_or_file("CHIP_BODY", origin="paste", insert_anchor=6)
+
+    # Explicit cursor_index=6 sits left of chip while _canonical_cursor_index() snaps right (15)
+    left_snap = ctrl.capture_improvement_snapshot(cursor_index=6)
+    assert left_snap.cursor_index == 6
+    assert ctrl.capture_improvement_snapshot(cursor_index=999).cursor_index == len(
+        ctrl.canonical_text()
+    )
+    with pytest.raises(ComposerTransactionValidationError):
+        ctrl.capture_improvement_snapshot(cursor_index=True)  # type: ignore[arg-type]
+
+    # Moving across the chip boundary invalidates staleness on apply & replace
+    proj = ctrl.project_for_model(left_snap, request_nonce="cursor-side-1")
+    with pytest.raises(ComposerTransactionValidationError, match="stale"):
+        ctrl.apply_improvement(
+            expected_snapshot=left_snap,
+            expected_projection=proj,
+            improved_text=proj.text.replace("hello", "hi"),
+            current_cursor_index=15,
+        )
+    with pytest.raises(ComposerTransactionValidationError, match="stale"):
+        ctrl.replace_snapshot_as_paste(left_snap, "replacement", current_cursor_index=15)
+
+    # Matching current_cursor_index succeeds, and undo_improvement preserves exact left cursor_index
+    applied = ctrl.apply_improvement(
+        expected_snapshot=left_snap,
+        expected_projection=proj,
+        improved_text=proj.text.replace("hello", "hi"),
+        current_cursor_index=6,
+    )
+    assert applied.cursor_index == len(ctrl.canonical_text())
+    undone = ctrl.undo_improvement()
+    assert undone is not None
+    assert undone.cursor_index == 6

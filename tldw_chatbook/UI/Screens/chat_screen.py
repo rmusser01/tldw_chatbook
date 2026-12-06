@@ -4623,6 +4623,7 @@ class ChatScreen(BaseAppScreen):
         """Move focus to the next visible Console Workbench pane."""
         if self._focus_console_setup_modal_if_blocking():
             return
+        action_popovers.dismiss_action_popovers(self, restore_focus=False)
         hidden = {
             pane_id
             for pane_id in CONSOLE_FOCUS_REGISTRY.pane_order
@@ -4638,6 +4639,7 @@ class ChatScreen(BaseAppScreen):
         """Move focus to the previous visible Console Workbench pane."""
         if self._focus_console_setup_modal_if_blocking():
             return
+        action_popovers.dismiss_action_popovers(self, restore_focus=False)
         hidden = {
             pane_id
             for pane_id in CONSOLE_FOCUS_REGISTRY.pane_order

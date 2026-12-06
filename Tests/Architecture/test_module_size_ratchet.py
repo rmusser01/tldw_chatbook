@@ -1055,8 +1055,8 @@ _BUDGETS: dict[str, int] = {
     # visual style when the bar's background moves.
     # Lowered for ADR-210 Step 1 (Task 7): retired collapse subtree, idle nag, and Send | $.
     # Lowered for ADR-375 Task 10: moved pure draft/ADR-094/ADR-297 domain types & validation to draft_controller.py.
-    # Lowered for ADR-375 Task 12: cut over to native ConsoleDraftTextArea and retired legacy Static wrap/caret/blink/hit-test code (< 4,000 guard threshold; exact measurement 3,756).
-    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 3756,
+    # Lowered for ADR-375 Task 12 & Phase 3 Final Fix Wave: cut over to native ConsoleDraftTextArea, retired legacy Static editor, and deduplicated ghost sync (< 4,000 guard threshold; exact measurement 3,747).
+    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 3747,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
     # PR3312 integration: explicit user size waiver; measured 2026-11-01.

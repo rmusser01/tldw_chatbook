@@ -1033,19 +1033,8 @@ class ConsoleComposerBar(Horizontal):
 
     def _sync_ghost_text_on_editor(self) -> None:
         editor = self._draft_editor_or_none()
-        if editor is None:
-            return
-        ctrl = self._controller_or_init()
-        if (
-            self._prompt_history is None
-            or not self.draft_has_focus
-            or self.has_text_selection()
-            or ctrl.history_index < 0
-        ):
-            editor.ghost_text = ""
-            return
-        at_end = ctrl.cursor_loc == _offset_to_cursor_loc(ctrl.text, len(ctrl.text))
-        editor.ghost_text = ctrl.ghost_suffix(ctrl.text, cursor_at_end=at_end)
+        if editor is not None:
+            editor.ghost_text = self._ghost_suffix() if self.draft_has_focus else ""
 
     def _sync_editor_from_controller(
         self,
@@ -1057,16 +1046,11 @@ class ConsoleComposerBar(Horizontal):
         ctrl = self._controller_or_init()
         editor = self._draft_editor_or_none()
         if editor is not None:
-            ghost = ""
-            if (
-                self._prompt_history is not None
-                and self.draft_has_focus
-                and not self.has_text_selection()
-                and ctrl.history_index == 0
-                and not history_navigating
-            ):
-                at_end = ctrl.cursor_loc == _offset_to_cursor_loc(ctrl.text, len(ctrl.text))
-                ghost = ctrl.ghost_suffix(ctrl.text, cursor_at_end=at_end)
+            ghost = (
+                self._ghost_suffix()
+                if (self.draft_has_focus and not history_navigating)
+                else ""
+            )
             editor.load_draft_text(
                 ctrl.text,
                 cursor_location=ctrl.cursor_loc,
@@ -1222,6 +1206,7 @@ class ConsoleComposerBar(Horizontal):
                 history_navigating=history_navigating, suppress_changed=suppress_changed
             )
         else:
+            self._sync_ghost_text_on_editor()
             self._notify_authored_draft_observer()
         self._sync_deck_tray_if_chips_changed()
         self._sync_interaction_classes()
@@ -2038,10 +2023,16 @@ class ConsoleComposerBar(Horizontal):
             rewritten_model_text,
         )
 
+    def _snapshot_cursor_index(self) -> int | None:
+        return self.cursor_index if self._cursor_canon_override is not None else None
+
     def capture_draft_snapshot(self) -> ComposerDraftSnapshot:
         """Capture an exact SHA-256-sealed snapshot of the current draft state."""
         ctrl = self._controller_or_init()
-        return ctrl.capture_improvement_snapshot(selection=self._current_selection())
+        return ctrl.capture_improvement_snapshot(
+            selection=self._current_selection(),
+            cursor_index=self._snapshot_cursor_index(),
+        )
 
     def project_snapshot_for_model(
         self,
@@ -2062,7 +2053,9 @@ class ConsoleComposerBar(Horizontal):
         rewritten_model_text: str,
     ) -> None:
         self._controller_or_init()._assert_live_snapshot(
-            snapshot, current_selection=self._current_selection()
+            snapshot,
+            current_selection=self._current_selection(),
+            current_cursor_index=self._snapshot_cursor_index(),
         )
         self._validated_apply_parts(snapshot, rewritten_model_text)
 
@@ -2076,6 +2069,7 @@ class ConsoleComposerBar(Horizontal):
             snapshot,
             rewritten_model_text,
             current_selection=self._current_selection(),
+            current_cursor_index=self._snapshot_cursor_index(),
         )
         if applied is None:
             return None
@@ -2098,6 +2092,7 @@ class ConsoleComposerBar(Horizontal):
             snapshot,
             text,
             current_selection=self._current_selection(),
+            current_cursor_index=self._snapshot_cursor_index(),
             collapse_large_pastes_enabled=self.collapse_large_pastes_enabled,
         )
         if applied is None:
@@ -2857,6 +2852,7 @@ class ConsoleComposerBar(Horizontal):
             self._prompt_history is None
             or ctrl.history_index != 0
             or self.has_text_selection()
+            or ctrl.paste_chips
         ):
             return ""
         at_end = ctrl.cursor_loc == _offset_to_cursor_loc(ctrl.text, len(ctrl.text))
