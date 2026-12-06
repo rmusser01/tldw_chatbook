@@ -311,6 +311,13 @@ async def _replay_message(
                     if original_assistant_id
                     else "Mix-ins are unavailable; draft kept."
                 )
+            if session.tool_overrides.blocks_send:
+                from .console_tool_overrides import tool_override_send_refusal_reason
+
+                return refused(
+                    tool_override_send_refusal_reason(session.tool_overrides)
+                    or "Tool overrides are unavailable before resending."
+                )
             configuration = replace(
                 controller.resolve_turn_configuration_snapshot(session_id),
                 prompt_mixins=mixins,

@@ -68,6 +68,10 @@ from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSessionSettings,
     default_console_session_settings,
 )
+from tldw_chatbook.Chat.console_tool_overrides import (
+    ConsoleSessionToolOverrides,
+    ToolOverrideReadStatus,
+)
 from tldw_chatbook.Chat.message_metadata import MessageMetadata
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
 from tldw_chatbook.Utils.timestamps import as_utc
@@ -524,6 +528,9 @@ class ConsoleConversationHydrationData:
     generation_rows: dict[str, Any] | None = field(repr=False)
     mixin_preferences: MixinPreferenceRead | None = field(default=None, repr=False)
     mixin_usage_counts: dict[str, int | None] = field(default_factory=dict, repr=False)
+    tool_overrides: ConsoleSessionToolOverrides | None = field(
+        default=None, repr=False
+    )
 
 
 async def prepare_console_session_data(
@@ -621,6 +628,30 @@ async def prepare_console_session_data(
                         )
                     except Exception:  # noqa: BLE001 - unknown/corrupt raw markers cannot imply legacy.
                         mixin_counts[message_id] = None
+            tool_overrides = ConsoleSessionToolOverrides()
+            override_reader = getattr(
+                persistence, "get_conversation_tool_overrides", None
+            )
+            if callable(override_reader):
+                try:
+                    loaded_overrides = override_reader(conversation_id)
+                except Exception as exc:  # noqa: BLE001 - fail closed on unreadable tool overrides.
+                    tool_overrides = ConsoleSessionToolOverrides(
+                        read_status=ToolOverrideReadStatus.CORRUPT,
+                        error_detail=(
+                            "Failed to read stored tool overrides "
+                            f"({type(exc).__name__})."
+                        ),
+                    )
+                else:
+                    tool_overrides = (
+                        loaded_overrides
+                        if isinstance(loaded_overrides, ConsoleSessionToolOverrides)
+                        else ConsoleSessionToolOverrides(
+                            read_status=ToolOverrideReadStatus.CORRUPT,
+                            error_detail="Invalid tool overrides returned by persistence.",
+                        )
+                    )
             return ConsoleConversationHydrationData(
                 conversation_id,
                 tuple(nodes),
@@ -630,6 +661,7 @@ async def prepare_console_session_data(
                 generation_rows,
                 mixin_preferences,
                 mixin_counts,
+                tool_overrides,
             )
         finally:
             if threaded:
@@ -804,6 +836,7 @@ async def hydrate_console_session(
         user_display_name_override=roleplay_context.user_name_override,
         character_system_template=roleplay_context.character_system_template,
         **({"prepared_data": prepared_data} if prepared_data is not None else {}),
+        defer_tool_overrides_hydration=prepared_data is None,
         activate=False,
         prepare_progress=False,
     )
@@ -822,6 +855,8 @@ async def hydrate_console_session(
         except MessageError:
             pass  # Saved report refusal does not invalidate the native chat.
         await store.hydrate_session_library_policy(session.id)
+        if prepared_data is None:
+            await store.hydrate_tool_overrides(session.id)
         await store.reconcile_pending_workspace_projection(session.id)
         if activate:
             store.switch_session(session.id)

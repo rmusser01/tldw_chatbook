@@ -6226,6 +6226,26 @@ class ConsoleChatController:
                     self.prompt_queue_registry.snapshot(session_id),
                     detail=validation_error,
                 )
+            session = next(
+                (item for item in self.store.sessions() if item.id == session_id),
+                None,
+            )
+            if (
+                configuration is None
+                and session is not None
+                and session.tool_overrides.blocks_send
+            ):
+                from .console_tool_overrides import tool_override_send_refusal_reason
+
+                refusal = (
+                    tool_override_send_refusal_reason(session.tool_overrides)
+                    or "Tool overrides are unavailable before queuing."
+                )
+                return PromptQueueMutationResult(
+                    QueueMutationStatus.INVALID,
+                    self.prompt_queue_registry.snapshot(session_id),
+                    detail=refusal,
+                )
             captured_mixins = None
             mixin_current = None
             if configuration is None:
@@ -10018,6 +10038,14 @@ class ConsoleChatController:
             )
         if validation_error is not None:
             return self._block(session.id, validation_error)
+        if resumed_preparation is None and session.tool_overrides.blocks_send:
+            from .console_tool_overrides import tool_override_send_refusal_reason
+
+            return self._block(
+                session.id,
+                tool_override_send_refusal_reason(session.tool_overrides)
+                or "Tool overrides are unavailable before sending.",
+            )
         configuration = (
             resumed_preparation.execution_context.configuration
             if resumed_preparation is not None

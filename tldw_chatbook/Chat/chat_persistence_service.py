@@ -110,6 +110,10 @@ from tldw_chatbook.Chat.console_speech_preferences import (
     merge_console_speech_preferences,
     parse_console_speech_preferences,
 )
+from tldw_chatbook.Chat.console_tool_overrides import (
+    ConsoleSessionToolOverrides,
+    ToolOverrideConflictError,
+)
 from tldw_chatbook.Chat.conversation_local_marks_service import (
     ConversationLocalMarksService,
 )
@@ -1270,6 +1274,48 @@ class ChatPersistenceService:
                 cursor, conversation_id, expected_revision=expected_revision, value=value
             )
 
+    def get_conversation_tool_overrides(
+        self, conversation_id: str
+    ) -> ConsoleSessionToolOverrides:
+        """Read conversation-local tool overrides through the owned DB transaction."""
+        from tldw_chatbook.DB.console_tool_overrides import read_tool_overrides
+
+        with operation_owned_connection(self.db), self.db.transaction() as cursor:
+            return read_tool_overrides(cursor, conversation_id)
+
+    def save_conversation_tool_overrides(
+        self,
+        *,
+        conversation_id: str,
+        expected_revision: int,
+        value: ConsoleSessionToolOverrides,
+    ) -> ConsoleSessionToolOverrides:
+        """CAS-save conversation tool overrides in an immediate transaction."""
+        from tldw_chatbook.DB.console_tool_overrides import save_tool_overrides
+
+        with (
+            operation_owned_connection(self.db),
+            self.db.transaction(immediate=True) as cursor,
+        ):
+            return save_tool_overrides(
+                cursor,
+                conversation_id,
+                expected_revision=expected_revision,
+                value=value,
+            )
+
+    def reset_conversation_tool_overrides(
+        self, conversation_id: str
+    ) -> ConsoleSessionToolOverrides:
+        """Explicit recovery reset: delete stored overrides in an immediate transaction."""
+        from tldw_chatbook.DB.console_tool_overrides import reset_tool_overrides_row
+
+        with (
+            operation_owned_connection(self.db),
+            self.db.transaction(immediate=True) as cursor,
+        ):
+            return reset_tool_overrides_row(cursor, conversation_id)
+
     def save_conversation_mixin_attempt(
         self,
         conversation_id: str,
@@ -1865,6 +1911,7 @@ class ChatPersistenceService:
         conversation_kwargs: Mapping[str, object],
         context_policy_overrides: ConsoleContextPolicyOverrides | None = None,
         project_context_json: str | None = None,
+        tool_overrides: ConsoleSessionToolOverrides | None = None,
     ) -> ConsoleDispatchCheckpoint:
         """Atomically create/validate and accept one durable Console turn.
 
@@ -1879,6 +1926,11 @@ class ChatPersistenceService:
         """
 
         self.validate_workspace_target(**conversation_kwargs)
+        if tool_overrides is not None and (
+            type(tool_overrides) is not ConsoleSessionToolOverrides
+            or tool_overrides.blocks_send
+        ):
+            raise ToolOverrideConflictError("tool_override_invalid_argument")
         with self.db.transaction(immediate=True) as cursor:
             conversation = cursor.execute(
                 "SELECT deleted FROM conversations WHERE id = ?",
@@ -1917,6 +1969,17 @@ class ChatPersistenceService:
                 if project_context_json is not None:
                     self.db.set_conversation_console_project_context(
                         acceptance.conversation_id, project_context_json
+                    )
+                if tool_overrides is not None and tool_overrides.disabled_tools:
+                    from tldw_chatbook.DB.console_tool_overrides import (
+                        save_tool_overrides,
+                    )
+
+                    save_tool_overrides(
+                        cursor,
+                        acceptance.conversation_id,
+                        expected_revision=0,
+                        value=tool_overrides,
                     )
             else:
                 if conversation["deleted"]:
@@ -2030,9 +2093,15 @@ class ChatPersistenceService:
         contributions: Sequence[ConsolePromotionTransactionContribution] = (),
         trace_boundary: TraceForkBoundary | None = None,
         rule_adoption_session_id: str | None = None,
+        tool_overrides: ConsoleSessionToolOverrides | None = None,
     ) -> ConsoleLibraryPolicySnapshot:
         """Commit one temporary Console transcript and all Task-7 sidecars."""
         self.validate_workspace_target(**conversation_kwargs)
+        if tool_overrides is not None and (
+            type(tool_overrides) is not ConsoleSessionToolOverrides
+            or tool_overrides.blocks_send
+        ):
+            raise ToolOverrideConflictError("tool_override_invalid_argument")
         with self.db.transaction(immediate=True) as cursor:
             created_id = self.create_conversation(
                 conversation_id=conversation_id,
@@ -2091,6 +2160,15 @@ class ChatPersistenceService:
                 self.db.set_conversation_console_project_context(
                     conversation_id,
                     project_context_json,
+                )
+            if tool_overrides is not None and tool_overrides.disabled_tools:
+                from tldw_chatbook.DB.console_tool_overrides import save_tool_overrides
+
+                save_tool_overrides(
+                    cursor,
+                    conversation_id,
+                    expected_revision=0,
+                    value=tool_overrides,
                 )
             if rule_adoption_session_id is not None:
                 if self.response_rule_store is None:
@@ -2292,6 +2370,33 @@ class ChatPersistenceService:
                 target_id,
                 project_context_json,
             )
+            from tldw_chatbook.DB.console_tool_overrides import (
+                copy_tool_overrides_for_fork,
+                read_tool_overrides,
+                save_tool_overrides,
+            )
+
+            fork_tool_overrides = snapshot.configuration.tool_overrides
+            if fork_tool_overrides.blocks_send:
+                raise ToolOverrideConflictError("cannot_fork_corrupt_tool_overrides")
+            if snapshot.source_conversation_id is not None:
+                source_overrides = read_tool_overrides(
+                    cursor, snapshot.source_conversation_id
+                )
+                if source_overrides.blocks_send:
+                    raise ToolOverrideConflictError("cannot_fork_corrupt_tool_overrides")
+                if source_overrides.disabled_tools != fork_tool_overrides.disabled_tools:
+                    raise ValueError("Console fork source changed.")
+                copy_tool_overrides_for_fork(
+                    cursor, snapshot.source_conversation_id, target_id
+                )
+            elif fork_tool_overrides.disabled_tools:
+                save_tool_overrides(
+                    cursor,
+                    target_id,
+                    expected_revision=0,
+                    value=fork_tool_overrides,
+                )
             active_leaf = snapshot.messages[-1].persisted_message_id
             self.db.set_conversation_active_leaf(target_id, active_leaf)
         return ConsoleForkCommitResult(
@@ -2408,6 +2513,15 @@ class ChatPersistenceService:
             raise RuntimeError("Console fork target identity collision.")
         policy = self.console_library_policy_repository.read(target_id).durable_policy
         if policy is None:
+            raise RuntimeError("Console fork target identity collision.")
+        from tldw_chatbook.DB.console_tool_overrides import read_tool_overrides
+
+        existing_overrides = read_tool_overrides(cursor, target_id)
+        if (
+            existing_overrides.blocks_send
+            or existing_overrides.disabled_tools
+            != snapshot.configuration.tool_overrides.disabled_tools
+        ):
             raise RuntimeError("Console fork target identity collision.")
         return ConsoleForkCommitResult(
             conversation_id=target_id,

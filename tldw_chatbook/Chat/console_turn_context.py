@@ -407,6 +407,8 @@ class ConsoleTurnConfigurationSnapshot:
     #: The workspace's named permission profile this turn resolves tool
     #: gates under; ``"default"`` keeps the single-profile behavior.
     tool_policy_profile_id: str = "default"
+    #: Per-session narrow-only disabled canonical tool IDs frozen at Send receipt.
+    disabled_tools: frozenset[str] = field(default_factory=frozenset, repr=False)
     mcp_definition_capture: Literal["captured", "composition"] = "captured"
     recovery_user_origin: object | None = field(default=None, repr=False, compare=False)
 
@@ -513,6 +515,15 @@ class ConsoleTurnConfigurationSnapshot:
             "tool_policy_profile_id",
             str(self.tool_policy_profile_id or "default"),
         )
+        if not isinstance(
+            self.disabled_tools, (frozenset, set, tuple, list)
+        ) or any(type(item) is not str or not item for item in self.disabled_tools):
+            raise TypeError("disabled_tools must be a collection of non-empty strings")
+        object.__setattr__(
+            self,
+            "disabled_tools",
+            frozenset(self.disabled_tools),
+        )
 
     @classmethod
     def capture(
@@ -546,6 +557,7 @@ class ConsoleTurnConfigurationSnapshot:
         provider_payload_settings: Mapping[str, Any] | None = None,
         persona_policy_rules: Sequence[Mapping[str, Any]] | None = None,
         tool_policy_profile_id: str = "default",
+        disabled_tools: Sequence[str] | frozenset[str] | set[str] | None = None,
         mcp_definition_capture: Literal["captured", "composition"] = "captured",
     ) -> "ConsoleTurnConfigurationSnapshot":
         """Capture detached values from mutable application-owned sources."""
@@ -582,6 +594,7 @@ class ConsoleTurnConfigurationSnapshot:
             provider_payload_settings=provider_payload_settings or {},
             persona_policy_rules=tuple(persona_policy_rules or ()),
             tool_policy_profile_id=tool_policy_profile_id,
+            disabled_tools=frozenset(disabled_tools or ()),
             mcp_definition_capture=mcp_definition_capture,
         )
 
@@ -658,6 +671,7 @@ def _detached_configuration(
         provider_payload_settings=configuration.provider_payload_settings,
         persona_policy_rules=configuration.persona_policy_rules,
         tool_policy_profile_id=configuration.tool_policy_profile_id,
+        disabled_tools=configuration.disabled_tools,
         mcp_definition_capture=configuration.mcp_definition_capture,
     )
 
@@ -872,6 +886,11 @@ class ConsoleTurnExecutionContext:
     def tool_policy_profile_id(self) -> str:
         """Return the workspace's named permission profile for this turn."""
         return self.configuration.tool_policy_profile_id
+
+    @property
+    def disabled_tools(self) -> frozenset[str]:
+        """Return the frozen per-session narrow-only disabled tool keys."""
+        return self.configuration.disabled_tools
 
 
 def commit_fence_configuration(

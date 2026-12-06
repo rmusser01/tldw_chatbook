@@ -333,3 +333,25 @@ def reset_tool_overrides(
         revision=overrides.revision + 1,
         read_status=ToolOverrideReadStatus.ABSENT,
     )
+
+
+def tool_override_send_refusal_reason(
+    overrides: ConsoleSessionToolOverrides,
+) -> str | None:
+    """Return distinct fail-closed Send refusal copy when overrides block Send.
+
+    Args:
+        overrides: Session override snapshot to inspect.
+
+    Returns:
+        Actionable user-facing refusal message for ``UNHYDRATED`` or
+        ``CORRUPT`` states, or ``None`` when Send is not blocked.
+    """
+    if overrides.read_status is ToolOverrideReadStatus.UNHYDRATED:
+        return "Tool overrides are still loading; wait and Send again."
+    if overrides.read_status is ToolOverrideReadStatus.CORRUPT:
+        return (
+            "Stored tool overrides are corrupt; Recovery required — "
+            "reset tool overrides before sending."
+        )
+    return None

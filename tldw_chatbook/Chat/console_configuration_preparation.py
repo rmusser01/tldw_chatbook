@@ -440,6 +440,7 @@ def _configuration_session_identity(session):
         session.prompt_mixin_preferences.preferences.revision
         if session.prompt_mixin_preferences.preferences is not None
         else None,
+        getattr(session, "tool_overrides", None),
         session.settings,
     )
 

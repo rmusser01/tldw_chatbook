@@ -200,6 +200,12 @@ from ...Provider_Contract.thinking_blocks import normalize_thinking_history_poli
 from ...Chat.console_scratch_space import ConsoleScratchSnapshot
 from ...Chat.console_turn_context import ConsoleTurnConfigurationSnapshot
 from ...Chat.console_prompt_mixins import decode_mixin_preferences, encode_mixin_preferences
+from ...Chat.console_tool_overrides import (
+    MAX_DISABLED_TOOLS,
+    ConsoleSessionToolOverrides,
+    ToolOverrideReadStatus,
+    is_valid_canonical_tool_id,
+)
 from ...Chat.provider_catalog import provider_display_name
 from ...Chat.provider_readiness import provider_config_key
 from ...Character_Chat.visual_identity import (
@@ -6034,6 +6040,72 @@ class ConsoleSessionController:
     # -- Screen-state (de)serialization for one session ----------------------
 
     @staticmethod
+    def _restore_tool_overrides_state(
+        raw_overrides: object,
+    ) -> ConsoleSessionToolOverrides:
+        """Strictly deserialize serialized session tool overrides (fail closed)."""
+        if raw_overrides is None:
+            return ConsoleSessionToolOverrides()
+        if not isinstance(raw_overrides, dict):
+            return ConsoleSessionToolOverrides(
+                read_status=ToolOverrideReadStatus.CORRUPT,
+                error_detail="Serialized tool overrides must be a mapping.",
+            )
+        raw_status = raw_overrides.get("read_status")
+        raw_revision = raw_overrides.get("revision", 0)
+        raw_disabled = raw_overrides.get("disabled_tools", [])
+        raw_error = raw_overrides.get("error_detail")
+        if (
+            type(raw_revision) is not int
+            or raw_revision < 0
+            or raw_error is not None and not isinstance(raw_error, str)
+        ):
+            return ConsoleSessionToolOverrides(
+                read_status=ToolOverrideReadStatus.CORRUPT,
+                error_detail="Serialized tool override revision is invalid.",
+            )
+        try:
+            status = ToolOverrideReadStatus(raw_status)
+        except ValueError:
+            return ConsoleSessionToolOverrides(
+                read_status=ToolOverrideReadStatus.CORRUPT,
+                error_detail="Serialized tool override read_status is invalid.",
+            )
+        if status in {
+            ToolOverrideReadStatus.UNHYDRATED,
+            ToolOverrideReadStatus.CORRUPT,
+        }:
+            return ConsoleSessionToolOverrides(
+                read_status=status,
+                revision=raw_revision,
+                error_detail=raw_error,
+            )
+        if not isinstance(raw_disabled, list) or len(raw_disabled) > MAX_DISABLED_TOOLS:
+            return ConsoleSessionToolOverrides(
+                read_status=ToolOverrideReadStatus.CORRUPT,
+                error_detail="Serialized disabled tool list is invalid.",
+            )
+        if status is ToolOverrideReadStatus.ABSENT and raw_disabled:
+            return ConsoleSessionToolOverrides(
+                read_status=ToolOverrideReadStatus.CORRUPT,
+                error_detail="Absent serialized tool overrides cannot disable tools.",
+            )
+        seen: set[str] = set()
+        for entry in raw_disabled:
+            if not is_valid_canonical_tool_id(entry) or entry in seen:
+                return ConsoleSessionToolOverrides(
+                    read_status=ToolOverrideReadStatus.CORRUPT,
+                    error_detail=f"Invalid serialized tool override entry: {entry!r}",
+                )
+            seen.add(entry)
+        return ConsoleSessionToolOverrides(
+            disabled_tools=frozenset(seen),
+            revision=raw_revision,
+            read_status=status,
+            error_detail=raw_error,
+        )
+
+    @staticmethod
     def _console_session_to_state(session: ConsoleChatSession) -> dict[str, Any]:
         """Serialize one ConsoleChatSession for screen-state restoration.
 
@@ -6062,6 +6134,17 @@ class ConsoleSessionController:
                 else session.prompt_mixin_preferences.raw
             ),
             "prompt_mixin_durable_revision": session.prompt_mixin_durable_revision,
+            "tool_overrides": {
+                "disabled_tools": sorted(session.tool_overrides.disabled_tools),
+                "revision": session.tool_overrides.revision,
+                "read_status": session.tool_overrides.read_status.value,
+                **(
+                    {"error_detail": session.tool_overrides.error_detail}
+                    if session.tool_overrides.error_detail is not None
+                    else {}
+                ),
+            },
+            "tool_overrides_durable_revision": session.tool_overrides_durable_revision,
             "context_policy_overrides": session.context_policy_overrides.to_dict(),
             "thinking_history_policy": session.thinking_history_policy,
             "updated_at": session.updated_at,
@@ -6125,6 +6208,18 @@ class ConsoleSessionController:
             prompt_mixin_durable_revision=(raw_session.get("prompt_mixin_durable_revision", 0)
                 if type(raw_session.get("prompt_mixin_durable_revision", 0)) is int
                 and raw_session.get("prompt_mixin_durable_revision", 0) >= 0 else 0),
+            tool_overrides=ConsoleSessionController._restore_tool_overrides_state(
+                raw_session.get("tool_overrides")
+            ),
+            tool_overrides_durable_revision=(
+                raw_session.get("tool_overrides_durable_revision", 0)
+                if type(raw_session.get("tool_overrides_durable_revision", 0)) is int
+                and raw_session.get("tool_overrides_durable_revision", 0) >= 0
+                and not ConsoleSessionController._restore_tool_overrides_state(
+                    raw_session.get("tool_overrides")
+                ).blocks_send
+                else 0
+            ),
             settings=self._restore_console_settings(raw_session.get("settings")),
             canonical_settings_baseline=self._restore_console_settings(
                 raw_session.get("canonical_settings_baseline")
