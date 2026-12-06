@@ -129,7 +129,10 @@ A retry refused before anything is sent because its prompt mix-ins cannot be
 saved or used, automatic compaction is paused, or its character changed while
 it prepared also keeps its card, with Capture on or off, and says why, for
 example "Mix-in attempt could not be saved; response was not sent."
-Press it again once the cause is fixed, or **Discard**.
+Press it again once the cause is fixed, or **Discard**. The same holds when the
+retry fails before its request reaches the provider (a folder binding that no
+longer resolves, an internal error): the card stays and says why. A retry whose
+request was already sent and then failed ends as a failed reply, with no card.
 
 While Chatbook still holds a request that was accepted but never sent (until you
 close the chat or restart), **Retry response** stays enabled whatever the message

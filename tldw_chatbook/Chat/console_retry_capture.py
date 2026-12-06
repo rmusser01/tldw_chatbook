@@ -423,9 +423,36 @@ async def stream_retry(
         return fail_stopped()
 
 
+def keep_unsent_recovery_card(
+    self, gate, session_id: str, assistant_message_id: str, visible_copy: str
+) -> None:
+    """Raise so a recovery Retry's card stays when its run failed before entry.
+
+    A Retry's request that never reached provider entry (its start gate never
+    ran) sent nothing, so a recovery card offering that Retry keeps its card
+    and checkpoint; only a settled turn deletes them (TASK-33621.235; ADR-079,
+    owner decision 14). A Retry whose request went out, or a reply with no
+    card, returns and fails as before.
+    """
+    if not getattr(gate, "at_provider_entry", False) or gate.started:
+        return
+    card = self.store.dispatch_recovery_for_session(session_id)
+    if (
+        card is not None
+        and card.recovery_needed
+        and card.assistant_message_id == assistant_message_id
+    ):
+        self._block_context_preflight(  # raises for a card
+            session_id=session_id,
+            assistant_message_id=assistant_message_id,
+            visible_copy=visible_copy,
+        )
+
+
 __all__ = [
     "ProviderEntryGate",
     "RetryDispatchCheckpoint",
     "freeze_retry_capture",
+    "keep_unsent_recovery_card",
     "stream_retry",
 ]

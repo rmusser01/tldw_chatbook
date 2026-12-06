@@ -1257,3 +1257,172 @@ async def test_a_regenerate_refused_beside_another_devices_reply_restores_the_re
             if row.role.value == "assistant"
         ] == [("complete", earlier.content)]
         assert app.sent == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+@pytest.mark.parametrize(
+    ("kind", "shape", "where"),
+    [
+        ("never_sent", "bare", "model"),
+        ("first", "bare", "model"),
+        ("never_sent", "agents_md", "model"),
+        ("first", "bare", "bridge"),
+        ("first", "bare", "plain"),
+        ("never_sent", "agents_md", "plain"),
+    ],
+    ids=[
+        "retry_response-bare",
+        "retry_anyway-bare",
+        "retry_response-agents_md",
+        "retry_anyway-bare-bridge",
+        "retry_anyway-bare-plain",
+        "retry_response-agents_md-plain",
+    ],
+)
+async def test_a_recovery_retry_that_fails_before_provider_entry_keeps_its_card(
+    tmp_path, monkeypatch, kind, shape, where
+):
+    """After a reopen on the agent path: the Retry's run fails before its
+    request reaches provider entry (its start gate never ran), so nothing went
+    out. The card keeps its actions and its checkpoint, before and after a
+    reopen of a database copy; only a settled turn deletes them. It used to
+    fail the reply and delete the checkpoint (TASK-33621.235). Pressed again it
+    is sent once."""
+    from tldw_chatbook.Chat.console_agent_bridge import _StreamingModelAdapter
+
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, shape, kind=kind, plain_path=where == "plain"
+    ) as app:
+        if shape == "bare":
+            _chat_capture_off(app)
+        before, state = _held_card(app), _checkpoint_row(app)[0]
+        with monkeypatch.context() as patch:
+
+            def before_entry(*_args, **_kwargs):
+                raise RuntimeError("failed before provider entry")
+
+            if where == "model":  # the loop's outcome is a failed run
+                patch.setattr(_StreamingModelAdapter, "chat_call", before_entry)
+            elif where == "plain":  # the plain path's catch-all
+                patch.setattr(
+                    type(app.gateway), "_trace_dispatch_admission", before_entry
+                )
+            else:  # the run raises outside the loop (the catch-all)
+                patch.setattr(app.controller._agent_bridge, "run_reply", before_entry)
+            result = await _retry_anyway(app)
+
+        assert app.sent == []
+        assert result.visible_copy.startswith(
+            "Provider error" if where == "plain" else "Agent run failed"
+        )
+        assert _held_card(app) == before
+        assert _checkpoint_row(app)[0] == state
+        copy = tmp_path / "after.sqlite"
+        _db_copy(app, copy)
+        assert _reopened_labels(copy, app.session.persisted_conversation_id) == [
+            label for label, _enabled in before[1]
+        ]
+
+        assert (await _retry_anyway(app)).accepted
+        assert len(app.sent) == 1
+        assert app.store.dispatch_recovery_for_session(app.session.id) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+async def test_an_agent_retry_that_fails_after_provider_entry_ends_as_before(
+    tmp_path, monkeypatch
+):
+    """The other side of TASK-33621.235: the Retry's request went out and the
+    provider failed it, so its reply is failed and no card offers a retry of a
+    request that was sent."""
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "bare", kind="first"
+    ) as app:
+        _chat_capture_off(app)
+        from Tests.Chat.test_console_trace_action_calls import _unauthorized
+
+        app.replies.append(_unauthorized())
+        await _retry_anyway(app)
+        assert len(app.sent) == 0
+
+        assert app.store.dispatch_recovery_for_presentation(app.session.id) is None
+        assert _last(app, "assistant").status == "failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+@pytest.mark.parametrize("kind", ["never_sent", "first"])
+async def test_an_agent_retry_refused_at_project_setup_keeps_its_card(
+    tmp_path, monkeypatch, kind
+):
+    """A recovery Retry reaches the project-setup refusal when the chat pins a
+    folder binding whose locator changed since the turn (after a reopen the
+    pinned binding no longer resolves, and nothing can ask for a new one). It
+    sent nothing, so the card keeps its actions and checkpoint with the
+    refusal's copy, before and after a reopen of a database copy; it used to
+    fail the reply and delete the checkpoint (TASK-33621.235). With the binding
+    back, pressing it again sends once."""
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "agents_md", kind=kind
+    ) as app:
+        pinned = app.session.project_instruction_state
+        before, state = _held_card(app), _checkpoint_row(app)[0]
+        app.store.set_session_project_instruction_state(
+            app.session.id,
+            replace(
+                pinned,
+                working_folder_binding_id="project-folder",
+                working_folder_locator_fingerprint="stale",
+            ),
+        )
+        result = await _retry_anyway(app)
+
+        assert app.sent == []
+        assert (result.accepted, result.visible_copy) == (False, "choose_binding")
+        assert _held_card(app) == before
+        assert _checkpoint_row(app)[0] == state
+        copy = tmp_path / "after.sqlite"
+        _db_copy(app, copy)
+        assert _reopened_labels(copy, app.session.persisted_conversation_id) == [
+            label for label, _enabled in before[1]
+        ]
+
+        app.store.set_session_project_instruction_state(app.session.id, pinned)
+        assert (await _retry_anyway(app)).accepted
+        assert len(app.sent) == 1
+        assert app.store.dispatch_recovery_for_session(app.session.id) is None
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+async def test_a_stop_on_a_retry_that_fails_before_provider_entry_ends_stopped(
+    tmp_path, monkeypatch
+):
+    """The user's Stop settles the turn on purpose: it ends stopped with no
+    card, although the run then fails before provider entry. A Stop cancels the
+    run's task (or ends its outcome cancelled), so the failed-outcome exit never
+    sees it and needs no Stop clause (TASK-33621.235 review)."""
+    import time
+
+    from tldw_chatbook.Chat.console_agent_bridge import _StreamingModelAdapter
+
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "bare", kind="first"
+    ) as app:
+        _chat_capture_off(app)
+        loop = asyncio.get_running_loop()
+
+        def stopped_then_failed(*_args, **_kwargs):
+            loop.call_soon_threadsafe(app.controller.stop_active_run)
+            time.sleep(0.5)
+            raise RuntimeError("failed before provider entry")
+
+        monkeypatch.setattr(_StreamingModelAdapter, "chat_call", stopped_then_failed)
+        await _retry_anyway(app)
+
+        assert app.sent == []
+        assert app.store.dispatch_recovery_for_presentation(app.session.id) is None
+        assert _last(app, "assistant").status == "stopped"

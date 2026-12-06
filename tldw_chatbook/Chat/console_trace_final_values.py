@@ -631,8 +631,11 @@ class RewrittenTailWitness:
             or (
                 self.skipped_reply_id is not None
                 and (
-                    self.after_call_id is None
-                    or len(self.history) != 1
+                    # After an action's run: its one restored row. Otherwise
+                    # (decision 17, 2026-12-06): any history, whose last row
+                    # the skipped reply hangs off.
+                    (self.after_call_id is not None and len(self.history) != 1)
+                    or (self.after_call_id is None and not self.history)
                     or self.reply
                     # A re-recorded stopped turn after another one: both
                     # stopped replies are empty, and both are skipped.

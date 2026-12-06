@@ -1819,7 +1819,8 @@ Within the rules above; no new kind of row, no schema change.
      on dev, and so is every later captured message; Send without capture
      sends one but does not clear it, and a Continue or Regenerate of the
      last reply is refused (`trace_fresh_turn_requires_owned_recovery`).
-     Captured on the plain path (TASK-33621.242).
+     Captured on the plain path. Lifted on 2026-12-06 by owner decision 17
+     (amendment below; TASK-33621.242).
    - After the message that followed a deleted message, deleting that
      message's reply, then a message, on the agent path with AGENTS.md or
      prompt mix-ins (AGENTS.md, mix-ins, both; the bare agent chat and the
@@ -1829,7 +1830,8 @@ Within the rules above; no new kind of row, no schema change.
      message is itself refused `surface_replacement_checkpoint_unavailable`).
      That send reads as after an action's run (it replaced a user row), whose
      proof carries the run's verified reply. Send without capture sends it but
-     does not clear it; a Regenerate of the last reply does (TASK-33621.243).
+     does not clear it; a Regenerate of the last reply does. Lifted on
+     2026-12-06 by owner decision 18 (amendment below; TASK-33621.243).
    - A Regenerate of the stopped Continue's reply: refused
      `trace_fresh_turn_requires_owned_recovery`, the same on dev. Its turn
      holds the stopped call, still of unknown delivery, and an unresolved
@@ -2470,3 +2472,44 @@ Conversation Inspector's per-message reconstruction still omits child calls.
 ## Renumbering provenance
 
 Renumbered from ADR-097 to ADR-337 on 2026-11-03 under TASK-36943.3 (owner decision 2026-10-25: the younger file of a shared number is renumbered). ADR-097 now refers to 097-boot-budget-ratchets.md.
+
+
+### Amendment recorded 2026-12-06 (owner-approved, decisions 17 and 18): a skip at the end of a compacted history, and a deleted verified reply (TASK-33621.242, TASK-33621.243)
+
+Decision 17, "Admit the skip (Recommended)": the message may skip an unanswered
+reply at the end of the compacted history, using the existing skipped-reply
+link; the empty reply stays in the trace as it was and nothing is reported as
+answered. Decision 18, "Accept the deletion (Recommended)": the proof also
+accepts a history without the run's verified reply when that reply's message is
+deleted, checked when the message is planned and again just before it is sent;
+the deleted reply's call stays in the trace untouched.
+
+1. **Point 5 of the 2026-12-03 clarification ("a skip inside the history is not
+   admitted") now names exactly one skip.** An ordinary rewritten tail whose
+   current user hangs off an unanswered reply (`unanswered_reply`: failed, or
+   holding nothing, with no image, attachment, continuation or thinking) whose
+   parent is the last history row may use the existing `skipped_reply_id`
+   chain: the user's parent is the skipped reply, whose own parent is the row
+   before the user. Measured cause: after a Continue stopped before any reply
+   and Compact now, the next message hangs off the stopped Continue's empty
+   reply, and the history's chain broke at it. `RewrittenTailWitness` takes a
+   skipped reply without an action's run when its history is not empty; with
+   an action's run it still needs exactly its one restored row. A skip
+   anywhere else inside the history, a skipped reply that holds text, and a
+   skip over no history row stay refused. Binding proves the skip again
+   (`rewritten_tail_unavailable` when the reply gained content or the chain
+   changed).
+2. **Point 4's second limit.** `_after_action_proof` accepts an empty history
+   after the run's user when the run's verified reply's saved message has
+   `deleted = 1`, read when planned and again at binding (a reply undeleted in
+   between refuses at binding). Only a deleted verified reply qualifies: an
+   edited or replaced reply, or one missing for another reason, still refuses.
+3. **What the trace says.** The stopped Continue's call and the deleted reply's
+   call keep their rows as they were: no response, outcome or response link is
+   added, and nothing is reported answered, failed or never sent.
+4. **Measured** (real controller, only the hosted provider faked; the message
+   after the compaction or the deletion and the two after it). Compact now after
+   a stopped Continue: bare, AGENTS.md, mix-ins and both agent chats, refused
+   4 of 4 on dev 69c2bc04d5, captured 4 of 4. The deleted reply of the message
+   after a deleted message: AGENTS.md, mix-ins, both, refused 3 of 3, captured
+   3 of 3; the bare agent chat was captured before and after.

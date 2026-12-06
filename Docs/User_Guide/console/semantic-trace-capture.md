@@ -90,13 +90,9 @@ prompt, a character, or a `/generate-image` result capture and send normally,
 including chats with project instructions (AGENTS.md) or prompt mix-ins: the
 image's text, as the provider receives it, is recorded as part of the next
 message's call. Deleting a message, a reply or the image does not stop
-capture: your next messages are captured. One case still stops, on the agent
-path in a chat with project instructions (AGENTS.md) or prompt mix-ins: after
-you delete a message and send the next one, deleting that next message's reply
-makes the message after it stop at **Trace capture could not start**
-(TASK-33621.243). **Send without capture** sends it, but the next captured
-message stops again; a **Regenerate** of the last reply clears it, and your
-messages after it are captured.
+capture: your next messages are captured, also when you delete the reply of
+the message you sent right after deleting a message, in chats with project
+instructions (AGENTS.md) or prompt mix-ins as in other chats.
 
 When the trace record fails *after* the message was saved, the callout stays
 until that send finishes. If **Send without capture** then finds the provider
@@ -378,10 +374,9 @@ transcript:
   messages can be retried.", "Only the last broken turn can be resent."), and
   a Regenerate of that reply is not sent ("Not sent: trace capture could not
   start ...") while its turn holds the stopped call: send your next message
-  instead. On the agent path, **Compact now** right after such a Continue
-  makes your next captured messages stop at **Trace capture could not start**
-  (TASK-33621.242): **Send without capture** sends one, but the next stops
-  again, and a Continue or Regenerate of the last reply is not sent. A
+  instead. **Compact now** right after such a Continue changes nothing: your
+  next message skips the stopped Continue's empty reply, which stays in the
+  trace as it was, and is captured, and so are the messages after it. A
   message you send with Capture off right after a Stop changes nothing, with
   one exception: after a stopped message (not a Continue) in a chat with
   prompt mix-ins, your next captured message stops at **Trace capture could
