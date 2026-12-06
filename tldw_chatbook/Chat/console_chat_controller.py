@@ -6226,21 +6226,9 @@ class ConsoleChatController:
                     self.prompt_queue_registry.snapshot(session_id),
                     detail=validation_error,
                 )
-            session = next(
-                (item for item in self.store.sessions() if item.id == session_id),
-                None,
-            )
-            if (
-                configuration is None
-                and session is not None
-                and session.tool_overrides.blocks_send
+            if configuration is None and (
+                refusal := self._tool_override_refusal_for_session(session_id)
             ):
-                from .console_tool_overrides import tool_override_send_refusal_reason
-
-                refusal = (
-                    tool_override_send_refusal_reason(session.tool_overrides)
-                    or "Tool overrides are unavailable before queuing."
-                )
                 return PromptQueueMutationResult(
                     QueueMutationStatus.INVALID,
                     self.prompt_queue_registry.snapshot(session_id),
@@ -6334,6 +6322,12 @@ class ConsoleChatController:
                 detail=validation_error,
             )
         if configuration is None:
+            if refusal := self._tool_override_refusal_for_session(session_id):
+                return PromptQueueMutationResult(
+                    QueueMutationStatus.INVALID,
+                    self.prompt_queue_registry.snapshot(session_id),
+                    detail=refusal,
+                )
             configuration = self.resolve_turn_configuration_snapshot(session_id)
         if not isinstance(configuration, ConsoleTurnConfigurationSnapshot):
             raise TypeError("Queue configuration must be an immutable turn snapshot.")
@@ -7085,6 +7079,9 @@ class ConsoleChatController:
                 "Continuation replay support is not enabled for this provider integration. "
                 "Enable or configure it, or Discard the interrupted run.",
             )
+            return False
+        if refusal := self._tool_override_refusal_for_session(session_id):
+            self.store.set_provider_continuation_warning(message.id, refusal)
             return False
         configuration = self.resolve_turn_configuration_snapshot(session_id)
         maximum = dict(configuration.skill_context_maximum)
@@ -10038,14 +10035,10 @@ class ConsoleChatController:
             )
         if validation_error is not None:
             return self._block(session.id, validation_error)
-        if resumed_preparation is None and session.tool_overrides.blocks_send:
-            from .console_tool_overrides import tool_override_send_refusal_reason
-
-            return self._block(
-                session.id,
-                tool_override_send_refusal_reason(session.tool_overrides)
-                or "Tool overrides are unavailable before sending.",
-            )
+        if resumed_preparation is None and (
+            refusal := self._tool_override_refusal_for_session(session.id)
+        ):
+            return self._block(session.id, refusal)
         configuration = (
             resumed_preparation.execution_context.configuration
             if resumed_preparation is not None
@@ -18537,6 +18530,8 @@ class ConsoleChatController:
                 ConsoleRunState.blocked(visible_copy), session_id=session_id
             )
             return ConsoleSubmitResult(False, False, visible_copy)
+        if refusal := self._tool_override_refusal_for_session(session_id):
+            return self._block(session_id, refusal)
 
         self._set_run_state(
             ConsoleRunState(ConsoleRunStatus.VALIDATING, "Validating provider."),
@@ -18798,6 +18793,8 @@ class ConsoleChatController:
             return self._summarize_block(
                 session_id, "Conversation changed before summarization could start."
             )
+        if refusal := self._tool_override_refusal_for_session(session_id):
+            return self._summarize_block(session_id, refusal)
         configuration = self.resolve_turn_configuration_snapshot(session_id)
         try:
             resolution = await self._resolve_for_send_bounded(
@@ -19639,6 +19636,8 @@ class ConsoleChatController:
         clean_content, validation_error = self._validated_draft(new_content)
         if validation_error is not None:
             return self._block(session_id, validation_error)
+        if refusal := self._tool_override_refusal_for_session(session_id):
+            return self._block(session_id, refusal)
         from .console_prompt_mixins import (
             MixinPreferenceConflictError,
             MixinSnapshotUnavailableError,
@@ -21547,6 +21546,21 @@ class ConsoleChatController:
             library_authority=library_authority,
             resolved_destination=self._resolved_destination_for_context(resolution),
         )
+
+    def _tool_override_refusal_for_session(self, session_id: str) -> str | None:
+        """Return actionable Send refusal copy when session tool overrides block."""
+        session = next(
+            (item for item in self.store.sessions() if item.id == session_id),
+            None,
+        )
+        if session is not None and session.tool_overrides.blocks_send:
+            from .console_tool_overrides import tool_override_send_refusal_reason
+
+            return (
+                tool_override_send_refusal_reason(session.tool_overrides)
+                or "Tool overrides are unavailable before sending."
+            )
+        return None
 
     async def _current_mixin_configuration(self, session_id):
         service = self.prompt_mixin_service()

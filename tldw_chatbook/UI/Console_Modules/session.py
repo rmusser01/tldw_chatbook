@@ -6187,6 +6187,12 @@ class ConsoleSessionController:
         # this per-session helper runs, so this is the same object either way.
         store = getattr(self, "_console_chat_store", None)
         session_id = str(raw_session.get("id") or uuid.uuid4())
+        restored_tool_overrides = ConsoleSessionController._restore_tool_overrides_state(
+            raw_session.get("tool_overrides")
+        )
+        raw_tool_durable_revision = raw_session.get(
+            "tool_overrides_durable_revision", 0
+        )
         session_kwargs: dict[str, Any] = dict(
             id=session_id,
             title=str(raw_session.get("title") or DEFAULT_CONSOLE_SESSION_TITLE),
@@ -6208,16 +6214,12 @@ class ConsoleSessionController:
             prompt_mixin_durable_revision=(raw_session.get("prompt_mixin_durable_revision", 0)
                 if type(raw_session.get("prompt_mixin_durable_revision", 0)) is int
                 and raw_session.get("prompt_mixin_durable_revision", 0) >= 0 else 0),
-            tool_overrides=ConsoleSessionController._restore_tool_overrides_state(
-                raw_session.get("tool_overrides")
-            ),
+            tool_overrides=restored_tool_overrides,
             tool_overrides_durable_revision=(
-                raw_session.get("tool_overrides_durable_revision", 0)
-                if type(raw_session.get("tool_overrides_durable_revision", 0)) is int
-                and raw_session.get("tool_overrides_durable_revision", 0) >= 0
-                and not ConsoleSessionController._restore_tool_overrides_state(
-                    raw_session.get("tool_overrides")
-                ).blocks_send
+                raw_tool_durable_revision
+                if type(raw_tool_durable_revision) is int
+                and raw_tool_durable_revision >= 0
+                and not restored_tool_overrides.blocks_send
                 else 0
             ),
             settings=self._restore_console_settings(raw_session.get("settings")),

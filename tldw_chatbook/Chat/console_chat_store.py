@@ -9281,6 +9281,21 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             raise ValueError("ABSENT tool overrides must have empty disabled_tools.")
         return overrides
 
+    @staticmethod
+    def _check_expected_override_revision(
+        current_revision: int, expected_revision: int | None
+    ) -> None:
+        if expected_revision is None:
+            return
+        if isinstance(expected_revision, bool) or not isinstance(
+            expected_revision, int
+        ):
+            raise TypeError("expected_revision must be an int or None")
+        if expected_revision < 0:
+            raise ValueError("expected_revision must be non-negative")
+        if current_revision != expected_revision:
+            raise ToolOverrideConflictError("tool_override_session_revision_conflict")
+
     def set_tool_overrides(
         self,
         session_id: str,
@@ -9292,13 +9307,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         validated = self._validate_session_tool_overrides_argument(overrides)
         with self._fork_source_transition(session_id), self._preparation_lock:
             session = self._session_or_raise(session_id)
-            if (
-                expected_revision is not None
-                and session.tool_overrides.revision != expected_revision
-            ):
-                raise ToolOverrideConflictError(
-                    "tool_override_session_revision_conflict"
-                )
+            self._check_expected_override_revision(
+                session.tool_overrides.revision, expected_revision
+            )
             session.tool_overrides = validated
             if not validated.blocks_send and (
                 validated.disabled_tools or validated.revision > 0
@@ -9316,13 +9327,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         """Explicit recovery action clearing disabled tools and corrupt status."""
         with self._fork_source_transition(session_id), self._preparation_lock:
             session = self._session_or_raise(session_id)
-            if (
-                expected_revision is not None
-                and session.tool_overrides.revision != expected_revision
-            ):
-                raise ToolOverrideConflictError(
-                    "tool_override_session_revision_conflict"
-                )
+            self._check_expected_override_revision(
+                session.tool_overrides.revision, expected_revision
+            )
             session.tool_overrides = build_reset_tool_overrides(
                 session.tool_overrides
             )

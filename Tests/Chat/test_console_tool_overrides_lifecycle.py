@@ -15,6 +15,7 @@ from tldw_chatbook.Chat.console_project_instructions import (
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleMessageRole,
     ConsoleProviderSelection,
+    MessageAttachment,
 )
 from tldw_chatbook.Chat.console_chat_store import (
     ConsoleChatStore,
@@ -54,7 +55,10 @@ from tldw_chatbook.Chat.console_tool_overrides import (
     ToolOverrideReadStatus,
     with_tool_toggled,
 )
-from tldw_chatbook.Chat.console_turn_context import ConsoleTurnExecutionContext
+from tldw_chatbook.Chat.console_turn_context import (
+    ConsoleTurnConfigurationSnapshot,
+    ConsoleTurnExecutionContext,
+)
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.console_tool_overrides import read_tool_overrides
 from tldw_chatbook.UI.Console_Modules.session import ConsoleSessionController
@@ -169,9 +173,15 @@ def test_set_tool_overrides_validation_cas_and_durable_marker():
         )
 
     toggled = with_tool_toggled(session.tool_overrides, "local:fs_write")
+    with pytest.raises(TypeError):
+        store.set_tool_overrides(session.id, toggled, expected_revision=False)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        store.reset_tool_overrides(session.id, expected_revision=False)  # type: ignore[arg-type]
     store.set_tool_overrides(session.id, toggled, expected_revision=0)
     with pytest.raises(ToolOverrideConflictError):
         store.set_tool_overrides(session.id, toggled, expected_revision=0)
+    with pytest.raises(TypeError):
+        store.set_tool_overrides(session.id, toggled, expected_revision=True)  # type: ignore[arg-type]
 
     store.mark_tool_overrides_durable(session.id, 1)
     assert session.tool_overrides_durable_revision == 1
@@ -849,15 +859,34 @@ def test_send_capture_and_screen_roundtrip_preserve_disabled_tools():
     assert restored.tool_overrides == session.tool_overrides
     assert restored.tool_overrides_durable_revision == 2
 
+    with pytest.raises(TypeError):
+        ConsoleTurnConfigurationSnapshot.capture(
+            session_id=session.id,
+            provider_selection=ConsoleProviderSelection(
+                provider="openai", explicit_model="gpt-4o-mini"
+            ),
+            disabled_tools="local:fs_write",  # type: ignore[arg-type]
+        )
+    with pytest.raises(TypeError):
+        ConsoleTurnConfigurationSnapshot.capture(
+            session_id=session.id,
+            provider_selection=ConsoleProviderSelection(
+                provider="openai", explicit_model="gpt-4o-mini"
+            ),
+            disabled_tools=b"local:fs_write",  # type: ignore[arg-type]
+        )
+
     bad_payload = dict(payload)
     bad_payload["tool_overrides"] = {
         "disabled_tools": ["runtime:find_tools"],
         "revision": 1,
         "read_status": "valid",
     }
+    bad_payload["tool_overrides_durable_revision"] = 3
     corrupt_restored = owner._console_session_from_state(bad_payload)
     assert corrupt_restored.tool_overrides.blocks_send is True
     assert corrupt_restored.tool_overrides.read_status is ToolOverrideReadStatus.CORRUPT
+    assert corrupt_restored.tool_overrides_durable_revision == 0
 
 
 @pytest.mark.asyncio
@@ -939,6 +968,155 @@ async def test_received_intent_bound_forwards_disabled_tools_and_queue_refuses_c
         )
         assert q_res.status is QueueMutationStatus.INVALID
         assert "Recovery required" in q_res.detail
+    finally:
+        await runtime.dispose()
+        _close_case(db, store)
+
+
+@pytest.mark.asyncio
+async def test_controller_and_resend_routes_return_structured_refusals_on_blocks_send(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook.Chat.console_chat_controller import (
+        ConsoleRunStatus,
+        QueueMutationStatus,
+    )
+    from tldw_chatbook.Chat.console_turn_resend import resend_turn
+
+    db, _persistence, store, session, controller, runtime = _make_runtime_case(tmp_path)
+    try:
+        # Prepare a real persisted user+assistant exchange while valid
+        store.set_tool_overrides(
+            session.id, with_tool_toggled(session.tool_overrides, "local:fs_write")
+        )
+        user_msg = store.append_message(
+            session.id,
+            role=ConsoleMessageRole.USER,
+            content="first turn",
+            persist=True,
+            attachments=(
+                MessageAttachment(
+                    data=b"\x89PNG-fake",
+                    mime_type="image/png",
+                    display_name="a.png",
+                    position=0,
+                ),
+            ),
+        )
+        assistant_msg = store.append_message(
+            session.id,
+            role=ConsoleMessageRole.ASSISTANT,
+            content="first answer",
+            persist=True,
+        )
+        store.mark_tool_overrides_durable(session.id, 1)
+
+        # Broken attachment turn at active tip for _resend_turn
+        broken_user = store.append_message(
+            session.id,
+            role=ConsoleMessageRole.USER,
+            content="attachment turn",
+            persist=True,
+            attachments=(
+                MessageAttachment(
+                    data=b"\x89PNG-fake",
+                    mime_type="image/png",
+                    display_name="b.png",
+                    position=0,
+                ),
+            ),
+        )
+        failed_msg = store.append_message(
+            session.id,
+            role=ConsoleMessageRole.ASSISTANT,
+            content="",
+        )
+        store.mark_message_failed(failed_msg.id)
+
+        # Switch overrides to CORRUPT (blocks_send=True)
+        store.set_tool_overrides(
+            session.id,
+            ConsoleSessionToolOverrides(
+                read_status=ToolOverrideReadStatus.CORRUPT,
+                error_detail="corrupt row",
+            ),
+        )
+
+        def _never_resolve(_session_id):
+            raise AssertionError("resolve_turn_configuration_snapshot must not run")
+
+        monkeypatch.setattr(controller, "resolve_turn_configuration_snapshot", _never_resolve)
+
+        # 1. regenerate_message returns _block cleanly and does NOT stay in VALIDATING
+        regen = await controller.regenerate_message(assistant_msg.id)
+        assert regen.accepted is False
+        assert "Recovery required" in regen.visible_copy
+        assert controller._run_states[session.id].status is ConsoleRunStatus.BLOCKED
+
+        # 2. edit_and_resend_message returns _block cleanly
+        edit_res = await controller.edit_and_resend_message(user_msg.id, "edited turn")
+        assert edit_res.accepted is False
+        assert "Recovery required" in edit_res.visible_copy
+        assert controller._run_states[session.id].status is ConsoleRunStatus.BLOCKED
+
+        # 3. _resend_turn with attachments refuses before resolve_turn_configuration_snapshot
+        resend_att = await resend_turn(controller, broken_user.id)
+        assert resend_att.accepted is False
+        assert "Recovery required" in resend_att.visible_copy
+
+        # 4. edit_queued_prompt returns QueueMutationStatus.INVALID cleanly before resolve
+        edit_q = controller.edit_queued_prompt(
+            session.id,
+            entry_id="entry-1",
+            text="edited queued",
+            expected_revision=0,
+        )
+        assert edit_q.status is QueueMutationStatus.INVALID
+        assert "Recovery required" in edit_q.detail
+
+        # 5. _manual_summary_planning returns _summarize_block cleanly
+        controller._context_repository = SimpleNamespace()
+        controller._compaction_service = SimpleNamespace()
+        controller.provider_gateway = SimpleNamespace(
+            prepare_chat_request=lambda *_a, **_kw: None
+        )
+        monkeypatch.setattr(
+            controller,
+            "_durable_context_snapshots",
+            lambda _sid: [SimpleNamespace()],
+        )
+        monkeypatch.setattr(
+            controller,
+            "_manual_planning_snapshots",
+            lambda _sid, _snaps: [SimpleNamespace()],
+        )
+        summary_res = await controller._manual_summary_planning(
+            user_msg.id, from_here=True
+        )
+        assert summary_res.accepted is False
+        assert "Recovery required" in summary_res.visible_copy
+        assert controller._run_states[session.id].status is ConsoleRunStatus.BLOCKED
+
+        # 6. _resume_provider_continuation records provider_continuation_warning and returns False
+        controller.provider_gateway = SimpleNamespace(
+            expand_provider_continuation=lambda *_a, **_kw: None
+        )
+        controller._agent_bridge = SimpleNamespace()
+        assistant_msg.provider_continuation_message_version = 1
+        assistant_msg.provider_continuation_remote = False
+        checkpoint = SimpleNamespace(state="active", rounds=())
+        resumed = await controller._resume_provider_continuation(
+            action="resume",
+            message=assistant_msg,
+            checkpoint=checkpoint,  # type: ignore[arg-type]
+            session_id=session.id,
+            expected_message_version=1,
+        )
+        assert resumed is False
+        assert (
+            "Recovery required"
+            in (store.get_message(assistant_msg.id).provider_continuation_warning or "")
+        )
     finally:
         await runtime.dispose()
         _close_case(db, store)

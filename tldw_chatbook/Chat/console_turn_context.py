@@ -561,6 +561,10 @@ class ConsoleTurnConfigurationSnapshot:
         mcp_definition_capture: Literal["captured", "composition"] = "captured",
     ) -> "ConsoleTurnConfigurationSnapshot":
         """Capture detached values from mutable application-owned sources."""
+        if isinstance(disabled_tools, (str, bytes)):
+            raise TypeError(
+                "disabled_tools must be a collection of canonical tool ids, not str or bytes"
+            )
         return cls(
             session_id=str(session_id),
             provider_selection=provider_selection,
