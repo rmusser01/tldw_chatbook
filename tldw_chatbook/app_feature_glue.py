@@ -49,7 +49,11 @@ from .config import (
     get_user_data_dir,
     load_settings,
 )
-from .Scheduling.constants import HANDLER_TIMEOUT_SECONDS
+from .Scheduling.constants import (
+    DEFAULT_RETRY_OFFSETS_MINUTES,
+    HANDLER_TIMEOUT_SECONDS,
+    _sanitize_automation_retry_offsets,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from tldw_chatbook.LLM_Provider_Catalog.model_discovery_disk_cache import (
@@ -103,6 +107,18 @@ class FeatureGlueMixin:
                 dispatch_service=self.notification_dispatch_service,
                 handler_timeout_seconds=get_cli_setting(
                     "scheduling", "handler_timeout_seconds", HANDLER_TIMEOUT_SECONDS
+                ),
+                # ADR-368 B4 (TASK-38579): retry-ladder offsets, minutes.
+                # The sanitizer carries the key's junk rule (positive
+                # floats, junk dropped with a warning, empty list disables,
+                # non-list -> default) -- same get_cli_setting idiom as the
+                # timeout above.
+                retry_offsets=_sanitize_automation_retry_offsets(
+                    get_cli_setting(
+                        "scheduling",
+                        "automation_retry_offsets_minutes",
+                        list(DEFAULT_RETRY_OFFSETS_MINUTES),
+                    )
                 ),
                 # task-18937/Finding D precedent: a schedule advance written
                 # here would otherwise sit unseen by the live queue until its

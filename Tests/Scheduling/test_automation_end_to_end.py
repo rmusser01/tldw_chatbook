@@ -112,7 +112,7 @@ async def test_recurring_question_end_to_end(db, monkeypatch):
         return LibraryRagSearchOutcome(status="ready", results=_CANNED_ROWS)
 
     async def _fake_generate_library_rag_answer(
-        *, query, results, coverage_note, provider, model, chat=None
+        *, query, results, coverage_note, prior_context=None, provider, model, chat=None
     ):
         return LibraryRagAnswer(
             status=ANSWER_STATUS_READY,

@@ -16,7 +16,9 @@ Repeat/At/Timezone gated by schedule kind, and all of them gated on the
 `recurring_question` family this pane can actually author) plus a header
 Pause/Resume affordance -- see the `DefinitionDetail` class docstring
 below for the row-editing/lifecycle-toggle design. `Runs on`/History rows
-stay read-only.
+stay read-only. TASK-38576 adds a fourth group in the same read-only
+grammar -- Run state (ADR-368: watermark/monitor/ladder labels painted
+from pre-fetched local run state).
 
 Like `task_detail.py` and `results_tab.py`, this is a leaf module:
 `schedules_workbench.py` imports FROM here (`DefinitionDetail`, plus
@@ -268,6 +270,13 @@ _PENDING_SYNC_HISTORY = "Not synced to the server yet"
 #: must not be indistinguishable from a genuinely empty history. Same
 #: wording shape as `_load_automation_history`'s read-failure notice.
 _HISTORY_READ_FAILED = "Couldn't load — see the log"
+
+#: TASK-38576 run-state rows: run state is local-only (ADR-368), so a
+#: server-executed definition has none of it anywhere on this client.
+_SERVER_RUN_STATE = "None — runs execute on the server"
+_RUN_STATE_NEVER = "Never"
+_RUN_STATE_NOT_SET = "Not set"
+_RUN_STATE_NO_RUNS = "No runs"
 
 #: value -> label reverse lookups, reusing the SAME vocabulary the
 #: create/edit form already presents (`automation_definition_form.py`)
@@ -530,6 +539,104 @@ def _definition_last_run_label(last_run: dict[str, Any] | None) -> str:
     return f"{status} — {when}"
 
 
+def _run_state_labels(
+    definition: dict[str, Any],
+    *,
+    run_state: dict[str, Any] | None,
+    last_run: dict[str, Any] | None,
+    history_error: bool,
+) -> tuple[str, str, str, str]:
+    """(Last success, Monitor, Monitor digest, Retry ladder) values.
+
+    Read-only surfacing of the definition's LOCAL run state (ADR-368):
+    the three reserved monitor/watermark keys plus the latest run's
+    ladder columns. Honest placeholders everywhere state is absent --
+    same defensive-read rule as every other formatter here.
+    """
+    from tldw_chatbook.Scheduling.scheduler.queue import is_server_scoped_owner
+
+    if is_server_scoped_owner(definition.get("owner_id")):
+        return (_SERVER_RUN_STATE, _SERVER_RUN_STATE, _SERVER_RUN_STATE, _SERVER_RUN_STATE)
+    if history_error:
+        return (
+            _HISTORY_READ_FAILED,
+            _HISTORY_READ_FAILED,
+            _HISTORY_READ_FAILED,
+            _HISTORY_READ_FAILED,
+        )
+    state = run_state or {}
+    watermark = state.get("watermark_last_success")
+    watermark_label = (
+        str(watermark)[:16].replace("T", " ") if watermark else _RUN_STATE_NEVER
+    )
+    monitor_label = "On" if state.get("monitor_enabled") else "Off"
+    digest_at = state.get("monitor_digest_at")
+    digest_label = (
+        str(digest_at)[:16].replace("T", " ") if digest_at else _RUN_STATE_NOT_SET
+    )
+    return (
+        watermark_label,
+        monitor_label,
+        digest_label,
+        _run_state_ladder_label(last_run),
+    )
+
+
+def _run_state_ladder_label(last_run: dict[str, Any] | None) -> str:
+    """'Retry ladder' row value: the latest run's ladder columns.
+
+    Exhausted rows branch on the run's `failure_reason.code` (final review
+    2026-11-02): a `retry_abandoned` stand-down never exhausted the ladder,
+    and a terminal failure with `attempt_count == 0` (ladder disabled, or
+    an ineligible code) never retried -- rendering both as "Exhausted
+    after N attempt(s)" mislabeled them (including the nonsensical
+    "Exhausted after 0 attempts").
+    """
+    if not last_run:
+        return _RUN_STATE_NO_RUNS
+    attempt = int(last_run.get("attempt_count") or 0)
+    if last_run.get("retry_exhausted"):
+        failure_reason = last_run.get("failure_reason")
+        code = (
+            failure_reason.get("code")
+            if isinstance(failure_reason, dict)
+            else None
+        )
+        if code == "retry_abandoned":
+            return "Abandoned — no longer armable locally"
+        if attempt == 0:
+            return "Not retried"
+        return f"Exhausted after {attempt} attempt{'s' if attempt != 1 else ''}"
+    retry_at = last_run.get("next_retry_at")
+    if retry_at and last_run.get("status") == "queued":
+        when = str(retry_at)[:16].replace("T", " ")
+        return f"Attempt {attempt} — retry at {when}"
+    if attempt:
+        return f"Attempt {attempt}"
+    return "Not retrying"
+
+
+#: TASK-38576 (ADR-368): reserved run-state keys rendered by DefinitionDetail.
+RUN_STATE_DETAIL_KEYS = {
+    "watermark_last_success": "watermark.last_success",
+    "monitor_enabled": "monitor.enabled",
+    "monitor_digest_at": "monitor.digest_at",
+}
+
+
+def read_definition_run_state(db: Any, definition_id: str) -> dict[str, Any]:
+    """Read the reserved run-state keys displayed in DefinitionDetail."""
+    from tldw_chatbook.Scheduling.automation_run_state import RunStateService
+
+    state = RunStateService(db)
+    run_state = {
+        name: state.get(definition_id, dotted)
+        for name, dotted in RUN_STATE_DETAIL_KEYS.items()
+    }
+    run_state["monitor_enabled"] = bool(run_state["monitor_enabled"])
+    return run_state
+
+
 class DefinitionDetail(Vertical):
     """Per-definition detail pane (the queue's definition-row detail).
 
@@ -583,6 +690,11 @@ class DefinitionDetail(Vertical):
         self._last_run_row: DetailValueRow | None = None
         self._run_count_row: DetailValueRow | None = None
         self._unread_row: DetailValueRow | None = None
+        # TASK-38576 workbench rider: read-only Run state group rows.
+        self._run_state_watermark_row: DetailValueRow | None = None
+        self._run_state_monitor_row: DetailValueRow | None = None
+        self._run_state_digest_row: DetailValueRow | None = None
+        self._run_state_ladder_row: DetailValueRow | None = None
         # PR-3 task 4:
         self._definition: dict[str, Any] | None = None
         self._pause_resume_button: Button | None = None
@@ -862,6 +974,55 @@ class DefinitionDetail(Vertical):
                 id="scheduling-automation-detail-group-history",
             )
 
+            # TASK-38576 workbench rider (ADR-368): read-only run-state
+            # surfacing. Run state is LOCAL execution state, so a
+            # server-owned definition has none of it here and its rows
+            # say so rather than painting "Never"/"Off" off state that
+            # cannot exist. Plain label rows only -- no affordance, no
+            # editors, no new keybindings; values arrive pre-fetched
+            # (with the History counts) via `set_definition`'s
+            # `run_state` argument, keeping this pane's
+            # paint-what-I'm-given shape.
+            self._run_state_watermark_row = DetailValueRow(
+                "Last success",
+                "-",
+                value_id="scheduling-automation-detail-run-state-watermark",
+                tooltip=(
+                    "watermark.last_success -- when this automation last "
+                    "completed a run. Local run state; never synced (ADR-368)."
+                ),
+            )
+            self._run_state_monitor_row = DetailValueRow(
+                "Monitor",
+                "-",
+                value_id="scheduling-automation-detail-run-state-monitor",
+                tooltip="monitor.enabled -- silent-skip monitor mode.",
+            )
+            self._run_state_digest_row = DetailValueRow(
+                "Monitor digest",
+                "-",
+                value_id="scheduling-automation-detail-run-state-digest",
+                tooltip="monitor.digest_at -- when the monitor digest last changed.",
+            )
+            self._run_state_ladder_row = DetailValueRow(
+                "Retry ladder",
+                "-",
+                value_id="scheduling-automation-detail-run-state-ladder",
+                tooltip=(
+                    "attempt_count / next_retry_at / retry_exhausted of the "
+                    "latest run."
+                ),
+            )
+            yield DetailGroup(
+                self._run_state_watermark_row,
+                self._run_state_monitor_row,
+                self._run_state_digest_row,
+                self._run_state_ladder_row,
+                title="Run state",
+                collapsed=True,
+                id="scheduling-automation-detail-group-run-state",
+            )
+
     def set_definition(
         self,
         definition: dict[str, Any] | None,
@@ -872,14 +1033,15 @@ class DefinitionDetail(Vertical):
         history_error: bool = False,
         known_timezones: Sequence[str] = (),
         runs_on_options: Sequence[tuple[str, str]] = (),
+        run_state: dict[str, Any] | None = None,
     ) -> None:
         """Paint the pane for `definition` (or the empty state for `None`).
 
-        Pure render -- `run_count`/`last_run`/`unread_count` are already
-        fetched (off the event loop) by the caller; this method performs
-        no I/O of its own. `history_error` says that fetch FAILED, so the
-        History rows say so rather than painting a zero the read never
-        proved (final review F14).
+        Pure render -- `run_count`/`last_run`/`unread_count`/`run_state`
+        are already fetched (off the event loop) by the caller; this
+        method performs no I/O of its own. `history_error` says that
+        fetch FAILED, so the History rows say so rather than painting a
+        zero the read never proved (final review F14).
 
         Args:
             definition: The definition row dict, or ``None`` for the empty
@@ -898,6 +1060,12 @@ class DefinitionDetail(Vertical):
                 `_runs_on_options()[0]`, threaded in the same shape
                 `known_timezones` already is. Every pre-task-5
                 caller/test omits this and is unaffected.
+            run_state: TASK-38576 -- pre-fetched reserved run-state keys
+                (`watermark_last_success`, `monitor_enabled`,
+                `monitor_digest_at`) for the read-only Run state group;
+                the ladder row reads the same `last_run` the History
+                group already paints. Omitted by every pre-TASK-38576
+                caller.
         """
         # Final review I2/I3: a repaint that swaps in a DIFFERENT
         # definition takes the open editor and the inline error with it --
@@ -973,6 +1141,26 @@ class DefinitionDetail(Vertical):
         self._unread_row.update_value(
             _HISTORY_READ_FAILED if history_error else str(unread_count)
         )
+
+        # TASK-38576: the Run state group paints from the same pre-fetched
+        # inputs -- reserved keys via `run_state`, ladder columns off
+        # `last_run`.
+        assert self._run_state_watermark_row is not None, "set_definition called before mount"
+        (
+            watermark_label,
+            monitor_label,
+            digest_label,
+            ladder_label,
+        ) = _run_state_labels(
+            definition,
+            run_state=run_state,
+            last_run=last_run,
+            history_error=history_error,
+        )
+        self._run_state_watermark_row.update_value(watermark_label)
+        self._run_state_monitor_row.update_value(monitor_label)
+        self._run_state_digest_row.update_value(digest_label)
+        self._run_state_ladder_row.update_value(ladder_label)
 
         self._family_note = (
             None if definition.get("family") == _FAMILY else _UNSUPPORTED_FAMILY_NOTE

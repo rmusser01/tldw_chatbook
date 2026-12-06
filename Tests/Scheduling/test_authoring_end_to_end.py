@@ -141,7 +141,7 @@ async def test_local_authoring_saved_row_is_picked_up_by_a_scheduler_tick(
         return LibraryRagSearchOutcome(status="ready", results=_CANNED_ROWS)
 
     async def _fake_generate_library_rag_answer(
-        *, query, results, coverage_note, provider, model, chat=None
+        *, query, results, coverage_note, prior_context=None, provider, model, chat=None
     ):
         return LibraryRagAnswer(
             status=ANSWER_STATUS_READY,
