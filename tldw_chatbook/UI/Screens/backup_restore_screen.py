@@ -10,7 +10,9 @@ from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
+from textual.css.query import QueryError
 from textual.screen import Screen
+from textual.widget import MountError
 from textual.widgets import Button, Checkbox, Footer, Input, Select, Static
 
 from tldw_chatbook.Backup_Recovery.data_groups import BACKUP_GROUPS
@@ -2252,6 +2254,15 @@ class BackupRestoreScreen(Screen):
             app.call_from_thread(callback, *args)
         except RuntimeError:
             if app.is_running:
+                raise
+        except (QueryError, MountError):
+            # TASK-45308: the callback awaits widget work, so the screen can
+            # close or the app exit under it; call_from_thread re-raises the
+            # callback's own error here. A live screen's layout bug still
+            # raises. ``_exit`` is set by App.exit() at once and ``_closing``
+            # when shutdown begins (Textual 8, read from its source).
+            gone = not self.is_mounted or not self.is_attached
+            if not (gone or app._exit or app._closing):
                 raise
 
     @work(exclusive=True, thread=True, group="backup-summary")
