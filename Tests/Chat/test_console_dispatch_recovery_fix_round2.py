@@ -34,10 +34,11 @@ from tldw_chatbook.Chat.console_chat_models import (
 from tldw_chatbook.Chat.console_prompt_queue import PromptQueueMode
 from tldw_chatbook.Chat.console_prompt_queue_coordinator import _PromptChain
 
-# TASK-33621.244: hook admission reads the hooks config; the per-test sandbox
-# raises RecoveryRequired("raw_source_selection_changed") there (TASK-42650).
-# Remove once hook admission reads it through a seam the test supplies, or the
-# sandbox stops raising for the redirect.
+# TASK-33621.244: hook admission and resolve_runtime_turn_configuration_snapshot
+# read guarded config; the per-test sandbox raises
+# RecoveryRequired("raw_source_selection_changed") there (TASK-42650).
+# Remove once these tests supply hook_permissions_accessor +
+# turn_context_provider, or the sandbox stops raising for the redirect.
 pytestmark = pytest.mark.bootstrap_profile
 
 
