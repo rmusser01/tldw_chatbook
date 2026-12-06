@@ -5,7 +5,14 @@ from typing import Any
 
 
 _FAILURE_CATEGORIES = frozenset(
-    {"session_unavailable", "provider_unavailable", "unexpected", "stale"}
+    {
+        "session_unavailable",
+        "provider_unavailable",
+        "unexpected",
+        "stale",
+        # TASK-33621.110.1: an installed managed speech model cannot be leased.
+        "speech_model_busy",
+    }
 )
 
 
@@ -31,12 +38,18 @@ def voice_failure_category(failure: BaseException) -> str:
 
 def voice_failure_message(category: str, *, startup: bool = False) -> str:
     """Return fixed, actionable copy without including provider-owned values."""
-    reason = {
-        "session_unavailable": "The conversation is unavailable. Open a conversation and try again.",
-        "provider_unavailable": "The selected provider is unavailable. Check its settings and connection, then try again.",
-    }.get(
-        category, "Provider preparation failed. Check provider settings and try again."
-    )
+    if category == "speech_model_busy":
+        from tldw_chatbook.STT.speech_model_artifacts import MANAGED_SPEECH_MODEL_BUSY
+
+        reason = MANAGED_SPEECH_MODEL_BUSY
+    else:
+        reason = {
+            "session_unavailable": "The conversation is unavailable. Open a conversation and try again.",
+            "provider_unavailable": "The selected provider is unavailable. Check its settings and connection, then try again.",
+        }.get(
+            category,
+            "Provider preparation failed. Check provider settings and try again.",
+        )
     prefix = (
         "Hands-free could not start. "
         if startup

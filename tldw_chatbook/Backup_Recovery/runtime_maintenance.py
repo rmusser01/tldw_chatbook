@@ -383,6 +383,20 @@ class RuntimeMaintenance:
         await _settle_stage(producers, self.closed, deadline)
         if not await delivery.drain(delivery.owner, deadline):
             raise RecoveryRequired("runtime_work_not_settled")
+        # TASK-33621.110.1: resident managed speech models hold artifact leases
+        # (ADR-025/369); with their producers quiet, drop them and the leases.
+        speech = sys.modules.get("tldw_chatbook.STT.speech_model_artifacts")
+        await _settle_stage(
+            [
+                _bind(
+                    None if speech is None else speech.resident_speech_models,
+                    "STT.speech_model_artifacts",
+                    "ResidentSpeechModels",
+                )
+            ],
+            self.closed,
+            deadline,
+        )
         await _settle_stage(views, self.closed, deadline)
         await _settle_stage(
             [_bind(content_lifetime, "Backup_Recovery.local_content_lifetime", "LocalContentLifetime")],
@@ -695,6 +709,21 @@ async def _poll_local_pause_requested():
             raise cancellation
 
 
+def _maintenance_refusal(error: BaseException) -> tuple[str, str | None]:
+    """The code a view may show for a refused pause, and its fixed detail.
+
+    ``speech_model_in_use`` (TASK-33621.110.1) carries the busy holder's
+    app-owned reason as ``detail``; any other refusal has none.
+    """
+    if type(error) is RecoveryRequired and error.args in (
+        ("needs_user_save_discard",),
+        ("speech_model_in_use",),
+    ):
+        detail = getattr(error, "detail", None)
+        return error.args[0], detail if isinstance(detail, str) else None
+    return "runtime_work_not_settled", None
+
+
 async def monitor_app(app):
     """Yield this live app to native maintenance intent, then restore admission.
 
@@ -721,6 +750,7 @@ async def monitor_app(app):
         runtime = RuntimeMaintenance(app)
         app._backup_runtime_maintenance = runtime
         app._backup_maintenance_error = None
+        app._backup_maintenance_detail = None
         try:
             deadline = time.monotonic() + 30
             await runtime.settle_producers(deadline)
@@ -738,12 +768,10 @@ async def monitor_app(app):
         except (OSError, ValueError, RuntimeError) as error:
             # Surface actionable local refusals without propagating arbitrary
             # owner exception text into logs or the backup UI.
-            app._backup_maintenance_error = (
-                "needs_user_save_discard"
-                if type(error) is RecoveryRequired
-                and error.args == ("needs_user_save_discard",)
-                else "runtime_work_not_settled"
-            )
+            (
+                app._backup_maintenance_error,
+                app._backup_maintenance_detail,
+            ) = _maintenance_refusal(error)
             refused = True
         finally:
             # The same task must retain local-pause authority throughout native

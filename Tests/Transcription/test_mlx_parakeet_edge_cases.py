@@ -37,6 +37,22 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_managed_parakeet_mlx_install(tmp_path, monkeypatch):
+    """TASK-33621.110.1: the loader consults the managed store first.
+
+    These tests drive the library-download path, so that store is an empty
+    per-test directory (the per-test profile refuses the real data-dir read).
+    """
+    from tldw_chatbook.STT import speech_model_artifacts
+
+    monkeypatch.setattr(
+        speech_model_artifacts,
+        "managed_model_artifact_root",
+        lambda: tmp_path / "managed-speech-store",
+    )
+
+
 class TestMLXParakeetEdgeCases:
     """Edge case tests for MLX Parakeet transcription."""
 
