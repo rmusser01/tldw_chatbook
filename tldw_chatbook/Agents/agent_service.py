@@ -5499,48 +5499,16 @@ class AgentService:
         # A plain fallback was costed without schemas or progress guidance.
         # Do not silently turn it back into a tool-bearing request.
         plan_has_tools = bool(runtime_schemas or active)
-        late_progress = plan_has_tools and schema_plan.schema_input_budget_tokens is None
-        if progress_sender is not None and late_progress:
-            from .fleet_message_tools import (
-                REPORT_TO_SUPERVISOR_SCHEMA,
-                REPORT_INSTRUCTIONS,
-            )
+        from .first_request_schemas import apply_late_progress_schemas
 
-            if REPORT_TO_SUPERVISOR_SCHEMA not in runtime_schemas:
-                runtime_schemas.append(REPORT_TO_SUPERVISOR_SCHEMA)
-            if REPORT_INSTRUCTIONS not in config.system_prompt:
-                config = dataclasses.replace(
-                    config,
-                    system_prompt=config.system_prompt + "\n\n" + REPORT_INSTRUCTIONS,
-                )
-        if peer_messenger is not None and late_progress:
-            from .fleet_message_tools import (
-                LIST_PEER_AGENTS_SCHEMA,
-                PEER_INSTRUCTIONS,
-                SEND_TO_PEER_SCHEMA,
-            )
-
-            for peer_schema in (LIST_PEER_AGENTS_SCHEMA, SEND_TO_PEER_SCHEMA):
-                if peer_schema not in runtime_schemas:
-                    runtime_schemas.append(peer_schema)
-            if PEER_INSTRUCTIONS not in config.system_prompt:
-                config = dataclasses.replace(
-                    config,
-                    system_prompt=config.system_prompt + "\n\n" + PEER_INSTRUCTIONS,
-                )
-        if progress_inbox is not None and late_progress:
-            from .fleet_message_tools import (
-                READ_AGENT_MESSAGES_SCHEMA,
-                READ_INSTRUCTIONS,
-            )
-
-            if READ_AGENT_MESSAGES_SCHEMA not in runtime_schemas:
-                runtime_schemas.append(READ_AGENT_MESSAGES_SCHEMA)
-            if READ_INSTRUCTIONS not in config.system_prompt:
-                config = dataclasses.replace(
-                    config,
-                    system_prompt=config.system_prompt + "\n\n" + READ_INSTRUCTIONS,
-                )
+        runtime_schemas, config = apply_late_progress_schemas(
+            runtime_schemas,
+            config,
+            late_progress=plan_has_tools and schema_plan.schema_input_budget_tokens is None,
+            progress_sender=progress_sender,
+            peer_messenger=peer_messenger,
+            progress_inbox=progress_inbox,
+        )
 
         # search_run_log (7th runtime tool): primary agent only, like
         # install_skill above -- a depth-1 child's max_subagents is always

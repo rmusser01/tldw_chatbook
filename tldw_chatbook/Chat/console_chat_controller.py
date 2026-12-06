@@ -19,7 +19,7 @@ import time
 import traceback
 from contextlib import nullcontext
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import Enum
@@ -15829,6 +15829,7 @@ class ConsoleChatController:
         maximum_definition_hashes: Mapping[str, str] | None = None,
         plugin_maximum: Mapping | None = None,
         local_kill_switch: "LocalKillSwitchRead | None" = None,
+        disabled_tool_ids: Collection[str] | None = None,
         _freeze_definition_maximum_on_compose: bool = False,
         _retain_empty_plugin_providers: bool = False,
     ) -> MCPToolProvider | None:
@@ -15844,6 +15845,7 @@ class ConsoleChatController:
             maximum_definition_hashes=maximum_definition_hashes,
             plugin_maximum=plugin_maximum,
             local_kill_switch=local_kill_switch,
+            disabled_tool_ids=disabled_tool_ids,
             _freeze_definition_maximum_on_compose=_freeze_definition_maximum_on_compose,
             _retain_empty_plugin_providers=_retain_empty_plugin_providers,
         )
@@ -21944,6 +21946,12 @@ class ConsoleChatController:
         detection_candidates = candidates + self._skill_blocked_candidates_from_context(
             context
         )
+        from .console_tool_override_enforcement import (
+            disabled_skill_refusal,
+            disabled_skills_from_turn_context,
+        )
+
+        disabled_skills = disabled_skills_from_turn_context(turn_context)
 
         # --- Leading form: message starts with a resolvable $skill-name.
         # Leading whitespace is tolerated (stripped before the sigil check
@@ -21958,6 +21966,8 @@ class ConsoleChatController:
             if name:
                 resolution = resolve_skill_command(name, rest, detection_candidates)
                 if resolution.kind == "resolved":
+                    if (refuse := disabled_skill_refusal(resolution.name, disabled_skills)) is not None:
+                        return provider_messages, refuse, (), (), ""
                     args = (
                         rest
                         if plugin_entries.get(resolution.name, {}).get("plugin_kind")
@@ -22030,6 +22040,9 @@ class ConsoleChatController:
         mentions = find_embedded_mentions(source_content, names)
         if not mentions:
             return provider_messages, None, (), (), ""
+        for mention in mentions:
+            if (refuse := disabled_skill_refusal(mention.name, disabled_skills)) is not None:
+                return provider_messages, refuse, (), (), ""
 
         rendered_by_name: dict[str, str | None] = {}
         # Task 5: results_by_name only keeps a name's execute_skill result

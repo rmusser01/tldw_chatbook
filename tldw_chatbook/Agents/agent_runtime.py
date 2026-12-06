@@ -3644,6 +3644,26 @@ def _execute_call(state: LoopState, call: ToolCall) -> tuple[ToolResult, str, st
         "load_tools",
     }:
         result = ToolResult(ok=False, error="role_denied", dispatch_state="not_started")
+    elif call.name in config.disabled_runtime_tools and call.name not in {
+        FIND_TOOLS_NAME,
+        LOAD_TOOLS_NAME,
+    }:
+        result = ToolResult(
+            ok=False,
+            error=f"Tool disabled for this chat session: {call.name}",
+            outcome=TOOL_OUTCOME_BLOCKED,
+            dispatch_state="not_started",
+        )
+    elif call.name in {
+        "search_archived_conversations",
+        "request_conversation_restore",
+    } and call.name not in config.allowed_tools:
+        result = ToolResult(
+            ok=False,
+            error=f"Tool not permitted: {call.name}",
+            outcome=TOOL_OUTCOME_BLOCKED,
+            dispatch_state="not_started",
+        )
     else:
         handler = SPECIAL_TOOL_HANDLERS.get(call.name)
         result = ORDINARY_TOOL if handler is None else handler(call, state)

@@ -3807,33 +3807,29 @@ def _non_colliding_skill_entries(
 
 
 def _compose_run_allowed_tools(
-    context: Mapping[str, Any],
-    builtin_names: tuple[str, ...],
-) -> tuple[str, ...]:
-    """Pure per-run allow-list: builtins, then eligible skill names, then spawn.
-
-    Kept as its own tiny pure helper (no registry construction) so the
-    allow-list composition itself -- the part that actually gates what a
-    run may call -- is directly unit-testable without also standing up a
-    ``ToolCatalogRegistry``/``SkillToolProvider``.
-
-    Args:
-        context: A ``get_context(mode="local")`` payload.
-        builtin_names: The run's builtin tool names, in registry order.
-
-    Returns:
-        ``builtin_names + eligible non-colliding skill names +
-        (SPAWN_TOOL_NAME,)``.
-    """
-    skill_names = tuple(
-        str(item["name"])
-        for item in _non_colliding_skill_entries(
-            context,
-            builtin_names,
-            library_names=LIBRARY_RESERVED_TOOL_NAMES,
+    context: Mapping[str, Any] | None = None,
+    builtin_names: tuple[str, ...] | None = None,
+    *,
+    builtin_provider: Any | None = None,
+    session_disabled_tools: Collection[str] = (),
+    **kwargs: Any,
+) -> Any:
+    """Compose the pure allow-list tuple or full narrowed registry and allow-list."""
+    if builtin_names is not None and builtin_provider is None and not kwargs:
+        skill_names = tuple(
+            str(item["name"])
+            for item in _non_colliding_skill_entries(
+                context or {}, builtin_names, library_names=LIBRARY_RESERVED_TOOL_NAMES
+            )
         )
+        allowed = tuple(builtin_names) + skill_names + (SPAWN_TOOL_NAME,)
+        if not session_disabled_tools:
+            return allowed
+        from .console_tool_override_enforcement import narrow_legacy_allowed_tools
+        return narrow_legacy_allowed_tools(allowed, builtin_names, skill_names, session_disabled_tools)
+    return _compose_run_registry_and_allowed(
+        context or {}, builtin_provider=builtin_provider, session_disabled_tools=session_disabled_tools, **kwargs
     )
-    return tuple(builtin_names) + skill_names + (SPAWN_TOOL_NAME,)
 
 
 def _non_colliding_mcp_names(
@@ -4018,6 +4014,7 @@ def _compose_run_registry_and_allowed(
     *,
     mcp_provider: Any | None = None,
     builtin_gate: Any | None = None,
+    builtin_provider: Any | None = None,
     workspace_id: str | None = None,
     workspace_read_binding_ids: tuple[str, ...] | None = None,
     workspace_write_binding_ids: tuple[str, ...] | None = None,
@@ -4039,6 +4036,7 @@ def _compose_run_registry_and_allowed(
     canvas_authority: Any | None = None,
     preview_canvas_profile_snapshot: Any | None = None,
     storage_provider: Callable[[], Any] | None = None,
+    session_disabled_tools: Collection[str] = (),
 ) -> tuple[ToolCatalogRegistry, tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """Build a fresh per-run tool registry + allow-list from a skills snapshot.
 
@@ -4152,18 +4150,19 @@ def _compose_run_registry_and_allowed(
     if ordinary is not None:
         ordinary.check_local_sources()
     registry = ToolCatalogRegistry(ephemeral=ephemeral)
-    builtin_provider = BuiltinToolProvider(
-        gate=builtin_gate,
-        workspace_id=workspace_id,
-        workspace_read_binding_ids=workspace_read_binding_ids,
-        workspace_write_binding_ids=workspace_write_binding_ids,
-        workspace_binding_authority=workspace_binding_authority,
-        ephemeral=ephemeral,
-        diff_sink=diff_sink,
-        sandbox_root=scratch_root,
-        sandbox_lease=scratch_lease,
-        storage_provider=storage_provider,
-    )
+    if builtin_provider is None:
+        builtin_provider = BuiltinToolProvider(
+            gate=builtin_gate,
+            workspace_id=workspace_id,
+            workspace_read_binding_ids=workspace_read_binding_ids,
+            workspace_write_binding_ids=workspace_write_binding_ids,
+            workspace_binding_authority=workspace_binding_authority,
+            ephemeral=ephemeral,
+            diff_sink=diff_sink,
+            sandbox_root=scratch_root,
+            sandbox_lease=scratch_lease,
+            storage_provider=storage_provider,
+        )
     registry.register_provider(builtin_provider)
     builtin_names = tuple(entry.name for entry in builtin_provider.list_catalog())
     if ordinary is not None:
@@ -4278,6 +4277,9 @@ def _compose_run_registry_and_allowed(
         )
         for shadowed in shadowed_names:
             _warn_shadowed_mcp_name_once(shadowed)
+        if session_disabled_tools and mcp_names:
+            from .console_tool_override_enforcement import filter_mcp_names_by_disabled_tools
+            mcp_names = filter_mcp_names_by_disabled_tools(mcp_names, mcp_provider, session_disabled_tools)
         if mcp_names:
             registry.register_provider(
                 _CollisionFilteredMCPProvider(mcp_provider, frozenset(mcp_names))
@@ -4325,6 +4327,13 @@ def _compose_run_registry_and_allowed(
             if cap is not None:
                 caps[name] = int(cap)
         registry.set_run_tool_policy(RunToolPolicy(caps) if caps else None)
+    if session_disabled_tools:
+        from .console_tool_override_enforcement import narrow_catalog_names_by_disabled_tools
+        allowed_tools, builtin_names, local_names, _, _ = narrow_catalog_names_by_disabled_tools(
+            registry, allowed_tools, builtin_names, local_names, session_disabled_tools,
+            mcp_provider=mcp_provider, canvas_provider=canvas_provider,
+            preview_canvas_profile_snapshot=preview_canvas_profile_snapshot,
+        )
     return registry, allowed_tools, builtin_names, local_names
 
 
@@ -4506,6 +4515,7 @@ def _compose_first_request_catalog(
     canvas_authority: Any | None,
     preview_canvas_profile_snapshot: Any | None,
     storage_provider: Callable[[], Any] | None,
+    session_disabled_tools: Collection[str] = (),
 ):
     """Compose the one actual catalog before message-dependent request planning."""
     fresh = bool(
@@ -4551,6 +4561,7 @@ def _compose_first_request_catalog(
                 canvas_authority=canvas_authority,
                 preview_canvas_profile_snapshot=preview_canvas_profile_snapshot,
                 storage_provider=storage_provider,
+                session_disabled_tools=session_disabled_tools,
             )
         )
     else:
@@ -4560,9 +4571,16 @@ def _compose_first_request_catalog(
             entry.name for entry in registry.list_catalog() if entry.source == "builtin"
         )
         local_names = ()
+        if session_disabled_tools:
+            from .console_tool_override_enforcement import narrow_catalog_names_by_disabled_tools
+            allowed_tools, builtin_names, local_names, _, _ = narrow_catalog_names_by_disabled_tools(
+                registry, allowed_tools, builtin_names, local_names,
+                session_disabled_tools, mcp_provider=mcp_provider,
+            )
+    allowed_set = frozenset(allowed_tools)
     skill_names = (
         frozenset(
-            str(item["name"])
+            name
             for item in _non_colliding_skill_entries(
                 context,
                 builtin_names,
@@ -4571,6 +4589,7 @@ def _compose_first_request_catalog(
                 profile_names=PROFILE_RESERVED_TOOL_NAMES,
                 canvas_names=CANVAS_RESERVED_TOOL_NAMES | CODE_REVIEW_RESERVED_TOOL_NAMES,
             )
+            if (name := str(item["name"])) in allowed_set
         )
         if skills_present and not ephemeral
         else frozenset()
@@ -4633,6 +4652,7 @@ def build_console_first_request_plan(
     progress_inbox_exists: bool = False,
     light_surface: bool = False,
     storage_provider: Callable[[], Any] | None = None,
+    session_disabled_tools: Collection[str] = (),
     _catalog: tuple | None = None,
 ) -> ConsoleFirstRequestPlan:
     """Build live/preview-identical first-request inputs without live effects.
@@ -4720,8 +4740,15 @@ def build_console_first_request_plan(
             canvas_authority=canvas_authority,
             preview_canvas_profile_snapshot=preview_canvas_profile_snapshot,
             storage_provider=storage_provider,
+            session_disabled_tools=session_disabled_tools,
         )
     )
+    if _catalog is not None and session_disabled_tools:
+        from .console_tool_override_enforcement import narrow_catalog_and_skills_by_disabled_tools
+        allowed_tools, builtin_names, local_names, skill_names = narrow_catalog_and_skills_by_disabled_tools(
+            registry, allowed_tools, builtin_names, local_names,
+            skill_names, session_disabled_tools, mcp_provider=mcp_provider,
+        )
     user_source_names: tuple[str, ...] = ()
     if light_surface:
         # TASK-34100.5.3 (owner ruling 2026-10-04, "Light surface by
@@ -4824,6 +4851,10 @@ def build_console_first_request_plan(
         agent_messages, registry, frozenset(allowed_tools)
     )
     allowed_tools = plugin_tool_ceiling(agent_messages, allowed_tools)
+    disabled_runtime_tools: frozenset[str] = frozenset()
+    if session_disabled_tools:
+        from .console_tool_override_enforcement import disabled_runtime_tool_names
+        disabled_runtime_tools = disabled_runtime_tool_names(session_disabled_tools)
     config = AgentConfig(
         model=resolved_model,
         system_prompt=direct_prompt,
@@ -4841,6 +4872,7 @@ def build_console_first_request_plan(
         native_tools=native_tools,
         reasoning_replay=getattr(resolution, "reasoning_replay", None),
         response_reserve_tokens=response_reserve,
+        disabled_runtime_tools=disabled_runtime_tools,
     )
     catalog_entries = None
     schema_loader = None

@@ -1312,6 +1312,16 @@ class AgentConfig:
     def __post_init__(self) -> None:
         if self.response_reserve_tokens < 0:
             raise ValueError("response_reserve_tokens must be non-negative")
+        if isinstance(self.disabled_runtime_tools, (str, bytes)):
+            raise TypeError(
+                "disabled_runtime_tools must be a collection of runtime tool names, not str or bytes"
+            )
+        if type(self.disabled_runtime_tools) is not frozenset:
+            object.__setattr__(
+                self,
+                "disabled_runtime_tools",
+                frozenset(str(name) for name in self.disabled_runtime_tools),
+            )
 
     #: TASK-26002: the provider this run is talking to, so the loop can name
     #: it when reporting a provider-level fault. Defaults empty: the loop is
@@ -1324,6 +1334,12 @@ class AgentConfig:
     fallback_providers: tuple[str, ...] = ()
     preset_fallback_targets: tuple[FallbackCandidate, ...] = field(
         default=(), kw_only=True
+    )
+    #: Per-session narrow-only disabled runtime tool names (excluding
+    #: ``find_tools`` / ``load_tools``). Gated in schema construction and
+    #: at ``SPECIAL_TOOL_HANDLERS`` pre-dispatch.
+    disabled_runtime_tools: frozenset[str] = field(
+        default_factory=frozenset, kw_only=True
     )
 
 
