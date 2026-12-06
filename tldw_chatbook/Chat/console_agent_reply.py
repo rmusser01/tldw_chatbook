@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from . import console_chat_controller as host
 from .console_ordinary_tree import run_ordinary_preparation as prepare
-from .console_retry_capture import keep_unsent_recovery_card
+
+
+def _keep_unsent_recovery_card(*args) -> None:
+    """Lazy: the first-send warm-up must not import the Retry capture modules."""
+    from .console_retry_capture import keep_unsent_recovery_card
+
+    keep_unsent_recovery_card(*args)
 
 
 async def _run_agent_reply(
@@ -101,7 +107,7 @@ async def _run_agent_reply(
 
     def refuse_setup(message_id: str, owner_id: str, copy: str) -> host.ConsoleSubmitResult:
         # A recovery Retry refused here sent nothing: its card stays (TASK-33621.235).
-        keep_unsent_recovery_card(
+        _keep_unsent_recovery_card(
             self, before_provider_dispatch, owner_id, message_id, copy
         )
         return self._refuse_turn_for_project_setup(message_id, owner_id, copy)
@@ -1122,7 +1128,7 @@ async def _run_agent_reply(
         visible_copy += host.image_refusal_hint(  # TASK-33621.11 AC#3: typed
             exc, lambda: self._session_history_carries_images(session_id)
         )
-        keep_unsent_recovery_card(
+        _keep_unsent_recovery_card(
             self, before_provider_dispatch, session_id, assistant_message_id, visible_copy
         )
         try:
@@ -1171,7 +1177,7 @@ async def _run_agent_reply(
     from tldw_chatbook.Agents.agent_models import RUN_CANCELLED, RUN_DONE
 
     if outcome.status not in (RUN_DONE, RUN_CANCELLED) and not cancel_event.is_set():
-        keep_unsent_recovery_card(
+        _keep_unsent_recovery_card(
             self,
             before_provider_dispatch,
             session_id,

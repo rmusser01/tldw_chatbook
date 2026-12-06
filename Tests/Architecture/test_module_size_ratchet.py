@@ -85,7 +85,9 @@ _BUDGETS: dict[str, int] = {
     # 1167 (+3), exact. A Retry response's dispatch write goes to the bridge.
     # 2026-12-03, TASK-33621.223 review round 1 (growth only): 1167 -> 1169
     # (+2), exact. A run without a Retry start clears the held turn's shared one.
-    "tldw_chatbook/Chat/console_agent_reply.py": 1169,
+    # 2026-12-05, TASK-33621.235 (growth only): 1169 -> 1197 (+28), exact. A
+    # recovery Retry that fails before provider entry keeps its card.
+    "tldw_chatbook/Chat/console_agent_reply.py": 1197,
     # 2026-12-03, TASK-43744 review (owner rule: raise by the change's own
     # lines; dev 6b4da075a2 measures exactly its row): the generation and
     # context writes run through run_owned_db_call, 788 + 4 = 792.
@@ -470,7 +472,10 @@ _BUDGETS: dict[str, int] = {
     # dispatch-recovery branch, whose row is 29112): 29112 -> 29130
     # (+18), exact measurement. queue_prompt and submit_draft name the tools
     # check's refusal (9 lines each) instead of surfacing the raw exception.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29130,
+    # 2026-12-06, TASK-33621.235 (growth only, rebased onto TASK-43755):
+    # 29130 -> 29141 (+11), exact. The plain path's catch-all keeps a recovery
+    # Retry's card before provider entry.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29141,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
