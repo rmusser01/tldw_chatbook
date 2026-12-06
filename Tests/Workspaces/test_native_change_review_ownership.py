@@ -310,6 +310,14 @@ def test_original_opaque_claim_is_borrowed_and_bounded_claim_refuses(native_revi
     finally:
         claim.settle(durable=True)
         owner.finish_root()
+
+    def released():
+        with activity.prelaunch(footprint=WorktreeFootprint(opaque=True)) as probe:
+            return probe is not None
+
+    # The first claim retires on the owner's drain callback, a beat after
+    # finish_root returns; acquiring before that refuses (about 20 ms measured).
+    wait_for(released)
     owner = capacity.begin_execution(origin=WorkOrigin.MANUAL, conversation_id="narrow")
     claim = activity.try_acquire(owner=owner, footprint=WorktreeFootprint())
     try:
@@ -696,10 +704,16 @@ def test_borrowed_tree_keeps_its_unsettled_claim_after_both_publications_fail(
 
         monkeypatch.setattr(h.coordinator, "_publish", fail)
         h.coordinator.finalize(reservation, run_id="", kind="turn")
-        wait_for(lambda: reservation.completion.value != "pending")
-        assert reservation.completion.value == "unresolved"
+        # An unresolved write keeps its ticket unretired, so the public
+        # completion stays "pending" (ADR-285); the disposition is the proof.
+        disposition = reservation._completion
+        wait_for(lambda: disposition.disposition.value != "pending")
+        assert disposition.disposition.value == "unresolved"
+        assert reservation.completion.value == "pending"
         owner.finish_root()
-        assert not owner.is_admitted
+        # The unretired ticket still holds the original owner, as in
+        # test_original_end_owner_survives_actual_publication.
+        assert owner.is_admitted
         with activity.prelaunch(footprint=WorktreeFootprint(opaque=True)) as contender:
             assert contender is None, (
                 "snapshot retirement incorrectly settled parent custody"

@@ -258,7 +258,11 @@ def test_host_return_is_visible_only_with_its_decided_durability():
     from tldw_chatbook.Agents.ordinary_tree import OrdinaryTurn, _Member
 
     owner = object()
-    member = _Member(settlement=None, run_id="run-1", row_started=True)
+    settled = []
+    # ``host_returned`` settles a never-durable member and wakes the runtime
+    # (TASK-42605, TASK-40716); stand in for both surfaces it now reaches.
+    settlement = SimpleNamespace(settle=lambda durable: settled.append(durable))
+    member = _Member(settlement=settlement, run_id="run-1", row_started=True)
     member.terminal = ("done", None, None)
     member.steps = {0: "{}"}
     seen = []
@@ -277,9 +281,11 @@ def test_host_return_is_visible_only_with_its_decided_durability():
     turn.members = {owner: member}
     turn.source = SimpleNamespace(activate=activate, databases=[_Database()])
     turn._retire_scratch = lambda: None
+    turn.runtime = SimpleNamespace(_wake_first_send=lambda: None)
     turn.host_returned(owner)
     turn.host_returned(owner)  # a second return is ignored
     assert seen == [(False, False)]
+    assert settled == [False]
     assert member.host_returned and member.durable is False
 
 
