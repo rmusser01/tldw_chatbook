@@ -6550,9 +6550,9 @@ class ConsoleWorkspaceController:
                 # A whole-Console sync may coalesce into an already-running
                 # pass. Publish this target before the exact-ready proof.
                 await self._screen._sync_native_console_transcript()
-                self._screen.set_focus(
-                    self._screen.query_one("#console-native-composer")
-                )
+                composer = self._screen.query_one("#console-native-composer")
+                focus_target = getattr(composer, "focus_target_widget", None)
+                self._screen.set_focus(focus_target() if callable(focus_target) else composer)
             except asyncio.CancelledError:
                 # The caller has not received ownership yet. Settle only this
                 # exact cold runtime synchronously, then let it restore prior UI.

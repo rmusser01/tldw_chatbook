@@ -33,6 +33,8 @@ from textual.events import Key
 from Tests.UI.test_console_dictation import _mounted_console, _ready_host
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 
+pytestmark = pytest.mark.bootstrap_profile
+
 APP_SIZE = (140, 42)
 
 
@@ -254,14 +256,24 @@ async def test_up_and_down_step_visual_rows_inside_a_multiline_draft():
 
 @pytest.mark.asyncio
 async def test_up_on_the_first_visual_row_never_moves_the_caret():
-    """Row 0 hands Up to prompt-history recall, which never moves the caret."""
+    """Row 0 hands Up (single-line) / Alt+Up (multiline) to history recall without moving caret."""
     _, host = _ready_host()
     async with host.run_test(size=APP_SIZE) as pilot:
-        composer = await _focused_composer(host, pilot, "first\nsecond")
+        composer = await _focused_composer(host, pilot, "single")
+        composer.set_prompt_history(None)
         composer.position_cursor_from_display_index(3)
         await pilot.pause()
 
         await pilot.press("up")
+        await pilot.pause()
+
+        assert composer.cursor_index == 3
+
+        composer.load_draft("first\nsecond")
+        composer.position_cursor_from_display_index(3)
+        await pilot.pause()
+
+        await pilot.press("alt+up")
         await pilot.pause()
 
         assert composer.cursor_index == 3
@@ -320,14 +332,17 @@ async def test_ctrl_e_expands_a_collapsed_paste_in_place():
         composer.insert_pasted_text(pasted)
         await pilot.pause()
 
-        assert composer._display_draft_text() == (
-            f"Pasted text | {len(pasted)} characters | Ctrl+E expand"
-        )
+        editor = composer.query_one("#console-draft-input")
+        assert editor.text == ""
+        chips = composer.deck_tray_paste_chips()
+        assert len(chips) == 1
+        assert chips[0].char_count == len(pasted)
 
         await pilot.press("ctrl+e")
         await pilot.pause()
 
-        assert composer._display_draft_text() == pasted
+        assert editor.text == pasted
+        assert composer.deck_tray_paste_chips() == ()
         assert composer.draft_text() == pasted
         assert composer.cursor_index == len(pasted)
 
@@ -356,7 +371,7 @@ async def test_a_printable_key_reaches_the_composer_while_nothing_is_focused():
 
 @pytest.mark.asyncio
 async def test_an_edit_key_reaches_the_composer_while_nothing_is_focused():
-    """The same default-target policy covers the edit keys, not just typing."""
+    """TASK-33622.2: edit keys never mutate an unfocused draft; typing focuses it first."""
     _, host = _ready_host()
     async with host.run_test(size=APP_SIZE) as pilot:
         console = await _mounted_console(host, pilot)
@@ -365,12 +380,21 @@ async def test_an_edit_key_reaches_the_composer_while_nothing_is_focused():
         await _clear_focus(host, pilot)
         assert host.focused is None
 
-        await pilot.press("left")
-        await pilot.press("backspace")
+        await pilot.press("left", "backspace")
         await pilot.pause()
 
-        assert composer.draft_text() == "ac"
-        assert composer.cursor_index == 1
+        assert composer.draft_text() == "abc"
+        assert host.focused is None
+
+        await pilot.press("d")
+        await pilot.pause()
+
+        assert composer.draft_has_focus is True
+        assert composer.draft_text() == "abcd"
+        await pilot.press("left", "backspace")
+        await pilot.pause()
+        assert composer.draft_text() == "abd"
+        assert composer.cursor_index == 2
 
 
 @pytest.mark.bootstrap_profile
@@ -495,8 +519,7 @@ def test_ctrl_u_handles_collapsed_paste_segments_safely():
     composer.insert_pasted_text(pasted)
     composer.insert_text(" tail")
     caret_pos = len("line0\n") + len(pasted) + len(" ")
-    display_pos = composer._cursor_display_index() - len("tail")
-    composer.position_cursor_from_display_index(display_pos)
+    composer.set_cursor_index(caret_pos)
     assert composer.cursor_index == caret_pos
 
     assert composer.handle_console_key(Key("ctrl+u", None)) is True

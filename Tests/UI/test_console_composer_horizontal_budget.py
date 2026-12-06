@@ -471,7 +471,7 @@ async def test_stop_popover_actions_positioning_and_dismissal(monkeypatch: pytes
         await pilot.press("escape")
         await pilot.pause(0.1)
         assert popover.display is False
-        assert css_host.focused is composer
+        assert composer.draft_has_focus
 
         # Populate draft + active fleet, then open with Down key on Stop button
         composer.load_draft("fix step 2")
@@ -538,9 +538,12 @@ async def test_stop_popover_immediate_non_zero_offset_and_auto_dismiss_when_run_
         # When run ends and stop_available turns False, popover auto-dismisses & restores composer focus.
         _clear_fake_active_run(console)
         console._sync_console_control_bar()
-        await pilot.pause(0.05)
+        for _ in range(20):
+            if not popover.display and composer.draft_has_focus:
+                break
+            await pilot.pause(0.05)
         assert popover.display is False
-        assert css_host.focused is composer
+        assert composer.draft_has_focus
 
 
 async def _async_record(target: list[str], value: str) -> None:
@@ -619,7 +622,7 @@ async def test_voice_popover_controls_auto_speak_hands_free_and_indicator() -> N
             await pilot.pause(0.1)
             assert voice_pop.display is False
             assert console._hands_free._qualified_voice_startup_generation == 1
-            assert css_host.focused is composer
+            assert composer.draft_has_focus
         finally:
             console._hands_free._qualified_voice_startup_generation = None
 

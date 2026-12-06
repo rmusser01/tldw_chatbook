@@ -47,6 +47,7 @@ from tldw_chatbook.UI.Screens.chat_screen import (
 )
 from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar, ConsoleTranscript
+from tldw_chatbook.Widgets.Console.console_draft_text_area import ConsoleDraftTextArea
 from tldw_chatbook.Widgets.Console.console_conversation_action_menu import (
     ConsoleConversationActionMenu,
     conversation_action_menus_on_screen,
@@ -240,7 +241,9 @@ async def _open_message_menu(console, pilot, transcript, kind: str):
 
 
 def _draft_render(composer) -> str:
-    return composer.query_one("#console-command-visible-text", Static).renderable.plain
+    editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+    rows = min(editor.total_visual_lines, max(1, editor.size.height or 1))
+    return "\n".join(editor.render_line(r).text.rstrip() for r in range(rows))
 
 
 def _footer_text(console) -> str:
@@ -908,7 +911,7 @@ async def test_focus_leaving_the_composer_never_resizes_it():
         screen = app.screen
         rows = screen.query_one("#rows", _RowList)
         composer = screen.query_one("#console-native-composer", ConsoleComposerBar)
-        width = composer._draft_render_width()
+        width = composer.draft_viewport_width()
         grew = []
         for length in range(width - 18, width + 2):
             composer.load_draft("a" * length)
@@ -969,7 +972,7 @@ async def test_terminal_escape_ownership_keeps_the_composer_cue_truthful(
             assert console.focused is viewport
             assert viewport.input_focused
             assert not composer.collapsed  # Preserve the user collapse preference.
-            assert not composer.display and not composer.can_focus
+            assert not composer.display and not composer.draft_focusable
             assert composer.draft_text() == ""
 
             terminal_input = []
@@ -1004,7 +1007,7 @@ async def test_terminal_escape_ownership_keeps_the_composer_cue_truthful(
             await _wait_for(
                 pilot, lambda: console.focused is help_button, "no Help focus"
             )
-            assert not composer.display and not composer.can_focus
+            assert not composer.display and not composer.draft_focusable
             assert not composer.draft_has_focus
             viewport.focus_input()
             await _wait_for(
@@ -1012,13 +1015,13 @@ async def test_terminal_escape_ownership_keeps_the_composer_cue_truthful(
             )
             await pilot.press("ctrl+right_square_bracket")
             assert console.focused is viewport and not viewport.input_focused
-            assert not composer.display and not composer.can_focus
+            assert not composer.display and not composer.draft_focusable
             await pilot.press("enter")
             assert viewport.input_focused
-            assert not composer.display and not composer.can_focus
+            assert not composer.display and not composer.draft_focusable
             await pilot.press("ctrl+right_square_bracket", "escape", "y")
             assert console.focused is viewport and viewport.input_focused
-            assert not composer.display and not composer.can_focus
+            assert not composer.display and not composer.draft_focusable
             assert not composer.draft_has_focus
             assert composer.draft_text() == ""
             assert terminal_input == [b"\x1b", b"x", b"y"]
@@ -1029,7 +1032,7 @@ async def test_terminal_escape_ownership_keeps_the_composer_cue_truthful(
             await _wait_for(
                 pilot,
                 lambda: composer.display
-                and composer.can_focus
+                and composer.draft_focusable
                 and composer.draft_has_focus,
                 "Return did not restore the composer",
             )
@@ -1038,10 +1041,10 @@ async def test_terminal_escape_ownership_keeps_the_composer_cue_truthful(
             assert terminal_input == [b"\x1b", b"x", b"y"]
             assert _COMPOSER_CUE not in _draft_render(composer)
 
-            # A full-width draft still paints the cue inside measured geometry
-            # when the restored composer loses focus to an ordinary control.
-            visible = composer.query_one("#console-command-visible-text", Static)
-            composer.load_draft("a" * composer._draft_render_width())
+            # A full-content-width draft (wrap_width + 1 wraps to a second row)
+            # still paints the cue inside measured geometry when unfocused.
+            editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+            composer.load_draft("a" * (composer.draft_viewport_width() + 1))
             await pilot.pause()
             help_button.focus()
             await _wait_for(
@@ -1050,9 +1053,9 @@ async def test_terminal_escape_ownership_keeps_the_composer_cue_truthful(
                 "cue did not return",
             )
             painted = "\n".join(
-                visible.render_line(row).text
-                for row in range(visible.content_size.height)
+                editor.render_line(row).text
+                for row in range(editor.content_size.height)
             )
-            assert _COMPOSER_CUE in painted, (visible.content_size, painted)
+            assert _COMPOSER_CUE in painted, (editor.content_size, painted)
     finally:
         manager.finalize_shutdown()

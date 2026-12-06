@@ -43,6 +43,8 @@ from dataclasses import dataclass, field
 
 import pytest
 from textual._compositor import Compositor
+from textual.document._document import Document
+from textual.document._wrapped_document import WrappedDocument
 from textual.widget import Widget
 from textual.widgets import Static
 
@@ -52,12 +54,16 @@ import tldw_chatbook.app  # noqa: F401
 from Tests.private_profile import private_profile_test
 from Tests.UI.test_console_hook_review_send_freeze import _key
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+from tldw_chatbook.Widgets.Console.console_draft_text_area import ConsoleDraftTextArea
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
-#: 65 characters: one row at the idle composer width at 160x45 (95 cells), two
-#: rows beside the Send reason strip (54 cells).
-PROMPT = "Growth check: in one short sentence, share a fact about lanterns."
+#: 102 characters: one row at the idle Option B composer width at 160x45
+#: (127 cells), two rows beside the Send reason strip (86 cells).
+PROMPT = (
+    "Growth check: in one short sentence, share a clear and memorable fact "
+    "about historic harbor lanterns."
+)
 REPLY = (
     "A reply paragraph with enough words to wrap across the transcript width "
     "at least once or twice.\n\nA second paragraph."
@@ -98,6 +104,8 @@ class _Window:
     post: int = 0
     draft_width_at_enter: int = 0
     draft_width_beside_strip: int = 0
+    draft_wrap_width_at_enter: int = 0
+    draft_wrap_width_beside_strip: int = 0
 
     def placeholder_laid_out(self) -> bool:
         return any(
@@ -166,7 +174,7 @@ async def _strip_beside_the_sent_text(window: _Window) -> None:
     """
     console = window.console
     strip = console.query_one("#console-send-disabled-reason", Static)
-    draft = console.query_one("#console-command-visible-text")
+    draft = console.query_one("#console-draft-input", ConsoleDraftTextArea)
     composer = console._console_composer_or_none()
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline and not (
@@ -212,9 +220,11 @@ async def _drive(host, pilot, console, composer, store, window, finished) -> Non
             # every row, once per chat.
             assert transcript.max_scroll_y > 0, "the chat fits the screen"
             window.rows_at_enter = dict(transcript._row_widgets)
-            window.draft_width_at_enter = console.query_one(
-                "#console-command-visible-text"
-            ).region.width
+            draft_editor = console.query_one(
+                "#console-draft-input", ConsoleDraftTextArea
+            )
+            window.draft_width_at_enter = draft_editor.region.width
+            window.draft_wrap_width_at_enter = draft_editor.wrap_width
             window.reflows.clear()
             window.recording = True
         calls = window.stream_calls
@@ -405,6 +415,12 @@ async def _stock_later_send(monkeypatch):
             pass
 
 
+def _wrapped_height(text: str, width: int) -> int:
+    doc = Document(text)
+    wrapped = WrappedDocument(doc, width=width, tab_width=4)
+    return wrapped.height
+
+
 def _composer_findings(window: _Window, console, composer) -> list[str]:
     """TASK-33620.15.26 AC#2/#3/#4: the composer keeps its height from Enter."""
     reflows = window.reflows
@@ -421,11 +437,11 @@ def _composer_findings(window: _Window, console, composer) -> list[str]:
     assert [
         r for r in reflows if r.strip_shown and not r.draft_empty
     ], "the reason strip never sat beside the sent text"
-    idle_width = window.draft_width_at_enter - 2
-    assert composer._visible_draft_row_count(PROMPT, idle_width) == 1
-    beside_width = window.draft_width_beside_strip - 2
+    idle_width = window.draft_wrap_width_at_enter
+    assert _wrapped_height(PROMPT, idle_width) == 1
+    beside_width = window.draft_wrap_width_beside_strip
     assert 0 < beside_width < idle_width
-    assert composer._visible_draft_row_count(PROMPT, beside_width) == 2
+    assert _wrapped_height(PROMPT, beside_width) == 2
     if not [r for r in reflows if r.draft_empty and r.strip_shown]:
         findings.append("the Send reason strip never showed in the window")
     # AC#4: whenever the draft is empty, the Send reason copy is shown.
@@ -493,10 +509,11 @@ async def _measure_draft_beside_strip(pilot, console, composer, window) -> None:
     """
     from tldw_chatbook.Chat.console_display_state import QUEUE_REASON_PREPARING
 
-    draft = console.query_one("#console-command-visible-text")
+    draft = console.query_one("#console-draft-input", ConsoleDraftTextArea)
     composer._sync_send_disabled_reason(QUEUE_REASON_PREPARING, muted=False)
     await pilot.pause(0.2)
     window.draft_width_beside_strip = draft.region.width
+    window.draft_wrap_width_beside_strip = draft.wrap_width
     composer._sync_send_disabled_reason("", muted=True)
     composer._sync_current_action_state()
     await pilot.pause(0.2)
@@ -549,51 +566,47 @@ async def test_the_composer_keeps_its_rows_while_a_send_takes_its_text(
     monkeypatch,
     preparing,
 ) -> None:
-    """The rule on the composer alone (TASK-33620.15.26).
-
-    The draft's width is set directly (the standalone composer has no Console
-    row to narrow it): at the narrow width the text wraps to two rows. While
-    the composer shows the text a send took, unedited, it keeps the rows it
-    had; an edit or a refused send makes the draft the user's again, and the
-    empty draft after the send is one row. New API on this branch
-    (``note_draft_sending``); the mounted sends above are the base-build reds.
-    """
+    """The rule on the composer alone (TASK-33620.15.26)."""
+    del monkeypatch
     from Tests.UI.test_console_run_tick_layout_requests import _Host
     from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleComposerBar
 
     composer = ConsoleComposerBar()
-    width = {"cells": 80}
     async with _Host(composer).run_test(size=(160, 10)) as pilot:
-        monkeypatch.setattr(composer, "_draft_render_width", lambda: width["cells"])
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
 
-        def rows(cells: int) -> int:
-            width["cells"] = cells
-            composer._refresh_visible_draft()
+        async def rows(cells: int) -> int:
+            editor.set_styles(width=cells)
+            await pilot.pause()
+            composer._sync_sending_height_freeze()
+            composer._apply_draft_height(editor._target_height())
+            await pilot.pause()
             return composer._draft_geometry_signature[0]
 
         text = "Growth check: in one short sentence, share a fact about lanterns."
         composer.load_draft(text)
         await pilot.pause()
-        assert rows(80) == 1
+        assert await rows(80) == 1
         # Positive control: a draft no send has taken wraps when narrowed.
-        assert rows(50) == 2
-        assert rows(80) == 1
+        assert await rows(50) == 2
+        assert await rows(80) == 1
         composer.note_draft_sending(composer.capture_draft_for_send())
         _show_preparing(composer, preparing=preparing)
-        assert rows(50) == 1, "the text being sent grew the composer"
+        assert await rows(50) == 1, "the text being sent grew the composer"
         composer.insert_text(" Now.")
-        assert rows(50) == 2, "an edited draft is the user's again"
-        assert rows(80) == 1
+        await pilot.pause()
+        assert await rows(50) == 2, "an edited draft is the user's again"
+        assert await rows(80) == 1
         composer.note_draft_sending(composer.capture_draft_for_send())
-        assert rows(50) == 1
+        assert await rows(50) == 1
         composer.note_draft_sending(None)  # refused: the draft is the user's
-        assert rows(50) == 2
-        assert rows(80) == 1
+        assert await rows(50) == 2
+        assert await rows(80) == 1
         stash = composer.capture_draft_for_send()
         composer.note_draft_sending(stash)
-        assert rows(50) == 1
+        assert await rows(50) == 1
         assert composer.commit_captured_draft(stash)
-        assert rows(50) == 1 and composer.draft_text() == ""
+        assert await rows(50) == 1 and composer.draft_text() == ""
 
 
 def _show_preparing(composer, *, preparing="acknowledged") -> None:
@@ -622,45 +635,38 @@ def _show_preparing(composer, *, preparing="acknowledged") -> None:
 async def test_a_refused_send_gives_its_draft_its_rows_back(
     monkeypatch, refusal
 ) -> None:
-    """The kept rows last only while a send of the shown text is in flight.
-
-    Review of TASK-33620.15.26 (2026-10-29): the mark ``_schedule`` sets was
-    cleared only by the received-intent path's synchronous refusal. A send
-    refused any other way (an unknown ``/command``'s hint, a needs-review
-    skill, a dispatch gate, a stock turn refused after its admission) kept
-    the draft and the mark, and the composer then kept cutting the draft to
-    the rows it last showed, outside any send. The rows are kept only while
-    the composer refuses Send for a turn being prepared: once it no longer
-    does, the draft gets its rows back, mark or no mark.
-    """
+    """The kept rows last only while a send of the shown text is in flight."""
+    del monkeypatch
     from Tests.UI.test_console_run_tick_layout_requests import _Host
     from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleComposerBar
 
     composer = ConsoleComposerBar()
-    width = {"cells": 80}
     async with _Host(composer).run_test(size=(160, 10)) as pilot:
-        monkeypatch.setattr(composer, "_draft_render_width", lambda: width["cells"])
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
 
-        def rows(cells: int) -> int:
-            width["cells"] = cells
-            composer._refresh_visible_draft()
+        async def rows(cells: int) -> int:
+            editor.set_styles(width=cells)
+            await pilot.pause()
+            composer._sync_sending_height_freeze()
+            composer._apply_draft_height(editor._target_height())
+            await pilot.pause()
             return composer._draft_geometry_signature[0]
 
         composer.load_draft(
             "/nosuchcommand in one short sentence, share a fact about lanterns ok"
         )
         await pilot.pause()
-        assert rows(80) == 1
+        assert await rows(80) == 1
         # A command dispatch marks the draft but never prepares a turn; its
         # hint leaves the draft with the user.
         composer.note_draft_sending(composer.capture_draft_for_send())
-        assert rows(50) == 2, "a draft no turn is preparing was cut to its row"
-        assert rows(80) == 1
+        assert await rows(50) == 2, "a draft no turn is preparing was cut to its row"
+        assert await rows(80) == 1
         # A send that reached "Preparing..." and was then refused: the screen
         # syncs the composer back to an idle Send and never clears the mark.
         composer.note_draft_sending(composer.capture_draft_for_send())
         _show_preparing(composer)
-        assert rows(50) == 1, "positive control: the send in flight keeps its rows"
+        assert await rows(50) == 1, "positive control: the send in flight keeps its rows"
         from tldw_chatbook.Chat.console_display_state import (
             QUEUE_REASON_FULL,
             QUEUE_REASON_RUN_HOLD,
@@ -678,14 +684,14 @@ async def test_a_refused_send_gives_its_draft_its_rows_back(
             send_blocked=bool(reason),
             queue_blocked_reason=reason,
         )
-        assert rows(50) == 2, "a refused send's draft stayed cut to one row"
+        assert await rows(50) == 2, "a refused send's draft stayed cut to one row"
         # A refusal that clears the mark while "Preparing..." still shows
         # re-windows the draft itself: nothing else may refresh it soon.
-        assert rows(80) == 1
+        assert await rows(80) == 1
         composer.note_draft_sending(composer.capture_draft_for_send())
         _show_preparing(composer)
         await pilot.pause()  # The strip's own re-window runs first.
-        assert rows(50) == 1
+        assert await rows(50) == 1
         composer.note_draft_sending(None)
         await pilot.pause()
         assert (
@@ -697,14 +703,7 @@ async def test_a_refused_send_gives_its_draft_its_rows_back(
 async def test_an_unknown_command_keeps_its_draft_and_its_rows(
     monkeypatch, request, tmp_path
 ) -> None:
-    """A refused send leaves a draft that re-wraps like any other.
-
-    Review of TASK-33620.15.26 (2026-10-29), reproduced on the mounted
-    Console: Enter on an unknown ``/command`` shows its hint and keeps the
-    draft, but the mark the send set stayed, so after a resize to 90 columns
-    the draft needed 3 rows and the composer still showed 1 until the user
-    typed.
-    """
+    """A refused send leaves a draft that re-wraps like any other."""
     from Tests.UI.test_console_composer_run_controls import _mounted
     from Tests.UI.test_console_send_transition_layout_requests import _console_host
     from tldw_chatbook.UI.Console_Modules.send_acknowledgement import (
@@ -739,14 +738,10 @@ async def test_an_unknown_command_keeps_its_draft_and_its_rows(
         assert composer._draft_geometry_signature[0] == 1
         await pilot.resize_terminal(90, 45)
         await pilot.pause(0.5)
-        text = console.query_one("#console-command-visible-text")
-        needed = composer._visible_draft_row_count(
-            composer._display_draft_text(),
-            composer._draft_render_width(),
-            reserve_trailing_cell=composer.has_focus_within,
-        )
+        editor = console.query_one("#console-draft-input", ConsoleDraftTextArea)
+        needed = editor.total_visual_lines
         assert needed > 1, "positive control: the draft wraps at 90 columns"
-        shown = (composer._draft_geometry_signature[0], text.region.height)
+        shown = (composer._draft_geometry_signature[0], editor.region.height)
         assert shown == (needed, needed), (
             f"the refused draft needs {needed} rows at 90 columns; the composer "
             f"shows {shown[0]} (laid out {shown[1]})"

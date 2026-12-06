@@ -534,7 +534,7 @@ async def test_mounted_resume_settles_first_chat_once_without_intermediate_prese
         async def opener(_conversation_id: str) -> bool:
             lifecycle_events.append("resume-final-presentation")
             composer = screen.query_one("#console-native-composer")
-            composer.can_focus = True
+            composer.set_draft_focusable(True)
             composer.focus()
             lifecycle_events.append("resume-final-focus")
             return True
@@ -571,7 +571,7 @@ async def test_mounted_resume_settles_first_chat_once_without_intermediate_prese
         await pilot.pause()
         store = screen._ensure_console_chat_store()
 
-        assert host.focused is screen.query_one("#console-native-composer")
+        assert screen.query_one("#console-native-composer").draft_has_focus
         assert store.active_session_id == intent.session_id
         assert not app.pending_handoffs.has_pending(HandoffChannel.CONSOLE_FIRST_CHAT)
 
@@ -624,7 +624,7 @@ async def test_mounted_resume_releases_transient_first_chat_without_rollback_foc
         async def opener(_conversation_id: str) -> bool:
             lifecycle_events.append("resume-final-presentation")
             composer = screen.query_one("#console-native-composer")
-            composer.can_focus = True
+            composer.set_draft_focusable(True)
             composer.focus()
             lifecycle_events.append("resume-final-focus")
             return True
@@ -668,7 +668,7 @@ async def test_mounted_resume_releases_transient_first_chat_without_rollback_foc
         await pilot.pause(0.05)
         store = screen._ensure_console_chat_store()
 
-        assert host.focused is screen.query_one("#console-native-composer")
+        assert screen.query_one("#console-native-composer").draft_has_focus
         assert all(session.id != intent.session_id for session in store.sessions())
         assert app.pending_handoffs.has_pending(HandoffChannel.CONSOLE_FIRST_CHAT)
 
@@ -747,15 +747,15 @@ async def test_mounted_resume_never_focuses_setup_modal_before_final_opener(
         await asyncio.wait_for(worker_started.wait(), timeout=2)
         await pilot.pause(0.05)
         composer = screen.query_one("#console-native-composer")
-        composer.can_focus = True
+        composer.set_draft_focusable(True)
         composer.focus()
         await pilot.pause()
-        assert host.focused is composer
+        assert composer.draft_has_focus
 
         screen._sync_console_transcript_guidance()
         await pilot.pause()
-        assert composer.can_focus is False
-        assert host.focused is not composer
+        assert composer.draft_focusable is False
+        assert not composer.draft_has_focus
         assert host.focused is None
         await pilot.press("x")
         assert composer.draft_text() == ""
@@ -1094,15 +1094,15 @@ async def test_mounted_no_resume_keeps_blocking_modal_focus_transfer(
         # a later sync pulled it off before the assertion (TASK-33001.12).
         await _wait_until(pilot, lambda: _setup_card_settled(screen), timeout=10)
         composer = screen.query_one("#console-native-composer")
-        composer.can_focus = True
+        composer.set_draft_focusable(True)
         composer.focus()
         await pilot.pause()
-        assert host.focused is composer
+        assert composer.draft_has_focus
 
         screen._sync_console_transcript_guidance()
         await pilot.pause()
 
-        assert composer.can_focus is False
+        assert composer.draft_focusable is False
         assert host.focused is screen.query_one("#console-setup-modal-action")
 
 
@@ -1181,7 +1181,7 @@ async def test_mounted_no_resume_keeps_ordinary_startup_sync_timers_and_focus(
         )
         await pilot.pause(0.25)
 
-        assert host.focused is screen.query_one("#console-native-composer")
+        assert screen.query_one("#console-native-composer").draft_has_focus
         assert screen._resume_navigation_startup_in_progress is False
 
     assert set(timers) >= {

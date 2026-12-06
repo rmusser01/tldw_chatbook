@@ -79,7 +79,7 @@ async def observe_cold_send(app, screen, case, workspace_id, release_trust, fact
         draft = "An original cold Send draft"
         composer.load_draft(draft)
         composer.focus()
-        assert await _until(lambda: app.focused is composer, 1)
+        assert await _until(lambda: composer.draft_has_focus, 1)
         assert composer.draft_text() == store.session_draft(session.id) == draft
         assert vars(app)["_local_skill_trust_service"] is None
         assert vars(local)["_trust_service"] is None

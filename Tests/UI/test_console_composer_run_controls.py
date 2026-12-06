@@ -296,8 +296,13 @@ def _focus_style(button) -> tuple:
     return (button.styles.background, button.styles.color, button.styles.text_style)
 
 
-def _draft_render(composer) -> str:
-    return composer.query_one("#console-command-visible-text", Static).renderable.plain
+def _draft_shows_caret(composer) -> bool:
+    from tldw_chatbook.Widgets.Console.console_draft_text_area import (
+        ConsoleDraftTextArea,
+    )
+
+    editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+    return bool(editor.has_focus and editor._draw_cursor)
 
 
 def _fake_dictation(monkeypatch) -> FakeDictationSession:
@@ -368,7 +373,7 @@ async def test_running_stop_is_painted_whole_inside_the_action_row(size, request
                 assert _painted_at(host, redirect)
                 # Redirect is paid for by the row, never by the draft floor
                 # (`_redirect_fits`): where it shows, the draft keeps it.
-                draft = composer.query_one("#console-command-visible-text", Static)
+                draft = composer.query_one("#console-draft-input")
                 assert draft.region.width >= ConsoleComposerBar.DRAFT_MIN_RENDER_WIDTH, (
                     f"Redirect squeezed the draft to {draft.region.width} at {size}"
                 )
@@ -442,7 +447,7 @@ async def test_tab_reaches_a_visibly_focused_stop_and_its_key_stops_the_run(
             await _wait_for(pilot, lambda: not stop.display, "Stop never hid")
             await _wait_for(
                 pilot,
-                lambda: console.app.focused is composer,
+                lambda: composer.draft_has_focus,
                 lambda: f"focus landed on {console.app.focused!r} after Stop",
             )
         finally:
@@ -736,7 +741,7 @@ async def test_enter_on_running_queue_and_redirect_run_their_own_actions(
             # belongs to the draft again, not to a still-focused Redirect.
             await _wait_for(
                 pilot,
-                lambda: console.app.focused is composer,
+                lambda: composer.draft_has_focus,
                 lambda: f"focus stayed on {console.app.focused!r} after Redirect",
             )
             await _type(pilot, " now")
@@ -821,14 +826,14 @@ async def test_keys_on_a_focused_button_never_edit_the_draft_or_show_its_caret(
         # Polled: the caret blinks, so one read can land on its off phase.
         await _wait_for(
             pilot,
-            lambda: ConsoleComposerBar.CURSOR_GLYPH in _draft_render(composer),
+            lambda: _draft_shows_caret(composer),
             "the focused draft never painted its caret",
         )
 
         menu = composer.query_one("#console-composer-menu", Button)
         menu.focus()
         await pilot.pause()
-        assert ConsoleComposerBar.CURSOR_GLYPH not in _draft_render(composer), (
+        assert not _draft_shows_caret(composer), (
             "the draft still paints its caret while Menu holds focus"
         )
 
@@ -905,14 +910,14 @@ async def test_typing_on_a_focused_button_moves_to_the_draft_and_types_there(
 
         await pilot.press("k")
         await pilot.pause()
-        assert console.app.focused is composer, (
+        assert composer.draft_has_focus, (
             f"typing on Menu left focus on {console.app.focused!r}"
         )
         assert composer.draft_text().endswith("k")
         assert composer.draft_text() == "hellok"
         await _wait_for(
             pilot,
-            lambda: ConsoleComposerBar.CURSOR_GLYPH in _draft_render(composer),
+            lambda: _draft_shows_caret(composer),
             "the draft the key was typed into never painted its caret",
         )
         # The draft now owns the keys, Space included.
@@ -974,7 +979,7 @@ async def test_after_send_the_next_prompt_is_typed_into_the_draft(
         # Asserted before typing: type-to-compose would carry letters typed
         # on a stranded Dictate into the draft anyway, but a prompt starting
         # with Space (or an Enter) would still press Dictate.
-        assert console.app.focused is composer, (
+        assert composer.draft_has_focus, (
             f"focus stranded on {console.app.focused!r} after the send"
         )
         await _type(pilot, "second prompt")
@@ -1017,7 +1022,7 @@ async def test_clicking_composer_buttons_keeps_typing_in_the_draft(
         )
         # Asserted, not inferred from the typing below: type-to-compose
         # would carry "ab" into the draft from a focused Menu as well.
-        assert console.app.focused is composer, console.app.focused
+        assert composer.draft_has_focus, console.app.focused
         await _type(pilot, "ab")
         assert composer.draft_text() == "helloab", (
             f"typing after the menu was lost (focus {console.app.focused!r})"
@@ -1025,7 +1030,7 @@ async def test_clicking_composer_buttons_keeps_typing_in_the_draft(
 
         await pilot.click("#console-dictation")
         await _wait_for(pilot, lambda: fake.start_calls == 1, "Dictate click ignored")
-        assert console.app.focused is composer, console.app.focused
+        assert composer.draft_has_focus, console.app.focused
         await _type(pilot, "cd")
         assert composer.draft_text() == "helloabcd"
         gateway.release.set()
@@ -1079,7 +1084,7 @@ async def test_enter_on_clear_attachment_returns_focus_to_the_draft(
             )
             await _wait_for(
                 pilot,
-                lambda: console.app.focused is composer,
+                lambda: composer.draft_has_focus,
                 lambda: f"focus landed on {console.app.focused!r} after ✕",
             )
             await _type(pilot, "ab")
@@ -1277,7 +1282,7 @@ async def test_redirect_reservation_follows_responsive_row_threshold(
         send = composer.query_one("#console-send-message", Button)
         dictate = composer.query_one("#console-dictation", Button)
         redirect = composer.query_one("#console-redirect-generation", Button)
-        draft = composer.query_one("#console-command-visible-text", Static)
+        draft = composer.query_one("#console-draft-input")
 
         await _wait_for(
             pilot, lambda: composer._redirect_budgeted, "235 columns never reserved"
@@ -1338,12 +1343,12 @@ async def test_paste_on_a_focused_button_lands_in_a_focused_draft(request):
             pilot, lambda: composer.draft_text() != "hello", "the paste never landed"
         )
         assert composer.draft_text() == "hello world"
-        assert console.app.focused is composer, (
+        assert composer.draft_has_focus, (
             f"the paste edited the draft but focus stayed on {console.app.focused!r}"
         )
         await _wait_for(
             pilot,
-            lambda: ConsoleComposerBar.CURSOR_GLYPH in _draft_render(composer),
+            lambda: _draft_shows_caret(composer),
             "the pasted-into draft never painted its caret",
         )
         gateway.release.set()
@@ -1371,12 +1376,12 @@ async def test_paste_with_nothing_focused_lands_in_a_focused_draft(request):
                 pilot, lambda: composer.draft_text() != "hello", "the paste never landed"
             )
             assert composer.draft_text() == "hello world"
-            assert console.app.focused is composer, (
+            assert composer.draft_has_focus, (
                 f"the paste edited the draft but focus is {console.app.focused!r}"
             )
             await _wait_for(
                 pilot,
-                lambda: ConsoleComposerBar.CURSOR_GLYPH in _draft_render(composer),
+                lambda: _draft_shows_caret(composer),
                 "the pasted-into draft never painted its caret",
             )
             gateway.release.set()
@@ -1410,7 +1415,7 @@ async def test_typing_with_nothing_focused_focuses_the_draft_first(request):
                 pilot, lambda: composer.draft_text() != "hello", "the key never landed"
             )
             assert composer.draft_text() == "hellok"
-            assert console.app.focused is composer, (
+            assert composer.draft_has_focus, (
                 f"the key edited the draft but focus is {console.app.focused!r}"
             )
             gateway.release.set()
@@ -1603,7 +1608,8 @@ async def _mount_active_deck_strips_for_focus_test(console) -> str:
     controller = console._ensure_console_chat_controller()
     store = controller.store
     session_id = store.active_session_id
-    await console.app_instance.ensure_local_skill_trust_service()
+    trust = await console.app_instance.ensure_local_skill_trust_service()
+    assert console.app_instance.local_skills_service.trust_service is trust
     config_snapshot = controller.resolve_turn_configuration_snapshot(session_id)
     selection = config_snapshot.provider_selection
     live_resolution = SimpleNamespace(
@@ -1722,6 +1728,7 @@ async def test_tab_and_f6_reach_all_active_deck_strips_without_header_teleport(
             "console-deck-tray",
             "console-deck-tray-scroll",
             "console-status-chips",
+            "console-native-composer",
         }
         focus_chain_ids = {
             getattr(widget, "id", None)
@@ -1770,7 +1777,7 @@ async def test_tab_and_f6_reach_all_active_deck_strips_without_header_teleport(
         assert "console-attachment-block-remove" in visited_ids, visited_ids
         assert "console-status-text" in visited_ids, visited_ids
         assert "console-composer-menu" in visited_ids, visited_ids
-        assert "console-native-composer" in visited_ids, visited_ids
+        assert "console-draft-input" in visited_ids, visited_ids
         assert visited_strips == [*deck_strips, "console-deck-tray"], (
             f"Expected strict reading-order wrap across deck strips, got {visited_strips}"
         )
@@ -2100,7 +2107,7 @@ async def test_redirect_fit_boundary_keeps_run_controls_in_place(
         send = composer.query_one("#console-send-message", Button)
         dictate = composer.query_one("#console-dictation", Button)
         redirect = composer.query_one("#console-redirect-generation", Button)
-        draft = composer.query_one("#console-command-visible-text", Static)
+        draft = composer.query_one("#console-draft-input")
 
         def geometry():
             return (actions.region, send.region, dictate.region)

@@ -520,7 +520,7 @@ async def test_alt_d_expands_respects_height_caps_and_esc_collapse_first_ladder(
 
         await pilot.press("escape")
         await pilot.pause(0.1)
-        assert css_host.focused is composer
+        assert composer.draft_has_focus
 
         # Widen to 120x40 and expand again -> max-height <= 8
         await pilot.resize_terminal(120, 40)
@@ -619,7 +619,7 @@ async def test_narrow_raw_cli_promotes_banner_to_deck_tray_and_restores_inline_o
 
         tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
         raw_status = composer.query_one("#console-raw-cli-status", Static)
-        draft = composer.query_one("#console-command-visible-text", Static)
+        draft = composer.query_one("#console-draft-input")
 
         assert composer.has_class("console-raw-cli-danger")
         assert not raw_status.display
@@ -667,7 +667,7 @@ async def test_control_deck_tab_order_has_zero_container_stops_and_f6_reaches_5_
                 assert not focused.id.startswith("nav-")
             if tray in focused.ancestors:
                 visited_tray_button = True
-            if focused is composer:
+            if composer.draft_has_focus:
                 break
         assert visited_tray_button is True
         assert "console-status-text" in visited_ids
@@ -1008,7 +1008,7 @@ async def test_deck_tray_sync_after_click_non_revert_resize_handoff_and_ascii_to
         await pilot.resize_terminal(100, 30)
         await pilot.pause(0.1)
         assert list(tray.query(".console-deck-tray-pill")) == []
-        assert css_host.focused is composer
+        assert composer.draft_has_focus
 
         # 3) ASCII undo toast emits pure ASCII dash
         set_ascii_glyph_mode(True)

@@ -614,16 +614,18 @@ async def test_first_time_user_character_chat_journey(
         assert auto_speak_btn.disabled is False
 
         # -- 7. Type and send a message (native Console composer) ------------
-        from textual.widgets import Input as _Input
+        from tldw_chatbook.Widgets.Console.console_draft_text_area import (
+            ConsoleDraftTextArea as _DraftTextArea,
+        )
 
-        def find_command_input():
+        def find_draft_input():
             try:
-                return chat_screen.query_one("#console-command-input", _Input)
+                return chat_screen.query_one("#console-draft-input", _DraftTextArea)
             except Exception:
                 return None
 
         try:
-            command_input = await _wait_for(pilot, find_command_input)
+            draft_input = await _wait_for(pilot, find_draft_input)
         except TimeoutError:
             print("\n=== DEBUG: console state after handoff ===")
             print("chat_screen:", type(chat_screen).__name__)
@@ -722,7 +724,7 @@ async def test_first_time_user_character_chat_journey(
             except Exception as exc:
                 print("store dump raised:", exc)
             print("composer draft (canonical):", repr(composer.draft_text()))
-            print("command input value:", repr(command_input.value))
+            print("draft input text:", repr(draft_input.text))
             print(
                 "Static texts:",
                 [
@@ -938,6 +940,7 @@ async def test_uat_adjacent_roleplay_pastes_keep_a_visible_and_canonical_boundar
     composer.insert_pasted_text(first)
     composer.insert_pasted_text(second)
 
-    assert composer.draft_text() == first + "\n" + second
-    assert composer._display_draft_text().count("Pasted text |") == 2
-    assert "Unfurl" not in composer._display_draft_text()
+    assert composer.draft_text() == first + second
+    chips = composer.deck_tray_paste_chips()
+    assert len(chips) == 2
+    assert all(chip.label == "Pasted text" for chip in chips)

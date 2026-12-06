@@ -142,7 +142,7 @@ async def _focus_carrier_rows(host, pilot, console, widget) -> tuple[list[str], 
     """
 
     composer = console.query_one("#console-native-composer")
-    console.set_focus(composer)
+    composer.focus()
     await pilot.pause()
     widget.scroll_visible(animate=False, immediate=True)
     await pilot.pause()
@@ -395,7 +395,7 @@ async def test_tab_from_the_composer_stays_in_the_composer_region():
     async with host.run_test(size=(200, 50)) as pilot:
         console, rail = await _open_rail(host, pilot)
         composer = console.query_one("#console-native-composer")
-        console.set_focus(composer)
+        composer.focus()
         await pilot.pause()
         visited = []
         for _ in range(24):

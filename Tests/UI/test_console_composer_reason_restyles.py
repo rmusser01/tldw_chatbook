@@ -66,7 +66,7 @@ async def test_unchanged_reason_does_not_restyle_its_size(
             assert strip.region.height == 1
             assert 0 < strip.region.width <= 52
             assert (
-                composer.query_one("#console-command-visible-text").region.width >= 32
+                composer.query_one("#console-draft-input").region.width >= 32
             )
         else:
             assert strip.region.area == 0
@@ -104,7 +104,7 @@ async def test_reason_size_transition_is_atomic_and_resize_rebudgets(
         await pilot.pause()
         assert not strip.display
         assert strip.region.area == 0
-        assert composer.query_one("#console-command-visible-text").region.width >= 8
+        assert composer.query_one("#console-draft-input").region.width >= 8
         await pilot.resize_terminal(160, 20)
         await pilot.pause()
         assert strip.display and strip.region.height == 1

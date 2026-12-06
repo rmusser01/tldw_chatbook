@@ -986,48 +986,14 @@ Button.console-rail-focus-carrier:focus {
     outline: none;
 }
 
-#console-native-composer.console-composer-setup-blocked #console-command-visible-text {
-    color: $ds-status-warning-readable;
-}
-
-#console-composer-expanded {
-    width: $ds-width-fill;
-    min-width: $ds-size-0;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    layout: horizontal;
-    align: left middle;
-}
-
-#console-composer-status,
-.console-composer-recovery,
-.console-send-disabled-reason,
-.console-control-label {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-}
-
-#console-native-composer #console-composer-menu {
-    width: $ds-size-8;
-    min-width: $ds-size-8;
-    max-width: $ds-size-8;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0;
-    margin: $ds-space-0;
-}
-
-#console-raw-cli-status.console-raw-cli-danger {
-    color: $ds-status-error-readable;
-    text-style: bold;
-}
-
-#console-native-composer.console-composer-has-draft #console-command-visible-text,
-#console-native-composer:focus-within #console-command-visible-text,
-#console-command-visible-text:focus {
-    background: $ds-surface-raised;
-    color: $ds-text-primary;
-}
+#console-native-composer.console-composer-setup-blocked #console-draft-input{color:$ds-status-warning-readable;}
+#console-composer-expanded{width:$ds-width-fill;min-width:$ds-size-0;height:auto;min-height:$ds-size-1;max-height:$ds-size-6;layout:horizontal;align:left middle;}
+#console-shell.-console-compact #console-composer-expanded{max-height:$ds-size-3;}
+#console-composer-status,.console-composer-recovery,.console-send-disabled-reason,.console-control-label{height:$ds-size-1;min-height:$ds-size-1;}
+#console-native-composer #console-composer-menu{width:$ds-size-8;min-width:$ds-size-8;max-width:$ds-size-8;height:$ds-size-1;min-height:$ds-size-1;padding:$ds-space-0;margin:$ds-space-0;}
+#console-raw-cli-status.console-raw-cli-danger{color:$ds-status-error-readable;text-style:bold;}
+#console-native-composer.console-composer-has-draft #console-draft-input{background:$ds-surface-raised;color:$ds-text-primary;}
+#console-native-composer.console-composer-focused #console-draft-input{background:$ds-surface-raised;color:$ds-text-primary;}
 
 #console-composer-actions {
     width: auto;

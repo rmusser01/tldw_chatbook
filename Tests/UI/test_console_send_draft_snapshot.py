@@ -664,11 +664,9 @@ async def test_console_blocked_send_retains_exact_recovery_after_runtime_custody
         await pilot.pause()
         composer.insert_text_as_paste("pasted payload " * 20)
         composer.insert_text(" tail")
-        # TASK-33622.1: this used to unfurl the token fully first (collapsed
-        # -> confirm -> expanded), because Enter only sent once no token was
-        # left to step. Enter always sends now (owner decision 2026-10-30),
-        # so the collapsed draft sends as it is, in full.
-        assert not composer.has_pending_paste_confirmation()
+        # TASK-33622.1 / ADR-375: Enter sends the collapsed draft in full,
+        # while the collapsed paste lives in the Deck Tray (`PASTE_CHIP`).
+        assert len(composer.deck_tray_paste_chips()) == 1
         assert composer.has_paste_segments()
         expected = composer.draft_text()
         turn_ids: list[str] = []

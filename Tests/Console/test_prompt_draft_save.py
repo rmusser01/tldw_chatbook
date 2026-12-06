@@ -164,7 +164,8 @@ async def test_save_uses_full_canonical_text_behind_a_real_collapsed_paste():
     composer.insert_text_as_paste(pasted)
     snapshot = composer.capture_draft_snapshot()
     assert snapshot.segments[0].collapse_state == "collapsed"
-    assert composer._display_draft_text() != pasted
+    assert len(composer.deck_tray_paste_chips()) == 1
+    assert pasted not in composer._controller_or_init().text
 
     store = _Store()
     scope = _Scope()

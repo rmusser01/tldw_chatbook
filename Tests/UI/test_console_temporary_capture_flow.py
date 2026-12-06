@@ -95,7 +95,7 @@ async def _send_draft(case, text: str) -> None:
     composer = case.console._console_composer_or_none()
     composer.load_draft(text)
     composer.focus()
-    assert await _until(lambda: case.host.focused is composer, 5)
+    assert await _until(lambda: composer.draft_has_focus, 5)
     _send(case, "enter")
 
 
@@ -343,7 +343,7 @@ async def _replace_with_authored_draft(case, text: str) -> int:
     session_id = case.store.active_session_id
     before = case.store.session_input_snapshot(session_id).draft_revision
     composer.focus()
-    assert await _until(lambda: case.host.focused is composer, 5)
+    assert await _until(lambda: composer.draft_has_focus, 5)
     _key(case.host, "ctrl+a")
     _key(case.host, "backspace")
     assert await _until(lambda: composer.draft_text() == "", 5)

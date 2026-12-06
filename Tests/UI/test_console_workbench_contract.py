@@ -981,7 +981,7 @@ async def test_console_composer_keeps_primary_actions_and_setup_card_recovery_vi
         # TASK-2154.7 (FR-05): the action matches the first incomplete step —
         # with the provider missing an API key that is the provider fix.
         assert "Set up provider" in _widget_text(card_action)
-        visible_draft = console.query_one("#console-command-visible-text")
+        visible_draft = console.query_one("#console-draft-input")
         assert visible_draft.region.width >= 32
 
 
@@ -1001,7 +1001,7 @@ async def test_console_composer_keeps_disabled_reason_outside_input_row():
         await _wait_for_selector(console, pilot, "#console-shell")
 
         reason = console.query_one("#console-send-disabled-reason")
-        visible_draft = console.query_one("#console-command-visible-text")
+        visible_draft = console.query_one("#console-draft-input")
         actions = console.query_one("#console-composer-actions")
         send = console.query_one("#console-send-message")
 
@@ -1848,7 +1848,7 @@ async def test_console_f6_cycles_visible_workbench_panes():
 
         visible_focus_ids = _visible_workbench_focus_ids(console)
         assert "console-native-transcript" in visible_focus_ids
-        assert "console-native-composer" in visible_focus_ids
+        assert "console-draft-input" in visible_focus_ids
 
         await pilot.press("f6")
         await pilot.pause()
@@ -1877,7 +1877,7 @@ async def test_console_route_switch_restores_workbench_focus():
         console.query_one("#console-native-composer").focus()
         await pilot.pause()
         assert pilot.app.focused is not None
-        assert pilot.app.focused.id == "console-native-composer"
+        assert pilot.app.focused.id == "console-draft-input"
 
         await console.remove()
         await pilot.pause()

@@ -180,7 +180,7 @@ async def test_manual_search_is_available_with_safe_defaults_and_preserves_draft
 
     async with host.run_test(size=(120, 40)) as pilot:
         console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-command-input")
+        await _wait_for_selector(console, pilot, "#console-draft-input")
         assert ConsoleControlState.from_values().rag_label == (
             "Library · Auto off · Agent access off"
         )

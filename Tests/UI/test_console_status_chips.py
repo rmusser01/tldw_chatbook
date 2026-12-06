@@ -426,12 +426,18 @@ async def test_ranked_footer_and_updated_placeholder_at_80_and_120(
         composer.focus()
         await pilot.pause(0.1)
 
+        from tldw_chatbook.Widgets.Console.console_draft_text_area import (
+            ConsoleDraftTextArea,
+        )
+
         assert (
             ConsoleComposerBar.DRAFT_PLACEHOLDER
             == "Ask, / commands, ! shell, or Ctrl+J newline…"
         )
         assert (
-            composer._draft_renderable("", focused=False).plain
+            composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+            .render_line(0)
+            .text.strip()
             == "Ask, / commands, ! shell, or Ctrl+J newline…"
         )
 

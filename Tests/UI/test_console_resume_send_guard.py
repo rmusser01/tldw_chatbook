@@ -210,7 +210,7 @@ async def test_enter_during_a_conversation_resume_is_refused_visibly(
         notices = _record_notices(console)
         composer.load_draft("typed during the resume")
         composer.focus()
-        await until(lambda: host.focused is composer)
+        await until(lambda: composer.draft_has_focus)
         gate = _hold_resume_hydration(monkeypatch)
 
         if entrypoint == "library":

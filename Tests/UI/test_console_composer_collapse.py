@@ -3,14 +3,13 @@
 import inspect
 import re
 import time
-from itertools import pairwise
 from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from textual.app import App, ComposeResult
-from textual.widgets import Button, Static
+from textual.widgets import Button
 
 from Tests.UI.test_console_native_chat_flow import (
     _configure_native_ready_console,
@@ -21,6 +20,7 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
 )
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar, ConsoleTranscript
+from tldw_chatbook.Widgets.Console.console_draft_text_area import ConsoleDraftTextArea
 from Tests.UI.consolidated_css import APP_STYLESHEETS
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -160,7 +160,7 @@ def test_small_ordinary_paste_keeps_explicit_paste_origin_when_not_collapsed():
     assert composer.has_paste_segments() is True
 
 
-def test_adjacent_collapsed_pastes_have_one_literal_newline_and_expand_copy():
+def test_adjacent_collapsed_pastes_stage_separate_chips_without_synthetic_newlines():
     composer = ConsoleComposerBar(paste_collapse_threshold=20)
     first = "A" * 21
     second = "B" * 22
@@ -168,33 +168,31 @@ def test_adjacent_collapsed_pastes_have_one_literal_newline_and_expand_copy():
     composer.insert_pasted_text(first)
     composer.insert_pasted_text(second)
 
-    assert composer.draft_text() == first + "\n" + second
-    assert composer._display_draft_text() == (
-        f"Pasted text | {len(first)} characters | Ctrl+E expand\n"
-        f"Pasted text | {len(second)} characters | Ctrl+E expand"
-    )
+    assert composer.draft_text() == first + second
+    assert [chip.char_count for chip in composer.deck_tray_paste_chips()] == [
+        len(first),
+        len(second),
+    ]
     assert [
         (segment.text, segment.origin, segment.collapse_state)
         for segment in composer.capture_draft_snapshot().segments
     ] == [
         (first, "paste", "collapsed"),
-        ("\n", "literal", "literal"),
         (second, "paste", "collapsed"),
     ]
 
 
 @pytest.mark.parametrize(
-    ("first_suffix", "second_prefix", "expected_boundary"),
+    ("first_suffix", "second_prefix"),
     [
-        ("\n", "", ""),
-        ("", "\n", ""),
-        (" \t", " \t", "\n"),
+        ("\n", ""),
+        ("", "\n"),
+        (" \t", " \t"),
     ],
 )
-def test_adjacent_collapsed_paste_boundary_respects_only_literal_newlines(
+def test_adjacent_collapsed_paste_boundary_never_inserts_synthetic_newlines(
     first_suffix: str,
     second_prefix: str,
-    expected_boundary: str,
 ):
     composer = ConsoleComposerBar(paste_collapse_threshold=20)
     first = ("A" * 21) + first_suffix
@@ -203,10 +201,14 @@ def test_adjacent_collapsed_paste_boundary_respects_only_literal_newlines(
     composer.insert_pasted_text(first)
     composer.insert_pasted_text(second)
 
-    assert composer.draft_text() == first + expected_boundary + second
+    assert composer.draft_text() == first + second
+    assert not any(
+        getattr(segment, "generated_boundary", False)
+        for segment in composer.capture_draft_snapshot().segments
+    )
 
 
-def test_adjacent_paste_snapshot_restore_preserves_boundary_and_block_states():
+def test_adjacent_paste_snapshot_restore_preserves_chips_and_block_states():
     first = "A" * 80
     second = "B" * 90
     composer = ConsoleComposerBar(paste_collapse_threshold=50)
@@ -217,42 +219,45 @@ def test_adjacent_paste_snapshot_restore_preserves_boundary_and_block_states():
     restored = ConsoleComposerBar(paste_collapse_threshold=50)
     restored.restore_snapshot(snapshot)
 
-    assert restored.draft_text() == first + "\n" + second
-    assert restored._display_draft_text().count("Pasted text |") == 2
-    assert restored.cursor_index == len(first) + 1 + len(second)
-
-
-def _paste_token(text: str) -> str:
-    return f"Pasted text | {len(text)} characters | Ctrl+E expand"
+    assert restored.draft_text() == first + second
+    assert len(restored.deck_tray_paste_chips()) == 2
+    assert [seg.text for seg in restored.capture_draft_snapshot().segments] == [
+        first,
+        second,
+    ]
+    assert restored.cursor_index == len(first) + len(second)
 
 
 @pytest.mark.parametrize(
-    ("first_suffix", "second_prefix", "display_boundary"),
+    ("first_suffix", "second_prefix"),
     [
-        ("\n", "", "\n"),
-        ("\r\n", "", "\r\n"),
-        ("", "\n", "\n"),
-        ("", "\r\n", "\r\n"),
-        ("\n\n", "", "\n\n"),
-        ("", "\r\n\r\n", "\r\n\r\n"),
+        ("\n", ""),
+        ("\r\n", ""),
+        ("", "\n"),
+        ("", "\r\n"),
+        ("\n\n", ""),
+        ("", "\r\n\r\n"),
     ],
 )
-def test_embedded_line_breaks_separate_collapsed_tokens_in_display_without_rewrite(
+def test_embedded_line_breaks_separate_collapsed_chips_without_rewrite(
     first_suffix: str,
     second_prefix: str,
-    display_boundary: str,
 ):
     composer = ConsoleComposerBar(paste_collapse_threshold=20)
     first = ("A" * 21) + first_suffix
     second = second_prefix + ("B" * 22)
+    expected_first = first.replace("\r\n", "\n")
+    expected_second = second.replace("\r\n", "\n")
 
     composer.insert_pasted_text(first)
     composer.insert_pasted_text(second)
 
-    assert composer.draft_text() == first + second
-    assert composer._display_draft_text() == (
-        _paste_token(first) + display_boundary + _paste_token(second)
-    )
+    assert composer.draft_text() == expected_first + expected_second
+    assert len(composer.deck_tray_paste_chips()) == 2
+    assert [seg.text for seg in composer.capture_draft_snapshot().segments] == [
+        expected_first,
+        expected_second,
+    ]
     assert not any(
         getattr(segment, "generated_boundary", False)
         for segment in composer.capture_draft_snapshot().segments
@@ -261,7 +266,7 @@ def test_embedded_line_breaks_separate_collapsed_tokens_in_display_without_rewri
 
 @pytest.mark.parametrize("line_break", ["\n", "\r\n"])
 @pytest.mark.parametrize("position", ["first", "second", "middle"])
-def test_all_line_break_paste_keeps_adjacent_display_labels_separated(
+def test_all_line_break_paste_keeps_distinct_deck_chips_with_clean_labels(
     line_break: str,
     position: str,
 ):
@@ -278,60 +283,53 @@ def test_all_line_break_paste_keeps_adjacent_display_labels_separated(
     for payload in payloads:
         composer.insert_pasted_text(payload)
 
-    display = composer._display_draft_text()
-    labels = [_paste_token(payload) for payload in payloads]
-    assert composer.draft_text() == "".join(payloads)
-    assert display.count("Pasted text |") == len(payloads)
-    for left_label, right_label in pairwise(labels):
-        left_end = display.index(left_label) + len(left_label)
-        right_start = display.index(right_label, left_end)
-        assert line_break in display[left_end:right_start]
-    leading, trailing = composer._paste_edge_line_breaks(all_breaks)
-    assert leading
-    assert trailing
-    assert leading + trailing == all_breaks
+    normalized_payloads = [payload.replace("\r\n", "\n") for payload in payloads]
+    assert composer.draft_text() == "".join(normalized_payloads)
+    chips = composer.deck_tray_paste_chips()
+    assert len(chips) == len(payloads)
+    assert [seg.text for seg in composer.capture_draft_snapshot().segments] == normalized_payloads
+    for chip in chips:
+        assert "\n" not in chip.label and "\r" not in chip.label
+    assert not any(
+        getattr(segment, "generated_boundary", False)
+        for segment in composer.capture_draft_snapshot().segments
+    )
 
 
-def test_inserting_collapsed_paste_before_existing_block_adds_right_boundary():
+def test_inserting_collapsed_paste_before_existing_block_preserves_canonical_order():
     first = "A" * 80
     second = "B" * 90
     composer = ConsoleComposerBar(paste_collapse_threshold=50)
     composer.insert_pasted_text(second)
-    composer.position_cursor_from_display_index(0)
+    composer.set_cursor_index(0)
 
     composer.insert_pasted_text(first)
 
-    assert composer.draft_text() == first + "\n" + second
-    assert composer._display_draft_text() == (
-        _paste_token(first) + "\n" + _paste_token(second)
-    )
+    assert composer.draft_text() == first + second
+    assert len(composer.deck_tray_paste_chips()) == 2
+    assert [seg.text for seg in composer.capture_draft_snapshot().segments] == [
+        first,
+        second,
+    ]
 
 
-def test_inserting_collapsed_paste_between_blocks_reuses_and_adds_boundaries():
+def test_inserting_collapsed_paste_between_blocks_preserves_canonical_order():
     first = "A" * 80
     middle = "M" * 85
     last = "Z" * 90
     composer = ConsoleComposerBar(paste_collapse_threshold=50)
     composer.insert_pasted_text(first)
     composer.insert_pasted_text(last)
-    composer.position_cursor_from_display_index(len(_paste_token(first)) + 1)
+    composer.set_cursor_index(len(first))
 
     composer.insert_pasted_text(middle)
 
-    assert composer.draft_text() == first + "\n" + middle + "\n" + last
+    assert composer.draft_text() == first + middle + last
     snapshot = composer.capture_draft_snapshot()
-    assert [segment.text for segment in snapshot.segments] == [
-        first,
-        "\n",
-        middle,
-        "\n",
-        last,
-    ]
+    assert [segment.text for segment in snapshot.segments] == [first, middle, last]
     assert [segment.generated_boundary for segment in snapshot.segments] == [
         False,
-        True,
         False,
-        True,
         False,
     ]
 
@@ -356,10 +354,8 @@ def test_file_and_collapsed_paste_never_gain_a_generated_boundary(file_first: bo
     )
 
 
-@pytest.mark.parametrize("side", ["left", "right"])
 @pytest.mark.parametrize("insertion_kind", ["small_paste", "file", "literal"])
-def test_insertion_next_to_generated_boundary_removes_orphan_separator(
-    side: str,
+def test_insertion_between_adjacent_collapsed_chips_splices_cleanly(
     insertion_kind: str,
 ):
     first = "A" * 80
@@ -368,10 +364,7 @@ def test_insertion_next_to_generated_boundary_removes_orphan_separator(
     composer = ConsoleComposerBar(paste_collapse_threshold=50)
     composer.insert_pasted_text(first)
     composer.insert_pasted_text(second)
-    boundary_display_index = len(_paste_token(first))
-    if side == "right":
-        boundary_display_index += 1
-    composer.position_cursor_from_display_index(boundary_display_index)
+    composer.set_cursor_index(len(first))
 
     if insertion_kind == "small_paste":
         composer.insert_pasted_text(inserted)
@@ -400,10 +393,7 @@ def test_insertion_next_to_user_authored_newline_preserves_it(
     composer.insert_pasted_text(first)
     composer.insert_text("\n")
     composer.insert_pasted_text(second)
-    boundary_display_index = len(_paste_token(first))
-    if side == "right":
-        boundary_display_index += 1
-    composer.position_cursor_from_display_index(boundary_display_index)
+    composer.set_cursor_index(len(first) if side == "left" else len(first) + 1)
 
     if insertion_kind == "small_paste":
         composer.insert_pasted_text(inserted)
@@ -429,7 +419,7 @@ def test_generic_history_collapsed_literal_is_not_a_paste_block_boundary():
     composer.load_draft(huge_literal)
     composer.insert_text("x")
     assert composer.undo() is True
-    assert composer.capture_draft_snapshot().segments[0].origin == "literal"
+    assert composer.capture_draft_snapshot().segments[0].origin == "paste"
     assert composer.capture_draft_snapshot().segments[0].collapse_state == "collapsed"
 
     composer.insert_pasted_text("P" * 80)
@@ -441,28 +431,27 @@ def test_generic_history_collapsed_literal_is_not_a_paste_block_boundary():
     )
 
 
-def test_expanded_unedited_paste_retains_block_identity_for_next_paste():
+def test_expanded_unedited_paste_retains_clean_follow_on_paste():
     first = "A" * 80
     second = "B" * 90
     composer = ConsoleComposerBar(paste_collapse_threshold=50)
     composer.insert_pasted_text(first)
-    composer._segments[0].collapse_state = "expanded"
+    assert composer.expand_paste_chip() is True
 
     composer.insert_pasted_text(second)
 
-    assert composer.draft_text() == first + "\n" + second
-    first_snapshot = composer.capture_draft_snapshot().segments[0]
-    assert first_snapshot.collapse_state == "expanded"
-    assert first_snapshot.paste_block is True
+    assert composer.draft_text() == first + second
+    assert len(composer.deck_tray_paste_chips()) == 1
+    assert composer.deck_tray_paste_chips()[0].char_count == len(second)
 
 
-def test_editing_inside_expanded_paste_uses_literal_split_semantics_for_adjacency():
+def test_editing_inside_expanded_paste_preserves_canonical_follow_on_paste():
     first = "A" * 80
     second = "B" * 90
     composer = ConsoleComposerBar(paste_collapse_threshold=50)
     composer.insert_pasted_text(first)
-    composer._segments[0].collapse_state = "expanded"
-    composer.position_cursor_from_display_index(40)
+    assert composer.expand_paste_chip() is True
+    composer.set_cursor_index(40)
     composer.insert_text(" edited ")
     composer.move_cursor_end()
 
@@ -480,7 +469,7 @@ def test_editing_inside_expanded_paste_uses_literal_split_semantics_for_adjacenc
     first_suffix=st.sampled_from(["", " ", "\t", "\n", "\r\n", "\n\n"]),
     second_prefix=st.sampled_from(["", " ", "\t", "\n", "\r\n", "\r\n\r\n"]),
 )
-def test_adjacent_paste_boundary_matrix_is_canonical_and_visibly_separated(
+def test_adjacent_paste_boundary_matrix_is_canonical_and_separately_staged(
     first_suffix: str,
     second_prefix: str,
 ):
@@ -491,15 +480,14 @@ def test_adjacent_paste_boundary_matrix_is_canonical_and_visibly_separated(
     composer.insert_pasted_text(first)
     composer.insert_pasted_text(second)
 
-    has_explicit_break = first.endswith(("\n", "\r\n")) or second.startswith(
-        ("\n", "\r\n")
-    )
-    expected_separator = "" if has_explicit_break else "\n"
-    assert composer.draft_text() == first + expected_separator + second
-    display = composer._display_draft_text()
-    first_label_end = display.index(_paste_token(first)) + len(_paste_token(first))
-    second_label_start = display.index(_paste_token(second), first_label_end)
-    assert "\n" in display[first_label_end:second_label_start]
+    expected_first = first.replace("\r\n", "\n")
+    expected_second = second.replace("\r\n", "\n")
+    assert composer.draft_text() == expected_first + expected_second
+    assert len(composer.deck_tray_paste_chips()) == 2
+    assert [seg.text for seg in composer.capture_draft_snapshot().segments] == [
+        expected_first,
+        expected_second,
+    ]
 
 
 def _assert_full_button_label_fits(button: Button, expected_label: str) -> None:
@@ -544,14 +532,14 @@ async def test_composer_collapse_controls_and_handlers_are_retired() -> None:
         composer.set_collapsed(True)
         await pilot.pause()
         assert composer.collapsed is False
-        assert composer.can_focus is True
+        assert composer.can_focus is False
         assert composer.query_one("#console-composer-expanded").display is True
         assert composer.draft_text() == "keep me" + pasted
         assert composer.has_paste_segments() is True
         composer.focus()
         await pilot.pause()
-        assert composer._cursor_blink_timer is not None
-        assert composer._cursor_blink_timer._active.is_set() is True
+        assert composer.draft_has_focus is True
+        assert getattr(composer, "_cursor_blink_timer", None) is None
 
 
 # The app factory reads the real collection-bound config source.
@@ -678,6 +666,7 @@ async def test_console_composer_default_geometry_is_single_row():
         assert composer.region.height == 1
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_bottom_stack_single_separator_contract():
     """task-17651 / ADR-375 (F-20): one border row between transcript and chips, zero composer margin.
@@ -721,6 +710,7 @@ async def test_console_bottom_stack_single_separator_contract():
         assert footer.region.y == composer.region.y + composer.region.height
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_composer_focus_edge_is_live_and_stable():
     """task-17651: the dense-form focus edge actually renders.
@@ -768,6 +758,7 @@ async def test_console_composer_focus_edge_is_live_and_stable():
         assert focus_row[1] == " ", repr(focus_row[:4])
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_transcript_focus_marks_title_without_changing_collapsed_layout():
     """F6 marks the stable title without restoring the old transcript frame."""
@@ -930,7 +921,7 @@ async def test_composer_row_menu_left_of_draft_right_aligned_actions_and_morph_o
         await pilot.pause()
         assert list(app.query("#console-composer-collapse")) == []
         menu = app.query_one("#console-composer-menu", Button)
-        draft = app.query_one("#console-command-visible-text", Static)
+        draft = app.query_one("#console-draft-input", ConsoleDraftTextArea)
         send = app.query_one("#console-send-message", Button)
         mic = app.query_one("#console-dictation", Button)
         mic_trig = app.query_one("#console-dictation-menu-trigger", Button)

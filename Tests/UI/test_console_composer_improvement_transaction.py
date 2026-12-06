@@ -43,8 +43,6 @@ def _semantic_snapshot(snapshot):
 
 def test_capture_snapshot_preserves_explicit_origins_state_cursor_and_selection():
     composer = _mixed_composer()
-    composer._segments[1].collapse_state = "expanded"
-    composer._segments[2].collapse_state = "confirm"
     composer.move_cursor_home()
     composer.move_cursor_right()
     snapshot = composer.capture_draft_snapshot()
@@ -58,13 +56,14 @@ def test_capture_snapshot_preserves_explicit_origins_state_cursor_and_selection(
     ]
     assert [segment.collapse_state for segment in snapshot.segments] == [
         "literal",
-        "expanded",
-        "confirm",
+        "literal",
+        "collapsed",
         "collapsed",
         "literal",
     ]
-    assert snapshot.segments[3].text == INLINE_BODY
-    assert snapshot.segments[3].label == INLINE_LABEL
+    file_segment = next(s for s in snapshot.segments if s.origin == "inline_file")
+    assert file_segment.text == INLINE_BODY
+    assert file_segment.label == INLINE_LABEL
     assert snapshot.cursor_index == 1
     assert snapshot.selection is None
     assert snapshot.edit_serial == composer.edit_serial
@@ -93,8 +92,6 @@ def test_restore_snapshot_round_trips_exact_semantic_state_without_legacy_load(
     monkeypatch,
 ):
     composer = _mixed_composer()
-    composer._segments[1].collapse_state = "expanded"
-    composer._segments[2].collapse_state = "confirm"
     composer.select_all_draft()
     before = composer.capture_draft_snapshot()
     pending_before = "photo.png · 240 KB"
@@ -115,8 +112,6 @@ def test_restore_snapshot_round_trips_exact_semantic_state_without_legacy_load(
 
 def test_prompt_replacement_consumes_all_segments_as_one_paste_and_undo_restores_exactly():
     composer = _mixed_composer()
-    composer._segments[1].collapse_state = "expanded"
-    composer._segments[2].collapse_state = "confirm"
     composer.select_all_draft()
     before = composer.capture_draft_snapshot()
     composer.set_pending_attachment_label("photo.png · 240 KB")
@@ -341,7 +336,8 @@ def test_apply_rewrites_only_improvable_spans_and_rehydrates_files_exactly():
         )
     )
     protected = [s for s in after.segments if s.origin == "inline_file"]
-    assert protected == [before.segments[3], before.segments[5]]
+    expected_protected = [s for s in before.segments if s.origin == "inline_file"]
+    assert protected == expected_protected
     assert all(
         segment.origin == "literal"
         for segment in after.segments
@@ -459,8 +455,6 @@ def test_no_change_has_no_mutation_serial_bump_or_new_undo():
 
 def test_improvement_undo_restores_exact_state_and_preserves_attachment():
     composer = _mixed_composer()
-    composer._segments[1].collapse_state = "expanded"
-    composer._segments[2].collapse_state = "confirm"
     composer.select_all_draft()
     before = composer.capture_draft_snapshot()
     projection = composer.project_snapshot_for_model(before, request_nonce="undo-1")
@@ -613,3 +607,46 @@ def test_take_improvement_undo_snapshot_consumes_the_single_pending_undo():
     assert composer.take_improvement_undo_snapshot() == before
     assert composer.take_improvement_undo_snapshot() is None
     assert composer.improvement_undo_available is False
+
+
+def test_snapshot_honors_cursor_canon_override_left_of_anchored_chip_and_restores():
+    composer = ConsoleComposerBar(paste_collapse_threshold=5)
+    composer.insert_text("hello ")
+    composer.insert_pasted_text("CHUNK_PAYLOAD")
+    composer.insert_text("world")
+
+    # Move caret right -> left across the anchored chip so _cursor_canon_override sits at its left edge
+    composer.set_cursor_index(6 + len("CHUNK_PAYLOAD"))
+    assert composer.move_cursor_left() is True
+    assert composer.cursor_index == 6
+    assert composer._cursor_canon_override == 6
+
+    left_snap = composer.capture_draft_snapshot()
+    assert left_snap.cursor_index == composer.cursor_index == 6
+
+    # Moving across the chip boundary invalidates staleness on validate, apply, and replace
+    assert composer.move_cursor_right() is True
+    assert composer.cursor_index == 6 + len("CHUNK_PAYLOAD")
+    projection = composer.project_snapshot_for_model(left_snap, request_nonce="side-check-1")
+    rewritten = projection.text.replace("hello", "hi")
+
+    with pytest.raises(ComposerTransactionValidationError, match="stale"):
+        composer.validate_improvement(left_snap, rewritten)
+    with pytest.raises(ComposerTransactionValidationError, match="stale"):
+        composer.apply_improvement(left_snap, rewritten)
+    with pytest.raises(ComposerTransactionValidationError, match="stale"):
+        composer.replace_snapshot_as_paste(left_snap, "replacement")
+
+    # Stepping back left restores matching live snapshot so apply succeeds, and restore_snapshot preserves left side
+    assert composer.move_cursor_left() is True
+    assert composer.cursor_index == 6
+    applied = composer.apply_improvement(left_snap, rewritten)
+    assert applied == left_snap
+    assert composer.draft_text() == "hi CHUNK_PAYLOADworld"
+
+    composer.restore_snapshot(left_snap)
+    assert composer.cursor_index == 6
+    assert composer._cursor_canon_override == 6
+    assert _semantic_snapshot(composer.capture_draft_snapshot()) == _semantic_snapshot(
+        left_snap
+    )

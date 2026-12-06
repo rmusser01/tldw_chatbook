@@ -686,9 +686,9 @@ async def exercise():
                 composer = screen._console_composer_or_none()
                 draft = "Describe a local managed-skill availability check"
                 composer.load_draft(draft)
-                composer.screen.set_focus(composer)
+                composer.focus()
                 try:
-                    assert await _until(lambda: app.focused is composer, 1)
+                    assert await _until(lambda: composer.draft_has_focus, 1)
                 except AssertionError as focus_primary:
                     try:
                         focused = app.focused
@@ -703,7 +703,7 @@ async def exercise():
                             "composer_id": composer.id,
                             "composer_class": type(composer).__name__,
                             "composer_mounted": composer.is_mounted,
-                            "composer_can_focus": composer.can_focus,
+                            "composer_can_focus": composer.draft_focusable,
                             "recorded_screen_is_current": screen is app.screen,
                             "composer_owner_is_current": composer.is_mounted
                             and composer.screen is app.screen,

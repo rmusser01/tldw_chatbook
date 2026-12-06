@@ -52,7 +52,7 @@ def _raw_composer():
 
 
 @pytest.mark.parametrize("banked", [False, True])
-@pytest.mark.parametrize("later_kind", ["paste", "file", "confirm", "typed"])
+@pytest.mark.parametrize("later_kind", ["paste", "file", "expanded", "typed"])
 def test_delayed_refusal_never_trusts_a_combined_newer_draft(
     tmp_path, owned_controller, banked, later_kind
 ):
@@ -96,10 +96,8 @@ def test_delayed_refusal_never_trusts_a_combined_newer_draft(
         composer.insert_text("later typed input")
     else:
         composer.insert_pasted_text(later)
-        if later_kind == "confirm":
-            next(
-                s for s in composer._segments if s.collapse_state == "collapsed"
-            ).collapse_state = "confirm"
+        if later_kind == "expanded":
+            assert composer.expand_paste_chip() is True
     later_text = composer.draft_text()
     workers[0][0]()
     assert runtime.requests == []
@@ -126,8 +124,8 @@ def test_oversized_raw_insertion_is_refused_before_render_or_mutation(
     )
     monkeypatch.setattr(
         composer,
-        "_refresh_visible_draft",
-        lambda: rendered.append(composer.draft_text()),
+        "_sync_editor_from_controller",
+        lambda **_kwargs: rendered.append(composer.draft_text()),
     )
     payload = character * (
         RAW_CLI_COMMAND_MAX_BYTES // len(character.encode("utf-8")) + 1
@@ -150,8 +148,8 @@ def test_exact_utf8_raw_limit_remains_literal_and_trusted(monkeypatch, kind):
     rendered = []
     monkeypatch.setattr(
         composer,
-        "_refresh_visible_draft",
-        lambda: rendered.append(composer.draft_text()),
+        "_sync_editor_from_controller",
+        lambda **_kwargs: rendered.append(composer.draft_text()),
     )
     if kind == "paste":
         composer.insert_pasted_text(payload)

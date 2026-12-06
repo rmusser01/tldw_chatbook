@@ -9,7 +9,6 @@ import threading
 
 import pytest
 from loguru import logger
-from textual.widgets import Input
 
 from Tests.app_module_patches import set_app_global
 import tldw_chatbook.app as app_module
@@ -24,6 +23,7 @@ from tldw_chatbook.UI.Screens.library_screen import (
     LibraryScreen,
 )
 from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
+from tldw_chatbook.Widgets.Console.console_composer_bar import ConsoleComposerBar
 
 
 REMOVED_ROOT_NAMES = (
@@ -472,8 +472,8 @@ async def test_real_library_prompt_insert_reaches_console_composer(
             insert_buttons.first().press()
             chat = await _wait_for_screen(app, pilot, ChatScreen, TAB_CHAT)
             for _ in range(300):
-                composer = chat.query_one("#console-command-input", Input)
-                if composer.value == prompt_body:
+                composer = chat.query_one("#console-native-composer", ConsoleComposerBar)
+                if composer.draft_text() == prompt_body:
                     break
                 await pilot.pause(0.01)
             else:

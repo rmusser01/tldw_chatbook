@@ -203,7 +203,7 @@ async def test_marker_menus_claim_escape_before_hands_free_exit(monkeypatch) -> 
 
         await _click_tree_marker(pilot, tree, tree.conversation_nodes["conv-a0"])
         assert console.query(ConsoleConversationActionMenu)
-        console.set_focus(composer)
+        composer.focus()
         await pilot.pause()
 
         await pilot.press("escape")
@@ -266,7 +266,7 @@ async def test_real_marker_menu_dismisses_on_outside_click(
         await pilot.pause(0.3)
         assert not console.query(menu_type)
         assert dispatched == []
-        assert pilot.app.focused is composer
+        assert composer.draft_has_focus
 
 
 @pytest.mark.asyncio
@@ -301,7 +301,7 @@ async def test_escape_focus_restore_keeps_two_row_workspace_tree_visible() -> No
         assert "@" in rendered and "*" in rendered
 
         composer = console.query_one("#console-native-composer")
-        console.set_focus(composer)
+        composer.focus()
         await pilot.pause()
         blurred_cursor = tree.get_component_styles("tree--cursor").background
         assert focused_cursor != blurred_cursor, (
@@ -586,14 +586,14 @@ async def test_workspace_menu_dismisses_on_outside_click_and_stranded_escape(
         _request_menu(console, kind="workspace")
         await pilot.pause(_MENU_SETTLE_SECONDS)
         composer = console.query_one("#console-native-composer")
-        console.set_focus(composer)
+        composer.focus()
         await pilot.pause()
         await pilot.press("escape")
         await pilot.pause(0.3)
         assert not console.query(ConsoleWorkspaceActionMenu), (
             "stranded Escape left the workspace menu open"
         )
-        assert pilot.app.focused is composer
+        assert composer.draft_has_focus
 
 
 @pytest.mark.asyncio

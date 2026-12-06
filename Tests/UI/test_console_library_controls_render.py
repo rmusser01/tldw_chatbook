@@ -158,7 +158,7 @@ async def test_real_console_search_action_opens_the_complete_manual_surface(
 
     async with host.run_test(size=size) as pilot:
         console = host.screen_stack[-1]
-        await _wait_for_selector(console, pilot, "#console-command-input")
+        await _wait_for_selector(console, pilot, "#console-draft-input")
         composer = console.query_one(ConsoleComposerBar)
         composer.load_draft(draft)
 

@@ -44,16 +44,12 @@ QUESTION = "Summarize this log: "
 
 
 def _assert_collapsed(composer, body: str) -> None:
-    """A collapsed token stands for ``body``; none of its text is shown.
-
-    Copy-agnostic on purpose: the chip and question copy are pinned in
-    ``test_console_composer_token_expand_key.py``, so a red here is always
-    the send behaviour, never a hint's wording.
-    """
+    """A collapsed token is staged as a PASTE_CHIP and hidden from #console-draft-input."""
     assert composer.has_paste_segments()
-    shown = composer._display_draft_text()
-    assert body.strip()[:20] not in shown, shown
-    assert "characters" in shown or "📄" in shown, shown
+    chips = composer.deck_tray_paste_chips()
+    assert chips, f"expected collapsed PASTE_CHIP, got none (draft={composer.draft_text()!r})"
+    editor_text = composer.query_one("#console-draft-input").text
+    assert body.strip()[:20] not in editor_text, editor_text
 
 
 def _type(host, text: str) -> None:
@@ -70,7 +66,7 @@ async def _send_once_and_read_users(host, pilot, gateway, console, composer) -> 
     except AssertionError:
         pytest.fail(
             "one Enter did not send; the draft shows "
-            f"{composer._display_draft_text()!r}"
+            f"{composer.draft_text()!r}"
         )
     await pilot.pause(0.3)
     assert gateway.stream_calls == 1
@@ -107,9 +103,8 @@ async def test_one_enter_sends_a_token_and_typed_question_with_the_full_text(tok
                 body = FILE_TEXT
                 composer.insert_file_segment(FILE_TEXT, FILE_LABEL)
             await until(lambda: composer.draft_text() == body)
-            # One collapsed token, nothing of its body visible.
-            assert composer.has_paste_segments()
-            assert body[:20] not in composer._display_draft_text()
+            # One collapsed PASTE_CHIP, nothing of its body in #console-draft-input.
+            _assert_collapsed(composer, body)
             _type(host, " why")
             expected = body + " why"
             await until(lambda: composer.draft_text() == expected)
@@ -145,11 +140,9 @@ async def test_one_enter_sends_a_paste_whose_edge_line_break_parts_caret_and_chi
                 press(host, "home")
                 await until(lambda: composer.cursor_index == 0)
             _assert_collapsed(composer, body)
-            # The break is drawn outside the chip, on its own row.
-            shown = composer._display_draft_text()
-            assert (
-                shown.endswith("\n") if edge == "trailing" else shown.startswith("\n")
-            )
+            # Edge line breaks stay inside PasteChip payload without polluting editor height.
+            assert composer.query_one("#console-draft-input").text == ""
+            assert composer.draft_text() == body
 
             users = await _send_once_and_read_users(
                 host, pilot, gateway, console, composer
@@ -251,19 +244,20 @@ async def test_one_enter_sends_wherever_the_caret_is(flow, tmp_path, monkeypatch
                 # shapes the inlined text, so read back what it inserted.
                 await console._process_console_attachment(str(path))
                 await until(
-                    lambda: "photosynthesis.md" in composer._display_draft_text()
+                    lambda: any(
+                        "photosynthesis.md" in c.label
+                        for c in composer.deck_tray_paste_chips()
+                    )
                 )
                 expected = composer.draft_text()
                 assert FILE_TEXT.strip() in expected
             elif flow == "leading_line_break_paste":
-                # TASK-37870: the break is drawn outside the chip, so no caret
-                # position ever sat right before it.
                 expected = QUESTION + "\n" + LOG
                 _type(host, QUESTION)
                 await until(lambda: composer.draft_text() == QUESTION)
                 host.post_message(Paste("\n" + LOG))
                 await until(lambda: composer.draft_text() == expected)
-                press(host, "left")
+                composer.move_cursor_left()
                 caret = len(QUESTION)  # right before the token
             elif flow == "caret_before_a_trailing_token":
                 expected = QUESTION + LOG
@@ -271,7 +265,7 @@ async def test_one_enter_sends_wherever_the_caret_is(flow, tmp_path, monkeypatch
                 await until(lambda: composer.draft_text() == QUESTION)
                 host.post_message(Paste(LOG))
                 await until(lambda: composer.draft_text() == expected)
-                press(host, "left")
+                composer.move_cursor_left()
                 caret = len(QUESTION)
             else:
                 expected = LOG + " why"
@@ -281,14 +275,13 @@ async def test_one_enter_sends_wherever_the_caret_is(flow, tmp_path, monkeypatch
                 await until(lambda: composer.draft_text() == expected)
                 for _ in " why":
                     press(host, "left")
-                caret = len(LOG)  # right after the token
+                caret = len(LOG)
             await until(lambda: composer.draft_text() == expected)
             want = len(expected) if caret is None else caret
             await until(lambda: composer.cursor_index == want)
             await pilot.pause(0.2)
-            # One collapsed token stands for the body; it is not armed.
+            # One collapsed token stands for the body in #console-deck-tray.
             _assert_collapsed(composer, {"prompt_insert": PROMPT_BODY}.get(flow, LOG))
-            assert not composer.has_pending_paste_confirmation()
             assert gateway.stream_calls == 0
 
             users = await _send_once_and_read_users(
@@ -299,14 +292,8 @@ async def test_one_enter_sends_wherever_the_caret_is(flow, tmp_path, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_enter_sends_while_a_clicked_token_asks_to_expand():
-    """Owner decision 2026-10-30: a pending expand question never owns Enter.
-
-    A click asks "Expand pasted text (N characters)? Ctrl+E: yes · Esc: no";
-    Enter still sends the whole draft, the token in full. Before the
-    decision that Enter answered yes and spliced the paste open, sending
-    nothing.
-    """
+async def test_enter_sends_with_staged_paste_chip_in_deck_tray():
+    """Enter inside #console-draft-input always sends the full canonical draft."""
     host, gateway, _timeline = build()
     async with host.run_test(size=(160, 45)) as pilot:
         with eager_tasks():
@@ -319,13 +306,10 @@ async def test_enter_sends_while_a_clicked_token_asks_to_expand():
             _type(host, " why")
             expected = LOG + " why"
             await until(lambda: composer.draft_text() == expected)
+            await pilot.pause(0.1)
 
-            await pilot.click("#console-command-visible-text", offset=(4, 0))
-            await until(composer.has_pending_paste_confirmation)
-            await pilot.pause()
-            # The question replaces the chip; the paste's text is still hidden.
             _assert_collapsed(composer, LOG)
-            assert composer._display_draft_text().endswith(" why")
+            assert composer.query_one("#console-draft-input").text == " why"
             assert gateway.stream_calls == 0
 
             users = await _send_once_and_read_users(

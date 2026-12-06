@@ -319,13 +319,13 @@ async def _received_console_case(monkeypatch, name, *, durable=False):
                 composer.load_draft(draft)
                 composer.focus()
                 await pilot.pause()
-                assert host.focused is composer
+                assert composer.draft_has_focus
                 assert console._console_composer_or_none() is composer
                 assert store.active_session_id == session.id
                 assert console._console_visible_draft_session_id == session.id
                 assert composer.draft_text() == store.session_draft(session.id) == draft
                 for selector in (
-                    "#console-command-visible-text",
+                    "#console-draft-input",
                     "#console-send-message",
                 ):
                     region = console.query_one(selector).region

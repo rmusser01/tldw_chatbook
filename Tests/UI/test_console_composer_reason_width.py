@@ -24,6 +24,7 @@ from textual.widgets import Static
 
 from Tests.UI.test_console_dictation import _mounted_console, _ready_host
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
+from tldw_chatbook.Widgets.Console.console_draft_text_area import ConsoleDraftTextArea
 
 #: App size whose composer row cannot hold left cluster + actions row + a
 #: legible reason strip + the 32-cell draft floor (TASK-24415's live case).
@@ -53,7 +54,7 @@ async def _composer_parts(host, pilot):
 
     console = await _settled_console(host, pilot)
     composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-    draft = composer.query_one("#console-command-visible-text", Static)
+    draft = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
     strip = composer.query_one("#console-send-disabled-reason", Static)
     # Idle empty draft no longer paints a reason strip (ADR-210 Step 1), so
     # install a real blocker reason when testing strip width budgeting.
@@ -170,20 +171,20 @@ def test_cap_with_unlaid_out_row_falls_back_to_the_static_max(monkeypatch):
 
 def test_cap_is_the_static_max_when_the_row_can_spare_it(monkeypatch):
     # reserved = LEFT_CLUSTER_WIDTH(8) + actions row(18) + margins(2) = 28;
-    # required_draft_box = int(200 * 0.55) + 2 = 112; budget = 200 - 140 = 60 -> cap 52.
+    # required_draft_box = int(200 * 0.55) + 3 = 113; budget = 200 - 141 = 59 -> cap 52.
     assert _cap_with_row_width(_bare_composer(), 200, monkeypatch) == 52
 
 
 def test_cap_is_the_spare_budget_at_intermediate_widths(monkeypatch):
-    # 100 - 28 - (int(100 * 0.55) + 2) = 100 - 28 - 57 = 15
-    assert _cap_with_row_width(_bare_composer(), 100, monkeypatch) == 15
+    # 100 - 28 - (int(100 * 0.55) + 3) = 100 - 28 - 58 = 14
+    assert _cap_with_row_width(_bare_composer(), 100, monkeypatch) == 14
 
 
 def test_cap_hides_at_the_legibility_boundary(monkeypatch):
-    # 92 - 28 - (int(92 * 0.55) + 2) = 92 - 28 - 52 = 12: legibility floor -- shown.
-    assert _cap_with_row_width(_bare_composer(), 92, monkeypatch) == 12
-    # 91 - 28 - 52 = 11: below it -- hide (0).
-    assert _cap_with_row_width(_bare_composer(), 91, monkeypatch) == 0
+    # 94 - 28 - (int(94 * 0.55) + 3) = 94 - 28 - 54 = 12: legibility floor -- shown.
+    assert _cap_with_row_width(_bare_composer(), 94, monkeypatch) == 12
+    # 93 - 28 - 54 = 11: below it -- hide (0).
+    assert _cap_with_row_width(_bare_composer(), 93, monkeypatch) == 0
     # Far below: negative budget -- hide.
     assert _cap_with_row_width(_bare_composer(), 40, monkeypatch) == 0
 
@@ -192,7 +193,7 @@ def test_cap_accounts_for_attachment_actions_width(monkeypatch):
     """ADR-375 Task 6 moved clear-attachment to ConsoleDeckTray so actions row stays fixed."""
     composer = _bare_composer()
     composer._pending_attachment_label = "image.png"
-    assert _cap_with_row_width(composer, 100, monkeypatch) == 15
+    assert _cap_with_row_width(composer, 100, monkeypatch) == 14
 
 
 def _disabled_reason_literals() -> list[tuple[str, bool]]:
@@ -272,7 +273,7 @@ async def test_narrow_composer_keeps_draft_visible_beside_voice_chip():
     async with host.run_test(size=APP_NARROW) as pilot:
         console = await _settled_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        draft = composer.query_one("#console-command-visible-text", Static)
+        draft = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         chip = composer.query_one("#console-voice-status", Static)
         await pilot.pause()
         await pilot.pause()
@@ -296,7 +297,7 @@ async def test_wide_composer_keeps_voice_chip_capped_and_draft_floor():
     async with host.run_test(size=APP_WIDE) as pilot:
         console = await _settled_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        draft = composer.query_one("#console-command-visible-text", Static)
+        draft = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         chip = composer.query_one("#console-voice-status", Static)
         await pilot.pause()
         await pilot.pause()
@@ -316,7 +317,7 @@ async def test_resize_from_wide_to_narrow_retracts_the_voice_chip():
     async with host.run_test(size=APP_WIDE) as pilot:
         console = await _settled_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        draft = composer.query_one("#console-command-visible-text", Static)
+        draft = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         composer.set_voice_status("error", message=CHIP_MESSAGE)
         await pilot.pause()
         await pilot.pause()
@@ -353,11 +354,11 @@ def test_chip_cap_branches(monkeypatch):
     assert _chip_cap_with_row_width(composer, 0, monkeypatch) == 53
     # Wide row: the ceiling binds, not the budget.
     assert _chip_cap_with_row_width(composer, 200, monkeypatch) == 53
-    # Intermediate: 100 - 28 - 57 = 15.
-    assert _chip_cap_with_row_width(composer, 100, monkeypatch) == 15
-    # Legibility boundary: 92 - 28 - 52 = 12 shows; 91 - 28 - 52 = 11 hides.
-    assert _chip_cap_with_row_width(composer, 92, monkeypatch) == 12
-    assert _chip_cap_with_row_width(composer, 91, monkeypatch) == 0
+    # Intermediate: 100 - 28 - 58 = 14.
+    assert _chip_cap_with_row_width(composer, 100, monkeypatch) == 14
+    # Legibility boundary: 94 - 28 - 54 = 12 shows; 93 - 28 - 54 = 11 hides.
+    assert _chip_cap_with_row_width(composer, 94, monkeypatch) == 12
+    assert _chip_cap_with_row_width(composer, 93, monkeypatch) == 0
     # Far below: hide.
     assert _chip_cap_with_row_width(composer, 40, monkeypatch) == 0
 
@@ -368,10 +369,10 @@ def test_reason_cap_subtracts_a_displayed_chip(monkeypatch):
     draft by each claiming the full remainder)."""
     composer = _bare_composer()
     composer._voice_chip_last_width = 25
-    # 160 - 28 - 90 - 25 = 17, under the 52 cap.
-    assert _cap_with_row_width(composer, 160, monkeypatch) == 17
+    # 160 - 28 - 91 - 25 = 16, under the 52 cap.
+    assert _cap_with_row_width(composer, 160, monkeypatch) == 16
     composer._voice_chip_last_width = 35
-    # 160 - 28 - 90 - 35 = 7 < 12 -> hide.
+    # 160 - 28 - 91 - 35 = 6 < 12 -> hide.
     assert _cap_with_row_width(composer, 160, monkeypatch) == 0
 
 

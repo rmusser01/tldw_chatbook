@@ -290,7 +290,7 @@ def composer_voice_chip_width_cap(self: ConsoleComposerBar) -> int:
         + self._actions_row_width()
         + self.ADVISORY_MARGIN_ALLOWANCE
     )
-    required_draft_box = max(int(row_width * 0.55), self.DRAFT_MIN_RENDER_WIDTH) + 2
+    required_draft_box = max(int(row_width * 0.55), self.DRAFT_MIN_RENDER_WIDTH) + 3  # 2 pad + 1 cursor
     budget = row_width - reserved - required_draft_box
     if budget < self.VOICE_CHIP_MIN_LEGIBLE_WIDTH:
         return 0
@@ -502,7 +502,7 @@ def sync_full_width_composer_voice_presentation(
     try:
         controls = (
             self.query_one("#console-composer-menu", _owner.Button),
-            self.query_one("#console-command-visible-text", _owner.Static),
+            self.query_one("#console-draft-input", _owner.ConsoleDraftTextArea),
         )
         attachment_indicator = self.query_one(
             "#console-attachment-indicator", _owner.Static

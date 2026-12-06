@@ -43,6 +43,7 @@ from tldw_chatbook.UI.Navigation.pending_handoff_store import (
     PendingHandoffStore,
 )
 from tldw_chatbook.UI.Console_Modules.prompts import ConsolePromptsController
+from tldw_chatbook.Widgets.Console.console_draft_text_area import ConsoleDraftTextArea
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Widgets.Console import ConsoleCommandPopup, ConsoleComposerBar
 from tldw_chatbook.Widgets.Console import console_composer_bar as composer_module
@@ -619,7 +620,7 @@ async def test_raw_cli_partial_prefix_is_invalidated_by_focus_detour() -> None:
         assert host.focused is send
         composer.focus()
         await pilot.pause()
-        assert host.focused is composer
+        assert composer.draft_has_focus
 
         assert composer.handle_console_key(Key("space", " ")) is True
         stash = composer.stash_draft_for_send()
@@ -645,7 +646,7 @@ async def test_raw_cli_completed_prefix_survives_focus_detour() -> None:
         assert host.focused is detour
         composer.focus()
         await pilot.pause()
-        assert host.focused is composer
+        assert composer.draft_has_focus
 
         stash = composer.stash_draft_for_send()
         assert stash is not None
@@ -674,7 +675,7 @@ async def test_raw_cli_danger_state_retains_semantic_error_label_and_one_row_geo
 
         expanded = composer.query_one("#console-composer-expanded")
         raw_status = composer.query_one("#console-raw-cli-status", Static)
-        ordinary_draft = composer.query_one("#console-command-visible-text", Static)
+        ordinary_draft = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         ordinary_color = ordinary_draft.styles.color
 
         _type_raw_cli_prefix(composer)
@@ -1505,8 +1506,10 @@ async def test_console_prompt_command_large_user_prompt_collapses_to_paste_token
         await pilot.pause(0.2)
 
         assert composer.draft_text() == large_body
-        assert "Pasted text |" in composer._display_draft_text()
-        assert large_body not in composer._display_draft_text()
+        chips = composer.deck_tray_paste_chips()
+        assert len(chips) == 1
+        assert chips[0].label == "Pasted text"
+        assert large_body not in composer.query_one("#console-draft-input").text
 
 
 @pytest.mark.asyncio
@@ -1989,8 +1992,10 @@ async def test_console_consumes_pending_prompt_insert_large_body_appends_as_coll
         await console._consume_pending_console_prompt_insert()
 
         assert composer.draft_text() == f"abc\n{large_body}"
-        assert "Pasted text |" in composer._display_draft_text()
-        assert large_body not in composer._display_draft_text()
+        chips = composer.deck_tray_paste_chips()
+        assert len(chips) == 1
+        assert chips[0].label == "Pasted text"
+        assert large_body not in composer.query_one("#console-draft-input").text
         assert not app.pending_handoffs.has_pending(
             HandoffChannel.CONSOLE_PROMPT_INSERT
         )

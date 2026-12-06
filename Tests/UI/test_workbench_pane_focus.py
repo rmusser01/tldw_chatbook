@@ -156,7 +156,7 @@ async def test_console_f6_cycles_wraps_backward_and_top_bar_lands_on_control_bar
         await _wait_for_focused_id(app, pilot, "console-send-authority-summary")
 
         await pilot.press("f6")
-        await _wait_for_focused_id(app, pilot, "console-native-composer")
+        await _wait_for_focused_id(app, pilot, "console-draft-input")
 
         await pilot.press("shift+f6")
         await _wait_for_focused_id(app, pilot, "console-send-authority-summary")
@@ -164,8 +164,9 @@ async def test_console_f6_cycles_wraps_backward_and_top_bar_lands_on_control_bar
         assert list(console.query("#console-composer-expand")) == []
         console.query_one("#console-inspector-rail-collapse").focus()
         await pilot.press("f6")
-        await _wait_for_focused_id(app, pilot, "console-native-composer")
-        assert console.query_one("#console-native-composer").can_focus is True
+        await _wait_for_focused_id(app, pilot, "console-draft-input")
+        assert console.query_one("#console-draft-input").can_focus is True
+        assert console.query_one("#console-native-composer").can_focus is False
 
 
 @pytest.mark.asyncio

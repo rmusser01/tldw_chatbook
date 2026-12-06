@@ -616,7 +616,7 @@ async def test_narrow_80x24_raw_cli_and_long_attachment_protect_draft_floor_and_
         await console._sync_native_console_chat_ui()
         await pilot.pause(0.1)
 
-        draft = composer.query_one("#console-command-visible-text", Static)
+        draft = composer.query_one("#console-draft-input")
         raw_status = composer.query_one("#console-raw-cli-status", Static)
         att_indicator = composer.query_one("#console-attachment-indicator", Static)
         send = composer.query_one("#console-send-message", Button)

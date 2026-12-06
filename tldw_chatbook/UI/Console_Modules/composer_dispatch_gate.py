@@ -714,9 +714,9 @@ def compute_inline_advisory_caps(
             bool(has_attachment),
             attachment_max_width if has_attachment else 0,
         )
-    # Include the draft widget's 2-cell internal padding so live inner width
-    # always meets max(int(row_width * 0.55), draft_min_render_width).
-    required_draft_box = max(int(row_width * 0.55), draft_min_render_width) + 2
+    # Include the draft widget's 2-cell padding and 1-cell cursor slot so live
+    # wrap_width always meets max(int(row_width * 0.55), draft_min_render_width).
+    required_draft_box = max(int(row_width * 0.55), draft_min_render_width) + 3
     remaining = (
         row_width
         - left_cluster_width
@@ -1123,43 +1123,7 @@ def find_logical_line_start(
 
 def composer_delete_to_line_start(composer: Any) -> bool:
     """Delete from the current logical line start to the caret, keeping the tail."""
-    preserve_raw_cli_prefix = composer._begin_raw_cli_mutation()
-    composer._ensure_editable_segments()
-    composer._clamp_cursor()
-    canonical = composer._canonical_draft_text()
-    cursor = composer._cursor_index
-    if cursor == 0:
-        composer._finish_raw_cli_mutation(preserve_raw_cli_prefix)
-        return False
-    token_ranges: list[tuple[int, int]] = []
-    offset = 0
-    for segment in composer._segments:
-        segment_end = offset + len(segment.text)
-        if segment.collapse_state in {"collapsed", "confirm"}:
-            token_ranges.append((offset, segment_end))
-        offset = segment_end
-    start = find_logical_line_start(canonical, cursor, tuple(token_ranges))
-    if start == cursor:
-        composer._finish_raw_cli_mutation(preserve_raw_cli_prefix)
-        return False
-    replaces_selection = bool(
-        composer._draft_selection_all or composer._draft_selection_range is not None
-    )
-    composer._mark_manual_draft_edit()
-    composer._record_undo_snapshot(coalesce=False)
-    composer._clear_draft_selection()
-    composer._reset_pending_unfurl_state()
-    composer._delete_canonical_range(start, cursor)
-    composer._finish_raw_cli_mutation(
-        preserve_raw_cli_prefix,
-        mutation_start=start,
-        replaces_selection=replaces_selection,
-    )
-    composer._sync_hidden_input()
-    composer._refresh_visible_draft()
-    composer._sync_interaction_classes()
-    composer._sync_current_action_state()
-    return True
+    return bool(composer.delete_to_line_start())
 
 
 def _has_screen_text_selection(composer: Any) -> bool:
@@ -1196,9 +1160,14 @@ def handle_composer_cua_clear_key(composer: Any, event: Any) -> bool:
         return True
     if (
         event.key == "ctrl+c"
-        and composer.has_focus
-        and not composer.has_full_draft_selection()
-        and composer._draft_selection_range is None
+        and (
+            composer.draft_has_focus
+            or (
+                not getattr(composer, "is_mounted", True)
+                and bool(getattr(composer, "has_focus", False))
+            )
+        )
+        and not composer.has_text_selection()
     ):
         if _has_screen_text_selection(composer):
             return False
@@ -1212,9 +1181,9 @@ def handle_composer_cua_clear_key(composer: Any, event: Any) -> bool:
 def sync_console_compact_height_caps(screen: Any) -> None:
     """Refresh height-adaptive composer and evidence caps after a screen resize."""
     for composer in screen.query("#console-native-composer"):
-        refresh = getattr(composer, "_refresh_visible_draft", None)
-        if callable(refresh):
-            refresh()
+        sync_cap = getattr(composer, "sync_compact_cap", None)
+        if callable(sync_cap):
+            sync_cap()
     for strip in screen.query("#console-staged-evidence-strip"):
         sync_cap = getattr(strip, "_sync_compact_cap", None)
         if callable(sync_cap):
@@ -1223,3 +1192,278 @@ def sync_console_compact_height_caps(screen: Any) -> None:
         sync_tray_cap = getattr(tray, "sync_compact_cap", None)
         if callable(sync_tray_cap):
             sync_tray_cap()
+
+
+def derive_composer_right_cluster_plan(
+    *,
+    mode: str,
+    primary_label: str,
+    viewport_w: int,
+    row_w: int,
+    run_active: bool,
+    stop_active: bool,
+    voice_pinned: bool,
+    dictation_state: str,
+    dictate_compact_max_cols: int,
+    voice_fold_max_cols: int,
+    raw_cli_dictate_inline_min_cols: int,
+    redirect_inline_min_cols: int,
+    queue_drop_max_cols: int,
+    redirect_action_width: int,
+    stop_action_width: int,
+    left_cluster_width: int,
+    draft_min_render_width: int,
+    send_button_width_fn: Callable[[str], int],
+    dictation_label_fn: Callable[..., str],
+    has_active_generation: bool | None = None,
+) -> dict[str, Any]:
+    """Compute responsive visibility and widths for ``#console-composer-actions``."""
+    label = (primary_label or "Send").strip()
+    primary_w = send_button_width_fn(label)
+    eff_row_w = row_w if row_w > 0 else (max(viewport_w - 3, 0) if viewport_w > 0 else 0)
+
+    dictate_compact = 0 < viewport_w <= dictate_compact_max_cols
+    voice_folded = False
+    show_dictate = True
+    redirect_budgeted = mode != "raw_cli" and eff_row_w >= redirect_inline_min_cols
+    show_redirect = False
+    show_primary = True
+    active_generation = bool(run_active) if has_active_generation is None else bool(has_active_generation)
+
+    if mode == "raw_cli":
+        if viewport_w > 0 and viewport_w < raw_cli_dictate_inline_min_cols:
+            show_dictate = voice_pinned
+            voice_folded = not show_dictate
+    elif run_active:
+        show_redirect = active_generation and redirect_budgeted
+        if 0 < viewport_w <= voice_fold_max_cols:
+            if voice_pinned:
+                dictate_compact = True
+                show_dictate = True
+            else:
+                show_dictate = False
+                voice_folded = True
+
+    if show_dictate:
+        dict_label = dictation_label_fn(dictation_state, compact=dictate_compact)
+        dict_primary_w = 5 if dictate_compact else max(9, cell_len(dict_label))
+        dict_w = dict_primary_w + 2
+    else:
+        dict_primary_w = 0
+        dict_w = 0
+
+    def _cluster_width(prim: bool, redir: bool, stp: bool, dw: int) -> int:
+        widths: list[int] = []
+        if prim:
+            widths.append(primary_w)
+        if redir:
+            widths.append(redirect_action_width)
+        if stp:
+            widths.append(stop_action_width)
+        if dw > 0:
+            widths.append(dw)
+        return sum(widths) + max(0, len(widths) - 1)
+
+    if eff_row_w > 0 and run_active:
+        draft_floor = max(int(eff_row_w * 0.55), draft_min_render_width)
+        budget = max(12, eff_row_w - left_cluster_width - 3 - draft_floor)
+        if eff_row_w <= queue_drop_max_cols:
+            show_primary = False
+        if show_redirect and _cluster_width(show_primary, True, stop_active, dict_w) > budget:
+            show_redirect = False
+            redirect_budgeted = False
+        if (
+            show_dictate
+            and not voice_pinned
+            and _cluster_width(show_primary, show_redirect, stop_active, dict_w) > budget
+        ):
+            show_dictate = False
+            dict_primary_w = 0
+            dict_w = 0
+            voice_folded = True
+        if show_primary and _cluster_width(True, show_redirect, stop_active, dict_w) > budget:
+            show_primary = False
+
+    return {
+        "primary_w": primary_w,
+        "show_primary": show_primary,
+        "redirect_budgeted": redirect_budgeted,
+        "show_redirect": show_redirect,
+        "show_stop": stop_active,
+        "show_dictate": show_dictate,
+        "dictate_compact": dictate_compact,
+        "dict_primary_w": dict_primary_w,
+        "voice_folded": voice_folded,
+        "total_w": _cluster_width(show_primary, show_redirect, stop_active, dict_w),
+    }
+
+
+def apply_composer_right_cluster_layout(
+    composer: Any,
+    *,
+    actions: Horizontal | None = None,
+    send_button: Button | None = None,
+    primary_label: str | None = None,
+    gate_mode: str | None = None,
+    swap_size_class_fn: Callable[[Any, str, str], None],
+    set_actions_row_width_fn: Callable[[Horizontal, int], None],
+) -> dict[str, Any]:
+    """Apply responsive visibility, widths, and 1-col gaps to ``#console-composer-actions``."""
+    plan = composer._right_cluster_plan(
+        primary_label=primary_label, gate_mode=gate_mode
+    )
+    composer._send_button_width = plan["primary_w"]
+    composer._redirect_budgeted = plan["redirect_budgeted"]
+    composer._voice_folded_into_menu = plan["voice_folded"]
+    composer._dictation_compact_mode = plan["dictate_compact"]
+    composer._actions_total_width = plan["total_w"]
+
+    sig = (
+        plan["primary_w"],
+        plan["show_primary"],
+        plan["show_redirect"],
+        plan["show_stop"],
+        plan["show_dictate"],
+        plan["dict_primary_w"],
+        plan["dictate_compact"],
+        plan["total_w"],
+        composer._voice_full_width_preparing,
+    )
+    if sig == composer._right_cluster_signature:
+        return plan
+
+    try:
+        actions_row = actions or composer.query_one("#console-composer-actions", Horizontal)
+        send_btn = send_button or composer.query_one("#console-send-message", Button)
+        redir_btn = composer.query_one("#console-redirect-generation", Button)
+        stop_btn = composer.query_one("#console-stop-generation", Button)
+        stop_trig = composer.query_one("#console-stop-menu-trigger", Button)
+        mic_btn = composer.query_one("#console-dictation", Button)
+        mic_trig = composer.query_one("#console-dictation-menu-trigger", Button)
+    except NoMatches:
+        return plan
+
+    composer._right_cluster_signature = sig
+
+    pw = plan["primary_w"]
+    send_disp = "block" if plan["show_primary"] else "none"
+    if send_btn.styles.display != send_disp:
+        send_btn.styles.display = send_disp
+    if not send_btn.has_class(f"w-{pw}") or send_btn.styles.min_width != pw:
+        swap_size_class_fn(send_btn, "w-", f"w-{pw}")
+        send_btn.styles.min_width = pw
+        send_btn.styles.max_width = pw
+    if not plan["show_primary"]:
+        composer.focus_draft_from(send_btn)
+
+    has_preceding = bool(plan["show_primary"])
+
+    redir_disp = "block" if plan["show_redirect"] else "none"
+    if redir_btn.styles.display != redir_disp:
+        redir_btn.styles.display = redir_disp
+    redir_btn.set_class(plan["show_redirect"] and has_preceding, "m-left-1")
+    if plan["show_redirect"]:
+        has_preceding = True
+    else:
+        composer.focus_draft_from(redir_btn)
+
+    stop_disp = "block" if plan["show_stop"] else "none"
+    if stop_btn.styles.display != stop_disp:
+        stop_btn.styles.display = stop_disp
+    if stop_trig.styles.display != stop_disp:
+        stop_trig.styles.display = stop_disp
+    stop_btn.set_class(has_preceding, "m-left-1")
+    if plan["show_stop"]:
+        has_preceding = True
+    else:
+        composer.focus_draft_from(stop_btn)
+        composer.focus_draft_from(stop_trig)
+
+    mic_disp = "block" if plan["show_dictate"] else "none"
+    if mic_btn.styles.display != mic_disp:
+        mic_btn.styles.display = mic_disp
+    if mic_trig.styles.display != mic_disp:
+        mic_trig.styles.display = mic_disp
+    mic_btn.set_class(has_preceding, "m-left-1")
+    if plan["show_dictate"]:
+        dw = plan["dict_primary_w"]
+        if not mic_btn.has_class(f"w-{dw}") or mic_btn.styles.min_width != dw:
+            swap_size_class_fn(mic_btn, "w-", f"w-{dw}")
+            mic_btn.styles.min_width = dw
+            mic_btn.styles.max_width = dw
+        desired_mic_label = composer._dictation_button_label(
+            composer._dictation_state, compact=plan["dictate_compact"]
+        )
+        if str(mic_btn.label) != desired_mic_label:
+            mic_btn.label = desired_mic_label
+    else:
+        composer.focus_draft_from(mic_btn)
+        composer.focus_draft_from(mic_trig)
+
+    if not composer._voice_full_width_preparing:
+        set_actions_row_width_fn(actions_row, plan["total_w"])
+    return plan
+
+
+def submit_console_composer_draft(screen: Any, composer: Any) -> None:
+    """Route Console draft submission through the single-source composer gate."""
+    from loguru import logger
+
+    def send_action_ready() -> bool:
+        try:
+            send_button = screen.query_one("#console-send-message", Button)
+        except NoMatches:
+            screen.app_instance.notify(
+                "Console send is unavailable.", severity="error"
+            )
+            return False
+        if not send_button.display:
+            logger.warning(
+                "Console send Enter: no-op press guard tripped "
+                "(disabled={}, display={}) -- keeping the live draft.",
+                send_button.disabled,
+                send_button.display,
+            )
+            return False
+        return True
+
+    enter_console_composer_dispatch(screen, composer, send_action_ready)
+
+
+def notify_console_voice_barge_in_key(screen: Any, key: str) -> bool:
+    """Notify hands-free and realtime loops of a non-Escape key before editor consumption."""
+    if not key or key == "escape":
+        return False
+    blocking = getattr(screen, "_console_setup_modal_blocking", None)
+    if callable(blocking) and blocking():
+        return False
+    hands_free = getattr(screen, "_console_hands_free", None)
+    if hands_free is not None:
+        hands_free.controller.on_composer_key()
+    realtime = getattr(screen, "_realtime", None)
+    if realtime is not None:
+        return bool(realtime.handle_key(key))
+    return False
+
+
+def handle_console_dropped_paste(screen: Any, raw_text: str) -> bool:
+    """Attach a dropped image/file path if ``raw_text`` resolves to one."""
+    from tldw_chatbook.Chat.console_paste_attach import (
+        extract_dropped_path,
+        looks_attachable,
+    )
+
+    dropped = extract_dropped_path(raw_text)
+    if dropped is None or not looks_attachable(dropped.path):
+        return False
+    screen._dismiss_console_guidance()
+    if dropped.total_dropped > 1:
+        screen.app_instance.notify(
+            f"Attached first 1 of {dropped.total_dropped} dropped files."
+        )
+    screen.run_worker(
+        screen._process_console_attachment(dropped.path),
+        exclusive=True,
+        group="console-attachment",
+    )
+    return True

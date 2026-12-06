@@ -5200,7 +5200,7 @@ async def test_console_native_enter_while_setup_blocked_is_inert_behind_modal():
         modal = console.query_one("#console-setup-modal", ConsoleSetupModal)
         assert modal.display is True
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        assert composer.can_focus is False
+        assert composer.draft_focusable is False
 
         await pilot.press("h", "i")
         await pilot.press("enter")
@@ -10550,7 +10550,7 @@ async def test_console_browser_selecting_non_default_workspace_persisted_row_swi
         )
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         search = console.query_one("#console-workspace-conversation-search", Input)
-        assert console.app.focused is composer
+        assert composer.draft_has_focus
         assert console.app.focused is not search
 
 
@@ -12299,7 +12299,7 @@ async def test_console_new_chat_focuses_composer_for_immediate_typing():
         await pilot.press("n")
         await pilot.pause(0.1)
 
-        assert console.app.focused is composer
+        assert composer.draft_has_focus
         assert composer.draft_text() == "n"
 
 
@@ -12327,7 +12327,7 @@ async def test_console_tab_switch_focuses_composer_for_immediate_typing():
         await pilot.press("s")
         await pilot.pause(0.1)
 
-        assert console.app.focused is composer
+        assert composer.draft_has_focus
         assert composer.draft_text() == "s"
 
 
@@ -13551,8 +13551,8 @@ async def test_console_setup_modal_unblock_restores_composer_focus():
 
         console._restore_console_workbench_focus()
         await pilot.pause()
-        assert host.focused is composer
-        assert composer.can_focus is True
+        assert composer.draft_has_focus
+        assert composer.draft_focusable is True
 
 
 @pytest.mark.asyncio
@@ -13603,8 +13603,10 @@ def test_insert_file_segment_collapses_with_custom_label():
     composer.insert_file_segment("file body text", "📄 notes.md · 4 KB")
 
     assert composer.draft_text() == "file body text"
-    # TASK-33622.1: a labelled chip names its affordance like a paste chip.
-    assert composer._display_draft_text() == "📄 notes.md · 4 KB | Ctrl+E expand"
+    chips = composer.deck_tray_paste_chips()
+    assert len(chips) == 1
+    assert chips[0].origin == "file"
+    assert chips[0].label == "📄 notes.md · 4 KB"
 
 
 def test_insert_file_segment_appends_after_typed_draft():
@@ -13613,14 +13615,20 @@ def test_insert_file_segment_appends_after_typed_draft():
     composer.insert_file_segment("file body", "📄 a.md · 9 B")
 
     assert composer.draft_text() == "see attached: file body"
-    assert composer._display_draft_text() == "see attached: 📄 a.md · 9 B | Ctrl+E expand"
+    chips = composer.deck_tray_paste_chips()
+    assert len(chips) == 1
+    assert chips[0].origin == "file"
+    assert chips[0].label == "📄 a.md · 9 B"
 
 
 def test_paste_collapse_label_still_defaults_to_character_count():
     composer = ConsoleComposerBar(paste_collapse_threshold=5)
     composer.insert_pasted_text("0123456789")
 
-    assert composer._display_draft_text() == "Pasted text | 10 characters | Ctrl+E expand"
+    chips = composer.deck_tray_paste_chips()
+    assert len(chips) == 1
+    assert chips[0].label == "Pasted text"
+    assert chips[0].char_count == 10
 
 
 @pytest.mark.bootstrap_profile
@@ -13742,7 +13750,7 @@ async def test_console_attachment_worker_stages_image_and_inlines_text(tmp_path)
             await console._process_console_attachment(str(text_path))
             await pilot.pause()
             assert "body" in composer.draft_text()
-            assert "notes.md" in composer._display_draft_text()
+            assert any("notes.md" in chip.label for chip in composer.deck_tray_paste_chips())
         finally:
             attachment_core.load_processed_file = original
 

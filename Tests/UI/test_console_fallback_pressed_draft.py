@@ -61,7 +61,7 @@ async def test_custom_capture_keeps_identically_reauthored_pressed_draft(hidden_
                     and store.session_draft(session_a) == DRAFT
                     and console._console_visible_draft_session_id == session_a
                     and store.active_session_id == session_a
-                    and host.focused is composer
+                    and composer.draft_has_focus
                     and paint_state(host).draft_in_composer
                 )
                 original_inputs = store.session_input_snapshot(session_a)

@@ -15,18 +15,20 @@ model:
 import json
 
 import pytest
-from textual.widgets import Static
 
+from Tests.UI.consolidated_css import APP_STYLESHEETS
 from Tests.UI.test_console_native_chat_flow import (
+    _build_console_send_test_app,
     _configure_native_ready_console,
+    _wait_for_reply,
 )
-from Tests.UI.app_factory import attach_chachanotes_db
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
 from tldw_chatbook.Chat.prompt_history import PromptHistory
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
+from tldw_chatbook.Widgets.Console.console_draft_text_area import ConsoleDraftTextArea
 
 
 def _seeded_history(*inputs: str) -> PromptHistory:
@@ -105,71 +107,95 @@ def test_ghost_suffix_without_history_store_is_empty():
 
 
 # ---------------------------------------------------------------------------
-# Ghost-text rendering (the composer's own render pass)
+# Ghost-text rendering (ConsoleDraftTextArea native render_line pass)
 # ---------------------------------------------------------------------------
 
 
-def test_draft_renderable_renders_dimmed_ghost_after_caret():
-    rendered = ConsoleComposerBar._draft_renderable(
-        "hel",
-        width=40,
-        focused=True,
-        cursor_visible=True,
-        cursor_index=3,
-        ghost_suffix="lo world",
-    )
-    assert rendered.plain == "hel▌lo world"
-    ghost_spans = [
-        span
-        for span in rendered.spans
-        if span.style == ConsoleComposerBar.GHOST_TEXT_STYLE
-    ]
-    assert len(ghost_spans) == 1
-    assert (ghost_spans[0].start, ghost_spans[0].end) == (4, 12)
+@pytest.mark.asyncio
+async def test_draft_editor_renders_italic_ghost_after_caret():
+    from textual.app import App, ComposeResult
+
+    class _App(App[None]):
+        def compose(self) -> ComposeResult:
+            composer = ConsoleComposerBar(id="console-native-composer")
+            composer.set_prompt_history(_seeded_history("hello world"))
+            yield composer
+
+    app = _App()
+    async with app.run_test(size=(60, 12)) as pilot:
+        composer = app.query_one("#console-native-composer", ConsoleComposerBar)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        composer.focus()
+        composer.insert_text("hel")
+        await pilot.pause()
+
+        strip = editor.render_line(0)
+        assert "hello world" in strip.text
+        ghost_segs = [
+            seg for seg in strip if seg.style is not None and seg.style.italic
+        ]
+        assert ghost_segs
+        assert "lo world" in "".join(seg.text for seg in ghost_segs)
 
 
-def test_draft_renderable_ghost_only_at_caret_end_and_focused():
-    # Caret mid-draft: the ghost suffix is dropped entirely.
-    rendered = ConsoleComposerBar._draft_renderable(
-        "hello",
-        width=40,
-        focused=True,
-        cursor_visible=True,
-        cursor_index=2,
-        ghost_suffix=" world",
-    )
-    assert rendered.plain == "he▌llo"
+@pytest.mark.asyncio
+async def test_draft_editor_ghost_only_at_caret_end_and_focused():
+    from textual.app import App, ComposeResult
+    from textual.widgets import Button
 
-    # Unfocused: no caret, no ghost.
-    rendered = ConsoleComposerBar._draft_renderable(
-        "hel",
-        width=40,
-        focused=False,
-        ghost_suffix="lo world",
-    )
-    assert rendered.plain == "hel"
+    class _App(App[None]):
+        def compose(self) -> ComposeResult:
+            composer = ConsoleComposerBar(id="console-native-composer")
+            composer.set_prompt_history(_seeded_history("hello world"))
+            yield composer
+            yield Button("Other", id="other")
+
+    app = _App()
+    async with app.run_test(size=(60, 12)) as pilot:
+        composer = app.query_one("#console-native-composer", ConsoleComposerBar)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        composer.focus()
+        composer.insert_text("hello")
+        composer._sync_ghost_text_on_editor()
+        await pilot.pause()
+
+        # Caret mid-draft: ghost suffix is suppressed in both controller & strip.
+        composer.set_cursor_index(2)
+        composer._sync_ghost_text_on_editor()
+        await pilot.pause()
+        assert editor.ghost_text == ""
+        assert "world" not in editor.render_line(0).text
+
+        # Unfocused with caret at end: no ghost rendered.
+        composer.load_draft("hel")
+        composer._sync_ghost_text_on_editor()
+        app.query_one("#other", Button).focus()
+        await pilot.pause()
+        composer._sync_ghost_text_on_editor()
+        await pilot.pause()
+        assert "lo world" not in editor.render_line(0).text
 
 
-def test_draft_renderable_ghost_wraps_without_affecting_height_math():
-    """A long ghost shares the wrap pass but never grows the row count."""
-    draft = "hel"
-    ghost = "lo " + "word " * 30
-    rendered = ConsoleComposerBar._draft_renderable(
-        draft,
-        width=40,
-        focused=True,
-        cursor_visible=True,
-        cursor_index=3,
-        ghost_suffix=ghost,
-    )
-    assert rendered.plain.splitlines()[0].startswith("hel▌lo")
-    # The composer's own height math only ever sees the draft, not the ghost.
-    assert (
-        ConsoleComposerBar._visible_draft_row_count(
-            draft, 40, reserve_trailing_cell=True
-        )
-        == 1
-    )
+@pytest.mark.asyncio
+async def test_draft_editor_ghost_never_grows_row_count():
+    """A long ghost stays clipped to the line without growing editor rows."""
+    from textual.app import App, ComposeResult
+
+    class _App(App[None]):
+        def compose(self) -> ComposeResult:
+            composer = ConsoleComposerBar(id="console-native-composer")
+            composer.set_prompt_history(_seeded_history("hel" + "lo " + "word " * 30))
+            yield composer
+
+    app = _App()
+    async with app.run_test(size=(50, 12)) as pilot:
+        composer = app.query_one("#console-native-composer", ConsoleComposerBar)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        composer.focus()
+        composer.insert_text("hel")
+        await pilot.pause()
+        assert editor._target_height() == 1
+        assert editor.render_line(0).text.startswith("hello ")
 
 
 # ---------------------------------------------------------------------------
@@ -205,47 +231,97 @@ def test_accept_ghost_text_without_suggestion_is_noop():
 def test_recall_gating_single_row_draft():
     composer = _composer_with_history("older prompt")
     composer.insert_text("short")
-    # A single-row draft is simultaneously the first and last visual row.
-    assert composer._can_recall_history(-1) is True
     # Down only recalls while navigating (index < 0); at the live draft it
     # falls through to ordinary caret movement.
-    assert composer._can_recall_history(1) is False
+    assert composer.recall_history_next() is False
+    # A single-row draft recalls on plain Up.
+    assert composer.recall_history_previous() is True
+    assert composer.draft_text() == "older prompt"
+    assert composer._history_index == -1
 
 
-def test_recall_gating_wrapped_draft_rows():
-    composer = _composer_with_history("older prompt")
-    # Unmounted composers wrap at FALLBACK_DRAFT_WIDTH (80 cells).
-    composer.insert_text("x" * 100)  # wraps to 2 visual rows
-    # Caret at end -> last row: Up moves the caret, no recall.
-    assert composer._can_recall_history(-1) is False
-    composer.move_cursor_home()  # first row
-    assert composer._can_recall_history(-1) is True
+@pytest.mark.asyncio
+async def test_recall_gating_wrapped_draft_rows():
+    from textual.app import App, ComposeResult
+
+    class _App(App[None]):
+        CSS_PATH = [str(path) for path in APP_STYLESHEETS]
+
+        def compose(self) -> ComposeResult:
+            composer = ConsoleComposerBar(id="console-native-composer")
+            composer.set_prompt_history(_seeded_history("older prompt"))
+            yield composer
+
+    app = _App()
+    async with app.run_test(size=(60, 14)) as pilot:
+        composer = app.query_one("#console-native-composer", ConsoleComposerBar)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        composer.focus()
+        composer.insert_text("x" * 100)  # wraps to multiple visual rows
+        await pilot.pause()
+        assert editor.total_visual_lines >= 2
+        # Caret at end -> last visual row: Up moves the caret, no recall.
+        assert composer.recall_history_previous() is False
+        await pilot.press("up")
+        await pilot.pause()
+        assert composer.draft_text() == "x" * 100
+        # Caret moved to row 0: Up now recalls.
+        composer.move_cursor_home()
+        await pilot.pause()
+        assert composer.recall_history_previous() is True
+        assert composer.draft_text() == "older prompt"
 
 
-def test_recall_gating_middle_row_recalls_neither_direction():
-    composer = _composer_with_history("older prompt", "newer prompt")
-    composer.insert_text("x" * 200)  # wraps to 3 visual rows
-    composer._move_cursor_to(100)  # middle row
-    assert composer._can_recall_history(-1) is False
-    composer._history_index = -1  # pretend we are navigating
-    assert composer._can_recall_history(1) is False
-    composer.move_cursor_end()  # last row
-    assert composer._can_recall_history(1) is True
-    composer.move_cursor_home()  # first row
-    assert composer._can_recall_history(1) is False
+@pytest.mark.asyncio
+async def test_recall_gating_middle_row_recalls_neither_direction():
+    from textual.app import App, ComposeResult
+
+    class _App(App[None]):
+        CSS_PATH = [str(path) for path in APP_STYLESHEETS]
+
+        def compose(self) -> ComposeResult:
+            composer = ConsoleComposerBar(id="console-native-composer")
+            composer.set_prompt_history(_seeded_history("older prompt", "newer prompt"))
+            yield composer
+
+    app = _App()
+    async with app.run_test(size=(60, 14)) as pilot:
+        composer = app.query_one("#console-native-composer", ConsoleComposerBar)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        composer.focus()
+        composer.insert_text("x" * 200)  # wraps to 3+ visual rows
+        await pilot.pause()
+        assert editor.total_visual_lines >= 3
+
+        composer.set_cursor_index(100)  # middle wrapped row
+        await pilot.pause()
+        assert not editor.navigator.is_first_wrapped_line(editor.cursor_location)
+        assert not editor.navigator.is_last_wrapped_line(editor.cursor_location)
+        assert composer.recall_history_previous() is False
+
+        composer._history_index = -1  # pretend we are navigating
+        assert composer.recall_history_next() is False
+
+        composer.move_cursor_home()  # first row
+        await pilot.pause()
+        assert composer.recall_history_next() is False
+
+        composer.move_cursor_end()  # last row
+        await pilot.pause()
+        assert composer.recall_history_next() is True
 
 
 def test_recall_gating_requires_history_and_empty_selection():
     composer = ConsoleComposerBar()
     composer.insert_text("short")
-    assert composer._can_recall_history(-1) is False  # no store injected
+    assert composer.recall_history_previous() is False  # no store injected
 
     composer.set_prompt_history(_seeded_history())
-    assert composer._can_recall_history(-1) is False  # empty history
+    assert composer.recall_history_previous() is False  # empty history
 
     composer.set_prompt_history(_seeded_history("older prompt"))
     composer.select_all_draft()
-    assert composer._can_recall_history(-1) is False  # selection active
+    assert composer.recall_history_previous() is False  # selection active
 
 
 # ---------------------------------------------------------------------------
@@ -253,53 +329,51 @@ def test_recall_gating_requires_history_and_empty_selection():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_move_history_stashes_and_restores_live_draft():
+def test_move_history_stashes_and_restores_live_draft():
     composer = _composer_with_history("first prompt", "second prompt")
     composer.insert_text("wip draft")
     history = composer._prompt_history
 
-    await composer._move_history(-1)
+    assert composer.recall_history_previous() is True
     assert composer.draft_text() == "second prompt"
     assert composer._history_index == -1
     assert composer.cursor_index == len("second prompt")
     assert history.current == "wip draft"  # live draft stashed
 
-    await composer._move_history(-1)
+    assert composer.recall_history_previous() is True
     assert composer.draft_text() == "first prompt"
     assert composer._history_index == -2
 
     # Clamped at the oldest entry: no-op, index unchanged.
-    await composer._move_history(-1)
+    assert composer.recall_history_previous() is False
     assert composer.draft_text() == "first prompt"
     assert composer._history_index == -2
 
-    await composer._move_history(1)
+    assert composer.recall_history_next() is True
     assert composer.draft_text() == "second prompt"
     assert composer._history_index == -1
 
     # Back at the live draft: the stashed in-progress text is restored.
-    await composer._move_history(1)
+    assert composer.recall_history_next() is True
     assert composer.draft_text() == "wip draft"
     assert composer._history_index == 0
     assert composer.cursor_index == len("wip draft")
 
 
-@pytest.mark.asyncio
-async def test_move_history_repeated_stash_leaving_live_draft_once():
+def test_move_history_repeated_stash_leaving_live_draft_once():
     """Re-navigating from the live draft re-stashes the CURRENT text."""
     composer = _composer_with_history("older prompt")
     composer.insert_text("wip one")
     history = composer._prompt_history
 
-    await composer._move_history(-1)
-    await composer._move_history(1)
+    assert composer.recall_history_previous() is True
+    assert composer.recall_history_next() is True
     assert composer.draft_text() == "wip one"
 
     composer.insert_text(" v2")
-    await composer._move_history(-1)
+    assert composer.recall_history_previous() is True
     assert history.current == "wip one v2"
-    await composer._move_history(1)
+    assert composer.recall_history_next() is True
     assert composer.draft_text() == "wip one v2"
 
 
@@ -325,6 +399,7 @@ def _seed_history_file(path, *inputs: str) -> None:
             )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_ghost_text_renders_and_right_arrow_accepts(
     tmp_path, monkeypatch
@@ -343,24 +418,23 @@ async def test_console_ghost_text_renders_and_right_arrow_accepts(
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         # The screen shares ONE history store between composer and controller.
         assert composer._prompt_history is console._ensure_console_prompt_history()
         composer.focus()
         await pilot.pause(0.3)  # let the mount-time history load land
-        composer._cursor_blink_timer.pause()
 
         composer.insert_text("explain qu")
         await pilot.pause(0.1)
-        assert "explain qu▌antum computing" in visible_draft.renderable.plain
+        assert "explain quantum computing" in editor.render_line(0).text
 
         # Typing dismisses the ghost implicitly (prefix no longer matches).
         await pilot.press("x")
         await pilot.pause(0.1)
-        assert "antum computing" not in visible_draft.renderable.plain
+        assert "antum computing" not in editor.render_line(0).text
         composer.delete_left()
         await pilot.pause(0.1)
-        assert "explain qu▌antum computing" in visible_draft.renderable.plain
+        assert "explain quantum computing" in editor.render_line(0).text
 
         await pilot.press("right")
         await pilot.pause(0.1)
@@ -373,6 +447,7 @@ async def test_console_ghost_text_renders_and_right_arrow_accepts(
         assert composer.cursor_index == len("explain quantum computing")
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_up_down_recall_gated_to_boundary_rows(tmp_path, monkeypatch):
     history_path = tmp_path / "prompt_history.jsonl"
@@ -389,12 +464,13 @@ async def test_console_up_down_recall_gated_to_boundary_rows(tmp_path, monkeypat
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         composer.focus()
         await pilot.pause(0.3)
-        composer._cursor_blink_timer.pause()
 
-        # Two-row draft, caret at end (last row): Up moves the caret, it
-        # does NOT recall.
+        # Two-row multiline draft: Up navigates within rows and never clobbers
+        # the multiline draft even on row 0 (ADR-375); explicit Alt+Up /
+        # Alt+Down recalls history and restores the stashed multiline draft.
         composer.load_draft("line one\nline two")
         await pilot.pause(0.1)
         await pilot.press("up")
@@ -402,30 +478,46 @@ async def test_console_up_down_recall_gated_to_boundary_rows(tmp_path, monkeypat
         assert composer.draft_text() == "line one\nline two"
         # Caret moved up one row at the same column (row 0, col 8).
         assert composer.cursor_index == 8
-        assert composer._caret_visual_row() == (0, 2)
+        assert editor.cursor_location == (0, 8)
+        assert editor.total_visual_lines == 2
 
-        # Now on the first visual row: Up recalls older history.
+        # Plain Up on row 0 of multiline draft preserves the draft.
         await pilot.press("up")
+        await pilot.pause(0.1)
+        assert composer.draft_text() == "line one\nline two"
+
+        # Explicit Alt+Up recalls older history from a multiline draft.
+        await pilot.press("alt+up")
         await pilot.pause(0.2)
         assert composer.draft_text() == "second prompt"
-        await pilot.press("up")
+        await pilot.press("alt+up")
         await pilot.pause(0.2)
         assert composer.draft_text() == "first prompt"
         # Clamped at the oldest entry.
-        await pilot.press("up")
+        await pilot.press("alt+up")
         await pilot.pause(0.2)
         assert composer.draft_text() == "first prompt"
 
-        # Down walks back; the stashed live draft returns at index 0.
-        await pilot.press("down")
+        # Alt+Down walks back; the stashed live draft returns at index 0.
+        await pilot.press("alt+down")
+        await pilot.pause(0.2)
+        assert composer.draft_text() == "second prompt"
+        await pilot.press("alt+down")
+        await pilot.pause(0.2)
+        assert composer.draft_text() == "line one\nline two"
+
+        # Single-line draft: plain Up/Down recall history on first/last row.
+        composer.load_draft("single line draft")
+        await pilot.pause(0.1)
+        await pilot.press("up")
         await pilot.pause(0.2)
         assert composer.draft_text() == "second prompt"
         await pilot.press("down")
         await pilot.pause(0.2)
-        assert composer.draft_text() == "line one\nline two"
-        assert composer.cursor_index == len("line one\nline two")
+        assert composer.draft_text() == "single line draft"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_send_records_to_shared_prompt_history(tmp_path, monkeypatch):
     """An accepted send lands once in the JSONL store the composer reads."""
@@ -433,11 +525,10 @@ async def test_console_send_records_to_shared_prompt_history(tmp_path, monkeypat
 
     history_path = tmp_path / "prompt_history.jsonl"
     gateway = CapturingGateway()
-    app = _build_test_app()
+    app = _build_console_send_test_app()
     # TASK-39166: the history now takes its default path lazily; the app seam
     # gives the Console this file instead.
     app.console_prompt_history_factory = lambda: PromptHistory(history_path)
-    attach_chachanotes_db(app)
     _configure_native_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -453,8 +544,9 @@ async def test_console_send_records_to_shared_prompt_history(tmp_path, monkeypat
         composer.load_draft("record this send")
         await pilot.pause(0.1)
         await pilot.press("enter")
+        await _wait_for_reply(console, pilot, "accepted")
         for _ in range(50):
-            await pilot.pause(0.1)
+            await pilot.pause(0.05)
             if history_path.exists() and history_path.read_text().strip():
                 break
 
@@ -483,10 +575,7 @@ async def test_placeholder_and_ghost_use_theme_text_placeholder_not_bright_black
     )
     from tldw_chatbook.css.Themes.themes import ALL_THEMES
 
-    assert ConsoleComposerBar.GHOST_TEXT_STYLE != "bright_black"
-    assert "italic" in ConsoleComposerBar.GHOST_TEXT_STYLE
-    unmounted = ConsoleComposerBar._draft_renderable("", focused=True)
-    assert all("bright_black" not in str(span.style) for span in unmounted.spans)
+    assert not hasattr(ConsoleComposerBar, "GHOST_TEXT_STYLE")
     assert (
         resolve_placeholder_color({"surface": "ansi_default", "text-muted": "auto 60%"})
         == "dim"
@@ -541,18 +630,17 @@ async def test_placeholder_and_ghost_use_theme_text_placeholder_not_bright_black
                 app.register_theme(theme)
             app.theme = theme_name
             composer = app.query_one("#console-native-composer", ConsoleComposerBar)
-            visible_draft = composer.query_one("#console-command-visible-text", Static)
+            editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
             composer.focus()
             await pilot.pause()
             await pilot.pause()
-            composer._cursor_blink_timer.pause()
 
             # Placeholder while empty and focused must not paint bright_black.
+            placeholder_strip = editor.render_line(0)
             assert all(
-                "bright_black" not in str(span.style)
-                for span in visible_draft.renderable.spans
+                "bright_black" not in str(seg.style) for seg in placeholder_strip
             )
-            placeholder_pairs = _rendered_draft_colors(app, visible_draft)
+            placeholder_pairs = _rendered_draft_colors(app, editor)
             assert placeholder_pairs
             for fg, bg in placeholder_pairs:
                 assert _ratio(fg, bg) >= 4.5, (
@@ -563,20 +651,17 @@ async def test_placeholder_and_ghost_use_theme_text_placeholder_not_bright_black
             # Ghost text uses italic + theme placeholder color and clears AA.
             composer.insert_text("explain qu")
             await pilot.pause()
-            ghost_spans = [
-                span
-                for span in visible_draft.renderable.spans
-                if "italic" in str(span.style)
+            ghost_strip = editor.render_line(0)
+            ghost_segs = [
+                seg for seg in ghost_strip if seg.style is not None and seg.style.italic
             ]
-            assert ghost_spans, (
-                f"{theme_name}: expected italic ghost span, got "
-                f"{visible_draft.renderable.spans!r}"
+            assert ghost_segs, (
+                f"{theme_name}: expected italic ghost segment, got {ghost_strip!r}"
             )
             assert all(
-                "bright_black" not in str(span.style)
-                for span in visible_draft.renderable.spans
+                "bright_black" not in str(seg.style) for seg in ghost_strip
             )
-            for fg, bg in _rendered_draft_colors(app, visible_draft):
+            for fg, bg in _rendered_draft_colors(app, editor):
                 assert _ratio(fg, bg) >= 4.5, (
                     f"{theme_name} (NO_COLOR={use_no_color}) ghost/draft "
                     f"{fg} on {bg} is {_ratio(fg, bg):.2f}:1"

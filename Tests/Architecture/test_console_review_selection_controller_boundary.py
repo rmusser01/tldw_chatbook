@@ -29,8 +29,8 @@ _, LIVE_SCREEN_LINE_CEILING, LIVE_SCREEN_METHOD_CEILING = _SCREEN_SIZE_BUDGETS[
 #: Re-pinned 2026-11-07 by TASK-36948.3 with the row's dated waiver raise.
 #: Re-pinned 2026-11-12 with the row (measured on dev 4b90eb860b).
 #: Re-pinned 2026-11-14 with the row, raised for TASK-40716 unproven-cleanup retention.
-#: Lowered for ADR-210 Step 1 (Task 7) and Phase 2 Final Fix Wave: matches test_screen_size_ratchet.py.
-LIVE_RATCHET_ROW = ("ChatScreen", 24_301, 738)
+#: Lowered for ADR-210 Step 1 (Task 7), Phase 2 Final Fix Wave, and ADR-375 Task 12 / Phase 3 Final Fix Wave: matches test_screen_size_ratchet.py.
+LIVE_RATCHET_ROW = ("ChatScreen", 24_239, 738)
 MAX_DELEGATE_LINES = 5
 
 MOVE_METHODS = frozenset(

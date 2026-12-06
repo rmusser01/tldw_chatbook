@@ -62,6 +62,8 @@ def _widget_is_visible(widget: Any) -> bool:
 
 def sync_stop_popover_actions(screen: Any) -> None:
     """Refresh `#console-stop-popover` rows from live run and fleet state."""
+    if not callable(getattr(screen, "query_one", None)):
+        return
     try:
         popover = screen.query_one("#console-stop-popover", ConsoleStopPopover)
     except (NoMatches, QueryError):
@@ -94,6 +96,8 @@ def sync_stop_popover_actions(screen: Any) -> None:
 
 def command_drawer_or_none(screen: Any) -> ConsoleCommandDrawer | None:
     """Return `#console-command-drawer` if mounted on ``screen``, else None."""
+    if not callable(getattr(screen, "query_one", None)):
+        return None
     try:
         return screen.query_one("#console-command-drawer", ConsoleCommandDrawer)
     except (NoMatches, QueryError):
@@ -102,6 +106,8 @@ def command_drawer_or_none(screen: Any) -> ConsoleCommandDrawer | None:
 
 def dismiss_action_popovers(screen: Any, *, restore_focus: bool = True) -> bool:
     """Close any open Stop/Voice/Overflow popover or Command Drawer."""
+    if not callable(getattr(screen, "query_one", None)):
+        return False
     closed = False
     for selector, cls in (
         ("#console-command-drawer", ConsoleCommandDrawer),
@@ -215,6 +221,8 @@ def open_voice_popover_from_status(screen: Any) -> None:
 
 
 def _dismiss_sibling_popovers(screen: Any, keep_id: str) -> None:
+    if not callable(getattr(screen, "query_one", None)):
+        return
     for selector, cls in (
         ("#console-command-drawer", ConsoleCommandDrawer),
         ("#console-stop-popover", ConsoleStopPopover),

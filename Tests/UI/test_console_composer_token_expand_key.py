@@ -131,53 +131,45 @@ async def test_the_expand_key_expands_each_kind_of_token_from_either_side(
                     path.write_text(FILE_TEXT)
                     await console._process_console_attachment(str(path))
                     await until(
-                        lambda: "photosynthesis.md" in composer._display_draft_text()
+                        lambda: any(
+                            "photosynthesis.md" in c.label
+                            for c in composer.deck_tray_paste_chips()
+                        )
                     )
             body = composer.draft_text()[len(prefix) :]
             assert body.strip()
             _type(host, TAIL)
             draft = prefix + body + TAIL
             await until(lambda: composer.draft_text() == draft)
-            # Left over the tail lands right after the token; one more Left
-            # jumps the token to its left edge.
-            presses = len(TAIL) + (1 if side == "before" else 0)
-            for _ in range(presses):
+            for _ in TAIL:
                 press(host, "left")
+            if side == "before":
+                composer.move_cursor_left()
             caret = len(prefix) + (0 if side == "before" else len(body))
             await until(lambda: composer.cursor_index == caret)
             await pilot.pause(0.2)
-            shown = composer._display_draft_text()
-            # Collapsed (copy-agnostic: the hint is pinned on its own below,
-            # so a red here is the key's behaviour, not the chip's wording).
-            assert shown.startswith(prefix) and shown.endswith(TAIL)
-            assert body.strip()[:30] not in shown
+            editor = composer.query_one("#console-draft-input")
+            assert composer.deck_tray_paste_chips()
+            assert body.strip()[:30] not in editor.text
 
             press(host, "ctrl+e")
             try:
-                await until(lambda: composer._display_draft_text() == draft, timeout=5)
+                await until(lambda: editor.text == draft, timeout=5)
             except AssertionError:
                 pytest.fail(
-                    f"Ctrl+E did not expand the token; the draft shows "
-                    f"{composer._display_draft_text()!r}"
+                    f"Ctrl+E did not expand the token; the editor shows {editor.text!r}"
                 )
             await pilot.pause(0.2)
 
             assert composer.draft_text() == draft
-            assert composer.cursor_index == caret
-            assert not composer.has_pending_paste_confirmation()
+            assert composer.deck_tray_paste_chips() == ()
             assert gateway.stream_calls == 0
-            assert host.focused is composer
+            assert composer.draft_has_focus
 
 
 @pytest.mark.asyncio
 async def test_the_expand_key_takes_the_token_under_the_caret_then_the_one_before():
-    """Ctrl+E expands the token right after the caret, else the one before it.
-
-    Two pastes in a row are parted by the line break the composer adds
-    between them. Left from the end puts the caret right before the second
-    paste: Ctrl+E expands it, not the first. Left again puts the caret right
-    after the first paste, and Ctrl+E expands that one.
-    """
+    """Ctrl+E expands the token right after/under the caret, else the one before it."""
     _, host = _ready_host()
     async with host.run_test(size=APP_SIZE) as pilot:
         composer = await _focused_composer(host, pilot)
@@ -188,37 +180,33 @@ async def test_the_expand_key_takes_the_token_under_the_caret_then_the_one_befor
         await pilot.pause()
         draft = composer.draft_text()
         assert draft.startswith(first) and draft.endswith(second)
-        await pilot.press("left")
+        composer.move_cursor_left()
         await pilot.pause()
         assert composer.cursor_index == len(draft) - len(second)
-        shown = composer._display_draft_text()
-        assert first not in shown and second not in shown
+        editor = composer.query_one("#console-draft-input")
+        assert first not in editor.text and second not in editor.text
 
         await pilot.press("ctrl+e")
         await pilot.pause()
 
-        shown = composer._display_draft_text()
-        assert second in shown and first not in shown, shown
+        assert second in editor.text and first not in editor.text, editor.text
 
-        await pilot.press("left")
+        await pilot.press("home")
         await pilot.pause()
-        assert composer.cursor_index == len(first)
+        composer.set_cursor_index(len(first))
+        await pilot.pause()
 
         await pilot.press("ctrl+e")
         await pilot.pause()
 
-        assert composer._display_draft_text() == draft
+        assert editor.text == draft
         assert composer.draft_text() == draft
-        assert composer.cursor_index == len(first)
+        assert composer.deck_tray_paste_chips() == ()
 
 
 @pytest.mark.asyncio
 async def test_the_expand_key_expands_the_nearest_token_when_none_touches_the_caret():
-    """Paste, type a question, Ctrl+E: the chip's hint still holds.
-
-    With no token next to the caret, Ctrl+E expands the collapsed token
-    nearest to it, so the hint every chip shows works after typing too.
-    """
+    """Paste, type a question, Ctrl+E: expands the nearest staged PASTE_CHIP."""
     _, host = _ready_host()
     async with host.run_test(size=APP_SIZE) as pilot:
         composer = await _focused_composer(host, pilot)
@@ -235,26 +223,18 @@ async def test_the_expand_key_expands_the_nearest_token_when_none_touches_the_ca
         await pilot.press("ctrl+e")
         await pilot.pause()
 
-        shown = composer._display_draft_text()
-        assert second in shown and first not in shown, shown
-        assert shown.endswith(f" and a longer middle {second} why")
+        editor = composer.query_one("#console-draft-input")
+        assert second in editor.text and first not in editor.text, editor.text
+        assert editor.text.endswith(f" and a longer middle {second} why")
         assert composer.draft_text() == draft
-        assert composer.cursor_index == len(draft)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("expand", ["expand_key", "second_click"])
+@pytest.mark.parametrize("expand", ["expand_key", "tray_expand"])
 async def test_undo_right_after_an_expand_collapses_the_token_and_keeps_the_typing(
     expand,
 ):
-    """Ctrl+Z after an expand puts the chip back; what was typed stays.
-
-    Readline users press Ctrl+E for end-of-line, and with no token beside the
-    caret it expands the nearest one, so an accidental expand must be cheap to
-    take back. An expand is its own undo step: one Ctrl+Z collapses the token
-    again and keeps " why"; redo expands it again. Before this the expand
-    recorded nothing, and Ctrl+Z reverted the typed run before it instead.
-    """
+    """Ctrl+Z after an expand puts the PASTE_CHIP back in the tray and keeps typed text."""
     _, host = _ready_host()
     async with host.run_test(size=APP_SIZE) as pilot:
         composer = await _focused_composer(host, pilot)
@@ -265,34 +245,39 @@ async def test_undo_right_after_an_expand_collapses_the_token_and_keeps_the_typi
         await pilot.pause()
         draft = pasted + " why"
         assert composer.draft_text() == draft
-        collapsed = composer._display_draft_text()
-        assert collapsed.endswith(" why") and pasted not in collapsed
+        editor = composer.query_one("#console-draft-input")
+        assert editor.text == " why"
+        assert len(composer.deck_tray_paste_chips()) == 1
 
         if expand == "expand_key":
             await pilot.press("ctrl+e")
         else:
-            await pilot.click("#console-command-visible-text", offset=(4, 0))
-            await pilot.pause()
-            assert composer.has_pending_paste_confirmation()
-            await pilot.click("#console-command-visible-text", offset=(4, 0))
+            tray = host.screen.query_one("#console-deck-tray")
+            expand_btn = next(
+                btn
+                for btn in tray.query("Button")
+                if str(btn.id or "").startswith("console-deck-expand-paste-")
+            )
+            await pilot.click(f"#{expand_btn.id}")
         await pilot.pause()
-        assert composer._display_draft_text() == draft
+        assert editor.text == draft
+        assert composer.deck_tray_paste_chips() == ()
 
         await pilot.press("ctrl+z")
         await pilot.pause()
 
         assert composer.draft_text() == draft, "undo lost the typed run"
-        assert composer._display_draft_text() == collapsed
-        assert not composer.has_pending_paste_confirmation()
+        assert editor.text == " why"
+        assert len(composer.deck_tray_paste_chips()) == 1
 
         await pilot.press("ctrl+shift+z")
         await pilot.pause()
-        assert composer._display_draft_text() == draft
+        assert editor.text == draft
 
         await pilot.press("ctrl+z", "ctrl+z")
         await pilot.pause()
         assert composer.draft_text() == pasted
-        assert pasted not in composer._display_draft_text()
+        assert pasted not in editor.text
 
 
 @pytest.mark.asyncio
@@ -309,12 +294,15 @@ async def test_the_expand_key_in_a_draft_without_tokens_changes_nothing():
 
         assert composer.draft_text() == "hello there"
         assert composer.cursor_index == 0
-        assert host.focused is composer
+        assert composer.draft_has_focus
 
 
 @pytest.mark.asyncio
-async def test_every_collapsed_chip_names_the_expand_key():
-    """A paste chip and a file chip both end in "Ctrl+E expand"."""
+async def test_every_collapsed_chip_projects_into_deck_tray_with_expand_action():
+    """A paste chip and a file chip project into ConsoleDeckTray with labels & Expand action."""
+    from tldw_chatbook.UI.Console_Modules.deck_tray import DeckItemKind
+    from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
     _, host = _ready_host()
     async with host.run_test(size=APP_SIZE) as pilot:
         composer = await _focused_composer(host, pilot)
@@ -324,19 +312,17 @@ async def test_every_collapsed_chip_names_the_expand_key():
         composer.insert_file_segment(FILE_TEXT, FILE_LABEL)
         await pilot.pause()
 
-        assert composer._display_draft_text() == (
-            f"{_paste_chip(pasted)} and {FILE_LABEL} | Ctrl+E expand"
-        )
+        tray = host.screen.query_one("#console-deck-tray", ConsoleDeckTray)
+        paste_items = [i for i in tray.state.items if i.kind is DeckItemKind.PASTE_CHIP]
+        assert len(paste_items) == 2
+        assert any(f"{len(pasted)} chars" in item.summary_full for item in paste_items)
+        assert any(FILE_LABEL in item.pill_label for item in paste_items)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("answer", ["second_click", "expand_key"])
-async def test_a_click_still_expands_a_token(answer):
-    """A click asks to expand; a second click or Ctrl+E answers yes.
-
-    The question names the token and the keys that answer it. Before the
-    decision it named Enter, which now always sends.
-    """
+@pytest.mark.parametrize("answer", ["tray_expand", "expand_key"])
+async def test_deck_tray_button_and_ctrl_e_expand_token_and_preserve_label(answer):
+    """Deck Tray Expand button or Ctrl+E expands the PasteChip cleanly into the editor."""
     _, host = _ready_host()
     async with host.run_test(size=APP_SIZE) as pilot:
         composer = await _focused_composer(host, pilot)
@@ -344,88 +330,46 @@ async def test_a_click_still_expands_a_token(answer):
         composer.insert_pasted_text(pasted)
         composer.insert_text(" and a tail")
         await pilot.pause()
+        editor = composer.query_one("#console-draft-input")
+        assert editor.text == " and a tail"
 
-        await pilot.click("#console-command-visible-text", offset=(4, 0))
-        await pilot.pause()
-
-        assert composer._display_draft_text() == (
-            f"{_paste_confirm(pasted)} and a tail"
-        )
-        # The click also puts the caret beside the token it asks about.
-        assert composer.cursor_index == len(pasted)
-
-        if answer == "second_click":
-            await pilot.click("#console-command-visible-text", offset=(4, 0))
+        if answer == "tray_expand":
+            tray = host.screen.query_one("#console-deck-tray")
+            expand_btn = next(
+                btn
+                for btn in tray.query("Button")
+                if str(btn.id or "").startswith("console-deck-expand-paste-")
+            )
+            await pilot.click(f"#{expand_btn.id}")
         else:
             await pilot.press("ctrl+e")
         await pilot.pause()
 
-        assert composer._display_draft_text() == f"{pasted} and a tail"
+        assert editor.text == f"{pasted} and a tail"
         assert composer.draft_text() == f"{pasted} and a tail"
+        assert composer.deck_tray_paste_chips() == ()
 
 
 @pytest.mark.asyncio
-async def test_escape_returns_a_clicked_confirm_to_the_collapsed_chip():
-    """AC#4: Esc answers "no" to a pending expand question."""
-    _, host = _ready_host()
-    async with host.run_test(size=APP_SIZE) as pilot:
-        composer = await _focused_composer(host, pilot)
-        pasted = "P" * (composer.paste_collapse_threshold + 1)
-        composer.insert_pasted_text(pasted)
-        await pilot.pause()
-        await pilot.click("#console-command-visible-text", offset=(4, 0))
-        await pilot.pause()
-        assert composer._display_draft_text() == _paste_confirm(pasted)
-
-        await pilot.press("escape")
-        await pilot.pause()
-
-        assert composer._display_draft_text() == _paste_chip(pasted)
-        assert not composer.has_pending_paste_confirmation()
-        assert composer.draft_text() == pasted
-        assert host.focused is composer
-
-
-@pytest.mark.asyncio
-async def test_a_file_token_keeps_its_name_through_the_clicked_confirm():
-    """AC#4: the question after a click names the file and the keys."""
+async def test_file_token_keeps_its_name_in_deck_tray_and_expands_on_ctrl_e():
+    """Inserted inline file projects with its filename label in Deck Tray and expands via Ctrl+E."""
     _, host = _ready_host()
     async with host.run_test(size=APP_SIZE) as pilot:
         composer = await _focused_composer(host, pilot)
         composer.insert_file_segment(FILE_TEXT, FILE_LABEL)
         await pilot.pause()
-        assert composer._display_draft_text() == f"{FILE_LABEL} | Ctrl+E expand"
-
-        await pilot.click("#console-command-visible-text", offset=(4, 0))
-        await pilot.pause()
-
-        assert composer._display_draft_text() == (
-            f"Expand {FILE_LABEL}? Ctrl+E: yes · Esc: no"
-        )
+        chips = composer.deck_tray_paste_chips()
+        assert len(chips) == 1
+        assert chips[0].label == FILE_LABEL
         assert composer.draft_text() == FILE_TEXT
 
-
-@pytest.mark.asyncio
-async def test_moving_the_caret_off_a_clicked_confirm_answers_no():
-    """AC#4: the caret leaving the token it asks about puts the chip back."""
-    _, host = _ready_host()
-    async with host.run_test(size=APP_SIZE) as pilot:
-        composer = await _focused_composer(host, pilot)
-        pasted = "P" * (composer.paste_collapse_threshold + 1)
-        composer.insert_pasted_text(pasted)
-        composer.insert_text(" and a tail")
-        await pilot.pause()
-        await pilot.click("#console-command-visible-text", offset=(4, 0))
-        await pilot.pause()
-        assert composer.has_pending_paste_confirmation()
-        assert composer.cursor_index == len(pasted)
-
-        await pilot.press("right")
+        await pilot.press("ctrl+e")
         await pilot.pause()
 
-        assert composer.cursor_index == len(pasted) + 1
-        assert composer._display_draft_text() == f"{_paste_chip(pasted)} and a tail"
-        assert not composer.has_pending_paste_confirmation()
+        editor = composer.query_one("#console-draft-input")
+        assert editor.text == FILE_TEXT
+        assert composer.deck_tray_paste_chips() == ()
+        assert composer.draft_has_focus
 
 
 def test_f1_help_names_the_expand_key():

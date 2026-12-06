@@ -187,7 +187,7 @@ def route_composer_control_key(
     """
 
     focused = screen.app.focused
-    if focused is composer:
+    if composer.draft_has_focus:
         return False
     if event.key in _CONTROL_PASSTHROUGH_KEYS:
         return False
@@ -384,7 +384,7 @@ def hand_paste_to_draft(screen: Any, composer: ConsoleComposerBar) -> None:
     """
 
     focused = screen.app.focused
-    if focused is not composer:
+    if not composer.draft_has_focus:
         composer.focus_draft_from(focused)
 
 

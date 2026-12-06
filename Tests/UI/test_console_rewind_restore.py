@@ -1256,7 +1256,10 @@ async def test_keyboard_rewind_cancel_consumes_command_and_preserves_late_draft(
         _press_enter_synchronously(console)
         composer.insert_text("next draft")
 
-        await pilot.pause()
+        for _ in range(10):
+            await pilot.pause(0.05)
+            if isinstance(host.screen_stack[-1], ConsoleRewindModal):
+                break
         modal = host.screen_stack[-1]
         assert isinstance(modal, ConsoleRewindModal)
         # The captured command leaves the composer once the menu opens
@@ -1268,7 +1271,7 @@ async def test_keyboard_rewind_cancel_consumes_command_and_preserves_late_draft(
 
         assert host.screen_stack[-1] is console
         assert composer.draft_text() == "next draft"
-        assert composer.has_focus
+        assert composer.draft_has_focus
 
 
 @pytest.mark.asyncio

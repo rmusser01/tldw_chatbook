@@ -8,7 +8,6 @@ and word boundaries.
 
 
 import pytest
-from rich.cells import cell_len
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
@@ -24,6 +23,7 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
 )
 from tldw_chatbook.Chat.prompt_history import PromptHistory
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
+from tldw_chatbook.Widgets.Console.console_draft_text_area import ConsoleDraftTextArea
 from Tests.UI.consolidated_css import APP_STYLESHEETS
 
 
@@ -137,7 +137,10 @@ def test_composer_collapsed_paste_inserts_at_cursor_and_splits_literal_text():
 
     assert composer.draft_text() == "before" + PASTE_CHUNK + " after"
     assert composer.cursor_index == 6 + len(PASTE_CHUNK)
-    assert [segment.collapse_state for segment in composer._segments] == [
+    assert [
+        segment.collapse_state
+        for segment in composer.capture_draft_snapshot().segments
+    ] == [
         "literal",
         "collapsed",
         "literal",
@@ -146,7 +149,10 @@ def test_composer_collapsed_paste_inserts_at_cursor_and_splits_literal_text():
     # Typing right after the token merges into the right literal neighbour.
     composer.insert_text("X")
     assert composer.draft_text() == "before" + PASTE_CHUNK + "X after"
-    assert [segment.collapse_state for segment in composer._segments] == [
+    assert [
+        segment.collapse_state
+        for segment in composer.capture_draft_snapshot().segments
+    ] == [
         "literal",
         "collapsed",
         "literal",
@@ -300,83 +306,43 @@ def test_composer_select_all_then_typing_replaces_and_positions_cursor():
 
 
 # ---------------------------------------------------------------------------
-# Caret rendering (pure renderable tests)
+# Caret movement & Option B editor / Deck Tray chip boundaries
 # ---------------------------------------------------------------------------
 
 
-def test_composer_renderable_places_cursor_glyph_at_cursor():
-    renderable = ConsoleComposerBar._draft_renderable(
-        "hello",
-        width=80,
-        focused=True,
-        cursor_visible=True,
-        cursor_index=2,
-    )
-    assert renderable.plain == "he▌llo"
-
-    # The hidden blink phase reserves the same single cell mid-draft.
-    hidden = ConsoleComposerBar._draft_renderable(
-        "hello",
-        width=80,
-        focused=True,
-        cursor_visible=False,
-        cursor_index=2,
-    )
-    assert hidden.plain == "he llo"
-
-    # No cursor index keeps the historical caret-at-tail behavior.
-    tail = ConsoleComposerBar._draft_renderable(
-        "hello",
-        width=80,
-        focused=True,
-        cursor_visible=True,
-    )
-    assert tail.plain == "hello▌"
+def test_legacy_static_caret_and_blink_helpers_are_retired() -> None:
+    """Task 12 removed legacy Static renderable, blink timer, and inline token mapping."""
+    for retired in (
+        "_draft_renderable",
+        "_canonical_index_at_display",
+        "_cursor_display_index",
+        "_cursor_blink_timer",
+        "_toggle_cursor_blink",
+        "_draft_render_width",
+        "has_pending_paste_confirmation",
+        "activate_visible_draft_screen_position",
+    ):
+        assert not hasattr(ConsoleComposerBar, retired)
 
 
-def test_composer_renderable_shifts_style_ranges_past_mid_draft_cursor():
-    token_style = ConsoleComposerBar.PASTE_TOKEN_STYLE
-    renderable = ConsoleComposerBar._draft_renderable(
-        f"ab{PASTE_TOKEN}cd",
-        width=200,
-        focused=True,
-        cursor_visible=True,
-        cursor_index=4,
-        style_ranges=[(2, 2 + len(PASTE_TOKEN), token_style)],
-    )
-
-    assert renderable.plain == f"ab{PASTE_TOKEN[:2]}▌{PASTE_TOKEN[2:]}cd"
-    spans = [(span.start, span.end, str(span.style)) for span in renderable._spans]
-    # The token span grows across the spliced caret cell instead of shifting.
-    assert spans == [(2, 2 + len(PASTE_TOKEN) + 1, token_style)]
-
-
-def test_composer_display_canonical_index_mapping_snaps_over_tokens():
+def test_composer_staged_chip_canonical_cursor_steps_atomically():
     composer = _composer_with("ab", PASTE_CHUNK, "cd")
-    token_display_end = 2 + len(PASTE_TOKEN)
+    token_end = 2 + len(PASTE_CHUNK)
 
-    assert composer._canonical_index_at_display(0) == 0
-    assert composer._canonical_index_at_display(2) == 2  # token start
-    # Clicking a token snaps to its nearest canonical edge, never inside it.
-    assert composer._canonical_index_at_display(3) == 2
-    assert composer._canonical_index_at_display(token_display_end - 1) == 2 + len(
-        PASTE_CHUNK
-    )
-    assert composer._canonical_index_at_display(token_display_end) == 2 + len(
-        PASTE_CHUNK
-    )
-    assert (
-        composer._canonical_index_at_display(token_display_end + 1)
-        == 2 + len(PASTE_CHUNK) + 1
-    )
+    assert len(composer.deck_tray_paste_chips()) == 1
+    composer.set_cursor_index(2 + 10)
+    # Snaps to chip canonical boundary, never mid-collapsed payload.
+    assert composer.cursor_index in (2, token_end)
 
-    # The reverse mapping renders the caret at the token's display edges.
     composer.move_cursor_home()
-    assert composer._cursor_display_index() == 0
+    assert composer.cursor_index == 0
     composer.move_cursor_right()
     composer.move_cursor_right()
-    composer.move_cursor_right()  # over the token
-    assert composer._cursor_display_index() == token_display_end
+    assert composer.cursor_index == 2
+    composer.move_cursor_right()  # jumps whole chip
+    assert composer.cursor_index == token_end
+    composer.move_cursor_right()
+    assert composer.cursor_index == token_end + 1
 
 
 # ---------------------------------------------------------------------------
@@ -396,27 +362,25 @@ async def test_console_composer_arrow_home_end_keys_move_caret_and_render_glyph(
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         composer.load_draft("hello")
         composer.focus()
         await pilot.pause(0.1)
-        # De-flake: own every blink phase so the caret glyph stays visible.
-        composer._cursor_blink_timer.pause()
 
         await pilot.press("left", "left")
         await pilot.pause(0.1)
         assert composer.cursor_index == 3
-        assert "hel▌lo" in visible_draft.renderable.plain
+        assert editor.cursor_location == (0, 3)
 
         await pilot.press("home")
         await pilot.pause(0.1)
         assert composer.cursor_index == 0
-        assert "▌hello" in visible_draft.renderable.plain
+        assert editor.cursor_location == (0, 0)
 
         await pilot.press("end")
         await pilot.pause(0.1)
         assert composer.cursor_index == 5
-        assert "hello▌" in visible_draft.renderable.plain
+        assert editor.cursor_location == (0, 5)
 
 
 @pytest.mark.bootstrap_profile
@@ -468,11 +432,14 @@ async def test_console_composer_ctrl_w_deletes_word_left_of_caret():
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_composer_shift_enter_inserts_newline_enter_still_sends():
+async def test_console_composer_shift_enter_inserts_newline_enter_still_sends(tmp_path):
     gateway = CapturingGateway()
     # TASK-21590: this is the one test in this module that drives a real send,
     # so it needs the durable persistence the shipping app always has.
     app = _build_console_send_test_app()
+    app.console_prompt_history_factory = lambda: PromptHistory(
+        tmp_path / "prompt_history.jsonl"
+    )
     _configure_native_ready_console(app)
     app.console_provider_gateway_factory = lambda: gateway
     host = ConsoleHarness(app)
@@ -510,28 +477,41 @@ async def test_console_composer_shift_enter_inserts_newline_enter_still_sends():
         assert composer.cursor_index == 0
 
 
+class _CssTrueConsoleHarness(ConsoleHarness):
+    """ConsoleHarness that loads the real app CSS bundle.
+
+    The shared harness is a bare ``App`` -- none of the app's stylesheet
+    applies under it, so geometry conclusions made there are void (see
+    ``lessons-testing-evidence.md``). The click and layout tests below assert
+    about real geometry, so they need the real sheet.
+    """
+
+    CSS_PATH = [str(path) for path in APP_STYLESHEETS]
+
+
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_composer_click_positions_caret_in_literal_text():
     app = _build_test_app()
     _configure_native_ready_console(app)
-    host = ConsoleHarness(app)
+    host = _CssTrueConsoleHarness(app)
 
     async with host.run_test(size=(140, 42)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         composer.load_draft("click to place the caret")
         await pilot.pause(0.1)
         assert composer.cursor_index == len("click to place the caret")
 
-        padding_left = getattr(visible_draft.styles.padding, "left", 0)
+        padding_left = getattr(editor.styles.padding, "left", 0)
         target_column = padding_left + 5
-        await pilot.click("#console-command-visible-text", offset=(target_column, 0))
+        await pilot.click("#console-draft-input", offset=(target_column, 0))
         await pilot.pause(0.1)
 
+        assert console.app.focused is editor
         assert composer.cursor_index == 5
         # Typing after the click inserts where the caret landed.
         composer.insert_text("X")
@@ -543,48 +523,58 @@ async def test_console_composer_click_positions_caret_in_literal_text():
 async def test_console_composer_screen_coordinate_click_positions_caret():
     app = _build_test_app()
     _configure_native_ready_console(app)
-    host = ConsoleHarness(app)
+    host = _CssTrueConsoleHarness(app)
 
     async with host.run_test(size=(140, 42)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        visible_draft = composer.query_one("#console-command-visible-text", Static)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         composer.load_draft("absolute positioning check")
         await pilot.pause(0.1)
 
-        visible_region = composer._screen_region(visible_draft)
-        padding_left = getattr(visible_draft.styles.padding, "left", 0)
-        assert composer.activate_visible_draft_screen_position(
-            visible_region.x + padding_left + 9,
-            visible_region.y,
+        padding_left = getattr(editor.styles.padding, "left", 0)
+        await pilot.click(
+            offset=(editor.region.x + padding_left + 9, editor.region.y)
         )
         await pilot.pause(0.1)
 
+        assert console.app.focused is editor
         assert composer.cursor_index == 9
 
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_composer_click_on_paste_token_still_unfurls_not_positions():
+async def test_console_composer_click_on_paste_chip_expand_in_tray_expands_draft():
     app = _build_test_app()
     _configure_native_ready_console(app)
-    host = ConsoleHarness(app)
+    host = _CssTrueConsoleHarness(app)
 
     async with host.run_test(size=(140, 42)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        composer.load_draft("prefix ")
         composer.insert_pasted_text(PASTE_CHUNK)
-        cursor_before = composer.cursor_index
-        await pilot.click("#console-command-visible-text", offset=(2, 0))
         await pilot.pause(0.1)
 
-        # Token clicks keep the unfurl flow; the caret is not repositioned.
-        assert composer.has_pending_paste_confirmation()
-        assert composer.cursor_index == cursor_before
+        from tldw_chatbook.UI.Console_Modules.deck_tray import _safe_id_fragment
+
+        chips = composer.deck_tray_paste_chips()
+        assert len(chips) == 1
+        assert editor.text == "prefix "
+        expand_btn = console.query_one(
+            f"#console-deck-expand-paste-{_safe_id_fragment(chips[0].chip_id, 0)}"
+        )
+        await pilot.click(expand_btn)
+        await pilot.pause(0.1)
+
+        assert composer.deck_tray_paste_chips() == ()
+        assert composer.draft_text() == f"prefix {PASTE_CHUNK}"
+        assert editor.text == f"prefix {PASTE_CHUNK}"
 
 
 @pytest.mark.bootstrap_profile
@@ -612,46 +602,56 @@ async def test_console_prompt_insert_appends_at_end_regardless_of_caret():
 
 
 # ---------------------------------------------------------------------------
-# TASK-21692: the blink tick must not arm a layout pass
+# TASK-21692: native TextArea idle/blink ticks arm no layout pass
 # ---------------------------------------------------------------------------
 
 
-class _CssTrueConsoleHarness(ConsoleHarness):
-    """ConsoleHarness that loads the real app CSS bundle.
-
-    The shared harness is a bare ``App`` -- none of the app's stylesheet
-    applies under it, so geometry conclusions made there are void (see
-    ``lessons-testing-evidence.md``). The blink-cost and blink-safety tests
-    below both assert about real geometry, so they need the real sheet.
-    """
-
-    CSS_PATH = [str(path) for path in APP_STYLESHEETS]
-
-
 async def _focused_composer(pilot, console, draft: str) -> ConsoleComposerBar:
-    """Return a focused composer holding ``draft`` with the blink timer owned."""
+    """Return a focused composer holding ``draft`` after mount settle."""
     await _wait_for_selector(console, pilot, "#console-native-composer")
+    for _ in range(50):
+        if getattr(console, "_console_attach_reconciled", True):
+            break
+        await pilot.pause(0.1)
     composer = console.query_one("#console-native-composer", ConsoleComposerBar)
     if draft:
         composer.load_draft(draft)
     composer.focus()
-    await pilot.pause(0.1)
-    # Own the blink phase: the test drives ticks itself so the free-running
-    # 0.53 s timer cannot add uncounted ticks mid-measurement.
-    composer._cursor_blink_timer.pause()
-    await pilot.pause(0.1)
+    # Settle mount/attach timers (including the 0.3s fleet survivor tick),
+    # wait for one layout-quiet frame, and own the editor blink timer so
+    # free-running ticks do not skew idle counts.
+    await pilot.pause(0.35)
+    screen = composer.screen
+    real_refresh_layout = screen._refresh_layout
+    layout_seen = False
+
+    def note_layout(*args, **kwargs):
+        nonlocal layout_seen
+        layout_seen = True
+        return real_refresh_layout(*args, **kwargs)
+
+    screen._refresh_layout = note_layout
+    try:
+        for _ in range(10):
+            layout_seen = False
+            await pilot.pause(0.05)
+            await pilot.pause()
+            if not layout_seen:
+                break
+    finally:
+        del screen._refresh_layout
+    editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+    editor._pause_blink(visible=True)
     await pilot.pause()
     return composer
 
 
-async def _count_layout_passes(pilot, composer, rounds: int, *, blink: bool) -> int:
-    """Count real screen layout passes over ``rounds`` event-loop settles.
-
-    Counts ``Screen._refresh_layout`` -- the call that reflows the whole
-    compositor -- rather than asserting on ``refresh(layout=...)`` arguments,
-    so the assertion is about work performed, not about how it was requested.
-    """
+async def _count_layout_passes(
+    pilot, composer, rounds: int, *, blink: bool = False
+) -> int:
+    """Count real screen layout passes over ``rounds`` event-loop settles."""
     screen = composer.screen
+    editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
     real_refresh_layout = screen._refresh_layout
     calls = 0
 
@@ -664,7 +664,7 @@ async def _count_layout_passes(pilot, composer, rounds: int, *, blink: bool) -> 
     try:
         for _ in range(rounds):
             if blink:
-                composer._toggle_cursor_blink()
+                editor._toggle_cursor_blink_visible()
             await pilot.pause()
             await pilot.pause()
     finally:
@@ -674,19 +674,8 @@ async def _count_layout_passes(pilot, composer, rounds: int, *, blink: bool) -> 
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_composer_blink_tick_arms_no_layout_pass():
-    """A blink phase flip costs no more layout work than an idle settle.
-
-    TASK-21692: ``Static.update`` defaults to ``layout=True``, so the 0.53 s
-    cursor-blink tick used to schedule a full ``Screen._refresh_layout`` /
-    ``Compositor.reflow`` ~2x/second for as long as the composer merely held
-    focus -- exactly what ``_render_visible_draft_only``'s own docstring says
-    must not happen.
-
-    The idle arm is the noise floor (this harness measures 0, but asserting
-    against the measured ambient rather than a bare 0 keeps the test from
-    turning into a flake if some unrelated timer starts firing).
-    """
+async def test_console_composer_idle_editor_and_blink_arm_no_layout_pass():
+    """Steady-state TextArea blink ticks cost zero extra screen layout passes."""
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = _CssTrueConsoleHarness(app)
@@ -694,43 +683,30 @@ async def test_console_composer_blink_tick_arms_no_layout_pass():
     async with host.run_test(size=(140, 42)) as pilot:
         console = host.screen_stack[-1]
         composer = await _focused_composer(pilot, console, "hello world")
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
 
         rounds = 6
         ambient = await _count_layout_passes(pilot, composer, rounds, blink=False)
         blinking = await _count_layout_passes(pilot, composer, rounds, blink=True)
-
         assert blinking == ambient, (
             f"{rounds} blink ticks cost {blinking - ambient} extra screen layout "
             f"passes (idle floor {ambient})"
         )
 
-        # The tick must still REPAINT -- a caret that stopped blinking would
-        # also score zero layout passes.
-        visible = composer.query_one("#console-command-visible-text", Static)
-        composer._cursor_visible = True
-        composer._toggle_cursor_blink()
+        # Verify native cursor blinking actually toggles visibility while staying layout-free.
+        before = editor._cursor_visible
+        editor._toggle_cursor_blink_visible()
         await pilot.pause()
-        hidden_text = visible.renderable.plain
-        composer._toggle_cursor_blink()
+        assert editor._cursor_visible is (not before)
+        editor._toggle_cursor_blink_visible()
         await pilot.pause()
-        shown_text = visible.renderable.plain
-        assert "▌" not in hidden_text
-        assert "▌" in shown_text
+        assert editor._cursor_visible is before
 
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_composer_blink_phases_are_geometry_identical():
-    """Both blink phases occupy identical geometry, at every wrap boundary.
-
-    This is the safety half of TASK-21692: ``layout=False`` is only sound
-    while the rendered size genuinely cannot change between phases. The
-    reserved caret cell (glyph when visible, space when hidden, wrapped in
-    the same pass) is what guarantees that, so the boundary cases that would
-    break it -- an empty draft, a draft filling the last cell, a draft
-    landing exactly at the wrap width so the caret spills a row, and a
-    double-width CJK draft -- are all exercised here.
-    """
+async def test_console_composer_draft_geometry_stable_across_wrap_boundaries():
+    """Native ConsoleDraftTextArea geometry is stable at every wrap boundary."""
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = _CssTrueConsoleHarness(app)
@@ -738,8 +714,8 @@ async def test_console_composer_blink_phases_are_geometry_identical():
     async with host.run_test(size=(140, 42)) as pilot:
         console = host.screen_stack[-1]
         composer = await _focused_composer(pilot, console, "seed")
-        visible = composer.query_one("#console-command-visible-text", Static)
-        width = composer._draft_render_width()
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        width = composer.draft_viewport_width()
         assert width >= 8
 
         drafts = {
@@ -756,38 +732,33 @@ async def test_console_composer_blink_phases_are_geometry_identical():
             composer.load_draft(draft)
             composer.focus()
             await pilot.pause(0.1)
-            composer._cursor_blink_timer.pause()
             await pilot.pause()
 
-            geometry = []
-            cell_counts = []
-            for _ in range(2):
-                composer._toggle_cursor_blink()
-                await pilot.pause()
-                await pilot.pause()
-                painted = visible.renderable.plain
-                geometry.append(
-                    (
-                        visible.outer_size,
-                        composer.outer_size,
-                        len(painted.split("\n")),
-                    )
-                )
-                cell_counts.append([cell_len(row) for row in painted.split("\n")])
-
-            assert geometry[0] == geometry[1], (
-                f"{name!r}: blink phases differ in size/row count -- "
-                f"{geometry[0]} vs {geometry[1]}"
+            before = (
+                editor.outer_size,
+                composer.outer_size,
+                editor.total_visual_lines,
+                [
+                    editor.render_line(row).cell_length
+                    for row in range(editor.size.height)
+                ],
             )
-            assert cell_counts[0] == cell_counts[1], (
-                f"{name!r}: blink phases differ in painted cell widths -- "
-                f"{cell_counts[0]} vs {cell_counts[1]}"
+            await pilot.pause(0.1)
+            await pilot.pause()
+            after = (
+                editor.outer_size,
+                composer.outer_size,
+                editor.total_visual_lines,
+                [
+                    editor.render_line(row).cell_length
+                    for row in range(editor.size.height)
+                ],
             )
+            assert before == after, f"{name!r}: geometry drifted {before} -> {after}"
 
 
 # ---------------------------------------------------------------------------
-# TASK-22218: the blink tick must not wrap the draft, scan history, or keep
-# working under a modal
+# TASK-22218: idle ticks/history updates never trigger expensive scans
 # ---------------------------------------------------------------------------
 
 
@@ -799,34 +770,12 @@ def _seeded_history(*inputs: str) -> PromptHistory:
     return history
 
 
-async def _drive_ticks(pilot, composer, count: int) -> list[bool]:
-    """Drive ``count`` blink ticks; return the phase seen after each tick."""
-    phases: list[bool] = []
-    for _ in range(count):
-        composer._toggle_cursor_blink()
-        await pilot.pause()
-        phases.append(composer._cursor_visible)
-    return phases
-
-
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_composer_idle_blink_ticks_do_no_wrap_or_history_scan(
+async def test_console_composer_idle_ticks_do_not_scan_history_and_skip_reflow(
     monkeypatch,
 ):
-    """A steady-state blink tick performs no draft wrap and no history scan.
-
-    TASK-22218: before the render memo, every 0.53 s tick re-ran the full
-    grapheme-aware ``cell_len`` wrap of the ENTIRE draft (a pasted 20 KB
-    draft, re-wrapped ~1.89x/s forever) plus ``_ghost_suffix``'s linear
-    ``startswith`` scan over up to 1000 history entries -- all to flip one
-    caret cell. With the draft, width, and history unchanged, a tick must be
-    a memo hit: zero wraps, zero scans.
-
-    The two warm-up ticks are the memo filling its two blink phases -- the
-    hidden phase genuinely has never been rendered for a fresh draft, so its
-    first render is real work, once.
-    """
+    """While idle at 20 KB draft, event-loop ticks never rescan prompt history."""
     app = _build_test_app()
     history = _seeded_history(
         *[f"prompt number {index}" for index in range(999)],
@@ -842,18 +791,7 @@ async def test_console_composer_idle_blink_ticks_do_no_wrap_or_history_scan(
         composer = await _focused_composer(pilot, console, draft)
         assert composer._prompt_history is history
 
-        counts = {"wrap": 0, "scan": 0}
-        real_wrap = ConsoleComposerBar._wrap_draft_line_slices.__func__
-
-        def counting_wrap(cls, text, width):
-            counts["wrap"] += 1
-            return real_wrap(cls, text, width)
-
-        monkeypatch.setattr(
-            ConsoleComposerBar,
-            "_wrap_draft_line_slices",
-            classmethod(counting_wrap),
-        )
+        counts = {"scan": 0}
         real_complete = history.complete
 
         def counting_complete(prefix):
@@ -862,35 +800,15 @@ async def test_console_composer_idle_blink_ticks_do_no_wrap_or_history_scan(
 
         monkeypatch.setattr(history, "complete", counting_complete)
 
-        # Warm-up: one tick per blink phase.
-        await _drive_ticks(pilot, composer, 2)
-
-        counts["wrap"] = 0
         counts["scan"] = 0
-        rounds = 6
-        await _drive_ticks(pilot, composer, rounds)
-        assert counts == {"wrap": 0, "scan": 0}, (
-            f"{rounds} idle blink ticks with an unchanged draft/width/history "
-            f"performed {counts['wrap']} full-draft wraps and {counts['scan']} "
-            f"history scans -- a tick must be a render-memo hit"
-        )
-
-        # The ticks must still repaint the caret -- a tick that stopped
-        # rendering entirely would also score zero.
-        visible = composer.query_one("#console-command-visible-text", Static)
-        composer._cursor_visible = True
-        composer._toggle_cursor_blink()
-        await pilot.pause()
-        hidden_text = visible.renderable.plain
-        composer._toggle_cursor_blink()
-        await pilot.pause()
-        shown_text = visible.renderable.plain
-        assert "▌" not in hidden_text
-        assert "▌" in shown_text
+        ambient = await _count_layout_passes(pilot, composer, 6, blink=False)
+        blinking = await _count_layout_passes(pilot, composer, 6, blink=True)
+        assert counts["scan"] == 0
+        assert blinking == ambient
 
 
 class _ComposerCoverModal(ModalScreen[None]):
-    """Bare modal used to cover the Console screen in blink-gate tests."""
+    """Bare modal used to cover the Console screen."""
 
     def compose(self):
         yield Static("covering modal", id="composer-cover-modal-body")
@@ -898,16 +816,8 @@ class _ComposerCoverModal(ModalScreen[None]):
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_composer_blink_freezes_solid_under_modal_and_resumes():
-    """Blink ticks stop flipping while the composer's screen is covered.
-
-    TASK-22218: the blink resume gate is ``has_focus_within``, which reads
-    the composer's OWN screen's focus memory -- it survives ``push_screen``,
-    so every modal left the caret blinking (and re-rendering) underneath.
-    The tick now early-outs on ``not self.screen.is_active`` (the TASK-22219
-    shape: the timer keeps ticking and IS the resume path), parking the
-    caret solid; the first tick after the modal pops blinks again.
-    """
+async def test_console_composer_cursor_suspends_under_modal_and_resumes():
+    """Covering Console with a modal blurs editor focus and popping restores it."""
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = _CssTrueConsoleHarness(app)
@@ -915,41 +825,25 @@ async def test_console_composer_blink_freezes_solid_under_modal_and_resumes():
     async with host.run_test(size=(140, 42)) as pilot:
         console = host.screen_stack[-1]
         composer = await _focused_composer(pilot, console, "hello world")
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        assert editor.has_focus
 
         host.push_screen(_ComposerCoverModal())
         await pilot.pause()
         await pilot.pause()
         assert not console.is_active
-        # The pre-existing trap this test pins: per-screen focus memory
-        # keeps the old resume gate armed underneath the modal.
-        assert composer.has_focus_within
-
-        phases = await _drive_ticks(pilot, composer, 6)
-        assert phases == [True] * 6, (
-            f"blink kept flipping under a modal: phases {phases} -- the tick "
-            f"must park the caret solid while the composer's screen is covered"
-        )
 
         host.pop_screen()
         await pilot.pause()
         await pilot.pause()
         assert console.is_active
-        resumed = await _drive_ticks(pilot, composer, 2)
-        assert False in resumed, (
-            f"blink did not resume after the modal popped: phases {resumed}"
-        )
+        assert editor.has_focus
 
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_composer_typing_after_idle_ticks_repaints_new_draft():
-    """The render memo invalidates on a draft edit -- no stale caret/text.
-
-    Guard for TASK-22218's memoization: after idle ticks have filled both
-    blink-phase memo slots, a typed character must repaint with the new
-    draft text and the caret after it (a memo keyed without the draft would
-    serve the stale renderable forever).
-    """
+async def test_console_composer_typing_after_idle_repaints_new_draft():
+    """A typed character repaints immediately inside #console-draft-input."""
     app = _build_test_app()
     _configure_native_ready_console(app)
     host = _CssTrueConsoleHarness(app)
@@ -957,37 +851,20 @@ async def test_console_composer_typing_after_idle_ticks_repaints_new_draft():
     async with host.run_test(size=(140, 42)) as pilot:
         console = host.screen_stack[-1]
         composer = await _focused_composer(pilot, console, "hello")
-        visible = composer.query_one("#console-command-visible-text", Static)
-
-        # Fill both phase slots, ending on the solid phase.
-        composer._cursor_visible = True
-        await _drive_ticks(pilot, composer, 2)
-        assert "hello▌" in visible.renderable.plain
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        assert "hello" in editor.render_line(0).text
 
         composer.insert_text("!")
         await pilot.pause()
-        assert "hello!▌" in visible.renderable.plain
-
-        # And the next ticks keep blinking the caret against the new draft.
-        composer._cursor_visible = True
-        await _drive_ticks(pilot, composer, 1)
-        assert "hello!" in visible.renderable.plain
-        assert "▌" not in visible.renderable.plain
+        assert composer.draft_text() == "hello!"
+        assert "hello!" in editor.render_line(0).text
 
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_console_composer_history_append_while_idle_updates_ghost(tmp_path):
-    """A history record while the composer idles invalidates the ghost text.
-
-    Guard for TASK-22218's memo key: the ghost suffix is part of the memoized
-    OUTPUT, so a new history entry recorded while the composer sits idle
-    (e.g. a queued send completing) must reach the next blink tick via the
-    history revision in the memo key -- not be served stale until the next
-    keystroke.
-    """
+async def test_console_composer_history_append_updates_ghost(tmp_path):
+    """Appending a newer matching entry refreshes ghost text for the next render."""
     app = _build_test_app()
-    # A real writable path: `append` below must succeed, not roll back.
     history = PromptHistory(tmp_path / "prompt_history.jsonl")
     history._entries = [{"input": "hello world", "timestamp": 0.0}]
     history._loaded = True
@@ -998,22 +875,14 @@ async def test_console_composer_history_append_while_idle_updates_ghost(tmp_path
     async with host.run_test(size=(140, 42)) as pilot:
         console = host.screen_stack[-1]
         composer = await _focused_composer(pilot, console, "hello")
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         assert composer._prompt_history is history
-        visible = composer.query_one("#console-command-visible-text", Static)
+        assert "hello world" in editor.render_line(0).text
 
-        # Warm both phases; land on the solid phase showing the ghost.
-        composer._cursor_visible = True
-        await _drive_ticks(pilot, composer, 2)
-        assert "hello▌ world" in visible.renderable.plain
-
-        # Record a newer entry the way production does (append bumps the
-        # store's revision; most-recent-wins changes the suggestion).
         recorded = await history.append("hello brave")
         assert recorded is True
-
-        composer._cursor_visible = False
-        await _drive_ticks(pilot, composer, 1)
-        assert "hello▌ brave" in visible.renderable.plain, (
-            f"ghost text served stale after a history record: "
-            f"{visible.renderable.plain!r}"
+        composer._sync_ghost_text_on_editor()
+        await pilot.pause()
+        assert "hello brave" in editor.render_line(0).text, (
+            f"ghost text did not update: {editor.render_line(0).text!r}"
         )

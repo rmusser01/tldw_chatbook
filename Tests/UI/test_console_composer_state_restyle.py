@@ -103,14 +103,19 @@ async def test_clearing_the_draft_does_not_restyle_unrelated_composer_controls(
         assert composer.draft_text() == ""
         expected = {
             "console-native-composer",
-            "console-command-visible-text",
+            "console-draft-input",
             # Its readiness and the disabled-reason strip are styled by
             # their own classes and states, which the clear does change.
             "console-send-message",
             "console-send-disabled-reason",
         }
+        draft_text = composer.query_one("#console-draft-input")
         restyled = {
-            node.id or type(node).__name__
+            (
+                "console-draft-input"
+                if type(node).__name__ == "DOMNode" and node.parent is draft_text
+                else (node.id or type(node).__name__)
+            )
             for node in applied
             if node is composer or composer in node.ancestors
         }
@@ -173,7 +178,6 @@ async def test_targeted_state_restyles_leave_the_styles_a_full_restyle_computes(
     host = _ready_host()
     async with host.run_test(size=(160, 45)) as pilot:
         composer = await _mounted_composer(host, pilot)
-        console = host.screen_stack[-1]
         focused = "console-composer-focused"
 
         async def settle_and_compare(label: str) -> None:
@@ -183,9 +187,9 @@ async def test_targeted_state_restyles_leave_the_styles_a_full_restyle_computes(
 
         def blurred() -> bool:
             # The Console's activation focus restore (after refresh, and
-            # again on a 0.2 s timer) can hand focus back to the bar after a
-            # blur, so blur again until the bar stays unfocused.
-            if console.focused is composer:
+            # again on a 0.2 s timer) can hand focus back to the draft after a
+            # blur, so blur again until the draft stays unfocused.
+            if composer.draft_has_focus:
                 composer.blur()
             return not composer.has_class(focused)
 
@@ -196,7 +200,7 @@ async def test_targeted_state_restyles_leave_the_styles_a_full_restyle_computes(
         await settle_and_compare("draft added")
         composer.load_draft("")
         await settle_and_compare("draft cleared")
-        # The bar is the focus target: its visible draft has can_focus off.
+        # Focus lives on the inner draft editor (`#console-draft-input`).
         composer.focus()
         await _wait_until(pilot, lambda: composer.has_class(focused), "focus")
         await settle_and_compare("focused")
@@ -371,7 +375,7 @@ async def test_a_focus_change_restyles_the_bar_and_its_draft_text_only(monkeypat
             for widget in screen.focus_chain
             if widget is not composer and composer not in widget.ancestors
         )
-        draft_text = composer.query_one("#console-command-visible-text")
+        draft_text = composer.query_one("#console-draft-input")
         others = {
             id(node) for node in composer.walk_children() if node is not draft_text
         }
@@ -379,11 +383,15 @@ async def test_a_focus_change_restyles_the_bar_and_its_draft_text_only(monkeypat
 
         def moved(focused: bool):
             # The Console's activation focus restore can hand focus back to
-            # the bar after it leaves, so move it again until it stays.
+            # the draft after it leaves, so move it again until it stays.
             def check() -> bool:
-                if composer.has_focus is not focused:
-                    screen.set_focus(composer if focused else outside)
-                return composer.has_focus is focused
+                settled = (
+                    draft_text.has_focus is focused
+                    and composer.has_class("console-composer-focused") is focused
+                )
+                if not settled:
+                    screen.set_focus(draft_text if focused else outside)
+                return settled
 
             return check
 

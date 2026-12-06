@@ -81,7 +81,7 @@ _VOCABULARY = {
     GLYPH_TEMPORARY,
     GLYPH_VOICE_RECORDING,
     GLYPH_VOICE_WORKING,
-    ConsoleComposerBar.CURSOR_GLYPH,
+    "▌",
     "📎",
 } | _RUN_GLYPHS
 
@@ -380,24 +380,46 @@ async def test_composer_status_and_menu_ascii_mode_emit_only_ascii_chrome(ascii_
         )
         await pilot.pause()
 
-        # Paste-confirm separator uses '-' in ASCII mode while preserving user label '·'.
+        # Option B PasteChip summaries & overflow badge emit pure ASCII while preserving user labels.
+        from tldw_chatbook.UI.Console_Modules.deck_tray import (
+            DeckItemKind,
+            derive_deck_tray_state,
+        )
+        from tldw_chatbook.Widgets.Console.console_deck_tray import (
+            _format_pill_text,
+            _render_segments,
+        )
+        from tldw_chatbook.Widgets.Console.console_draft_text_area import (
+            ConsoleDraftTextArea,
+        )
+
         composer.load_draft("")
         composer.insert_file_segment("file body\n", "readme·1.md")
         await pilot.pause()
-        await pilot.click("#console-command-visible-text", offset=(4, 0))
-        await pilot.pause()
-        assert (
-            composer._display_draft_text()
-            == "Expand readme·1.md? Ctrl+E: yes - Esc: no"
-        )
+        file_tray = derive_deck_tray_state(paste_chips=composer.deck_tray_paste_chips())
+        file_item = next(i for i in file_tray.items if i.kind is DeckItemKind.PASTE_CHIP)
+        assert "readme·1.md" in _format_pill_text(1, file_item)
+        assert "readme·1.md" in _render_segments(file_item, compact=False)
+
         composer.load_draft("")
         composer.insert_pasted_text("P" * (composer.paste_collapse_threshold + 1))
         await pilot.pause()
-        await pilot.click("#console-command-visible-text", offset=(4, 0))
+        paste_tray = derive_deck_tray_state(paste_chips=composer.deck_tray_paste_chips())
+        paste_item = next(i for i in paste_tray.items if i.kind is DeckItemKind.PASTE_CHIP)
+        rendered_compact = _render_segments(paste_item, compact=True)
+        rendered_full = _render_segments(paste_item, compact=False)
+        assert rendered_compact.isascii(), rendered_compact
+        assert rendered_full.isascii(), rendered_full
+        assert paste_item.actions
+        assert paste_item.actions[0].label.isascii(), paste_item.actions[0].label
+        assert "Expand" in paste_item.actions[0].label
+
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        composer.load_draft("\n".join(f"line {i}" for i in range(12)))
         await pilot.pause()
-        paste_confirm = composer._display_draft_text()
-        assert paste_confirm.isascii(), paste_confirm
-        assert "Ctrl+E: yes - Esc: no" in paste_confirm
+        badge = editor.overflow_badge_text()
+        assert badge.isascii(), badge
+        assert "^" in badge or "v" in badge, badge
 
         # Dictation tooltips, voice chip ellipses, and busy dictation copy emit ASCII chrome.
         mic = composer.query_one("#console-dictation", Button)
@@ -552,10 +574,11 @@ async def test_composer_status_and_menu_ascii_mode_emit_only_ascii_chrome(ascii_
         assert " - " in rendered_line
         assert rendered_line.isascii(), rendered_line
 
-        # ADR-375 Task 8: updated placeholder and 4-slot status + +N v overflow in ASCII.
+        # ADR-375 Task 8 / Option B: updated placeholder and 4-slot status + +N v overflow in ASCII.
+        composer.focus()
         composer.load_draft("")
         await pilot.pause()
-        placeholder_plain = composer._draft_renderable("", focused=False).plain
+        placeholder_plain = editor.render_line(0).text.strip()
         assert (
             placeholder_plain == "Ask, / commands, ! shell, or Ctrl+J newline..."
         ), placeholder_plain

@@ -92,13 +92,13 @@ async def test_custom_mcp_capture_keeps_worker_feedback_and_reads_once(monkeypat
                 await pilot.pause()
                 # Deferred mount/setup work may choose focus after the first focus.
                 composer.focus()
-                await until(lambda: host.focused is composer and bool(painted_ready))
+                await until(lambda: composer.draft_has_focus and bool(painted_ready))
                 assert host.screen is console
                 assert console._console_composer_or_none() is composer
                 assert store.active_session_id == session_id
                 assert console._console_visible_draft_session_id == session_id
                 for selector in (
-                    "#console-command-visible-text",
+                    "#console-draft-input",
                     "#console-send-message",
                 ):
                     region = console.query_one(selector).region
@@ -248,7 +248,7 @@ async def test_custom_mcp_capture_retires_before_refusal(monkeypatch, fault):
                 )
                 await pilot.pause()
                 composer.focus()
-                await until(lambda: host.focused is composer and bool(painted))
+                await until(lambda: composer.draft_has_focus and bool(painted))
                 assert host.screen is console
                 assert composer.draft_text() == DRAFT
                 assert not store.messages_for_session(session_id)

@@ -28,6 +28,7 @@ from tldw_chatbook.Chat.attachment_core import PendingAttachment
 from tldw_chatbook.UI.Console_Modules.deck_tray import DeckItemKind
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+from tldw_chatbook.Widgets.Console.console_draft_text_area import ConsoleDraftTextArea
 
 # The harness mounts the real ChatScreen, controller and store.
 pytestmark = pytest.mark.bootstrap_profile
@@ -185,7 +186,7 @@ async def test_the_chip_the_block_copy_and_both_actions_are_painted_whole(size):
         await pilot.pause()
 
         chip = composer.query_one("#console-attachment-indicator", Static)
-        draft = composer.query_one("#console-command-visible-text", Static)
+        draft = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
         block = console.query_one("#console-deck-tray", ConsoleDeckTray)
         # ConsoleDeckTray owns per-item attachment chips; duplicate inline indicator is hidden.
         assert not chip.display
@@ -274,7 +275,7 @@ async def test_a_switch_that_clears_the_block_leaves_the_keyboard_in_the_draft(
         tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
         assert not any(it.kind is DeckItemKind.ATTACHMENT_BLOCK for it in tray.state.items)
         assert list(tray.query("#console-attachment-block-switch-model")) == []
-        assert host.focused is composer, host.focused
+        assert composer.draft_has_focus, host.focused
         await pilot.press("Z")
         await pilot.pause()
         assert composer.draft_text() == "describe itZ"
@@ -296,7 +297,7 @@ async def test_enter_on_remove_image_hands_the_keyboard_back_to_the_composer():
         await pilot.pause()
 
         assert store.pending_attachments(session_id) == []
-        assert host.focused is composer, host.focused
+        assert composer.draft_has_focus, host.focused
         assert composer.draft_text() == "keep typing after this"
 
 

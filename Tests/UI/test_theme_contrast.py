@@ -1713,7 +1713,7 @@ async def test_composer_focused_buttons_primary_and_status_tokens_clear_contrast
     )
     assert "$ds-status-warning-readable" in _rule_bodies(
         console_css,
-        "#console-native-composer.console-composer-setup-blocked #console-command-visible-text",
+        "#console-native-composer.console-composer-setup-blocked #console-draft-input",
     )
     assert "$ds-status-warning-readable" in _rule_bodies(
         console_css, ".console-composer-recovery"

@@ -481,8 +481,8 @@ async def test_structured_composer_metadata_keeps_snapshot_fingerprint_valid() -
 
     outcome = await _service(gateway).improve(snapshot)
 
-    assert any(segment.generated_boundary for segment in composer_snapshot.segments)
-    assert any(segment.paste_block for segment in composer_snapshot.segments)
+    assert sum(1 for segment in composer_snapshot.segments if segment.paste_block) == 2
+    assert all(segment.origin == "paste" for segment in composer_snapshot.segments)
     assert outcome.kind == "no_change"
     assert gateway.call_count == 1
 

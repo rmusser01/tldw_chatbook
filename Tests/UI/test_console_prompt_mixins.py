@@ -777,7 +777,7 @@ async def test_real_console_prompts_action_retains_browse_and_controls_runtime(
             assert host.screen is console
             await _wait_for_condition(
                 pilot,
-                lambda: host.focused is composer,
+                lambda: composer.draft_has_focus,
                 message="Composer opener focus was not restored",
             )
     finally:
