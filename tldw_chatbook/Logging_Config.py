@@ -934,21 +934,25 @@ def _drop_terminal_echo(record: logging.LogRecord) -> bool:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return False
-    # Lazy: no new boot import (ADR-097). app_entry has already loaded it.
-    from tldw_chatbook.Utils.app_shutdown import (
-        registered_app_is_running,
-        running_app_loop,
-    )
-
-    tui_drawing = registered_app_is_running()
+    # Avoid acquiring Python's import lock inside logging.Handler.emit()
+    # (AB-BA deadlock with imports that log) and keep no new boot import
+    # (ADR-097): if app_shutdown has not been imported yet, no app is running.
+    app_shutdown_mod = sys.modules.get("tldw_chatbook.Utils.app_shutdown")
+    if app_shutdown_mod is not None:
+        tui_drawing, app_loop = app_shutdown_mod.running_app_state()
+    else:
+        tui_drawing, app_loop = False, None
     if on_main_thread:
-        return tui_drawing and loop is running_app_loop()
+        return tui_drawing and loop is app_loop
     if tui_drawing:
         return True
-    # Lazy, as configure_application_logging imports it (no boot import).
-    from tldw_chatbook.Utils.startup_logging import startup_stderr_is_quiet
-
-    if not startup_stderr_is_quiet():
+    startup_mod = sys.modules.get("tldw_chatbook.Utils.startup_logging")
+    is_quiet = (
+        startup_mod.startup_stderr_is_quiet()
+        if startup_mod is not None
+        else not os.environ.get("TLDW_VERBOSE_STARTUP", "").strip()
+    )
+    if not is_quiet:
         return False  # TLDW_VERBOSE_STARTUP=1 shows everything (TASK-21147)
     if _server_console and record.levelno >= logging.ERROR:
         return False  # a server's operator watches this terminal
