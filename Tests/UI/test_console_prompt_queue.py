@@ -1551,6 +1551,83 @@ async def test_edit_waiting_refused_capture_is_a_recoverable_result() -> None:
 
 
 @pytest.mark.asyncio
+async def test_edit_waiting_the_tools_check_outlasts_is_refused_by_name() -> None:
+    """TASK-43755 (owner decision 16): an edit captures like a send, so it
+    waits for the one-time tools check; one that outlasts the hold keeps the
+    entry and names the check, before any capture."""
+    from tldw_chatbook.Agents.full_agent_tools_upgrade import (
+        EDIT_CHECK_PENDING_COPY,
+        FullAgentToolsCheckPending,
+    )
+
+    fake = _FakeChatController(accepted=True)
+    snapshot = fake.prompt_queue_registry.snapshot("session-a")
+    snapshot = fake.prompt_queue_registry.admit(
+        "session-a", text="ordinary", expected_revision=snapshot.revision
+    ).snapshot
+    entry_id = snapshot.entries[0].entry_id
+    copies: list[str | None] = []
+
+    async def outlasted(*, copy=None):
+        copies.append(copy)
+        raise FullAgentToolsCheckPending(copy)
+
+    fake._hooks_v2_runtime = SimpleNamespace(hold_for_tools_check=outlasted)
+    controller = _ui_controller(fake, _calls())
+    captures: list[str] = []
+
+    async def capture(session_id, _controller=None):
+        captures.append(session_id)
+        raise AssertionError("captured before the tools check landed")
+
+    controller._capture_configuration_async = capture
+
+    result = await controller.edit_waiting(
+        "session-a", entry_id, text="edited", expected_revision=snapshot.revision
+    )
+
+    assert result.status is QueueMutationStatus.INVALID
+    assert result.detail == EDIT_CHECK_PENDING_COPY
+    assert copies == [EDIT_CHECK_PENDING_COPY]
+    assert captures == []
+    after = fake.prompt_queue_registry.read_waiting_text(
+        "session-a", entry_id=entry_id, expected_revision=snapshot.revision
+    )
+    assert after.text == "ordinary"
+
+
+@pytest.mark.asyncio
+async def test_edit_waiting_captures_only_after_the_tools_check_lands() -> None:
+    """The hold comes first; the capture runs once it returns."""
+    fake = _FakeChatController(accepted=True)
+    snapshot = fake.prompt_queue_registry.snapshot("session-a")
+    snapshot = fake.prompt_queue_registry.admit(
+        "session-a", text="ordinary", expected_revision=snapshot.revision
+    ).snapshot
+    entry_id = snapshot.entries[0].entry_id
+    order: list[str] = []
+
+    async def landed(*, copy=None):
+        order.append("hold")
+
+    fake._hooks_v2_runtime = SimpleNamespace(hold_for_tools_check=landed)
+    controller = _ui_controller(fake, _calls())
+
+    async def capture(_session_id, _controller=None):
+        order.append("capture")
+        raise RuntimeError("Console preparation source unavailable; Send again.")
+
+    controller._capture_configuration_async = capture
+
+    result = await controller.edit_waiting(
+        "session-a", entry_id, text="edited", expected_revision=snapshot.revision
+    )
+
+    assert order == ["hold", "capture"]
+    assert result.status is QueueMutationStatus.INVALID
+
+
+@pytest.mark.asyncio
 async def test_use_current_context_rejects_an_epoch_that_changed_after_review() -> None:
     fake = _FakeChatController(accepted=True)
     calls = _calls()

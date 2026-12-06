@@ -1015,7 +1015,8 @@ class ConsolePromptQueueUIController:
         (``_capture_configuration_for_dispatch``): the managed Console runtime
         refuses the synchronous capture (TASK-42950). A refused capture comes
         back as an INVALID result carrying the reason, so the manager keeps the
-        typed text.
+        typed text. Like a send, the capture first waits for the one-time
+        tools check (TASK-43755): its config write would stale the snapshot.
         """
 
         if detail := self._edit_refusal(text):
@@ -1024,6 +1025,21 @@ class ConsolePromptQueueUIController:
                 self.snapshot(session_id),
                 detail=detail,
             )
+        runtime = getattr(self._chat_controller_accessor(), "_hooks_v2_runtime", None)
+        if runtime is not None:
+            from tldw_chatbook.Agents.full_agent_tools_upgrade import (
+                EDIT_CHECK_PENDING_COPY,
+                FullAgentToolsCheckPending,
+            )
+
+            try:
+                await runtime.hold_for_tools_check(copy=EDIT_CHECK_PENDING_COPY)
+            except FullAgentToolsCheckPending as error:
+                return PromptQueueMutationResult(
+                    QueueMutationStatus.INVALID,
+                    self.snapshot(session_id),
+                    detail=str(error),
+                )
         try:
             configuration = await self._capture_configuration_for_dispatch(session_id)
         except (RuntimeError, ValueError) as exc:

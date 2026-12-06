@@ -131,6 +131,7 @@ from tldw_chatbook.Agents.plain_chat_tool_surface import (
 
 __all__ = [
     "CHECK_PENDING_COPY",
+    "EDIT_CHECK_PENDING_COPY",
     "FULL_AGENT_TOOLS_UPGRADE_MARKER",
     "FullAgentToolsCheckPending",
     "RUNTIME_SCAFFOLDING_TOOL_NAMES",
@@ -186,6 +187,12 @@ CHECK_PENDING_COPY = (
 #: config generation).
 UNDO_CHECK_PENDING_COPY = (
     "Agent tools are still being set up. Your changes were kept; undo again in a moment."
+)
+
+#: The same refusal for a queued prompt's edit, which captures the turn's
+#: configuration the way a send does (TASK-42950).
+EDIT_CHECK_PENDING_COPY = (
+    "Agent tools are still being set up. Your edit was kept; save again in a moment."
 )
 
 

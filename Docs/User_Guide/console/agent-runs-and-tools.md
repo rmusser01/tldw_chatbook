@@ -127,7 +127,9 @@ Console message you send while the check is still running waits for it,
 usually well under a second, then goes out with the tools the check chose.
 If the check has not finished after 20 seconds, the message is not sent and
 the Console says "Agent tools are still being set up. Your draft was kept;
-send again in a moment."
+send again in a moment." Saving an edit to a waiting queued prompt waits the
+same way; if the check outlasts it, the edit stays open with "Agent tools are
+still being set up. Your edit was kept; save again in a moment."
 `tldw-serve` runs it as it starts, before it accepts connections, so a
 profile you use only from the mobile companion is checked before its next
 phone send. A new profile first used from the phone is recorded before any
