@@ -7826,7 +7826,7 @@ class LibraryScreen(BaseAppScreen):
         self._mark_library_notes_user_interaction()
         if (
             self._library_pending_list_entry_focus
-            and self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
+            and self._library_selected_row_id in (LIBRARY_ROW_BROWSE_NOTES, LIBRARY_ROW_BROWSE_MEDIA)
         ):
             # Disarm entry focus before Textual lands the click (r15lf-rev3).
             self._disarm_library_list_entry_focus()
