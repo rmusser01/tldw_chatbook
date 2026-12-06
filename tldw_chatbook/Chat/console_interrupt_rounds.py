@@ -412,6 +412,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         read_global_uuid4: Callable[[], Any],
         read_hook_review_owner: Callable[[], HookPermissions | None] | None = None,
         read_hook_review_shutdown: Callable[[str], bool] | None = None,
+        read_controller_notify_audio_event: Callable[[], Any] | None = None,
     ):
         """Store named live accessors; preserve existing native host initialization separately."""
         self.read_controller__active_assistant_message_ids = (
@@ -709,6 +710,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         self.read_global_uuid4 = read_global_uuid4
         self.read_hook_review_owner = read_hook_review_owner
         self.read_hook_review_shutdown = read_hook_review_shutdown
+        self.read_controller_notify_audio_event = read_controller_notify_audio_event
         self.lock = threading.Lock()
         self._hook_interrupts: set[object] = set()
         self.registries: dict[str, dict[str, dict[str, Any]]] = {
@@ -999,7 +1001,14 @@ class InterruptRoundHost(InitialHookReviewMixin):
         with self.lock:
             return sum(len(rounds) for rounds in self.registries.values())
 
-    def _note_pending(self, kind: str, *, raised: bool) -> None:
+    def _note_pending(
+        self,
+        kind: str,
+        *,
+        raised: bool,
+        session_id: str | None = None,
+        round_id: str | None = None,
+    ) -> None:
         """task-31385: tell the seams the pending-round total changed.
 
         Late-bound like every other seam: a controller (or test double)
@@ -1010,12 +1019,18 @@ class InterruptRoundHost(InitialHookReviewMixin):
         Args:
             kind: The round kind that changed.
             raised: Whether this is the arm (True) or the teardown (False).
+            session_id: Owning Console session id, if known.
+            round_id: Unique interrupt round id, if known.
         """
         hook = self.read_controller_on_pending_rounds_changed()
         if hook is None:
             return
+        total = self.pending_total()
         try:
-            hook(self.pending_total(), kind, raised)
+            try:
+                hook(total, kind, raised, session_id=session_id, round_id=round_id)
+            except TypeError:
+                hook(total, kind, raised)
         except Exception:  # noqa: BLE001 -- attention is best-effort; the round and its teardown are not
             logger.opt(exception=True).debug(
                 f"Pending-round attention hook failed for {kind}"
@@ -1341,7 +1356,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
                     state.get("revoked")
                 )
             if still_live:
-                self._note_pending(kind, raised=True)
+                self._note_pending(kind, raised=True, session_id=owning_session_id, round_id=round_id)
             outcome = "decided"
             wait_cm = (
                 use_human_input_wait(human_wait_run_id)
@@ -1411,7 +1426,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
                 self.registries[kind].pop(round_id, None)
             if retained_decision:
                 self.read_controller__forget_hidden_decision()(round_id)
-            self._note_pending(kind, raised=False)
+            self._note_pending(kind, raised=False, session_id=owning_session_id, round_id=round_id)
             # task-31384: a kind may RETAIN its payload past teardown (the
             # approvals bridge keeps a definitive-after-start batch mounted
             # in its "finishing" phase). The hook runs OUTSIDE the lock and
@@ -1953,23 +1968,10 @@ class InterruptRoundHost(InitialHookReviewMixin):
         return head_payload_locked(store, session_id)
 
     def _interrupt_bell_enabled(self) -> bool:
-        """Resolve ``[console] interrupt_bell``: environment, then config, then on.
+        """Resolve ``[console] interrupt_bell``: environment, then config, then on."""
+        from tldw_chatbook.Chat.console_audio_notifications import interrupt_bell_enabled
 
-        Returns:
-            False only when ``TLDW_CONSOLE_INTERRUPT_BELL`` (a non-empty
-            value) or the config key coerces to False.
-        """
-        env_value = self.read_global__bool_or_none()(
-            self.read_global_os()
-            .environ.get(self.read_global_INTERRUPT_BELL_ENV_VAR(), "")
-            .strip()
-        )
-        if env_value is not None:
-            return env_value
-        config_value = self.read_global__bool_or_none()(
-            self.read_global_get_cli_setting()("console", "interrupt_bell", None)
-        )
-        return True if config_value is None else config_value
+        return interrupt_bell_enabled(self)
 
     def _marshal_pending_approval(
         self, payload: dict[str, Any] | None, *, fire_summary: bool
@@ -3220,52 +3222,26 @@ class InterruptRoundHost(InitialHookReviewMixin):
             if session_id:
                 self.read_controller__remount_session_kinds()(session_id)
 
-    def on_pending_rounds_changed(self, total: int, kind: str, raised: bool) -> None:
-        """task-31385: attention when a round blocks on the user off-screen.
-
-        WORKER THREAD; the host calls this after every round arms (mounted
-        or parked) and after every teardown. Two effects, both on the UI
-        thread: the Console entry in the app navigation carries a
-        pending-interrupt badge while ``total`` is non-zero, and a round
-        that ARMS while Console is hidden or detached -- another screen or
-        modal is visible, or Console has not been opened this launch --
-        rings the terminal bell once. The bell is governed by
-        ``[console] interrupt_bell`` (default on) and never fires in a
-        headless app, so tests and embedded runs emit no control bytes.
-        ``_approval_view_is_detached`` combines suspend/resume visibility
-        with the absent-hook fallback for a truly detached view.
-
-        Args:
-            total: Rounds of every kind registered after this change.
-            kind: The round kind that changed (unused; kept for callers
-                that want to specialise).
-            raised: True for an arm, False for a teardown.
-        """
+    def on_pending_rounds_changed(
+        self, total: int, kind: str, raised: bool, *, session_id: str | None = None, round_id: str | None = None
+    ) -> None:
+        """Update Console attention badge and play audio notifications or interrupt bell."""
         app = self.read_controller_app()
         if app is None:
             return
-        ring = (
-            raised
-            and total > 0
-            and self.read_controller__interrupt_bell_enabled()()
-            and self.read_controller__approval_view_is_detached()()
-            and not bool(getattr(app, "is_headless", False))
-        )
         host = self
 
         def _apply() -> None:
-            from tldw_chatbook.UI.Navigation.main_navigation import (
-                set_console_attention,
+            from tldw_chatbook.UI.Navigation.main_navigation import set_console_attention
+            from tldw_chatbook.Chat.console_audio_notifications import (
+                apply_interrupt_round_audio_attention,
             )
 
-            # Re-read the total on the UI thread: two workers' updates may
-            # be marshalled out of order, and the badge must show the
-            # host's current truth, not whichever dispatch ran last.
             current = host.pending_total() if host is not None else total
             set_console_attention(app, current)
-            bell = getattr(app, "bell", None) if ring else None
-            if callable(bell):
-                bell()
+            apply_interrupt_round_audio_attention(
+                host, app, total=total, kind=kind, raised=raised, session_id=session_id, round_id=round_id, current=current
+            )
 
         marshal = getattr(app, "call_from_thread", None)
         if not callable(marshal):
@@ -3703,6 +3679,16 @@ class InterruptRoundHost(InitialHookReviewMixin):
                     )
             elif is_head:
                 self.read_controller__marshal_pending_chat_create()(card_payload)
+            chat_create_kind = self.read_global_CONSOLE_PENDING_CHAT_CREATE_KIND()
+            with self.read_controller__pending_chat_create_lock():
+                cc_live = self.read_controller__pending_chat_create_rounds().get(request_id)
+                cc_still_live = (
+                    cc_live is chat_create_round_state
+                    and not cc_live.get("revoked")
+                    and not event.is_set()
+                )
+            if cc_still_live:
+                self._note_pending(chat_create_kind, raised=True, session_id=owning_session_id, round_id=request_id)
             # ADR-314: mark the owning run as waiting on a human decision
             # (see the sibling bridges' identical wrap for the why).
             with use_human_input_wait(str(chat_create_round_state.get("run_id") or "")):
@@ -3769,6 +3755,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
                 # Discard ONLY this round's own id -- the badge clears only
                 # once every bridge round for this session has resolved.
                 self.read_controller_discard_pending_round()(session_id, request_id)
+            self._note_pending(self.read_global_CONSOLE_PENDING_CHAT_CREATE_KIND(), raised=False, session_id=owning_session_id, round_id=request_id)
             # Re-derive the card from the session's remaining FIFO head
             # rather than deciding whether to CLEAR it -- a legacy
             # no-session round passes None so `_remount_head` re-derives

@@ -39,6 +39,14 @@ def _loaded_values(screen: SettingsScreen, category: SettingsCategoryId) -> dict
             for key, value in screen._loaded_console_background_effects().items()
         }
     )
+    from .console_audio_notifications import loaded_console_audio_notifications
+
+    values.update(
+        {
+            f"audio_notifications.{key}": value
+            for key, value in loaded_console_audio_notifications(screen).items()
+        }
+    )
     return values
 
 
@@ -86,6 +94,28 @@ def _console_selectors(values: dict) -> dict[str, str]:
             )
         }
     )
+    selectors.update(
+        {
+            f"audio_notifications.{key}": f"#settings-console-audio-notifications-{suffix}"
+            for key, suffix in (
+                ("enabled", "enabled"),
+                ("mode", "mode"),
+                ("focus_policy", "focus-policy"),
+                ("volume", "volume"),
+                ("cooldown_seconds", "cooldown"),
+                ("suppress_during_speech", "suppress-speech"),
+                ("run_finished", "run-finished"),
+                ("run_failed", "run-failed"),
+                ("ask_user", "ask-user"),
+                ("needs_approval", "needs-approval"),
+                ("custom_sound_path", "custom-path"),
+                ("custom_sound_run_finished", "custom-run-finished"),
+                ("custom_sound_run_failed", "custom-run-failed"),
+                ("custom_sound_ask_user", "custom-ask-user"),
+                ("custom_sound_needs_approval", "custom-needs-approval"),
+            )
+        }
+    )
     return selectors
 
 
@@ -128,6 +158,31 @@ def capture_staged_values(
 
                 if control.value != format_ratio_percent(current):
                     values[key] = ratio_from_percent(control.value)
+            elif key == "audio_notifications.volume":
+                from .console_audio_notifications import (
+                    format_audio_volume_percent,
+                    parse_audio_volume_percent_input,
+                )
+
+                if control.value != format_audio_volume_percent(current):
+                    try:
+                        values[key] = parse_audio_volume_percent_input(control.value)
+                    except ValueError:
+                        values[key] = control.value
+            elif key == "audio_notifications.cooldown_seconds":
+                from .console_audio_notifications import (
+                    format_audio_cooldown_seconds,
+                    normalise_console_audio_cooldown,
+                )
+
+                if control.value != format_audio_cooldown_seconds(current):
+                    try:
+                        values[key] = normalise_console_audio_cooldown(control.value)
+                    except ValueError:
+                        values[key] = control.value
+            elif key.startswith("audio_notifications.custom_sound_"):
+                if control.value.strip() != screen._console_input_value(current):
+                    values[key] = control.value.strip()
             elif control.value != screen._console_input_value(current):
                 values[key] = control.value
         elif isinstance(control, Checkbox):
@@ -274,6 +329,10 @@ def apply_console_behavior_save_result(
         if "background_effects" in normalized_console_values:
             screen._console_settings()["background_effects"] = dict(
                 normalized_console_values.pop("background_effects")
+            )
+        if "audio_notifications" in normalized_console_values:
+            screen._console_settings()["audio_notifications"] = dict(
+                normalized_console_values.pop("audio_notifications")
             )
         screen._console_settings().update(normalized_console_values)
         screen._chat_defaults().update(chat_default_values)
