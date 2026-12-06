@@ -249,8 +249,9 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Agents/run_log.py | RunLogWriter._bind_under_scope | write_text | 1 | qualified | agents.history |
 | tldw_chatbook/Audio/recording_service.py | AudioRecordingService._pyaudio_recording_loop | open | 1 | process_artifact | process |
 | tldw_chatbook/Audio/recording_service.py | AudioRecordingService._save_audio_file | open | 1 | process_artifact | process |
-| tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py | LocalAudioServicesService._persist_history | mkdir | 1 | unsupported | files |
-| tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py | LocalAudioServicesService._persist_history | write_text | 1 | unsupported | files |
+| tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py | LocalAudioServicesService._edit_history | mkdir | 1 | unsupported | files |
+| tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py | LocalAudioServicesService._edit_history | open | 1 | unsupported | files |
+| tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py | LocalAudioServicesService._persist_history | atomic_write_text | 1 | unsupported | files |
 | tldw_chatbook/Backup_Recovery/chat_source_participants.py | sidecar_descriptor | open | 2 | generic_boundary | concrete chat source lifetime; runtime/capture validation pending |
 | tldw_chatbook/Backup_Recovery/chat_source_participants.py | write_text | write | 1 | generic_boundary | concrete chat source lifetime; runtime/capture validation pending |
 | tldw_chatbook/Backup_Recovery/crypto.py | _open_regular | open | 1 | generic_boundary | generic |
