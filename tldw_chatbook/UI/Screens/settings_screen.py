@@ -287,6 +287,15 @@ from ...Utils.console_background_effects import (
     MIN_CONSOLE_BACKGROUND_FPS,
     normalize_console_background_effects,
 )
+from ...Utils.audio_notifications import (
+    AUDIO_NOTIFICATION_ENV_VAR,
+    AudioNotificationResult,
+    ConsoleAudioNotificationDispatcher,
+    ConsoleAudioNotificationSettings,
+    get_audio_notifications_env_override,
+    normalize_console_audio_notifications,
+    validate_custom_sound_path,
+)
 from ...Utils.os_notifications import normalize_console_os_notifications
 from ...Utils.path_validation import validate_path_simple
 from ...Utils.timestamps import parse_utc, utc_now, utc_now_iso
@@ -1613,6 +1622,76 @@ CONSOLE_OS_NOTIFICATION_SAVE_ORDER = (
     "os_notifications.run_failed",
     "os_notifications.needs_approval",
 )
+CONSOLE_AUDIO_NOTIFICATION_KEYS = frozenset(
+    {
+        "audio_notifications.enabled",
+        "audio_notifications.mode",
+        "audio_notifications.focus_policy",
+        "audio_notifications.volume",
+        "audio_notifications.cooldown_seconds",
+        "audio_notifications.suppress_during_speech",
+        "audio_notifications.run_finished",
+        "audio_notifications.run_failed",
+        "audio_notifications.ask_user",
+        "audio_notifications.needs_approval",
+        "audio_notifications.custom_sound_path",
+        "audio_notifications.custom_sound_run_finished",
+        "audio_notifications.custom_sound_run_failed",
+        "audio_notifications.custom_sound_ask_user",
+        "audio_notifications.custom_sound_needs_approval",
+    }
+)
+CONSOLE_AUDIO_NOTIFICATION_SAVE_ORDER = (
+    "audio_notifications.enabled",
+    "audio_notifications.mode",
+    "audio_notifications.focus_policy",
+    "audio_notifications.volume",
+    "audio_notifications.cooldown_seconds",
+    "audio_notifications.suppress_during_speech",
+    "audio_notifications.run_finished",
+    "audio_notifications.run_failed",
+    "audio_notifications.ask_user",
+    "audio_notifications.needs_approval",
+    "audio_notifications.custom_sound_path",
+    "audio_notifications.custom_sound_run_finished",
+    "audio_notifications.custom_sound_run_failed",
+    "audio_notifications.custom_sound_ask_user",
+    "audio_notifications.custom_sound_needs_approval",
+)
+CONSOLE_AUDIO_NOTIFICATION_CUSTOM_PATH_FIELDS = (
+    (
+        "custom_sound_path",
+        "Custom sound file",
+        "settings-console-audio-notifications-custom-path",
+    ),
+    (
+        "custom_sound_run_finished",
+        "Turn finished custom sound",
+        "settings-console-audio-notifications-custom-run-finished",
+    ),
+    (
+        "custom_sound_run_failed",
+        "Turn failed custom sound",
+        "settings-console-audio-notifications-custom-run-failed",
+    ),
+    (
+        "custom_sound_ask_user",
+        "Agent question custom sound",
+        "settings-console-audio-notifications-custom-ask-user",
+    ),
+    (
+        "custom_sound_needs_approval",
+        "Approval needed custom sound",
+        "settings-console-audio-notifications-custom-needs-approval",
+    ),
+)
+CONSOLE_AUDIO_NOTIFICATION_CUSTOM_PATH_KEY_BY_WIDGET_ID = {
+    widget_id: key for key, _label, widget_id in CONSOLE_AUDIO_NOTIFICATION_CUSTOM_PATH_FIELDS
+}
+CONSOLE_AUDIO_CUSTOM_FALLBACK_NOTE = (
+    "Custom mode has no audio file configured; built-in chimes will be used as "
+    "fallback until a file is configured."
+)
 # Task 4 (SP3): shared honest re-index warning, appended to BOTH triggers that
 # can re-point the active profile at a fresh (empty) fingerprinted vector
 # collection -- saving an index-determining field (settings_rag_profile_adapter
@@ -1678,6 +1757,7 @@ CONSOLE_BEHAVIOR_SAVE_ORDER = (
     "thinking_budget_tokens",
     *CONSOLE_BACKGROUND_EFFECT_SAVE_ORDER,
     *CONSOLE_OS_NOTIFICATION_SAVE_ORDER,
+    *CONSOLE_AUDIO_NOTIFICATION_SAVE_ORDER,
 )
 ADVANCED_CONFIG_GUIDED_PATHS = (
     # task-1565: labels mirror the sidebar's category names exactly so the
@@ -4050,6 +4130,14 @@ class SettingsScreen(BaseAppScreen):
         self._syncing_console_context_memory = False
         self._syncing_console_background_effects = False
         self._syncing_console_os_notifications = False
+        self._syncing_console_audio_notifications = False
+        self._audio_notification_preview_runner: (
+            Callable[[str, ConsoleAudioNotificationSettings], AudioNotificationResult]
+            | None
+        ) = None
+        self._audio_notification_preview_result = ""
+        self._audio_notification_preview_kind = "run_finished"
+        self._audio_notification_preview_session = 0
         self._syncing_provider_context_window = False
         self._syncing_library_rag_defaults = False
         #: A profile id set by the "Save then switch" branch of the unsaved-
@@ -5272,6 +5360,7 @@ class SettingsScreen(BaseAppScreen):
             and self._web_search_settings.changed == self._web_search_changed
         ):
             self._web_search_settings.changed = lambda: None
+        self._cancel_audio_notification_preview()
         self._audio_cpp_result_cancellation.set()
         try:
             self._retry_audio_cpp_staged_request_cleanup()
@@ -7210,6 +7299,7 @@ class SettingsScreen(BaseAppScreen):
                     "console.sidechat_prompt_template",
                     "console.background_effects.*",
                     "console.os_notifications.*",
+                    "console.audio_notifications.*",
                     "console.conversation_budget_*",
                     "console.compaction_*",
                     "chat_defaults.streaming",
@@ -8177,6 +8267,152 @@ class SettingsScreen(BaseAppScreen):
         )
         if not draft.is_dirty:
             self._settings_drafts.pop(category, None)
+
+    def _loaded_console_audio_notifications(self) -> dict[str, object]:
+        """Normalized ``[console.audio_notifications]`` config values (ignoring env override)."""
+        return normalize_console_audio_notifications(
+            self._console_settings().get("audio_notifications"),
+            env={},
+        ).to_config()
+
+    def _console_audio_notification_value(self, key: str) -> object:
+        """Draft-first read backing the Console audio-notification controls."""
+        draft_key = f"audio_notifications.{key}"
+        draft = self._settings_drafts.get(SettingsCategoryId.CONSOLE_BEHAVIOR)
+        if draft is not None and draft_key in draft.values:
+            return draft.values[draft_key]
+        return self._loaded_console_audio_notifications().get(key)
+
+    def _stage_console_audio_notification_value(self, key: str, value: object) -> None:
+        """Stage one audio-notification field into the Console Behavior draft."""
+        category = SettingsCategoryId.CONSOLE_BEHAVIOR
+        draft = self._settings_drafts.setdefault(
+            category, SettingsDraft(category=category)
+        )
+        draft.set_value(
+            f"audio_notifications.{key}",
+            self._loaded_console_audio_notifications().get(key),
+            value,
+        )
+        if not draft.is_dirty:
+            self._settings_drafts.pop(category, None)
+
+    @staticmethod
+    def _console_audio_notifications_env_note_text() -> str:
+        env_enabled, env_raw = get_audio_notifications_env_override()
+        if env_enabled is None or env_raw is None:
+            return ""
+        return (
+            f"Effective enabled state is overridden by "
+            f"{AUDIO_NOTIFICATION_ENV_VAR}={escape_markup(env_raw)}."
+        )
+
+    @staticmethod
+    def _format_audio_volume_percent(value: object) -> str:
+        if isinstance(value, str):
+            return value
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return str(int(round(float(value) * 100)))
+        return "60"
+
+    @staticmethod
+    def _format_audio_cooldown_seconds(value: object) -> str:
+        if isinstance(value, str):
+            return value
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return f"{round(float(value), 4):g}"
+        return "1.5"
+
+    @staticmethod
+    def _normalise_console_audio_volume(value: object) -> float:
+        if isinstance(value, bool) or value is None:
+            raise ValueError(
+                "Audio notification volume must be an integer between 0 and 100."
+            )
+        if isinstance(value, float):
+            if not math.isfinite(value) or value < 0.0 or value > 1.0:
+                raise ValueError(
+                    "Audio notification volume must be an integer between 0 and 100."
+                )
+            return round(value, 2)
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if not cleaned or not cleaned.isdigit():
+                raise ValueError(
+                    "Audio notification volume must be an integer between 0 and 100."
+                )
+            pct = int(cleaned)
+            if pct < 0 or pct > 100:
+                raise ValueError(
+                    "Audio notification volume must be an integer between 0 and 100."
+                )
+            return round(pct / 100.0, 2)
+        if isinstance(value, int) and 0 <= value <= 100:
+            return round(value / 100.0, 2)
+        raise ValueError(
+            "Audio notification volume must be an integer between 0 and 100."
+        )
+
+    @staticmethod
+    def _normalise_console_audio_cooldown(value: object) -> float:
+        if isinstance(value, bool) or value is None:
+            raise ValueError(
+                "Audio notification cooldown must be a number between 0 and 30 seconds."
+            )
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if not cleaned:
+                raise ValueError(
+                    "Audio notification cooldown must be a number between 0 and 30 seconds."
+                )
+            try:
+                parsed = float(cleaned)
+            except ValueError as exc:
+                raise ValueError(
+                    "Audio notification cooldown must be a number between 0 and 30 seconds."
+                ) from exc
+        elif isinstance(value, (int, float)):
+            parsed = float(value)
+        else:
+            raise ValueError(
+                "Audio notification cooldown must be a number between 0 and 30 seconds."
+            )
+        if not math.isfinite(parsed) or parsed < 0.0 or parsed > 30.0:
+            raise ValueError(
+                "Audio notification cooldown must be a number between 0 and 30 seconds."
+            )
+        return parsed
+
+    def _sync_console_audio_custom_field_state(self, mode: str) -> None:
+        custom_disabled = str(mode or "chime") != "custom"
+        for _key, _label, widget_id in CONSOLE_AUDIO_NOTIFICATION_CUSTOM_PATH_FIELDS:
+            try:
+                self.query_one(f"#{widget_id}", Input).disabled = custom_disabled
+            except QueryError:
+                pass
+
+    def _build_console_audio_preview_settings(self) -> ConsoleAudioNotificationSettings:
+        merged = self._loaded_console_audio_notifications()
+        draft = self._settings_drafts.get(SettingsCategoryId.CONSOLE_BEHAVIOR)
+        if draft is not None:
+            for key in CONSOLE_AUDIO_NOTIFICATION_SAVE_ORDER:
+                if key in draft.values:
+                    merged[key.removeprefix("audio_notifications.")] = draft.values[key]
+        volume = self._normalise_console_audio_volume(merged.get("volume"))
+        cooldown = self._normalise_console_audio_cooldown(
+            merged.get("cooldown_seconds")
+        )
+        merged["enabled"] = True
+        merged["volume"] = volume
+        merged["cooldown_seconds"] = cooldown
+        return normalize_console_audio_notifications(merged, env={})
+
+    def _cancel_audio_notification_preview(self) -> None:
+        self._audio_notification_preview_session += 1
+        try:
+            self.workers.cancel_group(self, "settings_audio_preview")
+        except (NoActiveAppError, RuntimeError):
+            pass
 
     def _console_behavior_result_text(self) -> str:
         has_unsaved_changes = self._category_has_unsaved_changes(
@@ -20299,6 +20535,204 @@ class SettingsScreen(BaseAppScreen):
                 id="settings-console-os-notifications-needs-approval",
                 tooltip="OS notification when a background run parks an approval.",
             )
+            yield Static("Audio notifications", classes="destination-section")
+            audio_env_note = self._console_audio_notifications_env_note_text()
+            audio_env_note_widget = Static(
+                audio_env_note,
+                id="settings-console-audio-notifications-env-note",
+                classes="settings-status-row",
+            )
+            audio_env_note_widget.display = bool(audio_env_note)
+            yield audio_env_note_widget
+            yield StateCheckbox(
+                "Enable audio notifications",
+                value=bool(self._console_audio_notification_value("enabled")),
+                id="settings-console-audio-notifications-enabled",
+                tooltip=(
+                    "Play audible notifications for Console events. Off by default; "
+                    "replaces the legacy off-screen terminal bell while enabled."
+                ),
+            )
+            audio_mode = str(self._console_audio_notification_value("mode") or "chime")
+            with Horizontal(classes="settings-input-row settings-select-row"):
+                yield Static("Sound mode", classes="settings-input-label")
+                yield Select(
+                    [
+                        ("Built-in chime", "chime"),
+                        ("Terminal bell", "bell"),
+                        ("Custom audio file", "custom"),
+                    ],
+                    value=audio_mode,
+                    id="settings-console-audio-notifications-mode",
+                    classes="settings-compact-select",
+                    allow_blank=False,
+                    compact=True,
+                )
+            with Horizontal(classes="settings-input-row settings-select-row"):
+                yield Static("When to play", classes="settings-input-label")
+                yield Select(
+                    [
+                        ("When unfocused (other tab, screen, or window)", "unfocused"),
+                        ("Always", "always"),
+                    ],
+                    value=str(
+                        self._console_audio_notification_value("focus_policy")
+                        or "unfocused"
+                    ),
+                    id="settings-console-audio-notifications-focus-policy",
+                    classes="settings-compact-select",
+                    allow_blank=False,
+                    compact=True,
+                )
+            with Horizontal(classes="settings-input-row"):
+                yield Static("Volume (%)", classes="settings-input-label")
+                yield Input(
+                    value=self._format_audio_volume_percent(
+                        self._console_audio_notification_value("volume")
+                    ),
+                    id="settings-console-audio-notifications-volume",
+                    classes="settings-compact-input",
+                    placeholder="60",
+                    restrict=r"^[0-9]*$",
+                    tooltip="Playback volume from 0 to 100%.",
+                )
+            with Horizontal(classes="settings-input-row"):
+                yield Static("Cooldown (s)", classes="settings-input-label")
+                yield Input(
+                    value=self._format_audio_cooldown_seconds(
+                        self._console_audio_notification_value("cooldown_seconds")
+                    ),
+                    id="settings-console-audio-notifications-cooldown",
+                    classes="settings-compact-input",
+                    placeholder="1.5",
+                    restrict=r"^[0-9]*\.?[0-9]*$",
+                    tooltip="Minimum seconds between notifications (0 to 30).",
+                )
+            yield StateCheckbox(
+                "Suppress while speaking or dictating",
+                value=bool(
+                    self._console_audio_notification_value("suppress_during_speech")
+                ),
+                id="settings-console-audio-notifications-suppress-speech",
+                tooltip=(
+                    "Skip audio notifications while TTS speech or dictation is active."
+                ),
+            )
+            yield StateCheckbox(
+                "Sound: turn finished",
+                value=bool(self._console_audio_notification_value("run_finished")),
+                id="settings-console-audio-notifications-run-finished",
+                tooltip="Audio notification when a Console turn finishes.",
+            )
+            yield StateCheckbox(
+                "Sound: turn failed",
+                value=bool(self._console_audio_notification_value("run_failed")),
+                id="settings-console-audio-notifications-run-failed",
+                tooltip="Audio notification when a Console turn fails.",
+            )
+            yield StateCheckbox(
+                "Sound: agent question",
+                value=bool(self._console_audio_notification_value("ask_user")),
+                id="settings-console-audio-notifications-ask-user",
+                tooltip="Audio notification when an agent asks a question.",
+            )
+            yield StateCheckbox(
+                "Sound: approval needed",
+                value=bool(self._console_audio_notification_value("needs_approval")),
+                id="settings-console-audio-notifications-needs-approval",
+                tooltip="Audio notification when a tool call requires approval.",
+            )
+            custom_disabled = audio_mode != "custom"
+            any_override_set = any(
+                bool(str(self._console_audio_notification_value(key) or "").strip())
+                for key in (
+                    "custom_sound_run_finished",
+                    "custom_sound_run_failed",
+                    "custom_sound_ask_user",
+                    "custom_sound_needs_approval",
+                )
+            )
+            with Horizontal(classes="settings-input-row"):
+                yield Static("Custom sound file", classes="settings-input-label")
+                yield Input(
+                    value=str(
+                        self._console_audio_notification_value("custom_sound_path")
+                        or ""
+                    ),
+                    id="settings-console-audio-notifications-custom-path",
+                    classes="settings-compact-input",
+                    placeholder="/path/to/chime.wav",
+                    disabled=custom_disabled,
+                    tooltip=(
+                        "Shared custom audio file (WAV, AIFF, FLAC, OGG, MP3, M4A)."
+                    ),
+                )
+            with Collapsible(
+                title="Per-event custom sound overrides",
+                id="settings-console-audio-notifications-custom-overrides",
+                collapsed=not any_override_set,
+            ):
+                for label, key, widget_id in (
+                    (
+                        "Turn finished",
+                        "custom_sound_run_finished",
+                        "settings-console-audio-notifications-custom-run-finished",
+                    ),
+                    (
+                        "Turn failed",
+                        "custom_sound_run_failed",
+                        "settings-console-audio-notifications-custom-run-failed",
+                    ),
+                    (
+                        "Agent question",
+                        "custom_sound_ask_user",
+                        "settings-console-audio-notifications-custom-ask-user",
+                    ),
+                    (
+                        "Approval needed",
+                        "custom_sound_needs_approval",
+                        "settings-console-audio-notifications-custom-needs-approval",
+                    ),
+                ):
+                    with Horizontal(classes="settings-input-row"):
+                        yield Static(label, classes="settings-input-label")
+                        yield Input(
+                            value=str(
+                                self._console_audio_notification_value(key) or ""
+                            ),
+                            id=widget_id,
+                            classes="settings-compact-input",
+                            placeholder="/path/to/chime.wav",
+                            disabled=custom_disabled,
+                        )
+            with Horizontal(classes="settings-input-row settings-select-row"):
+                yield Static("Preview event", classes="settings-input-label")
+                yield Select(
+                    [
+                        ("Turn finished", "run_finished"),
+                        ("Turn failed", "run_failed"),
+                        ("Agent question", "ask_user"),
+                        ("Approval needed", "needs_approval"),
+                    ],
+                    value=self._audio_notification_preview_kind,
+                    id="settings-console-audio-notifications-test-kind",
+                    classes="settings-compact-select",
+                    allow_blank=False,
+                    compact=True,
+                )
+            with Horizontal(classes="settings-action-row"):
+                yield Button(
+                    "Test sound",
+                    id="settings-console-audio-notifications-test",
+                    tooltip=(
+                        "Play a one-shot preview using the current unsaved settings."
+                    ),
+                )
+            yield SettingsResultLine(
+                self._audio_notification_preview_result,
+                id="settings-console-audio-notifications-test-result",
+                classes="settings-status-row",
+            )
             yield SettingsResultLine(
                 self._console_behavior_result_text(),
                 id="settings-console-behavior-result",
@@ -25921,6 +26355,8 @@ class SettingsScreen(BaseAppScreen):
             # not even show (e.g. after an archive elsewhere).
             self._settings_selected_workspace_id = None
             self._discard_workspace_memory_confirmation()
+        if category_value != SettingsCategoryId.CONSOLE_BEHAVIOR.value:
+            self._cancel_audio_notification_preview()
         if (
             self.active_category == SettingsCategoryId.TOOLS.value
             and category_value != SettingsCategoryId.TOOLS.value
@@ -29076,6 +29512,256 @@ class SettingsScreen(BaseAppScreen):
         self._stage_console_os_notification_value("needs_approval", bool(event.value))
         self._mark_console_behavior_settings_staged()
 
+    @on(Checkbox.Changed, "#settings-console-audio-notifications-enabled")
+    def handle_console_audio_notifications_enabled_changed(
+        self, event: Checkbox.Changed
+    ) -> None:
+        event.stop()
+        if self._syncing_console_audio_notifications:
+            return
+        self._stage_console_audio_notification_value("enabled", bool(event.value))
+        self._mark_console_behavior_settings_staged()
+
+    @on(Checkbox.Changed, "#settings-console-audio-notifications-suppress-speech")
+    def handle_console_audio_notifications_suppress_speech_changed(
+        self, event: Checkbox.Changed
+    ) -> None:
+        event.stop()
+        if self._syncing_console_audio_notifications:
+            return
+        self._stage_console_audio_notification_value(
+            "suppress_during_speech", bool(event.value)
+        )
+        self._mark_console_behavior_settings_staged()
+
+    @on(Checkbox.Changed, "#settings-console-audio-notifications-run-finished")
+    def handle_console_audio_notifications_run_finished_changed(
+        self, event: Checkbox.Changed
+    ) -> None:
+        event.stop()
+        if self._syncing_console_audio_notifications:
+            return
+        self._stage_console_audio_notification_value("run_finished", bool(event.value))
+        self._mark_console_behavior_settings_staged()
+
+    @on(Checkbox.Changed, "#settings-console-audio-notifications-run-failed")
+    def handle_console_audio_notifications_run_failed_changed(
+        self, event: Checkbox.Changed
+    ) -> None:
+        event.stop()
+        if self._syncing_console_audio_notifications:
+            return
+        self._stage_console_audio_notification_value("run_failed", bool(event.value))
+        self._mark_console_behavior_settings_staged()
+
+    @on(Checkbox.Changed, "#settings-console-audio-notifications-ask-user")
+    def handle_console_audio_notifications_ask_user_changed(
+        self, event: Checkbox.Changed
+    ) -> None:
+        event.stop()
+        if self._syncing_console_audio_notifications:
+            return
+        self._stage_console_audio_notification_value("ask_user", bool(event.value))
+        self._mark_console_behavior_settings_staged()
+
+    @on(Checkbox.Changed, "#settings-console-audio-notifications-needs-approval")
+    def handle_console_audio_notifications_needs_approval_changed(
+        self, event: Checkbox.Changed
+    ) -> None:
+        event.stop()
+        if self._syncing_console_audio_notifications:
+            return
+        self._stage_console_audio_notification_value(
+            "needs_approval", bool(event.value)
+        )
+        self._mark_console_behavior_settings_staged()
+
+    @on(Select.Changed, "#settings-console-audio-notifications-mode")
+    def handle_console_audio_notifications_mode_changed(
+        self, event: Select.Changed
+    ) -> None:
+        event.stop()
+        if self._syncing_console_audio_notifications:
+            return
+        next_mode = str(event.value or "chime")
+        self._stage_console_audio_notification_value("mode", next_mode)
+        self._sync_console_audio_custom_field_state(next_mode)
+        self._mark_console_behavior_settings_staged()
+
+    @on(Select.Changed, "#settings-console-audio-notifications-focus-policy")
+    def handle_console_audio_notifications_focus_policy_changed(
+        self, event: Select.Changed
+    ) -> None:
+        event.stop()
+        if self._syncing_console_audio_notifications:
+            return
+        self._stage_console_audio_notification_value(
+            "focus_policy", str(event.value or "unfocused")
+        )
+        self._mark_console_behavior_settings_staged()
+
+    @on(Select.Changed, "#settings-console-audio-notifications-test-kind")
+    def handle_console_audio_notifications_test_kind_changed(
+        self, event: Select.Changed
+    ) -> None:
+        event.stop()
+        if self._syncing_console_audio_notifications:
+            return
+        self._audio_notification_preview_kind = str(event.value or "run_finished")
+
+    @on(Input.Changed, "#settings-console-audio-notifications-volume")
+    def handle_console_audio_notifications_volume_changed(
+        self, event: Input.Changed
+    ) -> None:
+        if self._syncing_console_audio_notifications:
+            return
+        raw = str(event.value)
+        loaded_volume = self._loaded_console_audio_notifications().get("volume")
+        if raw.strip() == self._format_audio_volume_percent(loaded_volume):
+            staged: object = loaded_volume
+        else:
+            try:
+                staged = self._normalise_console_audio_volume(raw)
+            except ValueError:
+                staged = raw
+        self._stage_console_audio_notification_value("volume", staged)
+        self._mark_console_behavior_settings_staged()
+
+    @on(Input.Changed, "#settings-console-audio-notifications-cooldown")
+    def handle_console_audio_notifications_cooldown_changed(
+        self, event: Input.Changed
+    ) -> None:
+        if self._syncing_console_audio_notifications:
+            return
+        raw = str(event.value)
+        loaded_cooldown = self._loaded_console_audio_notifications().get(
+            "cooldown_seconds"
+        )
+        if raw.strip() == self._format_audio_cooldown_seconds(loaded_cooldown):
+            staged: object = loaded_cooldown
+        else:
+            try:
+                staged = self._normalise_console_audio_cooldown(raw)
+            except ValueError:
+                staged = raw
+        self._stage_console_audio_notification_value("cooldown_seconds", staged)
+        self._mark_console_behavior_settings_staged()
+
+    @on(
+        Input.Changed,
+        "#settings-console-audio-notifications-custom-path, "
+        "#settings-console-audio-notifications-custom-run-finished, "
+        "#settings-console-audio-notifications-custom-run-failed, "
+        "#settings-console-audio-notifications-custom-ask-user, "
+        "#settings-console-audio-notifications-custom-needs-approval",
+    )
+    def handle_console_audio_notifications_custom_path_changed(
+        self, event: Input.Changed
+    ) -> None:
+        if self._syncing_console_audio_notifications:
+            return
+        widget_id = getattr(event.input, "id", None)
+        key = (
+            CONSOLE_AUDIO_NOTIFICATION_CUSTOM_PATH_KEY_BY_WIDGET_ID.get(widget_id)
+            if isinstance(widget_id, str)
+            else None
+        )
+        if key is None:
+            return
+        self._stage_console_audio_notification_value(key, str(event.value).strip())
+        self._mark_console_behavior_settings_staged()
+
+    @on(Button.Pressed, "#settings-console-audio-notifications-test")
+    def handle_console_audio_notifications_test_pressed(
+        self, event: Button.Pressed
+    ) -> None:
+        event.stop()
+        try:
+            kind_select = self.query_one(
+                "#settings-console-audio-notifications-test-kind", Select
+            )
+            event_kind = str(kind_select.value or "run_finished")
+        except QueryError:
+            event_kind = self._audio_notification_preview_kind or "run_finished"
+        self._audio_notification_preview_kind = event_kind
+        try:
+            draft_settings = self._build_console_audio_preview_settings()
+        except ValueError as exc:
+            safe_error = escape_markup(str(exc))
+            self._audio_notification_preview_result = safe_error
+            self._set_static_text(
+                "#settings-console-audio-notifications-test-result",
+                safe_error,
+            )
+            return
+
+        self._audio_notification_preview_session += 1
+        session = self._audio_notification_preview_session
+        runner = self._audio_notification_preview_runner
+        app_ref = self.app
+        is_headless = bool(getattr(app_ref, "is_headless", False))
+        dispatcher: ConsoleAudioNotificationDispatcher | None = None
+        if runner is None:
+            runtime = getattr(app_ref, "console_runtime", None) or getattr(
+                self.app_instance, "console_runtime", None
+            )
+            ensure_dispatcher = (
+                getattr(runtime, "ensure_audio_notification_dispatcher", None)
+                if runtime is not None
+                else None
+            )
+            if callable(ensure_dispatcher):
+                dispatcher = ensure_dispatcher()
+            else:
+                dispatcher = ConsoleAudioNotificationDispatcher()
+
+        def ui_safe_bell() -> None:
+            app_ref.call_from_thread(app_ref.bell)
+
+        async def _run_preview() -> None:
+            try:
+                if runner is not None:
+                    result = await asyncio.to_thread(
+                        runner, event_kind, draft_settings
+                    )
+                else:
+                    assert dispatcher is not None
+                    result = await asyncio.to_thread(
+                        dispatcher.preview,
+                        event_kind,
+                        settings=draft_settings,
+                        bell_callback=ui_safe_bell,
+                        is_headless=is_headless,
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.debug(
+                    "Settings audio notification preview failed (error_type=%s).",
+                    type(exc).__name__,
+                )
+                message = "Audio preview failed."
+            else:
+                message = str(getattr(result, "message", "") or "")
+            if (
+                session != self._audio_notification_preview_session
+                or not self.is_attached
+                or not self.is_mounted
+            ):
+                return
+            safe_message = escape_markup(message)
+            self._audio_notification_preview_result = safe_message
+            self._set_static_text(
+                "#settings-console-audio-notifications-test-result",
+                safe_message,
+            )
+
+        self.run_worker(
+            _run_preview(),
+            exclusive=True,
+            group="settings_audio_preview",
+        )
+
     @on(Select.Changed, "#settings-console-background-effect-type")
     def handle_console_background_effect_type_changed(
         self, event: Select.Changed
@@ -29806,6 +30492,7 @@ class SettingsScreen(BaseAppScreen):
             self._discard_openai_reconnect_review()
         if not self._local_model_review_prompt_open:
             self._discard_local_model_review()
+        self._cancel_audio_notification_preview()
 
     def _discard_local_model_review(self) -> None:
         self._local_model_review_token = None
@@ -33166,6 +33853,13 @@ class SettingsScreen(BaseAppScreen):
                 for key in (*AGENT_SETTING_KEYS, *CONSOLE_BEHAVIOR_SAVE_ORDER)
                 if key in draft.dirty_keys
             }
+            audio_notifications_dirty = any(
+                key.startswith("audio_notifications.")
+                and key in CONSOLE_AUDIO_NOTIFICATION_KEYS
+                for key in dirty_values
+            )
+            validated_audio_notifications: dict[str, object] | None = None
+            audio_custom_fallback_note = False
             try:
                 for key in AGENT_SETTING_KEYS:
                     if key in dirty_values:
@@ -33305,6 +33999,59 @@ class SettingsScreen(BaseAppScreen):
                             dirty_values["background_effects.fps"]
                         )
                     )
+                if audio_notifications_dirty:
+                    merged_audio_notifications = (
+                        self._loaded_console_audio_notifications()
+                    )
+                    for key in CONSOLE_AUDIO_NOTIFICATION_SAVE_ORDER:
+                        if key in dirty_values:
+                            merged_audio_notifications[
+                                key.removeprefix("audio_notifications.")
+                            ] = dirty_values[key]
+                    merged_audio_notifications["volume"] = (
+                        self._normalise_console_audio_volume(
+                            merged_audio_notifications.get("volume")
+                        )
+                    )
+                    merged_audio_notifications["cooldown_seconds"] = (
+                        self._normalise_console_audio_cooldown(
+                            merged_audio_notifications.get("cooldown_seconds")
+                        )
+                    )
+                    for (
+                        field_key,
+                        _label,
+                        _widget_id,
+                    ) in CONSOLE_AUDIO_NOTIFICATION_CUSTOM_PATH_FIELDS:
+                        merged_audio_notifications[field_key] = str(
+                            merged_audio_notifications.get(field_key) or ""
+                        ).strip()
+                    if str(merged_audio_notifications.get("mode") or "") == "custom":
+                        for (
+                            field_key,
+                            label,
+                            _widget_id,
+                        ) in CONSOLE_AUDIO_NOTIFICATION_CUSTOM_PATH_FIELDS:
+                            raw_path = str(
+                                merged_audio_notifications.get(field_key) or ""
+                            )
+                            if raw_path:
+                                resolved, reason = validate_custom_sound_path(raw_path)
+                                if resolved is None:
+                                    raise ValueError(
+                                        f"{label}: "
+                                        f"{escape_markup(reason or 'Custom sound path is invalid.')}"
+                                    )
+                        audio_custom_fallback_note = not any(
+                            bool(merged_audio_notifications.get(field_key))
+                            for field_key, _label, _widget_id in CONSOLE_AUDIO_NOTIFICATION_CUSTOM_PATH_FIELDS
+                        )
+                    validated_audio_notifications = (
+                        normalize_console_audio_notifications(
+                            merged_audio_notifications,
+                            env={},
+                        ).to_config()
+                    )
             except ValueError as exc:
                 self._console_behavior_result = str(exc)
                 self._set_static_text(
@@ -33362,6 +34109,8 @@ class SettingsScreen(BaseAppScreen):
                         merged_os_notifications
                     ).to_config()
                 )
+            if validated_audio_notifications is not None:
+                console_values["audio_notifications"] = validated_audio_notifications
             chat_default_values = {
                 key: value
                 for key, value in dirty_values.items()
@@ -33382,6 +34131,7 @@ class SettingsScreen(BaseAppScreen):
                     if key in dirty_values
                 },
                 self._staged_save_snapshot(SettingsCategoryId.CONSOLE_BEHAVIOR),
+                audio_custom_fallback_note,
             )
             return
 
@@ -34410,6 +35160,7 @@ class SettingsScreen(BaseAppScreen):
         workbench_scope_fallback: bool = False,
         agents_values: Mapping[str, object] | None = None,
         submitted: Mapping[str, object] | None = None,
+        audio_custom_fallback_note: bool = False,
     ) -> None:
         from ..Settings_Modules.staged_save_ack import (
             apply_console_behavior_save_result,
@@ -34424,6 +35175,14 @@ class SettingsScreen(BaseAppScreen):
             agents_values,
             submitted,
         )
+        if saved and audio_custom_fallback_note:
+            self._console_behavior_result = (
+                f"{self._console_behavior_result} {CONSOLE_AUDIO_CUSTOM_FALLBACK_NOTE}"
+            )
+            self._set_static_text(
+                "#settings-console-behavior-result",
+                self._console_behavior_result_text(),
+            )
 
     @work(exclusive=True, group="settings-save-console-behavior", thread=True)
     def _settings_save_console_behavior_worker(
@@ -34433,6 +35192,7 @@ class SettingsScreen(BaseAppScreen):
         workbench_scope_fallback: bool = False,
         agents_values: Mapping[str, object] | None = None,
         submitted: Mapping[str, object] | None = None,
+        audio_custom_fallback_note: bool = False,
     ) -> None:
         # An admitted write may finish after Settings has been unmounted.
         # Retain its host before blocking; the detached screen has no app parent.
@@ -34448,6 +35208,7 @@ class SettingsScreen(BaseAppScreen):
             workbench_scope_fallback,
             agents_values,
             submitted,
+            audio_custom_fallback_note,
         )
 
     def _sync_console_behavior_widgets(self) -> None:
@@ -34748,6 +35509,100 @@ class SettingsScreen(BaseAppScreen):
                     pass
         finally:
             self._syncing_console_os_notifications = False
+        self._syncing_console_audio_notifications = True
+        try:
+            env_note = self._console_audio_notifications_env_note_text()
+            try:
+                env_note_widget = self.query_one(
+                    "#settings-console-audio-notifications-env-note", Static
+                )
+                env_note_widget.update(env_note)
+                env_note_widget.display = bool(env_note)
+            except QueryError:
+                pass
+            for key, selector in (
+                ("enabled", "#settings-console-audio-notifications-enabled"),
+                (
+                    "suppress_during_speech",
+                    "#settings-console-audio-notifications-suppress-speech",
+                ),
+                ("run_finished", "#settings-console-audio-notifications-run-finished"),
+                ("run_failed", "#settings-console-audio-notifications-run-failed"),
+                ("ask_user", "#settings-console-audio-notifications-ask-user"),
+                (
+                    "needs_approval",
+                    "#settings-console-audio-notifications-needs-approval",
+                ),
+            ):
+                try:
+                    checkbox = self.query_one(selector, Checkbox)
+                    with checkbox.prevent(Checkbox.Changed):
+                        checkbox.value = bool(
+                            self._console_audio_notification_value(key)
+                        )
+                except QueryError:
+                    pass
+            audio_mode = str(self._console_audio_notification_value("mode") or "chime")
+            for selector, value in (
+                ("#settings-console-audio-notifications-mode", audio_mode),
+                (
+                    "#settings-console-audio-notifications-focus-policy",
+                    str(
+                        self._console_audio_notification_value("focus_policy")
+                        or "unfocused"
+                    ),
+                ),
+                (
+                    "#settings-console-audio-notifications-test-kind",
+                    self._audio_notification_preview_kind or "run_finished",
+                ),
+            ):
+                try:
+                    select = self.query_one(selector, Select)
+                    with select.prevent(Select.Changed):
+                        select.value = value
+                except QueryError:
+                    pass
+            try:
+                vol_input = self.query_one(
+                    "#settings-console-audio-notifications-volume", Input
+                )
+                with vol_input.prevent(Input.Changed):
+                    vol_input.value = self._format_audio_volume_percent(
+                        self._console_audio_notification_value("volume")
+                    )
+            except QueryError:
+                pass
+            try:
+                cooldown_input = self.query_one(
+                    "#settings-console-audio-notifications-cooldown", Input
+                )
+                with cooldown_input.prevent(Input.Changed):
+                    cooldown_input.value = self._format_audio_cooldown_seconds(
+                        self._console_audio_notification_value("cooldown_seconds")
+                    )
+            except QueryError:
+                pass
+            for (
+                field_key,
+                _label,
+                widget_id,
+            ) in CONSOLE_AUDIO_NOTIFICATION_CUSTOM_PATH_FIELDS:
+                try:
+                    path_input = self.query_one(f"#{widget_id}", Input)
+                    with path_input.prevent(Input.Changed):
+                        path_input.value = str(
+                            self._console_audio_notification_value(field_key) or ""
+                        )
+                except QueryError:
+                    pass
+            self._sync_console_audio_custom_field_state(audio_mode)
+            self._set_static_text(
+                "#settings-console-audio-notifications-test-result",
+                self._audio_notification_preview_result,
+            )
+        finally:
+            self._syncing_console_audio_notifications = False
         self._set_static_text(
             "#settings-console-behavior-result", self._console_behavior_result_text()
         )
