@@ -695,7 +695,7 @@ class _StdioJSONRPCConnection:
             if not sent:
                 # A cancelled lock acquisition wrote nothing. Once stdin.write
                 # started, an interrupted drain leaves delivery uncertain.
-                if observation.state == "uncertain" or isinstance(exc, asyncio.CancelledError):
+                if observation.state == "uncertain":
                     await self._settle_failed_request()
                 if isinstance(exc, TimeoutError):
                     raise TimeoutError(f"Timed out sending MCP request '{method}'") from exc

@@ -309,3 +309,23 @@ async def test_gateway_stop_while_post_returns_closes_local_response_before_firs
     finally:
         release.set()
         await stream.aclose()
+
+
+def test_local_response_lines_releases_pooled_response_on_early_break_without_close(
+    monkeypatch,
+):
+    import gc
+    from unittest.mock import Mock
+
+    response, _ = _wire_response(
+        monkeypatch,
+        'data: {"choices":[{"delta":{"content":"hello"}}]}\n\ndata: [DONE]\n\n',
+    )
+    response.close = Mock(wraps=response.close)
+    stream = _local_stream()
+    for line in stream:
+        if "hello" in line:
+            break
+    del stream
+    gc.collect()
+    response.close.assert_called_once_with()

@@ -135,6 +135,10 @@ class _LocalResponseLines(Iterator[str]):
             self.close()
             raise
         if self._closed:
+            try:
+                self._lines.close()
+            except ValueError:
+                pass
             raise StopIteration
         return line
 
@@ -152,6 +156,12 @@ class _LocalResponseLines(Iterator[str]):
                 # An active reader owns its generator frame until the closed
                 # response wakes it. A suspended reader can release it now.
                 pass
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
 
 
 def _refuse_a_refused_endpoint(

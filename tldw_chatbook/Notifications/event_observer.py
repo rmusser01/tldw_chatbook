@@ -107,12 +107,16 @@ async def _await_with_cancel(
         task.cancel()
         watcher.cancel()
         drained = asyncio.gather(task, watcher, return_exceptions=True)
-        try:
-            await asyncio.shield(drained)
-        except asyncio.CancelledError:
-            # A Textual worker can be cancelled during cooperative stream teardown.
-            await drained
-            raise
+        cancelled = False
+        while not drained.done():
+            try:
+                await asyncio.shield(drained)
+            except asyncio.CancelledError:
+                # A Textual worker can be cancelled repeatedly during cooperative
+                # stream teardown; keep draining before letting iterator.aclose run.
+                cancelled = True
+        if cancelled:
+            raise asyncio.CancelledError
 
 
 async def _maybe_await_with_cancel(

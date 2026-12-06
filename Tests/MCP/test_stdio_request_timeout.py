@@ -222,3 +222,39 @@ async def test_direct_deadline_covers_blocked_writer(phase, monkeypatch):
         if process.returncode is None:
             process.kill()
             await process.wait()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_request_while_waiting_on_write_lock_keeps_session():
+    """Cancelling before stdin.write wrote anything must not tear down the shared session."""
+    from tldw_chatbook.MCP.tool_results import MCPDispatchObservation
+
+    process = await _spawn_fixture()
+    connection = client_module._StdioJSONRPCConnection(process, client_name="cancel-lock-test")
+    await connection._write_lock.acquire()
+    observe = MCPDispatchObservation()
+    request = asyncio.create_task(
+        connection.request("ping", timeout_seconds=5.0, _dispatch=observe)
+    )
+    try:
+        await asyncio.sleep(0.05)
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        assert observe.state == "not_started"
+        assert connection._pending_requests == {}
+        assert not connection._reader_unavailable
+        assert process.returncode is None
+        connection._write_lock.release()
+        result = await connection.request("tools/call", {"name": "fast"}, timeout_seconds=2.0)
+        assert result["content"][0]["text"] == "fast final"
+    finally:
+        if connection._write_lock.locked():
+            connection._write_lock.release()
+        if not request.done():
+            request.cancel()
+        await asyncio.gather(request, return_exceptions=True)
+        await connection.close()
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
