@@ -162,19 +162,19 @@ class ProjectIndexService:
         )
 
     @contextmanager
-    def _store(self, key, *, cleanup_only=False):
+    def _store(self, key, *, opener=None):
         with self.registry_connection_scope(), self._store_owned(
-            key, cleanup_only=cleanup_only
+            key, opener or self._factory
         ) as store:
             yield store
 
     @contextmanager
-    def _store_owned(self, key, *, cleanup_only=False):
+    def _store_owned(self, key, opener):
         pin = self._retain(key)
         retired = True
         try:
             with self._bind(pin):
-                with self._opened_store(key, cleanup_only=cleanup_only) as store:
+                with self._opened_store(key, opener) as store:
                     yield store
         except ProjectIndexRetirementUnproven:
             retired = False
@@ -192,16 +192,17 @@ class ProjectIndexService:
     def _bind(pin):
         return pin.bind() if pin is not None else nullcontext()
 
+    def _open_cleanup(self, key):
+        return getattr(self._factory, "open_cleanup", self._factory)(key)
+
     @contextmanager
-    def _opened_store(self, key, *, cleanup_only=False):
+    def _opened_store(self, key, opener):
         if self._admission_closed():
             raise RuntimeError("project_index_closed")
-        opener = (
-            getattr(self._factory, "open_cleanup", self._factory)
-            if cleanup_only
-            else self._factory
-        )
         store = opener(key)
+        if store is None:
+            yield None
+            return
         try:
             store.status_cache_bytes = binding_bytes(self._binding_root(store))
             yield store
@@ -266,13 +267,58 @@ class ProjectIndexService:
         self, key: ProjectIndexKey
     ) -> tuple[ProjectIndexStatus, ProjectIndexPolicy, bool]:
         """Read exact management state without upgrading a validated legacy cache."""
-        with self._store(key, cleanup_only=True) as store:
+        with self._store(key, opener=self._open_cleanup) as store:
             status = self._status_from_store(store, key)
             with self._admitted(store, key) as authority:
                 if authority is None:
                     raise ValueError("authority_unavailable")
                 policy = store.policy(status.scope)
             return status, policy, store.schema_version < store._CURRENT_SCHEMA_VERSION
+
+    def inspection_snapshot(
+        self, key: ProjectIndexKey
+    ) -> tuple[ProjectIndexStatus, bool]:
+        """Read Console coverage under the live binding without changing the cache."""
+        def open_admitted(selected_key: ProjectIndexKey):
+            if self._reader(selected_key) is None:
+                raise ValueError("authority_unavailable")
+            return self._factory.open_inspection(selected_key)
+
+        with self._store(key, opener=open_admitted) as store:
+            unconfigured_bytes = (
+                self._factory.unconfigured_cache_bytes(key) if store is None else 0
+            )
+
+            def capture():
+                with self._fence(key) as authority:
+                    if authority is None:
+                        raise ValueError("authority_unavailable")
+                    if store is None:
+                        return ProjectIndexStatus.off(key, unconfigured_bytes)
+                    return store.load_status(
+                        key, authority_revision=authority.authority_revision
+                    )
+
+            status = capture()
+            if status.state == "Building" and status.job_id is not None:
+                # Only the native lifetime distinguishes an abandoned claim from
+                # another process's live writer. Inspection leaves either intact.
+                path = self._binding_root(store) / key.lifetime_name
+                try:
+                    lease = BindingLifetime.acquire(path, existing_only=True)
+                except LifetimeBusy:
+                    pass
+                else:
+                    try:
+                        status = capture()
+                        if status.state == "Building" and status.job_id is not None:
+                            status = replace(status, state="Interrupted")
+                    finally:
+                        self._close_capability(lease)
+            requires_upgrade = (
+                store is not None and store.schema_version < store._CURRENT_SCHEMA_VERSION
+            )
+            return status, requires_upgrade
 
     def _status_from_store(self, store, key):
         with self._admitted(store, key):
@@ -542,7 +588,7 @@ class ProjectIndexService:
                 raise RuntimeError("index_retirement_unproven") from run.error
 
     def _revoke(self, key, expected_scope, *, clear):
-        with self._store(key, cleanup_only=clear) as store:
+        with self._store(key, opener=self._open_cleanup if clear else self._factory) as store:
             # Serialize capture with _start's claim/dispatch interval, but never
             # hold either lock while signalling or joining native borrowers.
             with self._lock, self._fence(key) as authority:

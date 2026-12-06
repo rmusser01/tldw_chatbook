@@ -644,6 +644,7 @@ async def test_items_browse_settles_while_prompt_editor_remains_open(
         )
         monkeypatch.setattr(service, "browse_prompts", original_browse)
         retry_token = controller.result.request_token
+        await _wait_for_selector(screen, pilot, "#library-prompts-retry")
         screen.query_one("#library-prompts-retry", Button).press()
         await _wait_for_condition(
             pilot,

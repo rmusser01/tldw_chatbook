@@ -5,16 +5,18 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+from threading import Event
 
 import pytest
 from textual.css.query import NoMatches
-from textual.widgets import Button
+from textual.widgets import Button, Static
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
+from tldw_chatbook.Chat.attachment_core import PendingAttachment
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunState
 from tldw_chatbook.Chat.conversation_local_marks_service import (
     ConversationLocalMarksService,
@@ -35,7 +37,7 @@ from tldw_chatbook.Widgets.Console.console_workspace_tree import (
 from Tests.UI.consolidated_css import APP_STYLESHEETS
 
 
-pytestmark = pytest.mark.ui
+pytestmark = [pytest.mark.ui, pytest.mark.bootstrap_profile]
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,6 +47,16 @@ class _StyledConsoleHarness(ConsoleHarness):
     """Use the exact shipped CSS stack, not widget default CSS."""
 
     CSS_PATH = [str(path) for path in APP_STYLESHEETS]
+
+
+def _configured_console_app():
+    """Enable the native composer using the test profile's provider."""
+    return _build_test_app(
+        config_overrides={
+            "chat_defaults": {"provider": "openai", "model": "gpt-test"},
+            "api_settings": {"openai": {"api_key": "task-26042-scratch-key"}},
+        }
+    )
 
 
 def _scratch_tree_fingerprint(root: Path) -> tuple[tuple[str, str, str], ...]:
@@ -130,15 +142,26 @@ def _console_fingerprint(console, app) -> tuple[object, ...]:
         + tuple(row for group in section.groups for row in group.rows)
     )
     active = app.workspace_registry_service.get_active_workspace()
+    session_id = store.active_session_id
+    controller = console._console_chat_controller
+    decision = (
+        controller.pending_decision_projection(session_id)
+        if controller is not None and session_id is not None
+        else None
+    )
     return (
         active.workspace_id if active else None,
-        store.active_session_id,
+        session_id,
         console._current_console_conversation_id(),
-        composer.draft_text,
+        composer.draft_text(),
         composer._pending_attachment_label,
         console._task_resume_state.pending_approval,
         console._pending_console_launch_context,
         selections,
+        tuple(item.attachment_id for item in store.pending_attachments(session_id))
+        if session_id is not None
+        else (),
+        decision.decision_id if decision is not None else None,
     )
 
 
@@ -153,6 +176,80 @@ async def _seed_ready_console_transcript(console) -> None:
     )
     await console._sync_native_console_chat_ui()
     console._sync_console_transcript_guidance()
+
+
+async def _stage_console_inputs(
+    console, pilot, request: pytest.FixtureRequest, *, draft: str, filename: str,
+    approval_id: str, body: str,
+) -> None:
+    """Stage the inputs on the owners that project them when Console resumes."""
+    store = console._ensure_console_chat_store()
+    session = store.ensure_session()
+    composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+    store.set_session_draft(session.id, draft)
+    composer.load_draft(draft)
+    attachment = PendingAttachment(
+        file_path=filename,
+        display_name=filename,
+        file_type="text",
+        insert_mode="attachment",
+        data=b"x" * 1024,
+        mime_type="text/plain",
+        original_size=1024,
+    )
+    assert store.add_pending_attachment(session.id, attachment)
+    console._sync_console_control_bar()
+
+    controller = console._ensure_console_chat_controller()
+    rounds = controller._interrupt_host
+    run_id = f"run-{approval_id}"
+    tool_name = "mcp__example__inspect"
+    state = {
+        "session_id": session.id,
+        "run_id": run_id,
+        "event": Event(),
+        "names": (tool_name,),
+        "decisions": {},
+    }
+    assert rounds.register_round("approval", approval_id, state)
+    request.addfinalizer(lambda: rounds._revoke_tool_approval_rounds(run_id))
+    assert rounds._publish_pending_decision(
+        round_state=state,
+        payload={
+            "approval_id": approval_id,
+            "round_id": approval_id,
+            "session_id": session.id,
+            "body": body,
+            "calls": [
+                {
+                    "llm_name": tool_name,
+                    "server_key": "local:example",
+                    "tool_name": "inspect",
+                    "arguments": {},
+                    "reason": "ask",
+                    "options": ["approve_once", "deny"],
+                }
+            ],
+        },
+        decision_type="approval",
+        decision_id=approval_id,
+        timeout_seconds=0,
+        retained_store=rounds.payloads["approval"],
+    )
+    controller.project_pending_decision_for_active_session()
+
+    for _ in range(100):
+        if composer._pending_attachment_label == attachment.label:
+            break
+        await pilot.pause(0.02)
+    assert store.pending_attachments(session.id) == [attachment]
+    assert store.session_draft(session.id) == composer.draft_text() == draft
+    assert composer._pending_attachment_label == f"{filename} · 1 KB"
+    approval = console._task_resume_state.pending_approval
+    assert approval is not None
+    assert (approval["round_id"], approval["session_id"], approval["body"]) == (
+        approval_id, session.id, body
+    )
 
 
 async def _open_navigate_and_dismiss(host, pilot, button: Button) -> ConsoleWorkspaceFilesModal:
@@ -273,15 +370,10 @@ async def _ensure_rail_section_open(console, pilot, section_id: str) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", ((80, 24), (100, 30), (120, 40), (160, 50)))
 async def test_shipped_css_four_size_routes_keep_read_only_console_fingerprint(
-    tmp_path: Path, size: tuple[int, int]
+    tmp_path: Path, size: tuple[int, int], request: pytest.FixtureRequest
 ) -> None:
     """Actual clicks cover both routes, escaped filtering, paging, and safe return."""
-    app = _build_test_app(
-        config_overrides={
-            "chat_defaults": {"provider": "openai", "model": "gpt-test"},
-            "api_settings": {"openai": {"api_key": "task-26042-scratch-key"}},
-        }
-    )
+    app = _configured_console_app()
     service = app.workspace_registry_service
     active_root = tmp_path / "active-root"
     other_root = tmp_path / "other-root"
@@ -305,10 +397,13 @@ async def test_shipped_css_four_size_routes_keep_read_only_console_fingerprint(
         await _wait_for_selector(console, pilot, "#console-workspace-files-open")
         await _seed_ready_console_transcript(console)
         await pilot.pause()
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        composer.load_draft("unchanged scratch draft")
-        composer.set_pending_attachment_label("scratch-attachment.txt · 1 KB")
-        console._set_console_pending_approval({"approval_id": "scratch-approval", "body": "private"})
+        await _stage_console_inputs(
+            console, pilot, request,
+            draft="unchanged scratch draft",
+            filename="scratch-attachment.txt",
+            approval_id="scratch-approval",
+            body="private",
+        )
         if size[0] >= 84:
             await _ensure_workspace_rail_open(console, pilot)
             await _ensure_rail_section_open(console, pilot, "workspace")
@@ -335,6 +430,12 @@ async def test_shipped_css_four_size_routes_keep_read_only_console_fingerprint(
             assert active_button is not None
             await _reveal_and_click_files_button(console, pilot, active_button)
         modal = await _wait_for_files_modal(host, pilot)
+        index_status = modal.query_one("#console-workspace-files-index-status", Static)
+        for _ in range(100):
+            if "Keyword index: Off" in str(index_status.render()):
+                break
+            await pilot.pause(0.02)
+        assert "Keyword index: Off" in str(index_status.render())
         assert modal.inspected_workspace_id == "ws-active"
         assert modal.query_one("#console-workspace-files-back", Button).can_focus
         assert modal.query_one("#console-workspace-files-details", Button).can_focus
@@ -444,10 +545,10 @@ async def test_files_action_refuses_below_minimum_without_context_mutation() -> 
 
 @pytest.mark.asyncio
 async def test_two_named_workspace_files_routes_preserve_complete_console_fingerprint(
-    tmp_path: Path,
+    tmp_path: Path, request: pytest.FixtureRequest,
 ) -> None:
     """Both real Files entry points inspect without activating or mutating Console."""
-    app = _build_test_app()
+    app = _configured_console_app()
     service = app.workspace_registry_service
     _install_named_workspace_with_folder(
         service, "ws-active", "Active named workspace", tmp_path / "active"
@@ -464,11 +565,12 @@ async def test_two_named_workspace_files_routes_preserve_complete_console_finger
         await _seed_ready_console_transcript(console)
         await _ensure_workspace_rail_open(console, pilot)
         await _ensure_rail_section_open(console, pilot, "workspace")
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        composer.load_draft("draft remains exactly here")
-        composer.set_pending_attachment_label("evidence.txt · 1 KB")
-        console._set_console_pending_approval(
-            {"approval_id": "approval-immutable", "body": "approval body stays local"}
+        await _stage_console_inputs(
+            console, pilot, request,
+            draft="draft remains exactly here",
+            filename="evidence.txt",
+            approval_id="approval-immutable",
+            body="approval body stays local",
         )
         before = _console_fingerprint(console, app)
 

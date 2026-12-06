@@ -419,8 +419,9 @@ _SQLITE_OWNER_POLICIES = {
     ),
     "db.workspace_project_index": SQLiteOwnerPolicy(
         "tldw_chatbook/DB/Workspace_Project_Index_DB",
-        _PRIVATE_FILE,
+        _PRIVATE_AND_READ_ONLY,
         "Rebuildable per-binding keyword cache; excluded from backup and sync.",
+        preserve_read_only_source_mode=True,
     ),
     "db.rag_indexing": SQLiteOwnerPolicy(
         "tldw_chatbook/DB/RAG_Indexing_DB",

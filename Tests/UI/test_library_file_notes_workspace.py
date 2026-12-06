@@ -4476,6 +4476,16 @@ async def test_wide_files_source_switch_restores_database_browse_receipt(
                 "_restore_library_notes_settled_focus",
                 lambda *args: pending.append(args),
             )
+        if entry == "newer-items-scroll":
+            # The returning Items pane can take a wheel before Textual delivers
+            # the filter's after-refresh focus sample.
+            record_focus = controller_type._record_library_notes_focus_interaction
+            pending_focus = []
+            monkeypatch.setattr(
+                controller_type,
+                "_record_library_notes_focus_interaction",
+                lambda *args: pending_focus.append(args),
+            )
         assert await pilot.click("#library-notes-source-database")
         await _wait_for_condition(
             pilot,
@@ -4527,6 +4537,8 @@ async def test_wide_files_source_switch_restores_database_browse_receipt(
                 lambda: owner.scroll_y == expected_list_scroll,
                 message="The wheel did not scroll the visible Items pane beside the editor.",
             )
+            for callback_args in pending_focus:
+                record_focus(*callback_args)
             for callback_args in pending:
                 restore(*callback_args)
             await pilot.pause()

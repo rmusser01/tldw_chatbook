@@ -1,7 +1,9 @@
 """Atomic derived cache, durable scope and writer ownership contracts."""
 
 from dataclasses import replace
+import os
 import sqlite3
+import stat
 import unicodedata
 
 import pytest
@@ -687,6 +689,60 @@ def _legacy_v2_cache(tmp_path):
     path = store.db_path
     store.close_native()
     return path, key, scope, claim
+
+
+def test_inspection_of_v2_cache_requires_current_authority_and_preserves_bytes(tmp_path):
+    from tldw_chatbook.DB.Workspace_Project_Index_DB import WorkspaceProjectIndexDB
+
+    path, key, scope, _ = _legacy_v2_cache(tmp_path)
+    # This fixture seeds at the store boundary. Qualify a real registry witness
+    # as the service does when enabling or refreshing a binding.
+    existing = WorkspaceProjectIndexDB(path, cleanup_only=True)
+    try:
+        existing.reconcile_authority(key, 1)
+    finally:
+        existing.close_native()
+    if os.name == "posix":
+        path.chmod(0o400)
+    original = path.read_bytes()
+    inspection = WorkspaceProjectIndexDB(path, inspection_only=True)
+    try:
+        assert inspection.schema_version == 2
+        assert inspection.load_status(key, authority_revision=1).scope == scope
+        with pytest.raises(ValueError, match="authority_changed"):
+            inspection.load_status(key, authority_revision=2)
+        with (
+            inspection.connection() as conn,
+            pytest.raises(sqlite3.OperationalError, match="readonly"),
+        ):
+            conn.execute("UPDATE control SET state='Off'")
+    finally:
+        inspection.close_native()
+    assert path.read_bytes() == original
+    if os.name == "posix":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o400
+        path.chmod(0o644)
+        with pytest.raises(ValueError, match="index_cache_permissions"):
+            WorkspaceProjectIndexDB(path, inspection_only=True)
+        assert stat.S_IMODE(path.stat().st_mode) == 0o644
+
+
+def test_inspection_refuses_an_unexpected_wal_store_without_creating_sidecars(tmp_path):
+    from tldw_chatbook.DB.Workspace_Project_Index_DB import WorkspaceProjectIndexDB
+
+    store = open_index_store(tmp_path)
+    path = store.db_path
+    try:
+        with store.connection() as conn:
+            assert conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    finally:
+        store.close_native()
+    original = {item.name: item.read_bytes() for item in path.parent.iterdir() if item.is_file()}
+    assert f"{path.name}-shm" not in original
+    assert f"{path.name}-wal" not in original
+    with pytest.raises((ValueError, sqlite3.OperationalError)):
+        WorkspaceProjectIndexDB(path, inspection_only=True)
+    assert {item.name: item.read_bytes() for item in path.parent.iterdir() if item.is_file()} == original
 
 
 def test_v3_migration_preserves_state_backfills_paths_and_cleanup_skips_allocation(
