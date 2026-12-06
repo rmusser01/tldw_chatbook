@@ -198,7 +198,9 @@ def current_workflow_execution_local_tools(registry, allowed, local_provider):
             prepared.borrow_preparation(prepared.runtime)
             prepared.check()
             return tuple(
-                name for name, _spec in specs if authorization.permits_name(name)
+                name
+                for name, _spec in specs
+                if name in allowed and authorization.permits_name(name)
             )
     return ()
 

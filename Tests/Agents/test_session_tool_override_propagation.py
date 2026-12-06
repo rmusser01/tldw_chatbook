@@ -612,6 +612,152 @@ def test_tool_surface_memory_retains_pre_override_catalog_across_off_on_toggles(
         store.persistence.db.close_connection()
 
 
+def test_shared_registry_mcp_filtered_and_remembered_when_mcp_provider_is_none(tmp_path):
+    from tldw_chatbook.Chat.console_tool_surface_preview import capture_tool_surface_inputs
+
+    store = persisted_console_store(db_path=tmp_path / "chat.db")
+    runs_db = AgentRunsDB(tmp_path / "runs.db")
+    try:
+        session = store.create_session(session_id="s-shared-mcp", workspace_id="w1")
+        shared_reg = ToolCatalogRegistry()
+        shared_reg.register_provider(BuiltinToolProvider())
+        mcp_provider = _build_mcp_provider()
+        shared_reg.register_provider(mcp_provider)
+        res = provider_resolution(provider="openai", model="gpt-4o", context_window=128_000)
+        bridge = ConsoleAgentBridge(
+            agent_runs_db=runs_db,
+            store=store,
+            provider_gateway=SimpleNamespace(),
+            registry=shared_reg,
+        )
+        shared_allowed = ("get_current_datetime", "mcp__srv__search", "mcp__srv__fetch")
+        disabled = frozenset({"mcp:local:srv::search"})
+        store.set_tool_overrides(
+            session.id,
+            ConsoleSessionToolOverrides(
+                disabled_tools=disabled,
+                revision=1,
+                read_status=ToolOverrideReadStatus.VALID,
+            ),
+            expected_revision=0,
+        )
+
+        # 1) fresh=False (`_compose_first_request_catalog` else branch with mcp_provider=None)
+        plan = build_console_first_request_plan(
+            shared_registry=shared_reg,
+            shared_allowed_tools=shared_allowed,
+            context={},
+            skills_present=False,
+            mcp_provider=None,
+            builtin_gate=None,
+            local_provider=None,
+            library_provider=None,
+            library_authority=None,
+            workspace_id="w1",
+            ephemeral=False,
+            diff_sink=None,
+            scratch_root=None,
+            scratch_lease=None,
+            resolution=res,
+            fallback_model="gpt-4o",
+            session_system_prompt="base",
+            native_tools=True,
+            turn_skill_bindings=(),
+            turn_bundle_block="",
+            install_skill_enabled=False,
+            run_skill_script_enabled=False,
+            agent_messages=[{"role": "user", "content": "hi"}],
+            session_disabled_tools=disabled,
+            light_surface=False,
+        )
+        assert "mcp__srv__search" not in plan.allowed_tools
+        assert "mcp__srv__fetch" in plan.allowed_tools
+
+        surface_inputs = plan.tool_surface_inputs()
+        assert surface_inputs.mcp_tool_ids == {
+            "mcp__srv__search": "mcp:local:srv::search",
+            "mcp__srv__fetch": "mcp:local:srv::fetch",
+        }
+        bridge._remember_tool_surface(session.id, plan, light_surface=False)
+
+        off_names = {
+            t["function"]["name"]
+            for t in bridge.preview_tool_surface(
+                res, session_id=session.id, messages=[{"role": "user", "content": "next"}]
+            ).tools
+        }
+        assert "mcp__srv__search" not in off_names
+        assert "mcp__srv__fetch" in off_names
+
+        store.set_tool_overrides(
+            session.id,
+            ConsoleSessionToolOverrides(
+                disabled_tools=frozenset(),
+                revision=2,
+                read_status=ToolOverrideReadStatus.ABSENT,
+            ),
+            expected_revision=1,
+        )
+        on_names = {
+            t["function"]["name"]
+            for t in bridge.preview_tool_surface(
+                res, session_id=session.id, messages=[{"role": "user", "content": "next"}]
+            ).tools
+        }
+        assert {"mcp__srv__search", "mcp__srv__fetch"}.issubset(on_names)
+
+        # 2) _catalog supplied branch with mcp_provider=None
+        plan_with_catalog = build_console_first_request_plan(
+            shared_registry=shared_reg,
+            shared_allowed_tools=shared_allowed,
+            context={},
+            skills_present=False,
+            mcp_provider=None,
+            builtin_gate=None,
+            local_provider=None,
+            library_provider=None,
+            library_authority=None,
+            workspace_id="w1",
+            ephemeral=False,
+            diff_sink=None,
+            scratch_root=None,
+            scratch_lease=None,
+            resolution=res,
+            fallback_model="gpt-4o",
+            session_system_prompt="base",
+            native_tools=True,
+            turn_skill_bindings=(),
+            turn_bundle_block="",
+            install_skill_enabled=False,
+            run_skill_script_enabled=False,
+            agent_messages=[{"role": "user", "content": "hi"}],
+            session_disabled_tools=disabled,
+            light_surface=False,
+            _catalog=(shared_reg, shared_allowed, ("get_current_datetime",), (), frozenset()),
+        )
+        assert "mcp__srv__search" not in plan_with_catalog.allowed_tools
+        assert "mcp__srv__fetch" in plan_with_catalog.allowed_tools
+
+        # 3) capture_tool_surface_inputs light_surface path with mcp_provider=None
+        light_inputs = capture_tool_surface_inputs(
+            shared_reg,
+            (),
+            plan.config,
+            {},
+            mcp_provider=None,
+            user_source_names=("mcp__srv__search", "mcp__srv__fetch"),
+            user_mcp_names=("mcp__srv__search", "mcp__srv__fetch"),
+            light_surface=True,
+        )
+        assert light_inputs.mcp_tool_ids == {
+            "mcp__srv__search": "mcp:local:srv::search",
+            "mcp__srv__fetch": "mcp:local:srv::fetch",
+        }
+    finally:
+        runs_db.close()
+        store.persistence.db.close_connection()
+
+
 # ---------------------------------------------------------------------------
 # 3. Fresh Subagent Propagation (agent_native_execution.py)
 # ---------------------------------------------------------------------------
@@ -1329,9 +1475,11 @@ def test_current_workflow_execution_local_tools_keeps_remaining_tools_when_subse
     prepared.task_id = "task-1"
     prepared.authorization = auth
     prepared.configuration = SimpleNamespace(
-        disabled_tools=frozenset({"builtin:calculator"})
+        disabled_tools=frozenset({"builtin:calculator", "local:fs_write"})
     )
-    prepared.local_providers = {local_provider: ([("fs_read", None)], (), ())}
+    prepared.local_providers = {
+        local_provider: ([("fs_read", None), ("fs_write", None)], (), ())
+    }
     prepared.borrow_preparation = lambda *_args: None
     prepared.check = lambda *_args: None
 
@@ -1340,7 +1488,10 @@ def test_current_workflow_execution_local_tools_keeps_remaining_tools_when_subse
     object.__setattr__(
         auth,
         "task",
-        SimpleNamespace(allowed_tools=("fs_read", "calculator"), execution_mode="scoped"),
+        SimpleNamespace(
+            allowed_tools=("fs_read", "fs_write", "calculator"),
+            execution_mode="scoped",
+        ),
     )
     object.__setattr__(
         auth,
@@ -1351,6 +1502,12 @@ def test_current_workflow_execution_local_tools_keeps_remaining_tools_when_subse
                 "local:fs_read",
                 local_provider,
                 local_provider.load_schema("local:fs_read"),
+            ),
+            (
+                "fs_write",
+                "local:fs_write",
+                local_provider,
+                local_provider.load_schema("local:fs_write"),
             ),
         ),
     )

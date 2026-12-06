@@ -4587,7 +4587,7 @@ def _compose_first_request_catalog(
             from .console_tool_override_enforcement import narrow_catalog_names_by_disabled_tools
             allowed_tools, builtin_names, local_names, _, _ = narrow_catalog_names_by_disabled_tools(
                 registry, allowed_tools, builtin_names, local_names,
-                session_disabled_tools, mcp_provider=mcp_provider,
+                session_disabled_tools, mcp_provider=mcp_provider or registry,
             )
     allowed_set = frozenset(allowed_tools)
     skill_names = (
@@ -4764,7 +4764,7 @@ def build_console_first_request_plan(
         from .console_tool_override_enforcement import narrow_catalog_and_skills_by_disabled_tools
         allowed_tools, builtin_names, local_names, skill_names = narrow_catalog_and_skills_by_disabled_tools(
             registry, allowed_tools, builtin_names, local_names,
-            skill_names, session_disabled_tools, mcp_provider=mcp_provider,
+            skill_names, session_disabled_tools, mcp_provider=mcp_provider or registry,
         )
     user_source_names: tuple[str, ...] = ()
     pre_user_source_names: tuple[str, ...] = ()

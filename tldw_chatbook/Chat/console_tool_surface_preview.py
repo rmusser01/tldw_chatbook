@@ -1002,7 +1002,7 @@ def capture_tool_surface_inputs(
                             continue
             except Exception:  # noqa: BLE001
                 pass
-        mcp_ids = collect_mcp_hub_tool_ids(mcp_provider, user_mcp_names)
+        mcp_ids = collect_mcp_hub_tool_ids(mcp_provider or registry, user_mcp_names)
         return ToolSurfacePlanInputs(
             catalog=SchemaCatalog(pairs),
             allowed_tools=tuple(user_source_names),
@@ -1026,7 +1026,7 @@ def capture_tool_surface_inputs(
             extra_pairs = []
         if extra_pairs:
             catalog = catalog.merge_entries(extra_pairs)
-    mcp_ids = collect_mcp_hub_tool_ids(mcp_provider, allowed_tools)
+    mcp_ids = collect_mcp_hub_tool_ids(mcp_provider or registry, allowed_tools)
     return ToolSurfacePlanInputs(
         catalog=catalog,
         allowed_tools=allowed_tools,
