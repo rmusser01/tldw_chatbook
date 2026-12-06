@@ -21,6 +21,8 @@ class VoiceProfileDialog(ModalScreen):
     Modal dialog for creating or editing voice profiles.
     """
 
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
     DEFAULT_CSS = """
     VoiceProfileDialog {
         align: center middle;
@@ -176,6 +178,7 @@ class VoiceProfileDialog(ModalScreen):
                 yield Select(
                     options=languages,
                     value=language,
+                    allow_blank=False,
                     id="language-select",
                 )
 
@@ -222,6 +225,10 @@ class VoiceProfileDialog(ModalScreen):
         """Focus on the first input when mounted"""
         if not self.is_edit_mode:
             self.query_one("#profile-name-input", Input).focus()
+
+    def action_cancel(self) -> None:
+        """Dismiss the dialog without saving."""
+        self.dismiss(None)
 
     async def on_button_pressed(self, event: Button.Pressed) -> None:
         """Handle button presses"""

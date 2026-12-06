@@ -477,8 +477,12 @@ Tags: {", ".join(profile["tags"]) if profile["tags"] else "None"}
         self.query_one("#edit-profile-btn", Button).disabled = not (
             has_selection and callable(getattr(manager, "update_profile", None))
         )
-        self.query_one("#delete-profile-btn", Button).disabled = not has_selection
-        self.query_one("#export-profile-btn", Button).disabled = not has_selection
+        self.query_one("#delete-profile-btn", Button).disabled = not (
+            has_selection and manager is not None
+        )
+        self.query_one("#export-profile-btn", Button).disabled = not (
+            has_selection and manager is not None
+        )
 
     def _reset_backend_to_higgs(self) -> None:
         """Reset backend select to higgs"""
@@ -597,9 +601,20 @@ Tags: {", ".join(profile["tags"]) if profile["tags"] else "None"}
         backend = self.current_backend
         manager = self.backend_managers.get(backend)
         name = self.selected_profile
-        if not name or manager is None:
+        if not name or not callable(getattr(manager, "update_profile", None)):
             return
-        profile = await asyncio.to_thread(manager.get_profile, name)
+        try:
+            profile = await asyncio.to_thread(manager.get_profile, name)
+        except Exception as exc:
+            if self.is_mounted:
+                self.notify(
+                    f"Failed to load voice profile: {exc}",
+                    severity="error",
+                    markup=False,
+                )
+            return
+        if not self.is_mounted:
+            return
         if profile is None:
             self.notify("The selected voice profile is unavailable", severity="warning")
             return
@@ -728,7 +743,11 @@ Tags: {", ".join(profile["tags"]) if profile["tags"] else "None"}
     ) -> None:
         """Keep manager file work off the UI loop and refresh the visible list on success."""
         success, message = await asyncio.to_thread(operation, *args, **kwargs)
-        self.notify(message, severity="information" if success else "error")
+        if not self.is_mounted:
+            return
+        self.notify(
+            message, severity="information" if success else "error", markup=False
+        )
         if success and refresh:
             self._load_profiles()
 

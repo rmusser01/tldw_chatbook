@@ -106,7 +106,10 @@ async def test_selected_profile_action_resolves_once_and_returns_to_view(
         }.get(action, EnhancedFileOpen)
         screen = await mounted_dialog(pilot, dialog_type)
         if cancel:
-            screen.dismiss(None)
+            if action == "edit":
+                await pilot.press("escape")
+            else:
+                screen.dismiss(None)
             await pilot.pause()
             assert app.screen is origin
             assert app.focused is button
