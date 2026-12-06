@@ -459,8 +459,8 @@ async def resolve_scope_for_session(
 
     Both cases end retrieval; only the empty-scope short-circuit's cause is
     used to give the user an honest, distinguishable notice. This mirrors
-    the caller-side EMPTY handling ``get_rag_context_for_chat`` already has
-    for a configured-but-nothing-left scope.
+    the caller-side EMPTY handling task-5 introduced for a
+    configured-but-nothing-left scope.
 
     Both DB reads apply the same in-memory-connection guard (PR #747
     review, extended here to the workspace registry's own DB): in-memory
