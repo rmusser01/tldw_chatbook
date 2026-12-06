@@ -484,7 +484,9 @@ def _read_mcp_and_permission_state(
         dict(mcp_builtin_inventory) if mcp_builtin_inventory is not None else None
     )
     resolved_mcp_error = mcp_error
-    permission_unreadable = False
+    permission_unreadable = bool(
+        service is None and resolved_mcp_error is not None and permission_payload is None
+    )
 
     if service is None:
         return (
@@ -2049,11 +2051,17 @@ def build_console_tool_inventory(
     )
 
     active_overrides = overrides or ConsoleSessionToolOverrides()
-    service = (
-        unified_mcp_service
-        if unified_mcp_service is not None
-        else getattr(app, "unified_mcp_service", None)
-    )
+    effective_mcp_error = mcp_error
+    if effective_mcp_error is not None:
+        service = None
+        captured_mcp = None
+    else:
+        service = (
+            unified_mcp_service
+            if unified_mcp_service is not None
+            else getattr(app, "unified_mcp_service", None)
+        )
+        captured_mcp = _captured_mcp_sources
     shell_runtime = (
         raw_cli_runtime
         if raw_cli_runtime is not None
@@ -2108,14 +2116,14 @@ def build_console_tool_inventory(
         else bool(normalized_roots)
     )
 
-    captured_mcp = _captured_mcp_sources
-    effective_mcp_error = mcp_error
     if captured_mcp is None and service is not None and effective_mcp_error is None:
         captured_mcp, capture_degraded = _capture_mcp_sources(
             service, capture_catalog=False
         )
         if capture_degraded:
             effective_mcp_error = _DEGRADED_GROUP_NOTICE
+            service = None
+            captured_mcp = None
 
     (
         resolved_kill_switch,
@@ -2125,7 +2133,7 @@ def build_console_tool_inventory(
         resolved_mcp_error,
         permission_unreadable,
     ) = _read_mcp_and_permission_state(
-        None if effective_mcp_error is not None and service is not None and captured_mcp is None else service,
+        None if effective_mcp_error is not None else service,
         permission_payload=permission_payload,
         kill_switch=kill_switch,
         mcp_records=mcp_records,
@@ -2133,10 +2141,12 @@ def build_console_tool_inventory(
         mcp_error=effective_mcp_error,
         captured_sources=captured_mcp,
     )
+    downstream_service = None if resolved_mcp_error is not None else service
+    downstream_captured = None if resolved_mcp_error is not None else captured_mcp
 
     local_group, local_names, local_degraded = _build_local_group(
-        service=service,
-        captured_sources=captured_mcp,
+        service=downstream_service,
+        captured_sources=downstream_captured,
         permission_payload=resolved_payload,
         permission_unreadable=permission_unreadable,
         profile_id=profile_id,
@@ -2207,8 +2217,8 @@ def build_console_tool_inventory(
     )
 
     mcp_groups, mcp_degraded = _build_mcp_groups(
-        service=service,
-        captured_sources=captured_mcp,
+        service=downstream_service,
+        captured_sources=downstream_captured,
         permission_payload=resolved_payload,
         permission_unreadable=permission_unreadable,
         profile_id=profile_id,
@@ -2383,6 +2393,7 @@ async def gather_console_tool_inventory(
                     )
                     resolved_mcp_error = _DEGRADED_GROUP_NOTICE
 
+        mcp_degraded_now = mcp_degraded_now or (resolved_mcp_error is not None)
         return build_console_tool_inventory(
             app=app,
             session_id=session_id,

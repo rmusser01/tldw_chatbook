@@ -999,3 +999,77 @@ def test_controller_unavailable_summary_and_post_reset_corrupt_gather_overlay():
     assert ctrl.snapshot.override_read_status is ToolOverrideReadStatus.VALID
     assert ctrl.snapshot.warnings == ()
     assert ctrl.collapsed_header_summary(None) == "2/2 active"
+
+
+def test_degraded_mcp_via_app_does_not_fallback_to_unguarded_effective_tool_states(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from tldw_chatbook.MCP import console_snapshot
+
+    class _CountingMCPService(_FakeMCPService):
+        def __init__(self) -> None:
+            super().__init__()
+            self.effective_calls = 0
+
+        def effective_tool_states(self, tools, *, profile_id: str = "default"):
+            self.effective_calls += 1
+            return super().effective_tool_states(tools, profile_id=profile_id)
+
+    class _AbortingCaptured:
+        def __init__(self, svc, *, capture_catalog: bool = False) -> None:
+            self.service = svc
+            self.capture_catalog = capture_catalog
+            self.catalog_callback = svc.local_external_catalog
+            self.calls = 0
+
+        def require_current(self) -> None:
+            self.calls += 1
+            if self.calls >= 2:
+                raise RecoveryRequired("mcp_source_selection_changed")
+
+    monkeypatch.setattr(
+        console_snapshot, "standard_console_catalog_sources", lambda _svc: True
+    )
+    monkeypatch.setattr(console_snapshot, "_CapturedSources", _AbortingCaptured)
+
+    svc = _CountingMCPService()
+    app = SimpleNamespace(unified_mcp_service=svc)
+
+    async def _run() -> ConsoleToolInventorySnapshot:
+        reads: set = set()
+        snap = await gather_console_tool_inventory(
+            app=app,
+            preparation_reads=reads,
+            creator=object(),
+            session_id="sess-app-degrade",
+            tools_config=_base_tools_cfg(),
+            admitted_roots=("repo",),
+            any_write_binding=True,
+        )
+        assert reads == set()
+        return snap
+
+    snap = asyncio.run(_run())
+    assert svc.effective_calls == 0
+    assert snap.status == "partial"
+    assert "Permission store could not be read; verdicts shown as unknown." in snap.warnings
+    items = _items_by_id(snap)
+    assert items["local:fs_read"].permission_verdict == "unknown"
+    assert items["local:fs_read"].permission_origin == "unavailable"
+    assert items["builtin:read_file"].permission_verdict == "unknown"
+
+    # Direct build_console_tool_inventory with app + mcp_error also must not fall back to app.unified_mcp_service.
+    svc2 = _CountingMCPService()
+    snap2 = build_console_tool_inventory(
+        app=SimpleNamespace(unified_mcp_service=svc2),
+        mcp_error="Unavailable — retry",
+        tools_config=_base_tools_cfg(),
+        admitted_roots=("repo",),
+        any_write_binding=True,
+    )
+    assert svc2.effective_calls == 0
+    assert snap2.status == "partial"
+    assert _items_by_id(snap2)["local:fs_read"].permission_verdict == "unknown"
+    assert _items_by_id(snap2)["local:fs_read"].permission_origin == "unavailable"
