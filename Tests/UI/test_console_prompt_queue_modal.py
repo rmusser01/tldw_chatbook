@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from textual.app import App
 from textual.widgets import Button, Static, TextArea
@@ -41,6 +43,10 @@ class _QueueFacade:
                 expected_revision=snapshot.revision,
             )
         self.read_calls: list[tuple[str, str, int]] = []
+        self.edit_calls = 0
+        self.edit_gate: asyncio.Event | None = None
+        self.edit_started = asyncio.Event()
+        self.edit_override = None
         self.recover_calls: list[tuple[str, str, int, int | None]] = []
 
     def snapshot(self, session_id: str):
@@ -60,9 +66,15 @@ class _QueueFacade:
             expected_revision=expected_revision,
         )
 
-    def edit_waiting(
+    async def edit_waiting(
         self, session_id: str, entry_id: str, *, text: str, expected_revision: int
     ):
+        self.edit_calls += 1
+        if self.edit_gate is not None:
+            self.edit_started.set()
+            await self.edit_gate.wait()
+        if self.edit_override is not None:
+            return self.edit_override(self.registry.snapshot(session_id))
         return self.registry.edit(
             session_id,
             entry_id=entry_id,
@@ -179,6 +191,70 @@ async def test_manager_rejects_unsafe_edited_prompt_at_ui_boundary() -> None:
         assert after.entries[0] is first_entry
         feedback = modal.query_one("#console-prompt-queue-manager-feedback", Static)
         assert "Prompt blocked" in str(feedback.renderable)
+
+
+@pytest.mark.asyncio
+async def test_refused_edit_capture_keeps_manager_text_and_warns() -> None:
+    """TASK-42950 AC#2 at the modal: a refused capture is recoverable."""
+    facade = _QueueFacade()
+    facade.edit_override = lambda snap: PromptQueueMutationResult(
+        QueueMutationStatus.INVALID, snap, detail="Source changed; try Save again."
+    )
+    snapshot = facade.snapshot("pinned-session")
+    app = App()
+    async with app.run_test(size=(80, 24)) as pilot:
+        modal = ConsolePromptQueueModal(
+            session_id="pinned-session",
+            revision=snapshot.revision,
+            queue_controller=facade,
+        )
+        app.push_screen(modal)
+        await pilot.pause()
+        await pilot.click("#console-prompt-queue-edit")
+        editor = modal.query_one("#console-prompt-queue-edit-input", TextArea)
+        editor.text = "typed text"
+        await pilot.click("#console-prompt-queue-save")
+        await pilot.pause()
+
+        assert app.screen is modal
+        assert editor.text == "typed text"
+        feedback = modal.query_one("#console-prompt-queue-manager-feedback", Static)
+        assert "Source changed" in str(feedback.renderable)
+        assert feedback.has_class("-warning")
+
+
+@pytest.mark.asyncio
+async def test_slow_edit_save_does_not_block_close_or_a_second_save() -> None:
+    """TASK-42950: the save runs off the manager's pump."""
+    facade = _QueueFacade()
+    facade.edit_gate = asyncio.Event()
+    snapshot = facade.snapshot("pinned-session")
+    app = App()
+    async with app.run_test(size=(80, 24)) as pilot:
+        modal = ConsolePromptQueueModal(
+            session_id="pinned-session",
+            revision=snapshot.revision,
+            queue_controller=facade,
+        )
+        app.push_screen(modal)
+        await pilot.pause()
+        await pilot.click("#console-prompt-queue-edit")
+        modal.query_one("#console-prompt-queue-edit-input", TextArea).text = "new"
+        await pilot.click("#console-prompt-queue-save")
+        await asyncio.wait_for(facade.edit_started.wait(), 5)
+        await pilot.click("#console-prompt-queue-save")
+        await pilot.pause()
+        assert facade.edit_calls == 1
+        # The pump is free: Close is processed while the capture is parked.
+        await pilot.click("#console-prompt-queue-close")
+        await pilot.pause()
+        assert app.screen is not modal
+        # Releasing the parked capture after the manager closed must not raise
+        # or write into it.
+        facade.edit_gate.set()
+        await pilot.pause()
+        assert app.screen is not modal
+        assert not modal.is_attached
 
 
 @pytest.mark.asyncio

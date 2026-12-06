@@ -184,6 +184,7 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         #: clean (navigation would discard text the save path also
         #: refuses, leaving the user no copy).
         self._editing_baseline_text: str | None = None
+        self._saving = False
         self._reviewed_context_epoch: int | None = None
         self._render_key: tuple[Any, ...] | None = None
 
@@ -549,7 +550,13 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         handler = handlers.get(button_id)
         if button_id == "console-prompt-queue-save":
             event.stop()
-            await self._save_edit()
+            # Off the pump: the capture can wait (TASK-42950), and Close,
+            # Escape must stay live meanwhile. Closing cancels the worker
+            # before it writes anything.
+            if not self._saving:
+                self.run_worker(
+                    self._save_edit(), group="console-prompt-queue-save"
+                )
         elif handler is not None:
             event.stop()
             handler()
@@ -692,7 +699,17 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         edit.focus()
 
     async def _save_edit(self) -> None:
-        if self._editing_entry_id is None:
+        if self._editing_entry_id is None or self._saving:
+            return
+        self._saving = True
+        try:
+            await self._save_edit_locked()
+        finally:
+            self._saving = False
+
+    async def _save_edit_locked(self) -> None:
+        entry_id = self._editing_entry_id
+        if entry_id is None:
             return
         edit = self.query_one("#console-prompt-queue-edit-input", TextArea)
         if not validate_text_input(
@@ -705,13 +722,16 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
                 warning=True,
             )
             return
+        text = edit.text
         result = await self._queue_controller.edit_waiting(
             self.session_id,
-            self._editing_entry_id,
-            text=edit.text,
+            entry_id,
+            text=text,
             expected_revision=self._revision,
         )
-        if result.status in {
+        if not self.is_attached:
+            return
+        if self._editing_entry_id == entry_id and result.status in {
             QueueMutationStatus.APPLIED,
             QueueMutationStatus.UNCHANGED,
         }:

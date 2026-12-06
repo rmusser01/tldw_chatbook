@@ -193,6 +193,39 @@ async def test_o_with_the_real_picker_cancelled_leaves_the_trace_view(
 
 
 @pytest.mark.asyncio
+async def test_unexpected_loader_error_keeps_the_app_alive(
+    tmp_path, monkeypatch
+) -> None:
+    """TASK-43320: a worker error other than a trace error must not end the app."""
+    trace = _build_trace(tmp_path)
+
+    def boom(path):
+        raise ValueError("loader exploded [/] <b>")
+
+    monkeypatch.setattr(
+        "tldw_chatbook.UI.Screens.trajectory_screen.load_imported_trace", boom
+    )
+    app = _Harness()
+    async with app.run_test() as pilot:
+        screen = TrajectoryScreen(base_snapshot())
+        await app.push_screen(screen)
+        await pilot.pause()
+        picker = await _real_picker_on_screen(app, pilot)
+        picker.query_one("#filename-input").value = str(trace)
+        picker._confirm_single()
+        for _ in range(100):
+            await pilot.pause()
+            if _last_notification(app) is not None:
+                break
+        note = _last_notification(app)
+        assert note is not None and note.severity == "error"
+        assert "loader exploded" in note.message
+        assert app.screen is screen
+        assert screen._import_in_flight is False
+    assert app.return_code in (0, None)
+
+
+@pytest.mark.asyncio
 async def test_malformed_trace_notifies_and_keeps_screen(tmp_path) -> None:
     bad = tmp_path / "bad.json"
     bad.write_text("{not json", encoding="utf-8")

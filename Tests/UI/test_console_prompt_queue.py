@@ -1232,6 +1232,17 @@ async def test_wired_queue_admission_freezes_view_source_filter(
             .custody_request
         )
         assert request.configuration.rag_defaults["source_types"] == ("notes",)
+        # TASK-42950 AC#3: the edited entry (like a queued Send) carries a
+        # user-origin proof this session's recovery runtime issued, and the
+        # runtime accepts it for this turn (the step dispatch performs) but
+        # not for another session.
+        proof = request.configuration.recovery_user_origin
+        assert proof is not None
+        recovery = console._console_runtime().ensure_archive_recovery()
+        recovery.accept_user_proof(proof, "another-session", request.turn_id)
+        assert recovery.accepted_user_turn(proof, "another-session") is None
+        recovery.accept_user_proof(proof, session_id, request.turn_id)
+        assert recovery.accepted_user_turn(proof, session_id) == request.turn_id
         selected[:] = ["media", "conversations"]
         runtime = console._console_runtime()
         assert runtime.detach_view(console, runtime._attached_generation)

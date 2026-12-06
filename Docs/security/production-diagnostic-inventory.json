@@ -4026,8 +4026,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 4,
-      "diagnostic_digest": "c9041992d3b1e4a99334",
+      "call_count": 5,
+      "diagnostic_digest": "51fc1b8dec6fe70532c5",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/trajectory_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"
