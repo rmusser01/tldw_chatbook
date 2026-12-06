@@ -365,6 +365,12 @@ them the same way. Change Review work outside an agent turn holds the workspace
 activity of every chat, so then every message is refused until you restart.
 This can also happen with no held tool slot listed, when Chatbook could not
 confirm another cleanup.
+The same message appears when a required save failed (a prepared turn, a
+run hook's native commit, or a Change Review snapshot write): that work can never
+be confirmed saved, so its workspace stays held. A Change Review snapshot that
+needs a workspace held this way is skipped with the same explanation instead of
+waiting. Only work that is still running keeps the *busy; retry after it
+finishes* message.
 
 Change Review never runs a Git filter program while it prepares a folder or
 records a turn's changes. (Undo restores files with Git's normal checkout.) If

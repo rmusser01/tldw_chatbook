@@ -1,10 +1,11 @@
 ---
 id: TASK-42605
 title: "Claims held until restart without an unproven owner cleanup still say retry, and a queued snapshot waits behind one forever"
-status: To Do
-assignee: []
+status: Done
+assignee:
+- '@claude'
 created_date: '2026-11-25 17:59'
-updated_date: '2026-11-29 18:20'
+updated_date: '2026-12-06 00:35'
 labels:
 - follow-up
 - workspaces
@@ -39,18 +40,28 @@ Those claims are held until restart, yet a Send they refuse still says "Workspac
 - (c) Also: `_SnapshotSource._admit_owned`'s `_snapshot_prelaunch` refusal returns `(None, "activity")` (`Workspaces/change_review_ownership.py:216-218`). The snapshot queue then waits for an activity release. When the refusing claim is held until restart, that release never comes.
 <!-- SECTION:DESCRIPTION:END -->
 
+## Implementation Plan
+
+1. Record "never durable" on `_OwnerState` (set by `settle(durable=False)`, final) in `Workspaces/worktree_activity.py`; `restart_refusal` reports it like an unproven cleanup.
+2. Producers: ordinary turn `host_returned` settles a non-durable member false; legacy hook `host_done(required_write_ok=False)` settles its own claim false. The snapshot ticket already did.
+3. `_SnapshotSource._admit_owned` raises the restart refusal; the coordinator ends the wait as unadmitted with restart wording.
+
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A Send refused by a claim whose member was settled non-durable after a failed snapshot write (no workflow wave) tells the user that a restart clears it; a test that is red on the current code pins it
-- [ ] #2 A Send refused by an ordinary turn's claim whose run-row durability check failed, or whose started row captured no terminal, tells the user that a restart clears it; a test that is red on the current code pins it
-- [ ] #3 A Change Review snapshot refused by a claim held until restart reports that a restart is needed instead of waiting for a release; a test that is red on the current code pins it
-- [ ] #4 A Send refused by a legacy hook event's claim whose required write failed (outside an ordinary tree) tells the user that a restart clears it; a test that is red on the current code pins it
-- [ ] #5 A claim whose members have not yet settled keeps the "busy; retry" message (control test)
+- [x] #1 A Send refused by a claim whose member was settled non-durable after a failed snapshot write (no workflow wave) tells the user that a restart clears it; a test that is red on the current code pins it
+- [x] #2 A Send refused by an ordinary turn's claim whose run-row durability check failed, or whose started row captured no terminal, tells the user that a restart clears it; a test that is red on the current code pins it
+- [x] #3 A Change Review snapshot refused by a claim held until restart reports that a restart is needed instead of waiting for a release; a test that is red on the current code pins it
+- [x] #4 A Send refused by a legacy hook event's claim whose required write failed (outside an ordinary tree) tells the user that a restart clears it; a test that is red on the current code pins it
+- [x] #5 A claim whose members have not yet settled keeps the "busy; retry" message (control test)
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+**2026-12-06 (round 32, claims stream).** `settle(durable=False)` now records a final "will never be durable" state (`_OwnerState.never_durable`); `WorktreeActivity.restart_refusal` returns `CleanupUnprovenRefused` for a conflicting claim with such a member (the existing TASK-41950 copy is reused; no new Send wording). Producers: `OrdinaryTurn.host_returned` (covers run-row mismatch, no terminal and `write_failed`; `required_write_failed` leaves settling to it), `_EventCustody.host_done(required_write_ok=False)` for a claim-owning event, and the existing snapshot ticket (AC#1). AC#3: `_admit_owned` raises the refusal; `_admit_pending` ends the wait as unadmitted and the skipped-review reason says restart. AC#5 control: an unsettled claim keeps "busy; retry" and the snapshot keeps waiting on "activity", then proceeds on release.
+
+Evidence (red at base, green after): `test_worktree_activity.py::test_claim_settled_non_durable_says_restart_and_unsettled_says_busy` (AC#1/#5), `test_native_change_review_ownership.py::test_snapshot_refused_by_a_claim_held_until_restart_says_restart` (AC#3), `::test_snapshot_behind_an_unsettled_claim_keeps_waiting_for_activity` (AC#5, green at base by design), `test_native_legacy_hook_handoff.py::test_failed_required_native_commit_never_settles_hook_as_empty_obligation` (AC#2, copy changed busy to restart) and `::test_failed_write_event_outside_a_turn_disposes_with_its_claim_retained` (AC#4, now sends a later message). Mutations each turn a test red: dropping the `never` clause in `restart_refusal`, the settle in `host_returned`, the settle in `host_done`, the raise in `_admit_owned`. The run-row-mismatch variant of AC#2 shares the `host_returned` path; it has no separate test. Docs: `Docs/User_Guide/console/agent-runs-and-tools.md`.
+
 **2026-11-29: priority raised to high (owner decision on TASK-33620.1.18.1.7).** TASK-33620.1.18.1.7 (Option A) makes a Console runtime dispose after a failed required native commit with a run hook. The failed event's tool slot returns, while its claim stays held until restart. Its restart copy now depends on AC #2 and AC #4 here; until those land, later sends say "Workspace activity is busy; retry after it finishes." even though only a restart clears the claim.
 - Inside an ordinary turn (AC #2), the turn's member is now marked non-durable by the failed write (`OrdinaryTurn.required_write_failed`, `_Member.write_failed` in `Agents/ordinary_tree.py`), not only by a failed run-row check or a missing terminal. AC #2's restart copy must cover that member too. The turn's owner drains proven, so `restart_refusal`'s unproven-owner check does not see it.
 - Outside an ordinary turn (AC #4, case (d)), the event's tool operation now finishes, but its owner's root never finishes and its OPAQUE claim never settles.

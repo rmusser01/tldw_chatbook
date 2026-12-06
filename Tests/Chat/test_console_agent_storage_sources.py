@@ -621,7 +621,11 @@ def _refused_source_turn(owner):
     tree.source, tree.stop_notification = Source(), None
     tree.scratch_lease = None
     tree.configuration = SimpleNamespace(scratch_space=None)
-    member = _Member(settlement=None, run_id="run", row_started=True)
+    member = _Member(
+        settlement=SimpleNamespace(settle=lambda **_kw: None),  # TASK-42605
+        run_id="run",
+        row_started=True,
+    )
     member.terminal = ("done", "", None)
     tree.members = {owner: member}
     tree.retired = Future()

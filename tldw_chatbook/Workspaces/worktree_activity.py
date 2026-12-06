@@ -168,6 +168,9 @@ class WorktreeActivitySettlement:
     def settle(self, *, durable: bool) -> None:
         """Record all required writes/host handoffs; false never releases a claim.
 
+        ``durable=False`` is final: the member never settles durable, so its
+        claim is held until restart and refusals say so (TASK-42605).
+
         Ordinary finite events with no durable payload must still conclusively
         deliver or discard their original host outcome. Workflow obligations
         remain durable; this handle does not invent an ordinary event journal.
@@ -195,6 +198,9 @@ class _OwnerState:
     public: WorktreeActivitySettlement
     drained: bool | None = None
     durable: bool = False
+    # Settled non-durable: a required write failed, so this member can never
+    # settle durable and its claim is held until restart (TASK-42605).
+    never_durable: bool = False
 
 
 @dataclass
@@ -473,10 +479,11 @@ class WorktreeActivity:
 
         Covers a conflicting claim with a member whose owner's cleanup is
         unproven (TASK-40716): its drain can never be proven, so the claim
-        never retires (TASK-41950). A claim held because a member drained
-        proven but will never settle durable (for example a failed snapshot
-        write, or an ordinary turn whose run-row check failed) is not covered
-        and keeps the busy refusal (TASK-42605).
+        never retires (TASK-41950). It also covers a member settled
+        non-durable (a failed snapshot write, a failed required native commit,
+        an ordinary turn whose run-row check failed): that claim can never
+        retire either (TASK-42605). A claim whose members merely have not
+        settled yet is not covered and keeps the busy refusal.
 
         Args:
             footprint: The refused footprint.
@@ -491,14 +498,15 @@ class WorktreeActivity:
             # A member drained unproven always has an unproven owner cleanup
             # (its drain outcome is ``not _cleanup_unproven``), so the owner's
             # flag alone decides.
-            owners = [
-                member.owner
+            members = [
+                member
                 for key, state in self._claims.items()
                 if (excluding is None or key != excluding.id)
                 and footprint._conflicts(state.footprint)
                 for member in state.members.values()
             ]
-        if any(owner.cleanup_unproven for owner in owners):
+            never = any(m.never_durable and not m.durable for m in members)
+        if never or any(m.owner.cleanup_unproven for m in members):
             return CleanupUnprovenRefused("workspace activity")
         return None
 
@@ -637,6 +645,7 @@ class WorktreeActivity:
                     raise ValueError("bind actual execution before settlement")
                 return
             member.durable = member.durable or durable
+            member.never_durable = member.never_durable or not durable
             released = self._retire_if_settled(member.claim_id)
         if released:
             self._notify_released()

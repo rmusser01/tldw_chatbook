@@ -80,6 +80,10 @@ def silent_prompt_hook(hook_file, tmp_path):
 #: Seconds any one await below may take on a loaded machine before it fails.
 BOUND_SECONDS = 30
 BUSY_COPY = "Workspace activity is busy; retry after it finishes."
+RESTART_COPY = (
+    "Workspace activity is held by a cleanup that could not be proven; "
+    "restart Chatbook to clear it."
+)
 
 
 def _failed_save(_acceptance):
@@ -232,7 +236,8 @@ async def test_failed_required_native_commit_never_settles_hook_as_empty_obligat
         again = await _within(
             runtime, controller.submit_draft("again", session_id="session-2")
         )
-        assert not again.accepted and again.visible_copy == BUSY_COPY
+        # TASK-42605 AC#2: only a restart clears it, and the copy says so.
+        assert not again.accepted and again.visible_copy == RESTART_COPY
         await _within(runtime, runtime.dispose(timeout_seconds=0))
         assert opaque_busy(runtime), (
             "failed required save became successful settlement on close"
@@ -254,7 +259,8 @@ async def test_failed_write_event_outside_a_turn_disposes_with_its_claim_retaine
     from tldw_chatbook.Agents.execution_capacity import current_ordinary_tree
     from tldw_chatbook.Agents.run_hooks import prompt_handed_off, prompt_handoff
 
-    _store, controller, runtime = _hooked_runtime(tmp_path, owned_console_databases)
+    store, controller, runtime = _hooked_runtime(tmp_path, owned_console_databases)
+    store.create_session(session_id="session-2", title="Chat 2")
     engine = runtime.ensure_run_hooks()
     try:
         assert current_ordinary_tree(controller) is None
@@ -274,6 +280,11 @@ async def test_failed_write_event_outside_a_turn_disposes_with_its_claim_retaine
         snapshot = runtime.execution_capacity.snapshot()
         assert snapshot.tool_workers == 0, "the failed write kept its tool slot"
         assert len(snapshot.executions) == 1
+        # TASK-42605 AC#4: a later Send is told a restart clears the claim.
+        again = await _within(
+            runtime, controller.submit_draft("again", session_id="session-2")
+        )
+        assert not again.accepted and again.visible_copy == RESTART_COPY
         await _within(runtime, runtime.dispose(timeout_seconds=0))
         assert opaque_busy(runtime), "the failed write's own claim was released"
         assert len(runtime.execution_capacity.snapshot().executions) == 1
