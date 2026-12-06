@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -223,7 +222,11 @@ def _run_user_git(
             an OS-level error occurred launching it, or (when ``check``)
             it exited nonzero.
     """
-    git = shutil.which("git")
+    from tldw_chatbook.Utils.path_programs import find_path_program
+
+    # Never the current directory, which shutil.which searches first on
+    # Windows: the app process's is the folder it was launched from (TASK-43260).
+    git = find_path_program("git")
     if git is None:
         raise GitWorkspaceError("git is not installed")
     try:

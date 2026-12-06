@@ -18,9 +18,7 @@ Two invariants carry the safety (AC#7 + AC#3):
 from __future__ import annotations
 
 import asyncio
-import os
 import re
-import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -416,8 +414,9 @@ def run_git_reference(
     if kind not in _SPECIAL_TOKENS:
         raise RuntimeError("unsupported git reference")
     if not executable:
-        found = shutil.which("git")
-        executable = os.path.abspath(found) if found else None  # see ReferenceAuthority
+        from ..Utils.path_programs import find_path_program
+
+        executable = find_path_program("git")  # see ReferenceAuthority
     if executable is None:
         raise RuntimeError("git executable unavailable")
     environment = (
