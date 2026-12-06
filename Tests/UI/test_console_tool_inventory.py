@@ -4,9 +4,11 @@ import asyncio
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+import threading
 
 from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
 from tldw_chatbook.Chat.console_tool_inventory import (
+    CORRUPT_OVERRIDES_WARNING,
     ConsoleToolGroup,
     ConsoleToolInventorySnapshot,
     ConsoleToolItem,
@@ -20,6 +22,7 @@ from tldw_chatbook.Chat.console_tool_inventory import (
 from tldw_chatbook.Chat.console_tool_overrides import (
     ConsoleSessionToolOverrides,
     ToolOverrideReadStatus,
+    is_valid_canonical_tool_id,
 )
 from tldw_chatbook.MCP.permission_store import (
     BUILTIN_TOOL_SERVER_KEY,
@@ -201,6 +204,7 @@ class _FakeMCPService:
         self._kill_switch = kill_switch
         self._producer_lifetime = _FakeLifetime(closed=closed_lifetime)
         self._permission_store = _FakePermissionStore(permission_payload)
+        self.catalog_thread_ids: list[int] = []
         self.local_service = _FakeLocalService(
             external_servers=list(external_servers or []),
             builtin_inventory=builtin_inventory,
@@ -224,6 +228,7 @@ class _FakeMCPService:
         }
 
     async def local_external_catalog(self) -> list[dict]:
+        self.catalog_thread_ids.append(threading.get_ident())
         with self._producer_lifetime.operation():
             return self.local_service.get_external_servers()
 
@@ -384,21 +389,34 @@ def test_lock_reasons_agent_off_ephemeral_kill_switch_roots_ro_shell_and_light()
     assert off_items["local:fs_read"].lock_reason is ToolLockReason.AGENT_TOOLS_DISABLED
     assert off_items["runtime:spawn_subagent"].lock_reason is ToolLockReason.AGENT_TOOLS_DISABLED
 
-    # 2. EPHEMERAL_SESSION locks write_file/create_note/update_note, skills, profile, archive_recovery.
+    # 2. EPHEMERAL_SESSION locks write_file/create_note/update_note, local, raw_shell, virtual_cli, code_review, skills, profile, archive_recovery.
     eph_snap = build_console_tool_inventory(
         ephemeral=True,
         tools_config=_base_tools_cfg(),
         admitted_roots=("repo",),
         any_write_binding=True,
+        raw_shell_permitted=True,
+        raw_shell_armed=True,
         skills_context={"available_skills": [{"name": "helper", "description": "x"}]},
     )
     eph_items = _items_by_id(eph_snap)
     assert eph_items["builtin:write_file"].lock_reason is ToolLockReason.EPHEMERAL_SESSION
     assert eph_items["builtin:create_note"].lock_reason is ToolLockReason.EPHEMERAL_SESSION
     assert eph_items["builtin:read_file"].availability == "enabled"
+    assert eph_items["local:fs_read"].lock_reason is ToolLockReason.EPHEMERAL_SESSION
+    assert eph_items["local:ask_user"].lock_reason is ToolLockReason.EPHEMERAL_SESSION
+    assert eph_items["raw_shell:shell_exec"].lock_reason is ToolLockReason.EPHEMERAL_SESSION
+    assert eph_items["virtual_cli:virtual_cli"].lock_reason is ToolLockReason.EPHEMERAL_SESSION
+    assert eph_items["code_review:code_review_guide"].lock_reason is ToolLockReason.EPHEMERAL_SESSION
+    assert eph_items["code_review:code_review_prepare"].lock_reason is ToolLockReason.EPHEMERAL_SESSION
+    assert eph_items["code_review:code_review_read"].lock_reason is ToolLockReason.EPHEMERAL_SESSION
+    assert eph_items["code_review:code_review_submit"].lock_reason is ToolLockReason.EPHEMERAL_SESSION
+    assert eph_items["code_review:code_review_release"].lock_reason is ToolLockReason.EPHEMERAL_SESSION
     assert eph_items["skill:helper"].lock_reason is ToolLockReason.EPHEMERAL_SESSION
     assert eph_items["personal-context:profile_search"].lock_reason is ToolLockReason.EPHEMERAL_SESSION
     assert eph_items["archive_recovery:search_archived_conversations"].lock_reason is ToolLockReason.EPHEMERAL_SESSION
+    assert eph_items["library:library_search_notes"].availability == "enabled"
+    assert eph_items["canvas:canvas_list"].availability == "enabled"
 
     # 3. KILL_SWITCH locks local, raw_shell, virtual_cli, personal-context, mcp.
     ks_service = _FakeMCPService(
@@ -531,19 +549,36 @@ def test_lock_reasons_config_gate_permission_deny_and_persona_policy():
     assert items["builtin:calculator"].permission_origin == "persona_policy"
 
 
-def test_gather_console_tool_inventory_runs_off_loop_with_preparation_reads():
+def test_gather_console_tool_inventory_runs_off_loop_with_preparation_reads(
+    monkeypatch,
+):
+    from tldw_chatbook.MCP import console_snapshot
+
     class _FakeSkillsScope:
         def __init__(self) -> None:
             self.called = 0
+            self.thread_ids: list[int] = []
 
         async def get_context(self, *, mode: str = "local"):
             assert mode == "local"
             self.called += 1
+            self.thread_ids.append(threading.get_ident())
             return {"available_skills": [{"name": "s1", "description": "Skill one"}]}
 
     async def _run() -> None:
+        caller_tid = threading.get_ident()
         reads: set = set()
-        service = _FakeMCPService()
+        service = _FakeMCPService(
+            external_servers=[
+                {
+                    "profile_id": "srv",
+                    "is_connected": True,
+                    "discovery_snapshot": {
+                        "tools": [{"name": "ping", "description": "Ping"}]
+                    },
+                }
+            ]
+        )
         skills_scope = _FakeSkillsScope()
         snap = await gather_console_tool_inventory(
             unified_mcp_service=service,
@@ -557,10 +592,136 @@ def test_gather_console_tool_inventory_runs_off_loop_with_preparation_reads():
         )
         assert reads == set()
         assert skills_scope.called == 1
+        assert len(skills_scope.thread_ids) == 1
+        assert skills_scope.thread_ids[0] != caller_tid
+        assert len(service.catalog_thread_ids) == 1
+        assert service.catalog_thread_ids[0] != caller_tid
         assert service._producer_lifetime.entered >= 1
-        assert _items_by_id(snap)["skill:s1"].availability == "enabled"
+        items = _items_by_id(snap)
+        assert items["skill:s1"].availability == "enabled"
+        assert items["mcp:local:srv::ping"].availability == "enabled"
 
     asyncio.run(_run())
+
+    # Stock MCP source-capture guard (_CapturedSources + require_current):
+    # (a) Healthy stock path uses captured permission/inventory/catalog readers off-loop.
+    # (b) Swap detected by require_current degrades only MCP cleanly.
+    fail_on_call: list[int] = [999_999]
+
+    class _FakeCaptured:
+        def __init__(self, svc, *, capture_catalog: bool = False) -> None:
+            self.service = svc
+            self.capture_catalog = capture_catalog
+            self.catalog_callback = svc.local_external_catalog
+            self.log_owner = lambda: None
+            self.require_calls = 0
+            self.thread_ids: list[int] = []
+            self.used_reads: list[str] = []
+
+        def require_current(self) -> None:
+            self.require_calls += 1
+            if self.require_calls >= fail_on_call[0]:
+                raise RecoveryRequired("mcp_source_selection_changed")
+
+        def read_permission_payload(self):
+            self.thread_ids.append(threading.get_ident())
+            self.used_reads.append("permission")
+            return self.service.permission_store.load()
+
+        def inventory_reader(self):
+            self.thread_ids.append(threading.get_ident())
+            self.used_reads.append("inventory")
+            return self.service.local_service.get_inventory()
+
+        def permission_call(self, fn):
+            self.thread_ids.append(threading.get_ident())
+            self.used_reads.append("permission_call")
+            return fn(self.service.permission_store)
+
+        def effective_reader(
+            self,
+            tools,
+            *,
+            profile_id: str = "default",
+            _captured_permission_store=None,
+            _captured_execution_log=None,
+        ):
+            del _captured_permission_store, _captured_execution_log
+            return self.service.effective_tool_states(tools, profile_id=profile_id)
+
+    captured_instances: list[_FakeCaptured] = []
+
+    def _capture_factory(svc, *, capture_catalog: bool = False):
+        inst = _FakeCaptured(svc, capture_catalog=capture_catalog)
+        captured_instances.append(inst)
+        return inst
+
+    monkeypatch.setattr(
+        console_snapshot, "standard_console_catalog_sources", lambda _svc: True
+    )
+    monkeypatch.setattr(console_snapshot, "_CapturedSources", _capture_factory)
+
+    async def _run_captured_ok() -> None:
+        caller_tid = threading.get_ident()
+        reads: set = set()
+        service = _FakeMCPService(
+            external_servers=[
+                {
+                    "profile_id": "srv",
+                    "is_connected": True,
+                    "discovery_snapshot": {
+                        "tools": [{"name": "ping", "description": "Ping"}]
+                    },
+                }
+            ]
+        )
+        skills_scope = _FakeSkillsScope()
+        snap = await gather_console_tool_inventory(
+            unified_mcp_service=service,
+            skills_scope_service=skills_scope,
+            preparation_reads=reads,
+            creator=object(),
+            session_id="sess-captured-ok",
+            tools_config=_base_tools_cfg(),
+            admitted_roots=("repo",),
+            any_write_binding=True,
+        )
+        assert snap.status == "ready"
+        assert len(captured_instances) == 1
+        cap = captured_instances[0]
+        assert cap.require_calls >= 4
+        assert set(cap.used_reads) == {"permission", "inventory", "permission_call"}
+        assert all(tid != caller_tid for tid in cap.thread_ids)
+        assert skills_scope.thread_ids[0] != caller_tid
+        assert service.catalog_thread_ids[0] != caller_tid
+
+    asyncio.run(_run_captured_ok())
+
+    fail_on_call[0] = 2
+
+    async def _run_guard_degrade() -> None:
+        reads: set = set()
+        service = _FakeMCPService()
+        skills_scope = _FakeSkillsScope()
+        snap = await gather_console_tool_inventory(
+            unified_mcp_service=service,
+            skills_scope_service=skills_scope,
+            preparation_reads=reads,
+            creator=object(),
+            session_id="sess-guard",
+            tools_config=_base_tools_cfg(),
+            admitted_roots=("repo",),
+            any_write_binding=True,
+        )
+        assert reads == set()
+        assert snap.status == "partial"
+        mcp_groups = [g for g in snap.groups if g.group_id.startswith("mcp")]
+        assert mcp_groups and all(
+            g.degraded_notice == "Unavailable — retry" for g in mcp_groups
+        )
+        assert _items_by_id(snap)["skill:s1"].availability == "enabled"
+
+    asyncio.run(_run_guard_degrade())
 
 
 def test_controller_save_coalescing_retry_and_collapsed_header_summaries():
@@ -706,3 +867,135 @@ def test_controller_has_zero_textual_imports_and_inventory_stays_in_domain():
             assert not mod.startswith("tldw_chatbook.UI")
             assert not mod.startswith("tldw_chatbook.Widgets")
             assert not (node.level >= 2 and mod.startswith("UI"))
+
+
+def test_default_admitted_roots_and_distinct_code_review_descriptions():
+    from tldw_chatbook.Agents.code_review_tool_provider import CODE_REVIEW_RUNTIME_GUIDANCE
+
+    for kwargs in (
+        {"tools_config": _base_tools_cfg()},
+        {"tools_config": _base_tools_cfg(), "admitted_roots": None},
+    ):
+        snap = build_console_tool_inventory(**kwargs)
+        assert snap.surface_banner == "Private scratch · Full"
+        items = _items_by_id(snap)
+        assert items["local:fs_read"].lock_reason is ToolLockReason.NO_ADMITTED_ROOTS
+        assert items["local:fs_write"].lock_reason is ToolLockReason.NO_ADMITTED_ROOTS
+        assert items["virtual_cli:virtual_cli"].lock_reason is ToolLockReason.NO_ADMITTED_ROOTS
+
+    cr_descs = [
+        item.description
+        for item in _items_by_id(
+            build_console_tool_inventory(tools_config=_base_tools_cfg())
+        ).values()
+        if item.canonical_id.startswith("code_review:")
+    ]
+    assert len(cr_descs) == 5
+    assert len(set(cr_descs)) == 5
+    assert all(desc and desc != CODE_REVIEW_RUNTIME_GUIDANCE for desc in cr_descs)
+
+
+def test_plugin_skills_tool_name_canonical_id_collision_and_disable_model_invocation():
+    snap = build_console_tool_inventory(
+        tools_config=_base_tools_cfg(),
+        admitted_roots=("repo",),
+        any_write_binding=True,
+        skills_context={
+            "available_skills": [
+                {
+                    "name": "acme:deploy",
+                    "tool_name": "plugin_deadbeef1234",
+                    "plugin_owned": True,
+                    "description": "Deploy helper",
+                },
+                {
+                    "name": "manual-only",
+                    "description": "User invoked only",
+                    "disable_model_invocation": True,
+                },
+                {
+                    "name": "acme:calc-shadow",
+                    "tool_name": "calculator",
+                    "plugin_owned": True,
+                    "description": "Collides with builtin calculator via tool_name",
+                },
+            ],
+            "blocked_skills": [],
+        },
+    )
+    items = _items_by_id(snap)
+
+    plugin_item = items["skill:plugin_deadbeef1234"]
+    assert plugin_item.display_name == "acme:deploy"
+    assert plugin_item.source_label == "Plugin Skill"
+    assert plugin_item.availability == "enabled"
+    assert is_valid_canonical_tool_id(plugin_item.canonical_id)
+
+    manual_item = items["skill:manual-only"]
+    assert manual_item.lock_reason is ToolLockReason.CONFIG_GATE_OFF
+    assert manual_item.lock_detail == "Skill has disable_model_invocation enabled"
+
+    shadow_item = items["skill:calculator"]
+    assert shadow_item.display_name == "acme:calc-shadow"
+    assert shadow_item.lock_reason is ToolLockReason.SHADOWED_BY_PROVIDER
+
+
+def test_controller_unavailable_summary_and_post_reset_corrupt_gather_overlay():
+    snapshots: list[ConsoleToolInventorySnapshot] = []
+    ctrl = ConsoleToolsInspectorController(
+        is_visible=lambda: True,
+        dispatch_gather=lambda _token: None,
+        on_snapshot=snapshots.append,
+    )
+
+    unavailable_with_overrides = ConsoleToolInventorySnapshot(
+        status="unavailable",
+        surface_banner="",
+        override_count=2,
+        override_read_status=ToolOverrideReadStatus.VALID,
+    )
+    tok = ctrl.request_refresh(reason="section_opened")
+    assert tok is not None
+    ctrl.land_gather(tok, unavailable_with_overrides)
+    assert ctrl.collapsed_header_summary(None) == "2 disabled"
+
+    unavailable_no_overrides = ConsoleToolInventorySnapshot(
+        status="unavailable",
+        surface_banner="",
+        override_count=0,
+        override_read_status=ToolOverrideReadStatus.ABSENT,
+    )
+    tok2 = ctrl.request_refresh(reason="manual")
+    assert tok2 is not None
+    ctrl.land_gather(tok2, unavailable_no_overrides)
+    assert ctrl.collapsed_header_summary(None) == "Unavailable"
+
+    # Pre-reset gather dispatched while overrides were CORRUPT; user resets/clears before it lands.
+    pre_reset_token = ctrl.request_refresh(reason="session_changed")
+    assert pre_reset_token is not None
+    clean_ovr = ConsoleSessionToolOverrides(
+        disabled_tools=frozenset(),
+        revision=3,
+        read_status=ToolOverrideReadStatus.VALID,
+    )
+    ctrl.apply_local_override(clean_ovr)
+
+    corrupt_gather = ConsoleToolInventorySnapshot(
+        status="ready",
+        surface_banner="Local: repo (rw) · Full",
+        groups=(
+            ConsoleToolGroup(
+                group_id="local",
+                title="Workspace / Local",
+                items=(_item("local:fs_read"), _item("local:fs_write")),
+            ),
+        ),
+        active_count=2,
+        toggleable_count=2,
+        override_read_status=ToolOverrideReadStatus.CORRUPT,
+        warnings=(CORRUPT_OVERRIDES_WARNING,),
+    )
+    ctrl.land_gather(pre_reset_token, corrupt_gather)
+    assert ctrl.snapshot.override_read_status is ToolOverrideReadStatus.VALID
+    assert ctrl.snapshot.warnings == ()
+    assert ctrl.collapsed_header_summary(None) == "2/2 active"

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import contextmanager
 import dataclasses
 from dataclasses import dataclass
 from enum import Enum
+import inspect
 import json
 import os
 from pathlib import Path
@@ -36,6 +38,9 @@ GROUP_ID_LOCAL = "local"
 GROUP_ID_BUILTIN = "builtin"
 GROUP_ID_RUNTIME = "runtime"
 GROUP_ID_SKILL = "skill"
+CORRUPT_OVERRIDES_WARNING = (
+    "Stored session tool overrides are corrupt; recovery required."
+)
 
 _DISCONNECTED_MCP_NOTICE = "Not connected — connect in Settings → Tools & MCP"
 _DEGRADED_GROUP_NOTICE = "Unavailable — retry"
@@ -401,24 +406,53 @@ def _format_surface_banner(
     agent_tools_enabled: bool,
     full_surface: bool,
     ephemeral: bool,
-    admitted_roots: Sequence[str] | None,
+    admitted_roots: Sequence[str] | None = (),
     any_write_binding: bool,
     workspace_banner: str | None,
 ) -> str:
+    roots = tuple(admitted_roots or ())
     if not agent_tools_enabled:
         return "Agent tools off"
     if workspace_banner:
         ws_part = workspace_banner
-    elif admitted_roots:
+    elif roots:
         mode = "rw" if any_write_binding else "ro"
-        if len(admitted_roots) == 1:
-            ws_part = f"Local: {admitted_roots[0]} ({mode})"
+        if len(roots) == 1:
+            ws_part = f"Local: {roots[0]} ({mode})"
         else:
-            ws_part = f"Local: {len(admitted_roots)} folders ({mode})"
+            ws_part = f"Local: {len(roots)} folders ({mode})"
     else:
         ws_part = "Private scratch"
     banner = f"{ws_part} · {'Full' if full_surface else 'Light'}"
     return f"{banner} · Temporary" if ephemeral else banner
+
+
+def _capture_mcp_sources(
+    service: Any | None,
+    *,
+    capture_catalog: bool = False,
+) -> tuple[Any | None, bool]:
+    """Capture stock MCP source receivers + identities when running on stock service."""
+    if service is None:
+        return None, False
+    from tldw_chatbook.MCP import console_snapshot
+
+    try:
+        if capture_catalog and console_snapshot.standard_console_catalog_sources(
+            service
+        ):
+            return (
+                console_snapshot._CapturedSources(service, capture_catalog=True),
+                False,
+            )
+        if console_snapshot.standard_console_sources(service):
+            return (
+                console_snapshot._CapturedSources(service, capture_catalog=False),
+                False,
+            )
+    except RecoveryRequired:
+        return None, True
+    return None, False
 
 
 def _read_mcp_and_permission_state(
@@ -429,6 +463,7 @@ def _read_mcp_and_permission_state(
     mcp_records: Sequence[Mapping[str, Any]] | None,
     mcp_builtin_inventory: Mapping[str, Any] | None,
     mcp_error: str | None,
+    captured_sources: Any | None = None,
 ) -> tuple[
     bool,
     dict[str, Any],
@@ -438,6 +473,8 @@ def _read_mcp_and_permission_state(
     bool,
 ]:
     """Read kill switch, permission payload, external servers, and built-in inventory."""
+    from tldw_chatbook.MCP import console_snapshot
+
     resolved_kill_switch = bool(kill_switch) if kill_switch is not None else False
     resolved_payload = dict(permission_payload) if permission_payload is not None else {}
     resolved_records = (
@@ -461,53 +498,138 @@ def _read_mcp_and_permission_state(
 
     try:
         with _producer_operation(service):
-            if kill_switch is None:
-                getter = getattr(service, "get_kill_switch", None)
-                if callable(getter):
-                    try:
-                        resolved_kill_switch = bool(getter())
-                    except Exception:  # noqa: BLE001 -- fail closed when live switch read fails
-                        resolved_kill_switch = True
+            if captured_sources is not None:
+                captured_sources.require_current()
 
             if permission_payload is None:
-                store = getattr(service, "permission_store", None)
-                load_fn = getattr(store, "load", None)
-                if callable(load_fn):
+                if captured_sources is not None:
                     try:
-                        loaded = load_fn()
+                        loaded = captured_sources.read_permission_payload()
+                        captured_sources.require_current()
                         if isinstance(loaded, Mapping):
                             resolved_payload = dict(loaded)
+                    except RecoveryRequired:
+                        raise
                     except Exception:  # noqa: BLE001 -- fail closed permission state
                         permission_unreadable = True
+                else:
+                    store = getattr(service, "permission_store", None)
+                    load_fn = getattr(store, "load", None)
+                    if callable(load_fn):
+                        try:
+                            loaded = load_fn()
+                            if isinstance(loaded, Mapping):
+                                resolved_payload = dict(loaded)
+                        except Exception:  # noqa: BLE001 -- fail closed permission state
+                            permission_unreadable = True
+
+            if kill_switch is None:
+                if (
+                    captured_sources is not None
+                    and permission_payload is None
+                    and not permission_unreadable
+                ):
+                    resolved_kill_switch = bool(
+                        resolved_payload.get("kill_switch", False)
+                    )
+                else:
+                    getter = getattr(service, "get_kill_switch", None)
+                    if callable(getter):
+                        try:
+                            resolved_kill_switch = bool(getter())
+                            if captured_sources is not None:
+                                captured_sources.require_current()
+                        except RecoveryRequired:
+                            raise
+                        except Exception:  # noqa: BLE001 -- fail closed when live switch read fails
+                            resolved_kill_switch = True
 
             local_service = getattr(service, "local_service", None)
             if mcp_records is None and resolved_mcp_error is None:
-                ext_fn = getattr(local_service, "get_external_servers", None)
-                if callable(ext_fn):
+                if captured_sources is not None:
                     try:
+                        captured_sources.require_current()
+                        captured_sources.local._require_allowed(
+                            "mcp.external_profiles.list.local"
+                        )
+                        bundle, receipt = console_snapshot._checked_read(
+                            captured_sources.store,
+                            lambda: captured_sources.catalog_reader(
+                                _captured_load=captured_sources.store_loader
+                            ),
+                        )
+                        captured_sources.require_current()
+                        if receipt != captured_sources.store_identity:
+                            raise RecoveryRequired("mcp_source_selection_changed")
+                        catalog = [
+                            {
+                                **profile,
+                                "discovery_snapshot": bundle["discovery_snapshots"].get(
+                                    str(profile["profile_id"]).strip()
+                                ),
+                            }
+                            for profile in bundle["profiles"]
+                        ]
+                        client = getattr(captured_sources.local, "client", None)
+                        active_sessions = (
+                            getattr(client, "sessions", {})
+                            if client is not None
+                            else {}
+                        )
+                        projector = captured_sources.method_bindings["local.projection"]
                         resolved_records = [
                             dict(row)
-                            for row in (ext_fn() or ())
+                            for row in (
+                                projector(catalog, active_sessions=active_sessions) or ()
+                            )
                             if isinstance(row, Mapping)
                         ]
+                        captured_sources.require_current()
+                    except RecoveryRequired:
+                        raise
                     except Exception as exc:  # noqa: BLE001 -- partial degradation
                         logger.warning(
-                            "Inspector MCP external server read failed (exception_type={})",
+                            "Inspector captured MCP external server read failed (exception_type={})",
                             type(exc).__name__,
                         )
                         resolved_mcp_error = _DEGRADED_GROUP_NOTICE
+                else:
+                    ext_fn = getattr(local_service, "get_external_servers", None)
+                    if callable(ext_fn):
+                        try:
+                            resolved_records = [
+                                dict(row)
+                                for row in (ext_fn() or ())
+                                if isinstance(row, Mapping)
+                            ]
+                        except Exception as exc:  # noqa: BLE001 -- partial degradation
+                            logger.warning(
+                                "Inspector MCP external server read failed (exception_type={})",
+                                type(exc).__name__,
+                            )
+                            resolved_mcp_error = _DEGRADED_GROUP_NOTICE
 
             if (
                 mcp_builtin_inventory is None
                 and resolved_mcp_error is None
-                and local_service is not None
+                and (captured_sources is not None or local_service is not None)
             ):
-                inv_fn = getattr(local_service, "get_inventory", None)
+                inv_fn = (
+                    captured_sources.inventory_reader
+                    if captured_sources is not None
+                    else getattr(local_service, "get_inventory", None)
+                )
                 if callable(inv_fn):
                     try:
+                        if captured_sources is not None:
+                            captured_sources.require_current()
                         inv = inv_fn()
+                        if captured_sources is not None:
+                            captured_sources.require_current()
                         if isinstance(inv, Mapping):
                             resolved_builtin_inv = dict(inv)
+                    except RecoveryRequired:
+                        raise
                     except Exception as exc:  # noqa: BLE001 -- partial degradation
                         logger.warning(
                             "Inspector MCP built-in inventory read failed (exception_type={})",
@@ -540,6 +662,7 @@ def _resolve_hub_states(
     *,
     profile_id: str,
     permission_unreadable: bool,
+    captured_sources: Any | None = None,
 ) -> dict[tuple[str, str], EffectiveToolState]:
     """Resolve permission verdicts reusing ``service.effective_tool_states``."""
     if not hub_tools:
@@ -552,6 +675,32 @@ def _resolve_hub_states(
             for tool in hub_tools
         }
     if service is not None:
+        if captured_sources is not None:
+            try:
+                with _producer_operation(service):
+                    captured_sources.require_current()
+                    resolved = captured_sources.permission_call(
+                        lambda owner: captured_sources.effective_reader(
+                            list(hub_tools),
+                            profile_id=profile_id,
+                            _captured_permission_store=owner,
+                            _captured_execution_log=captured_sources.log_owner,
+                        )
+                    )
+                    captured_sources.require_current()
+                    return dict(resolved)
+            except RecoveryRequired:
+                return {
+                    (tool.server_key, tool.name): EffectiveToolState(
+                        state="unknown", origin="unavailable"
+                    )
+                    for tool in hub_tools
+                }
+            except Exception as exc:  # noqa: BLE001 -- fall back cleanly to store payload
+                logger.debug(
+                    "captured effective_tool_states fallback to resolve_effective_state (type={})",
+                    type(exc).__name__,
+                )
         effective_fn = getattr(service, "effective_tool_states", None)
         if callable(effective_fn):
             try:
@@ -689,17 +838,19 @@ def _supplemental_local_specs() -> dict[str, tuple[str, dict[str, Any], tuple[st
 def _build_local_group(
     *,
     service: Any | None,
+    captured_sources: Any | None = None,
     permission_payload: Mapping[str, Any],
     permission_unreadable: bool,
     profile_id: str,
     persona_policy: Any,
     disabled_tools: frozenset[str],
     agent_tools_enabled: bool,
+    ephemeral: bool,
     kill_switch: bool,
     full_surface: bool,
     local_tools_enabled: bool,
     tools_config: Mapping[str, Any] | None,
-    admitted_roots: Sequence[str] | None,
+    admitted_roots: Sequence[str] | None = (),
     any_write_binding: bool,
     raw_shell_permitted: bool,
     raw_shell_armed: bool,
@@ -744,7 +895,7 @@ def _build_local_group(
     from tldw_chatbook.MCP.hub_tool_catalog import HubTool
 
     root_aliases = tuple(admitted_roots or ())
-    no_roots = admitted_roots is not None and len(root_aliases) == 0
+    no_roots = len(root_aliases) == 0
 
     try:
         provider_root = _safe_cwd_root()
@@ -811,6 +962,7 @@ def _build_local_group(
         list(hub_by_key.values()),
         profile_id=profile_id,
         permission_unreadable=permission_unreadable,
+        captured_sources=captured_sources,
     )
 
     local_gate_checks = {
@@ -853,8 +1005,10 @@ def _build_local_group(
             if name.startswith("character_")
             else (True, ""),
         )
+        eph_reason = tool_blocked_reason(name, source="local", ephemeral=ephemeral)
         lock = _first_lock(
             (not agent_tools_enabled, ToolLockReason.AGENT_TOOLS_DISABLED, _AGENT_TOOLS_OFF_DETAIL, False),
+            (eph_reason is not None, ToolLockReason.EPHEMERAL_SESSION, eph_reason, False),
             (kill_switch, ToolLockReason.KILL_SWITCH, _KILL_SWITCH_DETAIL, True),
             (not local_tools_enabled, ToolLockReason.CONFIG_GATE_OFF, local_master_detail, True),
             (not specific_gate[0], ToolLockReason.CONFIG_GATE_OFF, specific_gate[1], True),
@@ -909,8 +1063,12 @@ def _build_local_group(
         if not raw_shell_permitted
         else "Raw host shell is not armed for this session."
     )
+    rs_eph = tool_blocked_reason(
+        RAW_SHELL_TOOL_NAME, source="raw_shell", ephemeral=ephemeral
+    )
     rs_lock = _first_lock(
         (not agent_tools_enabled, ToolLockReason.AGENT_TOOLS_DISABLED, _AGENT_TOOLS_OFF_DETAIL, False),
+        (rs_eph is not None, ToolLockReason.EPHEMERAL_SESSION, rs_eph, False),
         (kill_switch, ToolLockReason.KILL_SWITCH, _KILL_SWITCH_DETAIL, True),
         (not local_tools_enabled, ToolLockReason.CONFIG_GATE_OFF, local_master_detail, True),
         (not (raw_shell_permitted and raw_shell_armed), ToolLockReason.SHELL_NOT_ARMED, shell_detail, not raw_shell_permitted),
@@ -954,8 +1112,12 @@ def _build_local_group(
     vcli_persona_ok, vcli_eff = _apply_persona_policy(
         VIRTUAL_CLI_TOOL_NAME, rule_kind="mcp_tool", state=vcli_raw, persona_policy=persona_policy
     )
+    vcli_eph = tool_blocked_reason(
+        VIRTUAL_CLI_TOOL_NAME, source="virtual_cli", ephemeral=ephemeral
+    )
     vcli_lock = _first_lock(
         (not agent_tools_enabled, ToolLockReason.AGENT_TOOLS_DISABLED, _AGENT_TOOLS_OFF_DETAIL, False),
+        (vcli_eph is not None, ToolLockReason.EPHEMERAL_SESSION, vcli_eph, False),
         (kill_switch, ToolLockReason.KILL_SWITCH, _KILL_SWITCH_DETAIL, True),
         (not local_tools_enabled, ToolLockReason.CONFIG_GATE_OFF, local_master_detail, True),
         (no_roots, ToolLockReason.NO_ADMITTED_ROOTS, "No admitted workspace folder is bound to this chat.", False),
@@ -1006,7 +1168,7 @@ def _profile_schema_models() -> dict[str, tuple[str, Any]]:
     }
 
 
-def _code_review_schema_models() -> dict[str, Any]:
+def _code_review_schema_models() -> dict[str, tuple[str, Any]]:
     from tldw_chatbook.Agents.code_review_tool_provider import (
         GuideArguments,
         PrepareArguments,
@@ -1016,11 +1178,26 @@ def _code_review_schema_models() -> dict[str, Any]:
     )
 
     return {
-        "code_review_guide": GuideArguments,
-        "code_review_prepare": PrepareArguments,
-        "code_review_read": ReadArguments,
-        "code_review_submit": SubmitArguments,
-        "code_review_release": ReleaseArguments,
+        "code_review_guide": (
+            "Load stage instructions and participant preset options for multi-model code review.",
+            GuideArguments,
+        ),
+        "code_review_prepare": (
+            "Capture review target sources and allocate reviewer and verifier child slots.",
+            PrepareArguments,
+        ),
+        "code_review_read": (
+            "Read captured review sources, summaries, indexes, reports, batches, or checkpoints.",
+            ReadArguments,
+        ),
+        "code_review_submit": (
+            "Submit role-owned code review findings, coverage, dispositions, checks, or completion.",
+            SubmitArguments,
+        ),
+        "code_review_release": (
+            "Release and discard an active multi-model code review.",
+            ReleaseArguments,
+        ),
     }
 
 
@@ -1070,10 +1247,7 @@ def _build_builtin_app_group(
         CODE_REVIEW_DEFAULT_ENABLED,
         CODE_REVIEW_GATE_KEY,
     )
-    from tldw_chatbook.Agents.code_review_tool_provider import (
-        CODE_REVIEW_RUNTIME_GUIDANCE,
-        CODE_REVIEW_TOOL_NAMES,
-    )
+    from tldw_chatbook.Agents.code_review_tool_provider import CODE_REVIEW_TOOL_NAMES
     from tldw_chatbook.Agents.library_rag_tool_provider import (
         LibraryRagToolProvider,
         RAG_TOOL_NAME,
@@ -1332,14 +1506,18 @@ def _build_builtin_app_group(
     review_models = _code_review_schema_models()
     for name in sorted(CODE_REVIEW_TOOL_NAMES):
         known_names.add(name)
+        tool_desc, model_cls = review_models[name]
+        schema_dict = model_cls.model_json_schema()
         persona_ok, eff_state = _apply_persona_policy(
             name,
             rule_kind="mcp_tool",
             state=EffectiveToolState(state="allow", origin="review_scope"),
             persona_policy=persona_policy,
         )
+        cr_eph = tool_blocked_reason(name, source="code_review", ephemeral=ephemeral)
         lock = _first_lock(
             agent_off_check,
+            (cr_eph is not None, ToolLockReason.EPHEMERAL_SESSION, cr_eph, False),
             (not code_review_on, ToolLockReason.CONFIG_GATE_OFF, f"Turned off in Settings ([tools] {CODE_REVIEW_GATE_KEY}).", True),
             (not full_surface, ToolLockReason.LIGHT_SURFACE, _LIGHT_SURFACE_DETAIL, True),
             (not persona_ok, ToolLockReason.PERSONA_POLICY_DENY, _PERSONA_DENY_DETAIL, False),
@@ -1353,8 +1531,8 @@ def _build_builtin_app_group(
                 eff_state=eff_state,
                 disabled_tools=disabled_tools,
                 lock=lock,
-                description=CODE_REVIEW_RUNTIME_GUIDANCE,
-                input_schema=review_models[name].model_json_schema(),
+                description=str(schema_dict.get("description") or tool_desc),
+                input_schema=schema_dict,
             )
         )
 
@@ -1577,36 +1755,42 @@ def _build_skills_group(
 
     name_counts: dict[str, int] = {}
     for row in available:
-        name = str(row["name"]).strip()
-        name_counts[name] = name_counts.get(name, 0) + 1
+        if row.get("trust_blocked", False) or row.get("disable_model_invocation", False):
+            continue
+        display_name = str(row["name"]).strip()
+        tool_name = str(row.get("tool_name") or display_name).strip()
+        name_counts[tool_name] = name_counts.get(tool_name, 0) + 1
 
     items: list[ConsoleToolItem] = []
     skill_names: set[str] = set()
     seen_ids: set[str] = set()
 
     for row in all_rows:
-        name = str(row["name"]).strip()
-        canonical_id = f"skill:{name}"
+        display_name = str(row["name"]).strip()
+        tool_name = str(row.get("tool_name") or display_name).strip()
+        canonical_id = f"skill:{tool_name}"
         if canonical_id in seen_ids:
             continue
         seen_ids.add(canonical_id)
-        skill_names.add(name)
+        skill_names.add(tool_name)
 
         trust_blocked = bool(row.get("trust_blocked", False)) or (row in blocked)
+        disable_model_invocation = bool(row.get("disable_model_invocation", False))
         plugin_owned = bool(row.get("plugin_owned", False))
-        collides = name in collision_names or name_counts.get(name, 0) > 1
+        collides = tool_name in collision_names or name_counts.get(tool_name, 0) > 1
         base_state = (
             EffectiveToolState(state="deny", origin="skill_trust")
             if trust_blocked
             else EffectiveToolState(state="allow", origin="skill_trust")
         )
         persona_ok, eff_state = _apply_persona_policy(
-            name, rule_kind="skill", state=base_state, persona_policy=persona_policy
+            tool_name, rule_kind="skill", state=base_state, persona_policy=persona_policy
         )
         lock = _first_lock(
             (not agent_tools_enabled, ToolLockReason.AGENT_TOOLS_DISABLED, _AGENT_TOOLS_OFF_DETAIL, False),
-            (ephemeral, ToolLockReason.EPHEMERAL_SESSION, tool_blocked_reason(name, source="skill", ephemeral=True), False),
+            (ephemeral, ToolLockReason.EPHEMERAL_SESSION, tool_blocked_reason(tool_name, source="skill", ephemeral=True), False),
             (trust_blocked, ToolLockReason.CONFIG_GATE_OFF, "Skill needs review in Library → Skills before use.", True),
+            (disable_model_invocation, ToolLockReason.CONFIG_GATE_OFF, "Skill has disable_model_invocation enabled", False),
             (collides, ToolLockReason.SHADOWED_BY_PROVIDER, "Shadowed by an existing built-in, local, or duplicate skill name.", False),
             (not full_surface, ToolLockReason.LIGHT_SURFACE, _LIGHT_SURFACE_DETAIL, True),
             (not persona_ok, ToolLockReason.PERSONA_POLICY_DENY, _PERSONA_DENY_DETAIL, False),
@@ -1614,7 +1798,7 @@ def _build_skills_group(
         items.append(
             _make_item(
                 canonical_id=canonical_id,
-                display_name=name,
+                display_name=display_name,
                 group_id=GROUP_ID_SKILL,
                 source_label="Plugin Skill" if plugin_owned else "Skill",
                 eff_state=eff_state,
@@ -1635,6 +1819,7 @@ def _build_skills_group(
 def _build_mcp_groups(
     *,
     service: Any | None,
+    captured_sources: Any | None = None,
     permission_payload: Mapping[str, Any],
     permission_unreadable: bool,
     profile_id: str,
@@ -1710,6 +1895,7 @@ def _build_mcp_groups(
         all_hub_tools,
         profile_id=profile_id,
         permission_unreadable=permission_unreadable,
+        captured_sources=captured_sources,
     )
     ordered_keys = sorted(
         server_buckets,
@@ -1806,7 +1992,7 @@ def build_console_tool_inventory(
     permission_payload: Mapping[str, Any] | None = None,
     profile_id: str = "default",
     persona_policy_rules: Sequence[Mapping[str, Any]] | Any | None = None,
-    admitted_roots: Sequence[str] | None = None,
+    admitted_roots: Sequence[str] | None = (),
     any_write_binding: bool | None = None,
     workspace_banner: str | None = None,
     raw_cli_runtime: Any | None = None,
@@ -1828,6 +2014,7 @@ def build_console_tool_inventory(
     builtin_error: str | None = None,
     runtime_error: str | None = None,
     save_error: str | None = None,
+    _captured_mcp_sources: Any | None = None,
 ) -> ConsoleToolInventorySnapshot:
     """Project all Console tool families into an immutable inspector snapshot.
 
@@ -1914,11 +2101,21 @@ def build_console_tool_inventory(
     else:
         persona_policy = PersonaToolPolicy()
 
+    normalized_roots = tuple(admitted_roots or ())
     effective_any_write = (
         bool(any_write_binding)
         if any_write_binding is not None
-        else bool(admitted_roots)
+        else bool(normalized_roots)
     )
+
+    captured_mcp = _captured_mcp_sources
+    effective_mcp_error = mcp_error
+    if captured_mcp is None and service is not None and effective_mcp_error is None:
+        captured_mcp, capture_degraded = _capture_mcp_sources(
+            service, capture_catalog=False
+        )
+        if capture_degraded:
+            effective_mcp_error = _DEGRADED_GROUP_NOTICE
 
     (
         resolved_kill_switch,
@@ -1928,27 +2125,30 @@ def build_console_tool_inventory(
         resolved_mcp_error,
         permission_unreadable,
     ) = _read_mcp_and_permission_state(
-        service,
+        None if effective_mcp_error is not None and service is not None and captured_mcp is None else service,
         permission_payload=permission_payload,
         kill_switch=kill_switch,
         mcp_records=mcp_records,
         mcp_builtin_inventory=mcp_builtin_inventory,
-        mcp_error=mcp_error,
+        mcp_error=effective_mcp_error,
+        captured_sources=captured_mcp,
     )
 
     local_group, local_names, local_degraded = _build_local_group(
         service=service,
+        captured_sources=captured_mcp,
         permission_payload=resolved_payload,
         permission_unreadable=permission_unreadable,
         profile_id=profile_id,
         persona_policy=persona_policy,
         disabled_tools=active_overrides.disabled_tools,
         agent_tools_enabled=agent_tools_enabled,
+        ephemeral=ephemeral,
         kill_switch=resolved_kill_switch,
         full_surface=full_surface,
         local_tools_enabled=local_tools_enabled,
         tools_config=tools_config,
-        admitted_roots=admitted_roots,
+        admitted_roots=normalized_roots,
         any_write_binding=effective_any_write,
         raw_shell_permitted=shell_permitted,
         raw_shell_armed=shell_armed,
@@ -2008,6 +2208,7 @@ def build_console_tool_inventory(
 
     mcp_groups, mcp_degraded = _build_mcp_groups(
         service=service,
+        captured_sources=captured_mcp,
         permission_payload=resolved_payload,
         permission_unreadable=permission_unreadable,
         profile_id=profile_id,
@@ -2047,13 +2248,13 @@ def build_console_tool_inventory(
     if permission_unreadable:
         warnings.append("Permission store could not be read; verdicts shown as unknown.")
     if active_overrides.read_status == ToolOverrideReadStatus.CORRUPT:
-        warnings.append("Stored session tool overrides are corrupt; recovery required.")
+        warnings.append(CORRUPT_OVERRIDES_WARNING)
 
     banner = _format_surface_banner(
         agent_tools_enabled=agent_tools_enabled,
         full_surface=full_surface,
         ephemeral=ephemeral,
-        admitted_roots=admitted_roots,
+        admitted_roots=normalized_roots,
         any_write_binding=effective_any_write,
         workspace_banner=workspace_banner,
     )
@@ -2083,11 +2284,11 @@ async def gather_console_tool_inventory(
 ) -> ConsoleToolInventorySnapshot:
     """Gather tool inventory completely off the UI loop via ``run_preparation_read``.
 
-    Fetches async Skills and MCP external catalog state cleanly, then runs the
-    synchronous projection/permission reads inside a finite preparation worker.
+    Executes Skills and MCP external catalog/permission reads strictly inside
+    the finite preparation worker callback (never awaiting them on the caller's
+    event loop), wrapped in ``_producer_operation(service)`` and
+    ``MCP/console_snapshot.py`` source-capture guards.
     """
-    import asyncio
-
     from tldw_chatbook.Chat.console_preparation_reads import run_preparation_read
 
     service = (
@@ -2103,57 +2304,126 @@ async def gather_console_tool_inventory(
 
     skills_context = kwargs.pop("skills_context", None)
     skills_error = kwargs.pop("skills_error", None)
-    if skills_context is None and skills_error is None and skills_svc is not None:
-        get_context = getattr(skills_svc, "get_context", None)
-        if callable(get_context):
-            try:
-                raw_ctx = await get_context(mode="local")
-                skills_context = dict(raw_ctx) if isinstance(raw_ctx, Mapping) else {}
-            except Exception as exc:  # noqa: BLE001 -- partial degradation
-                logger.warning(
-                    "Off-loop skill inventory read failed (exception_type={})",
-                    type(exc).__name__,
-                )
-                skills_error = _DEGRADED_GROUP_NOTICE
-
     mcp_records = kwargs.pop("mcp_records", None)
     mcp_error = kwargs.pop("mcp_error", None)
-    if mcp_records is None and mcp_error is None and service is not None:
-        catalog_fn = getattr(service, "local_external_catalog", None)
-        if callable(catalog_fn):
-            try:
-                with _producer_operation(service):
-                    raw_records = await catalog_fn()
-                mcp_records = [
-                    dict(row) for row in (raw_records or ()) if isinstance(row, Mapping)
-                ]
-            except RecoveryRequired:
-                mcp_error = _DEGRADED_GROUP_NOTICE
-            except Exception as exc:  # noqa: BLE001 -- partial degradation
-                logger.warning(
-                    "Off-loop MCP catalog read failed (exception_type={})",
-                    type(exc).__name__,
-                )
-                mcp_error = _DEGRADED_GROUP_NOTICE
 
-    def _run_sync() -> ConsoleToolInventorySnapshot:
+    want_catalog = mcp_records is None and mcp_error is None
+    captured_mcp, capture_degraded = _capture_mcp_sources(
+        service, capture_catalog=want_catalog
+    )
+
+    def _run_sync(*, force_mcp_degraded: bool = False) -> ConsoleToolInventorySnapshot:
+        resolved_skills_ctx = skills_context
+        resolved_skills_err = skills_error
+        if (
+            resolved_skills_ctx is None
+            and resolved_skills_err is None
+            and skills_svc is not None
+        ):
+            get_context = getattr(skills_svc, "get_context", None)
+            if callable(get_context):
+                try:
+                    raw_res = get_context(mode="local")
+                    raw_ctx = (
+                        asyncio.run(raw_res)
+                        if inspect.isawaitable(raw_res)
+                        else raw_res
+                    )
+                    resolved_skills_ctx = (
+                        dict(raw_ctx) if isinstance(raw_ctx, Mapping) else {}
+                    )
+                except Exception as exc:  # noqa: BLE001 -- partial degradation
+                    logger.warning(
+                        "Off-loop skill inventory read failed (exception_type={})",
+                        type(exc).__name__,
+                    )
+                    resolved_skills_err = _DEGRADED_GROUP_NOTICE
+
+        mcp_degraded_now = force_mcp_degraded or capture_degraded
+        resolved_mcp_records = mcp_records
+        resolved_mcp_error = (
+            _DEGRADED_GROUP_NOTICE
+            if mcp_degraded_now and mcp_error is None
+            else mcp_error
+        )
+        if (
+            resolved_mcp_records is None
+            and resolved_mcp_error is None
+            and service is not None
+        ):
+            catalog_fn = (
+                captured_mcp.catalog_callback
+                if captured_mcp is not None and captured_mcp.catalog_callback is not None
+                else getattr(service, "local_external_catalog", None)
+            )
+            if callable(catalog_fn):
+                try:
+                    with _producer_operation(service):
+                        if captured_mcp is not None:
+                            captured_mcp.require_current()
+                        raw_res = catalog_fn()
+                        raw_records = (
+                            asyncio.run(raw_res)
+                            if inspect.isawaitable(raw_res)
+                            else raw_res
+                        )
+                        if captured_mcp is not None:
+                            captured_mcp.require_current()
+                    resolved_mcp_records = [
+                        dict(row)
+                        for row in (raw_records or ())
+                        if isinstance(row, Mapping)
+                    ]
+                except RecoveryRequired:
+                    resolved_mcp_error = _DEGRADED_GROUP_NOTICE
+                except Exception as exc:  # noqa: BLE001 -- partial degradation
+                    logger.warning(
+                        "Off-loop MCP catalog read failed (exception_type={})",
+                        type(exc).__name__,
+                    )
+                    resolved_mcp_error = _DEGRADED_GROUP_NOTICE
+
         return build_console_tool_inventory(
             app=app,
             session_id=session_id,
-            unified_mcp_service=service,
-            skills_context=skills_context,
-            skills_error=skills_error,
-            mcp_records=mcp_records,
-            mcp_error=mcp_error,
+            unified_mcp_service=None if mcp_degraded_now else service,
+            skills_context=resolved_skills_ctx,
+            skills_error=resolved_skills_err,
+            mcp_records=() if mcp_degraded_now and resolved_mcp_records is None else resolved_mcp_records,
+            mcp_error=resolved_mcp_error,
+            _captured_mcp_sources=None if mcp_degraded_now else captured_mcp,
             **kwargs,
         )
 
-    if preparation_reads is not None and creator is not None:
+    read_reads = preparation_reads if preparation_reads is not None else set()
+    read_creator = creator if creator is not None else object()
+    caller_require_current = require_current or (lambda: None)
+    mcp_capture_failed = [False]
+
+    def _combined_require_current() -> None:
+        caller_require_current()
+        if captured_mcp is not None:
+            try:
+                captured_mcp.require_current()
+            except RecoveryRequired:
+                mcp_capture_failed[0] = True
+                raise
+
+    try:
         return await run_preparation_read(
             _run_sync,
-            creator=creator,
+            creator=read_creator,
             session_id=session_id,
-            reads=preparation_reads,
-            require_current=require_current or (lambda: None),
+            reads=read_reads,
+            require_current=_combined_require_current,
         )
-    return await asyncio.to_thread(_run_sync)
+    except RecoveryRequired:
+        if not mcp_capture_failed[0]:
+            raise
+        return await run_preparation_read(
+            lambda: _run_sync(force_mcp_degraded=True),
+            creator=read_creator,
+            session_id=session_id,
+            reads=read_reads,
+            require_current=caller_require_current,
+        )

@@ -13,6 +13,7 @@ import inspect
 from typing import Any
 
 from tldw_chatbook.Chat.console_tool_inventory import (
+    CORRUPT_OVERRIDES_WARNING,
     ConsoleToolInventorySnapshot,
     apply_overrides_to_snapshot,
 )
@@ -181,12 +182,32 @@ class ConsoleToolsInspectorController:
             if self._override_epoch != self._gather_override_epoch
             else None
         )
+        post_reset_recovery = (
+            self._override_epoch > self._gather_override_epoch
+            and newer_override is not None
+            and not newer_override.blocks_send
+        )
         if (
             newer_override is not None
             and landed.status in ("ready", "partial")
-            and landed.override_read_status != ToolOverrideReadStatus.CORRUPT
+            and (
+                landed.override_read_status != ToolOverrideReadStatus.CORRUPT
+                or post_reset_recovery
+            )
         ):
+            was_corrupt = (
+                landed.override_read_status == ToolOverrideReadStatus.CORRUPT
+            )
             landed = apply_overrides_to_snapshot(landed, newer_override)
+            if was_corrupt and post_reset_recovery:
+                landed = dataclasses.replace(
+                    landed,
+                    warnings=tuple(
+                        warning
+                        for warning in landed.warnings
+                        if warning != CORRUPT_OVERRIDES_WARNING
+                    ),
+                )
 
         if self._last_save_error is not None and landed.save_error is None:
             landed = dataclasses.replace(landed, save_error=self._last_save_error)
@@ -331,8 +352,12 @@ class ConsoleToolsInspectorController:
             return "Recovery required"
 
         if self.snapshot.status == "unavailable":
-            if active_ovr is not None and active_ovr.disabled_tools:
-                return f"{len(active_ovr.disabled_tools)} disabled"
+            if active_ovr is not None:
+                if active_ovr.disabled_tools:
+                    return f"{len(active_ovr.disabled_tools)} disabled"
+                return "Unavailable"
+            if self.snapshot.override_count > 0:
+                return f"{self.snapshot.override_count} disabled"
             return "Unavailable"
 
         summary = f"{self.snapshot.active_count}/{self.snapshot.toggleable_count} active"
