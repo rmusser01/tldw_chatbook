@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from loguru import logger
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -184,6 +185,7 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         #: clean (navigation would discard text the save path also
         #: refuses, leaving the user no copy).
         self._editing_baseline_text: str | None = None
+        self._saving = False
         self._reviewed_context_epoch: int | None = None
         self._render_key: tuple[Any, ...] | None = None
 
@@ -543,12 +545,20 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
             return
         handlers = {
             "console-prompt-queue-edit": self._begin_edit,
-            "console-prompt-queue-save": self._save_edit,
             "console-prompt-queue-up": lambda: self._move_selected(-1),
             "console-prompt-queue-down": lambda: self._move_selected(1),
         }
         handler = handlers.get(button_id)
-        if handler is not None:
+        if button_id == "console-prompt-queue-save":
+            event.stop()
+            # Off the pump: the capture can wait (TASK-42950), and Close,
+            # Escape must stay live meanwhile. Closing cancels the worker
+            # before it writes anything.
+            if not self._saving:
+                self.run_worker(
+                    self._save_edit(), group="console-prompt-queue-save"
+                )
+        elif handler is not None:
             event.stop()
             handler()
         elif button_id == "console-prompt-queue-close":
@@ -689,8 +699,18 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         self.query_one("#console-prompt-queue-save", Button).display = True
         edit.focus()
 
-    def _save_edit(self) -> None:
-        if self._editing_entry_id is None:
+    async def _save_edit(self) -> None:
+        if self._editing_entry_id is None or self._saving:
+            return
+        self._saving = True
+        try:
+            await self._save_edit_locked()
+        finally:
+            self._saving = False
+
+    async def _save_edit_locked(self) -> None:
+        entry_id = self._editing_entry_id
+        if entry_id is None:
             return
         edit = self.query_one("#console-prompt-queue-edit-input", TextArea)
         if not validate_text_input(
@@ -703,20 +723,37 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
                 warning=True,
             )
             return
-        result = self._queue_controller.edit_waiting(
-            self.session_id,
-            self._editing_entry_id,
-            text=edit.text,
-            expected_revision=self._revision,
-        )
-        if result.status in {
+        text = edit.text
+        try:
+            result = await self._queue_controller.edit_waiting(
+                self.session_id,
+                entry_id,
+                text=text,
+                expected_revision=self._revision,
+            )
+        except Exception:  # noqa: BLE001 - a worker error would end the app
+            logger.exception("Queue manager edit save failed unexpectedly")
+            self.app.notify(
+                "Could not save the edit. Your text is kept; try Save again.",
+                title="Queue edit failed",
+                severity="warning",
+                markup=False,
+            )
+            return
+        if self._editing_entry_id == entry_id and result.status in {
             QueueMutationStatus.APPLIED,
             QueueMutationStatus.UNCHANGED,
         }:
-            self._editing_entry_id = None
-            self._editing_baseline_text = None
-            edit.text = ""
-            edit.remove_class("-visible")
+            if edit.text == text:
+                self._editing_entry_id = None
+                self._editing_baseline_text = None
+                edit.text = ""
+                edit.remove_class("-visible")
+            else:
+                # Text typed while the save ran is unsaved: keep editing it
+                # against the text that was just stored.
+                self._editing_entry_id = result.entry_id or entry_id
+                self._editing_baseline_text = text
         self._accept_mutation(result)
 
     def _move_selected(self, offset: int) -> None:

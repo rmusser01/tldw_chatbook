@@ -4026,8 +4026,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 4,
-      "diagnostic_digest": "c9041992d3b1e4a99334",
+      "call_count": 5,
+      "diagnostic_digest": "51fc1b8dec6fe70532c5",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/trajectory_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -4744,6 +4744,13 @@
       "diagnostic_digest": "2a076a8c2e7f4546576e",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Widgets/Console/console_message_delete_receipt.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
+      "diagnostic_digest": "f7113dbf88ac9eaba0a6",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Widgets/Console/console_prompt_queue_modal.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
