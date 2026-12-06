@@ -1,6 +1,6 @@
 # ADR-360: Console Session Tool Overrides and Inspector Tool Review
 
-Status: Accepted 2026-12-05 (user-approved design; implementation pending)
+Status: Implemented 2026-12-06 (Tasks 1–9 complete)
 Date: 2026-12-05
 Spec: [Console Inspector Tool Toggles and Review](../../Docs/superpowers/specs/2026-12-05-console-inspector-tool-toggles-design.md)
 Plan: [Console Inspector Tool Toggles Implementation Plan](../../Docs/superpowers/plans/2026-12-05-console-inspector-tool-toggles.md)
@@ -43,3 +43,10 @@ Today, tool enablement and permissions live in `Settings → Tools & MCP` (ADR-2
 
 - **Positive**: Users gain immediate per-chat tool hygiene, transparent lock diagnostics, live context-meter feedback, and guaranteed subagent inheritance without compromising any existing security floor.
 - **Trade-offs**: Adds one local-only SQLite table (schema v87), one off-loop projection module mirroring provider gates for read-only inspection, and an additional Inspector section whose CSS and widgets must obey ADR-097/150/161/230/299 constraints.
+
+## Implementation & Verification
+
+- **Core model, codec & persistence**: `Chat/console_tool_overrides.py`, `DB/migrations/chachanotes_tool_overrides.sql` (schema v87 `console_tool_override_preferences`), `DB/console_tool_overrides.py`, `DB/ChaChaNotes_DB.py::_migrate_from_v86_to_v87`, `DB/recovery_core_schema.py`, `DB/recovery_core.py`, `DB/sql_validation.py`, `Backup_Recovery/sqlite_validation.py`.
+- **Lifecycle & enforcement**: `Chat/console_chat_store.py`, `Chat/console_received_intent.py`, `Chat/console_configuration_capture.py`, `Chat/console_chat_controller.py`, `Chat/console_chat_fork.py`, `Chat/chat_persistence_service.py`, `Chat/console_tool_override_enforcement.py`, `Chat/console_agent_bridge.py`, `Chat/console_provider_composition.py`, `Chat/console_goal_runs.py`, `Chat/console_workflow_preparation.py`, `Chat/console_tool_surface_preview.py`, `Agents/agent_models.py`, `Agents/mcp_tool_provider.py`, `Agents/first_request_schemas.py`, `Agents/agent_runtime.py`, `Agents/agent_native_execution.py`, `Agents/agent_run_tools.py`, `Agents/plain_chat_tool_surface.py`.
+- **Inspector UI & off-loop projection**: `Chat/console_tool_inventory.py`, `Chat/console_rail_state.py`, `UI/Console_Modules/tools_inspector.py`, `UI/Console_Modules/tools_inspector_wiring.py`, `UI/Console_Modules/right_rail.py`, `Widgets/Console/console_tools_inspector_section.py`, `Widgets/Console/console_tool_details_modal.py`, `Widgets/Console/console_send_authority_summary.py`, `tldw_chatbook/css/features/_console_panels.tcss` (compiled into `tldw_cli_modular.tcss`).
+- **Verification (2026-12-06)**: Targeted verification sweep passed 130/130 tests across `Tests/Chat/test_console_tool_overrides.py`, `Tests/Chat/test_console_tool_overrides_lifecycle.py`, `Tests/DB/test_chachanotes_tool_overrides_migration.py`, `Tests/Agents/test_session_tool_override_enforcement.py`, `Tests/Agents/test_session_tool_override_propagation.py`, `Tests/UI/test_console_tool_inventory.py`, `Tests/UI/test_console_tools_inspector_section.py`, `Tests/UI/test_console_tools_inspector_wiring.py`, `Tests/UI/test_console_environment_section.py::test_environment_at_rest_shows_its_four_top_level_rows_unscrolled`, `Tests/UI/test_design_token_governance.py`, and `Tests/UI/test_component_pattern_governance.py` (run with `--noconftest` and isolated `/tmp` profile dirs on macOS to avoid `Tests/conftest.py`'s `sounddevice`/`PaMacCore_Initialize` hang).
