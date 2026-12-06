@@ -49,8 +49,8 @@ SELECTION = {
 INHERITED = {
     "Run the restore Console P0 regression tests": [
         "pytest",
-        # TASK-42560 (round 27): the traced actions file (bootstrap_profile),
-        # last, after the sandboxed targets, on the same headroom.
+        # TASK-42560 (round 27) / TASK-33621.245 (round 33): the traced actions
+        # file (bootstrap_profile), now the sole target in the restore profile.
         "Tests/Chat/test_console_trace_action_calls.py",
         # TASK-43740: its functions the traced profile runs.
         "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_an_action_is_traced_and_so_is_the_next_message",

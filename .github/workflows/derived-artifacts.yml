@@ -1421,12 +1421,11 @@ jobs:
     # separate invocation. A fast file is gated whole; a slow file by the node
     # ids that pin the P0. The UI-census node ids stay in ui-fast-lane.
     # Tests/CI/test_console_p0_regression_gate.py pins where each one runs.
-    # Two exceptions: the restore step runs one bootstrap_profile file, the
-    # traced actions file (TASK-42560, round 27), and the sandboxed step its
-    # last six targets (TASK-33621.6, round 29; since TASK-33621.245 four
-    # Tests/DB targets, the default-send file and the trace-recovery file).
-    # Each is last in its single invocation, so no sandboxed target may
-    # follow it there.
+    # Since TASK-33621.245 the restore step is bootstrap_profile-only (it runs
+    # only the traced actions file, TASK-42560), so the sandboxed step is the
+    # sole mixed-profile exception: its last six targets (TASK-33621.6, round
+    # 29; four Tests/DB targets, the default-send file and the trace-recovery
+    # file) run last in its single invocation so no sandboxed target follows.
     #
     # Historical combined budget: setup ~1 min (checkout 20 s, python 3 s, install 19 s
     # in run 38064483856) + sandboxed step ~3 min (6 private-profile app
