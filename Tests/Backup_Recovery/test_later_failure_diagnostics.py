@@ -3,6 +3,9 @@
 import ast
 import asyncio
 import json
+import os
+import sys
+from pathlib import Path
 
 # Synthetic subprocess results/errors only; the launch is monkeypatched.
 import subprocess  # nosec B404
@@ -21,19 +24,32 @@ def test_parent_records_immediate_later_child_failure(tmp_path, monkeypatch, kin
         else OSError(5, "private-launch-message")
     )
 
-    def run(*args, **kwargs):
-        assert kwargs["timeout"] == (900 if workflow.sys.platform == "win32" else 300)
-        if kind == "exit":
-            return subprocess.CompletedProcess("private-command", 17)
-        raise error
+    # TASK-43745 moved the parent from subprocess.run to Popen plus
+    # _wait_while_busy; a stopped child now fails the test with its log.
+    def launch(*args, **kwargs):
+        if kind == "launch":
+            raise error
+        return object()
 
-    monkeypatch.setattr(workflow.subprocess, "run", run)
-    with pytest.raises(AssertionError if kind == "exit" else type(error)) as caught:
+    def wait(process, *, idle, timeout):
+        assert idle == 60 and 0 < timeout <= workflow._LIMIT
+        if kind == "timeout":
+            raise error
+        return 17
+
+    monkeypatch.setattr(workflow.subprocess, "Popen", launch)
+    monkeypatch.setattr(workflow, "_wait_while_busy", wait)
+    expected = {
+        "exit": AssertionError, "timeout": pytest.fail.Exception, "launch": OSError,
+    }[kind]
+    with pytest.raises(expected) as caught:
         workflow.test_f9_later_rollback_requires_explicit_credential_review(
             tmp_path, tmp_path / "installed", default_profile=True
         )
-    if kind != "exit":
+    if kind == "launch":
         assert caught.value is error
+    elif kind == "timeout":
+        assert caught.value.__context__ is error
     data = json.loads((tmp_path / "later-parent-failure.json.log").read_text())
     if kind == "exit":
         assert data == {"event": "child_exit", "returncode": 17}
@@ -299,19 +315,19 @@ def test_diagnostic_metadata_failure_does_not_replace_parent_error(
     monkeypatch.setattr(workflow, "_earn_replacement", lambda *a, **k: None)
     error = subprocess.TimeoutExpired("private-command", 900)
 
-    def fail_run(*args, **kwargs):
+    def fail_launch(*args, **kwargs):
         raise error
 
     def fail_metadata(*args):
         raise metadata_error("private-metadata-message")
 
-    monkeypatch.setattr(workflow.subprocess, "run", fail_run)
+    monkeypatch.setattr(workflow.subprocess, "Popen", fail_launch)
     monkeypatch.setattr(thread_diagnostics, "_error_metadata", fail_metadata)
-    with pytest.raises(subprocess.TimeoutExpired) as caught:
+    with pytest.raises(pytest.fail.Exception) as caught:
         workflow.test_f9_later_rollback_requires_explicit_credential_review(
             tmp_path, tmp_path / "installed"
         )
-    assert caught.value is error
+    assert caught.value.__context__ is error
 
 
 @pytest.mark.asyncio
@@ -470,3 +486,52 @@ def test_actual_mounted_entry_retains_error_and_cleanup_contract(
     else:
         assert json.loads(path.read_text())["error"]["error_class"] == type(original).__name__
         assert "private-" not in path.read_text()
+
+
+_PROGRESS_PROBE = r"""
+import asyncio, os, sys, threading, time
+from pathlib import Path
+#PROGRESS_WAIT#
+async def main():
+    started = time.monotonic()
+    if sys.argv[1] == "busy":
+        def burn():
+            while time.monotonic() - started < 5:
+                sum(range(100_000))
+        threading.Thread(target=burn, daemon=True).start()
+        await until(lambda: time.monotonic() - started > 5, "busy work", idle=2)
+        print("BUSY_DONE", flush=True)
+    else:
+        await until(lambda: False, "idle wait", idle=2)
+        print("NOT_REACHED", flush=True)
+asyncio.run(main())
+"""
+
+
+@pytest.mark.parametrize("mode", ["idle", "busy"])
+def test_progress_wait_fails_only_a_child_that_stopped_using_cpu(tmp_path, mode):
+    """TASK-43760: a hang exits the child at once; slow but busy work is not failed.
+
+    A fixed ``asyncio.timeout`` fails the busy case (5 s of work against a 2 s
+    allowance) and cannot tell it from the idle one.
+    """
+    from Tests.Backup_Recovery.progress_wait import with_progress_wait
+
+    root = Path(__file__).resolve().parents[2]
+    script = with_progress_wait(_PROGRESS_PROBE, "probe-failure.json.log")
+    result = subprocess.run(
+        [sys.executable, "-c", script, mode],
+        cwd=root,
+        env=dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path),
+                 PYTHONPATH=str(root)),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    if mode == "busy":
+        assert result.returncode == 0 and "BUSY_DONE" in result.stdout, result.stderr
+    else:
+        assert result.returncode == 1 and "NOT_REACHED" not in result.stdout
+        assert "idle wait: no progress for 2s" in result.stderr
+        assert (tmp_path / "probe-failure.json.log").is_file()

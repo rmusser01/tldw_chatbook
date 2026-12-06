@@ -8,14 +8,17 @@ import time
 from pathlib import Path
 from textwrap import indent
 
+import pytest
+
 from Tests.Backup_Recovery.native_package import (
     native_package as native_package,  # noqa: PLC0414 - installed product fixture
 )
-from Tests.Backup_Recovery.restart_observation import wait_for_restart
+from Tests.Backup_Recovery.progress_wait import with_progress_wait
+from Tests.Backup_Recovery.restart_observation import _wait_while_busy, wait_for_restart
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
-_ORDINARY_REOPEN = r"""
-import asyncio,os,sys
+_ORDINARY_REOPEN_SOURCE = r"""
+import asyncio,os,sys,time
 from pathlib import Path
 from Tests.network_guard import install,blocked_attempts
 install()
@@ -28,11 +31,11 @@ assert Path(tldw_chatbook.__file__).resolve()==Path(os.environ['TLDW_TEST_INSTAL
 from textual.app import App
 print('ORDINARY_CLI_IMPORT',flush=True)
 from tldw_chatbook.cli import main_cli_runner
+#PROGRESS_WAIT#
 async def mounted(app):
  print('ORDINARY_APP_CONSTRUCTED',flush=True)
  async with app.run_test(size=(120,42)) as pilot:
-  async with asyncio.timeout(20):
-   while not app._ui_ready:await asyncio.sleep(.03)
+  await until(lambda:app._ui_ready,'ordinary app ready')
   print('ORDINARY_APP_MOUNTED',flush=True)
   note=app.chachanotes_db.get_note_by_title('Before backup')
   assert note and note['content']=='Captured native value.'
@@ -45,6 +48,21 @@ sys.argv=['tldw-cli']
 main_cli_runner()
 print('ORDINARY_REOPEN_COMPLETE',flush=True)
 """
+_ORDINARY_REOPEN = with_progress_wait(
+    _ORDINARY_REOPEN_SOURCE, "ordinary-reopen-failure.json.log"
+)
+
+# TASK-43760: the children fail on lack of progress (progress_wait.py), and
+# their parents on no CPU use in the child's process tree, not on fixed
+# wall-clock budgets. This bounds the test body only (``func_only``: the
+# module-scoped ``native_package`` wheel install is not charged to it). The
+# parents stop a child 30 s before it, so a stuck child fails with its log, not
+# pytest-timeout's dump. It is a backstop, not the hang test: a run of the later
+# node at load 70 (30 busy loops added) spent 283 s in the replacement and then
+# passed 290 s into the later child, burning CPU throughout, so 600 s failed a
+# healthy run. Windows retains the native runner's 2400 s.
+_LIMIT = 2400 if sys.platform == "win32" else 1200
+_IDLE = 180 if sys.platform == "win32" else 60
 
 
 def _observed_ordinary_reopen(script: str) -> str:
@@ -88,7 +106,9 @@ finally:
 '''
 
 
-def assert_ordinary_profile_reopens(home: Path, package: Path, selector: Path, checkpoint: str):
+def assert_ordinary_profile_reopens(
+    home: Path, package: Path, selector: Path, checkpoint: str, deadline: float = _LIMIT - 30
+):
     """Exercise ordinary CLI admission, actual mount, and captured-note readback."""
     environment = dict(
         os.environ,
@@ -106,25 +126,27 @@ def assert_ordinary_profile_reopens(home: Path, package: Path, selector: Path, c
         environment.pop("TLDW_CONFIG_PATH")
     log = home / f"ordinary-reopen-{checkpoint}.log"
     with log.open("w") as output:
-        result = subprocess.run(
+        process = subprocess.Popen(
             [sys.executable, "-X", "faulthandler", "-c", _observed_ordinary_reopen(_ORDINARY_REOPEN)],
             cwd=home,
             env=environment,
             stdout=output,
             stderr=output,
             text=True,
-            # Native Windows construction is still progressing after 45 seconds;
-            # use the same bounded allowance as the recovered-profile Open check.
-            timeout=135 if sys.platform == "win32" else 45,
-            check=False,
         )
-    assert result.returncode == 0, log.read_text()[-10000:]
+        # TASK-43760: a hang (no CPU use in the child's tree), not a fixed
+        # allowance; the child's own waits fail it first.
+        try:
+            returncode = _wait_while_busy(process, idle=_IDLE, timeout=deadline)
+        except subprocess.TimeoutExpired as error:
+            pytest.fail(f"ordinary reopen stopped: {error}\n{log.read_text()[-10000:]}")
+    assert returncode == 0, log.read_text()[-10000:]
     assert "ORDINARY_REOPEN_COMPLETE" in log.read_text()
 
 # The seed uses real native stores and proves public Complete capture, captured
 # note bytes, and resumed ordinary writes before archive packaging.
-_SEED = r"""
-import asyncio,json,os,sqlite3,sys,threading
+_SEED_SOURCE = r"""
+import asyncio,json,os,sqlite3,sys,threading,time
 from contextlib import closing
 from pathlib import Path
 from Tests.network_guard import install,blocked_attempts
@@ -154,6 +176,7 @@ def inventory_diagnostic(inventory):
 from Tests.Backup_Recovery.thread_diagnostics import observe_threads,observe_recovery_failures
 from Tests.Backup_Recovery.admission_diagnostics import observe_admission
 from Tests.Backup_Recovery.loop_diagnostics import observe_loop_profile
+#PROGRESS_WAIT#
 async def main():
  home=Path.home()
  stop_diagnostics=observe_threads(home/'seed-stacks.log',interval=60)
@@ -164,11 +187,11 @@ async def main():
  from Tests.Backup_Recovery.test_restore_plan import sealed
  warm=sealed(home)
  inspected=service.start_inspection(warm.path,password=None)
- assert (await asyncio.to_thread(service.wait,inspected,timeout=90 if sys.platform=='win32' else 15))['state']=='succeeded'
+ assert (await settled(service,inspected,'warm inspection'))['state']=='succeeded'
  entered,release=threading.Event(),threading.Event()
  writer=archive_writer.write_archive
  def held_writer(*args,**kwargs):
-  entered.set();assert release.wait(180 if sys.platform=='win32' else 15);return writer(*args,**kwargs)
+  entered.set();release.wait();return writer(*args,**kwargs)  # main's finally always releases
  archive_writer.write_archive=held_writer
  monitoring=asyncio.create_task(monitor_app(app))
  stop_loop=lambda:None
@@ -182,18 +205,16 @@ async def main():
   assert preview.complete,inventory_diagnostic(preview)
   operation=service.start_backup((selector,),preview.scope_digest,destination,options=options,password=None)
   stop_loop=observe_loop_profile(home/'seed-loop-profile.log')
-  async with asyncio.timeout(300 if sys.platform=='win32' else 65):
-   while not entered.is_set():
-    assert service.status(operation)['state']=='running',dict(service.status(operation))
-    await asyncio.sleep(.01)
+  def writing():
+   assert service.status(operation)['state']=='running',dict(service.status(operation))
+   return entered.is_set()
+  await until(writing,'backup packaging')
   assert service.status(operation)['phase']=='packaging' and not destination.exists()
-  async with asyncio.timeout(60 if sys.platform=='win32' else 5):
-   while storage_admission._pause is not None or app._backup_runtime_maintenance is not None:
-    await asyncio.sleep(.01)
+  await until(lambda:storage_admission._pause is None and app._backup_runtime_maintenance is None,'storage pause release')
   assert storage_admission._pause is None
   after=app.chachanotes_db.add_note('After capture','Ordinary writer resumed.')
   release.set()
-  result=await asyncio.to_thread(service.wait,operation,timeout=180 if sys.platform=='win32' else 30)
+  result=await settled(service,operation,'backup result')
   assert result['state']=='succeeded' and result['phase']=='archive_verified',dict(result)
   assert result['result']['complete'] and result['result']['path']==str(destination)
   assert not result['result'].get('restoration_validated',False)
@@ -217,14 +238,15 @@ async def main():
 asyncio.run(main())
 print('retired and reopened')
 """
+_SEED = with_progress_wait(_SEED_SOURCE, "seed-failure.json.log")
 
 # This terminal driver runs before the fixed production fresh-process entry.
 # It chooses only displayed controls; all plans and native effects are real.
-_MINIMAL_DRIVER = r"""
+_MINIMAL_DRIVER_SOURCE = r"""
 import faulthandler
 faulthandler.enable()
 print('FRESH_DRIVER_STARTED',flush=True)
-import asyncio,json,os,sys
+import asyncio,json,os,sys,time
 from pathlib import Path
 if sys.platform=='win32':
  import psutil
@@ -248,6 +270,7 @@ from textual.app import App
 from textual.widgets import Input,Button,Select,Static
 assert 'tldw_chatbook.app' not in sys.modules
 assert 'tldw_chatbook.config' not in sys.modules
+#PROGRESS_WAIT#
 print('FRESH_MINIMAL_ENTRY',flush=True)
 def headless(app,*args,**kwargs):
  print('FRESH_HEADLESS_ENTERED',flush=True)
@@ -269,8 +292,7 @@ def headless(app,*args,**kwargs):
    assert screen.query_one('#backup-restore-mode',Select).value=='replace'
    print('FRESH_MINIMAL_NO_INSPECTION',flush=True)
    screen.query_one('#backup-inspect',Button).focus();await pilot.press('enter')
-   async with asyncio.timeout(120 if sys.platform=='win32' else 20):
-    while not screen.query_one('#backup-restore-form').display:await asyncio.sleep(.03)
+   await until(lambda:screen.query_one('#backup-restore-form').display,'archive inspection')
    print('FRESH_ARCHIVE_INSPECTED',flush=True)
    for index,slot in enumerate(screen._inspection_summary['destination_slots']):
     if slot['kind']=='external_root':
@@ -284,14 +306,12 @@ def headless(app,*args,**kwargs):
    screen.query_one('#backup-rollback-confirm',Input).value='test-only-new-safety-password'
    await pilot.pause()
    screen.query_one('#backup-review-restore',Button).focus();await pilot.press('enter')
-   async with asyncio.timeout(180 if sys.platform=='win32' else 25):
-    while screen._restore_plan is None:
-     text=str(screen.query_one('#backup-restore-preview',Static).render())
-     if 'refused' in text:
-      print('CONCRETE_UI_REVIEW_BLOCKER',text,flush=True)
-      (Path.home()/'probe-result.json').write_text(json.dumps({'checkpoint':'preview','refusal':text}))
-      return
-     await asyncio.sleep(.03)
+   await until(lambda:screen._restore_plan is not None or 'refused' in str(screen.query_one('#backup-restore-preview',Static).render()),'restore review')
+   if screen._restore_plan is None:
+    text=str(screen.query_one('#backup-restore-preview',Static).render())
+    print('CONCRETE_UI_REVIEW_BLOCKER',text,flush=True)
+    (Path.home()/'probe-result.json').write_text(json.dumps({'checkpoint':'preview','refusal':text}))
+    return
    current_plan=screen._restore_plan
    safety_keys={item.logical_id for item in current_plan.target.items if item.owner in {'persona.assets','persona.visual_identity_builtin'} and item.status in {'included','included_directory'} and (item.logical_id,item.path) in current_plan.preserve}
    print('CURRENT_PERSONA_SAFETY',sorted({(item.owner,item.status,(item.logical_id,item.path) in current_plan.preserve) for item in current_plan.target.items if item.owner in {'persona.assets','persona.visual_identity_builtin'}}),flush=True)
@@ -308,42 +328,37 @@ def headless(app,*args,**kwargs):
    if safety_keys:assert screen.query_one('#backup-start-restore',Button).disabled
    print('EXPLICIT_PERSONA_SAFETY_SELECTION',len(safety_keys),flush=True)
    screen.query_one('#backup-review-restore',Button).focus();await pilot.press('enter')
-   async with asyncio.timeout(180 if sys.platform=='win32' else 25):
-    while screen.query_one('#backup-start-restore',Button).disabled:
-     text=str(screen.query_one('#backup-restore-preview',Static).render())
-     if 'refused' in text:
-      print('CONCRETE_SAFETY_REVIEW_BLOCKER',text,flush=True)
-      (Path.home()/'probe-result.json').write_text(json.dumps({'checkpoint':'safety_review','refusal':text}))
-      return
-     await asyncio.sleep(.03)
+   await until(lambda:not screen.query_one('#backup-start-restore',Button).disabled or 'refused' in str(screen.query_one('#backup-restore-preview',Static).render()),'safety review')
+   if screen.query_one('#backup-start-restore',Button).disabled:
+    text=str(screen.query_one('#backup-restore-preview',Static).render())
+    print('CONCRETE_SAFETY_REVIEW_BLOCKER',text,flush=True)
+    (Path.home()/'probe-result.json').write_text(json.dumps({'checkpoint':'safety_review','refusal':text}))
+    return
    assert set(screen._restore_plan.safety_scope)==safety_keys
    print('FRESH_REPLACEMENT_REVIEWED',flush=True)
    previous_operation=app.recovery_service.current()['operation_id']
    screen.query_one('#backup-start-restore',Button).focus();await pilot.press('enter')
-   async with asyncio.timeout(300 if sys.platform=='win32' else 55):
-    await pilot.pause()
-    await asyncio.gather(*(worker.wait() for worker in list(app.workers) if worker.group=='backup-restore-start'))
-    current=app.recovery_service.current()
-    if current['kind']!='restore' or current['operation_id']==previous_operation:
-     text=str(screen.query_one('#backup-message',Static).render())
-     print('CONCRETE_UI_START_BLOCKER',text,flush=True)
-     (Path.home()/'probe-result.json').write_text(json.dumps({'checkpoint':'start','refusal':text}))
-     return
-    state=await asyncio.to_thread(app.recovery_service.wait,current['operation_id'],timeout=300 if sys.platform=='win32' else 55)
+   await awaited(pilot.pause(),'start pause')
+   await awaited(asyncio.gather(*(worker.wait() for worker in list(app.workers) if worker.group=='backup-restore-start')),'restore start worker')
+   current=app.recovery_service.current()
+   if current['kind']!='restore' or current['operation_id']==previous_operation:
+    text=str(screen.query_one('#backup-message',Static).render())
+    print('CONCRETE_UI_START_BLOCKER',text,flush=True)
+    (Path.home()/'probe-result.json').write_text(json.dumps({'checkpoint':'start','refusal':text}))
+    return
+   state=await settled(app.recovery_service,current['operation_id'],'first replacement')
    print('FRESH_REPLACEMENT_TERMINAL',dict(state),flush=True)
    assert state['state']=='recovery_required',dict(state)
    expected=tuple(state['review_issues'])
    assert expected and all(code.startswith('credential_') for code in expected)
-   async with asyncio.timeout(60 if sys.platform=='win32' else 10):
-    while len(list(screen.query('.backup-acknowledge-restore-credential')))!=len(expected):await asyncio.sleep(.03)
+   await until(lambda:len(list(screen.query('.backup-acknowledge-restore-credential')))==len(expected),'omission boxes')
    boxes=list(screen.query('.backup-acknowledge-restore-credential'))
    assert {box.name for box in boxes}==set(expected) and not any(box.value for box in boxes)
    print('OMISSIONS_VISIBLE_UNCHECKED',len(boxes),flush=True)
    screen.query_one('#backup-open-copies',Button).focus();await pilot.press('enter')
-   async with asyncio.timeout(90 if sys.platform=='win32' else 15):
-    while not list(screen.query('.backup-recover-abort')):await asyncio.sleep(.03)
+   await until(lambda:list(screen.query('.backup-recover-abort')),'abort button')
    screen.query_one('.backup-recover-abort',Button).focus();await pilot.press('enter')
-   aborted=await asyncio.to_thread(app.recovery_service.wait,app.recovery_service.current()['operation_id'],timeout=90 if sys.platform=='win32' else 20)
+   aborted=await settled(app.recovery_service,app.recovery_service.current()['operation_id'],'abort')
    assert aborted['result']['aborted'],dict(aborted)
    print('ACTUAL_ABORTED_UNTOUCHED',flush=True)
    from Tests.Backup_Recovery.test_f9_replacement_workflow import assert_ordinary_profile_reopens
@@ -354,25 +369,22 @@ def headless(app,*args,**kwargs):
    screen.query_one('#backup-rollback-confirm',Input).value='test-only-new-safety-password'
    await pilot.pause()
    screen.query_one('#backup-review-restore',Button).focus();await pilot.press('enter')
-   async with asyncio.timeout(180 if sys.platform=='win32' else 25):
-    while screen.query_one('#backup-start-restore',Button).disabled:
-     text=str(screen.query_one('#backup-restore-preview',Static).render())
-     if 'refused' in text:
-      print('CONCRETE_NEW_REVIEW_BLOCKER',text,flush=True)
-      (Path.home()/'probe-result.json').write_text(json.dumps({'checkpoint':'second_preview','refusal':text}))
-      return
-     await asyncio.sleep(.03)
+   await until(lambda:not screen.query_one('#backup-start-restore',Button).disabled or 'refused' in str(screen.query_one('#backup-restore-preview',Static).render()),'second review')
+   if screen.query_one('#backup-start-restore',Button).disabled:
+    text=str(screen.query_one('#backup-restore-preview',Static).render())
+    print('CONCRETE_NEW_REVIEW_BLOCKER',text,flush=True)
+    (Path.home()/'probe-result.json').write_text(json.dumps({'checkpoint':'second_preview','refusal':text}))
+    return
    assert set(screen._restore_plan.acknowledged_credential_issues)==set(expected)
    assert set(screen._restore_plan.safety_scope)==safety_keys
    print('ACTUAL_SECOND_REVIEW_ACKNOWLEDGED',flush=True)
    previous_operation=app.recovery_service.current()['operation_id']
    screen.query_one('#backup-start-restore',Button).focus();await pilot.press('enter')
-   async with asyncio.timeout(360 if sys.platform=='win32' else 90):
-    await pilot.pause()
-    await asyncio.gather(*(worker.wait() for worker in list(app.workers) if worker.group=='backup-restore-start'))
-    current=app.recovery_service.current()
-    assert current['kind']=='restore' and current['operation_id']!=previous_operation,dict(current)
-    state=await asyncio.to_thread(app.recovery_service.wait,current['operation_id'],timeout=360 if sys.platform=='win32' else 90)
+   await awaited(pilot.pause(),'second start pause')
+   await awaited(asyncio.gather(*(worker.wait() for worker in list(app.workers) if worker.group=='backup-restore-start')),'second restore start worker')
+   current=app.recovery_service.current()
+   assert current['kind']=='restore' and current['operation_id']!=previous_operation,dict(current)
+   state=await settled(app.recovery_service,current['operation_id'],'second replacement')
    print('SECOND_REPLACEMENT_TERMINAL',dict(state),flush=True)
    result={'state':state['state'],'phase':state['phase'],'issues':list(state['issues']),'review_issues':list(state['review_issues']),'result':dict(state['result'])}
    (Path.home()/'probe-result.json').write_text(json.dumps(result,default=str))
@@ -384,9 +396,10 @@ def headless(app,*args,**kwargs):
   finally:stop_stacks()
 App.run=headless
 """
+_MINIMAL_DRIVER = with_progress_wait(_MINIMAL_DRIVER_SOURCE, "fresh-driver-failure.json.log")
 
-_NORMAL = r"""
-import builtins,json,os,sys,tomllib
+_NORMAL_SOURCE = r"""
+import builtins,json,os,sys,time,tomllib
 from pathlib import Path
 from threading import Event
 from Tests.network_guard import install,blocked_attempts
@@ -442,6 +455,7 @@ print('TARGET_MAPPING',len(mapping),flush=True)
 service.close()
 
 import asyncio
+#PROGRESS_WAIT#
 for module in ('sounddevice','pyaudio'):sys.modules[module]=None
 from textual.widgets import Input,Button,Select
 from tldw_chatbook.app import TldwCli
@@ -453,24 +467,21 @@ from tldw_chatbook.UI.Navigation.shell_destinations import SHELL_DESTINATION_SHO
 original_run=TldwCli.run
 async def drive(pilot):
  app=pilot.app
- async with asyncio.timeout(90 if sys.platform=='win32' else 20):
-  while not app._ui_ready:await asyncio.sleep(.03)
+ await until(lambda:app._ui_ready,'normal app ready')
  await pilot.press(SHELL_DESTINATION_SHORTCUTS['settings']);await pilot.pause()
  app.screen.query_one('#settings-backup-restore',Button).focus();await pilot.press('enter');await pilot.pause()
  await pilot.click('#backup-open-inspect')
  screen=app.screen
  screen.query_one('#backup-source',Input).value=str(home/'service.tldw-backup.zip')
  await pilot.click('#backup-inspect')
- async with asyncio.timeout(180 if sys.platform=='win32' else 20):
-  while screen._inspection_id is None:await asyncio.sleep(.03)
+ await until(lambda:screen._inspection_id is not None,'normal inspection')
  screen.query_one('#backup-restore-mode',Select).value='replace'
  screen.query_one('#backup-target-config',Input).value=str(selector)
  await pilot.pause()
  assert screen.query_one('#backup-review-restore',Button).disabled
  print('NORMAL_F9_RESTART_REQUESTED',flush=True)
  screen.query_one('#backup-restart',Button).focus();await pilot.press('enter')
- async with asyncio.timeout(90 if sys.platform=='win32' else 20):
-  while app.is_running:await asyncio.sleep(.03)
+ await until(lambda:not app.is_running,'normal app exit')
 def headless(app,*args,**kwargs):
  return original_run(app,headless=True,size=(120,42),auto_pilot=drive)
 TldwCli.run=headless
@@ -482,12 +493,21 @@ main_cli_runner()
 raise AssertionError('real exec expected')
 """
 
+_NORMAL = with_progress_wait(_NORMAL_SOURCE, "normal-failure.json.log")
 _CHILD = "DRIVER=" + repr(_MINIMAL_DRIVER) + "\n" + _NORMAL
 
 
+@pytest.mark.timeout(_LIMIT, func_only=True)
 def test_full_f9_replacement_after_explicit_safety_and_credential_review(
-    tmp_path: Path, native_package: Path, *, default_profile: bool = False
+    tmp_path: Path,
+    native_package: Path,
+    *,
+    default_profile: bool = False,
+    started: float | None = None,
 ):
+    """``started`` is when the calling test's body began (its limit is shared)."""
+    if started is None:
+        started = time.monotonic()
     selector = (
         tmp_path / "home" / ".config" / "tldw_cli" / "config.toml"
         if default_profile else tmp_path / "config" / "config.toml"
@@ -525,30 +545,42 @@ def test_full_f9_replacement_after_explicit_safety_and_credential_review(
         TLDW_TEST_ROOT=str(test_root),
     )
     log = tmp_path / "f9-child.log"
-    deadline = time.monotonic() + (600 if sys.platform == "win32" else 150)
+    deadline = started + _LIMIT - 30
     with log.open("w") as output:
-        result = subprocess.run(
+        process = subprocess.Popen(
             [sys.executable, "-X", "faulthandler", "-c", _CHILD],
             cwd=tmp_path,
             env=env,
             stdout=output,
             stderr=output,
             text=True,
-            # Includes normal-app restart, omission review, and native replacement.
-            # The accepted second replacement alone exceeded the old 55s observer.
-            timeout=max(0, deadline - time.monotonic()),
-            check=False,
         )
-        if sys.platform == "win32" and result.returncode == 0:
+        # Includes normal-app restart, omission review, and native replacement.
+        # TASK-43760: stopped on no CPU use in its process tree (_IDLE s), or at
+        # what is left of the test body's limit less 30 s; the child's own
+        # waits (progress_wait.py) fail a hang first. On Windows the product
+        # re-execs this process, so the receipt below follows it.
+        try:
+            returncode = _wait_while_busy(
+                process,
+                idle=_IDLE,
+                timeout=max(1.0, deadline - time.monotonic()),
+            )
+        except subprocess.TimeoutExpired as error:
+            pytest.fail(f"f9 child stopped: {error}\n{log.read_text()[-8000:]}")
+        if sys.platform == "win32" and returncode == 0:
             fresh_code = wait_for_restart(
                 tmp_path / "home" / "restart-process.json", deadline
             )
             assert fresh_code in (None, 0), log.read_text()[-8000:]
-    assert result.returncode == 0, log.read_text()[-8000:]
+    assert returncode == 0, log.read_text()[-8000:]
     state = json.loads((tmp_path / "home" / "probe-result.json").read_text())
     assert (
         state.get("state"),
         state.get("phase"),
         state.get("result", {}).get("restoration_validated"),
     ) == ("succeeded", "restoration_validated", True), state
-    assert_ordinary_profile_reopens(tmp_path / "home", native_package, selector, "replacement")
+    assert_ordinary_profile_reopens(
+        tmp_path / "home", native_package, selector, "replacement",
+        max(1.0, deadline - time.monotonic()),
+    )

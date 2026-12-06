@@ -12,12 +12,14 @@ from Tests.Backup_Recovery.later_failure_diagnostics import record_failure
 from Tests.Backup_Recovery.native_package import (
     native_package as native_package,  # noqa: PLC0414 - installed product fixture
 )
+from Tests.Backup_Recovery.progress_wait import with_progress_wait
 from Tests.Backup_Recovery.restart_observation import _wait_while_busy
 from Tests.Backup_Recovery.test_f9_replacement_workflow import (
+    _LIMIT,
     test_full_f9_replacement_after_explicit_safety_and_credential_review as _earn_replacement,
 )
 
-_LATER = r"""
+_LATER_SOURCE = r"""
 from Tests.network_guard import install, blocked_attempts
 install()
 import asyncio
@@ -57,65 +59,7 @@ def retain(checkpoint, **values):
         output.write(json.dumps(record, default=str) + "\n")
     print(checkpoint, values, flush=True)
 
-import psutil
-_tree = psutil.Process()
-
-def _tree_cpu_seconds():
-    total = 0.0
-    for member in (_tree, *_tree.children(recursive=True)):
-        try:
-            total += sum(member.cpu_times()[:2])
-        except psutil.Error:
-            pass  # a child that just exited
-    return total
-
-# TASK-43745: await done() (its truthy value), failing only on lack of
-# progress. A fixed budget fails a loaded run that is only slow. This fails
-# once the process tree spends under 5% of a CPU for `idle` seconds: a hang,
-# since the product's work (native reviews, publication) burns CPU however
-# loaded the host is, and this 30 ms poll and an idle Textual app stay below.
-async def until(done, what, idle=60.0):
-    still = window = time.monotonic()
-    used = _tree_cpu_seconds()
-    while True:
-        result = done()
-        if result:
-            return result
-        await asyncio.sleep(.03)
-        now = time.monotonic()
-        if now - window >= 1.0:
-            spent = _tree_cpu_seconds()
-            if spent - used > 0.05 * (now - window):
-                still = now
-            window, used = now, spent
-        if now - still > idle:
-            error = AssertionError(f"{what}: no progress for {idle:.0f}s")
-            # TASK-43745 review: a thread stuck under to_thread would hold
-            # asyncio.run's shutdown (up to 300s) and then interpreter exit,
-            # so record the failure and leave now.
-            from Tests.Backup_Recovery.later_failure_diagnostics import record_failure
-            record_failure(home / "later-child-failure.json.log", error=error)
-            # Not print(): inside app.run_test() Textual captures stdout, and
-            # os._exit drops what it holds (review round 3).
-            sys.__stderr__.write(f"later child stopped: {error}\n")
-            sys.__stderr__.flush()
-            os._exit(1)
-
-# Any awaitable, bounded the same way (TASK-43745 review).
-async def awaited(awaitable, what):
-    task = asyncio.ensure_future(awaitable)
-    await until(task.done, what)
-    return await task
-
-# recovery_service.wait without a wall-clock budget (TASK-43745).
-async def settled(app, operation_id, what):
-    def done():
-        try:
-            return app.recovery_service.wait(operation_id, timeout=0)
-        except TimeoutError:
-            return None
-    return await until(done, what)
-
+#PROGRESS_WAIT#
 async def main():
     app = recovery_app("replacement_requested")
     async with app.run_test(size=(120, 42)) as pilot:
@@ -191,7 +135,7 @@ async def main():
         await awaited(asyncio.gather(*(worker.wait() for worker in list(app.workers) if worker.group == "backup-later-start")), "later start worker")
         current = app.recovery_service.current()
         assert current["kind"] == "later_rollback" and current["operation_id"] != previous_operation, dict(current)
-        state = await settled(app, current["operation_id"], "first later rollback")
+        state = await settled(app.recovery_service, current["operation_id"], "first later rollback")
         retain("later_rollback_terminal",
                state={key: state[key] for key in ("state", "phase", "issues", "review_issues")}, result=dict(state["result"]))
         assert state['state']=='recovery_required',dict(state)
@@ -204,7 +148,7 @@ async def main():
         await until(lambda: list(screen.query('.backup-recover-abort')), "abort button")
         screen.query_one('.backup-recover-abort',Button).focus()
         await pilot.press('enter')
-        aborted=await settled(app, app.recovery_service.current()['operation_id'], "abort")
+        aborted=await settled(app.recovery_service, app.recovery_service.current()['operation_id'], "abort")
         assert aborted['result']['aborted'],dict(aborted)
         retain('later_aborted_untouched')
         for box in boxes:box.value=True
@@ -250,7 +194,7 @@ async def main():
         accepted=app.recovery_service.current()
         assert accepted['kind']=='later_rollback',dict(accepted)
         # Native Linux measured 77s for this full publication/validation wait.
-        state=await settled(app, accepted['operation_id'], "later rollback publication")
+        state=await settled(app.recovery_service, accepted['operation_id'], "later rollback publication")
         retain('later_rollback_complete',state=state['state'],result=dict(state['result']))
         assert state['state']=='succeeded' and state['result']['restoration_validated'],dict(state)
         retain('later_copy_catalog_begin')
@@ -268,7 +212,7 @@ async def main():
         assert not screen._later_review_codes_seen and not any(box.value for box in boxes)
         retain('new_safety_copy_inspection_begin')
         inspected=app.recovery_service.start_copy_inspection(new_copy,password=b'test-only-later-safety-password')
-        checked=await settled(app, inspected, "new copy inspection")
+        checked=await settled(app.recovery_service, inspected, "new copy inspection")
         retain('new_safety_copy_inspection_complete')
         assert checked['state']=='succeeded' and checked['result']['archive_verified'],dict(checked)
         from tldw_chatbook.Backup_Recovery.archive_reader import verify_sealed
@@ -294,13 +238,7 @@ except BaseException as error:
 assert not blocked_attempts(), blocked_attempts()
 """
 
-
-# Bounds the test body only (``func_only``: the module-scoped ``native_package``
-# fixture's wheel install is not charged to it): the serial seed (110s) and
-# replacement (150s), which keep their own budgets, and the later child, which
-# has none of its own (TASK-43745): it fails a hang itself, and the parent
-# stops it 30s before this limit. Windows retains the native runner's 2400s.
-_LIMIT = 2400 if sys.platform == "win32" else 600
+_LATER = with_progress_wait(_LATER_SOURCE, "later-child-failure.json.log")
 
 
 @pytest.mark.timeout(_LIMIT, func_only=True)
@@ -308,7 +246,9 @@ def test_f9_later_rollback_requires_explicit_credential_review(
     tmp_path, native_package, *, default_profile=False
 ):
     started = time.monotonic()
-    _earn_replacement(tmp_path, native_package, default_profile=default_profile)
+    _earn_replacement(
+        tmp_path, native_package, default_profile=default_profile, started=started
+    )
     selector = (
         tmp_path / "home" / ".config" / "tldw_cli" / "config.toml"
         if default_profile else tmp_path / "config" / "config.toml"
