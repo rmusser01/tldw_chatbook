@@ -1758,9 +1758,9 @@ class LibraryRagSearchController:
         scope_container.set_class(
             library_rag_scope_shows_recovery(panel_state.scope), "has-recovery"
         )
-        scope_recovery_widgets = list(self.query("#library-rag-scope-recovery"))
-        import_buttons = list(self.query("#library-rag-open-import-export"))
-        for widget in (*scope_recovery_widgets, *import_buttons):
+        recovery_widgets = scope_container.query("#library-rag-scope-recovery")
+        import_buttons = scope_container.query("#library-rag-open-import-export")
+        for widget in (*recovery_widgets, *import_buttons):
             await widget.remove()
         for child in library_rag_scope_recovery_children(panel_state):
             # TASK-41500: the awaits above can let the app's exit fence land
@@ -1811,18 +1811,16 @@ class LibraryRagSearchController:
             "has-recovery",
         )
 
-        run_button = self.query_one("#library-rag-run-query", Button)
+        run_button = query_controls.query_one("#library-rag-run-query", Button)
         self._sync_library_rag_query_gate_widgets(panel_state, run_button)
 
         for widget_id in (
             "library-rag-query-blocked-callout",
             "library-rag-query-recovery",
-            # task-32236: the blocked callout's action. Every id this
-            # builder can conditionally mount must be torn down here, or the next
-            # refresh mounts a second one and Textual raises DuplicateIds.
+            # Remove the blocked callout's action too (task-32236).
             "library-rag-open-provider-settings",
         ):
-            for widget in list(self.query(f"#{widget_id}")):
+            for widget in list(query_controls.query(f"#{widget_id}")):
                 await widget.remove()
         kept = {"library-rag-query-quiet-line", "library-rag-retrieval-notice"}
         callouts = [
@@ -1837,34 +1835,12 @@ class LibraryRagSearchController:
         self,
         panel_state: LibraryRagPanelState,
     ) -> None:
-        """Rebuild the Answer region from `library_rag_answer_children` (Task 4).
+        """Render Answer before the captured Evidence region when state changes.
 
-        Torn down and rebuilt whole on every call, from the SAME builder
-        `LibrarySearchRagPanel.compose()` uses -- the idiom
-        `_refresh_library_rag_query_status_widgets` already follows for the
-        query status block, and for the same reason: the region is a handful
-        of `Static`s, so a full rebuild is cheap and (unlike hand-written
-        incremental update logic) cannot drift from what a fresh mount
-        renders.
-
-        Mounted as a SIBLING, `before="#library-rag-results"`, matching
-        `compose()`'s order exactly. It must never end up inside
-        `#library-rag-results`: that container's own teardown loop
-        (`_refresh_library_rag_results_widgets`) removes every child not in
-        `LIBRARY_RAG_RESULTS_STATIC_WIDGET_IDS`, and would destroy the answer
-        on every results refresh.
-
-        Skipped entirely when nothing this region renders from has changed
-        (`_library_rag_answer_render_key`). This refresh runs on EVERY panel
-        refresh, including the per-keystroke one, and an answer only ever
-        changes when generation settles -- without the check, typing in rag
-        mode would tear down and remount the whole answer (up to
-        `LIBRARY_RAG_ANSWER_DISPLAY_MAX_LENGTH` characters of `Static`) on
-        each character, which is exactly the churn class task-284 removed
-        for the results/history lists. Identity (`is`) is used for the
-        answer: `LibraryRagAnswer` is frozen and replaced wholesale, so a
-        new object always means new content, and this avoids deep-comparing
-        an embedded evidence bundle.
+        Use the same builder as compose and keep Answer a sibling of Evidence
+        so rebuilding results leaves it alone. Compare the frozen answer by
+        identity to avoid comparing its evidence bundle or remounting answer
+        text during query edits.
         """
         panel_widgets = list(self.query("#library-search-rag-panel"))
         if not panel_widgets:
@@ -1883,12 +1859,20 @@ class LibraryRagSearchController:
             and previous_key[2] is render_key[2]
         ):
             return
-        for widget in list(self.query("#library-rag-answer")):
+        anchors = panel.query_children("#library-rag-results")
+        if not anchors:
+            return
+        results_anchor = anchors[0]
+        for widget in list(panel.query("#library-rag-answer")):
             await widget.remove()
+        # Textual marks retiring children before unlinking them.
+        if not results_anchor.is_attached or results_anchor._pruning:
+            return
         children = library_rag_answer_children(panel_state)
-        if children and panel.is_attached:  # TASK-41711: the exit fence
-            await panel.mount(*children, before="#library-rag-results")
-        self._library_rag_answer_render_key = render_key
+        if children:
+            await panel.mount(*children, before=results_anchor)
+        if results_anchor.is_attached and not results_anchor._pruning:
+            self._library_rag_answer_render_key = render_key
 
     async def _refresh_library_rag_history_widget(
         self,

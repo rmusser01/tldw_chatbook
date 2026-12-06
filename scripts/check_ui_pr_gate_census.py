@@ -1582,6 +1582,8 @@ MINIMUM_FILES = 3106
 MINIMUM_FILES = 3107
 # TASK-41773: register the seven Library fake tests at the tail; the floor is the measured entry count.
 MINIMUM_FILES = 3114
+# TASK-32720.1: register the RAG resume mode-change regression.
+MINIMUM_FILES = 3115
 
 
 def read_census(path: Path) -> list[str]:

@@ -33,6 +33,18 @@ The config file stayed byte-identical. Read literally, the criterion fails for e
 
 **What to do.** A script that closes its startup lease to observe admission must import every module that admits at import before it closes the lease, or close it again after the first lazy import. To find a lease that will not release, look in `_live_leases` and follow each lease's referrers. A dict keyed `(pid, bootstrap root)` is `_startups`.
 
+## A save fixture can hide the timestamp fallback (TASK-32503, 2026-11-30)
+
+**Incident.** The filtered Notes regression still showed `21w` after the cache patch. Tracing the saved baseline showed that the fixture returned its pre-save `last_modified` alongside the new version. The real local editor save reply omits that field. Once the fixture matched the reply, the original filter projection still displayed `21w` with the Back refetch held, and the patched projection displayed `now` under the same hold.
+
+**What to do.** Keep persisted records and save replies distinct in fixtures. Exercise an omitted timestamp explicitly when the host supplies the fallback, and hold the later read when the check concerns the first render.
+
+## A UI check can start before the transition it measures has settled (PR #3849, 2026-12-01)
+
+**Incident.** The Console composer’s focus check could sample after `Screen.focused` moved and before the queued widget Focus updated `has_focus`. Returning focus at that boundary reproduced the hosted draft-style mismatch. Delaying publication of the real streaming reply status on `dev` also reproduced all three hosted layout requests. Publishing the wider label requested one layout, then Textual requested two size updates. Each controlled run put a pending UI transition inside the original assertion window. [Focus job](https://github.com/rmusser01/tldw_chatbook/actions/runs/46823442212/job/143264412993) · [Layout job](https://github.com/rmusser01/tldw_chatbook/actions/runs/46823442212/job/143264412926)
+
+**What to do.** For focus-style comparisons, observe the requested screen target and the delivered widget focus state. For steady-state layout counts, observe the initial rendered status and its measured width before opening the count. Keep the existing deadlines and assertions, and inject an actual stale style or extra layout request to verify the check still catches it.
+
 ## A `RecoveryRequired` that survives the profile marker can be the test's own open transaction (TASK-41772, 2026-11-29)
 
 **Incident.** `test_contended_write_never_paints_a_success_receipt` held `other.transaction(immediate=True)` on the event loop's thread while the app ran. TASK-36952.3.2 could not reach its assert, "`RecoveryRequired` plain and under the marker", and it was filed with 62 tests that only lacked the marker. The plain run stops at `raw_source_selection_changed`; the marked run stops at a different code, `operation_provenance_invalid`. A storage operation is found through a thread-local and checked against the task that opened it (`Backup_Recovery/storage_admission.py`), so while one task holds a transaction, every other task on that thread fails its next config read. Holding the transaction on a thread of its own made the test pass unchanged.

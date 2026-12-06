@@ -418,7 +418,7 @@ def test_save_patch_clears_active_filter_when_shown_note_is_renamed() -> None:
 
 
 def test_body_only_save_does_not_clear_active_filter() -> None:
-    """A save that does not change the title must leave the filter intact."""
+    """A body save updates the matching placement's age and keeps the window."""
     filter_state = LibraryNotesFilterState(
         query="ren",
         placements=(_placement("n1", "Renamed Note Title", None),),
@@ -439,5 +439,11 @@ def test_body_only_save_does_not_clear_active_filter() -> None:
 
     LibraryScreen._patch_library_note_list_from_session(screen)
 
-    assert screen._notes_state.tree_filter_state is filter_state
+    (placement,) = filter_state.placements
+    updated = replace(
+        placement, note={**placement.note, "last_modified": "2026-09-06T00:00:00Z"}
+    )
+    assert screen._notes_state.tree_filter_state == replace(
+        filter_state, placements=(updated,)
+    )
     assert screen._notes_state.filter == "ren"

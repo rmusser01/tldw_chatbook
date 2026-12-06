@@ -4378,3 +4378,5 @@ Tests/UI/test_review_set_walker.py::test_review_set_active_reflects_the_service
 Tests/UI/test_review_set_walker.py::test_review_footer_at_last_follows_the_loaded_item_not_the_cursor
 Tests/UI/test_review_set_walker.py::test_active_review_progress_exposes_the_live_index_and_total
 Tests/UI/test_review_set_walker.py::test_create_drops_the_reviewing_toast_the_banner_already_carries
+# TASK-32720.1: an in-flight RAG resume cannot repaint after a mode switch.
+Tests/UI/test_screen_navigation.py::test_rag_resume_does_not_restore_answer_after_mode_recompose
