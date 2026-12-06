@@ -653,6 +653,78 @@ async def test_a_cancel_while_joining_the_deadline_watcher_still_settles_the_wak
 
 @pytest.mark.asyncio
 @private_profile_test
+async def test_a_refusal_ready_when_the_turn_completes_does_not_stop_the_session(
+    tmp_path, request, monkeypatch
+):
+    """TASK-44744 review N1: the delivery's ``finally`` cancels its deadline
+    watcher in its own step. A watcher refusal already queued for the next step
+    must not stop the session (and pause its queued prompts) after the turn
+    completed."""
+    from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
+    from tldw_chatbook.Agents.automatic_work_runtime import AutomaticWorkContext
+    from tldw_chatbook.Chat import console_fleet_wake
+
+    chacha, _app, runs_db, _store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    wake = controller.fleet_wake
+    loop = asyncio.get_running_loop()
+    at_gate, gate = asyncio.Event(), loop.create_future()
+    real_call = console_fleet_wake.run_owned_db_call_to_end
+
+    async def gated_call(owner, operation, /, *args, **kwargs):
+        if getattr(operation, "__func__", None) is AutomaticWorkContext.check:
+            at_gate.set()
+            await gate  # the watcher's check, refused on demand
+        return await real_call(owner, operation, *args, **kwargs)
+
+    monkeypatch.setattr(console_fleet_wake, "run_owned_db_call_to_end", gated_call)
+    real_settle = wake._settle_delivery
+
+    def settle(*args):
+        # The refusal becomes ready in the step that schedules settlement.
+        if not gate.done():
+            gate.set_exception(AutomaticWorkRefused("deadline_exceeded"))
+        return real_settle(*args)
+
+    monkeypatch.setattr(wake, "_settle_delivery", settle)
+    stops = []
+    monkeypatch.setattr(
+        controller, "_signal_stop", lambda **kwargs: stops.append(kwargs)
+    )
+    turns = []
+
+    def submitter(notice, *, session_id, wake_authorization, on_terminal):
+        async def turn():
+            assert await wake.accept(wake_authorization, session_id)
+            await asyncio.wait_for(at_gate.wait(), 5)
+            on_terminal(True)
+
+        turns.append(asyncio.create_task(turn()))
+        return "turn"
+
+    wake.bind_runtime_submitter(submitter)
+    _, child = _terminal_subagent_run(runs_db, session.id)
+    wake.on_fleet_drained(_drain(session.id, _survivor(child)))
+    try:
+        assert await _settle(lambda: bool(turns))
+        await asyncio.gather(*turns)
+        assert await _settle(lambda: not wake._delivery_tasks)
+        assert stops == [], "a refusal stopped the session after its turn completed"
+    finally:
+        if not gate.done():
+            gate.cancel()
+        elif not gate.cancelled():
+            gate.exception()
+        await asyncio.gather(*turns, return_exceptions=True)
+        await asyncio.gather(*wake._delivery_tasks, return_exceptions=True)
+        wake.dispose()
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
 async def test_persona_buddy_wake_tracks_pending_delivery_and_exact_settlement(
     request,
     tmp_path,

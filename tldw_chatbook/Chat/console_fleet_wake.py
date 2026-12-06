@@ -1385,6 +1385,10 @@ class ConsoleFleetWakeCoordinator:
                     conversation_id, chain_id, "interrupted_work", review=True
                 )
         finally:
+            if watcher is not None:
+                # In this step: a refusal queued for the next one must not stop
+                # the session after its turn completed.
+                watcher.cancel()
             settlement = asyncio.ensure_future(
                 self._settle_delivery(
                     watcher,
@@ -1408,7 +1412,6 @@ class ConsoleFleetWakeCoordinator:
         self, watcher, authorization, returned, conversation_id, session_id, slot_token
     ):
         if watcher is not None:
-            watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
         try:
             if authorization is not None:
