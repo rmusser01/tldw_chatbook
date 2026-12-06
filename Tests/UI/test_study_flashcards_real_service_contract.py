@@ -259,17 +259,19 @@ def _calls_only_the_fake_takes(fake_class: type, real_class: type) -> list[str]:
     """Ways ``fake_class`` accepts a call that ``real_class`` would reject.
 
     Checked for every public callable of the fake, sync or async, defined on
-    the class or set on an instance:
+    the class (or its bases) or set on an instance:
 
-    - the real class has a method of that name, async if and only if the
-      fake's is;
+    - the real class has a callable method of that name, async if and only if
+      the fake's is;
     - the fake's positional parameters are the real method's first ones, in
-      order, with the same kind and default;
+      order, with the same kind, default type, and default;
     - every other parameter of the fake is on the real method with the same
-      kind and default.
+      kind, default type, and default;
+    - every required parameter of the real method is present on the fake.
 
-    The fake may take fewer parameters (a call that uses one it lacks fails
-    with ``TypeError`` until the fake models it), never more.
+    The fake may take fewer optional parameters (a call that uses one it lacks
+    fails with ``TypeError`` until the fake models it), never more and never
+    omitting a required parameter.
     """
     positional_kinds = (
         inspect.Parameter.POSITIONAL_ONLY,
@@ -280,12 +282,12 @@ def _calls_only_the_fake_takes(fake_class: type, real_class: type) -> list[str]:
         parameters = inspect.signature(function).parameters.values()
         return (
             [
-                (p.name, p.kind, p.default)
+                (p.name, p.kind, type(p.default), p.default)
                 for p in parameters
                 if p.kind in positional_kinds
             ],
             {
-                p.name: (p.kind, p.default)
+                p.name: (p.kind, type(p.default), p.default)
                 for p in parameters
                 if p.kind not in positional_kinds
             },
@@ -294,14 +296,23 @@ def _calls_only_the_fake_takes(fake_class: type, real_class: type) -> list[str]:
     problems = [
         f"{name} is set on the instance, where its parameters are not checked"
         for name, value in vars(fake_class()).items()
-        if callable(value)
+        if not name.startswith("_") and callable(value)
     ]
-    for name in vars(fake_class):
+    seen_names: set[str] = set()
+    public_names: list[str] = []
+    for cls in fake_class.__mro__[:-1]:
+        for name in vars(cls):
+            if name.startswith("_") or name in seen_names:
+                continue
+            seen_names.add(name)
+            public_names.append(name)
+
+    for name in public_names:
         fake_method = getattr(fake_class, name)
-        if name.startswith("_") or not callable(fake_method):
+        if not callable(fake_method):
             continue
         real_method = getattr(real_class, name, None)
-        if real_method is None:
+        if real_method is None or not callable(real_method):
             problems.append(f"{name}: {real_class.__name__} has no such method")
             continue
         if inspect.iscoroutinefunction(fake_method) != inspect.iscoroutinefunction(
@@ -310,7 +321,8 @@ def _calls_only_the_fake_takes(fake_class: type, real_class: type) -> list[str]:
             problems.append(f"{name}: async on one side only")
         fake_positional, fake_others = shape(fake_method)
         real_positional, real_others = shape(real_method)
-        real_signature = f"{real_class.__name__}.{name}{inspect.signature(real_method)}"
+        real_sig = inspect.signature(real_method)
+        real_signature = f"{real_class.__name__}.{name}{real_sig}"
         if fake_positional != real_positional[: len(fake_positional)]:
             problems.append(
                 f"{name}: positional parameters "
@@ -324,6 +336,22 @@ def _calls_only_the_fake_takes(fake_class: type, real_class: type) -> list[str]:
         )
         if only_fake:
             problems.append(f"{name}: takes {only_fake} unlike {real_signature}")
+        fake_names = {parameter[0] for parameter in fake_positional} | set(fake_others)
+        missing_required = [
+            p.name
+            for p in real_sig.parameters.values()
+            if p.default is inspect.Parameter.empty
+            and p.kind
+            not in (
+                inspect.Parameter.VAR_POSITIONAL,
+                inspect.Parameter.VAR_KEYWORD,
+            )
+            and p.name not in fake_names
+        ]
+        if missing_required:
+            problems.append(
+                f"{name}: omits required parameter(s) {missing_required} of {real_signature}"
+            )
     return problems
 
 
@@ -599,7 +627,7 @@ def test_fake_server_client_takes_only_real_client_parameters():
     fakes took ``scope_type``, which the real service rejects.
     ``_calls_only_the_fake_takes`` says what is compared.
     """
-    from tldw_chatbook.tldw_api import TLDWAPIClient
+    from tldw_chatbook.tldw_api.client import TLDWAPIClient
 
     checked = [
         name for name in vars(_FakeServerFlashcardsClient) if not name.startswith("_")
@@ -611,16 +639,35 @@ def test_fake_server_client_takes_only_real_client_parameters():
 class _ControlRealClient:
     """Stands for the real client in the parameter check's own controls."""
 
-    async def send(self, request_data, *, limit: int = 100): ...
+    async def send(
+        self, request_data, *, limit: int = 100, include_all: bool = False
+    ): ...
 
-    async def pair(self, first, second): ...
+    async def pair(self, first, second, third=None): ...
+
+    async def delete(self, item_id, *, expected_version: int): ...
 
 
 def _control_fakes() -> dict[str, type]:
     class Narrower:
         async def send(self, request_data): ...
 
+        async def pair(self, first, second): ...
+
+    class OmitsRequiredPositional:
         async def pair(self, first): ...
+
+    class OmitsRequiredKeywordOnly:
+        async def delete(self, item_id): ...
+
+    class BoolIntDefaultMismatch:
+        async def send(self, request_data, *, include_all: int = 0): ...
+
+    class _BaseWithMadeUpMethod:
+        async def invented(self): ...
+
+    class InheritedMadeUpMethod(_BaseWithMadeUpMethod):
+        pass
 
     class MadeUpKeyword:
         async def send(self, request_data, *, scope_type=None): ...
@@ -654,7 +701,11 @@ def _control_fakes() -> dict[str, type]:
         def __init__(self) -> None:
             self.send = lambda request_data, anything=None: None
 
-    return {fake.__name__: fake for fake in locals().values()}
+    return {
+        fake.__name__: fake
+        for fake in locals().values()
+        if not fake.__name__.startswith("_")
+    }
 
 
 def test_parameter_check_allows_a_fake_that_takes_fewer_parameters():
