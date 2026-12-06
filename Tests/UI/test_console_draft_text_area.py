@@ -102,6 +102,7 @@ class _DraftHarnessApp(App):
         controller: ConsoleDraftController | None = None,
         with_neighbor: bool = False,
         screen_selection: str | None = None,
+        before_key_callback=None,
     ) -> None:
         super().__init__()
         self._init_text = text
@@ -110,13 +111,16 @@ class _DraftHarnessApp(App):
         self._init_controller = controller
         self._with_neighbor = with_neighbor
         self._screen_selection = screen_selection
+        self._before_key_callback = before_key_callback
 
         self.submits: int = 0
+        self.submit_voice_flags: list[bool] = []
         self.captured_pastes: list[tuple[str, int]] = []
         self.expand_requests: int = 0
         self.history_requests: list[tuple[Literal[-1, 1], bool]] = []
         self.ghost_accepts: list[str] = []
         self.draft_clears: int = 0
+        self.draft_cleared_flags: list[bool] = []
         self.copy_without_selection_count: int = 0
         self.undo_requests: int = 0
         self.overflow_events: list[tuple[int, int, int, int]] = []
@@ -134,6 +138,7 @@ class _DraftHarnessApp(App):
                 placeholder=self._init_placeholder,
                 max_rows=self._init_max_rows,
                 controller=self._init_controller,
+                before_key_callback=self._before_key_callback,
             )
             if self._with_neighbor:
                 yield Button("Next focus", id="next-focus")
@@ -156,8 +161,9 @@ class _DraftHarnessApp(App):
     def action_record_chord(self, chord: str) -> None:
         self.chords.append(chord)
 
-    def on_console_draft_text_area_submit_requested(self, _event) -> None:
+    def on_console_draft_text_area_submit_requested(self, event) -> None:
         self.submits += 1
+        self.submit_voice_flags.append(bool(event.voice_barge_handled))
 
     def on_console_draft_text_area_large_paste_captured(self, event) -> None:
         self.captured_pastes.append((event.text, event.insert_offset))
@@ -171,8 +177,9 @@ class _DraftHarnessApp(App):
     def on_console_draft_text_area_ghost_text_accepted(self, event) -> None:
         self.ghost_accepts.append(event.accepted_text)
 
-    def on_console_draft_text_area_draft_cleared(self, _event) -> None:
+    def on_console_draft_text_area_draft_cleared(self, event) -> None:
         self.draft_clears += 1
+        self.draft_cleared_flags.append(bool(event.cleared_text))
 
     def on_console_draft_text_area_copy_without_selection(self, _event) -> None:
         self.copy_without_selection_count += 1
@@ -283,6 +290,13 @@ async def test_cua_deletes_clipboard_and_undoable_clear():
         await pilot.press("ctrl+shift+backspace")
         assert editor.text == ""
         assert app.draft_clears == 1
+        assert app.draft_cleared_flags == [True]
+
+        # Repeating Ctrl+Shift+Backspace on an already-empty draft marks cleared_text=False
+        await pilot.press("ctrl+shift+backspace")
+        assert editor.text == ""
+        assert app.draft_clears == 2
+        assert app.draft_cleared_flags == [True, False]
 
         await pilot.press("ctrl+z")
         assert editor.text == " me safe"
@@ -670,3 +684,20 @@ async def test_load_text_and_load_draft_text_clear_stale_ghost_text():
         await pilot.press("right")
         assert editor.text == ""
         assert app_ctrl.ghost_accepts == []
+
+
+@pytest.mark.asyncio
+async def test_before_key_callback_runs_before_consumption_and_skips_escape():
+    """before_key_callback must fire before consumption on printable/enter/edit keys, never Escape."""
+    seen: list[str] = []
+    app = _DraftHarnessApp(text="", before_key_callback=seen.append)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+
+        await pilot.press("x", "backspace", "shift+enter", "ctrl+j", "enter", "escape")
+        await pilot.pause()
+
+        assert seen == ["x", "backspace", "shift+enter", "ctrl+j", "enter"]
+        assert app.submits == 1
+        assert app.submit_voice_flags == [True]
+        assert app.chords == ["escape"]

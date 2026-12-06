@@ -1430,6 +1430,22 @@ def submit_console_composer_draft(screen: Any, composer: Any) -> None:
     enter_console_composer_dispatch(screen, composer, send_action_ready)
 
 
+def notify_console_voice_barge_in_key(screen: Any, key: str) -> bool:
+    """Notify hands-free and realtime loops of a non-Escape key before editor consumption."""
+    if not key or key == "escape":
+        return False
+    blocking = getattr(screen, "_console_setup_modal_blocking", None)
+    if callable(blocking) and blocking():
+        return False
+    hands_free = getattr(screen, "_console_hands_free", None)
+    if hands_free is not None:
+        hands_free.controller.on_composer_key()
+    realtime = getattr(screen, "_realtime", None)
+    if realtime is not None:
+        return bool(realtime.handle_key(key))
+    return False
+
+
 def handle_console_dropped_paste(screen: Any, raw_text: str) -> bool:
     """Attach a dropped image/file path if ``raw_text`` resolves to one."""
     from tldw_chatbook.Chat.console_paste_attach import (

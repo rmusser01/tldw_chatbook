@@ -25,7 +25,10 @@ from Tests.UI.test_theme_contrast import (
     _resolve_color,
 )
 from tldw_chatbook.Chat.console_raw_cli import RawCliRuntime
-from tldw_chatbook.UI.Console_Modules.draft_controller import ConsoleDraftController
+from tldw_chatbook.UI.Console_Modules.draft_controller import (
+    ConsoleDraftController,
+    classify_console_raw_draft,
+)
 from tldw_chatbook.Widgets.Console import (
     ConsoleComposerBar,
     ConsoleDraftTextArea,
@@ -372,3 +375,216 @@ async def test_option_b_five_theme_contrast_no_color_and_ascii_chrome(
             assert ed2.text == "ok"
     finally:
         set_ascii_glyph_mode(False)
+
+
+@pytest.mark.asyncio
+async def test_option_b_raw_cli_selection_large_paste_clear_undo_and_mid_draft_cursor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fix Round 1 regressions: selection-replacing large paste ADR-094 disarm,
+    DraftCleared.cleared_text undo/idempotency, and mid-draft large-paste cursor math.
+    """
+    _app, host = _ready_host()
+    runtime = RawCliRuntime(lambda: True)
+    runtime.arm()
+    host.app_instance.raw_cli_runtime = runtime
+    css_host = _CssConsoleHarness(host.app_instance)
+
+    async with css_host.run_test(size=(140, 42)) as pilot:
+        console = await _settled_console(css_host, pilot)
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        composer.focus()
+        await pilot.pause(0.05)
+
+        # 1. Critical 2: ADR-094 disarm when large paste replaces a selection
+        await pilot.press("!", "space", "l", "s", "space", "f", "o", "o")
+        await pilot.pause(0.05)
+        assert composer.raw_cli_prefix_typed is True
+        assert str(composer.query_one("#console-send-message", Button).label) == "Run (Host)"
+
+        await pilot.press("shift+left", "shift+left", "shift+left")
+        assert editor.selected_text == "foo"
+        large_bad = "line1\n" + ("x" * 600)
+        css_host.post_message(Paste(large_bad))
+        await pilot.pause(0.1)
+
+        assert composer.raw_cli_prefix_typed is False
+        assert composer.draft_text() == "! ls " + large_bad
+        stash = composer.capture_draft_stash()
+        assert stash is not None
+        assert classify_console_raw_draft(stash).kind == "chat"
+        assert str(composer.query_one("#console-send-message", Button).label) == "Send"
+
+        # 2. Important 1a: clear-text -> large-paste -> DraftCleared -> Ctrl+Z restores chip
+        composer.load_draft("")
+        await pilot.press("h", "e", "l", "l", "o")
+        editor.action_clear_draft()
+        await pilot.pause(0.05)
+        assert composer.draft_text() == ""
+
+        chip_payload = "chunk\n" + ("p" * 600)
+        css_host.post_message(Paste(chip_payload))
+        await pilot.pause(0.1)
+        assert len(composer.deck_tray_paste_chips()) == 1
+        assert composer.draft_text() == chip_payload
+
+        editor.action_clear_draft()
+        await pilot.pause(0.05)
+        assert composer.draft_text() == ""
+        assert composer.deck_tray_paste_chips() == ()
+
+        await pilot.press("ctrl+z")
+        await pilot.pause(0.05)
+        assert len(composer.deck_tray_paste_chips()) == 1
+        assert composer.draft_text() == chip_payload
+
+        # 3. Important 1b: double clear (both Ctrl+Shift+Backspace and DraftCleared) emits no second toast/DraftChanged
+        notifications: list[str] = []
+        draft_changed_events: list[bool] = []
+        monkeypatch.setattr(
+            composer,
+            "notify",
+            lambda message, **_kwargs: notifications.append(str(message)),
+        )
+        orig_post_draft = composer._post_draft_changed
+
+        def _spy_post_draft(*, is_insertion: bool) -> None:
+            draft_changed_events.append(is_insertion)
+            orig_post_draft(is_insertion=is_insertion)
+
+        monkeypatch.setattr(composer, "_post_draft_changed", _spy_post_draft)
+        composer.load_draft("x")
+        await pilot.pause(0.05)
+        notifications.clear()
+        draft_changed_events.clear()
+
+        await pilot.press("ctrl+shift+backspace")
+        await pilot.pause(0.05)
+        first_notices = len(notifications)
+        first_events = len(draft_changed_events)
+        assert first_notices == 1
+        assert first_events == 1
+
+        await pilot.press("ctrl+shift+backspace")
+        await pilot.pause(0.05)
+        assert len(notifications) == first_notices
+        assert len(draft_changed_events) == first_events
+
+        composer.load_draft("y")
+        await pilot.pause(0.05)
+        notifications.clear()
+        draft_changed_events.clear()
+        editor.action_clear_draft()
+        await pilot.pause(0.05)
+        clear_notices = len(notifications)
+        clear_events = len(draft_changed_events)
+        assert clear_notices == 1
+        assert clear_events == 2  # TextArea.Changed clear + DraftCleared(cleared_text=True)
+
+        editor.action_clear_draft()
+        await pilot.pause(0.05)
+        assert len(notifications) == clear_notices
+        assert len(draft_changed_events) == clear_events
+
+        # 4. Important 2: mid-draft large paste & multi-chip same-anchor insert cursor_index
+        monkeypatch.undo()
+        composer.load_draft("hello world")
+        composer.set_cursor_index(6)
+        await pilot.pause(0.05)
+
+        first_big = "FIRST_" + ("A" * 600)
+        css_host.post_message(Paste(first_big))
+        await pilot.pause(0.1)
+        assert composer.draft_text() == f"hello {first_big}world"
+        assert composer.cursor_index == 6 + len(first_big)
+
+        await pilot.press("left")
+        await pilot.pause(0.05)
+        assert composer.cursor_index == 6
+
+        second_big = "SECOND_" + ("B" * 600)
+        css_host.post_message(Paste(second_big))
+        await pilot.pause(0.1)
+        assert composer.draft_text() == f"hello {second_big}{first_big}world"
+        assert [c.char_count for c in composer.deck_tray_paste_chips()] == [
+            len(second_big),
+            len(first_big),
+        ]
+        assert composer.cursor_index == 6 + len(second_big)
+
+        # Selection replacement mid-draft also leaves exact cursor_index after chip
+        composer.load_draft("hello foo world")
+        editor.move_cursor((0, 6))
+        await pilot.press("shift+right", "shift+right", "shift+right")
+        assert editor.selected_text == "foo"
+        mid_big = "MID_" + ("C" * 600)
+        css_host.post_message(Paste(mid_big))
+        await pilot.pause(0.1)
+        assert composer.draft_text() == f"hello {mid_big} world"
+        assert composer.cursor_index == 6 + len(mid_big)
+
+
+@pytest.mark.asyncio
+async def test_option_b_voice_barge_in_before_consumption_and_escape_priority(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fix Round 1 Critical 1: focused #console-draft-input notifies hands-free & realtime
+    before key consumption (including Enter once-only) while preserving Escape priority."""
+    from types import SimpleNamespace
+
+    _app, host = _ready_host()
+    css_host = _CssConsoleHarness(host.app_instance)
+
+    async with css_host.run_test(size=(140, 42)) as pilot:
+        console = await _settled_console(css_host, pilot)
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        editor = composer.query_one("#console-draft-input", ConsoleDraftTextArea)
+        assert css_host.focused is editor
+
+        hf_keys = 0
+        hf_exits = 0
+        rt_keys: list[str] = []
+
+        class _HandsFreeCtrl:
+            def on_composer_key(self) -> None:
+                nonlocal hf_keys
+                hf_keys += 1
+
+            def on_exit_request(self) -> None:
+                nonlocal hf_exits
+                hf_exits += 1
+
+        fake_hf = SimpleNamespace(controller=_HandsFreeCtrl(), tick_timer=None)
+        monkeypatch.setattr(console._hands_free, "_console_hands_free", fake_hf)
+
+        def _fake_rt_handle_key(key: str) -> bool:
+            rt_keys.append(key)
+            return key == "escape"
+
+        monkeypatch.setattr(console._realtime, "handle_key", _fake_rt_handle_key)
+
+        await pilot.press("x", "backspace")
+        await pilot.pause(0.05)
+        assert editor.text == ""
+        assert hf_keys == 2
+        assert rt_keys == ["x", "backspace"]
+
+        await pilot.press("enter")
+        await pilot.pause(0.05)
+        assert hf_keys == 3
+        assert rt_keys == ["x", "backspace", "enter"]
+
+        monkeypatch.setattr(console, "_console_setup_modal_blocking", lambda: True)
+        await pilot.press("z")
+        await pilot.pause(0.05)
+        assert hf_keys == 3
+        assert rt_keys == ["x", "backspace", "enter"]
+
+        monkeypatch.setattr(console, "_console_setup_modal_blocking", lambda: False)
+        await pilot.press("escape")
+        await pilot.pause(0.05)
+        assert hf_exits == 1
+        assert hf_keys == 3
+        assert rt_keys == ["x", "backspace", "enter"]
+        assert editor.has_focus is True

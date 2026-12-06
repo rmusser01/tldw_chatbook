@@ -90,6 +90,13 @@ from ...LLM_Provider_Catalog.provider_model_resolution import (
 )
 from ...state.settings_config_models import SettingsCategoryId
 from ..Console_Modules.attach_visit import ConsoleAttachVisit
+from ..Console_Modules.composer_dispatch_gate import (
+    console_send_gate_setup_copy,
+    handle_console_dropped_paste,
+    notify_console_voice_barge_in_key,
+    submit_console_composer_draft,
+    sync_console_compact_height_caps,
+)
 from ..Console_Modules.frame import (
     apply_scoped_breakpoints,
     frame_console_region,
@@ -14801,6 +14808,9 @@ class ChatScreen(BaseAppScreen):
                 raw_cli_authority_provider=lambda: raw_cli_ui.raw_cli_authority(
                     self.app_instance.raw_cli_runtime
                 ),
+                before_key_callback=lambda key: notify_console_voice_barge_in_key(
+                    self, key
+                ),
             )
             # TASK-1364: the composer shares the screen's prompt-history
             # store with the controller (which records accepted sends) so
@@ -17846,10 +17856,6 @@ class ChatScreen(BaseAppScreen):
                     code=CONSOLE_BLOCKER_LIBRARY_EVIDENCE,
                 )
         readiness_settings, readiness = self._active_console_settings_readiness()
-        from ..Console_Modules.composer_dispatch_gate import (
-            console_send_gate_setup_copy,
-        )
-
         setup_copy = console_send_gate_setup_copy(readiness)
         if setup_copy:
             return ConsoleBlockedReason(setup_copy, code=CONSOLE_BLOCKER_PROVIDER_SETUP)
@@ -19126,9 +19132,8 @@ class ChatScreen(BaseAppScreen):
         event.stop()
         if self._console_setup_modal_blocking():
             return
-        hands_free = self._console_hands_free
-        if hands_free is not None:
-            hands_free.controller.on_composer_key()
+        if not event.voice_barge_handled:
+            notify_console_voice_barge_in_key(self, "enter")
         composer = event.composer
         self._ensure_console_command_popup_current()
         popup = self._console_command_popup_or_none()
@@ -19138,10 +19143,6 @@ class ChatScreen(BaseAppScreen):
                 self._accept_console_command_popup()
                 return
             self._dismiss_console_command_popup()
-        from ..Console_Modules.composer_dispatch_gate import (
-            submit_console_composer_draft,
-        )
-
         submit_console_composer_draft(self, composer)
 
     @on(ConsoleStopPopover.RedirectRequested)
@@ -21320,10 +21321,6 @@ class ChatScreen(BaseAppScreen):
             return
         breakpoints = [(0, "-console-compact"), (CONSOLE_COMPACT_HEIGHT_ROWS, "")]
         apply_scoped_breakpoints(shell, breakpoints, event.size.height)  # TASK-39132
-        from ..Console_Modules.composer_dispatch_gate import (
-            sync_console_compact_height_caps,
-        )
-
         sync_console_compact_height_caps(self)
         for card in self.query(ChatApprovalCard):
             card._sync_control_layout()
@@ -21559,7 +21556,8 @@ class ChatScreen(BaseAppScreen):
             # awaiting reply BEFORE the Enter branch below presses Send)
             # rather than double-firing hands-free's own voice-triggered
             # send.
-            hands_free.controller.on_composer_key()
+            if not getattr(event, "_console_voice_barge_handled", False):
+                hands_free.controller.on_composer_key()
         # TASK-24417: while a realtime loop is active, an open slash popup
         # claims Escape before the loop's key policy consumes it -- the same
         # claim the hands-free branches make above. TASK-25709: the
@@ -21573,7 +21571,10 @@ class ChatScreen(BaseAppScreen):
                 event.stop()
                 event.prevent_default()
                 return
-        if self._realtime.handle_key(event.key):
+        if (
+            not getattr(event, "_console_voice_barge_handled", False)
+            and self._realtime.handle_key(event.key)
+        ):
             event.stop()
             event.prevent_default()
             return
@@ -21668,10 +21669,6 @@ class ChatScreen(BaseAppScreen):
             # Enter always sends; Ctrl+E expands a token (owner, 2026-10-30).
             event.stop()
             event.prevent_default()
-            from ..Console_Modules.composer_dispatch_gate import (
-                submit_console_composer_draft,
-            )
-
             submit_console_composer_draft(self, composer)
             return
         if event.key in {"pageup", "pagedown"}:
@@ -22161,10 +22158,6 @@ class ChatScreen(BaseAppScreen):
         if not self._should_capture_console_input(composer):
             return
         run_controls.hand_paste_to_draft(self, composer)
-        from ..Console_Modules.composer_dispatch_gate import (
-            handle_console_dropped_paste,
-        )
-
         if handle_console_dropped_paste(self, event.text):
             event.stop()
             return

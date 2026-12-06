@@ -1317,6 +1317,34 @@ class ConsoleDraftController:
         self._generation += 1
         return chip
 
+    def stage_paste_at_canonical(
+        self,
+        payload: str,
+        *,
+        origin: Literal["paste", "file"] = "paste",
+        label: str | None = None,
+        insert_anchor: int,
+        insert_canon: int,
+    ) -> int:
+        """Stage a chip ordered by ``insert_canon`` at ``insert_anchor`` and return next cursor."""
+        before_chip_id = next(
+            (
+                existing.chip_id
+                for start, _end, existing in self.chip_canonical_spans()
+                if self._resolved_chip_anchor(existing, len(self._text)) == insert_anchor
+                and start >= insert_canon
+            ),
+            None,
+        )
+        self.stage_paste_or_file(
+            payload,
+            origin=origin,
+            label=label,
+            insert_anchor=insert_anchor,
+            insert_before_chip_id=before_chip_id,
+        )
+        return insert_canon + len(payload)
+
     def expand_paste_chip(
         self, chip_id: str | None = None
     ) -> tuple[str, PasteChip] | None:

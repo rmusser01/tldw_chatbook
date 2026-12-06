@@ -346,9 +346,10 @@ class ConsoleComposerBar(Horizontal):
     class SubmitRequested(Message):
         """Posted when Enter submits from the active draft editor."""
 
-        def __init__(self, composer: ConsoleComposerBar) -> None:
+        def __init__(self, composer: ConsoleComposerBar, *, voice_barge_handled: bool = False) -> None:
             super().__init__()
             self.composer = composer
+            self.voice_barge_handled = bool(voice_barge_handled)
 
         @property
         def control(self) -> ConsoleComposerBar:
@@ -452,6 +453,7 @@ class ConsoleComposerBar(Horizontal):
     _send_price_available_provider: Callable[[str], bool] | None = None
     _sendable_attachment_provider: Callable[[], bool] | None = None
     _raw_cli_authority_provider: Callable[[], str] | None = None
+    _before_key_callback: Callable[[str], None] | None = None
     _send_price_available: bool = False
     _watched_terminal_viewport: Any = None
 
@@ -465,6 +467,7 @@ class ConsoleComposerBar(Horizontal):
         send_price_available_provider: Callable[[str], bool] | None = None,
         sendable_attachment_provider: Callable[[], bool] | None = None,
         raw_cli_authority_provider: Callable[[], str] | None = None,
+        before_key_callback: Callable[[str], None] | None = None,
         **kwargs: Any,
     ) -> None:
         del collapsed
@@ -473,6 +476,7 @@ class ConsoleComposerBar(Horizontal):
         self._send_price_available_provider = send_price_available_provider
         self._sendable_attachment_provider = sendable_attachment_provider
         self._raw_cli_authority_provider = raw_cli_authority_provider
+        self._before_key_callback = before_key_callback
         self._send_price_available = False
         self._collapsed = False
         self.can_focus = False
@@ -2420,6 +2424,8 @@ class ConsoleComposerBar(Horizontal):
         preserve_raw: bool,
         mutation_start: int,
         replaces_selection: bool,
+        *,
+        sync_editor: bool = True,
     ) -> None:
         ctrl._history_index = 0
         ctrl._stashed_live_draft = None
@@ -2428,7 +2434,7 @@ class ConsoleComposerBar(Horizontal):
             mutation_start=mutation_start,
             replaces_selection=replaces_selection,
         )
-        self._sync_after_controller_mutation()
+        self._sync_after_controller_mutation(sync_editor=sync_editor)
 
     def _live_editor_buf_offset(self, ctrl: ConsoleDraftController) -> int:
         editor = self._draft_editor_or_none()
@@ -2477,24 +2483,13 @@ class ConsoleComposerBar(Horizontal):
             preserve_raw, buf_offset, replaces_selection
         )
         if not in_raw_command and stage_if_allowed:
-            insert_canon = self.cursor_index
-            before_chip_id = next(
-                (
-                    chip.chip_id
-                    for start, _end, chip in ctrl.chip_canonical_spans()
-                    if ctrl._resolved_chip_anchor(chip, len(ctrl.text)) == buf_offset
-                    and start >= insert_canon
-                ),
-                None,
-            )
-            ctrl.stage_paste_or_file(
+            self._cursor_canon_override = ctrl.stage_paste_at_canonical(
                 payload,
                 origin=origin,
                 label=label,
                 insert_anchor=buf_offset,
-                insert_before_chip_id=before_chip_id,
+                insert_canon=self.cursor_index,
             )
-            self._cursor_canon_override = insert_canon + len(payload)
         else:
             self._apply_literal_insert_in_controller(
                 ctrl,
@@ -3159,7 +3154,7 @@ class ConsoleComposerBar(Horizontal):
     @on(ConsoleDraftTextArea.SubmitRequested, "#console-draft-input")
     def _on_draft_editor_submit(self, event: ConsoleDraftTextArea.SubmitRequested) -> None:
         event.stop()
-        self.post_message(ConsoleComposerBar.SubmitRequested(self))
+        self.post_message(ConsoleComposerBar.SubmitRequested(self, voice_barge_handled=event.voice_barge_handled))
 
     @on(ConsoleDraftTextArea.LargePasteCaptured, "#console-draft-input")
     def _on_draft_editor_large_paste(
@@ -3167,28 +3162,32 @@ class ConsoleComposerBar(Horizontal):
     ) -> None:
         event.stop()
         ctrl = self._controller_or_init()
+        preserve_raw = self._begin_raw_cli_mutation()
+        self.invalidate_improvement_undo()
         self._record_undo_snapshot(coalesce=False)
         editor = self._draft_editor_or_none()
         anchor = event.insert_offset
         buffer_changed = False
         if editor is not None and not editor.selection.is_empty:
+            s_loc, _e_loc = sorted(editor.selection)
+            anchor_before = _cursor_loc_to_offset(ctrl.text, s_loc)
+            insert_canon = self._canonical_offset_for_buffer(anchor_before)
             anchor = self._delete_selected_range_in_controller()
             buffer_changed = True
-        ctrl.stage_paste_or_file(
+        else:
+            insert_canon = self.cursor_index
+        self._cursor_canon_override = ctrl.stage_paste_at_canonical(
             event.text,
             origin="paste",
             insert_anchor=anchor,
+            insert_canon=insert_canon,
         )
         ctrl._edit_serial += 1
-        self._cursor_canon_override = self._canonical_offset_for_buffer(anchor) + len(
-            event.text
-        )
         self._clear_draft_selection()
+        self._sync_mutation_done(
+            ctrl, preserve_raw, anchor, buffer_changed, sync_editor=buffer_changed
+        )
         self._sync_improvement_recovery()
-        if buffer_changed:
-            self._sync_after_controller_mutation()
-        else:
-            self._sync_after_controller_mutation(sync_editor=False)
         self._post_draft_changed(is_insertion=True)
 
     @on(ConsoleDraftTextArea.ExpandPasteChipRequested, "#console-draft-input")
@@ -3241,32 +3240,27 @@ class ConsoleComposerBar(Horizontal):
         event.stop()
         ctrl = self._controller_or_init()
         had_chips = bool(ctrl.paste_chips)
-        # Check if anything actually cleared (text clear ran via edit() OR chips remained)
-        editor = self._draft_editor_or_none()
-        cleared_text = bool(editor is not None and getattr(editor, "_last_edit_typed_key", None) == "__clear_draft__")
+        cleared_text = bool(event.cleared_text)
+        ctrl._raw_cli_prefix_stage_one = False
+        ctrl._raw_cli_prefix_typed = False
+        self._coalescing_active = False
+        if not cleared_text and not had_chips:
+            return
         if had_chips and not cleared_text:
             self._record_undo_snapshot(coalesce=False)
         if had_chips:
             ctrl._paste_chips = []
             ctrl._generation += 1
         ctrl._removed_chip_undo = None
-        ctrl._raw_cli_prefix_stage_one = False
-        ctrl._raw_cli_prefix_typed = False
         self._cursor_canon_override = 0
-        self._coalescing_active = False
         self._sync_improvement_recovery()
-        self._sync_deck_tray_if_chips_changed()
-        self._sync_interaction_classes()
-        self._sync_current_action_state()
-        self._notify_authored_draft_observer()
-        self._emit_content_changed_if_needed()
-        if cleared_text or had_chips:
-            self._post_draft_changed(is_insertion=False)
-            self.notify(
-                f"Draft cleared {resolve_glyph('—')} Ctrl+Z to undo",
-                severity="information",
-                markup=False,
-            )
+        self._sync_after_controller_mutation(sync_editor=False)
+        self._post_draft_changed(is_insertion=False)
+        self.notify(
+            f"Draft cleared {resolve_glyph('—')} Ctrl+Z to undo",
+            severity="information",
+            markup=False,
+        )
 
     @on(ConsoleDraftTextArea.CopyWithoutSelection, "#console-draft-input")
     def _on_draft_editor_copy_without_selection(
@@ -3567,6 +3561,7 @@ class ConsoleComposerBar(Horizontal):
                 paste_collapse_threshold=self.paste_collapse_threshold,
                 placeholder=resolve_chrome_glyphs(self.DRAFT_PLACEHOLDER),
                 delegate_undo_redo=True,
+                before_key_callback=self._before_key_callback,
                 before_edit_callback=self._on_editor_before_edit,
                 after_edit_callback=self._on_editor_after_edit,
                 selection_moved_callback=self._on_editor_selection_moved,

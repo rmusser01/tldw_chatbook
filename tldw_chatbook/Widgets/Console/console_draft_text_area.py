@@ -157,8 +157,14 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
     class SubmitRequested(Message):
         """Posted when bare Enter is pressed inside the draft editor."""
 
-        def __init__(self, editor: ConsoleDraftTextArea) -> None:
+        def __init__(
+            self,
+            editor: ConsoleDraftTextArea,
+            *,
+            voice_barge_handled: bool = False,
+        ) -> None:
             self.editor = editor
+            self.voice_barge_handled = bool(voice_barge_handled)
             super().__init__()
 
         @property
@@ -224,8 +230,11 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
     class DraftCleared(Message):
         """Posted when Ctrl+Shift+Backspace explicitly clears the draft."""
 
-        def __init__(self, editor: ConsoleDraftTextArea) -> None:
+        def __init__(
+            self, editor: ConsoleDraftTextArea, *, cleared_text: bool = False
+        ) -> None:
             self.editor = editor
+            self.cleared_text = bool(cleared_text)
             super().__init__()
 
         @property
@@ -291,6 +300,7 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         paste_collapse_threshold: int = DEFAULT_CONSOLE_PASTE_COLLAPSE_THRESHOLD,
         controller: ConsoleDraftController | None = None,
         delegate_undo_redo: bool = False,
+        before_key_callback: Callable[[str], None] | None = None,
         before_edit_callback: Callable[[str | None, bool, bool], None] | None = None,
         after_edit_callback: Callable[[str | None, bool], None] | None = None,
         selection_moved_callback: Callable[[], None] | None = None,
@@ -308,6 +318,7 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
     ) -> None:
         self._controller: ConsoleDraftController | None = controller
         self._delegate_undo_redo: bool = bool(delegate_undo_redo)
+        self._before_key_callback = before_key_callback
         self._before_edit_callback = before_edit_callback
         self._after_edit_callback = after_edit_callback
         self._selection_moved_callback = selection_moved_callback
@@ -735,11 +746,17 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
 
     async def _on_key(self, event: events.Key) -> None:
         key = event.key
+        barge_handled = key != "escape" and self._before_key_callback is not None
+        if barge_handled:
+            self._before_key_callback(key)
+            event._console_voice_barge_handled = True  # type: ignore[attr-defined]
         if key == "enter":
             event.stop()
             event.prevent_default()
             if not self.read_only:
-                self.post_message(self.SubmitRequested(self))
+                self.post_message(
+                    self.SubmitRequested(self, voice_barge_handled=barge_handled)
+                )
             return
         if key in {"shift+enter", "ctrl+j", "newline"}:
             event.stop()
@@ -921,7 +938,8 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
         """Clear entire draft via an undoable replace and emit ``DraftCleared``."""
         if self.read_only:
             return
-        if self.text:
+        cleared_text = bool(self.text)
+        if cleared_text:
             self.history.checkpoint()
             with self._edit_context(
                 typed_key="__clear_draft__",
@@ -930,7 +948,7 @@ class ConsoleDraftTextArea(TextArea, inherit_bindings=False):
             ):
                 self.replace("", (0, 0), self.document.end, maintain_selection_offset=False)
             self.ghost_text = ""
-        self.post_message(self.DraftCleared(self))
+        self.post_message(self.DraftCleared(self, cleared_text=cleared_text))
 
     def action_undo(self) -> None:
         """Undo buffer edit, or emit ``UndoRequested`` when undo stack is empty."""
