@@ -1360,9 +1360,16 @@ jobs:
       # of margin.
       # TASK-45318 (round 33): fix rounds 2-4 (module-level bootstrap_profile
       # marks, like round 1's), whole, after round 1: 32 tests, 33.9 s serially
-      # on macOS at load 8 (about 27 s at -n 2). This job took 10.0-14.7 of its
-      # 25 min on the 2026-12-05 and 12-06 nightlies (runs 47503804672,
-      # 47632646877), so about 15.5 at worst with them (under 1 min).
+      # on macOS at load 8; all six dispatch files in one invocation, 175
+      # passed in 217.7 s at load 7 (this job runs serially, no xdist). The
+      # 12-05 and 12-06 nightlies (runs 47503804672, 47632646877) ran this job
+      # WITHOUT the dispatch step: 10.0 and 14.7 min (12-06: all hook-step time).
+      # The only run with it is PR run 47639279593 (job 146051417118): the step
+      # took 3.15 min, the job 11.6. So the projection is about 19 of 25 min:
+      # 14.7 + 3.2 + about 1 for rounds 2-4. Coordinator decision (round 33):
+      # rounds 2-4 stay next to round 1 (one family, one Require step);
+      # decision 4's 8-minute goal is for the Console P0 profiles, and this job
+      # keeps about 6 min of margin.
       - name: Run the Console dispatch recovery suites
         run: |
           pytest \
@@ -1416,7 +1423,7 @@ jobs:
     # Tests/CI/test_console_p0_regression_gate.py pins where each one runs.
     # Two exceptions: the restore step runs one bootstrap_profile file, the
     # traced actions file (TASK-42560, round 27), and the sandboxed step its
-    # last five targets (TASK-33621.6, round 29). Each is last in its single
+    # last six targets (TASK-33621.6, round 29; since TASK-33621.245 four Tests/DB targets, the default-send file and the trace-recovery file). Each is last in its single
     # invocation, so no sandboxed target may follow it there.
     #
     # Historical combined budget: setup ~1 min (checkout 20 s, python 3 s, install 19 s
@@ -1602,7 +1609,7 @@ jobs:
       # lane before: 113.7 s serially with this step's flags at load 22-33.
       # This profile ran at most 2.0 of its 35 min over 27 PR runs to
       # 2026-11-24, where dreams-tracking had about 4 min left with all three
-      # round-24 branches' riders.
+      # round-24 branches' riders. (Moved to sandboxed, TASK-33621.245.)
       # TASK-42560 (round 27, 2026-11-27): the traced Edit & resend,
       # Regenerate and Continue file (bootstrap_profile: the Console bridge
       # reads the tool gates through config), last, after this step's
@@ -1620,7 +1627,7 @@ jobs:
       # 95a5605d49: 298 passed and one registered-root test red
       # (destination_alias), red the same way on dev c1eb4691ab in that
       # container and green in CI's restore job. At 1.40-1.46x, 21-22 min plus
-      # setup of 35.
+      # setup of 35. (The registered-root file moved to sandboxed, TASK-33621.245.)
       # TASK-43740 (round 30): seven of the traced actions file's test
       # functions run in the traced profile below and are deselected here.
       # TASK-42656 (round 30 review): the default-config second-chat send file
@@ -2049,7 +2056,8 @@ jobs:
     # and reconcile files each leave a storage lease a backup's local pause
     # cannot drain, and 18 finite-retirement cases failed "a backup's local
     # pause could not drain" when they ran after them. Its fourth file, the
-    # slower registered-root one, runs in console-p0-gate's restore profile.
+    # slower registered-root one, runs in console-p0-gate's sandboxed profile
+    # (moved from restore, TASK-33621.245).
     # TASK-34100.2 (PR #3517's round-24 port): the first-chat files that are
     # sandboxed or private-profile (13; before Tool_Packs), on no lane before;
     # its four files with bootstrap_profile nodes are in admission-sensitive 3.
@@ -3333,8 +3341,10 @@ jobs:
       # processes; 62.3 s serially at load 8) and the production-app backup
       # restore composition file (3 tests, child processes; 45.5 s), on no lane
       # before. Nightly only, like the rest of this job (it runs on no PR and
-      # not on ci:full). The job took 14.0 of 40 min on the 12-06 nightly (run
-      # 47632646877); the two add under 2 min at -n 4, so about 16 of 40.
+      # not on ci:full), so a regression in the two files shows on the nightly.
+      # The job took 14.0 and 19.3 min of 40 on the 12-06 and 12-05 nightlies
+      # (runs 47632646877, 47503804672; the step 10.3 and 7.2 min of its 20-min
+      # step cap); the two add under 2 min at -n 4, so about 21 of 40 at worst.
       - name: Run the Backup_Recovery recovery and first-binding suites
         timeout-minutes: 20
         run: |

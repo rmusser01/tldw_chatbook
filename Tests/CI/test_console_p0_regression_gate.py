@@ -463,12 +463,13 @@ def test_bootstrap_profile_p0_tests_stay_out_of_sandboxed_invocations(task, targ
     admission-sensitive step or in the census (which already runs
     bootstrap-marked files green), not in a sandboxed step.
 
-    Two steps run other bootstrap_profile targets after their sandboxed ones:
-    the restore step its traced actions file (TASK-42560) and the
-    default-config send file (TASK-42656), and the sandboxed step the
-    trace-recovery file (TASK-33621.6; its mix-in and durable nodes moved out
-    with their whole files in round 30), and the four Tests/DB P0 targets
-    (TASK-43750), which is why a P0 one may sit in those two steps. The
+    One step runs other bootstrap_profile targets after its sandboxed ones:
+    the sandboxed step its four Tests/DB P0 targets (TASK-43750), the
+    default-config send file (TASK-42656; moved from restore in
+    TASK-33621.245) and the trace-recovery file (TASK-33621.6; its mix-in and
+    durable nodes moved out with their whole files in round 30), which is why
+    a P0 one may sit there. The restore step (the traced actions file,
+    TASK-42560) is bootstrap_profile only. The
     traced profile (TASK-43740) is bootstrap_profile only.
     ``test_no_sandboxed_target_follows_a_bootstrap_profile_one`` keeps them
     last."""
