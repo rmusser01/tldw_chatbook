@@ -51,6 +51,8 @@ Last-write-wins (`newer_wins` and friends) exists only in the legacy policy voca
 
 Each synced folder is a **root** with a process lease: admission validates reparse points and overlap; two Chatbook processes cannot own one root simultaneously. Roots can be paused/resumed/activated explicitly; duplicate-authority conditions pause rather than guess.
 
+On shutdown, the runtime waits for outstanding native reads before it closes the adapter or releases SQLite connections. It removes each joined batch from its worker set, including workers whose completion callbacks still await an event-loop turn.
+
 ## Config keys
 
 `notes.recovery_capacity_bytes` (default 256 MiB; env `TLDW_NOTES_SYNC_RECOVERY_CAPACITY_BYTES`), `notes.sync_watcher_interval_seconds` (1.0), `notes.sync_watcher_max_interval_seconds` (10.0, ceiling 3600).

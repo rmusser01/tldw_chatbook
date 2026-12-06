@@ -2782,6 +2782,27 @@ async def test_shutdown_closes_runtime_admission_then_hints_then_releases_lease(
 
 
 @pytest.mark.asyncio
+@pytest.mark.timeout(15)
+async def test_shutdown_retires_finished_read_before_its_done_callback(tmp_path: Path) -> None:
+    """Joining a completed native read can return before its retirement callback runs."""
+    store = _store(tmp_path)
+    owner, _, _ = _owner(store=store, admitted=True, adapter=_Adapter([]))
+    read = asyncio.create_task(asyncio.to_thread(store.get_root, "root-1"))
+    await read
+    owner._maintenance_pending.add(read)
+    # Schedule the same retirement as _maintenance_offload. Shutdown gets
+    # its turn after registration and before the callback itself can run.
+    asyncio.get_running_loop().call_soon(
+        read.add_done_callback, owner._maintenance_pending.discard
+    )
+
+    await owner.shutdown()
+
+    assert owner.snapshot().status == "stopped"
+    assert not owner._maintenance_pending
+
+
+@pytest.mark.asyncio
 async def test_shutdown_exhausts_leases_and_retries_only_failed_closes(
     tmp_path: Path,
 ) -> None:

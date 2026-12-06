@@ -1846,7 +1846,28 @@ class LibraryMediaController:
             return
         request = self._library_media_return_settlement
         if request is None:
-            self._disarm_library_list_entry_focus()
+            ownership = self._media_state.successful_focus_ownership
+            receipt = self._library_pending_list_entry_media_return
+            if (
+                ownership is not None
+                and ownership.outer_generation == outer_generation
+                and receipt is not None
+                and ownership.request.receipt is receipt
+                and receipt.final_focus_policy == "row"
+                and self.focused is None
+                and any(
+                    canvas.has_pending_recompose_callback
+                    for canvas in self.query("#library-media-canvas")
+                )
+            ):
+                # A queued repaint cleared a row the return already focused.
+                # Its geometry window is over. Keep only its row identity so
+                # the new page can land on that row or its first survivor.
+                self._arm_library_list_entry_focus(
+                    media_return=dataclasses.replace(receipt, scroll_offset=None)
+                )
+            else:
+                self._disarm_library_list_entry_focus()
             return
         if request.request_id != request_id:
             return
@@ -7607,6 +7628,9 @@ class LibraryMediaController:
             )
         ):
             focus_identity = f"#{focused_id}"
+            focused_media_id = getattr(focused, "media_id", None)
+        else:
+            focused_media_id = None
         if exact_pending_return:
             exact_generation = self._library_list_entry_focus_generation
 
@@ -7641,6 +7665,17 @@ class LibraryMediaController:
                 self._focus_library_media_page_control(focus_identity)
 
             then = focus_page_control
+        elif focused_media_id:
+            # A loading repaint can queue this callback before the new rows arrive.
+            # Resolve the media identity against the newly mounted page.
+            def focus_retained_row() -> None:
+                for row in self.query(".library-media-row"):
+                    if getattr(row, "media_id", None) == focused_media_id:
+                        row.focus()
+                        return
+                self._focus_library_control(focus_identity)
+
+            then = focus_retained_row
         else:
             then = (
                 (lambda: self._focus_library_control(focus_identity))
@@ -10423,6 +10458,16 @@ class LibraryMediaController:
             for row in self.query(".library-media-row")
             if row.is_attached and items_host in row.ancestors
         ]
+        if (
+            request.final_focus_policy == "row"
+            and request.content_signature != request.receipt.content_signature
+        ):
+            # The previous page can still report Resize after the new page was
+            # accepted. Its rows are about to be removed with their focus.
+            _, accepted_ids = request.content_signature
+            mounted_ids = tuple(getattr(row, "media_id", None) for row in rows)
+            if mounted_ids != accepted_ids:
+                return None
         semantic_row = next(
             (
                 row

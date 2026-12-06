@@ -155,11 +155,7 @@ class EvalsViewModel:
         # Chat_Functions is a heavy module no other Evals read pulls in.
         from ...Chat.Chat_Functions import API_CALL_HANDLERS
 
-        return [
-            row
-            for row in self._db.list_models(limit=200)
-            if str(row.get("provider") or "").lower() in API_CALL_HANDLERS
-        ]
+        return self._db.list_models(limit=200, providers=tuple(API_CALL_HANDLERS))
 
     def datasets(self) -> list[dict[str, Any]]:
         if self._db is None:
