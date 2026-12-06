@@ -43,7 +43,8 @@ from Tests.UI.app_factory import _build_test_app
 # an active Textual app. See
 # test_llm_screen_composes_destination_header_in_the_lab_frame below.
 _SIMPLE_SCREEN_ROUTES = (
-    ("writing", "Writing"),
+    # "writing" uses the two-mode harness without DestinationHeader and enters
+    # Horizontal(...) layout in compose_content() which requires an active App.
     # "stts" removed with the Speech Lab-frame adoption: STTSScreen extends
     # LabScreen, whose compose_content() enters
     # `with Horizontal(id="lab-header-row"): ...`, and entering that context
@@ -282,7 +283,6 @@ async def test_folded_screens_box_owning_destination_in_nav():
     expectations = {
         "search": "nav-library",
         "media": "nav-library",
-        "writing": "nav-library",
         "research": "nav-library",
         "llm": "nav-lab",
         "stts": "nav-lab",

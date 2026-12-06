@@ -48,12 +48,13 @@ can sync with a tldw server you configure).
 | F7 | [Meetings](meetings.md) | Record a call or a room with a live labelled transcript, then file it in the Library. |
 | F8 | [Plugins](plugins.md) | Installed plugins, source-qualified browsing, and marketplaces. |
 | F9 | [Kanban](kanban.md) | A keyboard-first board of columns and cards over the local Kanban store. |
+| F10 | [Writing](writing.md) 🚧 | Distractionless two-mode prose editor with outline and minimal assistant. |
 
-Lab, Logs, Settings, Research, Meetings, Plugins, and Kanban sit past the ten
+Lab, Logs, Settings, Research, Meetings, Plugins, Kanban, and Writing sit past the ten
 digits, so they continue the walk onto the function-key row from its left end:
-**F2**, **F3**, **F4**, **F5**, **F7**, **F8**, **F9** (F1 is Help and F6 is
+**F2**, **F3**, **F4**, **F5**, **F7**, **F8**, **F9**, **F10** (F1 is Help and F6 is
 Next Pane; F6 is skipped) — the nav labels say so ("F2 Lab", "F3 Logs",
-"F4 Settings", "F5 Research", "F7 Meetings", "F8 Plugins", "F9 Kanban"). The
+"F4 Settings", "F5 Research", "F7 Meetings", "F8 Plugins", "F9 Kanban", "F10 Writing"). The
 nav bar and the command palette (**Ctrl+P**) reach them too.
 
 Two more screens exist with **no nav label and no "Tab Navigation" palette
@@ -78,7 +79,7 @@ separate screens.
 
 **Note:** The "⌃\<digit\>" (or "F\<n\>") shown before each nav label is
 that screen's hotkey: press **Ctrl+digit** (Ctrl+1 … Ctrl+9, Ctrl+0) — or
-**F2**–**F5** / **F7**–**F9** for the last seven — to switch to it from anywhere;
+**F2**–**F5** / **F7**–**F10** for the last eight — to switch to it from anywhere;
 the keys work even while a text field has focus. While a modal dialog
 is open it owns the keyboard — destination keys stay inert until it closes
 (the Ctrl+K session switcher additionally uses **Shift+F3** for its mode
@@ -87,7 +88,7 @@ navigation shortcuts (typing `2` in the composer just types "2"). Clicking
 the nav label and **Ctrl+P** work everywhere too.
 
 No screen borrows these keys for itself: the Ctrl+digit chords and the
-F2–F5 / F7–F9 tail navigate from everywhere, including
+F2–F5 / F7–F10 tail navigate from everywhere, including
 [Roleplay](roleplay-chat-dictionaries.md) (whose four modes use the single
 letters **c / p / d / l**).
 
@@ -99,7 +100,7 @@ letters **c / p / d / l**).
 | Ctrl+P | Open the command palette — search and jump to any screen or command from anywhere |
 | Ctrl+Q | Quit the app — also while a dialog or picker is open. It asks first when quitting would discard unsent Console work (a composer draft, a Temporary chat or other unsaved messages, a staged attachment, an unsent turn waiting on the shelf; command output such as `/help` or `/doctor`, and error notices, do not count) or cancel Console runs or queued prompts, naming the affected tabs (see [Sessions & tabs](console/sessions-tabs-workspaces.md)); it also asks when quitting would discard unsaved Settings changes (from any screen, including a draft you left in Settings), unsaved Settings ▸ Theme edits or unsaved [Roleplay](roleplay-chat-dictionaries.md) drafts, discard [Library](library/notes.md) work it could not save for you (in Library, Ctrl+Q first saves the open note or Folder files edit, and asks only about one it cannot save and about an unsaved Prompt or Skill draft), or discard work that a dialog asks about before closing (a Schedules form, a response rule's unsaved edits, a generated video still waiting for a storage choice or in its Save to disk picker, or a memory-only profile interview, for example). If a dialog is still finishing something it will not let you close it during — creating a fork, starting a goal, saving a policy, collection change or portrait regions, testing, saving, changing or promoting a response rule, writing an export, importing skills — Ctrl+Q stays open, says what is still working, and works on the next press once it finishes; pressed again before then, it asks **Quit while still working?** (**Quit anyway** quits; **Wait** returns to the dialog. A dialog that closes itself when done — fork, portrait regions save, Trace export, profile review or interview, Prompt Workbench apply — still closes as usual if it finished in the meantime; a character chat that finished opening from the session switcher meanwhile is rolled back instead, with **Could not open chat** and **Retry**). If that question closes before you answer it, Chatbook stays open and says "Quit cancelled." |
 | Ctrl+1 … Ctrl+9, Ctrl+0 | Switch to the screen with that hotkey digit (see the nav map above; Ctrl+9 opens Settings ▸ Tools & MCP) — works from every screen, [Roleplay](roleplay-chat-dictionaries.md) included |
-| F2 / F3 / F4 / F5 / F7 / F8 / F9 | Switch to Lab / Logs / Settings / Research / Meetings / Plugins / Kanban — the seven destinations past the digit row; they work while a text field has focus, like the Ctrl+digit chords (F6 is skipped: Next Pane) |
+| F2 / F3 / F4 / F5 / F7 / F8 / F9 / F10 | Switch to Lab / Logs / Settings / Research / Meetings / Plugins / Kanban / Writing — the eight destinations past the digit row; they work while a text field has focus, like the Ctrl+digit chords (F6 is skipped: Next Pane) |
 | F6 | Cycle through the current screen's panes; on screens without a pane cycle it only shows a notice |
 | Shift+F6 | Cycle panes backward — bound on [Console](console.md), [Roleplay](roleplay-chat-dictionaries.md), [Library](library.md) (the landing included) and [Settings](settings.md); elsewhere it does nothing |
 
@@ -155,7 +156,7 @@ Full detail on runs, approvals, and tools:
 | LLM management | [Lab](lab.md) 🚧 |
 | Research | [Research Workspace](research_workspace.md) for the workbench; its **Runs** mode preserves the durable run operator. |
 | Ingest | [Library ▸ Import & export](library/import-and-export.md) |
-| Writing | [Library](library.md) |
+| Writing | [Writing](writing.md) 🚧 (promoted to its own top-level destination on F10) |
 | Chatbooks | [Artifacts](artifacts.md) 🚧 |
 | Characters / Roleplay | [Roleplay](roleplay-chat-dictionaries.md) |
 | Speech (STTS) / Evals | [Lab](lab.md) 🚧 |

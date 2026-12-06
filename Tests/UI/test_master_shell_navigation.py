@@ -127,6 +127,7 @@ async def test_master_shell_navigation_order_and_labels():
         ("nav-meetings", "F7 Meetings"),
         ("nav-plugins", "F8 Plugins"),
         ("nav-kanban", "F9 Kanban"),
+        ("nav-writing", "F10 Writing"),
     ]
 
 
@@ -142,6 +143,7 @@ def test_nav_button_label_numbering_scheme():
     assert nav_button_label("meetings", "Meetings") == "F7 Meetings"
     assert nav_button_label("plugins", "Plugins") == "F8 Plugins"
     assert nav_button_label("kanban", "Kanban") == "F9 Kanban"
+    assert nav_button_label("writing", "Writing") == "F10 Writing"
 
 
 @pytest.mark.asyncio
@@ -464,7 +466,7 @@ def test_folded_routes_highlight_owning_destination():
         "search": ("library", "search"),
         "media": ("library", "media"),
         "study": ("library", "study"),
-        "writing": ("library", "writing"),
+        "writing": ("writing", "writing"),
         "research": ("research", "research"),
         "ingest": ("library", "ingest"),
         "llm": ("lab", "llm"),
@@ -548,6 +550,7 @@ def test_shell_destination_hotkeys_keep_existing_destination_owners():
         "meetings": "f7",
         "plugins": "f8",
         "kanban": "f9",
+        "writing": "f10",
     }
     assert len(hotkey_bindings) == len(SHELL_DESTINATION_ORDER)
     from Tests.UI.css_destination_tour import DESTINATION_BODIES
@@ -1704,3 +1707,18 @@ async def test_recenter_strip_and_focused_strip_button_survive_a_detached_bar():
         assert nav._focused_strip_button() is None
         nav._recenter_strip()
         nav._ghost_clipped_buttons()
+
+
+def test_writing_is_top_level_destination_with_f10_shortcut() -> None:
+    from tldw_chatbook.UI.Navigation.shell_destinations import (
+        SHELL_DESTINATION_ORDER,
+        SHELL_DESTINATION_SHORTCUTS,
+        resolve_shell_route,
+    )
+
+    ids = [d.destination_id for d in SHELL_DESTINATION_ORDER]
+    assert "writing" in ids
+    assert SHELL_DESTINATION_SHORTCUTS["writing"] == "f10"
+    resolved = resolve_shell_route("writing")
+    assert resolved.destination_id == "writing"
+    assert resolved.canonical_route == "writing"

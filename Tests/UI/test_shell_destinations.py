@@ -25,6 +25,7 @@ def test_master_shell_destination_order_matches_spec(request):
         "Meetings",
         "Plugins",
         "Kanban",
+        "Writing",
     ]
 
 
@@ -80,7 +81,7 @@ def test_legacy_routes_resolve_to_master_destinations(request):
         "study": ("library", "study"),
         "prompts": ("library", "prompts"),
         "skills": ("library", "skills"),
-        "writing": ("library", "writing"),
+        "writing": ("writing", "writing"),
         "research_workspace": ("research", "research_workspace"),
         "research": ("research", "research"),
         "artifacts": ("library", "library"),
