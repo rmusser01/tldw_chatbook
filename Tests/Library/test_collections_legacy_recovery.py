@@ -435,6 +435,7 @@ def test_export_preserves_an_existing_target_edited_during_snapshot(tmp_path: Pa
             recovery.export_json(destination, overwrite_identity=approved)
         assert caught.value.reason == "legacy_export_target_changed"
         assert destination.read_text(encoding="utf-8") == "updated file"
+        assert list(tmp_path.glob(".edited.json.*.tmp")) == []
     finally:
         db.close()
 

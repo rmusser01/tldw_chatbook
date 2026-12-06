@@ -24,8 +24,6 @@ import logging
 
 import pytest
 
-from Tests.private_profile import private_profile_test
-
 pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
@@ -127,13 +125,16 @@ def test_persist_event_reaches_the_persistent_log_through_the_real_sink(
     )
 
 
-@pytest.mark.asyncio
-@private_profile_test
-async def test_persistent_log_preserves_diagnostics_and_redacts_sensitive_values(request, monkeypatch):
+def test_persistent_log_preserves_diagnostics_and_redacts_sensitive_values(
+    tmp_path, monkeypatch
+):
     """A real sink must retain usable context and mask the controlled private value."""
-    from tldw_chatbook.Logging_Config import _configure_private_file_logging, get_cli_log_file_path
+    from tldw_chatbook.Logging_Config import _configure_private_file_logging
 
-    path = get_cli_log_file_path()
+    path = tmp_path / "tldw_cli_app.log"
+    monkeypatch.setattr(
+        "tldw_chatbook.Logging_Config.get_cli_log_file_path", lambda: path
+    )
     _pin_file_log_level(monkeypatch)
     root = logging.getLogger()
     previous_level = root.level
@@ -149,6 +150,7 @@ async def test_persistent_log_preserves_diagnostics_and_redacts_sensitive_values
         written = path.read_text()
         assert "Local retry completed phase=store" in written
         assert "fixture-user@example.test" not in written
+        assert "email=***REDACTED***" in written
     finally:
         if handler is not None:
             root.removeHandler(handler)
