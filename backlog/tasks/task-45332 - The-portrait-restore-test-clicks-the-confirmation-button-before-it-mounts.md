@@ -4,8 +4,8 @@ title: The portrait restore test clicks the confirmation button before it mounts
 status: Done
 assignee:
   - '@claude'
-created_date: '2026-12-06 22:40'
-updated_date: '2026-12-06 22:40'
+created_date: '2026-12-06 22:15'
+updated_date: '2026-12-06 22:15'
 labels:
   - follow-up
   - tests
@@ -36,7 +36,7 @@ priority: high
 - The exception left `async with app.run_test(...)`, whose `__aexit__` hung on the live dialog. The reader in `child()` (`Tests/ProductionApp/test_backup_restore_end_to_end.py`, `subprocess.run(timeout=45)`) was then killed with an empty `ui-child.log`, and `start_open_profile` recorded the generic `backup_operation_failed`.
 - Evidence: marker prints stopped at the `query_one` line, an asyncio task dump showed `main` parked at the `async with` with the dialog's pump alive, and `ui-child.log` was 0 bytes at about 45 s. The raw `NoMatches` traceback was not captured, because the hang hides it.
 
-**Fix.** The wait now also requires `#confirm-button` to be mounted. Linux: 8 of 8 green with the fix. macOS: green before and after.
+**Fix.** The wait now also requires `#confirm-button` to be mounted. Linux: 8 of 8 green with the fix, which is weak evidence at a failure rate of about 1 in 5 (it proves little by itself); the evidence is the marker prints and the asyncio task dump above, which place the hang at the `query_one` line. The wait now requires the button to be mounted (`Widget.is_mounted`), not only queryable. macOS: green before and after.
 
 **Ruled out:** the round-33 diff (its only change to the shared journey is inside `if credentials:`; this test passes `credentials=False`), Pillow 13, and CI's minimal install (both green on macOS). Two container traps gave different, false reds: umask 002 under `su runner` (`unsafe_parent: shared_writable_parent`) and a uv Python without pip.
 

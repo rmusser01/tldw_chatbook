@@ -45,5 +45,16 @@ Fix (the approach came from the parallel attempt TASK-45310, unpushed and withdr
 Evidence: red alone at base; green at head; with the guard removed at `submit_draft` only, the node fails again. The main first-send test does not reach `_first_send_source_scope_async`'s hold, hence it never caught this.
 
 Files: console_chat_controller.py, console_runtime.py, prompt_queue.py, Tests/UI/test_console_prompt_queue.py, Tests/Architecture/test_module_size_ratchet.py.
-Pins (fix round 1): four tests at the end of `Tests/UI/test_console_prompt_queue.py` install a poison stand-in for the module in `sys.modules` and on the `Agents` package, then drive `dispatch`, `queue_prompt` and `hold_automatic_work_for_tools_check` with a runtime whose `tools_check_is_pending()` is False; a fourth shows a pending runtime still reaches the hold on all three. Mutation table, each guard removed alone: `console_chat_controller` `submit_draft` guard (red node, `test_console_first_send_preimport`), queue-admission guard (`test_queue_prompt_does_not_load...`), `prompt_queue.dispatch` guard (`test_dispatch_does_not_load...`), `hold_automatic_work_for_tools_check` early return (`test_automatic_work_hold_does_not_load...`), `prompt_queue.edit_waiting` guard (red node path via its pinned fakes) and `hold_for_tools_check` early return (red node): all six caught.
+Pins: eight tests at the end of `Tests/UI/test_console_prompt_queue.py` install a poison stand-in for the module (in `sys.modules` and on the `Agents` package) and drive each of the six sites with a runtime whose `tools_check_is_pending()` is False; a pending-runtime test shows `edit_waiting`, `submit_draft`, `queue_prompt`, `dispatch` and the runtime holds still reach the hold. An earlier version of these notes claimed the `edit_waiting` guard was caught; it was not, until its own pin was added in fix round 2.
+
+Mutation table, each guard removed alone and restored (`-k tools_check`, first failure shown):
+
+| Guard removed | Test that failed |
+| --- | --- |
+| `console_chat_controller.py` queue-admission (`queue_prompt`) | `test_queue_prompt_does_not_load_the_tools_check_module_when_nothing_is_pending` |
+| `console_chat_controller.py` `submit_draft` | `test_submit_draft_does_not_load_the_tools_check_module_when_nothing_is_pending` |
+| `prompt_queue.py` `edit_waiting` | `test_edit_waiting_does_not_load_the_tools_check_module_when_nothing_is_pending` |
+| `prompt_queue.py` `dispatch` | `test_dispatch_does_not_load_the_tools_check_module_when_nothing_is_pending` |
+| `console_runtime.py` `hold_automatic_work_for_tools_check` early return | `test_automatic_work_hold_does_not_load_the_tools_check_module_when_nothing_is_pending` |
+| `console_runtime.py` `hold_for_tools_check` early return | `test_hold_for_tools_check_does_not_load_the_tools_check_module_when_nothing_is_pending` |
 <!-- SECTION:NOTES:END -->
