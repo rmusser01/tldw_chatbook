@@ -13269,6 +13269,7 @@ async def test_library_media_complete_facets_commit_during_initial_recovery(
                     lambda: (
                         bool(controller.error_copy)
                         and _media_canvas_repainted(screen)
+                        and not screen._library_pending_list_entry_focus
                         and len(screen.query("#library-media-type-filter")) == 1
                     ),
                     message="Initial page failure never reached recovery state.",

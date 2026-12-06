@@ -7647,7 +7647,7 @@ class LibraryMediaController:
                 self._focus_library_control(focus_identity)
                 focused = self.focused
                 if (
-                    not controller.loading
+                    self.is_attached and not controller.loading
                     and not self._library_pending_list_entry_focus
                     and self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
                     and self._media_state.view != "trash"

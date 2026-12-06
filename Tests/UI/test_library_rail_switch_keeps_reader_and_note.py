@@ -1569,7 +1569,9 @@ async def test_a_first_media_visit_waits_for_its_loading_page(page, monkeypatch)
             held_armed = screen._library_pending_list_entry_focus
         finally:
             release_page.set()  # never leave a held load for teardown
-        assert loading_attempts, "No entry attempt saw the canvas settled and loading."
+        assert len(loading_attempts) >= 2, (
+            f"Expected >=2 loading entry attempts, got {len(loading_attempts)}."
+        )
         assert held_focus is None, f"focus on {held_focus!r} while the page loads"
         assert held_armed, "The entry stopped waiting while the page was loading."
         await _wait_for_condition(
