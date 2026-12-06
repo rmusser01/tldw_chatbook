@@ -2540,7 +2540,7 @@ class LibraryNotesController:
         restored_exact_target = target is not None
         if target is None:
             target = self._library_notes_fallback_focus_target(identity)
-        if target is None:
+        if target is None or target._pruning or not target.is_attached:
             return False
         if identity.semantic_role == "conflict-callout" and isinstance(target, Static):
             target.can_focus = True

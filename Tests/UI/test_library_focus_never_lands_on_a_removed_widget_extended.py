@@ -10,6 +10,8 @@ removed.
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 from textual.screen import Screen
 from textual.widgets import Button
@@ -21,6 +23,9 @@ from Tests.UI.library_quit_guard_support import (
     _open_notes,
     _settings_without_splash,
     _until,
+)
+from Tests.UI.test_library_focus_never_lands_on_a_removed_widget import (
+    _help_opens_with_detached_notes_focus,
 )
 from Tests.UI.test_library_shell import _wait_for_selector
 from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
@@ -85,14 +90,7 @@ async def test_a_focus_that_went_dead_by_any_route_still_delivers_the_next_key_a
         async with app.run_test(size=WIDE) as pilot:
             screen = await _library(app, pilot)
             await _open_notes(screen, pilot)
-            filter_widget = screen.query_one("#library-notes-filter")
-
-            removal = filter_widget.remove()
-            Screen.set_focus(screen, filter_widget)
-            await removal
-            assert screen.focused is filter_widget and not filter_widget.is_attached
-
-            await _help_opens(app, pilot)
+            await _help_opens_with_detached_notes_focus(app, pilot, screen, monkeypatch)
             await pilot.press("tab")
             await pilot.pause()
             assert _live(screen.focused)
@@ -202,6 +200,36 @@ async def test_the_entry_focus_retry_lands_on_the_replacement_filter(
             await _help_opens(app, pilot)
 
 
+async def test_settled_notes_focus_waits_for_the_replacement_filter(tmp_path, monkeypatch):
+    events: list = []
+    app, _profile = _library_app(tmp_path, monkeypatch, events, read=lambda profile: None)
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=WIDE) as pilot:
+            screen = await _library(app, pilot)
+            await _open_notes(screen, pilot)
+            canvas = screen.query_one("#library-notes-canvas")
+            old = screen.query_one("#library-notes-filter")
+            screen.set_focus(old)
+            identity = screen._capture_library_notes_focus_identity()
+            assert identity.semantic_role == "filter"
+            screen._notes_state.pending_focus_identity = identity
+
+            removal = old.remove()
+            assert old.is_attached and old._pruning
+            with patch.object(screen, "set_focus", wraps=screen.set_focus) as focus:
+                screen._restore_library_notes_settled_focus(identity)
+                focus.assert_not_called()
+            assert screen._notes_state.pending_focus_identity is identity
+            await removal
+
+            canvas.refresh(recompose=True)
+            replacement = await _wait_for_selector(screen, pilot, "#library-notes-filter")
+            assert replacement is not old
+            screen._restore_library_notes_settled_focus(identity)
+            assert screen.focused is replacement
+            assert screen._notes_state.pending_focus_identity is None
+
+
 async def test_rows_all_being_replaced_wait_for_the_replacement_rows_not_the_filter(
     tmp_path, monkeypatch
 ):
@@ -220,19 +248,9 @@ async def test_rows_all_being_replaced_wait_for_the_replacement_rows_not_the_fil
             old_rows = list(screen.query(".library-notes-row"))
             assert old_rows, "precondition: a list with rows"
             filter_input = screen.query_one("#library-notes-filter")
-            # Park focus somewhere that is neither the filter nor a row first:
-            # entry focus has already landed on the filter here, and
-            # ``App._prune`` resets a focused widget's focus synchronously when
-            # it is pruned -- either would hide the picker's own choice.
-            elsewhere = next(
-                widget
-                for widget in screen.focus_chain
-                if widget is not filter_input and not widget.has_class("library-notes-row")
-            )
-            screen.set_focus(elsewhere)
-            await pilot.pause()
-            assert screen.focused is elsewhere, screen.focused
-
+            # Clearing focus prevents Textual from choosing a new target as it
+            # prunes each row. Observe the picker before another callback runs.
+            screen.set_focus(None)
             screen._arm_library_list_entry_focus()
             removals = [row.remove() for row in old_rows]
             assert all(row._pruning for row in old_rows)
@@ -241,7 +259,7 @@ async def test_rows_all_being_replaced_wait_for_the_replacement_rows_not_the_fil
                 "entry focus fell back to the filter while the rows were only being "
                 "replaced"
             )
-            assert screen.focused is elsewhere, screen.focused
+            assert screen.focused is None, screen.focused
             for removal in removals:
                 await removal
 

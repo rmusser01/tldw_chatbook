@@ -1102,6 +1102,14 @@ async def test_shared_evidence_change_refreshes_the_console_once(request):
         from tldw_chatbook import config
         from tldw_chatbook.Backup_Recovery import storage_admission
 
+        def poll_has_current_evidence():
+            # The real timer retries a cold display or a busy config lock.
+            console._poll_console_credential_readiness()
+            return (
+                console._console_credential_snapshot[2]
+                == provider_connection_evidence(harness).version
+            )
+
         identity = console._active_console_settings_readiness()[1].connection
         assert identity is not None
         assert console._console_config_snapshot_is_disk_loaded(
@@ -1135,11 +1143,7 @@ async def test_shared_evidence_change_refreshes_the_console_once(request):
             console._sync_console_control_bar = real_control
             for pause in reversed(pauses):
                 pause.resume()
-        console._poll_console_credential_readiness()
-        assert (
-            console._console_credential_snapshot[2]
-            == provider_connection_evidence(harness).version
-        )
+        await _until(pilot, poll_has_current_evidence, "Evidence after control-bar resume")
 
         # A genuine cold reader still defers at native storage admission.
         snapshot = console._console_credential_snapshot
@@ -1154,11 +1158,7 @@ async def test_shared_evidence_change_refreshes_the_console_once(request):
             assert console._console_credential_snapshot == snapshot
         finally:
             pause.resume()
-        console._poll_console_credential_readiness()
-        assert (
-            console._console_credential_snapshot[2]
-            == provider_connection_evidence(harness).version
-        )
+        await _until(pilot, poll_has_current_evidence, "Evidence after cold-reader resume")
 
         # A cold lookup cannot adopt a different selected configuration source.
         import os
@@ -1181,11 +1181,7 @@ async def test_shared_evidence_change_refreshes_the_console_once(request):
             assert console._console_credential_snapshot == snapshot
         finally:
             os.environ["TLDW_CONFIG_PATH"] = selected
-        console._poll_console_credential_readiness()
-        assert (
-            console._console_credential_snapshot[2]
-            == provider_connection_evidence(harness).version
-        )
+        await _until(pilot, poll_has_current_evidence, "Evidence from the restored source")
 
 
 _KEYED_VLLM_CONFIG = {
