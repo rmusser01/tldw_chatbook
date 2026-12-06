@@ -1394,3 +1394,35 @@ async def test_an_agent_retry_refused_at_project_setup_keeps_its_card(
         assert len(app.sent) == 1
         assert app.store.dispatch_recovery_for_session(app.session.id) is None
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("shut_down_console_controllers", "close_idle_handles")
+async def test_a_stop_on_a_retry_that_fails_before_provider_entry_ends_stopped(
+    tmp_path, monkeypatch
+):
+    """The user's Stop settles the turn on purpose: it ends stopped with no
+    card, although the run then fails before provider entry. A Stop cancels the
+    run's task (or ends its outcome cancelled), so the failed-outcome exit never
+    sees it and needs no Stop clause (TASK-33621.235 review)."""
+    import time
+
+    from tldw_chatbook.Chat.console_agent_bridge import _StreamingModelAdapter
+
+    async with _reopened_after_a_kill(
+        tmp_path, monkeypatch, "bare", kind="first"
+    ) as app:
+        _chat_capture_off(app)
+        loop = asyncio.get_running_loop()
+
+        def stopped_then_failed(*_args, **_kwargs):
+            loop.call_soon_threadsafe(app.controller.stop_active_run)
+            time.sleep(0.5)
+            raise RuntimeError("failed before provider entry")
+
+        monkeypatch.setattr(_StreamingModelAdapter, "chat_call", stopped_then_failed)
+        await _retry_anyway(app)
+
+        assert app.sent == []
+        assert app.store.dispatch_recovery_for_presentation(app.session.id) is None
+        assert _last(app, "assistant").status == "stopped"

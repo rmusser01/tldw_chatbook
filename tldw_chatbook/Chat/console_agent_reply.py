@@ -1176,7 +1176,7 @@ async def _run_agent_reply(
     # handled on this same task in the CancelledError handler above.
     from tldw_chatbook.Agents.agent_models import RUN_CANCELLED, RUN_DONE
 
-    if outcome.status not in (RUN_DONE, RUN_CANCELLED) and not cancel_event.is_set():
+    if outcome.status not in (RUN_DONE, RUN_CANCELLED):
         _keep_unsent_recovery_card(
             self,
             before_provider_dispatch,
