@@ -432,7 +432,7 @@ def test_console_session_surface_uses_flex_height_not_full_percent_height():
 
 
 @pytest.mark.asyncio
-async def test_console_gate15_does_not_mount_full_legacy_chat_window_chrome():
+async def test_console_shell_mounts_native_controls_without_legacy_chrome():
     app = _build_test_app()
     host = ConsoleHarness(app)
 

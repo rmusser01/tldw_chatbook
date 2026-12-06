@@ -165,14 +165,14 @@ class ACPRuntimeProcessManager:
             "session_title": self._session_state.session_title,
             "session_status": self._session_state.session_status,
             "session_payload": dict(self._session_state.session_payload),
-            "launch_available": self.config.is_configured
+            "launch_available": self._process is None and self.config.is_configured
             and self._status
             in {
                 ACPRuntimeProcessStatus.CONFIGURED,
                 ACPRuntimeProcessStatus.FAILED,
                 ACPRuntimeProcessStatus.STOPPED,
             },
-            "stop_available": self._status == ACPRuntimeProcessStatus.RUNNING,
+            "stop_available": self._process is not None,
             "recovery": self._last_recovery,
             "command_display": self.config.command_display,
         }
@@ -275,10 +275,8 @@ class ACPRuntimeProcessManager:
                 try:
                     process.wait(timeout=2)
                 except subprocess.TimeoutExpired:
-                    self._process = None
                     self._status = ACPRuntimeProcessStatus.FAILED
                     self._last_recovery = "ACP runtime did not stop after kill timeout."
-                    self._session_state = self._base_session_state()
                     return ACPRuntimeProcessResult(
                         self._status,
                         self._last_recovery,
@@ -315,13 +313,15 @@ class ACPRuntimeProcessManager:
         return str(cwd_path)
 
     def _refresh_process_state(self) -> None:
-        if self._status != ACPRuntimeProcessStatus.RUNNING or self._process is None:
+        if self._process is None:
             return
         return_code = self._process.poll()
         if return_code is None:
             return
-        self._status = ACPRuntimeProcessStatus.FAILED
-        self._last_recovery = f"ACP runtime exited with code {return_code}."
+        self._process = None
+        if self._status == ACPRuntimeProcessStatus.RUNNING:
+            self._status = ACPRuntimeProcessStatus.FAILED
+            self._last_recovery = f"ACP runtime exited with code {return_code}."
         self._session_state = self._base_session_state()
 
     def _base_session_state(self) -> ACPRuntimeSessionState:
