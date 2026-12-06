@@ -2,7 +2,7 @@
 id: TASK-44744
 title: Console disposal can retire AgentRuns while a cancelled wake delivery's read
   still runs on its thread
-status: To Do
+status: Done
 created_date: 2026-12-05 01:58
 labels:
 - follow-up
@@ -13,6 +13,9 @@ references:
 - tldw_chatbook/Chat/console_fleet_wake.py
 - tldw_chatbook/DB/base_db.py
 - tldw_chatbook/Chat/console_runtime.py
+assignee:
+- '@claude'
+updated_date: 2026-12-06 20:34
 ---
 
 ## Description
@@ -29,15 +32,41 @@ A related path to check: the mount seed runs `ConsoleFleetWakeCoordinator._seed_
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 When Console disposal cancels a wake delivery that is inside an AgentRuns call, disposal still retires AgentRuns, with no SqliteRetirementIncomplete
-- [ ] #2 A test holds a wake delivery inside an AgentRuns read when disposal starts, and is red without the fix
-- [ ] #3 Every AgentRuns call started by a wake delivery has ended before disposal retires AgentRuns, including after the delivery was cancelled
+- [x] #1 When Console disposal cancels a wake delivery that is inside an AgentRuns call, disposal still retires AgentRuns, with no SqliteRetirementIncomplete
+- [x] #2 A test holds a wake delivery inside an AgentRuns read when disposal starts, and is red without the fix
+- [x] #3 Every AgentRuns call started by a wake delivery has ended before disposal retires AgentRuns, including after the delivery was cancelled
+- [x] #4 A cancelled mount-seed worker's AgentRuns read has ended before its task ends, and Console quit joins that worker before retiring AgentRuns
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Write the failing test first (Tests/Chat/test_console_fleet_wake.py): a wake delivery held inside an AgentRuns read (threading.Event gate) when ConsoleRuntime.dispose starts; dispose must retire AgentRuns with no SqliteRetirementIncomplete. Record the red line on unchanged code.
+2. Survey every run_owned_db_call caller; change the shared function only if every caller is a finite call for which waiting on cancellation is correct, otherwise add a sibling helper in DB/base_db.py.
+3. Make view_workers.owned_display_read reuse that helper (one copy of the shield-and-wait pattern).
+4. Route the AgentRuns calls a wake delivery starts (rows and progress reads, pause, deadline check, acceptance, attempt settlement) and the mount seed's read through the helper; add the seed's worker group to the vetted groups the quit drain joins.
+5. Seed test; green; 10x the new test; covering tests at -n 4 (failures triaged on a dev-only worktree); Tests/Architecture serial; preflight, ruff F, ruff_gate.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Summary: a cancelled wake delivery (and a cancelled mount seed) now ends only after the AgentRuns call it was awaiting has returned, so Console disposal no longer retires AgentRuns under a running read.
 
+Approach: shared function or sibling helper. run_owned_db_call has 96 references in 29 files. Not every caller wants cancellation to wait: Guardian/check_pipeline (_pending_store_work), Scheduling guardian_trend_handler (_PHYSICAL_TREND_WORK) and Chat/response_rules/runtime (_db_tasks) cancel the awaiter at once on purpose and drain the physical work through their own owner; Tests/Backup_Recovery/test_finite_db_retirement.py::test_cancelled_awaiter_does_not_retire_running_native_work pins that prompt-cancel contract; four callers already wrap it in their own shield loop (view_workers.owned_display_read, citation_key_first_use.run_citation_db_call, console_trace_maintenance.call_owned_maintenance, console_prompt_mixin_service), and the rest (UI reads in exclusive workers, settings panel, scope evidence) would change behaviour with no evidence it is wanted. So the shared function is unchanged and DB/base_db.py gains run_owned_db_call_to_end: run_owned_db_call shielded; on cancellation it keeps awaiting until the callback returns, then re-raises CancelledError (the TASK-33620.15.4 shape). view_workers.owned_display_read now delegates to it (one copy).
+
+Changes:
+- DB/base_db.py: run_owned_db_call_to_end.
+- UI/Console_Modules/view_workers.py: owned_display_read delegates; console-fleet-seed joins _GROUPS, so quit's drain_console_view_workers cancels and joins the seed worker before dispose_console_runtime retires AgentRuns.
+- Chat/console_fleet_wake.py: every AgentRuns call a delivery starts uses the helper (_deliver's rows and progress reads, _pause, _watch_deadline's check, accept's accept_wake/mark_accepted, _finish_attempt's four calls), plus _seed_owned_history. Left as they were: the claim task (already retained by its own shield loop, and it must not re-raise), recover() (joined by drain_recovery, never cancelled by dispose) and _intake_progress (not a delivery).
+- Tests/Chat/test_console_fleet_wake.py: test_dispose_retires_agent_runs_after_a_cancelled_deliverys_read_ends (ConsoleRuntime.dispose with a delivery held inside ledger.pending_progress_sources; the read is released 0.1 s after the cancel only if the delivery still waits, else only after retirement was tried, so the red is deterministic) and test_a_cancelled_mount_seed_ends_only_after_its_agent_runs_read.
+- Tests/UI/test_console_view_worker_groups.py: console-fleet-seed host-drain param, laned in scripts/ui_pr_gate_census.txt (MINIMUM_FILES 3115, measured).
+
+Evidence (2026-12-06, branch arch/fu-wake-dispose on dev d28094d420): delivery test red on unchanged code, 2/2 runs, SqliteRetirementIncomplete: sqlite_retirement_incomplete:AgentRuns at console_runtime.py:7023; seed test red with only the seed line reverted (AssertionError: the seed ended while its read ran); group param red without the group (Host shutdown omitted console-fleet-seed). Green after; the two new Chat tests 10/10. Covering set (112 files that reference these seams, -n 4 --dist loadfile): 223 failed, 22 errors; the same 225 node ids on a dev-only worktree at d28094d420: 222 failed, 22 errors. Of the 2 branch-only reds, test_violation_status_opens_rules_with_disable_action passed on a serial re-run (load flake) and test_probe_p4_the_real_conversation_service_can_be_wired_after_the_db is red on dev too run serially (3/3, RecoveryRequired: raw_source_selection_changed; it passed in the dev xdist run by order). The dominant red on both sides is that scratch-profile RecoveryRequired (113 lines). Tests/Architecture serial: 1599 passed, 5 skipped. preflight, ruff --select F and Tests/lint/ruff_gate.py pass. No module touched has a size-ratchet row.
+
+Ceiling: runtime disposal still bounds its drain by CONSOLE_RUNTIME_SHUTDOWN_GRACE_SECONDS (3 s). A delivery whose AgentRuns call outlasts that is still waiting when disposal moves on, and retirement is refused and logged as before (ADR225).
+
+Not covered here: _intake_progress tasks are created untracked and read AgentRuns through bare run_owned_db_call; disposal neither cancels nor joins them. Not reproduced. citation_key_first_use.run_citation_db_call is a further copy of the helper's body.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
