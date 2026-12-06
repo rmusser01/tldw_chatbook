@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -55,6 +55,7 @@ class GoalIterationAuthorization:
         goal: GoalSnapshot,
         attempt: GoalAttempt,
         *,
+        disabled_tools: Collection[str] = (),
         _key: object,
     ) -> None:
         if _key is not _KEY:
@@ -75,6 +76,7 @@ class GoalIterationAuthorization:
         self.work_chain_id = goal.chain_id
         self.owner_id = attempt.owner_id
         self.attempt_id = attempt.id
+        self.disabled_tools = frozenset(disabled_tools or ())
         self.acceptance_started = False
         self.accepted = False
         self.preflight_refused = False
@@ -246,18 +248,51 @@ class GoalIterationAuthorization:
         self.registry = registry
         scope = self.goal.request.tool_scope
         mcp_ids = {binding.tool_id for binding in scope.mcp_bindings}
+        raw_disabled = getattr(self, "disabled_tools", ())
+        config_allowed = frozenset(config.allowed_tools)
+        mcp_binding_by_tool_id = {
+            binding.tool_id: f"mcp:{binding.server_key}::{binding.tool_name}"
+            for binding in scope.mcp_bindings
+        }
+        if raw_disabled:
+            from tldw_chatbook.Chat.console_tool_override_enforcement import (
+                catalog_entry_is_disabled,
+                split_disabled_tool_categories,
+            )
+
+            valid_disabled, disabled_mcp_ids, disabled_runtime = (
+                split_disabled_tool_categories(raw_disabled)
+            )
+        else:
+            valid_disabled = disabled_mcp_ids = disabled_runtime = frozenset()
+
+        entries = registry.list_catalog() if catalog_entries is None else catalog_entries
         allowed = tuple(
             entry.name
-            for entry in (
-                registry.list_catalog() if catalog_entries is None else catalog_entries
-            )
+            for entry in entries
             if entry.id in scope.catalog_tools
+            and entry.name in config_allowed
             and (entry.source != "mcp" or entry.id in mcp_ids)
+            and (
+                not raw_disabled
+                or not catalog_entry_is_disabled(
+                    entry.id,
+                    entry.name,
+                    entry.source,
+                    valid_disabled=valid_disabled,
+                    disabled_mcp_ids=disabled_mcp_ids,
+                    disabled_runtime=disabled_runtime,
+                    mcp_tool_ids={entry.name: mcp_binding_by_tool_id[entry.id]}
+                    if entry.id in mcp_binding_by_tool_id
+                    else (),
+                )
+            )
         )
         policy = self.goal.policy
         return replace(
             config,
             allowed_tools=allowed,
+            disabled_runtime_tools=config.disabled_runtime_tools | disabled_runtime,
             budget=replace(
                 config.budget,
                 max_subagents=0,
@@ -272,6 +307,14 @@ class GoalIterationAuthorization:
         )
 
     def permits_runtime(self, name: str) -> bool:
+        raw_disabled = getattr(self, "disabled_tools", ())
+        if raw_disabled:
+            from tldw_chatbook.Chat.console_tool_override_enforcement import (
+                disabled_runtime_tool_names,
+            )
+
+            if name in disabled_runtime_tool_names(raw_disabled):
+                return False
         scope = self.goal.request.tool_scope.runtime_tools
         return name != "spawn_subagent" and (
             name in scope or "runtime:" + name in scope
@@ -280,11 +323,46 @@ class GoalIterationAuthorization:
     def permits_call(self, name: str) -> bool:
         if self.permits_runtime(name):
             return True
-        return (
-            self.registry is not None
-            and self.registry.resolve_name(name)
-            in self.goal.request.tool_scope.catalog_tools
-        )
+        if self.registry is None:
+            return False
+        resolved = self.registry.resolve_name(name)
+        if resolved not in self.goal.request.tool_scope.catalog_tools:
+            return False
+        raw_disabled = getattr(self, "disabled_tools", ())
+        if raw_disabled:
+            from tldw_chatbook.Chat.console_tool_override_enforcement import (
+                catalog_entry_is_disabled,
+                split_disabled_tool_categories,
+            )
+
+            valid_disabled, disabled_mcp_ids, disabled_runtime = (
+                split_disabled_tool_categories(raw_disabled)
+            )
+            entry = next(
+                (item for item in self.registry.list_catalog() if item.id == resolved),
+                None,
+            )
+            binding_id = next(
+                (
+                    f"mcp:{b.server_key}::{b.tool_name}"
+                    for b in self.goal.request.tool_scope.mcp_bindings
+                    if b.tool_id == resolved or b.tool_id == name
+                ),
+                None,
+            )
+            if entry is not None and catalog_entry_is_disabled(
+                entry.id,
+                entry.name,
+                entry.source,
+                valid_disabled=valid_disabled,
+                disabled_mcp_ids=disabled_mcp_ids,
+                disabled_runtime=disabled_runtime,
+                mcp_tool_ids={name: binding_id} if binding_id else (),
+            ):
+                return False
+            if binding_id and binding_id in valid_disabled:
+                return False
+        return True
 
     def begin_script(
         self, path: str | Path, args: Sequence[str], skill_name: str, trust_digest: str
@@ -991,8 +1069,16 @@ class ConsoleGoalCoordinator:
             attempt = await self.service.call(
                 self.ledger.prepare_goal_iteration, goal_id, owner_id=self._owner_id
             )
+            if session.tool_overrides.blocks_send:
+                raise AutomaticWorkRefused("tool_overrides_unavailable")
             self._check_admission_open()
-            authorization = GoalIterationAuthorization(self, goal, attempt, _key=_KEY)
+            authorization = GoalIterationAuthorization(
+                self,
+                goal,
+                attempt,
+                disabled_tools=session.tool_overrides.disabled_tools,
+                _key=_KEY,
+            )
             self._active = authorization
             from tldw_chatbook.Chat.console_project_instructions import (
                 ProjectInstructionControlState,

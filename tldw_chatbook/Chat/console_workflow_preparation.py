@@ -173,12 +173,24 @@ def current_workflow_execution_local_tools(registry, allowed, local_provider):
     ):
         return ()
     authorization = prepared.authorization
+    expected_allowed = getattr(getattr(authorization, "task", None), "allowed_tools", ())
+    session_disabled = getattr(getattr(prepared, "configuration", None), "disabled_tools", ())
+    if session_disabled and expected_allowed:
+        from .console_tool_override_enforcement import narrow_catalog_names_by_disabled_tools
+
+        expected_allowed, _, _, _, _ = narrow_catalog_names_by_disabled_tools(
+            registry,
+            tuple(expected_allowed),
+            (),
+            (),
+            session_disabled,
+        )
     if (
         type(authorization) is not WorkflowTaskAuthorization
         or authorization.registry is not registry
         or prepared.phase is not authorization.phase
         or prepared.phase._task_scopes.get(prepared.task_id) is not authorization
-        or frozenset(allowed) != frozenset(authorization.task.allowed_tools)
+        or frozenset(allowed) != frozenset(expected_allowed)
     ):
         return ()
     for provider, (specs, _roots, _aliases) in prepared.local_providers.items():
@@ -1329,6 +1341,18 @@ class _PreparedWorkflowReply:
 
             if skills:
                 raise PermissionError("original bounded planning catalog required")
+            session_disabled = getattr(
+                getattr(self, "configuration", None), "disabled_tools", ()
+            )
+            if session_disabled:
+                from .console_tool_override_enforcement import (
+                    narrow_catalog_names_by_disabled_tools,
+                )
+
+                allowed, builtin, local, _, _ = narrow_catalog_names_by_disabled_tools(
+                    registry, allowed, builtin, local, session_disabled
+                )
+            narrowed_catalog = (registry, allowed, builtin, local, skills)
             names = tuple(
                 name
                 for name in allowed
@@ -1359,7 +1383,7 @@ class _PreparedWorkflowReply:
             self.check_local_sources()
             self.authorization = prepare_planning_authorization(self, registry, names)
             registry._planning_future_shell = self._capture_planning_shell_metadata()
-            messages = self.service.prepare_planning_inputs(self, catalog)
+            messages = self.service.prepare_planning_inputs(self, narrowed_catalog)
             self.check()
             return list(messages), (
                 registry,
@@ -1562,6 +1586,11 @@ class _PreparedWorkflowReply:
             )
             self.configuration = self.source.configuration = configuration
             policy = parse_persona_policy_from_rules(configuration.persona_policy_rules)
+            from .console_tool_override_enforcement import (
+                disabled_mcp_tool_ids_from_config,
+            )
+
+            disabled_mcp_ids = disabled_mcp_tool_ids_from_config(configuration)
             mcp = (
                 None
                 if self.phase.attempt.purpose == "planning"
@@ -1572,6 +1601,11 @@ class _PreparedWorkflowReply:
                     persona_policy_provider=lambda: policy,
                     maximum_tool_ids=configuration.mcp_tool_maximum,
                     maximum_definition_hashes=configuration.mcp_definition_maximum,
+                    **(
+                        {"disabled_tool_ids": disabled_mcp_ids}
+                        if disabled_mcp_ids
+                        else {}
+                    ),
                 )
             )
             if self.phase.attempt.purpose == "planning":
@@ -1628,10 +1662,14 @@ class _PreparedWorkflowReply:
             self.assistant_message_id = assistant.id
             self.generation_token = self.store.begin_generation_attempt(assistant.id)
         kwargs = dict(self.kwargs)
+        disabled_tools = getattr(
+            getattr(self, "configuration", None), "disabled_tools", ()
+        )
         if (
             task is not None
             and task.execution_mode == "exclusive"
             and "shell_exec" in task.allowed_tools
+            and "raw_shell:shell_exec" not in disabled_tools
             and "raw_shell_provider" not in kwargs
         ):
             from tldw_chatbook.Agents.raw_shell_tool_provider import (
@@ -1758,6 +1796,7 @@ class _PreparedWorkflowReply:
             workspace_ephemeral=False,
             workspace_binding_authority=(self.binding,),
             skills_context={},
+            session_disabled_tools=disabled_tools,
             _workflow_preparation=self,
             **kwargs,
         )
@@ -2211,6 +2250,8 @@ class _PreparedWorkflowReply:
             or not reachable
             or values[:1] == ("unknown",)
             or not self.configuration.tool_configuration.get("local_tools_enabled")
+            or f"{native.SOURCE}:{native.RAW_SHELL_TOOL_NAME}"
+            in getattr(self.configuration, "disabled_tools", ())
             or payload is None
             or payload.get("kill_switch", False)
             or not evaluate_tool_policy(

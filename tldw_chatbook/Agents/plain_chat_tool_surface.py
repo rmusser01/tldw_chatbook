@@ -148,12 +148,56 @@ def light_surface_budget(budget: Any) -> Any:
     return dataclasses.replace(budget, max_subagents=0)
 
 
+def _normalize_disabled_tools(disabled_tools: Collection[str]) -> frozenset[str]:
+    """Validate and normalize session-disabled canonical keys, ignoring runtime:*."""
+    if isinstance(disabled_tools, (str, bytes)):
+        raise TypeError(
+            "disabled_tools must be a collection of canonical tool ids, not str or bytes"
+        )
+    if not disabled_tools:
+        return frozenset()
+    return frozenset(
+        item
+        for item in disabled_tools
+        if isinstance(item, str) and not item.startswith("runtime:")
+    )
+
+
+def _provider_mcp_hub_id(mcp_provider: Any, llm_name: str, *, _seen: set[int] | None = None) -> str | None:
+    """Resolve an MCP entry's canonical hub tool id within the Agents layer."""
+    if mcp_provider is None:
+        return None
+    seen = _seen if _seen is not None else set()
+    pid = id(mcp_provider)
+    if pid in seen:
+        return None
+    seen.add(pid)
+    entries = getattr(mcp_provider, "_entry_by_llm_name", None)
+    if isinstance(entries, Mapping):
+        entry = entries.get(llm_name)
+        if isinstance(entry, tuple) and entry:
+            hub_id = getattr(entry[0], "tool_id", None)
+            if isinstance(hub_id, str) and hub_id:
+                return hub_id
+    for child in (
+        *(getattr(mcp_provider, "owners", None) or {}).values(),
+        getattr(mcp_provider, "_provider", None),
+        *(getattr(mcp_provider, "_providers", None) or getattr(mcp_provider, "providers", None) or ()),
+    ):
+        hub_id = _provider_mcp_hub_id(child, llm_name, _seen=seen)
+        if hub_id is not None:
+            return hub_id
+    return None
+
+
 def light_surface_allowed_tools(
     allowed_tools: Sequence[str],
     *,
     builtin_names: Collection[str],
     local_names: Collection[str],
     user_source_names: Collection[str],
+    disabled_tools: Collection[str] = (),
+    user_source_ids: Mapping[str, str] | None = None,
 ) -> tuple[str, ...]:
     """Narrow a run's allow-list to the light surface, keeping its order.
 
@@ -169,20 +213,47 @@ def light_surface_allowed_tools(
             Library tools (only composed when the session allows assistant
             Library access), tools from MCP servers the user added, and an
             armed raw shell.
+        disabled_tools: Session-disabled canonical tool ids (non-``runtime:*``)
+            removed narrow-only after computing the light set.
+        user_source_ids: Optional ``llm_name -> canonical_tool_id`` map for
+            user sources whose schema id differs from its override key (MCP).
 
     Returns:
         The allow-list with everything else -- skills, Canvas, profile tools,
-        the rest of the local group, the built-in MCP source and
-        ``spawn_subagent`` -- removed.
+        the rest of the local group, the built-in MCP source,
+        ``spawn_subagent``, and session-disabled tools -- removed.
     """
+    disabled = _normalize_disabled_tools(disabled_tools)
+    builtin = frozenset(builtin_names)
     local = frozenset(local_names)
+    user_sources = frozenset(user_source_names)
     keep = (
         frozenset(LIGHT_SURFACE_TOOL_NAMES)
-        | frozenset(builtin_names)
+        | builtin
         | (local & frozenset(LIGHT_SURFACE_LOCAL_OPT_INS))
-        | frozenset(user_source_names)
+        | user_sources
     )
-    return tuple(name for name in allowed_tools if name in keep)
+    if not disabled:
+        return tuple(name for name in allowed_tools if name in keep)
+
+    def _is_disabled(name: str) -> bool:
+        if name in disabled:
+            return True
+        if name in builtin and f"builtin:{name}" in disabled:
+            return True
+        if (name in local or name == "ask_user") and f"local:{name}" in disabled:
+            return True
+        if name in user_sources:
+            mapped_id = user_source_ids.get(name) if user_source_ids else None
+            if mapped_id and mapped_id in disabled:
+                return True
+            if name == "shell_exec" and "raw_shell:shell_exec" in disabled:
+                return True
+            if f"library:{name}" in disabled or f"mcp:{name}" in disabled:
+                return True
+        return False
+
+    return tuple(name for name in allowed_tools if name in keep and not _is_disabled(name))
 
 
 def user_mcp_tool_names(mcp_provider: Any | None) -> frozenset[str]:
@@ -268,6 +339,18 @@ def _bridge_is_light(bridge: Any | None, session_id: str | None) -> bool:
         return False
 
 
+def _bridge_disabled_tools(bridge: Any | None, session_id: str | None) -> frozenset[str]:
+    if bridge is None or session_id is None:
+        return frozenset()
+    getter = getattr(bridge, "session_disabled_tools", None)
+    if not callable(getter):
+        return frozenset()
+    try:
+        return _normalize_disabled_tools(getter(session_id) or ())
+    except Exception:  # noqa: BLE001 -- unreadable overrides never break chip counts
+        return frozenset()
+
+
 def offered_mcp_tool_count(
     bridge: Any | None, mcp_provider: Any | None, session_id: str | None = None
 ) -> int:
@@ -277,9 +360,32 @@ def offered_mcp_tool_count(
     light-surface profile -- chatbook's own MCP tools, which plain chat is
     not offered. With the light surface only the user's own servers count.
     """
-    if not _bridge_is_light(bridge, session_id):
-        return len(provider_names(mcp_provider))
-    return len(user_mcp_tool_names(mcp_provider))
+    if mcp_provider is None:
+        return 0
+    is_light = _bridge_is_light(bridge, session_id)
+    allowed_names = (
+        user_mcp_tool_names(mcp_provider)
+        if is_light
+        else frozenset(provider_names(mcp_provider))
+    )
+    disabled = _bridge_disabled_tools(bridge, session_id)
+    if not disabled or not allowed_names:
+        return len(allowed_names)
+    try:
+        entries = list(mcp_provider.list_catalog())
+    except Exception:  # noqa: BLE001 -- fallback to unfiltered count if catalog unreadable
+        return len(allowed_names)
+    count = 0
+    for entry in entries:
+        if entry.name not in allowed_names:
+            continue
+        if entry.id in disabled or f"{entry.source}:{entry.name}" in disabled:
+            continue
+        hub_id = _provider_mcp_hub_id(mcp_provider, entry.name)
+        if hub_id and f"mcp:{hub_id}" in disabled:
+            continue
+        count += 1
+    return count
 
 
 def offered_builtin_tool_count(
@@ -302,7 +408,13 @@ def offered_builtin_tool_count(
             available = from_composition(*composed_switch)
         if available is None:
             available = _bridge_local_tools_available(bridge)
-        return len(light_surface_tool_schemas(local_tools_available=available))
+        disabled = _bridge_disabled_tools(bridge, session_id)
+        return len(
+            light_surface_tool_schemas(
+                local_tools_available=available,
+                disabled_tools=disabled,
+            )
+        )
     except Exception:  # noqa: BLE001 -- a chip never breaks a send
         return 0
 
@@ -339,6 +451,8 @@ def light_surface_tool_schemas(
     user_source_schemas: Sequence[Any] = (),
     *,
     local_tools_available: bool = True,
+    disabled_tools: Collection[str] = (),
+    user_source_mcp_ids: Mapping[str, str] | None = None,
 ) -> tuple[Any, ...]:
     """The light surface's tool schemas, read fresh from config.
 
@@ -357,10 +471,15 @@ def light_surface_tool_schemas(
         local_tools_available: ``False`` when the send composes no local
             tools provider whatever the config says -- the MCP hub's kill
             switch (``tool_kill_switch_engaged``) -- so no local tool counts.
+        disabled_tools: Session-disabled canonical tool ids removed
+            narrow-only (``runtime:*`` keys ignored).
+        user_source_mcp_ids: Optional ``llm_name -> "mcp:<hub_id>"`` mapping
+            for user-source MCP schemas.
     """
     from tldw_chatbook.Agents.local_tool_provider import light_surface_local_schemas
     from tldw_chatbook.Agents.tool_catalog import BuiltinToolProvider
 
+    disabled = _normalize_disabled_tools(disabled_tools)
     provider = BuiltinToolProvider()
     builtin = [provider.load_schema(entry.id) for entry in provider.list_catalog()]
     local = (
@@ -370,15 +489,27 @@ def light_surface_tool_schemas(
     )
     user = list(user_source_schemas)
     candidates = [*builtin, *local, *user]
+    user_ids = {
+        schema.name: (user_source_mcp_ids or {}).get(schema.name, getattr(schema, "id", ""))
+        for schema in user
+    }
     keep = frozenset(
         light_surface_allowed_tools(
             [schema.name for schema in candidates],
             builtin_names=[schema.name for schema in builtin],
             local_names=[schema.name for schema in local],
             user_source_names=[schema.name for schema in user],
+            disabled_tools=disabled,
+            user_source_ids=user_ids,
         )
     )
-    return tuple(schema for schema in candidates if schema.name in keep)
+    return tuple(
+        schema
+        for schema in candidates
+        if schema.name in keep
+        and getattr(schema, "id", "") not in disabled
+        and not (user_source_mcp_ids and user_source_mcp_ids.get(schema.name) in disabled)
+    )
 
 
 # -- what setup says ---------------------------------------------------------

@@ -140,6 +140,7 @@ def _prepare_native_reply(
     recovery_provider: native_host.Any | None = None,
     code_review_provider: native_host.Any | None = None,
     on_tool_surface_selected: native_host.Callable[[int], None] | None = None,
+    session_disabled_tools: native_host.Collection[str] = (),
     _workflow_preparation: native_host.Any | None = None,
 ):
     from .console_preparation_reads import current_planning_preparation
@@ -589,6 +590,7 @@ def _prepare_native_reply(
         progress_inbox_exists=planning is None
         and self._session_progress_inbox(session_id) is not None,
         light_surface=light_surface,
+        session_disabled_tools=session_disabled_tools,
     )
     self._remember_tool_surface(
         session_id, first_request_plan, light_surface=light_surface

@@ -31,6 +31,88 @@ def disabled_runtime_tool_names(
     return runtime_names - {FIND_TOOLS_NAME, LOAD_TOOLS_NAME}
 
 
+def split_disabled_tool_categories(
+    session_disabled_tools: Collection[str],
+) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    """Return ``(valid_disabled_ids, mcp_hub_tool_ids, disabled_runtime_names)``."""
+    valid_disabled, disabled_mcp_ids, _runtime_names = _split_disabled(
+        session_disabled_tools
+    )
+    return valid_disabled, disabled_mcp_ids, disabled_runtime_tool_names(valid_disabled)
+
+
+def filter_mcp_names_with_suppressed(
+    mcp_names: tuple[str, ...],
+    mcp_provider: Any,
+    session_disabled_tools: Collection[str],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return ``(kept_mcp_names, suppressed_mcp_names)`` under session overrides."""
+    if not session_disabled_tools or not mcp_names:
+        return mcp_names, ()
+    kept = filter_mcp_names_by_disabled_tools(
+        mcp_names, mcp_provider, session_disabled_tools
+    )
+    kept_set = frozenset(kept)
+    return kept, tuple(name for name in mcp_names if name not in kept_set)
+
+
+def filter_names_by_persona_policy(
+    names: tuple[str, ...], persona_policy: Any
+) -> tuple[str, ...]:
+    """Filter non-skill tool names through a parsed persona tool policy."""
+    if not names or not getattr(persona_policy, "kinds", None):
+        return names
+    from tldw_chatbook.Agents.persona_policy import evaluate_tool_policy
+
+    return tuple(
+        name
+        for name in names
+        if evaluate_tool_policy(
+            persona_policy, rule_kind="mcp_tool", tool_name=name
+        ).advertised
+    )
+
+
+def collect_mcp_hub_tool_ids(
+    mcp_provider: Any | None, names: Collection[str]
+) -> dict[str, str]:
+    """Map advertised MCP LLM names in ``names`` to canonical ``mcp:<hub_id>`` keys."""
+    if mcp_provider is None or not names:
+        return {}
+    mapping: dict[str, str] = {}
+    for name in names:
+        hub_id = mcp_hub_tool_id(mcp_provider, name)
+        if hub_id:
+            mapping[name] = f"mcp:{hub_id}"
+    return mapping
+
+
+def catalog_entry_is_disabled(
+    entry_id: str,
+    entry_name: str,
+    entry_source: str,
+    *,
+    valid_disabled: frozenset[str],
+    disabled_mcp_ids: frozenset[str],
+    disabled_runtime: frozenset[str],
+    mcp_tool_ids: Mapping[str, str] = (),
+) -> bool:
+    """Return True if a catalog entry matches any valid session-disabled tool key."""
+    from tldw_chatbook.Agents.agent_models import SPAWN_TOOL_NAME
+
+    if entry_id in valid_disabled:
+        return True
+    if entry_source and f"{entry_source}:{entry_name}" in valid_disabled:
+        return True
+    if disabled_mcp_ids:
+        mapped_id = mcp_tool_ids.get(entry_name) if mcp_tool_ids else None
+        if isinstance(mapped_id, str):
+            hub_id = mapped_id[4:] if mapped_id.startswith("mcp:") else mapped_id
+            if hub_id in disabled_mcp_ids or mapped_id in valid_disabled:
+                return True
+    return entry_name == SPAWN_TOOL_NAME and SPAWN_TOOL_NAME in disabled_runtime
+
+
 def disabled_mcp_tool_ids_from_config(source: Any) -> frozenset[str]:
     """Extract canonical MCP hub tool IDs (``<server>::<name>``) from a config/context."""
     raw_disabled = getattr(source, "disabled_tools", ()) if source is not None else ()
