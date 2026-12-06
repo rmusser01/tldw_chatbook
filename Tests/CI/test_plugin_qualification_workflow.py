@@ -50,6 +50,17 @@ _PLATFORM_CODE_BEHIND = {
         "tldw_chatbook/Agents/run_hooks.py",
         *_NATIVE_FILES,
     ),
+    # TASK-43170: the two places that kill a hook's process tree, the
+    # helper both call to start the system's own taskkill.exe, and the test
+    # helper whose unattached engine (trusted_hook_engine) reaches the
+    # run_hooks kill. Only the Windows leg runs this file's planted-program
+    # cases.
+    "Tests/Agents/test_hook_kill_system_taskkill.py": (
+        "tldw_chatbook/Utils/windows_system_programs.py",
+        "tldw_chatbook/Agents/run_hooks.py",
+        "tldw_chatbook/Agents/hooks_v2/command_executor.py",
+        "Tests/Agents/hook_test_utils.py",
+    ),
 }
 
 #: Modules the listed tests import that stay out of the filter on purpose

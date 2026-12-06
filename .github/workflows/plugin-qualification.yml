@@ -63,6 +63,16 @@ on:
       - "tldw_chatbook/Utils/platform_files.py"
       - "tldw_chatbook/Utils/windows_files.py"
       - "tldw_chatbook/Utils/file_durability.py"
+      # TASK-43170: the Windows leg is the only CI that runs the planted
+      # taskkill.exe tests for both hook kill sites against a real process tree.
+      # The kill sites are run_hooks.py (listed above) and
+      # hooks_v2/command_executor.py (under the hooks_v2 glob); the helper
+      # both call and the test file are listed here, and so is the test
+      # helper whose unattached engine (trusted_hook_engine) the test uses to
+      # reach the run_hooks kill. test_run_hooks.py imports it too.
+      - "tldw_chatbook/Utils/windows_system_programs.py"
+      - "Tests/Agents/test_hook_kill_system_taskkill.py"
+      - "Tests/Agents/hook_test_utils.py"
       - ".github/workflows/plugin-qualification.yml"
 
 permissions:
@@ -185,6 +195,7 @@ jobs:
                   'Tests/Agents/test_hooks_v2_budgets.py',
                   'Tests/Agents/test_hooks_v2_post_checkpoints.py',
                   'Tests/Agents/test_run_hooks.py',
+                  'Tests/Agents/test_hook_kill_system_taskkill.py',
                   "Tests/Plugins/test_platform_selection.py",
                   "-p", "Tests.Plugins.platform_support",
                   "-q", "-ra", "--junitxml=plugin-qualification.xml"]
