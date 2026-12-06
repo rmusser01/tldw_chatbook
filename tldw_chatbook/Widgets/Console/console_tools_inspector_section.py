@@ -336,19 +336,14 @@ class _ConsoleToolRow(_ConsoleToolRovingTarget):
         layout: bool = True,
     ) -> None:
         """Patch glyph, label, availability class, and tooltip in place."""
-        previous_avail = self.item.availability
-        self.item = item
-        self.canonical_id = item.canonical_id
-        self.group_id = item.group_id
-        self.focus_identity = f"tools-row:{item.canonical_id}"
-
         new_avail = item.availability
-        for avail_key, cls_name in _ROW_AVAILABILITY_CLASSES.items():
-            if avail_key == new_avail:
-                if not self.has_class(cls_name):
-                    self.add_class(cls_name)
-            elif avail_key == previous_avail or self.has_class(cls_name):
-                self.remove_class(cls_name)
+        target_cls = _ROW_AVAILABILITY_CLASSES.get(new_avail)
+        self.update_classes(
+            {
+                cls_name: (cls_name == target_cls)
+                for cls_name in _ROW_AVAILABILITY_CLASSES.values()
+            }
+        )
 
         self._glyph_static.update(tool_row_glyph(item), layout=layout)
         self._name_static.update(escape_markup(item.display_name), layout=layout)
@@ -466,7 +461,7 @@ class ConsoleToolsInspectorSection(RecomposeCaptureGuard, Vertical):
         self._pending_list_rebuild = False
         self._rebuild_lock = asyncio.Lock()
         self.recompose_count = 0
-        self._mounted_structural_key: tuple[Any, ...] = self._compute_structural_key(
+        self._mounted_structural_key: tuple[Any, ...] | None = self._compute_structural_key(
             self.snapshot
         )
 
@@ -480,20 +475,22 @@ class ConsoleToolsInspectorSection(RecomposeCaptureGuard, Vertical):
     def _total_tool_count(snapshot: ConsoleToolInventorySnapshot) -> int:
         return sum(len(group.items) for group in snapshot.groups)
 
-    def _normalized_filter(self) -> str:
-        return self._filter_query.strip().lower()
-
     def _projected_groups(
         self,
         snapshot: ConsoleToolInventorySnapshot,
+        *,
+        filter_query: str | None = None,
+        hide_locked: bool | None = None,
     ) -> list[tuple[ConsoleToolGroup, tuple[ConsoleToolItem, ...]]]:
-        query = self._normalized_filter()
+        raw_query = self._filter_query if filter_query is None else filter_query
+        query = raw_query.strip().lower()
+        effective_hide_locked = self._hide_locked if hide_locked is None else hide_locked
         projected: list[tuple[ConsoleToolGroup, tuple[ConsoleToolItem, ...]]] = []
         for group in snapshot.groups:
             group_matches = bool(query) and query in group.title.lower()
             items: list[ConsoleToolItem] = []
             for item in group.items:
-                if self._hide_locked and item.lock_reason is not None:
+                if effective_hide_locked and item.lock_reason is not None:
                     continue
                 if query and not (
                     group_matches
@@ -512,20 +509,30 @@ class ConsoleToolsInspectorSection(RecomposeCaptureGuard, Vertical):
     def _compute_structural_key(
         self,
         snapshot: ConsoleToolInventorySnapshot,
+        *,
+        filter_query: str | None = None,
+        hide_locked: bool | None = None,
     ) -> tuple[Any, ...]:
-        projected = self._projected_groups(snapshot)
+        raw_query = self._filter_query if filter_query is None else filter_query
+        normalized_query = raw_query.strip().lower()
+        effective_hide_locked = self._hide_locked if hide_locked is None else hide_locked
+        projected = self._projected_groups(
+            snapshot,
+            filter_query=raw_query,
+            hide_locked=effective_hide_locked,
+        )
         return (
             tuple(
                 (
                     group.group_id,
-                    bool(group.degraded_notice),
-                    bool(group.empty_notice) if not items else False,
+                    group.degraded_notice,
+                    group.empty_notice if not items else None,
                     tuple(item.canonical_id for item in items),
                 )
                 for group, items in projected
             ),
-            self._hide_locked,
-            self._normalized_filter(),
+            effective_hide_locked,
+            normalized_query,
             snapshot.status if not projected else "nonempty",
         )
 
@@ -542,10 +549,6 @@ class ConsoleToolsInspectorSection(RecomposeCaptureGuard, Vertical):
         ):
             if candidate > 0:
                 return candidate
-        if self.is_attached:
-            app_width = self.app.size.width
-            if app_width > 0:
-                return app_width
         return _DEFAULT_ROW_WIDTH_COLS
 
     def _reset_tooltip(self, snapshot: ConsoleToolInventorySnapshot) -> str:
@@ -593,12 +596,25 @@ class ConsoleToolsInspectorSection(RecomposeCaptureGuard, Vertical):
     def _build_list_widgets(
         self,
         snapshot: ConsoleToolInventorySnapshot,
+        *,
+        filter_query: str | None = None,
+        hide_locked: bool | None = None,
+        collapsed_groups: frozenset[str] | None = None,
     ) -> list[Widget]:
-        projected = self._projected_groups(snapshot)
+        raw_query = self._filter_query if filter_query is None else filter_query
+        effective_hide_locked = self._hide_locked if hide_locked is None else hide_locked
+        effective_collapsed = (
+            self._collapsed_groups if collapsed_groups is None else collapsed_groups
+        )
+        projected = self._projected_groups(
+            snapshot,
+            filter_query=raw_query,
+            hide_locked=effective_hide_locked,
+        )
         if not projected:
-            if self._normalized_filter():
+            if raw_query.strip():
                 empty_msg = "No matching tools."
-            elif self._hide_locked and self._total_tool_count(snapshot) > 0:
+            elif effective_hide_locked and self._total_tool_count(snapshot) > 0:
                 empty_msg = "All tools are locked."
             elif snapshot.status == "pending":
                 empty_msg = "Loading tool inventory…"
@@ -617,7 +633,7 @@ class ConsoleToolsInspectorSection(RecomposeCaptureGuard, Vertical):
         row_width = self._effective_row_width()
         widgets: list[Widget] = []
         for group, visible_items in projected:
-            collapsed = group.group_id in self._collapsed_groups
+            collapsed = group.group_id in effective_collapsed
             header = _ConsoleToolGroupHeader(
                 group,
                 visible_items=visible_items,
@@ -1167,13 +1183,31 @@ class ConsoleToolsInspectorSection(RecomposeCaptureGuard, Vertical):
                 ):
                     self.screen.app.capture_mouse(None)
 
-            new_widgets = self._build_list_widgets(self.snapshot)
+            self._mounted_structural_key = None
             await viewport.remove_children()
             if not self.is_mounted or not bounded.is_mounted:
                 return
+
+            target_snapshot = self.snapshot
+            target_filter = self._filter_query
+            target_hide_locked = self._hide_locked
+            target_collapsed = frozenset(self._collapsed_groups)
+            target_key = self._compute_structural_key(
+                target_snapshot,
+                filter_query=target_filter,
+                hide_locked=target_hide_locked,
+            )
+            new_widgets = self._build_list_widgets(
+                target_snapshot,
+                filter_query=target_filter,
+                hide_locked=target_hide_locked,
+                collapsed_groups=target_collapsed,
+            )
             if new_widgets:
                 await viewport.mount_all(new_widgets)
-            self._mounted_structural_key = self._compute_structural_key(self.snapshot)
+            if not self.is_mounted or not bounded.is_mounted:
+                return
+            self._mounted_structural_key = target_key
             self._sync_roving_focus_targets()
 
             if had_viewport_focus and self.is_attached:
@@ -1188,6 +1222,19 @@ class ConsoleToolsInspectorSection(RecomposeCaptureGuard, Vertical):
             bounded.request_reconcile()
             if self._on_reconcile is not None:
                 self.call_after_refresh(self._on_reconcile)
+
+            if (
+                self.snapshot != target_snapshot
+                or self._filter_query != target_filter
+                or self._hide_locked != target_hide_locked
+            ):
+                if self._compute_structural_key(self.snapshot) != target_key:
+                    self._schedule_list_rebuild()
+                else:
+                    self._patch_in_place(
+                        self.snapshot,
+                        layout=not hidden_by_console_rail(self),
+                    )
 
     def sync_state(
         self,
@@ -1215,6 +1262,20 @@ class ConsoleToolsInspectorSection(RecomposeCaptureGuard, Vertical):
             self._active_subagents_warning = cleaned if cleaned else None
 
         self.snapshot = snapshot
+        if (
+            self._total_tool_count(snapshot) <= TOOL_LIST_FILTER_THRESHOLD
+            and self._filter_query
+        ):
+            self._filter_query = ""
+            if self.is_mounted:
+                try:
+                    filter_input = self.query_one("#console-tools-filter", Input)
+                except (NoMatches, QueryError):
+                    pass
+                else:
+                    with filter_input.prevent(Input.Changed):
+                        filter_input.value = ""
+
         new_key = self._compute_structural_key(snapshot)
         same_structure = new_key == self._mounted_structural_key
 

@@ -662,3 +662,153 @@ async def test_tool_details_modal_renders_body_under_app_css():
         body = modal.query_one("#console-tool-details-body")
         assert body.region.height > 8
         assert modal.query_one("#console-tool-details-clear-override").region.y < 34
+
+
+@pytest.mark.asyncio
+async def test_inspector_filter_input_focus_and_controls_padding_under_app_css():
+    class StyledHarness(ConsolidatedCSSApp):
+        CSS_PATH = [str(path) for path in APP_STYLESHEETS]
+
+        def compose(self) -> ComposeResult:
+            section = ConsoleToolsInspectorSection(
+                _large_snapshot(16),
+                open=True,
+                id="console-tools-section",
+            )
+            section.add_class("w-full")
+            yield section
+
+    async with StyledHarness().run_test(size=(34, 30)) as pilot:
+        await pilot.pause()
+        section = pilot.app.query_one(ConsoleToolsInspectorSection)
+        body = section.query_one("#console-tools-section-body")
+        controls = section.query_one("#console-tools-controls")
+        assert controls.styles.padding.left == 0
+        assert body.styles.padding.left == 1
+        assert controls.region.x == body.region.x + 1
+
+        filter_input = section.query_one("#console-tools-filter", Input)
+        filter_input.focus()
+        await pilot.pause()
+        assert pilot.app.focused is filter_input
+        assert filter_input.content_region.height >= 1
+        assert filter_input.region.height == 1
+
+
+@pytest.mark.asyncio
+async def test_tool_details_modal_actions_remain_in_bounds_at_80x24_and_expanded_schema():
+    huge_props = {
+        f"field_{idx}": {"type": "string", "description": f"Field {idx}"}
+        for idx in range(40)
+    }
+
+    class ModalHarness(ConsolidatedCSSApp):
+        CSS_PATH = [str(path) for path in APP_STYLESHEETS]
+
+        def on_mount(self) -> None:
+            item = _make_item(
+                "mcp:srv::big_tool",
+                display_name="big_tool",
+                description="Line\n" * 12,
+                input_schema={"type": "object", "properties": huge_props},
+            )
+            self.push_screen(ConsoleToolDetailsModal(item))
+
+    for size in ((80, 24), (90, 34)):
+        async with ModalHarness().run_test(size=size) as pilot:
+            await pilot.pause()
+            modal = pilot.app.screen
+            assert isinstance(modal, ConsoleToolDetailsModal)
+            modal_box = modal.query_one("#console-tool-details-modal")
+            close_btn = modal.query_one("#console-tool-details-close")
+            settings_btn = modal.query_one("#console-tool-details-settings")
+            screen_h = pilot.app.screen.size.height
+            assert modal_box.region.bottom <= screen_h
+            assert close_btn.region.bottom <= modal_box.region.bottom <= screen_h
+            assert settings_btn.region.bottom <= modal_box.region.bottom <= screen_h
+
+            collapsible = modal.query_one("#console-tool-details-schema-collapsible", Collapsible)
+            collapsible.collapsed = False
+            await pilot.pause()
+            await pilot.pause()
+            assert close_btn.region.bottom <= modal_box.region.bottom <= screen_h
+            assert settings_btn.region.bottom <= modal_box.region.bottom <= screen_h
+
+
+@pytest.mark.asyncio
+async def test_inspector_section_filter_clear_and_concurrent_sync_during_rebuild():
+    snap_many = _large_snapshot(16)
+    snap_two = _sample_snapshot()
+    snap_three = ConsoleToolInventorySnapshot(
+        status="ready",
+        surface_banner="Local: repo (rw) · Full",
+        groups=(
+            ConsoleToolGroup(
+                group_id="local",
+                title="Workspace / Local",
+                items=(
+                    _make_item("local:alpha"),
+                    _make_item("local:beta"),
+                    _make_item("local:gamma"),
+                ),
+            ),
+        ),
+        active_count=3,
+        toggleable_count=3,
+        override_count=0,
+        stale_override_count=0,
+        override_read_status=ToolOverrideReadStatus.ABSENT,
+    )
+
+    class Harness(App):
+        def compose(self) -> ComposeResult:
+            yield ConsoleToolsInspectorSection(
+                snap_many,
+                open=True,
+                id="console-tools-section",
+            )
+
+    async with Harness().run_test(size=(48, 36)) as pilot:
+        section = pilot.app.query_one(ConsoleToolsInspectorSection)
+        filter_input = section.query_one("#console-tools-filter", Input)
+        filter_input.value = "spawn"
+        await pilot.pause()
+        await pilot.pause()
+        assert [r.canonical_id for r in section.query(".console-tools-row")] == [
+            "runtime:spawn_subagent"
+        ]
+
+        # Syncing to <= 12 tools clears filter before structural comparison
+        section.sync_state(snap_two)
+        assert section._filter_query == ""
+        assert filter_input.value == ""
+        await pilot.pause()
+        await pilot.pause()
+        assert [r.canonical_id for r in section.query(".console-tools-row")] == [
+            "local:fs_read",
+            "local:fs_write",
+        ]
+
+        # Concurrent sync_state arriving while viewport.mount_all awaits settles cleanly
+        viewport = section.query_one("#console-bounded-section-tools").viewport
+        orig_mount_all = viewport.mount_all
+        injected = False
+
+        async def racing_mount_all(widgets):
+            nonlocal injected
+            res = await orig_mount_all(widgets)
+            if not injected:
+                injected = True
+                section.sync_state(snap_three)
+            return res
+
+        viewport.mount_all = racing_mount_all  # type: ignore[method-assign]
+        section.sync_state(snap_many)
+        await pilot.pause()
+        await pilot.pause()
+        await pilot.pause()
+        assert [r.canonical_id for r in section.query(".console-tools-row")] == [
+            "local:alpha",
+            "local:beta",
+            "local:gamma",
+        ]

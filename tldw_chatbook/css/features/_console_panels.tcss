@@ -2427,7 +2427,8 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
 .console-tools-section-summary { text-align: right; }
 .console-tools-section-summary, .console-tools-banner, .console-tools-row-details, .console-tools-group-notice, .console-tools-empty-notice, .console-tool-details-meta-value, .console-tool-details-badge-disabled, .console-tools-row-disabled .console-tools-row-glyph, .console-tools-row-disabled .console-tools-row-name { color: $ds-text-muted; }
 .console-tools-section-toggle { width: $ds-size-3; min-width: $ds-size-3; text-style: $ds-text-strong; padding: $ds-space-0 $ds-space-1; border: none; }
-.console-tools-section-body, .console-tools-controls { min-height: $ds-size-0; padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1; }
+.console-tools-section-body { min-height: $ds-size-0; padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1; }
+.console-tools-controls { min-height: $ds-size-0; padding: $ds-space-0; }
 .console-tools-banner, .console-tools-toolbar, .console-tools-warning-actions, .console-tools-filter, .console-tools-warning-strip, .console-tools-warning-text, .console-tools-roving-target, .console-tools-group-notice, .console-tools-empty-notice, .console-tool-details-header, .console-tool-details-callout, .console-tool-details-warning, .console-tool-details-lock-text, .console-tool-details-orthogonal-notice, .console-tool-details-fact, .console-tool-details-section-heading, .console-tool-details-description, .console-tool-details-params, .console-tool-details-schema-json, .console-tool-details-schema-collapsible, .console-tool-details-actions { width: $ds-width-full; }
 .console-tools-section-title, .console-tools-section-summary, .console-tools-group-title, .console-tools-group-bulk, .console-tools-row-name, .console-tools-row-details { min-width: $ds-size-0; }
 .console-tools-section-title, .console-tools-section-summary, .console-tools-banner, .console-tools-group-title, .console-tools-row-name, .console-tool-details-meta-value { text-wrap: nowrap; text-overflow: ellipsis; }
@@ -2438,8 +2439,8 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
 .console-tools-util-active { background: $ds-action-focus; text-style: $ds-text-strong; }
 .console-tools-recover-btn, .console-tools-retry-btn, .console-tools-warning-text, .console-tools-row-locked .console-tools-row-glyph, .console-tool-details-badge-locked { color: $ds-status-error-readable; }
 .console-tools-filter { min-height: $ds-control-height-compact; border: none; padding: $ds-space-0 $ds-space-1; margin: $ds-space-0; background: $ds-surface-raised; color: $ds-text-primary; }
-.console-tools-filter:focus { background: $ds-input-focus-bg; color: $ds-text-primary; }
-.console-tools-warning-strip, .console-tool-details-header, .console-tool-details-body, .console-tool-details-callout, .console-tool-details-warning { margin-bottom: $ds-space-1; }
+.console-tools-filter:focus { height: $ds-size-1; min-height: $ds-size-1; max-height: $ds-size-1; border: none; border-left: thick $ds-active-fg; outline: none; padding: $ds-space-0 $ds-space-1; background: $ds-input-focus-bg; color: $ds-text-primary; }
+.console-tools-warning-strip, .console-tool-details-header, .console-tool-details-callout, .console-tool-details-warning { margin-bottom: $ds-space-1; }
 .console-tools-roving-target { min-height: $ds-control-height-compact; layout: horizontal; padding: $ds-space-0 $ds-space-1; }
 .console-tools-roving-target:focus { background: $ds-focus-bg; color: $ds-focus-fg; }
 .console-tools-group-header { background: $ds-surface-raised; color: $ds-text-primary; }
@@ -2452,12 +2453,12 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
 .console-tools-row-locked .console-tools-row-name { color: $ds-text-disabled-readable; }
 .console-tools-group-notice, .console-tools-empty-notice { padding: $ds-space-0 $ds-space-1; }
 .console-tool-details-screen { align: center middle; }
-#console-tool-details-modal { width: $ds-size-76; max-width: $ds-percent-92; max-height: $ds-percent-92; background: $ds-surface-panel; }
+#console-tool-details-modal { width: $ds-size-76; max-width: $ds-percent-92; height: $ds-size-34; max-height: $ds-percent-92; margin: $ds-space-0; background: $ds-surface-panel; }
 .console-tool-details-meta-value { padding-right: $ds-space-1; }
 .console-tool-details-badge { height: $ds-control-height-compact; }
-.console-tool-details-body { width: $ds-width-full; height: $ds-height-auto; min-height: $ds-size-4; max-height: $ds-size-24; scrollbar-size: 1 1; }
+.console-tool-details-body { width: $ds-width-full; height: $ds-height-fill; min-height: $ds-size-4; scrollbar-size: 1 1; }
 .console-tool-details-orthogonal-notice { color: $ds-status-warning-readable; margin-top: $ds-space-1; }
 .console-tool-details-section-heading { text-style: $ds-text-strong; margin-top: $ds-space-1; }
 .console-tool-details-schema-collapsible { margin-top: $ds-space-1; }
-.console-tool-details-actions { min-height: $ds-control-height-compact; }
+.console-tool-details-actions { min-height: $ds-control-height-compact; margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0; }
 .console-tool-details-action { width: $ds-width-auto; min-width: $ds-size-9; }

@@ -146,10 +146,6 @@ class ConsoleToolDetailsModal(
         )
         self._tokenizer_fn = tokenizer_fn
 
-    def on_mount(self) -> None:
-        """Preserve opener focus across modal open and dismiss."""
-        super().on_mount()
-
     def compose(self) -> ComposeResult:
         item = self.item
         badge_label, badge_variant = _AVAILABILITY_BADGE.get(
@@ -176,7 +172,7 @@ class ConsoleToolDetailsModal(
         params_text = "\n".join(_summarize_schema_parameters(item.input_schema))
         bounded_schema = format_bounded_schema_json(item.input_schema)
 
-        with Vertical(id="console-tool-details-modal", classes="ds-panel h-auto"):
+        with Vertical(id="console-tool-details-modal", classes="ds-panel"):
             yield Static(
                 escape_markup(item.display_name),
                 id="console-tool-details-title",
@@ -311,7 +307,7 @@ class ConsoleToolDetailsModal(
                 id="console-tool-details-actions",
                 classes=(
                     "dialog-buttons button-group button-group-right "
-                    "console-tool-details-actions h-auto"
+                    "console-tool-details-actions"
                 ),
             ):
                 if not item.is_plumbing and item.lock_reason is None:
