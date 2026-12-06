@@ -907,9 +907,12 @@ def test_the_trash_landing_yields_to_the_users_own_input() -> None:
         _library_notes_filter_row_handoff=None,
         _notes_state=SimpleNamespace(pending_focus_identity=None),
         _notes_controller=fake,
+        # TASK-43528: the same input withdraws Media's first-row request.
+        _media_state=SimpleNamespace(first_row_landing_owed=True),
     )
     LibraryScreen._withdraw_library_notes_pending_focus_handoffs(screen)
     assert fake._trash_focus_role == ""
+    assert screen._media_state.first_row_landing_owed is False
 
     LibraryNotesController._land_library_notes_trash_focus(fake, "trash-restore:4")
     assert landed == ["trash-restore:4"]
@@ -1763,9 +1766,12 @@ def test_a_dropped_landing_stops_withholding_the_trash_offset() -> None:
         _library_notes_filter_row_handoff=None,
         _notes_state=SimpleNamespace(pending_focus_identity=None),
         _notes_controller=fake,
+        # TASK-43528: the same input withdraws Media's first-row request.
+        _media_state=SimpleNamespace(first_row_landing_owed=True),
     )
     LibraryScreen._withdraw_library_notes_pending_focus_handoffs(screen)
     assert fake._trash_focus_role == ""
+    assert screen._media_state.first_row_landing_owed is False
     assert fake._trash_landing_settling == ""
 
 
