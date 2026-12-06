@@ -17,7 +17,7 @@ from tldw_chatbook.Agents.execution_capacity import CleanupUnprovenRefused
 
 # The skipped-review reason when a claim held until restart refuses a snapshot.
 _RESTART_ADMISSION_ERROR = (
-    "workspace activity is held by a cleanup that could not be proven; "
+    "workspace activity is held until Chatbook restarts; "
     "restart Chatbook to clear it"
 )
 

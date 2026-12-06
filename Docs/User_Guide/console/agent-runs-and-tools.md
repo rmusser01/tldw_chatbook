@@ -358,8 +358,8 @@ after the release. When you quit, the app does not wait for such a tool, and
 everything else still shuts down normally.
 
 On macOS and Linux, a message whose send needs that held workspace is refused
-with *Workspace activity is held by a cleanup that could not be proven; restart
-Chatbook to clear it.* An agent's sub-agents, skill installs and scripts, and
+with *Workspace activity is held until Chatbook restarts; restart Chatbook to
+clear it.* An agent's sub-agents, skill installs and scripts, and
 code reviews need the whole workspace, so any such held reservation refuses
 them the same way. Change Review work outside an agent turn holds the workspace
 activity of every chat, so then every message is refused until you restart.
@@ -1185,8 +1185,8 @@ Enabling prepares each bound folder in a bounded background queue; chat and
 file tools never wait for it. Settings counts the folders that are preparing,
 ready or failed, and offers **Retry failed preparation** when any failed. A
 full queue also marks a folder failed, so it can be retried. A folder whose
-earlier cleanup could not be proven instead waits for an app restart, which a
-retry does not clear. A turn that starts while a folder is not ready continues
+workspace is held until restart (an unproven cleanup or a failed save)
+instead waits for an app restart, which a retry does not clear. A turn that starts while a folder is not ready continues
 normally, and its transcript gets a "⚠ change review skipped …" warning that
 names the folder by its binding id, not its path, and gives the reason. The
 warning is only a note: it is not a snapshot, so it cannot be reviewed,

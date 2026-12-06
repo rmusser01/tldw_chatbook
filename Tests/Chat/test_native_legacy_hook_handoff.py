@@ -81,7 +81,7 @@ def silent_prompt_hook(hook_file, tmp_path):
 BOUND_SECONDS = 30
 BUSY_COPY = "Workspace activity is busy; retry after it finishes."
 RESTART_COPY = (
-    "Workspace activity is held by a cleanup that could not be proven; "
+    "Workspace activity is held until Chatbook restarts; "
     "restart Chatbook to clear it."
 )
 
@@ -439,7 +439,7 @@ async def test_a_mark_that_cannot_be_recorded_holds_everything(
             runtime, controller.submit_draft("again", session_id="session-2")
         )
         assert not again.accepted and again.visible_copy == (
-            "Workspace activity is held by a cleanup that could not be proven; "
+            "Workspace activity is held until Chatbook restarts; "
             "restart Chatbook to clear it."
         )
         await _within(runtime, runtime.dispose(timeout_seconds=0))

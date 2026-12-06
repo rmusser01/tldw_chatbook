@@ -780,3 +780,67 @@ async def test_first_send_wait_wakes_when_a_parked_turn_becomes_unproven_only():
     tree.host_returned(owner)
 
     await asyncio.wait_for(waiter, 5)
+
+
+def _claimed_turn(tmp_path, *, get_run, terminal, row_started=True):
+    """A turn whose member holds a real activity claim (TASK-42605 AC#2)."""
+    from contextlib import nullcontext
+
+    from tldw_chatbook.Agents.execution_capacity import RuntimeCapacity, WorkOrigin
+    from tldw_chatbook.Workspaces.worktree_activity import (
+        WorktreeActivity,
+        WorktreeFootprint,
+    )
+
+    activity, footprint = WorktreeActivity(), WorktreeFootprint(opaque=True)
+    owner = RuntimeCapacity().begin_execution(
+        origin=WorkOrigin.MANUAL, conversation_id="c"
+    )
+    claim = activity.try_acquire(owner=owner, footprint=footprint)
+    tree, member = _refused_source_turn(owner)
+    tree.source = SimpleNamespace(
+        activate=nullcontext, databases=[SimpleNamespace(get_run=get_run)]
+    )
+    member.settlement, member.terminal = claim, terminal
+    member.row_started = row_started
+    member.steps = {0: {"k": 1}}
+    return activity, footprint, tree, owner
+
+
+def _raising_read(_run_id):
+    raise OSError("run row unreadable")
+
+
+@pytest.mark.parametrize(
+    ("get_run", "terminal"),
+    [
+        pytest.param(
+            lambda _id: {"status": "failed", "result": "", "steps": [{"index": 0}]},
+            ("done", "", None),
+            id="row-mismatch",
+        ),
+        pytest.param(_raising_read, ("done", "", None), id="row-read-raises"),
+        pytest.param(_raising_read, None, id="started-row-no-terminal"),
+    ],
+)
+def test_unproven_run_row_makes_the_turns_claim_say_restart(
+    tmp_path, get_run, terminal
+):
+    """TASK-42605 AC#2: a member that can never prove durable means restart."""
+    activity, footprint, tree, owner = _claimed_turn(
+        tmp_path, get_run=get_run, terminal=terminal
+    )
+    assert activity.restart_refusal(footprint) is None  # unsettled: busy
+    tree.host_returned(owner)
+    assert activity.restart_refusal(footprint) is not None
+    owner.finish_root()
+    assert activity.restart_refusal(footprint) is not None
+
+
+def test_member_with_no_started_row_keeps_the_busy_copy(tmp_path):
+    """AC#5 control: a durable member is not held until restart."""
+    activity, footprint, tree, owner = _claimed_turn(
+        tmp_path, get_run=_raising_read, terminal=None, row_started=False
+    )
+    tree.host_returned(owner)
+    assert activity.restart_refusal(footprint) is None

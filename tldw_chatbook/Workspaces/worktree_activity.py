@@ -168,8 +168,10 @@ class WorktreeActivitySettlement:
     def settle(self, *, durable: bool) -> None:
         """Record all required writes/host handoffs; false never releases a claim.
 
-        ``durable=False`` is final: the member never settles durable, so its
-        claim is held until restart and refusals say so (TASK-42605).
+        ``durable=False`` marks the member never durable: while the claim lives,
+        refusals say a restart clears it, and a later ``durable=True`` does not
+        lift that report. No production path settles true after false
+        (TASK-42605).
 
         Ordinary finite events with no durable payload must still conclusively
         deliver or discard their original host outcome. Workflow obligations
@@ -505,7 +507,7 @@ class WorktreeActivity:
                 and footprint._conflicts(state.footprint)
                 for member in state.members.values()
             ]
-            never = any(m.never_durable and not m.durable for m in members)
+            never = any(m.never_durable for m in members)
         if never or any(m.owner.cleanup_unproven for m in members):
             return CleanupUnprovenRefused("workspace activity")
         return None
