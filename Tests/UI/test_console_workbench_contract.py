@@ -1940,6 +1940,67 @@ async def test_console_f6_cycles_visible_workbench_panes():
 
 
 @pytest.mark.asyncio
+async def test_console_f6_from_session_tab_strip_advances_from_transcript_pane():
+    """F6 / Shift+F6 from the session tab strip continue from the transcript.
+
+    TASK-44917: the strip sits in the transcript's Tab region
+    (``#console-transcript-region``) but outside every F6 pane, so the pane
+    lookup answered "not in a pane" and both keys restarted the cycle -- F6
+    at the context rail, Shift+F6 at the composer -- instead of moving on
+    from the pane the strip belongs to. The expected landings are measured
+    from the transcript itself, so the test does not hard-code which rails
+    happen to be open at this size.
+    """
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(120, 40)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-shell")
+        await _wait_for_console_quiet(pilot, console)
+
+        strip = console.query_one("#console-native-tab-strip")
+        strip_stops = [
+            widget
+            for widget in console.focus_chain
+            if console._is_descendant_or_self(widget, strip)
+        ]
+        assert strip_stops, "the session tab strip has no focusable widget"
+        transcript = console.query_one("#console-native-transcript")
+
+        async def landing(start, key: str):
+            start.focus()
+            await pilot.pause()
+            assert pilot.app.focused is start
+            await pilot.press(key)
+            await pilot.pause()
+            focused = pilot.app.focused
+            assert focused is not None
+            return focused.id, console._console_workbench_focus_id_for_widget(focused)
+
+        after_transcript = await landing(transcript, "f6")
+        before_transcript = await landing(transcript, "shift+f6")
+        # Guard the guard: from the transcript both keys must land somewhere
+        # a restart would not, or this test could not see the defect.
+        assert after_transcript[1] not in (None, "console-left-rail")
+        assert before_transcript[1] not in (None, "console-native-composer")
+
+        landings = {
+            repr(stop): (await landing(stop, "f6"), await landing(stop, "shift+f6"))
+            for stop in strip_stops
+        }
+        assert landings == {
+            repr(stop): (after_transcript, before_transcript) for stop in strip_stops
+        }, "F6 / Shift+F6 from the tab strip did not move on from the transcript"
+        for stop in strip_stops:
+            assert (
+                console._console_workbench_focus_id_for_widget(stop)
+                == "console-transcript-surface"
+            ), f"{stop!r} is not in the transcript pane"
+
+
+@pytest.mark.asyncio
 async def test_console_route_switch_restores_workbench_focus():
     app = _build_test_app()
     _configure_native_ready_console(app)
