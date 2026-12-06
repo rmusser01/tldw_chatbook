@@ -6936,6 +6936,12 @@ mock exists.
 
 ---
 
+## A fake taught a new filter still passed with the filter deleted: it answered "not sent" with every row (TASK-45071, 2026-12-04)
+
+**Incident.** PR 3878 (TASK-44246) made `ServerStudyService` send `workspace_id` and `include_workspace_items=False` to `TLDWAPIClient.list_flashcard_decks`. The fake client in `Tests/UI/test_study_flashcards_real_service_contract.py` took neither keyword, so the mounted workspace test went red on dev with `TypeError` and failed the UI lane of every later pull request that ran it. PR 3878's own CI never ran the file. Twenty open pull requests then carried one repair: the fake takes both keywords, filters by them, and returns every deck when the flag is left out. On that fixture the test passed with the scope deleted from `list_scoped_decks` (measured, 1 passed): the unscoped answer was a mixed page, and `StudyScopeService` filters rows on the client anyway. The server does not answer like that. Its `GET /api/v1/flashcards/decks` defaults `include_workspace_items` to False, so an unscoped request returns global decks only. A first assertion on the recorded requests ("every request that names a workspace names this one") left a second gap over that fixture: with the scope removed from the deck picker's request alone, the test still passed (measured, 1 passed), because the dashboard sends the same scope and satisfied the assertion.
+
+**What to do.** When a fake gains a filter parameter, make "parameter not sent" answer as the server's default does, or assert that it is always sent. Never leave "return everything" reachable in a passing run, or the test cannot tell a filter that was sent from one that was not. Assert the whole set of requests the journey may send, not the presence of a good one, and compare a recorded flag the way the fake tests it: this fake used `is False`, and a set comparison let a flag of 0 through until the test compared by identity too (measured). Then remove the argument for each caller in turn and run the test: it has to fail every time. For a fake of a client this repository owns, also compare every fake method's parameters with the real method's through `inspect.signature`, in the direction "the fake takes nothing the real one lacks": two methods of this fake took `request` where the real client takes `request_data`.
+
 ## A fake written to match your call site validates the mistake
 
 **The trap.** You write a test double to match how you are calling the real thing. If
