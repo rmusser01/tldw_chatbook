@@ -27,6 +27,12 @@ def test_main_module_routes_serve_args(monkeypatch):
     import runpy
     import sys
 
+    from tldw_chatbook import Logging_Config
+
+    # The serve branch marks the console as a server's, a one-way flag for a
+    # real server process (TASK-34100.44); monkeypatch restores it afterwards
+    # so later tests on this worker do not inherit it.
+    monkeypatch.setattr(Logging_Config, "_server_console", False)
     # Startup logging has its own admitted-profile tests. This node runs inside
     # the pytest process and exercises only argparse-to-server dispatch.
     monkeypatch.setattr("tldw_chatbook.app_entry.initialize_early_logging", lambda: object())
@@ -62,3 +68,19 @@ def test_main_module_routes_serve_args(monkeypatch):
             assert exc.code in (0, None)
 
     assert captured.get("port") == 8765, captured
+    assert Logging_Config._server_console is True
+
+
+def test_serve_routing_leaves_the_server_console_flag_unset():
+    """TASK-34100.44 re-review: the ``--serve`` branch marks the console as a
+    server's (``Logging_Config._server_console``, one-way by design for a real
+    server process). Run in-process, the routing test above must not leave it
+    set for later tests on the same worker, which would then print their
+    worker-thread ERRORs. RED on fc9f7382b8, where the flag stayed True."""
+    import pytest
+
+    from tldw_chatbook import Logging_Config
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        test_main_module_routes_serve_args(monkeypatch)
+    assert Logging_Config._server_console is False
