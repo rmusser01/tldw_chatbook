@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from loguru import logger
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -723,22 +724,36 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
             )
             return
         text = edit.text
-        result = await self._queue_controller.edit_waiting(
-            self.session_id,
-            entry_id,
-            text=text,
-            expected_revision=self._revision,
-        )
-        if not self.is_attached:
+        try:
+            result = await self._queue_controller.edit_waiting(
+                self.session_id,
+                entry_id,
+                text=text,
+                expected_revision=self._revision,
+            )
+        except Exception:  # noqa: BLE001 - a worker error would end the app
+            logger.exception("Queue manager edit save failed unexpectedly")
+            self.app.notify(
+                "Could not save the edit. Your text is kept; try Save again.",
+                title="Queue edit failed",
+                severity="warning",
+                markup=False,
+            )
             return
         if self._editing_entry_id == entry_id and result.status in {
             QueueMutationStatus.APPLIED,
             QueueMutationStatus.UNCHANGED,
         }:
-            self._editing_entry_id = None
-            self._editing_baseline_text = None
-            edit.text = ""
-            edit.remove_class("-visible")
+            if edit.text == text:
+                self._editing_entry_id = None
+                self._editing_baseline_text = None
+                edit.text = ""
+                edit.remove_class("-visible")
+            else:
+                # Text typed while the save ran is unsaved: keep editing it
+                # against the text that was just stored.
+                self._editing_entry_id = result.entry_id or entry_id
+                self._editing_baseline_text = text
         self._accept_mutation(result)
 
     def _move_selected(self, offset: int) -> None:

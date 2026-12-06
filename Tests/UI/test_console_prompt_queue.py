@@ -1630,7 +1630,11 @@ async def test_dirty_queue_edit_vetoes_navigation_and_preserves_text(request) ->
         # Saving resolves the veto.
         await pilot.pause()
         await pilot.click("#console-prompt-queue-save")
-        await pilot.pause()
+        # The save runs in a worker: wait for it to settle (no longer dirty).
+        for _ in range(100):
+            await pilot.pause()
+            if not modal.has_unsaved_edit():
+                break
         assert isinstance(host.screen_stack[-1], ConsolePromptQueueModal)
         stored = controller.prompt_queue_registry.snapshot(session_id)
         assert (

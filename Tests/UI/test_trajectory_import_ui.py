@@ -220,6 +220,7 @@ async def test_unexpected_loader_error_keeps_the_app_alive(
         note = _last_notification(app)
         assert note is not None and note.severity == "error"
         assert "loader exploded" in note.message
+        assert note.markup is False
         assert app.screen is screen
         assert screen._import_in_flight is False
     assert app.return_code in (0, None)
