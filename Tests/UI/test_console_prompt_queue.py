@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import inspect
 import sqlite3
+import time
 from dataclasses import fields as dataclass_fields
 from dataclasses import replace
 from types import SimpleNamespace
@@ -1630,11 +1631,11 @@ async def test_dirty_queue_edit_vetoes_navigation_and_preserves_text(request) ->
         # Saving resolves the veto.
         await pilot.pause()
         await pilot.click("#console-prompt-queue-save")
-        # The save runs in a worker: wait for it to settle (no longer dirty).
-        for _ in range(100):
+        # The save runs in a worker: wait for it to settle (no longer dirty),
+        # bounded by wall clock rather than a pause count, which load stretches.
+        deadline = time.monotonic() + 10
+        while modal.has_unsaved_edit() and time.monotonic() < deadline:
             await pilot.pause()
-            if not modal.has_unsaved_edit():
-                break
         assert isinstance(host.screen_stack[-1], ConsolePromptQueueModal)
         stored = controller.prompt_queue_registry.snapshot(session_id)
         assert (
