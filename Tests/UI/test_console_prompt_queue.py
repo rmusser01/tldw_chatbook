@@ -1572,7 +1572,9 @@ async def test_edit_waiting_the_tools_check_outlasts_is_refused_by_name() -> Non
         copies.append(copy)
         raise FullAgentToolsCheckPending(copy)
 
-    fake._hooks_v2_runtime = SimpleNamespace(hold_for_tools_check=outlasted)
+    fake._hooks_v2_runtime = SimpleNamespace(
+        hold_for_tools_check=outlasted, tools_check_is_pending=lambda: True
+    )
     controller = _ui_controller(fake, _calls())
     captures: list[str] = []
 
@@ -1610,7 +1612,9 @@ async def test_edit_waiting_captures_only_after_the_tools_check_lands() -> None:
     async def landed(*, copy=None):
         order.append("hold")
 
-    fake._hooks_v2_runtime = SimpleNamespace(hold_for_tools_check=landed)
+    fake._hooks_v2_runtime = SimpleNamespace(
+        hold_for_tools_check=landed, tools_check_is_pending=lambda: True
+    )
     controller = _ui_controller(fake, _calls())
 
     async def capture(_session_id, _controller=None):
@@ -2340,3 +2344,249 @@ async def test_dispatch_refuses_sync_capture_replacement_during_async_capture() 
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)
+
+
+# TASK-45330: with no tools check pending, no send path may touch the module.
+_TOOLS_CHECK_MODULE = "tldw_chatbook.Agents.full_agent_tools_upgrade"
+
+
+def _poison_tools_check_module(monkeypatch) -> None:
+    import sys
+    import types
+
+    import tldw_chatbook.Agents as agents_package
+
+    poison = types.ModuleType(_TOOLS_CHECK_MODULE)
+
+    def refuse(name):
+        raise AssertionError("tools-check module used while nothing is pending")
+
+    poison.__getattr__ = refuse
+    monkeypatch.setitem(sys.modules, _TOOLS_CHECK_MODULE, poison)
+    monkeypatch.setattr(agents_package, "full_agent_tools_upgrade", poison, raising=False)
+
+
+class _Reached(Exception):
+    """Raised by the stub runtime once a path got past its tools-check guard."""
+
+
+async def _unpending_hold(**_kwargs):
+    raise AssertionError("hold entered while nothing is pending")
+
+
+def _settled_runtime(pending: bool = False):
+    @contextlib.asynccontextmanager
+    async def scope():
+        yield
+
+    return SimpleNamespace(
+        tools_check_is_pending=lambda: pending,
+        hold_for_tools_check=_unpending_hold,
+        _first_send_source_scope_async=scope,
+    )
+
+
+@pytest.mark.asyncio
+async def test_dispatch_does_not_load_the_tools_check_module_when_nothing_is_pending(
+    monkeypatch,
+) -> None:
+    _poison_tools_check_module(monkeypatch)
+    fake = _FakeChatController(accepted=True)
+    fake._hooks_v2_runtime = _settled_runtime()
+    controller = _ui_controller(fake, _calls())
+
+    outcome = await controller.dispatch("text", stash=None)
+
+    assert outcome.status is ConsolePromptDispatchStatus.QUEUED
+
+
+@pytest.mark.asyncio
+async def test_queue_prompt_does_not_load_the_tools_check_module_when_nothing_is_pending(
+    monkeypatch,
+) -> None:
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+
+    _poison_tools_check_module(monkeypatch)
+
+    def reached():
+        raise _Reached
+
+    stub = SimpleNamespace(
+        _hooks_v2_runtime=SimpleNamespace(
+            tools_check_is_pending=lambda: False,
+            hold_for_tools_check=_unpending_hold,
+            _first_send_source_scope_async=reached,
+        ),
+        prompt_queue_registry=SimpleNamespace(snapshot=lambda _session_id: None),
+    )
+
+    with pytest.raises(_Reached):
+        await ConsoleChatController.queue_prompt(
+            stub, "session-a", text="x", expected_revision=0
+        )
+
+
+@pytest.mark.asyncio
+async def test_automatic_work_hold_does_not_load_the_tools_check_module_when_nothing_is_pending(
+    monkeypatch,
+) -> None:
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+
+    _poison_tools_check_module(monkeypatch)
+    stub = SimpleNamespace(tools_check_is_pending=lambda: False)
+
+    await ConsoleRuntime.hold_automatic_work_for_tools_check(stub)
+
+
+@pytest.mark.asyncio
+async def test_edit_waiting_does_not_load_the_tools_check_module_when_nothing_is_pending(
+    monkeypatch,
+) -> None:
+    _poison_tools_check_module(monkeypatch)
+    fake = _FakeChatController(accepted=True)
+    snapshot = fake.prompt_queue_registry.snapshot("session-a")
+    snapshot = fake.prompt_queue_registry.admit(
+        "session-a", text="ordinary", expected_revision=snapshot.revision
+    ).snapshot
+    fake._hooks_v2_runtime = _settled_runtime()
+    controller = _ui_controller(fake, _calls())
+
+    async def capture(_session_id, _controller=None):
+        raise RuntimeError("Console preparation source unavailable; Send again.")
+
+    controller._capture_configuration_async = capture
+
+    result = await controller.edit_waiting(
+        "session-a",
+        snapshot.entries[0].entry_id,
+        text="edited",
+        expected_revision=snapshot.revision,
+    )
+
+    assert result.status is QueueMutationStatus.INVALID
+    assert "tools-check" not in (result.detail or "")
+
+
+@pytest.mark.asyncio
+async def test_submit_draft_does_not_load_the_tools_check_module_when_nothing_is_pending(
+    monkeypatch,
+) -> None:
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+
+    _poison_tools_check_module(monkeypatch)
+
+    def reached():
+        raise _Reached
+
+    stub = SimpleNamespace(
+        _hooks_v2_runtime=SimpleNamespace(
+            tools_check_is_pending=lambda: False,
+            hold_for_tools_check=_unpending_hold,
+            _first_send_source_scope_async=reached,
+        ),
+        _maintenance_calls={},
+        _maintenance_paused=False,
+    )
+
+    with pytest.raises(_Reached):
+        await ConsoleChatController.submit_draft(stub, "text", session_id="session-a")
+
+
+@pytest.mark.asyncio
+async def test_hold_for_tools_check_does_not_load_the_tools_check_module_when_nothing_is_pending(
+    monkeypatch,
+) -> None:
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+
+    _poison_tools_check_module(monkeypatch)
+    stub = SimpleNamespace(tools_check_is_pending=lambda: False)
+
+    await ConsoleRuntime.hold_for_tools_check(stub)
+
+
+@pytest.mark.asyncio
+async def test_a_pending_tools_check_still_reaches_the_hold_on_every_send_path() -> None:
+    from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
+    from tldw_chatbook.Agents.full_agent_tools_upgrade import FullAgentToolsCheckPending
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+
+    held: list[str] = []
+
+    async def hold(**_kwargs):
+        held.append("hold")
+        raise FullAgentToolsCheckPending("pending")
+
+    runtime = SimpleNamespace(
+        tools_check_is_pending=lambda: True, hold_for_tools_check=hold
+    )
+    fake = _FakeChatController(accepted=True)
+    fake._hooks_v2_runtime = runtime
+    refused = await _ui_controller(fake, _calls()).dispatch("text", stash=None)
+    assert refused.status is ConsolePromptDispatchStatus.REFUSED
+
+    stub = SimpleNamespace(
+        _hooks_v2_runtime=runtime,
+        prompt_queue_registry=SimpleNamespace(snapshot=lambda _session_id: None),
+    )
+    queued = await ConsoleChatController.queue_prompt(
+        stub, "session-a", text="x", expected_revision=0
+    )
+    assert queued.status is QueueMutationStatus.INVALID
+
+    automatic = SimpleNamespace(
+        tools_check_is_pending=lambda: True, hold_for_tools_check=hold
+    )
+    with pytest.raises(AutomaticWorkRefused):
+        await ConsoleRuntime.hold_automatic_work_for_tools_check(automatic)
+    assert held == ["hold", "hold", "hold"]
+
+
+@pytest.mark.asyncio
+async def test_a_pending_tools_check_still_reaches_the_hold_in_edit_submit_and_the_runtime() -> None:
+    from tldw_chatbook.Agents.full_agent_tools_upgrade import FullAgentToolsCheckPending
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+
+    held: list[str] = []
+
+    async def hold(**_kwargs):
+        held.append("hold")
+        raise FullAgentToolsCheckPending("pending")
+
+    runtime = SimpleNamespace(
+        tools_check_is_pending=lambda: True, hold_for_tools_check=hold
+    )
+    fake = _FakeChatController(accepted=True)
+    snapshot = fake.prompt_queue_registry.snapshot("session-a")
+    snapshot = fake.prompt_queue_registry.admit(
+        "session-a", text="ordinary", expected_revision=snapshot.revision
+    ).snapshot
+    fake._hooks_v2_runtime = runtime
+    edited = await _ui_controller(fake, _calls()).edit_waiting(
+        "session-a",
+        snapshot.entries[0].entry_id,
+        text="edited",
+        expected_revision=snapshot.revision,
+    )
+    assert edited.status is QueueMutationStatus.INVALID
+
+    submitted = await ConsoleChatController.submit_draft(
+        SimpleNamespace(
+            _hooks_v2_runtime=runtime, _maintenance_calls={}, _maintenance_paused=False
+        ),
+        "text",
+        session_id="session-a",
+    )
+    assert "pending" in repr(submitted)
+
+    # The runtime's own hold, with the check landing during it, reaches the module.
+    answers = iter([True, True, False])
+    await ConsoleRuntime.hold_for_tools_check(
+        SimpleNamespace(
+            tools_check_is_pending=lambda: next(answers, False),
+            _tools_check_pending=lambda: next(answers, False),
+        )
+    )
+    assert held == ["hold", "hold"]
+    assert next(answers, "drained") == "drained"

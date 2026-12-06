@@ -6243,7 +6243,7 @@ class ConsoleChatController:
         """Attempt atomic text-only admission behind queue-owned work."""
 
         runtime = self._hooks_v2_runtime
-        if runtime is not None:
+        if runtime is not None and runtime.tools_check_is_pending():  # TASK-45330
             from tldw_chatbook.Agents.full_agent_tools_upgrade import FullAgentToolsCheckPending
 
             try:  # TASK-43755: name the refusal; the queue keeps its entries.
@@ -9334,7 +9334,7 @@ class ConsoleChatController:
         from .console_send_diagnostics import send_diagnostic_scope
 
         runtime = self._hooks_v2_runtime
-        if runtime is not None:
+        if runtime is not None and runtime.tools_check_is_pending():  # TASK-45330
             from tldw_chatbook.Agents.full_agent_tools_upgrade import FullAgentToolsCheckPending
 
             try:  # TASK-43755: wake and mobile routes show the named copy.
