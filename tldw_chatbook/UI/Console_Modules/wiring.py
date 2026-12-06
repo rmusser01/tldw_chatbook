@@ -3948,9 +3948,9 @@ def _active_tools_overrides(screen: Any):
     aid = getattr(store, "active_session_id", None) if store is not None else None
     try:
         sessions = store.sessions() if aid else ()
+        return next((getattr(s, "tool_overrides", None) for s in sessions if getattr(s, "id", None) == aid), None)
     except Exception:  # noqa: BLE001 -- bare test shells may omit store
         return None
-    return next((getattr(s, "tool_overrides", None) for s in sessions if getattr(s, "id", None) == aid), None)
 
 def _tools_active(screen: Any, *, tools_open: bool = False) -> bool:
     if tools_open or (hasattr(screen, "__dict__") and "_console_tools_state" in screen.__dict__):
@@ -3964,19 +3964,15 @@ def _tools_active(screen: Any, *, tools_open: bool = False) -> bool:
         return False
 
 def tools_overrides_corrupt(screen: Any) -> bool:
-    """Return True when the active Console session has CORRUPT stored tool overrides."""
     ovr = _active_tools_overrides(screen)
     return bool(ovr is not None and getattr(getattr(ovr, "read_status", None), "value", None) == "corrupt")
 
 def current_tools_snapshot(screen: Any):
-    """Return existing Tools snapshot if initialized, without forcing boot creation."""
     st = screen.__dict__.get("_console_tools_state") if hasattr(screen, "__dict__") else None
     return st.controller.snapshot if st is not None else None
 
 def sync_tools_rail_visibility(screen: Any, *, rail_state: Any, previous: Any | None) -> None:
-    """Mount/sync #console-tools-section when the right rail opens or Tools becomes active."""
-    right_open = bool(getattr(rail_state, "right_open", False))
-    tools_open = bool(getattr(rail_state, "tools_open", False))
+    right_open, tools_open = bool(getattr(rail_state, "right_open", False)), bool(getattr(rail_state, "tools_open", False))
     if right_open:
         from .right_rail import ConsoleInspectorRail
         for rail in screen.query("#console-right-rail"):
@@ -3987,13 +3983,11 @@ def sync_tools_rail_visibility(screen: Any, *, rail_state: Any, previous: Any | 
         tools_inspector_wiring.sync_rail_visibility(screen, rail_state=rail_state, previous=previous)
 
 def sync_tools_from_screen_state(screen: Any) -> None:
-    """Propagate session/scope/turn invalidations into the Tools controller when active."""
     if _tools_active(screen):
         from . import tools_inspector_wiring
         tools_inspector_wiring.sync_from_screen_state(screen)
 
 def resume_tools_inspector(screen: Any, *, mount_already_refreshed: bool = False) -> None:
-    """Refresh Tools when returning to ChatScreen if previously opened or visible."""
     if not mount_already_refreshed and _tools_active(screen):
         from . import tools_inspector_wiring
         tools_inspector_wiring.on_screen_resume(screen, mount_already_refreshed=mount_already_refreshed)

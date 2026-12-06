@@ -8,7 +8,7 @@ Inspector gather/save/invalidation/modal glue here.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 import copy
 import dataclasses
 from dataclasses import dataclass, field
@@ -556,6 +556,65 @@ def _capture_canvas_available(screen: Any, app_config: Mapping[str, Any]) -> boo
         return True
 
 
+def _extract_admitted_workspace_roots(
+    admitted: Sequence[Any],
+) -> tuple[tuple[str, ...], bool, str | None]:
+    """Unwrap ``LocalRoot``, ``RemoteRoot``, and path authorities for Tools display."""
+    from ...Tools.remote_root_types import (
+        LocalRoot,
+        RemoteRoot,
+        display_uri,
+        local_root_path,
+    )
+
+    admitted_roots: list[str] = []
+    local_labels: list[str] = []
+    remote_labels: list[str] = []
+    any_write = False
+    for auth in admitted:
+        if getattr(auth, "allow_write", False):
+            any_write = True
+        raw_root = getattr(auth, "root", None)
+        if raw_root is None:
+            continue
+        if isinstance(raw_root, RemoteRoot):
+            uri = display_uri(raw_root)
+            alias = str(getattr(auth, "alias", "") or raw_root.alias or "").strip()
+            admitted_roots.append(uri)
+            remote_labels.append(alias or raw_root.root.name or str(raw_root.root))
+            continue
+        if isinstance(raw_root, (LocalRoot, Path)):
+            local_path = local_root_path(
+                raw_root, site="tools_inspector_wiring._resolve_service_inputs"
+            )
+        else:
+            raw_text = str(raw_root).strip()
+            if not raw_text:
+                continue
+            local_path = Path(raw_text)
+        path_str = str(local_path)
+        if path_str:
+            admitted_roots.append(path_str)
+            local_labels.append(local_path.name or path_str)
+
+    workspace_banner: str | None = None
+    if admitted_roots:
+        mode = "rw" if any_write else "ro"
+        if local_labels and remote_labels:
+            workspace_banner = f"Local + SSH: {len(admitted_roots)} folders ({mode})"
+        elif remote_labels:
+            workspace_banner = (
+                f"SSH: {remote_labels[0]} ({mode})"
+                if len(remote_labels) == 1
+                else f"SSH: {len(remote_labels)} folders ({mode})"
+            )
+        elif len(local_labels) == 1:
+            workspace_banner = f"Local: {local_labels[0]} ({mode})"
+        else:
+            workspace_banner = f"Local: {len(local_labels)} folders ({mode})"
+    return tuple(admitted_roots), any_write, workspace_banner
+
+
 def _resolve_service_inputs(
     *,
     app: Any | None,
@@ -609,31 +668,15 @@ def _resolve_service_inputs(
             project_selection=project_selection,
         )
 
-    admitted_roots: list[str] = []
-    short_labels: list[str] = []
-    any_write = False
-    for auth in admitted:
-        raw_root = getattr(auth, "root", None)
-        root_str = str(getattr(raw_root, "root", raw_root) or "")
-        if root_str:
-            admitted_roots.append(root_str)
-            short_labels.append(Path(root_str).name or root_str)
-        if getattr(auth, "allow_write", False):
-            any_write = True
-
-    workspace_banner: str | None = None
-    if admitted_roots:
-        mode = "rw" if any_write else "ro"
-        if len(admitted_roots) == 1:
-            workspace_banner = f"Local: {short_labels[0]} ({mode})"
-        else:
-            workspace_banner = f"Local: {len(admitted_roots)} folders ({mode})"
+    admitted_roots, any_write, workspace_banner = _extract_admitted_workspace_roots(
+        admitted
+    )
 
     owned_plugins = _owned_plugin_profile_ids(skills_svc, workspace_id)
     return {
         "profile_id": profile_id,
         "persona_policy_rules": persona_rules,
-        "admitted_roots": tuple(admitted_roots),
+        "admitted_roots": admitted_roots,
         "any_write_binding": any_write,
         "workspace_banner": workspace_banner,
         "owned_plugin_profile_ids": owned_plugins,
@@ -905,6 +948,7 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
             _now_store, now_session = _active_session_and_store(screen, ensure_store=False)
             if _session_identity(now_session) == ident:
                 state.controller.land_save(save_token, saved_overrides=saved)
+                _record_local_override_sync(screen, state)
                 _refresh_context_and_authority_surfaces(screen)
 
         run_worker = getattr(screen, "run_worker", None)
@@ -933,6 +977,13 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
     return controller
 
 
+def _record_local_override_sync(screen: Any, state: _ScreenToolsState) -> None:
+    """Record our own override write so screen sync does not dispatch a redundant gather."""
+    scope_key, inv_key, _run_active, _run_history = _scope_keys_and_run_active(screen)
+    if scope_key == state.last_scope_key:
+        state.last_invalidation_key = inv_key
+
+
 def _apply_updated_overrides(
     screen: Any,
     state: _ScreenToolsState,
@@ -941,7 +992,6 @@ def _apply_updated_overrides(
     next_overrides: ConsoleSessionToolOverrides,
     *,
     expected_revision: int,
-    strip_corrupt_warning: bool = False,
 ) -> bool:
     try:
         applied = store.set_tool_overrides(
@@ -956,15 +1006,9 @@ def _apply_updated_overrides(
         )
         return False
 
-    if strip_corrupt_warning and CORRUPT_OVERRIDES_WARNING in state.controller.snapshot.warnings:
-        state.controller.snapshot = dataclasses.replace(
-            state.controller.snapshot,
-            warnings=tuple(
-                w for w in state.controller.snapshot.warnings if w != CORRUPT_OVERRIDES_WARNING
-            ),
-        )
     state.controller.apply_local_override(applied)
     _sync_section_from_controller(screen, state)
+    _record_local_override_sync(screen, state)
     _refresh_context_and_authority_surfaces(screen)
     return True
 
@@ -1095,6 +1139,7 @@ def handle_reset_overrides_requested(screen: Any) -> None:
         )
     state.controller.apply_local_override(next_overrides)
     _sync_section_from_controller(screen, state)
+    _record_local_override_sync(screen, state)
     _refresh_context_and_authority_surfaces(screen)
 
 

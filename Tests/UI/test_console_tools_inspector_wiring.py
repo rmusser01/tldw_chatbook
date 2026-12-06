@@ -285,7 +285,7 @@ async def test_tool_and_group_toggle_persist_off_loop_coalesce_and_refresh_conte
         assert "runtime:find_tools" not in session.tool_overrides.disabled_tools
         assert store.payload_revision(session.id) == rev_before_plumbing
 
-        # Spy context summary refresh
+        # Spy context summary refresh and verify zero redundant off-loop gathers on local toggles
         summary_refreshes = 0
         orig_sync_summary = screen._sync_console_settings_summary
 
@@ -295,6 +295,19 @@ async def test_tool_and_group_toggle_persist_off_loop_coalesce_and_refresh_conte
             return orig_sync_summary()
 
         monkeypatch.setattr(screen, "_sync_console_settings_summary", spy_summary)
+
+        from tldw_chatbook.UI.Console_Modules import tools_inspector_wiring
+
+        toggle_gather_calls: list[str | None] = []
+        real_gather = tools_inspector_wiring.gather_console_tool_inventory
+
+        async def spy_toggle_gather(*, session_id=None, **kwargs):
+            toggle_gather_calls.append(session_id)
+            return await real_gather(session_id=session_id, **kwargs)
+
+        monkeypatch.setattr(
+            tools_inspector_wiring, "gather_console_tool_inventory", spy_toggle_gather
+        )
 
         # Single tool toggle updates store synchronously and persists off-loop
         rev_before = store.payload_revision(session.id)
@@ -375,11 +388,14 @@ async def test_tool_and_group_toggle_persist_off_loop_coalesce_and_refresh_conte
             ),
             desc="group toggle persisted to DB",
         )
+        assert toggle_gather_calls == [], (
+            "local tool/group toggles must not trigger redundant full inventory gathers"
+        )
 
 
 @pytest.mark.asyncio
 async def test_corrupt_overrides_surface_recovery_required_collapsed_and_reset_recovers_db(
-    tmp_path,
+    tmp_path, monkeypatch
 ):
     async with _console_pilot_with_temp_db(tmp_path, name="corrupt_wiring.sqlite") as (
         pilot,
@@ -423,6 +439,19 @@ async def test_corrupt_overrides_surface_recovery_required_collapsed_and_reset_r
         )
         assert section.query_one("#console-tools-recover-reset").display is True
 
+        from tldw_chatbook.UI.Console_Modules import tools_inspector_wiring
+
+        reset_gather_calls: list[str | None] = []
+        real_gather = tools_inspector_wiring.gather_console_tool_inventory
+
+        async def spy_reset_gather(*, session_id=None, **kwargs):
+            reset_gather_calls.append(session_id)
+            return await real_gather(session_id=session_id, **kwargs)
+
+        monkeypatch.setattr(
+            tools_inspector_wiring, "gather_console_tool_inventory", spy_reset_gather
+        )
+
         await pilot.click("#console-tools-recover-reset")
         await _until(
             pilot,
@@ -435,6 +464,9 @@ async def test_corrupt_overrides_surface_recovery_required_collapsed_and_reset_r
         )
         assert authority._projection.run != "Recovery required"
         assert section.query_one("#console-tools-recover-reset").display is False
+        assert reset_gather_calls == [], (
+            "local reset_overrides must not trigger redundant full inventory gather"
+        )
 
 
 @pytest.mark.asyncio
@@ -879,6 +911,120 @@ async def test_invalidation_triggers_refresh_turn_completion_and_rail_deferral(
                 desc="resume refreshed Tools",
             )
             await pilot.pause(0.05)
+
+            # Out-of-band external override mutation (e.g. async hydration) still refreshes
+            gather_reasons.clear()
+            store = screen._ensure_console_chat_store()
+            active_sess = next(
+                s for s in store.sessions() if s.id == store.active_session_id
+            )
+            store.set_tool_overrides(
+                active_sess.id,
+                ConsoleSessionToolOverrides(
+                    disabled_tools=frozenset({"builtin:calculator"}),
+                    revision=active_sess.tool_overrides.revision + 1,
+                    read_status=ToolOverrideReadStatus.VALID,
+                ),
+                expected_revision=active_sess.tool_overrides.revision,
+            )
+            screen._sync_console_rail_and_controls()
+            await _until(
+                pilot,
+                lambda: any(r.startswith("scope_changed") for r in gather_reasons),
+                desc="out-of-band override mutation still refreshes Tools",
+            )
     finally:
         await drain_created_runtimes()
         drain_created_dirs()
+
+
+def test_resolve_service_inputs_unwraps_local_and_remote_workspace_roots(
+    tmp_path, monkeypatch
+):
+    from pathlib import PurePosixPath
+
+    from tldw_chatbook.Agents.local_tool_provider import RunAdmittedWorkspaceRoot
+    from tldw_chatbook.Chat import console_chat_controller
+    from tldw_chatbook.Tools.remote_root_types import LocalRoot, RemoteRoot
+    from tldw_chatbook.UI.Console_Modules import tools_inspector_wiring
+
+    repo_dir = tmp_path / "my_repo"
+    repo_dir.mkdir()
+    local_auth = RunAdmittedWorkspaceRoot(
+        workspace_id="ws-1",
+        binding_id="b-local",
+        alias="my_repo",
+        root=LocalRoot(path=repo_dir),
+        locator_fingerprint="fp-local",
+        root_identity=(("my_repo", 0, 0, 0),),
+        allow_write=True,
+        guard=lambda _w: True,
+    )
+    remote_auth = RunAdmittedWorkspaceRoot(
+        workspace_id="ws-1",
+        binding_id="b-remote",
+        alias="prod-web",
+        root=RemoteRoot(
+            alias="prod-web",
+            canonical_locator="prod:/srv/www",
+            root=PurePosixPath("/srv/www"),
+            binding_id="b-remote",
+        ),
+        locator_fingerprint="fp-remote",
+        root_identity=(),
+        allow_write=False,
+        guard=lambda _w: True,
+    )
+
+    session_stub = SimpleNamespace(workspace_id="ws-1", project_instruction_state=None)
+
+    # 1. Mixed LocalRoot + RemoteRoot
+    monkeypatch.setattr(
+        console_chat_controller,
+        "capture_run_admitted_workspace_roots",
+        lambda **_k: (local_auth, remote_auth),
+    )
+    mixed = tools_inspector_wiring._resolve_service_inputs(
+        app=None,
+        session_copy=session_stub,
+        registry=None,
+        persona_svc=None,
+        skills_svc=None,
+    )
+    assert mixed["admitted_roots"] == (str(repo_dir), "ssh://prod/srv/www")
+    assert all("LocalRoot(" not in r and "RemoteRoot(" not in r for r in mixed["admitted_roots"])
+    assert mixed["workspace_banner"] == "Local + SSH: 2 folders (rw)"
+    assert mixed["any_write_binding"] is True
+
+    # 2. Single LocalRoot
+    monkeypatch.setattr(
+        console_chat_controller,
+        "capture_run_admitted_workspace_roots",
+        lambda **_k: (local_auth,),
+    )
+    local_only = tools_inspector_wiring._resolve_service_inputs(
+        app=None,
+        session_copy=session_stub,
+        registry=None,
+        persona_svc=None,
+        skills_svc=None,
+    )
+    assert local_only["admitted_roots"] == (str(repo_dir),)
+    assert local_only["workspace_banner"] == "Local: my_repo (rw)"
+
+    # 3. Single RemoteRoot (never mislabeled "Local: ...")
+    monkeypatch.setattr(
+        console_chat_controller,
+        "capture_run_admitted_workspace_roots",
+        lambda **_k: (remote_auth,),
+    )
+    remote_only = tools_inspector_wiring._resolve_service_inputs(
+        app=None,
+        session_copy=session_stub,
+        registry=None,
+        persona_svc=None,
+        skills_svc=None,
+    )
+    assert remote_only["admitted_roots"] == ("ssh://prod/srv/www",)
+    assert remote_only["workspace_banner"] == "SSH: prod-web (ro)"
+    assert not remote_only["workspace_banner"].startswith("Local:")
