@@ -141,3 +141,43 @@ async def test_operation_failures_show_corrective_guidance(tmp_path, surface):
             assert "missing.zip" not in text
     finally:
         service.close()
+
+
+@pytest.mark.asyncio
+async def test_sync_replacement_host_after_the_screen_closed_ends_quietly(tmp_path):
+    """TASK-45308: a restore-form update landing after the screen closed raised.
+
+    A summary or requirements update that was in flight when the screen closed
+    reached ``_sync_replacement_host``, whose slot queries then found no widgets
+    (``NoMatches('#backup-root-0')``, as ``WorkerFailed`` from ``run_test``'s exit).
+    """
+    from textual.widgets import Button
+
+    from Tests.Backup_Recovery.test_restore_destinations import profile_archive
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
+    from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
+
+    (tmp_path / "restore-locations").mkdir(mode=0o700)
+    service = RecoveryService(tmp_path / "control")
+    op = service.start_inspection(profile_archive(tmp_path), password=None)
+    assert service.wait(op)["state"] == "succeeded"
+
+    class Harness(App):
+        def on_mount(self):
+            self.push_screen(BackupRestoreScreen(service))
+
+    try:
+        async with Harness().run_test(size=(110, 40)) as pilot:
+            screen = pilot.app.screen
+            screen.query_one("#backup-open-inspect", Button).focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            async with asyncio.timeout(10):
+                while screen._inspection_summary is None:
+                    await asyncio.sleep(0.02)
+            screen._sync_replacement_host()  # mounted: the slots are there
+            await screen.remove()
+            screen._sync_replacement_host()  # closed: ends quietly
+    finally:
+        service.close()

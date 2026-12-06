@@ -63,3 +63,8 @@ Round 32 (ci stream), base dev 69c2bc04d5.
 - AC#2 met at load 43 or more (final code at load 62-75 for the later node). The Windows values were not run.
 
 Files: `Tests/Backup_Recovery/progress_wait.py` (new), `test_f9_replacement_workflow.py`, `test_later_rollback_credential_ui.py`, `test_later_failure_diagnostics.py`.
+
+**Fix round 2 (2026-12-06).**
+- AC#2's earlier 3 of 3 did not show the flake rate: the f9 later node also hit the `NoMatches('#backup-root-0')` teardown race (TASK-45308) at load 85-107 and, in review, 1 of 2 runs at load about 30. That race is fixed in this PR (a mounted-state guard in `_sync_replacement_host`) and the node was re-measured after it; see TASK-45308 and the runs below.
+- The seed parent (`_run(timeout=110)` in `Tests/Backup_Recovery/test_home_citation_retirement.py`, idle-based since TASK-41117 with a 4x backstop) keeps its own value.
+- The `_LIMIT` comment no longer promises more than it gives: 1000 s is under the step's 1200 s cap, so pytest usually ends a CPU-burning hang first, but the node can start minutes into the step, so a hang that starts late can still hit the cap.

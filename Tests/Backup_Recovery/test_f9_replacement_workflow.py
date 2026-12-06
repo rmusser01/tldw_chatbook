@@ -60,9 +60,12 @@ _ORDINARY_REOPEN = with_progress_wait(
 # pytest-timeout's dump. It is a backstop, not the hang test: a run of the later
 # node at load 70 (30 busy loops added) spent 283 s in the replacement and then
 # passed 290 s into the later child, burning CPU throughout, so 600 s failed a
-# healthy run. Kept under 1200 s, the cap of the step that runs the later
-# node (backup-recovery-binding-dev, 20 min, plus the wheel install this mark
-# does not charge), so pytest, not Actions, ends a CPU-burning hang. Windows retains the native runner's 2400 s.
+# healthy run. 1000 s is under the 1200 s cap of the step that runs the later
+# node (backup-recovery-binding-dev), so pytest usually ends a CPU-burning hang
+# before Actions does; the node can start minutes into that step (eight other
+# files run first at -n 4, and this mark does not charge the wheel install), so
+# a hang that starts late can still hit the cap. Windows retains the native
+# runner's 2400 s.
 _LIMIT = 2400 if sys.platform == "win32" else 1000
 _IDLE = IDLE
 
