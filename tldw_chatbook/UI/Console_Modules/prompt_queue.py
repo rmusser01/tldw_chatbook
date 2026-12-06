@@ -1026,7 +1026,7 @@ class ConsolePromptQueueUIController:
                 detail=detail,
             )
         runtime = getattr(self._chat_controller_accessor(), "_hooks_v2_runtime", None)
-        if runtime is not None:
+        if runtime is not None and runtime.tools_check_is_pending():  # TASK-45330
             from tldw_chatbook.Agents.full_agent_tools_upgrade import (
                 EDIT_CHECK_PENDING_COPY,
                 FullAgentToolsCheckPending,
@@ -1332,7 +1332,7 @@ class ConsolePromptQueueUIController:
 
         controller = self._chat_controller_accessor()
         runtime = getattr(controller, "_hooks_v2_runtime", None)
-        if runtime is not None:
+        if runtime is not None and runtime.tools_check_is_pending():  # TASK-45330
             from tldw_chatbook.Agents.full_agent_tools_upgrade import FullAgentToolsCheckPending
 
             try:  # TASK-43755: the queue entry stays; the refusal is named.

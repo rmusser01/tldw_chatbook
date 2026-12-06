@@ -3296,6 +3296,8 @@ class ConsoleRuntime:
             AutomaticWorkRefused: ``tools_check_pending``, before the work
                 captures or starts anything, so its state is kept.
         """
+        if not self.tools_check_is_pending():  # TASK-45330: nothing to hold for
+            return
         from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
         from tldw_chatbook.Agents.full_agent_tools_upgrade import (
             FullAgentToolsCheckPending,
@@ -3313,6 +3315,8 @@ class ConsoleRuntime:
             FullAgentToolsCheckPending: the check outlasted the hold. A route
                 that can show a refusal calls this first and shows ``str(error)``.
         """
+        if not self.tools_check_is_pending():  # TASK-45330: keep the module cold
+            return
         from tldw_chatbook.Agents import full_agent_tools_upgrade as upgrade
 
         await upgrade.hold_send_until_checked(

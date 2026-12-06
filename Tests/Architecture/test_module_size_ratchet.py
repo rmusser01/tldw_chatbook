@@ -1741,7 +1741,9 @@ _BUDGETS: dict[str, int] = {
     # exact measurement; automatic work (goal) holds for the tools check.
     # 2026-12-04, TASK-43755 review round 5 (growth only): 7205 -> 7207 (+2),
     # exact measurement; the wake submitter is bound with the check hold.
-    "tldw_chatbook/Chat/console_runtime.py": 7207,
+    # 2026-12-06, TASK-45330 (growth only): 7207 -> 7211 (+4), exact
+    # measurement; the two holds return before importing when nothing is pending.
+    "tldw_chatbook/Chat/console_runtime.py": 7211,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

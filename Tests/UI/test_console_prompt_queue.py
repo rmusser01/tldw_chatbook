@@ -1572,7 +1572,9 @@ async def test_edit_waiting_the_tools_check_outlasts_is_refused_by_name() -> Non
         copies.append(copy)
         raise FullAgentToolsCheckPending(copy)
 
-    fake._hooks_v2_runtime = SimpleNamespace(hold_for_tools_check=outlasted)
+    fake._hooks_v2_runtime = SimpleNamespace(
+        hold_for_tools_check=outlasted, tools_check_is_pending=lambda: True
+    )
     controller = _ui_controller(fake, _calls())
     captures: list[str] = []
 
@@ -1610,7 +1612,9 @@ async def test_edit_waiting_captures_only_after_the_tools_check_lands() -> None:
     async def landed(*, copy=None):
         order.append("hold")
 
-    fake._hooks_v2_runtime = SimpleNamespace(hold_for_tools_check=landed)
+    fake._hooks_v2_runtime = SimpleNamespace(
+        hold_for_tools_check=landed, tools_check_is_pending=lambda: True
+    )
     controller = _ui_controller(fake, _calls())
 
     async def capture(_session_id, _controller=None):
