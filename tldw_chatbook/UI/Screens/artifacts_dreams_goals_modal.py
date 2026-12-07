@@ -39,9 +39,9 @@ from loguru import logger
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import VerticalScroll
+from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Input, ListItem, ListView, Static
+from textual.widgets import Button, Input, ListItem, ListView, Static
 
 from ...Utils.input_validation import validate_dreams_profile_text
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
@@ -87,7 +87,9 @@ class DreamsGoalsModal(SafeModalDismissMixin, ModalScreen[None]):
     DreamsGoalsModal #dgm-region { margin-top: $ds-space-1; }
     DreamsGoalsModal #dgm-goals { height: auto; max-height: $ds-size-12; margin-top: $ds-space-1; }
     DreamsGoalsModal #dgm-new-goal { margin-top: $ds-space-1; }
-    DreamsGoalsModal #dgm-hints { color: $ds-status-warning; margin-top: $ds-space-1; }
+    DreamsGoalsModal #dgm-hints { color: $ds-status-warning-readable; margin-top: $ds-space-1; }
+    DreamsGoalsModal #dgm-actions { height: auto; margin-top: $ds-space-1; }
+    DreamsGoalsModal .dgm-action-button { width: auto; min-width: $ds-size-0; margin-right: $ds-space-1; }
     """
 
     def __init__(
@@ -122,8 +124,11 @@ class DreamsGoalsModal(SafeModalDismissMixin, ModalScreen[None]):
                 id="dgm-empty",
             )
             yield Input(placeholder="new goal", id="dgm-new-goal")
-            # ADR-299 rule 4: the hint line advertises EXACTLY the four
-            # implemented actions.
+            with Horizontal(id="dgm-actions", classes="ds-toolbar"):
+                yield Button("Add (a)", id="dgm-add-button", classes="dgm-action-button", compact=True)
+                yield Button("Searchable (s)", id="dgm-toggle-button", classes="dgm-action-button", compact=True)
+                yield Button("Remove (x)", id="dgm-remove-button", classes="dgm-action-button", compact=True)
+                yield Button("Close (q)", id="dgm-close-button", classes="dgm-action-button", compact=True)
             yield Static(self._hints_text(), id="dgm-hints")
 
     @staticmethod
@@ -221,7 +226,6 @@ class DreamsGoalsModal(SafeModalDismissMixin, ModalScreen[None]):
         value = self._input().value.strip()
         if not value:
             self._input().focus()
-            self.notify("Type a goal first.", markup=False)
             return
         try:
             # Qodo #8 (PR #2921): goal text reaches query synthesis and
@@ -251,6 +255,7 @@ class DreamsGoalsModal(SafeModalDismissMixin, ModalScreen[None]):
             return
         self._input().value = ""
         self._reload()
+        self.query_one("#dgm-goals", ListView).focus()
         self.notify("Goal added.", markup=False)
         self._changed()
 
@@ -332,3 +337,16 @@ class DreamsGoalsModal(SafeModalDismissMixin, ModalScreen[None]):
         """Enter in the add input is the same action as ``a``."""
         event.stop()
         self.action_add()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Route clickable action buttons to the same keyboard actions (LIB-20)."""
+        event.stop()
+        dispatch = {
+            "dgm-add-button": self.action_add,
+            "dgm-toggle-button": self.action_toggle_searchable,
+            "dgm-remove-button": self.action_remove,
+            "dgm-close-button": self.action_close,
+        }
+        handler = dispatch.get(str(event.button.id or ""))
+        if handler is not None:
+            handler()

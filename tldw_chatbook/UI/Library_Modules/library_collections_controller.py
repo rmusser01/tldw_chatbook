@@ -1428,35 +1428,31 @@ class LibraryCollectionsController:
         self._refresh_library_collections_capture_reader()
 
     @on(Button.Pressed, ".library-collections-highlight-delete")
-    async def delete_library_collection_capture_highlight(
-        self, event: Button.Pressed
-    ) -> None:
+    async def delete_library_collection_capture_highlight(self, event: Button.Pressed) -> None:
         event.stop()
-        controller = self._library_collections_capture_controller
-        capture = self._library_collection_loaded_capture()
+        controller, capture = self._library_collections_capture_controller, self._library_collection_loaded_capture()
         highlight_id = getattr(event.button, "highlight_id", "")
         if controller is None or capture is None or not highlight_id:
             return
-        try:
-            await controller.scope_service.delete_highlight(
-                capture.identity, highlight_id
+        async def _perform() -> None:
+            try:
+                await controller.scope_service.delete_highlight(capture.identity, highlight_id)
+            except CollectionsCaptureError as exc:
+                if self._library_collection_capture_is_current(capture.identity):
+                    self._notify_library_collections_warning(exc.reason)
+                return
+            if not self._library_collection_capture_is_current(capture.identity):
+                return
+            refreshed = await self._load_library_collection_capture_highlights()
+            if not self._library_collection_capture_is_current(capture.identity):
+                return
+            self._library_collections_action_status = (
+                "Highlight deleted." if refreshed else "Highlight deleted. Highlights could not be refreshed; reopen Highlights to retry."
             )
-        except CollectionsCaptureError as exc:
-            if self._library_collection_capture_is_current(capture.identity):
-                self._notify_library_collections_warning(exc.reason)
-            return
-        if not self._library_collection_capture_is_current(capture.identity):
-            return
-        refreshed = await self._load_library_collection_capture_highlights()
-        if not self._library_collection_capture_is_current(capture.identity):
-            return
-        self._library_collections_action_status = (
-            "Highlight deleted."
-            if refreshed
-            else "Highlight deleted. Highlights could not be refreshed; reopen Highlights to retry."
-        )
-        self._library_collections_action_content = ""
-        self._refresh_library_collections_capture_reader()
+            self._library_collections_action_content = ""
+            self._refresh_library_collections_capture_reader()
+        from .library_safety_helpers import confirm_highlight_delete
+        confirm_highlight_delete(self._screen, lambda: self.run_worker(_perform()))
 
     @on(Button.Pressed, "#library-collections-freeform-note-save")
     async def save_library_collection_capture_note(

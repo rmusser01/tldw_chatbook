@@ -1388,3 +1388,36 @@ with stray left-edge border fragments), and padding 0 1 so the full
 #library-landing-canvas {
     max-width: $ds-size-96;
 }
+
+/* LIB-16: migrated tokenized Landing hub chrome from retired
+   LibraryScreen.BUNDLED_CSS so the feature sheet is the single source. */
+.library-hub-spacer {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+}
+
+.library-hub-meta {
+    color: $ds-text-muted;
+    height: auto;
+    min-height: $ds-size-0;
+    margin-top: $ds-space-1;
+}
+
+#library-hub-actions {
+    height: auto;
+    min-height: $ds-size-0;
+    margin-top: $ds-space-1;
+}
+
+Button.library-hub-action {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+}
+
+Button.library-hub-recent {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    width: $ds-width-full;
+    text-align: left;
+    content-align: left middle;
+}

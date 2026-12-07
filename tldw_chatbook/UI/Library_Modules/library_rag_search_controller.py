@@ -816,14 +816,10 @@ class LibraryRagSearchController:
         event.stop()
         query = self._safe_text(event.value, max_length=LIBRARY_RAG_QUERY_MAX_LENGTH)
         self._library_rag_query = query
-        self._library_rag_mode = "search"
+        if self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH:
+            self._library_rag_mode = "search"
         await self._select_library_rail_row(LIBRARY_ROW_BROWSE_SEARCH)
         if self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH:
-            # A dirty note editor sitting in an unresolved save conflict
-            # aborts the row switch (`_select_library_rail_row` returns
-            # early without moving `_library_selected_row_id`) -- the rail
-            # submit must not run a query against a canvas the user never
-            # actually reached, and must not record a history entry for it.
             return
         if query.strip():
             await self._start_library_rag_query()
@@ -977,13 +973,17 @@ class LibraryRagSearchController:
         await self._select_library_rail_row(LIBRARY_ROW_INGEST_MEDIA)
 
     @on(Button.Pressed, "#library-rag-mode-toggle")
+    @on(Button.Pressed, "#library-rag-switch-to-search")
     def cycle_library_rag_mode(self, event: Button.Pressed) -> None:
         """Cycle Library Search/RAG mode between keyword search and RAG answer."""
         event.stop()
-        self._library_rag_mode = (
-            "rag" if self._library_rag_mode == "search" else "search"
-        )
-        self._reset_library_rag_retrieval_state()
+        if getattr(event.button, "id", "") == "library-rag-switch-to-search":
+            self._library_rag_mode = "search"
+        else:
+            self._library_rag_mode = (
+                "rag" if self._library_rag_mode == "search" else "search"
+            )
+        self._reset_library_rag_in_flight_status()
         _sync_library_canvas(self, "search")
 
     @on(Button.Pressed, ".library-rag-scope-toggle")

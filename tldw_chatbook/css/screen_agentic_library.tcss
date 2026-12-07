@@ -1573,6 +1573,39 @@ with stray left-edge border fragments), and padding 0 1 so the full
     max-width: $ds-size-96;
 }
 
+/* LIB-16: migrated tokenized Landing hub chrome from retired
+   LibraryScreen.BUNDLED_CSS so the feature sheet is the single source. */
+.library-hub-spacer {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+}
+
+.library-hub-meta {
+    color: $ds-text-muted;
+    height: auto;
+    min-height: $ds-size-0;
+    margin-top: $ds-space-1;
+}
+
+#library-hub-actions {
+    height: auto;
+    min-height: $ds-size-0;
+    margin-top: $ds-space-1;
+}
+
+Button.library-hub-action {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+}
+
+Button.library-hub-recent {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    width: $ds-width-full;
+    text-align: left;
+    content-align: left middle;
+}
+
 
 #library-collections-reader-shell #library-canvas {
     padding: $ds-space-0;
@@ -1944,7 +1977,7 @@ with stray left-edge border fragments), and padding 0 1 so the full
 #library-collections-capture-unknown,
 #library-collections-capture-retry-warning {
     margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     text-style: bold;
 }
 
@@ -2300,7 +2333,7 @@ with stray left-edge border fragments), and padding 0 1 so the full
 }
 
 .library-notes-tree-needs-attention {
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
 }
 
 
@@ -2704,7 +2737,15 @@ with stray left-edge border fragments), and padding 0 1 so the full
 #library-skill-warnings {
     width: $ds-width-full;
     height: auto;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+}
+
+/* LIB-16: inline validation/field hint styling for Skill editor fields. */
+.library-skill-field-hint {
+    width: $ds-width-full;
+    height: auto;
+    color: $ds-text-muted;
     margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
 }
 
@@ -4037,12 +4078,20 @@ Input.library-media-speaker-input:focus {
     color: $ds-text-primary;
 }
 
-.library-rag-scope-toggle {
+#library-rag-scope-toggles {
     width: $ds-width-full;
+    height: auto;
+    min-height: $ds-size-1;
+    margin: $ds-space-0;
+    padding: $ds-space-0;
+}
+
+.library-rag-scope-toggle {
+    width: auto;
     min-width: $ds-size-0;
-    height: $ds-size-2;
-    min-height: $ds-size-2;
-    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
     padding: $ds-space-0 $ds-space-1;
     text-align: left;
     content-align: left middle;
@@ -4426,6 +4475,95 @@ LibraryIngestCanvas #library-ingest-latest-batch {
     height: auto;
     text-style: bold;
 }
+
+#library-export-error-line,
+.library-export-error-line {
+    width: $ds-width-full;
+    height: auto;
+    color: $ds-status-error-readable;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+}
+
+/* LIB-16: migrated tokenized panel rules from retired LibraryScreen.BUNDLED_CSS. */
+#library-open-chunking-lab,
+#library-chunking-selected {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    width: auto;
+    min-width: $ds-size-15;
+}
+
+#library-details-chunking-gloss {
+    height: auto;
+}
+
+#library-collection-form Input {
+    height: $ds-control-height;
+    min-height: $ds-control-height;
+    padding: $ds-space-0 $ds-space-1;
+    border: tall $ds-grid-line;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+}
+
+#library-collection-actions Button {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    padding: $ds-space-0 $ds-space-1;
+    border: none;
+    background: transparent;
+    content-align: left middle;
+}
+
+#library-notes-source-strip {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+}
+
+#library-notes-source-strip Button {
+    width: auto;
+    min-width: $ds-size-0;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    padding: $ds-space-0 $ds-space-1;
+    border: none;
+    background: transparent;
+}
+
+#library-notes-source-separator {
+    width: $ds-size-1;
+    min-width: $ds-size-1;
+    max-width: $ds-size-1;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    content-align: center middle;
+}
+
+#library-notes-authority {
+    width: $ds-width-full;
+    height: auto;
+    min-height: $ds-size-1;
+    color: $ds-text-muted;
+}
+
+#library-notes-filter-row,
+#library-notes-status-row,
+#library-note-heading,
+#library-note-title-row,
+#library-note-keywords-row,
+#library-note-context-keywords-row,
+#library-notes-create-heading {
+    layout: vertical;
+    height: auto;
+    min-height: $ds-size-0;
+}
+
+#library-notes-create-viewport {
+    height: 1fr;
+    min-height: $ds-size-0;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
 /* Library Notes panels: the workbench's row wrappers, New note, and lasting sync
    (roots, status, review and history rows). Carved verbatim from the tail of
    _library_panels.tcss on 2026-10-20 (ADR-161 spec 3.5's 2,000-line ceiling,
@@ -4613,6 +4751,14 @@ LibraryIngestCanvas #library-ingest-latest-batch {
 #library-artifacts-count {
     height: $ds-height-auto;
     color: $ds-text-muted;
+}
+#library-artifacts-degradation {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    color: $ds-status-warning-readable;
+    background: $ds-surface-raised;
+    padding: $ds-space-0 $ds-space-inset;
+    margin-bottom: $ds-space-stack;
 }
 .library-artifacts-toolbar {
     height: $ds-height-auto;

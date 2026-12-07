@@ -4222,7 +4222,8 @@ class LibraryMediaController:
         highlight_id = getattr(event.button, "highlight_id", "")
         if not media_id or not highlight_id:
             return
-        self.run_worker(self._delete_library_media_highlight(media_id, highlight_id))
+        from .library_safety_helpers import confirm_highlight_delete
+        confirm_highlight_delete(self._screen, lambda: self.run_worker(self._delete_library_media_highlight(media_id, highlight_id)))
 
     async def _delete_library_media_highlight(
         self, media_id: str, highlight_id: Any
@@ -5946,13 +5947,11 @@ class LibraryMediaController:
         self._toggle_library_media_find()
 
     def action_library_media_reader_find(self) -> None:
-        """Open (or close) the Reader's Find bar from the keyboard (task-32348).
+        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS:
+            from .library_keyboard_focus import toggle_conversation_find
 
-        The same gesture the Find button performs -- one implementation, so
-        the key can never diverge from the control (the ``check_action``
-        gate is the same reason string the button's own disabled state
-        reads).
-        """
+            toggle_conversation_find(self)
+            return
         self._toggle_library_media_find()
 
     def _toggle_library_media_find(self) -> None:

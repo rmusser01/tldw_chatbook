@@ -186,7 +186,8 @@ class PromptDeleteConfirmationModal(
             if self.request.dirty:
                 return (
                     f'The saved {artifact_label} "{display_name}" and this unsaved working copy '
-                    f"will be discarded. {recovery_copy}"
+                    "will be discarded. You can Undo from the Prompts list to restore the last "
+                    "saved version; unsaved edits will not be restored."
                 )
             return (
                 f'The saved {artifact_label} "{display_name}" will be discarded. '

@@ -1887,8 +1887,32 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                     and not is_new
                     and not self.dirty
                 )
-                with more_region:
-                    for label, widget_id, classes in (
+                more_items = (
+                    (
+                        ("Export…", "library-prompt-export", "library-canvas-action"),
+                        (
+                            "Copy Markdown",
+                            "library-prompt-copy",
+                            "library-canvas-action",
+                        ),
+                        (
+                            "Duplicate",
+                            "library-prompt-duplicate",
+                            "library-canvas-action",
+                        ),
+                        (
+                            "History",
+                            "library-prompt-more-history",
+                            "library-canvas-action",
+                        ),
+                        (
+                            "Delete",
+                            "library-prompt-delete",
+                            "library-canvas-action library-media-action-danger",
+                        ),
+                    )
+                    if is_mixin
+                    else (
                         ("Export…", "library-prompt-export", "library-canvas-action"),
                         (
                             "Copy Markdown",
@@ -1915,7 +1939,10 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                             "library-prompt-delete",
                             "library-canvas-action library-media-action-danger",
                         ),
-                    ):
+                    )
+                )
+                with more_region:
+                    for label, widget_id, classes in more_items:
                         yield Button(
                             label,
                             id=widget_id,

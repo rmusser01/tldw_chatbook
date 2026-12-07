@@ -2776,7 +2776,7 @@ def test_library_skill_name_input_css_blocks_match_prompt_name_parity():
 
         assert "#library-skill-warnings {" in text
         warnings_block = _css_block(text, "#library-skill-warnings {")
-        assert "color: $ds-status-warning;" in warnings_block
+        assert "color: $ds-status-warning-readable;" in warnings_block
 
         assert "#library-skill-trust-state.library-skill-trust-state-blocked {" in text
         blocked_state_block = _css_block(
@@ -3760,7 +3760,7 @@ async def test_skill_editor_trust_panel_renders_remediation_for_manifest_error()
         text = str(remediation.renderable)
         assert "manifest" in text.lower()
         assert "reset" in text.lower()
-        reset_button = pilot.app.query_one("#library-skills-trust-reset", Button)
+        reset_button = pilot.app.query_one("#library-skill-work-trust-reset", Button)
         assert reset_button is not None
 
 

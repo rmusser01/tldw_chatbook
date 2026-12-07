@@ -9,9 +9,11 @@ from typing import Protocol
 
 from textual import on
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Container, Horizontal
 from textual.screen import ModalScreen
 from textual.widgets import Button, Select, Static
+from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 from tldw_chatbook.Character_Chat.character_conversation_navigation import (
     CharacterRepairCandidate,
@@ -272,9 +274,11 @@ class LibraryCharacterRepairController:
         self._focus_refresh()
 
 
-class LibraryCharacterRepairDialog(ModalScreen[None]):
+class LibraryCharacterRepairDialog(SafeModalDismissMixin, ModalScreen[None]):
     """Library-owned explicit selection and two-step repair presentation."""
 
+    BINDINGS = [Binding("escape", "request_safe_cancel", "Cancel", show=False)]
+    SAFE_MODAL_CONTENT = "#library-character-repair-dialog"
     BUNDLED_CSS = """
     LibraryCharacterRepairDialog { align: center middle; }
     LibraryCharacterRepairDialog > Container {
@@ -283,7 +287,7 @@ class LibraryCharacterRepairDialog(ModalScreen[None]):
     }
     LibraryCharacterRepairDialog Select.library-character-repair-dialog-select { width: 100%; }
     LibraryCharacterRepairDialog Horizontal.library-character-repair-dialog-horizontal { height: auto; }
-    LibraryCharacterRepairDialog Button.library-character-repair-dialog-button { min-width: 14; margin-right: 1; }
+    LibraryCharacterRepairDialog Button.library-character-repair-dialog-button { min-width: 12; margin-right: 1; }
     """
 
     def __init__(
@@ -295,83 +299,42 @@ class LibraryCharacterRepairDialog(ModalScreen[None]):
         self.controller = controller
         self.context = context
         self._operation_token: object | None = None
+        self._cancel_locked: bool = False
+        self._offset_history: list[int] = [0]
 
     def compose(self) -> ComposeResult:
         with Container(id="library-character-repair-dialog"):
             yield Static("Repair saved character link", classes="dialog-title")
-            yield Static(
-                f"Historical identity: {self.controller.historical_identity_copy}",
-                id="library-character-repair-old-identity",
-            )
-            yield Select(
-                (),
-                prompt="Choose a replacement; nothing is preselected",
-                allow_blank=True,
-                id="library-character-repair-candidate",
-                classes="library-character-repair-dialog-select",
-            )
-            yield Static(
-                self.controller.status_copy,
-                id="library-character-repair-status",
-            )
-            yield Button(
-                "Next 20 characters",
-                id="library-character-repair-next",
-                disabled=True,
-                classes="library-character-repair-dialog-button",
-            )
+            yield Static(f"Historical identity: {self.controller.historical_identity_copy}", id="library-character-repair-old-identity")
+            yield Select((), prompt="Choose a replacement; nothing is preselected", allow_blank=True, id="library-character-repair-candidate", classes="library-character-repair-dialog-select")
+            yield Static(self.controller.status_copy, id="library-character-repair-status")
             with Horizontal(classes="library-character-repair-dialog-horizontal"):
-                yield Button(
-                    "Refresh",
-                    id="library-character-repair-refresh",
-                    classes="library-character-repair-dialog-button",
-                )
-                yield Button(
-                    "Repair",
-                    id="library-character-repair-apply",
-                    classes="library-character-repair-dialog-button",
-                )
-                yield Button(
-                    "Cancel",
-                    id="library-character-repair-cancel",
-                    classes="library-character-repair-dialog-button",
-                )
+                yield Button("Previous 20", id="library-character-repair-prev", disabled=True, classes="library-character-repair-dialog-button")
+                yield Button("Next 20 characters", id="library-character-repair-next", disabled=True, classes="library-character-repair-dialog-button")
+            with Horizontal(classes="library-character-repair-dialog-horizontal"):
+                yield Button("Cancel", id="library-character-repair-cancel", classes="library-character-repair-dialog-button")
+                yield Button("Refresh", id="library-character-repair-refresh", classes="library-character-repair-dialog-button")
+                yield Button("Repair", id="library-character-repair-apply", classes="library-character-repair-dialog-button")
 
     def on_mount(self) -> None:
         """Load candidates off the UI thread after controls exist."""
-
         self._start_refresh()
 
     def _set_busy(self, busy: bool, *, lock_cancel: bool = False) -> None:
-        for selector in (
-            "#library-character-repair-candidate",
-            "#library-character-repair-refresh",
-            "#library-character-repair-apply",
-            "#library-character-repair-next",
-        ):
+        self._cancel_locked = busy and lock_cancel
+        for selector in ("#library-character-repair-candidate", "#library-character-repair-refresh", "#library-character-repair-apply", "#library-character-repair-next", "#library-character-repair-prev"):
             self.query_one(selector).disabled = busy
-        self.query_one("#library-character-repair-next").disabled = (
-            busy or self.controller.next_offset is None
-        )
-        self.query_one("#library-character-repair-apply").disabled = (
-            busy or self.controller.selected_candidate is None
-        )
-        self.query_one("#library-character-repair-cancel", Button).disabled = (
-            busy and lock_cancel
-        )
+        self.query_one("#library-character-repair-prev").disabled = busy or len(self._offset_history) <= 1
+        self.query_one("#library-character-repair-next").disabled = busy or self.controller.next_offset is None
+        self.query_one("#library-character-repair-apply").disabled = busy or self.controller.selected_candidate is None
+        self.query_one("#library-character-repair-cancel", Button).disabled = self._cancel_locked
 
     def _start_refresh(self, *, offset: int = 0) -> None:
         token = object()
         self._operation_token = token
         self._set_busy(True)
-        self.query_one("#library-character-repair-status", Static).update(
-            "Refreshing authoritative repair choices…"
-        )
-        self.run_worker(
-            self._refresh_owned(token, offset=offset),
-            exclusive=False,
-            group="library-character-repair-refresh",
-        )
+        self.query_one("#library-character-repair-status", Static).update("Refreshing authoritative repair choices…")
+        self.run_worker(self._refresh_owned(token, offset=offset), exclusive=False, group="library-character-repair-refresh")
 
     async def _refresh_owned(self, token: object, *, offset: int = 0) -> None:
         try:
@@ -438,12 +401,21 @@ class LibraryCharacterRepairDialog(ModalScreen[None]):
     @on(Button.Pressed, "#library-character-repair-refresh")
     def _refresh(self, event: Button.Pressed) -> None:
         event.stop()
-        self._start_refresh()
+        self._offset_history = [0]
+        self._start_refresh(offset=0)
+
+    @on(Button.Pressed, "#library-character-repair-prev")
+    def _prev_page(self, event: Button.Pressed) -> None:
+        event.stop()
+        if len(self._offset_history) > 1:
+            self._offset_history.pop()
+            self._start_refresh(offset=self._offset_history[-1])
 
     @on(Button.Pressed, "#library-character-repair-next")
     def _next_page(self, event: Button.Pressed) -> None:
         event.stop()
         if self.controller.next_offset is not None:
+            self._offset_history.append(self.controller.next_offset)
             self._start_refresh(offset=self.controller.next_offset)
 
     @on(Button.Pressed, "#library-character-repair-apply")
@@ -457,9 +429,13 @@ class LibraryCharacterRepairDialog(ModalScreen[None]):
                 )
                 return
             button.label = "Confirm repair"
-            self.query_one("#library-character-repair-status", Static).update(
-                "Confirm the old and selected identities before applying."
+            comparison = self.controller.identity_comparison
+            msg = (
+                f"Confirm replacing {comparison[0]} with {comparison[1]}."
+                if comparison
+                else "Confirm the old and selected identities before applying."
             )
+            self.query_one("#library-character-repair-status", Static).update(msg)
             return
         token = object()
         admitted = self.controller.prepare_confirmed_repair()
@@ -511,8 +487,26 @@ class LibraryCharacterRepairDialog(ModalScreen[None]):
             # settles; restore the required recovery anchor afterward.
             self.set_timer(0.01, refresh.focus)
 
+    async def confirm_quit(self) -> bool:
+        if not self._cancel_locked:
+            return True
+        from tldw_chatbook.Widgets.quit_while_working import refuse_quit_while_working
+
+        return await refuse_quit_while_working(
+            self, "Character repair is still running."
+        )
+
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        del source
+        if self._cancel_locked:
+            return
+        self.controller.cancel_confirmation()
+        self.dismiss_safe_once(None)
+
     @on(Button.Pressed, "#library-character-repair-cancel")
     def _cancel(self, event: Button.Pressed) -> None:
         event.stop()
+        if self._cancel_locked:
+            return
         self.controller.cancel_confirmation()
-        self.dismiss(None)
+        self.dismiss_safe_once(None)

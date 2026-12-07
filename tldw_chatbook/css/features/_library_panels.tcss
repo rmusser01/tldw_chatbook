@@ -391,7 +391,7 @@
 #library-collections-capture-unknown,
 #library-collections-capture-retry-warning {
     margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     text-style: bold;
 }
 
@@ -747,7 +747,7 @@
 }
 
 .library-notes-tree-needs-attention {
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
 }
 
 .library-notes-folder-row.is-selected,
@@ -1172,7 +1172,15 @@
 #library-skill-warnings {
     width: $ds-width-full;
     height: auto;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+}
+
+/* LIB-16: inline validation/field hint styling for Skill editor fields. */
+.library-skill-field-hint {
+    width: $ds-width-full;
+    height: auto;
+    color: $ds-text-muted;
     margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
 }
 
@@ -2558,12 +2566,20 @@ Input.library-media-speaker-input:focus {
     color: $ds-text-primary;
 }
 
-.library-rag-scope-toggle {
+#library-rag-scope-toggles {
     width: $ds-width-full;
+    height: auto;
+    min-height: $ds-size-1;
+    margin: $ds-space-0;
+    padding: $ds-space-0;
+}
+
+.library-rag-scope-toggle {
+    width: auto;
     min-width: $ds-size-0;
-    height: $ds-size-2;
-    min-height: $ds-size-2;
-    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
     padding: $ds-space-0 $ds-space-1;
     text-align: left;
     content-align: left middle;
@@ -2974,4 +2990,97 @@ LibraryIngestCanvas .library-ingest-batch-header {
 LibraryIngestCanvas #library-ingest-latest-batch {
     height: auto;
     text-style: bold;
+}
+
+#library-export-error-line,
+.library-export-error-line {
+    width: $ds-width-full;
+    height: auto;
+    color: $ds-status-error-readable;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+}
+
+/* LIB-16: migrated tokenized panel rules from retired LibraryScreen.BUNDLED_CSS. */
+#library-open-chunking-lab,
+#library-chunking-selected {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    width: auto;
+    min-width: $ds-size-15;
+}
+
+#library-details-chunking-gloss {
+    height: auto;
+}
+
+#library-collection-form Input {
+    height: $ds-control-height;
+    min-height: $ds-control-height;
+    padding: $ds-space-0 $ds-space-1;
+    border: tall $ds-grid-line;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+}
+
+#library-collection-actions Button {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    padding: $ds-space-0 $ds-space-1;
+    border: none;
+    background: transparent;
+    content-align: left middle;
+}
+
+#library-notes-source-strip {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+}
+
+#library-notes-source-strip Button {
+    width: auto;
+    min-width: $ds-size-0;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    padding: $ds-space-0 $ds-space-1;
+    border: none;
+    background: transparent;
+}
+
+#library-notes-source-strip Button.-selected {
+    text-style: bold;
+}
+
+#library-notes-source-separator {
+    width: $ds-size-1;
+    min-width: $ds-size-1;
+    max-width: $ds-size-1;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    content-align: center middle;
+}
+
+#library-notes-authority {
+    width: $ds-width-full;
+    height: auto;
+    min-height: $ds-size-1;
+    color: $ds-text-muted;
+}
+
+#library-notes-filter-row,
+#library-notes-status-row,
+#library-note-heading,
+#library-note-title-row,
+#library-note-keywords-row,
+#library-note-context-keywords-row,
+#library-notes-create-heading {
+    layout: vertical;
+    height: auto;
+    min-height: $ds-size-0;
+}
+
+#library-notes-create-viewport {
+    height: 1fr;
+    min-height: $ds-size-0;
+    overflow-y: auto;
+    overflow-x: hidden;
 }

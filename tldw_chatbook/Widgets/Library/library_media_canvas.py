@@ -1041,30 +1041,9 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             # A Static defaults to 1fr inside a Horizontal and would swallow
             # the whole row, pushing the button out of view (live-verified).
             title_static.add_class("w-auto")
+            title_static.display = not bool(self.canvas.scope_line)
             yield title_static
-            sets_btn = Button(
-                "Sets",
-                id="library-media-review-sets",
-                classes="library-canvas-action",
-                compact=True,
-                tooltip="Resume, switch, or dismiss saved review sets.",
-            )
-            sets_btn.display = not select_mode
-            yield sets_btn
-        # task-32350: the applied scope, stated. The filter Input below is a
-        # draft until submitted, so it cannot be trusted to describe the
-        # rows; this line is projected from the applied scope in
-        # build_library_media_browse_state and can only ever agree with them.
-        # A state built by the legacy ``build_library_media_state`` carries no
-        # scope_line; an empty Static would just spend a row saying nothing.
-        if self.canvas.scope_line:
-            scope_row = Horizontal(id="library-media-scope-row")
-            scope_row.add_class("h-auto")
-            with scope_row:
-                # Width comes from `.library-media-scope-line` (1fr +
-                # ellipsis), not an inline style: an auto-width Static
-                # pushed its own Clear off the pane edge once the Reader
-                # narrowed Items.
+            if self.canvas.scope_line:
                 yield Static(
                     self.canvas.scope_line,
                     id="library-media-scope-line",
@@ -1079,6 +1058,15 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                         compact=True,
                         tooltip="Clear the filter and type this line states.",
                     )
+            sets_btn = Button(
+                "Sets",
+                id="library-media-review-sets",
+                classes="library-canvas-action",
+                compact=True,
+                tooltip="Resume, switch, or dismiss saved review sets.",
+            )
+            sets_btn.display = not select_mode
+            yield sets_btn
         filter_row = Horizontal(classes="ds-toolbar")
         filter_row.add_class("h-auto")
         with filter_row:
@@ -1089,7 +1077,7 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 # its first line: at the default 38-col Items pane "Filter by
                 # title, content or keyword…" rendered as "Filter by" (live,
                 # 235x52). The empty state names the full field set.
-                placeholder="Title/keyword…",
+                placeholder="Title or keyword",
                 # The placeholder is truncated by design (see above), so the
                 # long form lives here rather than nowhere.
                 tooltip="Filter by title, content or keyword",
@@ -1101,6 +1089,7 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 compact=True,
             )
             clear_filter.disabled = not bool(self.canvas.query)
+            clear_filter.display = bool(self.canvas.query)
             yield clear_filter
         if fresh_zero:
             yield Static(

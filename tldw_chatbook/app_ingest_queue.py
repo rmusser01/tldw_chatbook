@@ -2953,18 +2953,14 @@ class LibraryIngestQueueMixin:
         self._ingest_local_stt_jobs[job_id] = (generation, attempt_id)
 
     def cancel_local_ingest_job(self, job_id: str) -> bool:
-        """Request cooperative cancellation for one bound local STT attempt."""
-
+        """Request cancellation for a bound local STT or queued/parsing local job (LIB-19)."""
         binding = self._ingest_local_stt_jobs.get(job_id)
         executor = getattr(self, "_local_stt_executor", None)
         job = self.library_ingest_jobs.get_job(job_id)
-        if (
-            binding is None
-            or binding[0] <= 0
-            or executor is None
-            or job is None
-            or job.state is not IngestJobState.PARSING
-        ):
+        if binding is None:
+            from .UI.Library_Modules.library_safety_helpers import cancel_local_ingest_job_in_registry
+            return cancel_local_ingest_job_in_registry(self.library_ingest_jobs, getattr(self, "_ingest_parsed_payloads", None), self._top_up_ingest_parse_pool, job_id)
+        if binding[0] <= 0 or executor is None or job is None or job.state is not IngestJobState.PARSING:
             return False
         if not executor.cancel(binding[1]):
             return False

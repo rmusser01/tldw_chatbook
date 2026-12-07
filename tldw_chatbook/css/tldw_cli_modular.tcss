@@ -11355,6 +11355,10 @@ LibraryScreen Input:focus > .input--cursor {
     text-style: bold;
 }
 
+#library-notes-source-strip Button.-selected {
+    text-style: bold;
+}
+
 /* ===== MODULE: features/_library_notes_panels.tcss ===== */
 
 #notes-sync-authority,

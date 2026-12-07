@@ -717,6 +717,8 @@ class PromptBlockEditor(Vertical):
                 save_menu.add_class("w-18")
                 save_menu.styles.min_width = 18
                 save_menu.styles.max_width = 18
+                # LIB-09: Library owns prompt Save lifecycle when mounted as host.
+                save_menu.display = not self._host_owned_lifecycle
                 yield save_menu
 
     def on_mount(self) -> None:
@@ -1233,8 +1235,16 @@ class PromptBlockEditor(Vertical):
         """Attempt Save as Prompt and focus the first blocking field."""
         self._request_save("prompt")
 
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        """Disable embedded save_menu binding when host owns lifecycle (LIB-09)."""
+        if action == "save_menu" and self._host_owned_lifecycle:
+            return False
+        return True
+
     def action_save_menu(self) -> None:
         """Focus and open the contextual persistence menu."""
+        if self._host_owned_lifecycle:
+            return
         save_menu = self.query_one("#prompt-editor-save-menu", Select)
         if save_menu.disabled:
             return

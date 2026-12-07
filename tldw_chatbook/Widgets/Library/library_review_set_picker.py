@@ -50,7 +50,7 @@ class LibraryReviewSetPickerDialog(
     /* ID subject, not `... > Vertical`: an ancestor-scoped bare-type rule
      * would trip the CSS fast-path ratchet (275 > 274, UI latency CI). */
     #library-review-set-picker-dialog {
-        width: 72; max-height: 80%; height: auto; padding: 1 2;
+        width: 72; max-width: 96%; max-height: 90%; height: auto; padding: 1 1;
         border: tall $accent; background: $surface;
     }
     #library-review-set-picker-rows { height: auto; max-height: 20; }

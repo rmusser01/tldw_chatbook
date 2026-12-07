@@ -1700,8 +1700,9 @@ class LibraryScreen(BaseAppScreen):
     _library_stage_pick_landing: tuple[str, str] | None = None
 
     # Baseline workbench geometry so the screen renders correctly even without
-    # the app stylesheet (e.g. harness tests). The agentic-terminal TCSS uses
-    # equal-specificity selectors and takes precedence when loaded.
+    # Standalone fallback chrome when LibraryScreen is mounted outside TldwCli
+    # (e.g., harness tests without tldw_cli_modular.tcss). All live Library
+    # styles live tokenized in css/features/_library*.tcss (LIB-16).
     BUNDLED_CSS = """
     LibraryScreen #library-open-chunking-lab, LibraryScreen #library-chunking-selected { height: 1; min-height: 1; width: auto; min-width: 15; }
     LibraryScreen #library-details-chunking-gloss { height: auto; }
@@ -4180,6 +4181,8 @@ class LibraryScreen(BaseAppScreen):
         # still genuinely showing, just with its toolbar swapped out).
         """
         if self._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH:
+            if isinstance(self.focused, (Input, TextArea)):
+                return (("/", "focus search"), ("F6", "next pane"))
             return self.LIBRARY_SHORTCUTS
         if not self._library_selected_row_id:
             return self.LIBRARY_LANDING_SHORTCUTS
@@ -8827,6 +8830,12 @@ class LibraryScreen(BaseAppScreen):
             event.stop()
             event.prevent_default()
             return
+        from ..Library_Modules.library_keyboard_focus import handle_library_rag_jk_key
+
+        if handle_library_rag_jk_key(self, event.key):
+            event.stop()
+            event.prevent_default()
+            return
         if event.key in ("up", "down") and _move_library_list_row_focus(
             self.focused, event.key
         ):
@@ -8870,45 +8879,14 @@ class LibraryScreen(BaseAppScreen):
             event.key in {"/", "slash"} or getattr(event, "character", None) == "/"
         )
         if is_slash:
-            if self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS:
-                if self._conversations_state.reader_layout.items_open:
-                    try:
-                        self.query_one("#library-conversations-filter", Input).focus()
-                    except (NoMatches, QueryError):
-                        return
-                    event.stop()
-                    event.prevent_default()
-                return
-            # task-32046: on any list canvas that owns its own filter input,
-            # `/` focuses THAT filter -- the footer's "/ focus search" then
-            # lands where the user is looking, not on the rail's global
-            # search two panes away (the lead critique-#7 P1). Mirrors the
-            # Conversations branch above and the notes action below; Notes
-            # keeps its own check_action-gated path (it adds scroll-visible
-            # and a navigator-region gate). A lookup miss -- or an absent
-            # widget, e.g. the Media viewer sub-view where no list filter is
-            # mounted -- falls through to the rail-search grab, the prior
-            # behaviour.
-            canvas_filter = _LIBRARY_SLASH_CANVAS_FILTERS.get(
-                self._library_selected_row_id
+            from ..Library_Modules.library_keyboard_focus import (
+                focus_library_slash_filter,
             )
-            if canvas_filter is not None:
-                try:
-                    self.query_one(canvas_filter, Input).focus()
-                except (NoMatches, QueryError):
-                    pass
-                else:
-                    event.stop()
-                    event.prevent_default()
-                    return
-            # task-3315: this screen-wide rail-search grab predates the
-            # notes-adaptive "/" binding (library_notes_focus_filter, PR
-            # #1439) and runs BEFORE bindings dispatch, so the notes-scoped
-            # "/" could never fire -- inside the Notes Navigator with a
-            # non-text control focused, "/" jumped to the rail search
-            # instead of the notes filter (reproduced failing at dev base
-            # ebeae1440). Defer to the binding's own check_action gate so
-            # the precedence lives in exactly one place.
+
+            if focus_library_slash_filter(self):
+                event.stop()
+                event.prevent_default()
+                return
             if self.check_action("library_notes_focus_filter", ()):
                 self.action_library_notes_focus_filter()
                 event.stop()
@@ -21418,7 +21396,7 @@ class LibraryScreen(BaseAppScreen):
             )
 
     @on(Button.Pressed, "#library-rail-back-to-starter")
-    async def _return_library_rail_to_starter(self, event: Button.Pressed) -> None:
+    def _return_library_rail_to_starter(self, event: Button.Pressed) -> None:
         """Return an authoritatively empty expanded Library to Starter."""
         event.stop()
         if (
@@ -21426,17 +21404,23 @@ class LibraryScreen(BaseAppScreen):
             or self._library_onboarding_all_empty is not True
         ):
             return
-        lifecycle = return_library_lifecycle_to_starter(
-            self._library_lifecycle,
-            (LibraryContentEvidence.EMPTY,) * len(LIBRARY_CONTENT_SOURCES),
-        )
-        if lifecycle is not LibraryLifecycle.STARTER:
-            return
-        self._library_selected_row_id = ""
-        self._register_footer_shortcuts()
-        self._set_library_lifecycle(lifecycle)
-        await self.recompose()
-        self._focus_library_rail_action(f"#library-row-{LIBRARY_ROW_INGEST_MEDIA}")
+
+        async def _finish() -> None:
+            if not await self.flush_pending_work():
+                return
+            lifecycle = return_library_lifecycle_to_starter(
+                self._library_lifecycle,
+                (LibraryContentEvidence.EMPTY,) * len(LIBRARY_CONTENT_SOURCES),
+            )
+            if lifecycle is not LibraryLifecycle.STARTER:
+                return
+            self._library_selected_row_id = ""
+            self._register_footer_shortcuts()
+            self._set_library_lifecycle(lifecycle)
+            await self.recompose()
+            self._focus_library_rail_action(f"#library-row-{LIBRARY_ROW_INGEST_MEDIA}")
+
+        self.run_worker(_finish, exclusive=True, group="library_rail_starter")
 
     @on(Button.Pressed, "#library-ingest-top-button")
     async def _on_library_ingest_top_button(self, event: Button.Pressed) -> None:
@@ -22230,6 +22214,7 @@ class LibraryScreen(BaseAppScreen):
             )
         if row_id == LIBRARY_ROW_CREATE_PROMPT and self.is_mounted:
             self.call_after_refresh(self._arm_library_prompt_editor)
+            self.call_after_refresh(self._focus_library_ordinary_canvas_entry)
         if row_id == LIBRARY_ROW_CREATE_SKILL and self.is_mounted:
             self.call_after_refresh(self._arm_library_skill_editor)
             # task-424: first action in a blank create editor is always
@@ -22242,7 +22227,7 @@ class LibraryScreen(BaseAppScreen):
             LIBRARY_ROW_BROWSE_SEARCH,
             LIBRARY_ROW_INGEST_EXPORT,
             *LIBRARY_STUDY_HANDOFF_ROW_IDS,
-        }:
+        } or row_id.startswith("artifacts-"):
             self.call_after_refresh(self._focus_library_ordinary_canvas_entry)
             if self._library_emergency_stage == "canvas-only":
                 self._focus_library_ordinary_canvas_entry()
@@ -24143,7 +24128,10 @@ class LibraryScreen(BaseAppScreen):
             # TASK-34000.40 (N-33): bound only while an editor holds focus.
             return self._library_editor_save_target() is not None
         if action == "library_skill_back":
-            return self._library_skill_editor_active()
+            return (
+                self._library_skill_editor_active()
+                or self._skills_state.view == "preview"
+            )
         if action == "library_note_preview_follow_link":
             # TASK-34000.11: only with the Preview REGION itself focused and
             # the open note carrying at least one stored note link. The
@@ -24424,6 +24412,13 @@ class LibraryScreen(BaseAppScreen):
                 return True
             direction = 1 if action == "library_media_next_item" else -1
             return self._library_media_adjacent_row(direction) is not None
+        if (
+            action == "library_media_reader_find"
+            and self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS
+        ):
+            from ..Library_Modules.library_keyboard_focus import conversation_find_available
+
+            return conversation_find_available(self)
         if action in (
             "library_media_read_later",
             "library_media_use_in_console",
@@ -24542,15 +24537,6 @@ class LibraryScreen(BaseAppScreen):
             WorkbenchHelpState,
         )
 
-        # TASK-34000.40 ruling T9-h: F1 lists keys. A status-only footer entry
-        # (an empty key: "typing in field", the "after esc:" verbs, a review
-        # progress line) rendered as a keyless "- : …" row.
-        # Ruling T10-e: F1 starts from the footer the screen PAINTS --
-        # ``_library_notes_footer_shortcuts``, registered on every refresh,
-        # which is the generic set outside the Notes workflow. Reading the
-        # generic set alone listed "escape: Back" during an import whose
-        # footer said "esc cancel". The generic set's other keys follow, so
-        # F6 stays listed inside Notes too (RC-10).
         painted = tuple(
             pair for pair in self._library_notes_footer_shortcuts() if pair[0]
         )
@@ -24790,6 +24776,7 @@ class LibraryScreen(BaseAppScreen):
             self.call_after_refresh(self._focus_library_hub_entry)
 
     @on(Button.Pressed, "#library-skill-back")
+    @on(Button.Pressed, "#library-skill-builtin-back")
     async def handle_library_skill_back(self, event: Button.Pressed) -> None:
         return await self._skills_controller.handle_library_skill_back(event)
 
@@ -25055,6 +25042,7 @@ class LibraryScreen(BaseAppScreen):
         return self._skills_controller._begin_library_skill_trust_setup()
 
     @on(Button.Pressed, "#library-skills-trust-reset")
+    @on(Button.Pressed, "#library-skill-work-trust-reset")
     def handle_library_skills_trust_reset_request(self, event: Button.Pressed) -> None:
         """Arm the destructive Reset action's confirm gate (Task 5).
 
@@ -25072,10 +25060,12 @@ class LibraryScreen(BaseAppScreen):
             _sync_library_canvas(self, "skills")
 
     @on(Button.Pressed, "#library-skills-trust-reset-cancel")
+    @on(Button.Pressed, "#library-skill-work-trust-reset-cancel")
     def handle_library_skills_trust_reset_cancel(self, event: Button.Pressed) -> None:
         return self._skills_controller.handle_library_skills_trust_reset_cancel(event)
 
     @on(Button.Pressed, "#library-skills-trust-reset-confirm")
+    @on(Button.Pressed, "#library-skill-work-trust-reset-confirm")
     def handle_library_skills_trust_reset_confirm(self, event: Button.Pressed) -> None:
         return self._skills_controller.handle_library_skills_trust_reset_confirm(event)
 
@@ -32002,6 +31992,7 @@ class LibraryScreen(BaseAppScreen):
         )
 
     @on(Button.Pressed, "#library-rag-mode-toggle")
+    @on(Button.Pressed, "#library-rag-switch-to-search")
     def cycle_library_rag_mode(self, event: Button.Pressed) -> None:
         return self._rag_search_controller.cycle_library_rag_mode(event)
 
