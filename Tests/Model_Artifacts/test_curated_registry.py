@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 
+@pytest.mark.bootstrap_profile
 def test_store_root_matches_the_parakeet_adapter_value() -> None:
     """Moving the root does not orphan existing managed installs."""
     from tldw_chatbook.Local_Ingestion import parakeet_v2_artifact

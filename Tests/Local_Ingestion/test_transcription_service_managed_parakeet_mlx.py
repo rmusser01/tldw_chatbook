@@ -1595,3 +1595,50 @@ def test_cleanup_closes_every_lease_and_keeps_a_failed_one_queued(backend) -> No
     bad.fails = False
     backend.cleanup()
     assert closed == ["good", "bad"]
+
+
+def test_release_idle_retains_failed_retired_lease_and_raises(backend) -> None:
+    class _FailingLease:
+        def __init__(self) -> None:
+            self.fails = True
+            self.closed = 0
+
+        def close(self) -> None:
+            if self.fails:
+                raise OSError("unlock failed")
+            self.closed += 1
+
+    bad = _FailingLease()
+    backend._retired_parakeet_mlx_leases = [bad]
+    with pytest.raises(RuntimeError, match="retired_speech_model_lease_release_failed"):
+        backend.release_idle_managed_speech_model(1.0)
+    assert backend._retired_parakeet_mlx_leases == [bad]
+    bad.fails = False
+    assert backend.release_idle_managed_speech_model(1.0) is None
+    assert bad.closed == 1
+    assert backend._retired_parakeet_mlx_leases == []
+
+
+def test_off_manifest_stream_releases_replaced_idle_managed_lease(
+    boundary, store, hub, backend, tmp_path, monkeypatch
+) -> None:
+    pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
+    _install(store, tmp_path, pin, boundary.payloads)
+    _drive("stream", backend, DEFAULT_MODEL, tmp_path)
+    with pytest.raises(ArtifactLeaseTimeoutError):
+        _exclusive(store, pin).acquire()
+
+    off_manifest_model = SimpleNamespace(parameters=lambda: {})
+    monkeypatch.setattr(
+        ts, "parakeet_from_pretrained", lambda _name, *, dtype: off_manifest_model
+    )
+    off_manifest = backend.create_streaming_transcriber(
+        provider="parakeet-mlx", model="custom/off-manifest"
+    )
+    assert off_manifest is not None
+    assert backend._speech_model_holds == []
+    assert backend._retired_parakeet_mlx_leases == []
+    released = _exclusive(store, pin)
+    released.acquire()
+    released.release()
+    off_manifest.close()

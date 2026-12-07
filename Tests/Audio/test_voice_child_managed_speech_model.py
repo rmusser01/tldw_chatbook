@@ -437,3 +437,48 @@ def test_default_parent_resolution_leases_only_managed_parakeet_mlx(
     assert console._lease_voice_speech_model("parakeet-mlx", None) is lease
     assert console._lease_voice_speech_model("parakeet-mlx", "named/model") is lease
     assert requests == [("parakeet-mlx", "pinned/x"), ("parakeet-mlx", "named/model")]
+
+
+@pytest.mark.asyncio
+async def test_failed_lease_close_finishes_teardown_and_keeps_lease_held(
+    tmp_path: Path,
+) -> None:
+    class _FailingLease(_Lease):
+        def close(self) -> None:
+            raise OSError("unlock failed")
+
+    retired: list[bool] = []
+    device_lease = console.DeviceLease()
+    owner = console.ConsoleVoiceProcess(device_lease)
+    owner._on_retired = lambda: retired.append(True)
+    bad = _FailingLease(tmp_path.resolve())
+    owner._speech_model_lease_held = bad
+
+    evidence = await owner._close()
+    assert evidence.resources_outcome is console.AttemptCleanupOutcome.CLEAN
+    assert retired == [True]
+    assert owner._speech_model_lease_held is bad
+    assert owner.release_idle_managed_speech_model(0) == console.HANDS_FREE_SPEECH_MODEL_IN_USE
+
+
+@pytest.mark.asyncio
+async def test_stale_stop_keeps_lease_held_when_close_fails(tmp_path: Path) -> None:
+    class _FailingLease(_Lease):
+        def close(self) -> None:
+            raise OSError("unlock failed")
+
+    bad = _FailingLease(tmp_path.resolve())
+    owners: list[console.ConsoleVoiceProcess] = []
+
+    def leasing(_provider, _model):
+        owners[0]._stop.set()
+        return bad
+
+    owner = console.ConsoleVoiceProcess(
+        console.DeviceLease(), speech_model_lease=leasing
+    )
+    owners.append(owner)
+    with pytest.raises(console.VoiceProcessError, match="stale"):
+        await owner.enter(_bootstrap(), preflight=_ready, current=lambda: True)
+    assert owner._speech_model_lease_held is bad
+    assert owner.release_idle_managed_speech_model(0) == console.HANDS_FREE_SPEECH_MODEL_IN_USE

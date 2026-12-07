@@ -2598,7 +2598,10 @@ class _LegacyTranscriptionBackend:
                     loaded = _load_parakeet_mlx_from_dir(Path(directory), dtype)
             except BaseException:
                 if lease is not None:
-                    lease.close()
+                    try:
+                        lease.close()
+                    except Exception:
+                        self._retired_parakeet_mlx_leases.append(lease)
                 raise
             previous, self._parakeet_mlx_lease = self._parakeet_mlx_lease, lease
             self._parakeet_mlx_model = loaded
@@ -4374,10 +4377,7 @@ class _LegacyTranscriptionBackend:
                             logger.error(f"Failed to load model: {str(e)}")
                             return None
 
-                    if (
-                        self._parakeet_mlx_lease is None
-                        and not self._retired_parakeet_mlx_leases
-                    ):
+                    if self._parakeet_mlx_lease is None:
                         hold.release()
                         hold = None
                 # Return a streaming transcriber wrapper

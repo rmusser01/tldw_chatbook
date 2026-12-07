@@ -2728,6 +2728,7 @@ class ConsoleVoiceInputController:
         except Exception:  # noqa: BLE001 - teardown must never raise
             with self._state_lock:
                 self._retiring.discard(thread)
+                self._retire_failed = True
             logger.opt(exception=True).warning(
                 "Console dictation transcriber cleanup could not start"
             )

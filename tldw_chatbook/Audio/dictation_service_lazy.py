@@ -907,7 +907,7 @@ class LazyLiveDictationService:
 
             # Start audio recording
             if self._capture_was_cancelled():
-                self.stop_processing.set()
+                self._stop_processor()
                 self._release_speech_model_hold()
                 return False
             success = audio_svc.start_recording(callback=self._audio_callback)
@@ -1014,6 +1014,9 @@ class LazyLiveDictationService:
                     "using segment transcription instead",
                     self.transcription_provider,
                 )
+                close = getattr(candidate, "close", None)
+                if callable(close):
+                    close()
                 candidate = None
             self.streaming_transcriber = candidate
 

@@ -18,7 +18,10 @@ if TYPE_CHECKING:
 
 #: A descriptor that names this value runs on any platform.
 _ANY_PLATFORM = "unassigned"
-_OS_ALIASES = {"darwin": {"darwin", "macos"}, "windows": {"windows", "win32"}}
+_OS_ALIASES = (
+    {"darwin", "macos"},
+    {"windows", "win32"},
+)
 _MACHINE_ALIASES = (
     {"arm64", "aarch64"},
     {"x86-64", "x86_64", "amd64", "x64"},
@@ -58,7 +61,7 @@ def descriptor_supports_platform(
         machine = host_machine if machine is None else machine
     system = system.casefold()
     machine = machine.casefold()
-    systems = _OS_ALIASES.get(system, {system})
+    systems = next((group for group in _OS_ALIASES if system in group), {system})
     machines = next(
         (group for group in _MACHINE_ALIASES if machine in group), {machine}
     )

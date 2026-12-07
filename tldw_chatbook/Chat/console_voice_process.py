@@ -405,9 +405,7 @@ class ConsoleVoiceProcess:
             finally:
                 self._speech_model_leasing = False
             if self._stop.is_set():
-                self._speech_model_lease_held = None
-                if model_lease is not None:
-                    model_lease.close()
+                self._settle_speech_model_lease(child_gone=True)
                 raise VoiceProcessError("stale")
             self.process = self._popen(
                 [sys.executable, "-m", "tldw_chatbook.Audio.voice_process_entry"],
@@ -1127,7 +1125,10 @@ class ConsoleVoiceProcess:
         lease = self._speech_model_lease_held
         if lease is None or not child_gone:
             return
-        lease.close()
+        try:
+            lease.close()
+        except Exception:  # noqa: BLE001 - finish teardown; keep held so Backup fails closed
+            return
         self._speech_model_lease_held = None
 
     async def _close(self):
