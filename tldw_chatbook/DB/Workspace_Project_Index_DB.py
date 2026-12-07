@@ -342,7 +342,10 @@ class WorkspaceProjectIndexDB(SQLiteStoreKernel):
                         mode = Path(f"{self.db_path}{suffix}").lstat().st_mode
                     except FileNotFoundError:
                         continue
-                    if stat.S_IMODE(mode) not in (0o400, 0o600):
+                    if not stat.S_ISREG(mode) or stat.S_IMODE(mode) not in (
+                        0o400,
+                        0o600,
+                    ):
                         raise ValueError("index_cache_permissions")
             return connect_private_sqlite(
                 OWNER_ID, self.db_path, read_only=True, must_exist=True

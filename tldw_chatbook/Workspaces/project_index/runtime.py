@@ -229,7 +229,9 @@ class _AdmittedStoreFactory:
     def unconfigured_cache_bytes(self, key):
         """Account for retained binding generations without creating the current one."""
         group = self._checked_path(key).parent.parent
-        if not group.exists():
+        try:
+            group.lstat()
+        except FileNotFoundError:
             return 0
         verify_trusted_directory(group, allow_shared_sticky=False)
         return binding_bytes(group)

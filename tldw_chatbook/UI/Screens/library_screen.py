@@ -21551,15 +21551,10 @@ class LibraryScreen(BaseAppScreen):
             workspace = self._notes_state.file_notes_workspace
             retained_switch = False
             try:
-                database_shell = self.query_one(
-                    ".library-notes-route", LibraryAdaptiveReaderShell
-                )
+                database_shell = self.query_one(".library-notes-route", LibraryAdaptiveReaderShell)
             except (NoMatches, QueryError):
                 await self.recompose()
-                self.call_after_refresh(
-                    self._restore_library_notes_authority_focus,
-                    "database",
-                )
+                self.call_after_refresh(self._restore_library_notes_authority_focus, "database")
             else:
                 if workspace is not None:
                     workspace.display = False
@@ -21568,8 +21563,7 @@ class LibraryScreen(BaseAppScreen):
                 self._sync_library_notes_reader_layout_from_shell()
                 self._restore_library_notes_authority_focus("database")
                 retained_switch = True
-            # The remounted Items list can receive a wheel before its first
-            # after-refresh focus sample. Let that scroll supersede this receipt.
+            # Let a wheel before the first after-refresh focus sample supersede this receipt.
             self._notes_controller._install_library_notes_scroll_observers()
             receipt = self._notes_state.browse_return_receipt
             items_focus = self._notes_state.source_return_items_focus

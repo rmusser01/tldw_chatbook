@@ -2175,10 +2175,8 @@ FINAL_ANSWER = "MOBILE_AGENT_ROUND_TRIP_COMPLETE"
 async def main() -> None:
     from Tests.console_provider_doubles import AgentModeGateway
     from tldw_chatbook import app as app_module
-    from tldw_chatbook.config import save_setting_to_cli_config
     from tldw_chatbook.Web_Server.mobile_service import MobileChatService
 
-    assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
     data_dir = Path(sys.argv[1])
     gateway = AgentModeGateway()
     service = MobileChatService(data_dir=data_dir, provider_gateway=gateway)

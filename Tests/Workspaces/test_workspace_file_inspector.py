@@ -655,10 +655,16 @@ def test_root_descriptor_is_closed_when_fstat_fails(
             return None
         return real_close(fd)
 
+    fake_os = SimpleNamespace(
+        **{
+            **vars(os),
+            "open": _fake_open,
+            "fstat": _fake_fstat,
+            "close": _fake_close,
+        }
+    )
     with monkeypatch.context() as mp:
-        mp.setattr(file_inspector.os, "open", _fake_open)
-        mp.setattr(file_inspector.os, "fstat", _fake_fstat)
-        mp.setattr(file_inspector.os, "close", _fake_close)
+        mp.setattr(file_inspector, "os", fake_os)
         result = inspector.list_directory(scope)
 
     assert result.error_code == "binding_changed"
