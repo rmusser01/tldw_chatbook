@@ -258,6 +258,8 @@ def sync_file_notes_delete_confirmation_ui(workspace: Any, relative_path: str) -
     delete.refresh(layout=True)
     for cancel in workspace.query("#file-notes-delete-cancel"):
         cancel.set_class(not confirmed, "hidden")
+        cancel.disabled = not confirmed
+        cancel.can_focus = confirmed
         cancel.display = confirmed
     for copy in workspace.query("#file-notes-delete-confirm-copy"):
         copy.update(

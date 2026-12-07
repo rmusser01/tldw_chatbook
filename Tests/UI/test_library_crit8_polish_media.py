@@ -275,7 +275,7 @@ async def test_reader_status_names_the_conversation_not_its_uuid(
         status = str(
             reader.query_one("#library-conversation-reader-status", Static).renderable
         )
-        assert status.startswith("Loaded Alpha planning · 1 of 1 messages")
+        assert status.startswith("Loaded Alpha planning · 1 of 1 message")
         assert "chat-a" not in status
 
 
