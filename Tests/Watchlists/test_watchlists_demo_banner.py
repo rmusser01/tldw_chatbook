@@ -10,9 +10,9 @@ import tomllib
 from contextlib import asynccontextmanager
 
 import pytest
-from Tests.private_profile import private_profile_test
 from textual.widgets import Button
 
+from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import DestinationHarness
 from tldw_chatbook.UI.Screens.watchlists_collections_screen import (

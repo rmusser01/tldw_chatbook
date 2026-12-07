@@ -15,7 +15,7 @@ updated_date: 2026-12-07 21:51
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-PR #4037's Dev smoke job selected four Tests/Watchlists files and 149 of their tests failed with RecoveryRequired('raw_source_selection_changed'), the same locally on dev a5d53f5798 and 6c52973283. A whole-directory sweep found the same failure in 15 more files: 265 failed and 785 passed. All of these build the app through Tests/UI/app_factory.py, whose contract (ADR-126, TASK-36381) requires @private_profile_test or bootstrap_profile. They carried neither, so load_settings() hit the per-test config redirect and refused. No CI lane runs these files, so the red went unnoticed until a PR selected them as affected.
+PR #4037's Dev smoke job selected four Tests/Watchlists files and 149 of their tests failed with RecoveryRequired('raw_source_selection_changed'), the same locally on dev a5d53f5798 and 6c52973283. With those four fixed, a whole-directory sweep found RecoveryRequired in 12 more files: 265 failed and 785 passed. All of these build the app through Tests/UI/app_factory.py, whose contract (ADR-126, TASK-36381) requires @private_profile_test or bootstrap_profile. They carried neither, so load_settings() hit the per-test config redirect and refused. No CI lane runs these files, so the red went unnoticed until a PR selected them as affected.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -38,7 +38,7 @@ PR #4037's Dev smoke job selected four Tests/Watchlists files and 149 of their t
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Test-only, 15 files under Tests/Watchlists.
+Test-only, 17 files under Tests/Watchlists: the 16 that raised RecoveryRequired, plus bulk_source_authoring, which already ran on bootstrap_profile but wrote config.
 
 - `bootstrap_profile` on the whole file: artifacts_pane, artifacts_selection_in_place, artifacts_script_selection_in_place, briefing_presets_ui, artifacts_refresh_states, layout_hysteresis_probe, cold_read_swap, pagination, sources_pane, startup_reconcile, kept_briefings_modal.
 - `bootstrap_profile` plus a stub of `watchlists_collections_screen.save_region_layout` where rail or region toggles only force a rebuild:
@@ -54,8 +54,8 @@ Test-only, 15 files under Tests/Watchlists.
 - `_press_generate` and `_press_cast` (artifacts_pane) query their table with `query(...)` and treat an empty result as not yet, bounded by their 20 s deadline.
 
 Evidence, `Tests/Watchlists` at `-n 6`:
-- Before: 265 failed and 785 passed, all RecoveryRequired.
+- Before, on the four original files: 139 failed / 32 passed and 4 failed / 24 passed. Then, with those four fixed, across the directory: 265 failed / 785 passed. RecoveryRequired accounted for all of the 265 except 7 (artifacts_pane 4, runs_pane 2, pane_filter_in_place 1).
 - After, two runs: 19 failed / 1031 passed and 21 failed / 1029 passed, with zero RecoveryRequired.
-- The 11 tests that fail in both runs are deterministic dev reds that RecoveryRequired had hidden, two of them in files this change does not touch (runs_pane, pane_filter_in_place). TASK-45546 owns them.
-- The rest vary between runs (pagination, collections_screen, artifacts_pane). TASK-45545 owns them, and a CI lane for the directory.
+- 11 tests fail in both runs. They are deterministic dev reds, most of which RecoveryRequired had hidden; two sit in files this change does not touch (runs_pane, pane_filter_in_place). They are filed as a follow-up.
+- The rest vary between runs (pagination, collections_screen, artifacts_pane) and mostly pass alone. They are filed as a follow-up with a CI lane for the directory.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

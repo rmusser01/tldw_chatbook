@@ -38,9 +38,9 @@ import os
 from pathlib import Path
 
 import pytest
-from Tests.private_profile import private_profile_test
 import tomllib
 
+from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import DestinationHarness
 from tldw_chatbook.config import get_cli_setting, save_setting_to_cli_config
