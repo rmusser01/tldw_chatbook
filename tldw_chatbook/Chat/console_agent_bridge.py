@@ -255,7 +255,6 @@ from tldw_chatbook.config import (
     load_settings as load_settings,
 )
 
-from tldw_chatbook.Chat.console_agent_skills import _BridgeSkillRunner as _BridgeSkillRunner
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB, _CHANGE_REVIEW_LIST_RUNS_SOURCE
 from tldw_chatbook.DB.base_db import operation_owned_connection
 from tldw_chatbook.Workspaces.change_review_consent import SkippedReviewRoot
@@ -10022,3 +10021,13 @@ _CONSOLE_PRESENTATION_HELPER_SOURCES = tuple(
 _CHANGE_REVIEW_MARKER_HELPER_SOURCE = _CONSOLE_PRESENTATION_HELPER_SOURCES[0]
 _CONSOLE_PREVIEW_KILL_SOURCE = _CONSOLE_PRESENTATION_HELPER_SOURCES[1]
 _CONSOLE_PREVIEW_APP_KILL_SOURCE = _CONSOLE_PRESENTATION_HELPER_SOURCES[2]
+
+
+def __getattr__(name: str) -> Any:
+    """Defer skill-runner module import off the ADR-097 UI-ready boot path."""
+    if name == "_BridgeSkillRunner":
+        from tldw_chatbook.Chat.console_agent_skills import _BridgeSkillRunner
+
+        globals()["_BridgeSkillRunner"] = _BridgeSkillRunner
+        return _BridgeSkillRunner
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

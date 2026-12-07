@@ -140,6 +140,7 @@ from .skill import (
     ConsoleSkillController,
     _sync_console_skill_popup,
     _take_ran_skills_command_draft,
+    show_skill_cost_report,
 )
 from .transcript import ConsoleChangeReviewProjection
 from .video import ConsoleVideoController, resolve_external_video_opener
@@ -1688,6 +1689,7 @@ def build_console_controllers(
         set_task_resume_state=lambda state: screen.set_task_resume_state(state),
         current_chat_controller=lambda: screen._console_chat_controller,
         take_ran_command_draft=partial(_take_ran_skills_command_draft, screen),
+        show_skill_cost_report=partial(show_skill_cost_report, screen),
     )
 
     #: Workspace policy, lifecycle, resume, scope, and conversation-browser

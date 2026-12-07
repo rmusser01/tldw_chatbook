@@ -739,6 +739,10 @@ class ConsoleProviderStreamSignals:
     before_provider_dispatch: Callable[[], Awaitable[None]] | None = field(
         default=None, repr=False, kw_only=True
     )
+    # Manual $skill usage observer invoked once dispatch actually starts (TASK-38931).
+    skill_use_observer: Callable[[], None] | None = field(
+        default=None, repr=False, kw_only=True
+    )
     # Usage for the provider call currently in flight. Key-merged, because a
     # single Anthropic call splits its usage across two SSE chunks
     # (message_start carries the input/cache buckets, message_delta the

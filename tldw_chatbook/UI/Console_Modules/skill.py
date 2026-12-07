@@ -40,6 +40,7 @@ class ConsoleSkillController:
         set_task_resume_state: Callable[[TaskResumeState], None],
         current_chat_controller: Callable[[], Any | None],
         take_ran_command_draft: Callable[[], None] = lambda: None,
+        show_skill_cost_report: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         """Bind the live app and narrow screen/controller callbacks.
 
@@ -62,6 +63,7 @@ class ConsoleSkillController:
         self._set_task_resume_state = set_task_resume_state
         self._current_chat_controller = current_chat_controller
         self._take_ran_command_draft = take_ran_command_draft
+        self._show_skill_cost_report = show_skill_cost_report
         self._console_skill_candidates: tuple[SkillCommandCandidate, ...] = ()
         #: The newest discovery started; an older one never publishes over it.
         self._console_skill_refresh_serial = 0
@@ -212,12 +214,15 @@ class ConsoleSkillController:
         return text, ""
 
     async def _console_command_skills(self, parse: CommandParse) -> None:
-        """List trusted skills or show the static ``$name`` run hint.
+        """List trusted skills, open ``/skill-cost``, or show the ``$name`` hint.
 
         Listing is the command having run, so "/skills" leaves the composer
         (TASK-33628.20); ``/skills <name>`` asks for ``$name`` instead and
         keeps its text to be corrected.
         """
+        if parse.name == SKILL_COST_COMMAND and self._show_skill_cost_report is not None:
+            await self._show_skill_cost_report()
+            return
         args = parse.args.strip()
         if not args:
             # It cannot be refused (an empty list is still a list), so it
@@ -589,18 +594,13 @@ def _capture_console_skill_discovery(controller: Any) -> Callable[[], bool] | No
     return current
 
 
-async def dispatch_skill_command(screen: Any, parse: CommandParse) -> None:
-    """Handle the two read-only Console skill commands."""
-    if parse.name == SKILL_COST_COMMAND:
-        await show_skill_cost_report(screen)
-    else:
-        await screen._skill._console_command_skills(parse)
-
-
 async def show_skill_cost_report(screen: Any) -> None:
     """Open the report only while its originating chat and binding are visible."""
     from ...Backup_Recovery.bootstrap import RecoveryRequired
-    from ...Chat.console_configuration_preparation import _ready_published_plugin
+    from ...Chat.console_configuration_preparation import (
+        _ready_attribute,
+        _ready_published_plugin,
+    )
     from ...Chat.console_skill_cost_report import (
         format_skill_cost_report,
         skill_report_scope,
@@ -612,15 +612,18 @@ async def show_skill_cost_report(screen: Any) -> None:
         SkillManagementDestination,
     )
     from ..Navigation.main_navigation import NavigateToScreen
+    from .command_draft import take_ran_command_draft
     from .command_handoff import refuse_if_chat_changed
 
     if refuse_if_chat_changed(SKILL_COST_COMMAND):
+        return
+    if isinstance(screen.app.screen, ConsoleSkillCostModal):
         return
     store = screen._ensure_console_chat_store()
     session = store._session_or_raise(store.active_session_id)
     scope = skill_report_scope(session)
     active_epoch = store.active_session_epoch()
-    screen._clear_console_composer_draft()
+    take_ran_command_draft(screen)
     catalog = (
         {} if session.ephemeral else await screen._skill._fetch_console_skill_context()
     )
@@ -646,7 +649,16 @@ async def show_skill_cost_report(screen: Any) -> None:
     else:
         config = screen.app_instance.app_config
         disabled = (config.get("skills") or {}).get("disabled_builtins")
-        local_skills = vars(screen.app_instance).get("_local_skills_service")
+        skills_scope = _ready_attribute(
+            screen.app_instance, "skills_scope_service", "_skills_scope_service"
+        )
+        local_skills = (
+            _ready_attribute(skills_scope, "local_service")
+            if skills_scope is not None
+            else None
+        ) or _ready_attribute(
+            screen.app_instance, "local_skills_service", "_local_skills_service"
+        )
         try:
             plugin_service = _ready_published_plugin(local_skills, screen.app_instance)
             components = (

@@ -3566,7 +3566,7 @@ class ConsoleCompactionPreflight:
                 ),
             )
         self.read_controller__context_accounting_by_session()[session_id] = accounting
-        if skill_scope is not None:
+        if skill_scope is not None and assessment_sink is None:
             record_skill_cost(owner, skill_scope, accounting, native=bool(surface.tools))
         mandatory_tokens = (
             prepared_before.accounting.non_compactable_tokens

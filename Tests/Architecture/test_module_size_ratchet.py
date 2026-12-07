@@ -87,7 +87,9 @@ _BUDGETS: dict[str, int] = {
     # (+2), exact. A run without a Retry start clears the held turn's shared one.
     # 2026-12-05, TASK-33621.235 (growth only): 1169 -> 1197 (+28), exact. A
     # recovery Retry that fails before provider entry keeps its card.
-    "tldw_chatbook/Chat/console_agent_reply.py": 1197,
+    # 2026-12-07, TASK-38931 (PR #3736): 1197 -> 1199 (+2), exact. Fires
+    # manual $skill use observer once agent provider dispatch starts.
+    "tldw_chatbook/Chat/console_agent_reply.py": 1199,
     # 2026-12-03, TASK-43744 review (owner rule: raise by the change's own
     # lines; dev 6b4da075a2 measures exactly its row): the generation and
     # context writes run through run_owned_db_call, 788 + 4 = 792.
@@ -1597,7 +1599,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-07, TASK-33620.1 (PR #3739 rebased onto dev 6c52973283):
     # 4007 -> 4008 (+1), exact measurement.
     # 2026-12-09, PR #4035 (controlled audio ownership console wiring): +41 -> 4,049.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4049,
+    # TASK-38931 adds the skill report callback (+2).
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4051,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1631,7 +1634,10 @@ _BUDGETS: dict[str, int] = {
     # write to the agent bridge.
     # 2026-12-05, dev ratchet catch-up (PR #3973, rebased onto dev
     # 93a831b28e): 8,458 -> 8,459, dev's exact measurement.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8459,
+    # 2026-12-07, TASK-38931 (PR #3736 rebased onto dev a5d53f5798):
+    # 8459 -> 8420 (-39), exact. Moves trace-binding helper to
+    # console_trace_provenance.py and adds prepared/skill observers.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8420,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,

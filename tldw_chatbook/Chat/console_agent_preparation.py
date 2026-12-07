@@ -2340,7 +2340,7 @@ def _prepare_native_reply(
                     }
                 )
             )
-            if self._skills_service is not None
+            if planning is None and self._skills_service is not None
             else ()
         )
 
