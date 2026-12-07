@@ -687,12 +687,18 @@ async def test_library_empty_state_reports_empty_with_next_action():
         library = _active_destination_screen(host)
         await _wait_for_selector(library, pilot, "#library-canvas-landing")
 
-        visible_text = " ".join(
-            [
-                *(str(widget.renderable) for widget in library.query(Static)),
-                *(str(button.label) for button in library.query(Button)),
-            ]
-        )
+        # The landing mounts before the source snapshot loads and reads
+        # "Notes (…)" until it does, so wait for the counts, not the canvas.
+        for _ in range(100):
+            visible_text = " ".join(
+                [
+                    *(str(widget.renderable) for widget in library.query(Static)),
+                    *(str(button.label) for button in library.query(Button)),
+                ]
+            )
+            if "Notes (0)" in visible_text:
+                break
+            await pilot.pause(0.05)
 
     assert "Notes (0)" in visible_text
     assert "Media (0)" in visible_text
