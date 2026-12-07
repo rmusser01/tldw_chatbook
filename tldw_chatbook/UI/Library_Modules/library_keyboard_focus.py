@@ -8,6 +8,7 @@ from textual.css.query import NoMatches, QueryError
 from textual.widget import Widget
 from textual.widgets import Button, Input
 
+from tldw_chatbook.Library.library_rail_state import LibraryLifecycle
 from tldw_chatbook.Library.library_shell_state import (
     LIBRARY_ROW_BROWSE_COLLECTIONS,
     LIBRARY_ROW_BROWSE_CONVERSATIONS,
@@ -19,7 +20,6 @@ from tldw_chatbook.Library.library_shell_state import (
     LIBRARY_ROW_CREATE_SKILL,
     LIBRARY_ROW_INGEST_EXPORT,
     LIBRARY_ROW_INGEST_MEDIA,
-    LibraryLifecycle,
 )
 from tldw_chatbook.UI.Library_Modules.screen_constants import (
     LIBRARY_STUDY_HANDOFF_ROW_IDS,
