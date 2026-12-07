@@ -53,6 +53,7 @@ __all__ = [
     "LibraryPaneVisibilityChanged",
     "PaneToggleRequested",
     "resolve_adaptive_workbench_focus_targets",
+    "resolve_library_workbench_focus_targets",
 ]
 
 LIBRARY_ARROW_UPPER_POSITION_RATIO = ARROW_UPPER_POSITION_RATIO
@@ -242,11 +243,26 @@ def resolve_library_workbench_focus_targets(
         controller = screen._artifacts_controller
         if controller is not None and controller.shell is not None:
             return controller.shell.workbench_focus_targets()
+    file_notes_active = (
+        callable(getattr(screen, "_file_notes_active", None))
+        and screen._file_notes_active()
+    )
     notes_prefs = (
         getattr(getattr(screen, "_notes_state", None), "file_notes_reader_preferences", None)
-        if callable(getattr(screen, "_file_notes_active", None))
-        and screen._file_notes_active()
+        if file_notes_active
         else getattr(getattr(screen, "_notes_state", None), "reader_preferences", None)
+    )
+    notes_targets = (
+        (
+            screen._NOTES_WORKBENCH_FOCUS_TARGETS[0],
+            WorkbenchPaneTarget(
+                "file-notes-navigator",
+                ("file-notes-tree", "file-notes-search"),
+            ),
+            *screen._NOTES_WORKBENCH_FOCUS_TARGETS[2:],
+        )
+        if file_notes_active and len(screen._NOTES_WORKBENCH_FOCUS_TARGETS) >= 2
+        else screen._NOTES_WORKBENCH_FOCUS_TARGETS
     )
     adaptive_map = {
         LIBRARY_ROW_BROWSE_MEDIA: (
@@ -261,8 +277,8 @@ def resolve_library_workbench_focus_targets(
             screen._CONVERSATION_WORKBENCH_FOCUS_TARGETS,
             getattr(getattr(screen, "_conversations_state", None), "reader_preferences", None),
         ),
-        LIBRARY_ROW_BROWSE_NOTES: (screen._NOTES_WORKBENCH_FOCUS_TARGETS, notes_prefs),
-        LIBRARY_ROW_CREATE_NOTE: (screen._NOTES_WORKBENCH_FOCUS_TARGETS, notes_prefs),
+        LIBRARY_ROW_BROWSE_NOTES: (notes_targets, notes_prefs),
+        LIBRARY_ROW_CREATE_NOTE: (notes_targets, notes_prefs),
         LIBRARY_ROW_BROWSE_PROMPTS: (
             screen._PROMPTS_WORKBENCH_FOCUS_TARGETS,
             getattr(getattr(screen, "_prompts_state", None), "reader_preferences", None),

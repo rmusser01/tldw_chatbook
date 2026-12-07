@@ -235,8 +235,7 @@ class LibraryCollectionsController:
     # -- moved bodies (byte-for-byte; see module docstring) ---------------
 
     def _sync_library_collections_reader_layout_from_shell(
-        self,
-        priority: Literal["library", "items"] | None = None,
+        self, priority: Literal["library", "items"] | None = None, *, keep_filters: bool = True
     ) -> None:
         """Resolve the settled Collections shell and patch it in place."""
         try:
@@ -266,7 +265,7 @@ class LibraryCollectionsController:
         if not (previous.reader_width or previous.library_width or previous.items_width):
             previous = None
         layout = self._resolve_library_collections_reader_layout(
-            width, previous=previous, priority=priority
+            width, previous=previous, priority=priority, keep_filters=keep_filters
         )
         shell.sync_layout(layout)
         self._library_collections_reader_layout = layout
@@ -277,10 +276,11 @@ class LibraryCollectionsController:
         *,
         previous: AdaptiveReaderEffectiveLayout | None = None,
         priority: Literal["library", "items"] | None = None,
+        keep_filters: bool = True,
     ) -> AdaptiveReaderEffectiveLayout:
         """Resolve the Collections reader layout for ``width`` shell cells."""
         capture_controller = self._library_collections_capture_controller
-        if priority is None and self._library_collections_filters_open and previous is not None and previous.items_open:
+        if priority is None and keep_filters and self._library_collections_filters_open and self._library_collections_reader_preferences.items_open and previous is not None and previous.items_open:
             priority = "items"
         return resolve_adaptive_reader_layout(
             width,
@@ -676,7 +676,7 @@ class LibraryCollectionsController:
             self._library_collections_reader_layout = dataclasses.replace(
                 layout, priority_pane=None
             )
-            self._sync_library_collections_reader_layout_from_shell()
+            self._sync_library_collections_reader_layout_from_shell(keep_filters=False)
 
     @on(Button.Pressed, ".library-collections-scope-row")
     async def select_library_collection_capture_scope(

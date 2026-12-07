@@ -259,6 +259,11 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
             candidates = self.query(selector)
             if not candidates or candidates.first().disabled:
                 selector = "#library-skill-mode-trust"
+        elif self.mode == "editor":
+            selector = f"#library-skill-mode-{self.reader_mode}"
+            candidates = self.query(selector)
+            if not candidates or candidates.first().disabled:
+                selector = "#library-skill-mode-overview"
         else:
             return
         candidates = self.query(selector)

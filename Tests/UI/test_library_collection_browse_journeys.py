@@ -243,7 +243,6 @@ async def test_failed_saved_search_page_keeps_rows_and_visible_retry(monkeypatch
     async with host.run_test(size=(80, 24)) as pilot:
         screen = await _open(host, pilot)
         await _show_pane(screen, host, pilot, "library")
-        original = scope.list_saved_searches
         first = screen._collections_state.saved_searches
 
         async def fail(page, size=20):

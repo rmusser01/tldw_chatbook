@@ -368,3 +368,150 @@ def test_lib06_export_media_quality_helper_never_promises_binary_files() -> None
         note = media_quality_helper_copy(quality)
         assert "text and keywords only" in note.lower()
         assert "not included" in note.lower()
+
+
+def test_collections_filters_open_respects_user_collapse_and_narrow_capture_pick() -> None:
+    """PR #4023 review: filter-open promotion never overrides grip collapse or narrow pick."""
+    import dataclasses
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Library_Modules.library_collections_controller import (
+        LIBRARY_COLLECTIONS_READER_PROFILE,
+        LibraryCollectionsController,
+    )
+    from tldw_chatbook.Utils.adaptive_reader_state import (
+        AdaptiveReaderLayoutPreferences,
+        resolve_adaptive_reader_layout,
+    )
+
+    prefs = AdaptiveReaderLayoutPreferences(library_open=True, items_open=True)
+    capture_ctrl = SimpleNamespace(state=SimpleNamespace(selected_identity="cap-1"))
+    stub = SimpleNamespace(
+        _library_collections_capture_controller=capture_ctrl,
+        _library_collections_filters_open=True,
+        _library_collections_reader_preferences=prefs,
+    )
+    resolve = LibraryCollectionsController._resolve_library_collections_reader_layout
+
+    # 1. Explicit user collapse via grip (items_open=False) must be respected even with Filters open.
+    wide_prev = resolve_adaptive_reader_layout(
+        160, prefs, LIBRARY_COLLECTIONS_READER_PROFILE, reader_has_item=True
+    )
+    assert wide_prev.items_open and wide_prev.reader_width > 0
+    stub._library_collections_reader_preferences = AdaptiveReaderLayoutPreferences(
+        library_open=True, items_open=False
+    )
+    collapsed = resolve(stub, 160, previous=wide_prev, priority=None)
+    assert not collapsed.items_open
+
+    # 2. Narrow viewport (80 cols) with Items holding the stage:
+    #    - Refresh/Clear while Filters open (keep_filters=True) keeps Items on stage.
+    stub._library_collections_reader_preferences = AdaptiveReaderLayoutPreferences(
+        library_open=True, items_open=True
+    )
+    narrow_items = resolve_adaptive_reader_layout(
+        80,
+        stub._library_collections_reader_preferences,
+        LIBRARY_COLLECTIONS_READER_PROFILE,
+        priority="items",
+        reader_has_item=True,
+    )
+    assert narrow_items.items_open and narrow_items.reader_width == 0
+    kept = resolve(stub, 80, previous=narrow_items, priority=None)
+    assert kept.items_open and kept.reader_width == 0
+
+    #    - Picking a capture clears priority_pane=None and passes keep_filters=False; reader takes stage.
+    after_pick_prev = dataclasses.replace(narrow_items, priority_pane=None)
+    picked = resolve(
+        stub, 80, previous=after_pick_prev, priority=None, keep_filters=False
+    )
+    assert not picked.items_open and picked.reader_width > 0
+
+
+def test_lib04_resolve_library_workbench_focus_targets_matches_file_notes_shell() -> None:
+    """PR #4023 review: Folder files matches #library-file-notes-reader-shell's items pane."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_NOTES
+    from tldw_chatbook.Widgets.Library.library_adaptive_reader_shell import (
+        LibraryAdaptiveReaderShell,
+    )
+
+    notes_targets = (
+        WorkbenchPaneTarget("library-rail", ("library-rail-item",)),
+        WorkbenchPaneTarget("library-canvas", ("library-notes-filter",)),
+        WorkbenchPaneTarget("library-note-work-pane", ("library-note-save",)),
+    )
+    fallback = (WorkbenchPaneTarget("library-rail", ("library-rail-item",)),)
+    fake_shell = SimpleNamespace(
+        is_mounted=True,
+        display=True,
+        library=SimpleNamespace(display=False),
+        library_grip=SimpleNamespace(display=True, id="file-notes-library-grip"),
+        items=SimpleNamespace(id="file-notes-navigator", display=False),
+        items_grip=SimpleNamespace(display=True, id="file-notes-items-grip"),
+    )
+    screen = SimpleNamespace(
+        _library_selected_row_id=LIBRARY_ROW_BROWSE_NOTES,
+        _artifacts_controller=None,
+        _file_notes_active=lambda: True,
+        _notes_state=SimpleNamespace(
+            file_notes_reader_preferences=SimpleNamespace(
+                library_open=True, items_open=True
+            )
+        ),
+        _MEDIA_WORKBENCH_FOCUS_TARGETS=fallback,
+        _COLLECTIONS_WORKBENCH_FOCUS_TARGETS=fallback,
+        _CONVERSATION_WORKBENCH_FOCUS_TARGETS=fallback,
+        _NOTES_WORKBENCH_FOCUS_TARGETS=notes_targets,
+        _PROMPTS_WORKBENCH_FOCUS_TARGETS=fallback,
+        _SKILLS_WORKBENCH_FOCUS_TARGETS=fallback,
+        _WORKBENCH_FOCUS_TARGETS=fallback,
+        query=lambda cls: (fake_shell,) if cls is LibraryAdaptiveReaderShell else (),
+    )
+    resolved = resolve_library_workbench_focus_targets(screen)
+    assert resolved[0].pane_id == "file-notes-library-grip"
+    assert resolved[1].pane_id == "file-notes-items-grip"
+
+
+def test_skill_work_pane_restore_workflow_focus_covers_overview_mode() -> None:
+    """PR #4023 review: overview/edit/files editor modes restore focus instead of None."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Widgets.Library.library_skill_work_pane import (
+        LibrarySkillWorkPane,
+    )
+
+    focused_targets: list[str] = []
+
+    class _FakeBtn:
+        disabled = False
+
+        def __init__(self, selector: str) -> None:
+            self._selector = selector
+
+        def focus(self) -> None:
+            focused_targets.append(self._selector)
+
+    class _FakeQuery(list):
+        def first(self):
+            return self[0]
+
+    screen_stub = SimpleNamespace(set_focus=lambda _w: None)
+    pane = SimpleNamespace(
+        is_attached=True,
+        is_on_screen=True,
+        _recompose_required=False,
+        app=SimpleNamespace(focused=None, screen=screen_stub),
+        screen=screen_stub,
+        import_open=False,
+        import_in_flight=False,
+        import_review_name="",
+        mode="editor",
+        reader_mode="overview",
+        query=lambda sel: _FakeQuery([_FakeBtn(sel)])
+        if sel == "#library-skill-mode-overview"
+        else _FakeQuery(),
+    )
+    LibrarySkillWorkPane.restore_workflow_focus(pane)
+    assert focused_targets == ["#library-skill-mode-overview"]

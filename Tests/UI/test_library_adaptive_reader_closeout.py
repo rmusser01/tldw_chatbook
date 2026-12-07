@@ -2247,7 +2247,6 @@ async def test_prompts_list_takes_the_narrow_stage_and_an_open_prompt_takes_it_b
             shell = await _wait_for_selector(
                 screen, pilot, "#library-prompts-reader-shell"
             )
-            preferences = screen._prompts_state.reader_preferences
             for width in (63, 60, 50, 44, 40):
                 await pilot.resize_terminal(width, 30)
                 # TASK-45400.2 (LIB-02): the empty list takes the full narrow
