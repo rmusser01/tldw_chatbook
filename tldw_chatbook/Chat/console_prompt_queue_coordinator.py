@@ -229,7 +229,6 @@ class ConsolePromptQueueCoordinator:
         again pauses it again before its next claim.
         """
         sessions = tuple(self._emergency_stop_paused | set(self._chains))
-        self._emergency_stop_paused.clear()
         held = [
             session_id
             for session_id in sessions
@@ -237,11 +236,14 @@ class ConsolePromptQueueCoordinator:
             is PromptQueueMode.PAUSED
             and snapshot.pause_reason is PromptQueuePauseReason.EMERGENCY_STOP
         ]
+        for session_id in sessions:
+            if session_id not in held:
+                self._emergency_stop_paused.discard(session_id)
         results = await asyncio.gather(
             *(self.resume_and_drain(session_id) for session_id in held),
             return_exceptions=True,
         )
-        for result in results:
+        for session_id, result in zip(held, results, strict=True):
             if isinstance(result, BaseException):
                 from loguru import logger
 
@@ -249,6 +251,13 @@ class ConsolePromptQueueCoordinator:
                     "queue resume after the emergency stop failed (error_type={})",
                     type(result).__name__,
                 )
+            else:
+                after = self.registry.snapshot(session_id)
+                if not (
+                    after.mode is PromptQueueMode.PAUSED
+                    and after.pause_reason is PromptQueuePauseReason.EMERGENCY_STOP
+                ):
+                    self._emergency_stop_paused.discard(session_id)
 
     async def resume_after_maintenance(
         self, session_id: str, revision: int
@@ -1876,6 +1885,8 @@ class ConsolePromptQueueCoordinator:
             # read is an await, so the checks above run again after it.
             if stop_checked != snapshot.revision:
                 if await self._emergency_stop_holds():
+                    if self._shutting_down:
+                        return
                     current = self.registry.snapshot(session_id)
                     if (
                         current.mode is PromptQueueMode.PAUSE_AFTER_TURN
@@ -2041,11 +2052,13 @@ class ConsolePromptQueueCoordinator:
             return
         snapshot = self.registry.snapshot(session_id)
         if snapshot.expected_context_epoch == rollback[0]:
-            self.registry.adopt_held_context_baseline(
+            adopted = self.registry.adopt_held_context_baseline(
                 session_id,
                 context_epoch=rollback[1],
                 expected_revision=snapshot.revision,
             )
+            if adopted.applied:
+                self._changed(session_id)
 
     @staticmethod
     async def _emergency_stop_holds() -> bool:

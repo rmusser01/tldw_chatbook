@@ -181,6 +181,7 @@ def _path_inputs() -> tuple:
         config._CONFIG_CACHE_SOURCE,
         config.current_config_identity(),
         os.environ.get("HOME"),
+        os.environ.get("USERPROFILE"),
     )
 
 

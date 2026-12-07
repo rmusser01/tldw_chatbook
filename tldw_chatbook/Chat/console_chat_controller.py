@@ -10966,7 +10966,16 @@ class ConsoleChatController:
             # goal went to recovery and a wake was settled as delivered.
             from .console_automatic_submission import emergency_stop_turn_refusal
 
-            if held := await emergency_stop_turn_refusal():
+            try:
+                held = await emergency_stop_turn_refusal()
+            except BaseException:
+                self._release_send_cancelled_before_acceptance(
+                    session.id, echoed_user, preparation, origin
+                )
+                raise
+            if held:
+                if preparation is not None:
+                    self._abandon_preparation(preparation.preparation_id)
                 return self._block(session.id, held)
             try:
                 accepted = await coordinator.accept(wake_authorization, session.id)
