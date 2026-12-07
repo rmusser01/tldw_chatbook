@@ -209,6 +209,15 @@ class NavigationButton(Button):
         super().__init__(*args, **kwargs)
         self._target_route = target_route
 
+    def render(self):
+        # TASK-45500.9 (F-11): blank ghosted buttons at the text layer too so
+        # NO_COLOR=1 terminals, screen readers, and text exports never leak
+        # mid-word clipped glyphs. Layout width stays geometry-neutral because
+        # Button.get_content_width() measures self.label, not render().
+        if self.has_class("nav-button-clip-ghost"):
+            return Text("")
+        return super().render()
+
     def press(self):
         # `display` is never set False by anything in this module today
         # (task-3200's clip-straddle handling ghosts via CSS + `disabled`

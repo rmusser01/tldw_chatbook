@@ -652,7 +652,7 @@ class ConsoleCharacterController:
         scope = self._actor_scope_accessor()
         self._render_radio(
             self._read_character_speech(),
-            show=resolve_show_character_avatar(config),
+            show=scope is not None and resolve_show_character_avatar(config),
             motion=expression_motion_enabled(
                 config,
                 react=resolve_react_character_expressions(config),

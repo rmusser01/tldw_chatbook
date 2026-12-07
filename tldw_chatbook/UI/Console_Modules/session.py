@@ -3594,13 +3594,10 @@ class ConsoleSessionController:
         return await self._confirm_fleet_loss(controller, quitting=True)
 
     async def _handle_console_session_tab_press(self, pressed: Any) -> None:
-        """Activate a tab, or rename it when it is already the active one.
+        """Activate a tab, leaving clicks on the already-active tab safe/idempotent.
 
-        Moved verbatim out of `ChatScreen.on_button_pressed`'s
-        `console-session-tab-` branch (wave-4 task 2). Small, but it
-        reaches nothing outside this cluster: the store's active session,
-        this controller's rename modal, and this controller's activation
-        path.
+        TASK-45500.12 (F-17): single-clicking the active tab no longer pops
+        ``ConsoleRenameSessionModal`` (rename stays available via F2 / tab menu).
 
         Args:
             pressed: The session tab's ``Button.Pressed``. Its session is
@@ -3610,7 +3607,6 @@ class ConsoleSessionController:
         session_id = str(pressed.button.id).removeprefix("console-session-tab-")
         controller = self._ensure_console_chat_controller()
         if controller.store.active_session_id == session_id:
-            self._open_console_session_rename_modal(session_id)
             return
         await self._activate_native_console_session(
             session_id, click_record=session_tab_click_record(pressed)

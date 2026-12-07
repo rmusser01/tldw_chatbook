@@ -127,6 +127,7 @@ async def test_footer_offers_the_four_actions_in_order(size) -> None:
         row = _painted(app.screen)[apply.region.y]
         labels = (
             "Esc close",
+            "Close",
             USE_SAVED_DEFAULTS_LABEL,
             SAVE_MODEL_DEFAULT_LABEL,
             NEW_CHAT_DEFAULT_LABEL,
@@ -135,13 +136,16 @@ async def test_footer_offers_the_four_actions_in_order(size) -> None:
         positions = [row.find(label) for label in labels]
         assert -1 not in positions and positions == sorted(positions), row
         assert "Cancel" not in row
-        assert not modal.query_one("#console-settings-cancel", Button).display
+        close_btn = modal.query_one("#console-settings-cancel", Button)
+        assert close_btn.display
+        assert str(close_btn.label) == "Close"
 
         modal.query_one("#console-settings-view-context", Button).press()
         await settle(pilot, app)
-        # Rewritten on purpose by TASK-33007 capture finding 20 (round 2):
-        # the footer's "Esc close" is the Context view's close too.
-        assert not modal.query_one("#console-settings-cancel", Button).display
+        # TASK-45500.9 (F-24): compact Close stays visible in both views so
+        # mouse users can always dismiss the modal.
+        assert close_btn.display
+        assert str(close_btn.label) == "Close"
         for action in (
             USE_SAVED_DEFAULTS_ID,
             "console-settings-save-default",

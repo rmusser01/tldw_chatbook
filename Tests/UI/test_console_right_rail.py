@@ -131,13 +131,14 @@ _EXPECTED_BOUNDARY_ANCHORS = (
     # scrollable Inspector body, ahead of the staged-context tray, per the
     # redesign spec's rail ordering.
     ("console-environment-section", "Environment"),
-    ("console-tasks-section", "Tasks"),
+    ("console-tasks-section", "Backlog tasks"),
     ("console-staged-context-tray", "Sources — next send"),
     # TASK-24611: the Library search controls, moved out of the live-work
     # readiness card to sit beside the empty state that names them. It is a
     # real n/p boundary, so it belongs in this inventory.
     ("console-library-search-region", "Library search"),
     ("console-retrieval-scope-row", "Scope"),
+    ("console-inspector-library-access", "Library access"),
     # task-10: the Agent rail's fleet mini-section, moved here from the
     # left rail's Agent section. TASK-41959 (owner ruling 2026-11-25): below
     # the Sources tray's group, ahead of the run inspector.
@@ -227,16 +228,17 @@ def _mounted_boundary_ids(rail) -> tuple[str, ...]:
     # the sentence it answers. It used to be the first three children of the
     # readiness card at the very bottom, ~25 rows further down. The readiness
     # card itself still anchors last, which is task-400's placement.
-    assert direct_children[:7] == (
+    assert direct_children[:8] == (
         "console-environment-section",
         "console-tasks-section",
         "console-staged-context-tray",
         "console-library-search-region",
         "console-retrieval-scope-row",
+        "console-inspector-library-access",
         "console-agent-section-subagents",
         "console-run-inspector",
     )
-    assert len(direct_children) == 8
+    assert len(direct_children) == 9
     assert direct_children[-1] == "console-live-work-section"
 
     run_wrapper = rail.query_one("#console-run-inspector")
@@ -271,7 +273,7 @@ def _mounted_boundary_ids(rail) -> tuple[str, ...]:
         # search/Scope trio (TASK-24611 added the middle one, "three ...
         # not two", to that trio). task-10 then added the Agent fleet
         # mini-section, making six; TASK-41959 put it after Scope.
-        *direct_children[:6],
+        *direct_children[:7],
         *inspector_boundaries,
         run_wrapper_children[-1],
         next(card_id for card_id in _LIVE_WORK_IDS if list(rail.query(f"#{card_id}"))),
@@ -285,10 +287,11 @@ def test_inspector_boundary_inventory_has_approved_order_and_specialized_owners(
         "Project Instructions",
         "Next send authority",
         "Environment",
-        "Tasks",
+        "Backlog tasks",
         "Sources — next send",
         "Library search",
         "Scope",
+        "Library access",
         "Agents",
         "Run",
         "Source Readiness",
@@ -304,16 +307,17 @@ def test_inspector_boundary_inventory_has_approved_order_and_specialized_owners(
         "Session Settings",
         "Live Work",
     )
-    assert dict(_EXPECTED_BOUNDARY_ANCHORS[:8]) | {
+    assert dict(_EXPECTED_BOUNDARY_ANCHORS[:9]) | {
         "console-settings-summary": "Session Settings",
     } | {live_id: "Live Work" for live_id in _LIVE_WORK_IDS} == {
         "console-project-instruction-status": "Project Instructions",
         "console-send-authority-summary": "Next send authority",
         "console-environment-section": "Environment",
-        "console-tasks-section": "Tasks",
+        "console-tasks-section": "Backlog tasks",
         "console-staged-context-tray": "Sources — next send",
         "console-library-search-region": "Library search",
         "console-retrieval-scope-row": "Scope",
+        "console-inspector-library-access": "Library access",
         "console-agent-section-subagents": "Agents",
         "console-settings-summary": "Session Settings",
         "console-pending-launch-card": "Live Work",
@@ -2777,3 +2781,26 @@ async def test_a_paint_hold_is_waited_out_on_a_timer_not_a_spin(
             stable_polls=3,
         )
         assert 0 < sum(held_runs) <= 60, f"{sum(held_runs)} wait runs during the hold"
+
+
+@pytest.mark.asyncio
+async def test_backlog_tasks_title_and_library_access_button_delegate(monkeypatch) -> None:
+    """F-14/F-16: tasks section is titled 'Backlog tasks' and Library access opens policy."""
+    async with make_console_pilot(size=(160, 45)) as pilot:
+        await click_inspect_rail_open(pilot)
+        screen = pilot.app.screen
+        rail = screen.query_one("#console-right-rail")
+
+        tasks_section = rail.query_one("#console-tasks-section")
+        assert tasks_section.title == "Backlog tasks"
+
+        button = rail.query_one("#console-inspector-library-access", Button)
+        assert str(button.label) == "Library access…"
+
+        opened: list[bool] = []
+        monkeypatch.setattr(
+            screen._library_policy, "open_access", lambda: opened.append(True)
+        )
+        button.press()
+        await pilot.pause()
+        assert opened == [True]

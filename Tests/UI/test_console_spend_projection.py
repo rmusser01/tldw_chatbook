@@ -288,6 +288,68 @@ def test_unknown_current_pricing_does_not_hide_known_next_send_forecast():
     assert "On next send ~+$0.003" in state.label
 
 
+def test_next_send_projection_reconciles_tool_schema_tokens_with_context_meter():
+    from dataclasses import replace
+
+    from tldw_chatbook.Widgets.Console.console_context_controls import (
+        ContextBreakdownRow,
+    )
+
+    context = replace(
+        _context_state(request_tokens=1_000, verified=True),
+        breakdown_rows=(ContextBreakdownRow("Tool schemas", 2_000),),
+    )
+    assert context.request_tokens == 1_000
+    assert context.next_request_tokens == 3_000
+
+    state = build_console_spend_cost_state(
+        ConsoleCostSnapshot(None, 0, False, False, 0),
+        ConsoleCacheState.NONE,
+        None,
+        None,
+        None,
+        None,
+        True,
+        context,
+        False,
+        False,
+        3.0,
+        "draft",
+    )
+
+    assert "Context: ~3,000 / " in state.tooltip
+    assert "On next send ~+$0.009" in state.label
+
+
+def test_next_send_projection_falls_back_to_request_tokens_when_next_request_tokens_absent():
+    context = _context_state(request_tokens=2_000, verified=True)
+
+    class _LegacyContextProxy:
+        def __init__(self, inner):
+            self._inner = inner
+            self.next_request_tokens = None
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    state = build_console_spend_cost_state(
+        ConsoleCostSnapshot(None, 0, False, False, 0),
+        ConsoleCacheState.NONE,
+        None,
+        None,
+        None,
+        None,
+        True,
+        _LegacyContextProxy(context),
+        False,
+        False,
+        3.0,
+        "draft",
+    )
+
+    assert "On next send ~+$0.006" in state.label
+
+
 def test_nonempty_tracker_failure_is_unavailable_but_true_empty_is_zero():
     failed = ConsoleCostSnapshot(None, 0, False, False, 0, available=False)
     empty = ConsoleCostSnapshot(None, 0, False, False, 0)

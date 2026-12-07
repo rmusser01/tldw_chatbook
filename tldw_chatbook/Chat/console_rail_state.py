@@ -682,6 +682,7 @@ def build_console_inspector_rail_badge(
     inspector_rows: tuple[Any, ...] = (),
     tool_count: Any = 0,
     approval_count: Any = 0,
+    fleet_active_count: Any = 0,
     can_save_chatbook: bool = False,
     staged_source_count: Any = 0,
     staged_summary: Any = "",
@@ -739,6 +740,12 @@ def build_console_inspector_rail_badge(
 
     if normalized_run_status in _ACTIVE_RUN_STATUS_VALUES:
         return "running"
+
+    active_fleet = _coerce_non_negative_int(fleet_active_count)
+    if active_fleet == 1:
+        return "1 agent"
+    if active_fleet > 1:
+        return f"{active_fleet} agents"
 
     if _coerce_non_negative_int(tool_count) > 0:
         return "tools"
@@ -940,6 +947,7 @@ def build_console_rail_state(
     inspector_rows: tuple[Any, ...] = (),
     tool_count: Any = 0,
     approval_count: Any = 0,
+    fleet_active_count: Any = 0,
     can_save_chatbook: bool = False,
     available_columns: int | None = None,
     character_context_exists: bool = False,
@@ -1070,6 +1078,7 @@ def build_console_rail_state(
             inspector_rows=inspector_rows,
             tool_count=tool_count,
             approval_count=approval_count,
+            fleet_active_count=fleet_active_count,
             can_save_chatbook=can_save_chatbook,
             staged_source_count=staged_source_count,
             staged_summary=staged_summary,

@@ -38,12 +38,18 @@ def test_projection_is_one_frozen_five_fact_value_for_saved_conversation() -> No
     assert projection.run == "Ready"
     assert projection.sources == "None staged"
     assert projection.approvals == "None pending"
+    assert projection.hooks_summary == ""
+    assert projection.library_summary == ""
+    assert projection.capture_summary == ""
     assert tuple(projection.__dataclass_fields__) == (
         "where",
         "scope",
         "run",
         "sources",
         "approvals",
+        "hooks_summary",
+        "library_summary",
+        "capture_summary",
     )
     with pytest.raises(FrozenInstanceError):
         projection.run = "Changed"  # type: ignore[misc]
@@ -319,3 +325,69 @@ async def test_unicode_tooltips_and_context_help_only_expose_complete_values() -
         await pilot.pause()
         assert summary.query_one("#console-send-authority-where").tooltip is None
         assert summary.query_one("#console-send-authority-scope").tooltip is None
+
+
+@pytest.mark.asyncio
+async def test_optional_posture_summaries_render_in_expanded_summary_and_tooltip() -> None:
+    app = _SummaryHarness(_state())
+
+    async with app.run_test(size=(80, 16)) as pilot:
+        summary = app.query_one(
+            "#console-send-authority-summary", ConsoleSendAuthoritySummary
+        )
+        assert summary.region.height == 6
+        assert summary.tooltip is None
+
+        summary.sync_state(
+            _state(),
+            hooks_summary="2 active (PreToolUse)",
+            library_summary="Auto-retrieve on · Direct tools off",
+            capture_summary="Saving to device",
+        )
+        await pilot.pause()
+
+        assert summary.region.height == 9
+        assert tuple(child.id for child in summary.children) == (
+            *EXPECTED_IDS,
+            "console-send-authority-hooks",
+            "console-send-authority-library",
+            "console-send-authority-capture",
+        )
+        assert (
+            str(summary.query_one("#console-send-authority-hooks", Static).renderable)
+            == "Hooks: 2 active (PreToolUse)"
+        )
+        assert (
+            str(summary.query_one("#console-send-authority-library", Static).renderable)
+            == "Library: Auto-retrieve on · Direct tools off"
+        )
+        assert (
+            str(summary.query_one("#console-send-authority-capture", Static).renderable)
+            == "Capture: Saving to device"
+        )
+        tooltip_text = str(summary.tooltip)
+        assert "Hooks: 2 active (PreToolUse)" in tooltip_text
+        assert "Library: Auto-retrieve on · Direct tools off" in tooltip_text
+        assert "Capture: Saving to device" in tooltip_text
+        assert ("Hooks", "2 active (PreToolUse)") in summary.contextual_help_rows()
+
+        summary.set_compact(True)
+        await pilot.pause()
+        assert summary.region.height == 2
+        assert (
+            str(summary.query_one("#console-send-authority-heading", Static).renderable)
+            == "If I send now? · +7 more"
+        )
+        assert "Capture: Saving to device" in str(summary.tooltip)
+
+        summary.set_compact(False)
+        summary.sync_state(
+            _state(),
+            hooks_summary="",
+            library_summary="",
+            capture_summary="",
+        )
+        await pilot.pause()
+        assert summary.region.height == 6
+        assert tuple(child.id for child in summary.children) == EXPECTED_IDS
+        assert summary.tooltip is None

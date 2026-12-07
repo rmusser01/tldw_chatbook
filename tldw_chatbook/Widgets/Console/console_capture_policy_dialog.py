@@ -92,6 +92,12 @@ OFF_TO_ON_WARNING = (
     "will become active for future exchanges."
 )
 PURGE_FULL_WARNING = "Delete stored Full captures"
+TEMPORARY_CHAT_GUIDANCE = (
+    "Temporary chat: no traces are recorded while it stays "
+    "temporary. Turn Capture On for This conversation and "
+    "each send pauses until you choose Save & Send or Send "
+    "without capture; On for Next send pauses only that send."
+)
 
 _PURGE_REASON_COPY = {
     "target_missing": "Target conversation is no longer available",
@@ -224,11 +230,227 @@ __all__ = [
 ]
 
 
-class ConsoleCapturePolicyDialog(SafeModalDismissMixin, ModalScreen[None]):
+class _FullCapturePurgeMixin:
+    """Shared bounded Full-capture counting and logical purge workflow."""
+
+    _PURGE_COUNT_SELECTOR: str
+    _PURGE_BUTTON_SELECTOR: str
+    _PURGE_REASON_SELECTOR: str
+
+    def _init_purge_state(self, bindings: CapturePolicyBindings) -> None:
+        self.full_capture_count: int | None = None
+        try:
+            self.purge_availability = bindings.purge_availability()
+        except Exception:
+            self.purge_availability = CapturePurgeAvailability(
+                False,
+                "capture_count_unavailable",
+            )
+
+    def _purge_disabled_reason(self) -> str:
+        if not self.purge_availability.can_purge:
+            return _purge_reason(self.purge_availability.reason_code) + "."
+        return ""
+
+    def _set_purge_status(self, message: str, *, error: bool = False) -> None:
+        raise NotImplementedError
+
+    def _set_purge_controls_disabled(self, disabled: bool) -> None:
+        raise NotImplementedError
+
+    async def refresh_full_count(self) -> None:
+        """Refresh the target chat's logical Full-capture count."""
+        try:
+            self.full_capture_count = await self.bindings.count_full()
+            message = f"Stored Full captures: {self.full_capture_count}"
+        except Exception:
+            self.full_capture_count = None
+            message = "Stored Full captures: unavailable"
+        try:
+            self.purge_availability = self.bindings.purge_availability()
+        except Exception:
+            self.purge_availability = CapturePurgeAvailability(
+                False,
+                "capture_count_unavailable",
+            )
+        if self.query(self._PURGE_COUNT_SELECTOR):
+            self.query_one(self._PURGE_COUNT_SELECTOR, Static).update(message)
+            self._sync_purge_control()
+
+    async def _fresh_purge_context(
+        self,
+    ) -> tuple[CapturePolicySnapshot, int, CapturePurgeAvailability, int] | None:
+        try:
+            snapshot = self.bindings.read()
+            if snapshot.session_id != self.bindings.target_session_id:
+                return None
+            count = await self.bindings.count_full()
+            availability = self.bindings.purge_availability()
+            revision = self.bindings.capture_revision()
+        except Exception:
+            return None
+        return snapshot, count, availability, revision
+
+    @staticmethod
+    def _purge_confirmation_message(
+        snapshot: CapturePolicySnapshot,
+        count: int,
+    ) -> str:
+        if snapshot.enabled:
+            policy = snapshot.effective.detail.value.title()
+        else:
+            policy = "Off"
+        return (
+            f"Delete {count} stored Full captures from “{snapshot.conversation_title}”? "
+            "This irreversible action performs logical record deletion only. "
+            "SQLite WAL frames, free pages, filesystem snapshots, prior exports, "
+            "and backups may retain older bytes; exports and backups are not deleted. "
+            "Safe captures, messages, usage, and policy are unchanged. "
+            f"The capture policy remains {policy}."
+        )
+
+    async def delete_full_captures(self) -> CapturePurgeResult | None:
+        """Confirm the bounded logical purge and consume its structured result."""
+        if self._applying:
+            return None
+        before = await self._fresh_purge_context()
+        if before is None:
+            self._set_purge_status(
+                "Failed — stored Full capture state is unavailable", error=True
+            )
+            return None
+        snapshot, count, availability, revision = before
+        if not availability.can_purge:
+            self._set_purge_status(
+                f"Failed — {_purge_reason(availability.reason_code)}", error=True
+            )
+            return None
+        if count <= 0:
+            self._set_purge_status("No stored Full captures to delete")
+            return None
+        if not await self._confirm(
+            self._purge_confirmation_message(snapshot, count),
+            title="Delete stored Full captures?",
+            confirm_label="Delete logical records",
+        ):
+            self._set_purge_status("Deletion cancelled")
+            return None
+        after = await self._fresh_purge_context()
+        if after is None:
+            self._set_purge_status(
+                "Failed — stored Full capture state is unavailable", error=True
+            )
+            return None
+        fresh_snapshot, fresh_count, fresh_availability, fresh_revision = after
+        if not fresh_availability.can_purge:
+            self._set_purge_status(
+                f"Failed — {_purge_reason(fresh_availability.reason_code)}",
+                error=True,
+            )
+            return None
+        if (
+            fresh_snapshot.conversation_title != snapshot.conversation_title
+            or fresh_count != count
+            or fresh_snapshot.enabled != snapshot.enabled
+            or fresh_snapshot.effective != snapshot.effective
+            or fresh_snapshot.policy_revision != snapshot.policy_revision
+            or fresh_snapshot.config_generation != snapshot.config_generation
+            or fresh_revision != revision
+        ):
+            self._set_purge_status(
+                "Failed — capture state changed; review and confirm again", error=True
+            )
+            return None
+        self._applying = True
+        self._set_purge_controls_disabled(True)
+        self._set_purge_status("Applying")
+        try:
+            result = await self.bindings.purge_full(fresh_revision)
+            if result.status is CapturePurgeStatus.DELETED:
+                self.full_capture_count = 0
+                self._set_purge_status(
+                    f"Deleted {result.removed_count} Full capture logical records"
+                )
+                await self.refresh_full_count()
+            elif result.status is CapturePurgeStatus.STALE:
+                self._set_purge_status(
+                    "Failed — stored captures changed; try again", error=True
+                )
+            elif result.status is CapturePurgeStatus.BLOCKED:
+                self._set_purge_status(
+                    f"Failed — {_purge_reason(result.reason_code)}",
+                    error=True,
+                )
+            else:
+                self._set_purge_status(
+                    "Failed — stored captures were not deleted", error=True
+                )
+            return result
+        except Exception as exc:
+            from tldw_chatbook.UI.Console_Modules.capture_policy_bindings import (
+                CapturePurgeRefreshError,
+            )
+
+            if isinstance(exc, CapturePurgeRefreshError):
+                self.full_capture_count = 0
+                self._set_purge_status(
+                    f"Deleted {exc.result.removed_count} Full capture logical "
+                    "records; refresh failed",
+                    error=True,
+                )
+                return exc.result
+            self._set_purge_status(
+                "Failed — stored captures were not deleted", error=True
+            )
+            return None
+        finally:
+            self._applying = False
+            self._set_purge_controls_disabled(False)
+
+    async def _confirm(
+        self,
+        message: str,
+        *,
+        title: str,
+        confirm_label: str,
+    ) -> bool:
+        return bool(
+            await self.app.push_screen_wait(
+                ConfirmationDialog(
+                    title=title,
+                    message=message,
+                    confirm_label=confirm_label,
+                    cancel_label="Go back",
+                )
+            )
+        )
+
+    def _sync_purge_control(self) -> None:
+        if not self.query(self._PURGE_BUTTON_SELECTOR):
+            return
+        purge = self.query_one(self._PURGE_BUTTON_SELECTOR, Button)
+        purge.disabled = (
+            self._applying
+            or not self.purge_availability.can_purge
+            or not isinstance(self.full_capture_count, int)
+            or self.full_capture_count <= 0
+        )
+        if self.query(self._PURGE_REASON_SELECTOR):
+            self.query_one(self._PURGE_REASON_SELECTOR, Static).update(
+                self._purge_disabled_reason()
+            )
+
+
+class ConsoleCapturePolicyDialog(
+    _FullCapturePurgeMixin, SafeModalDismissMixin, ModalScreen[None]
+):
     """Inspect and change one scoped future-capture policy at a time."""
 
     SAFE_MODAL_CONTENT = "#capture-policy-dialog"
     BINDINGS = [Binding("escape", "request_safe_cancel", "Cancel", show=False)]
+    _PURGE_COUNT_SELECTOR = "#capture-policy-count"
+    _PURGE_BUTTON_SELECTOR = "#capture-policy-purge"
+    _PURGE_REASON_SELECTOR = "#capture-policy-reason"
 
     BUNDLED_SCREEN_CSS = """
     ConsoleCapturePolicyDialog { align: center middle; }
@@ -243,10 +465,10 @@ class ConsoleCapturePolicyDialog(SafeModalDismissMixin, ModalScreen[None]):
     #capture-policy-reason, #capture-policy-count, #capture-policy-status {
         height: auto;
     }
-    #capture-policy-reason { color: $warning; }
+    #capture-policy-reason { color: $text-warning; }
     #capture-policy-actions { height: 3; min-height: 3; align-horizontal: right; }
     #capture-policy-actions Button.capture-policy-action { min-width: 10; margin-left: 1; }
-    #capture-policy-status.-error { color: $error; }
+    #capture-policy-status.-error { color: $text-error; }
     """
 
     def __init__(self, bindings: CapturePolicyBindings) -> None:
@@ -265,14 +487,7 @@ class ConsoleCapturePolicyDialog(SafeModalDismissMixin, ModalScreen[None]):
         self.global_enabled = self.snapshot.enabled
         self.preview = self.preview_for(self.selected_scope, self.selected_detail)
         self.status_text = "Ready"
-        self.full_capture_count: int | None = None
-        try:
-            self.purge_availability = bindings.purge_availability()
-        except Exception:
-            self.purge_availability = CapturePurgeAvailability(
-                False,
-                "capture_count_unavailable",
-            )
+        self._init_purge_state(bindings)
         self._applying = False
 
     def compose(self) -> ComposeResult:
@@ -295,10 +510,7 @@ class ConsoleCapturePolicyDialog(SafeModalDismissMixin, ModalScreen[None]):
                     # Only This conversation On pauses every send; a Next
                     # send On pauses just that one (review of TASK-37811).
                     yield Static(
-                        "Temporary chat: no traces are recorded while it stays "
-                        "temporary. Turn Capture On for This conversation and "
-                        "each send pauses until you choose Save & Send or Send "
-                        "without capture; On for Next send pauses only that send.",
+                        TEMPORARY_CHAT_GUIDANCE,
                         id="capture-policy-temporary-guidance",
                         markup=False,
                     )
@@ -523,170 +735,14 @@ class ConsoleCapturePolicyDialog(SafeModalDismissMixin, ModalScreen[None]):
             full_confirmation_done=warned_for_full,
         )
 
-    async def refresh_full_count(self) -> None:
-        """Refresh the target chat's logical Full-capture count."""
-        try:
-            self.full_capture_count = await self.bindings.count_full()
-            message = f"Stored Full captures: {self.full_capture_count}"
-        except Exception:
-            self.full_capture_count = None
-            message = "Stored Full captures: unavailable"
-        try:
-            self.purge_availability = self.bindings.purge_availability()
-        except Exception:
-            self.purge_availability = CapturePurgeAvailability(
-                False,
-                "capture_count_unavailable",
-            )
-        if self.is_mounted:
-            self.query_one("#capture-policy-count", Static).update(message)
-            self._sync_purge_control()
+    def _purge_disabled_reason(self) -> str:
+        return self._disabled_reason()
 
-    async def _fresh_purge_context(
-        self,
-    ) -> tuple[CapturePolicySnapshot, int, CapturePurgeAvailability, int] | None:
-        try:
-            snapshot = self.bindings.read()
-            if snapshot.session_id != self.bindings.target_session_id:
-                return None
-            count = await self.bindings.count_full()
-            availability = self.bindings.purge_availability()
-            revision = self.bindings.capture_revision()
-        except Exception:
-            return None
-        return snapshot, count, availability, revision
+    def _set_purge_status(self, message: str, *, error: bool = False) -> None:
+        self._set_status(message, error=error)
 
-    @staticmethod
-    def _purge_confirmation_message(
-        snapshot: CapturePolicySnapshot,
-        count: int,
-    ) -> str:
-        if snapshot.enabled:
-            policy = snapshot.effective.detail.value.title()
-        else:
-            policy = "Off"
-        return (
-            f"Delete {count} stored Full captures from “{snapshot.conversation_title}”? "
-            "This irreversible action performs logical record deletion only. "
-            "SQLite WAL frames, free pages, filesystem snapshots, prior exports, "
-            "and backups may retain older bytes; exports and backups are not deleted. "
-            "Safe captures, messages, usage, and policy are unchanged. "
-            f"The capture policy remains {policy}."
-        )
-
-    async def delete_full_captures(self) -> CapturePurgeResult | None:
-        """Confirm the bounded logical purge and consume its structured result."""
-        if self._applying:
-            return None
-        before = await self._fresh_purge_context()
-        if before is None:
-            self._set_status(
-                "Failed — stored Full capture state is unavailable", error=True
-            )
-            return None
-        snapshot, count, availability, revision = before
-        if not availability.can_purge:
-            self._set_status(
-                f"Failed — {_purge_reason(availability.reason_code)}", error=True
-            )
-            return None
-        if count <= 0:
-            self._set_status("No stored Full captures to delete")
-            return None
-        if not await self._confirm(
-            self._purge_confirmation_message(snapshot, count),
-            title="Delete stored Full captures?",
-            confirm_label="Delete logical records",
-        ):
-            self._set_status("Deletion cancelled")
-            return None
-        after = await self._fresh_purge_context()
-        if after is None:
-            self._set_status(
-                "Failed — stored Full capture state is unavailable", error=True
-            )
-            return None
-        fresh_snapshot, fresh_count, fresh_availability, fresh_revision = after
-        if not fresh_availability.can_purge:
-            self._set_status(
-                f"Failed — {_purge_reason(fresh_availability.reason_code)}",
-                error=True,
-            )
-            return None
-        if (
-            fresh_snapshot.conversation_title != snapshot.conversation_title
-            or fresh_count != count
-            or fresh_snapshot.enabled != snapshot.enabled
-            or fresh_snapshot.effective != snapshot.effective
-            or fresh_snapshot.policy_revision != snapshot.policy_revision
-            or fresh_snapshot.config_generation != snapshot.config_generation
-            or fresh_revision != revision
-        ):
-            self._set_status(
-                "Failed — capture state changed; review and confirm again", error=True
-            )
-            return None
-        self._applying = True
-        self._set_controls_disabled(True)
-        self._set_status("Applying")
-        try:
-            result = await self.bindings.purge_full(fresh_revision)
-            if result.status is CapturePurgeStatus.DELETED:
-                self.full_capture_count = 0
-                self._set_status(
-                    f"Deleted {result.removed_count} Full capture logical records"
-                )
-                await self.refresh_full_count()
-            elif result.status is CapturePurgeStatus.STALE:
-                self._set_status(
-                    "Failed — stored captures changed; try again", error=True
-                )
-            elif result.status is CapturePurgeStatus.BLOCKED:
-                self._set_status(
-                    f"Failed — {_purge_reason(result.reason_code)}",
-                    error=True,
-                )
-            else:
-                self._set_status(
-                    "Failed — stored captures were not deleted", error=True
-                )
-            return result
-        except Exception as exc:
-            from tldw_chatbook.UI.Console_Modules.capture_policy_bindings import (
-                CapturePurgeRefreshError,
-            )
-
-            if isinstance(exc, CapturePurgeRefreshError):
-                self.full_capture_count = 0
-                self._set_status(
-                    f"Deleted {exc.result.removed_count} Full capture logical "
-                    "records; refresh failed",
-                    error=True,
-                )
-                return exc.result
-            self._set_status("Failed — stored captures were not deleted", error=True)
-            return None
-        finally:
-            self._applying = False
-            self._set_controls_disabled(False)
-
-    async def _confirm(
-        self,
-        message: str,
-        *,
-        title: str,
-        confirm_label: str,
-    ) -> bool:
-        return bool(
-            await self.app.push_screen_wait(
-                ConfirmationDialog(
-                    title=title,
-                    message=message,
-                    confirm_label=confirm_label,
-                    cancel_label="Go back",
-                )
-            )
-        )
+    def _set_purge_controls_disabled(self, disabled: bool) -> None:
+        self._set_controls_disabled(disabled)
 
     @on(RadioSet.Changed, "#capture-policy-scopes")
     def _scope_changed(self, event: RadioSet.Changed) -> None:
@@ -829,18 +885,6 @@ class ConsoleCapturePolicyDialog(SafeModalDismissMixin, ModalScreen[None]):
         if not disabled:
             self._sync_purge_control()
 
-    def _sync_purge_control(self) -> None:
-        if not self.is_mounted:
-            return
-        purge = self.query_one("#capture-policy-purge", Button)
-        purge.disabled = (
-            self._applying
-            or not self.purge_availability.can_purge
-            or not isinstance(self.full_capture_count, int)
-            or self.full_capture_count <= 0
-        )
-        self.query_one("#capture-policy-reason", Static).update(self._disabled_reason())
-
     def _set_status(self, message: str, *, error: bool = False) -> None:
         self.status_text = message
         if self.is_mounted:
@@ -866,11 +910,17 @@ class ConsoleCapturePolicyDialog(SafeModalDismissMixin, ModalScreen[None]):
         )
 
 
-class ConsoleTracePrivacyDialog(SafeModalDismissMixin, ModalScreen[None]):
+class ConsoleTracePrivacyDialog(
+    _FullCapturePurgeMixin, SafeModalDismissMixin, ModalScreen[None]
+):
     """Edit future Capture and PII policy without changing viewer disclosure."""
 
     SAFE_MODAL_CONTENT = "#trace-privacy-dialog"
     BINDINGS = [Binding("escape", "request_safe_cancel", "Cancel", show=False)]
+    _PURGE_COUNT_SELECTOR = "#trace-privacy-count"
+    _PURGE_BUTTON_SELECTOR = "#trace-privacy-purge"
+    _PURGE_REASON_SELECTOR = "#trace-privacy-purge-reason"
+
     BUNDLED_CSS = """
     ConsoleTracePrivacyDialog { align: center middle; }
     #trace-privacy-dialog {
@@ -878,23 +928,28 @@ class ConsoleTracePrivacyDialog(SafeModalDismissMixin, ModalScreen[None]):
         border: tall $primary; background: $surface; padding: 1 2;
     }
     #trace-privacy-title { height: 1; text-style: bold; }
-    #trace-privacy-help, #trace-privacy-effective, #trace-privacy-status {
+    #trace-privacy-help, #trace-privacy-temporary-guidance, #trace-privacy-effective, #trace-privacy-purge-reason, #trace-privacy-count, #trace-privacy-status {
         height: auto;
     }
+    #trace-privacy-purge-reason { color: $text-warning; }
     #trace-privacy-body { height: 1fr; scrollbar-gutter: stable; }
     #trace-privacy-actions { height: 3; min-height: 3; align-horizontal: right; }
     #trace-privacy-actions Button.trace-privacy-action { min-width: 10; margin-left: 1; }
-    #trace-privacy-status.-error { color: $error; }
+    #trace-privacy-status.-error { color: $text-error; }
     """
 
-    def __init__(self, bindings: CapturePolicyBindings) -> None:
+    def __init__(
+        self, bindings: CapturePolicyBindings, *, ephemeral: bool = False
+    ) -> None:
         super().__init__()
         self.bindings = bindings
+        self._is_temporary = bool(ephemeral) or bindings.target_conversation_id is None
         self.snapshot = bindings.read()
         self.selected_scope = CaptureScope.CONVERSATION
         self.selected_capture = self.snapshot.conversation_capture_enabled
         self.selected_pii = self.snapshot.conversation_pii_redaction_enabled
         self.status_text = "Ready"
+        self._init_purge_state(bindings)
         self._applying = False
 
     def compose(self) -> ComposeResult:
@@ -912,6 +967,12 @@ class ConsoleTracePrivacyDialog(SafeModalDismissMixin, ModalScreen[None]):
                     id="trace-privacy-help",
                     markup=False,
                 )
+                if self._is_temporary:
+                    yield Static(
+                        TEMPORARY_CHAT_GUIDANCE,
+                        id="trace-privacy-temporary-guidance",
+                        markup=False,
+                    )
                 with RadioSet(id="trace-privacy-scopes"):
                     yield RadioButton("Next send", id="trace-privacy-scope-next")
                     yield RadioButton(
@@ -930,6 +991,21 @@ class ConsoleTracePrivacyDialog(SafeModalDismissMixin, ModalScreen[None]):
                     yield RadioButton("Inherit", id="trace-privacy-pii-inherit")
                     yield RadioButton("On", id="trace-privacy-pii-on")
                     yield RadioButton("Off", id="trace-privacy-pii-off")
+                yield Static(
+                    self._purge_disabled_reason(),
+                    id="trace-privacy-purge-reason",
+                    markup=False,
+                )
+                yield Static(
+                    "Stored Full captures: counting…",
+                    id="trace-privacy-count",
+                    markup=False,
+                )
+                yield Button(
+                    "Delete stored Full captures…",
+                    id="trace-privacy-purge",
+                    disabled=True,
+                )
             yield Static(self.status_text, id="trace-privacy-status", markup=False)
             with Horizontal(id="trace-privacy-actions"):
                 yield Button(
@@ -942,9 +1018,16 @@ class ConsoleTracePrivacyDialog(SafeModalDismissMixin, ModalScreen[None]):
                     classes="trace-privacy-action",
                 )
 
-    def on_mount(self) -> None:
+    async def on_mount(self) -> None:
         self._sync_choices()
         self.query_one("#trace-privacy-apply", Button).focus()
+        await self.refresh_full_count()
+
+    def _set_purge_status(self, message: str, *, error: bool = False) -> None:
+        self._set_privacy_status(message, error=error)
+
+    def _set_purge_controls_disabled(self, disabled: bool) -> None:
+        self._set_privacy_disabled(disabled)
 
     @on(RadioSet.Changed, "#trace-privacy-scopes")
     def _privacy_scope_changed(self, event: RadioSet.Changed) -> None:
@@ -1066,6 +1149,13 @@ class ConsoleTracePrivacyDialog(SafeModalDismissMixin, ModalScreen[None]):
         event.stop()
         self.run_worker(self.apply_privacy(), group="trace-privacy", exclusive=True)
 
+    @on(Button.Pressed, "#trace-privacy-purge")
+    def _privacy_purge_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.run_worker(
+            self.delete_full_captures(), group="trace-privacy-purge", exclusive=True
+        )
+
     @on(Button.Pressed, "#trace-privacy-cancel")
     async def _privacy_cancel_pressed(self, event: Button.Pressed) -> None:
         event.stop()
@@ -1086,10 +1176,13 @@ class ConsoleTracePrivacyDialog(SafeModalDismissMixin, ModalScreen[None]):
             "#trace-privacy-scopes",
             "#trace-privacy-capture",
             "#trace-privacy-pii",
+            "#trace-privacy-purge",
             "#trace-privacy-apply",
             "#trace-privacy-cancel",
         ):
             self.query_one(selector).disabled = disabled
+        if not disabled:
+            self._sync_purge_control()
 
     def _set_privacy_status(self, message: str, *, error: bool = False) -> None:
         self.status_text = message

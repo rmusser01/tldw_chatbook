@@ -1249,7 +1249,21 @@ class ConsoleConversationInspector(SafeModalDismissMixin, ModalScreen[None]):
             or not self._target_authority_is_current()
         ):
             return
-        self.app.push_screen(ConsoleTracePrivacyDialog(self._capture_policy_bindings))
+        self.app.push_screen(
+            ConsoleTracePrivacyDialog(
+                self._capture_policy_bindings,
+                ephemeral=self._ephemeral,
+            ),
+            self._on_capture_policy_closed,
+        )
+
+    def _on_capture_policy_closed(self, _result: None = None) -> None:
+        """Refresh policy status and stale-capture state after closing Trace Privacy."""
+        if not self.is_mounted or not self._target_authority_is_current():
+            return
+        for status in self.query("#console-inspector-policy-status").results(Static):
+            status.update(self._capture_policy_text())
+        self._capture_revision_is_current()
 
     def _focus_initial_control(self) -> None:
         """Focus a visible Context recovery action, Refresh, or Close.

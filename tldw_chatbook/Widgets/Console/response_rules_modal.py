@@ -25,6 +25,7 @@ from tldw_chatbook.Chat.response_rules.models import (
     RuleLearningResult,
     RuleRevision,
     RuleScope,
+    RuleValidation,
 )
 from tldw_chatbook.UI.Console_Modules.response_rules import reason_copy
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
@@ -60,8 +61,12 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
         self._busy = False
         self._promoting = False
         self._dirty = False
+        self._creating_new = False
         self._loaded_digest = None
         self._reload_generation = 0
+        self._revisions_cache: dict[tuple[str, int], RuleRevision] = {}
+        self._validations_cache: dict[tuple[str, int], RuleValidation | None] = {}
+        self._local_bindings_cache: dict[str, RuleBinding] = {}
 
     def compose(self) -> ComposeResult:
         with Vertical(id="response-rules-dialog", classes="ds-panel"):
@@ -81,11 +86,17 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
                 ],
                 value=str(self._scopes.index(self.scope)),
                 allow_blank=False,
+                compact=True,
                 id="rr-scope",
                 classes="form-select",
             )
             with VerticalScroll(id="rr-body"):
                 yield OptionList(id="rr-rules")
+                with Horizontal(id="rr-rule-actions", classes="rr-rule-actions"):
+                    yield Button("Disable here", id="rr-disable", compact=True)
+                    yield Button("Exclude here", id="rr-exclude", compact=True)
+                    yield Button("Remove override", id="rr-delete", compact=True)
+                    yield Button("Promote…", id="rr-promote", compact=True)
                 yield Static("", id="rr-details", markup=False)
                 yield Label("Title", classes="form-label")
                 yield Input(id="rr-title", classes="form-input")
@@ -164,17 +175,18 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
                 yield Static("", id="rr-examples", markup=False)
             yield Static("", id="rr-status", markup=False)
             with Horizontal(classes="rr-actions dialog-buttons"):
-                yield Button("Disable here", id="rr-disable")
-                yield Button("Exclude here", id="rr-exclude")
-                yield Button("Delete pin", id="rr-delete")
-                yield Button("Promote…", id="rr-promote")
-            with Horizontal(classes="rr-actions dialog-buttons"):
-                yield Button("Test", id="rr-test")
-                yield Button("Save", id="rr-save", variant="primary", disabled=True)
-                yield Button("Close", id="rr-close")
+                yield Button("+ New rule", id="rr-new", compact=True)
+                yield Button("Test", id="rr-test", compact=True)
+                yield Button(
+                    "Save — Test first",
+                    id="rr-save",
+                    variant="primary",
+                    disabled=True,
+                    compact=True,
+                )
+                yield Button("Close", id="rr-close", compact=True)
 
     async def on_mount(self) -> None:
-        super().on_mount()
         await self._reload()
 
     def _current_scope(self) -> bool:
@@ -197,6 +209,23 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
         for status in self.query("#rr-status").results(Static):
             status.update(text)
 
+    def _fetch_rule_metadata(
+        self,
+        revision_keys: tuple[tuple[str, int], ...],
+    ) -> tuple[
+        dict[tuple[str, int], RuleRevision],
+        dict[tuple[str, int], RuleValidation | None],
+    ]:
+        revisions: dict[tuple[str, int], RuleRevision] = {}
+        validations: dict[tuple[str, int], RuleValidation | None] = {}
+        for rule_id, rev in revision_keys:
+            try:
+                revisions[(rule_id, rev)] = self.store.get_revision(rule_id, rev)
+            except KeyError:
+                pass
+            validations[(rule_id, rev)] = self.store.get_validation(rule_id, rev)
+        return revisions, validations
+
     async def _reload(self, *, selected_rule: RuleRevision | None = None) -> None:
         definition = None
         if self._selected is not None and self.query("#rr-title"):
@@ -214,6 +243,22 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
                     await self.runtime.run_db_call(self.store.list_bindings, scope)
                 )
         drafts = await self.runtime.run_db_call(self.store.list_drafts, selected_scope)
+        rows = [(b, None) for b in bindings if b.scope == selected_scope]
+        local = {b.rule_id for b, _ in rows}
+        for binding in bindings:
+            if binding.scope != selected_scope and binding.rule_id not in local:
+                rows.append((binding, None))
+                local.add(binding.rule_id)
+        rows += [(None, d) for d in drafts]
+        revision_keys_set: set[tuple[str, int]] = set()
+        for binding, draft in rows:
+            if binding is not None and binding.revision is not None:
+                revision_keys_set.add((binding.rule_id, binding.revision))
+            elif draft is not None and draft.rule is not None:
+                revision_keys_set.add((draft.rule.rule_id, draft.rule.revision))
+        revisions_cache, validations_cache = await self.runtime.run_db_call(
+            self._fetch_rule_metadata, tuple(sorted(revision_keys_set))
+        )
         option_nodes = self.query("#rr-rules")
         detail_nodes = self.query("#rr-details")
         if (
@@ -243,27 +288,26 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
             selected_rule is not None
             and current_definition != selected_rule.candidate.candidate_digest()
         )
-        self._rows = [(b, None) for b in bindings if b.scope == self.scope]
-        local = {b.rule_id for b, _ in self._rows}
-        for binding in bindings:
-            if binding.scope != self.scope and binding.rule_id not in local:
-                self._rows.append((binding, None))
-                local.add(binding.rule_id)
-        self._rows += [(None, d) for d in drafts]
+        self._creating_new = False
+        self._revisions_cache = revisions_cache
+        self._validations_cache = validations_cache
+        self._local_bindings_cache = {
+            b.rule_id: b for b in bindings if b.scope == self.scope
+        }
+        self._rows = rows
         options = option_nodes.first(OptionList)
         options.clear_options()
         for binding, draft in self._rows:
             if binding is not None:
                 label = f"{binding.state} · {binding.scope.kind} · revision {binding.revision}"
-                try:
-                    label = (
-                        self.store.get_revision(
-                            binding.rule_id, binding.revision
-                        ).candidate.title
-                        + " · "
-                        + label
-                    )
-                except KeyError:
+                rev = (
+                    self._revisions_cache.get((binding.rule_id, binding.revision))
+                    if binding.revision is not None
+                    else None
+                )
+                if rev is not None:
+                    label = rev.candidate.title + " · " + label
+                else:
                     label = "Missing revision · " + label
             else:
                 label = "Inactive draft · " + (
@@ -290,25 +334,24 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
             self._load_row(selected, preserve_editor=preserve_editor)
         else:
             self._selected = None
+            self._binding = None
+            self._expected = 0
             detail_nodes.first(Static).update(
-                "No rules in this scope. Use /omfg <problem> after a completed answer."
+                "No rules in this scope. Use /rule <problem> after a completed answer, or click New rule."
             )
             self._buttons()
 
     def _load_row(self, index: int, *, preserve_editor: bool = False) -> None:
+        self._creating_new = False
         binding, draft = self._rows[index]
         self._binding = (
             binding if binding is not None and binding.scope == self.scope else None
         )
         self._expected = self._binding.binding_revision if self._binding else 0
-        try:
-            rule = (
-                self.store.get_revision(binding.rule_id, binding.revision)
-                if binding is not None and binding.revision is not None
-                else (draft.rule if draft else None)
-            )
-        except KeyError:
-            rule = None
+        if binding is not None and binding.revision is not None:
+            rule = self._revisions_cache.get((binding.rule_id, binding.revision))
+        else:
+            rule = draft.rule if draft else None
         self._selected, self.tested = rule, None
         if rule is None:
             self.query_one("#rr-details", Static).update(
@@ -322,14 +365,7 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
             return
         candidate = rule.candidate
         if self._binding is None:
-            self._binding = next(
-                (
-                    b
-                    for b in self.store.list_bindings(self.scope)
-                    if b.rule_id == rule.rule_id
-                ),
-                None,
-            )
+            self._binding = self._local_bindings_cache.get(rule.rule_id)
             self._expected = self._binding.binding_revision if self._binding else 0
         self._loaded_digest = candidate.candidate_digest()
         if not preserve_editor:
@@ -413,8 +449,8 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
             result.validation
             if result is not None
             else (
-                self.store.get_validation(
-                    self._selected.rule_id, self._selected.revision
+                self._validations_cache.get(
+                    (self._selected.rule_id, self._selected.revision)
                 )
                 if self._selected is not None
                 else None
@@ -446,25 +482,130 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
             or "Recorded examples are unavailable. Choose a replacement completed answer and Test."
         )
 
+    def _start_new_rule(self) -> None:
+        self._creating_new = True
+        self._selected = None
+        self._binding = None
+        self._expected = 0
+        self.tested = None
+        self._loaded_digest = None
+        self.query_one("#rr-title", Input).value = ""
+        self.query_one("#rr-applicability", Select).value = "always"
+        self.query_one("#rr-app-criteria", Input).value = ""
+        self.query_one("#rr-detector", Select).value = "include"
+        self.query_one("#rr-criteria", TextArea).load_text("")
+        self.query_one("#rr-case", Checkbox).value = False
+        self.query_one("#rr-feedback", TextArea).load_text("")
+        self.query_one("#rr-details", Static).update(
+            "New rule draft. Fill in title, check, and correction guidance, then Test and Save."
+        )
+        self.query_one("#rr-examples", Static).update(
+            "Choose a completed answer (or use the latest one) and press Test to verify this rule before Save."
+        )
+        self._status("Creating a new rule.")
+        self._buttons()
+        title_input = self.query_one("#rr-title", Input)
+        title_input.focus()
+        title_input.scroll_visible(animate=False)
+
+    async def _test_new_rule(
+        self,
+        candidate: RuleCandidate,
+        *,
+        example_message_id: str | None = None,
+    ) -> RuleLearningResult:
+        assert self.session_id is not None
+        runtime = self.runtime
+        if (
+            runtime.state(self.session_id).phase != "idle"
+            or runtime.controller.run_state_for(self.session_id).is_stop_allowed
+        ):
+            return RuleLearningResult("inactive", None, None, {}, "active_run")
+        try:
+            source = runtime._source(self.session_id, message_id=example_message_id)
+            inputs = runtime._capture_input(source)
+        except (KeyError, ValueError, StopIteration):
+            return RuleLearningResult(
+                "inactive", None, None, {}, "no_eligible_response"
+            )
+        runtime._project(self.session_id, phase="testing", reason="")
+        try:
+            resolution = await runtime.controller.provider_gateway.resolve_for_send(
+                runtime.controller._provider_selection_for_session(self.session_id)
+            )
+            result = await runtime._owned(
+                self.session_id,
+                runtime.builder.validate_edit(
+                    source,
+                    candidate,
+                    candidate.title,
+                    inputs,
+                    None,
+                    resolution=resolution,
+                    current=lambda: runtime.acceptance_current(source),
+                    cases=None,
+                ),
+            )
+            if result.rule is not None and runtime.acceptance_current(source):
+                await runtime.run_db_call(
+                    self.store.save_draft,
+                    self.scope,
+                    source,
+                    result,
+                    complaint=candidate.title,
+                    current=lambda: runtime.acceptance_current(source),
+                    admission_lock=runtime._lock,
+                )
+            runtime._project(
+                self.session_id, phase="idle", learning=result, reason=result.reason
+            )
+            return result
+        except Exception:  # noqa: BLE001 -- preserve editor draft on helper failure
+            return RuleLearningResult("inactive", None, None, {}, "helper_unavailable")
+        finally:
+            if runtime.state(self.session_id).phase == "testing":
+                runtime._project(self.session_id, phase="idle")
+
     def _buttons(self) -> None:
         # Owned workers can finish while Textual removes the dialog's children.
         # The durable mutation remains valid; a removed view needs no repaint.
         if not self.query("#rr-test"):
             return
-        for name in ("test", "disable", "exclude", "promote"):
-            self.query_one("#rr-" + name, Button).disabled = (
-                self._busy or self._selected is None
-            )
-        if self.session_id is None:
-            self.query_one("#rr-test", Button).disabled = True
+        is_global = self.scope.kind == "global"
+        self.query_one("#rr-new", Button).disabled = self._busy
+        self.query_one("#rr-test", Button).disabled = (
+            self._busy
+            or (self._selected is None and not self._creating_new)
+            or self.session_id is None
+        )
+        self.query_one("#rr-disable", Button).disabled = (
+            self._busy or self._selected is None
+        )
+        exclude_btn = self.query_one("#rr-exclude", Button)
+        exclude_btn.disabled = self._busy or self._selected is None or is_global
+        exclude_btn.tooltip = (
+            "Global rules cannot be excluded from a broader scope; disable or remove them instead."
+            if is_global
+            else "Exclude an inherited rule in this scope."
+        )
+        promote_btn = self.query_one("#rr-promote", Button)
+        promote_btn.disabled = self._busy or self._selected is None or is_global
+        promote_btn.tooltip = (
+            "Global rules already apply to the whole profile."
+            if is_global
+            else "Promote this reviewed revision to a broader scope."
+        )
         self.query_one("#rr-delete", Button).disabled = (
             self._busy or self._binding is None
         )
-        self.query_one("#rr-save", Button).disabled = (
-            self._busy
-            or self.tested is None
-            or self.tested.reason not in {"tested", "validation_reused"}
+        can_save = (
+            not self._busy
+            and self.tested is not None
+            and self.tested.reason in {"tested", "validation_reused"}
         )
+        save_btn = self.query_one("#rr-save", Button)
+        save_btn.disabled = not can_save
+        save_btn.label = "Save" if can_save else "Save — Test first"
         self.query_one("#rr-disable", Button).label = (
             "Enable here"
             if self._binding is not None and self._binding.state != "enabled"
@@ -482,6 +623,17 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
             self._load_row(event.option_index)
 
     def _has_unsaved(self) -> bool:
+        if self._creating_new:
+            if not self.query("#rr-title"):
+                return False
+            return any(
+                (
+                    self.query_one("#rr-title", Input).value.strip(),
+                    self.query_one("#rr-app-criteria", Input).value.strip(),
+                    self.query_one("#rr-criteria", TextArea).text.strip(),
+                    self.query_one("#rr-feedback", TextArea).text.strip(),
+                )
+            )
         if self._selected is None:
             return False
         try:
@@ -525,6 +677,16 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
             return
         if self._busy:
             return
+        if action == "new":
+            if self._has_unsaved():
+                self._status(
+                    "Your unsaved edits are retained. Save them or close and discard before creating a new rule."
+                )
+                return
+            self._start_new_rule()
+            return
+        if action in {"promote", "exclude"} and self.scope.kind == "global":
+            return
         if action in {"test", "save"} and (
             self.session_id is None
             or self.runtime.chat_store.active_session_id != self.session_id
@@ -539,19 +701,19 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
             )
             return
         rule = self._selected
-        if rule is None:
+        if rule is None and not (self._creating_new and action in {"test", "save"}):
             return
         if action == "promote":
+            assert rule is not None
             destinations = self.query("#rr-promote-scope")
             if not destinations:
                 return
             destination = self._scopes[int(str(destinations.first(Select).value))]
+            dest_bindings = await self.runtime.run_db_call(
+                self.store.list_bindings, destination
+            )
             existing = next(
-                (
-                    b
-                    for b in self.store.list_bindings(destination)
-                    if b.rule_id == rule.rule_id
-                ),
+                (b for b in dest_bindings if b.rule_id == rule.rule_id),
                 None,
             )
             expected = existing.binding_revision if existing else 0
@@ -608,14 +770,21 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
                 self.tested = None
                 self._status("Testing rule…")
                 example = self.query_one("#rr-example", Select).value
-                self.tested = await self.runtime.test_edit(
-                    self.session_id,
-                    self.scope,
-                    rule.rule_id,
-                    rule.revision,
-                    candidate,
-                    example_message_id=None if example is Select.NULL else str(example),
-                )
+                example_id = None if example is Select.NULL else str(example)
+                if self._creating_new:
+                    self.tested = await self._test_new_rule(
+                        candidate, example_message_id=example_id
+                    )
+                else:
+                    assert rule is not None
+                    self.tested = await self.runtime.test_edit(
+                        self.session_id,
+                        self.scope,
+                        rule.rule_id,
+                        rule.revision,
+                        candidate,
+                        example_message_id=example_id,
+                    )
                 self._show_examples(self.tested)
                 self._status(reason_copy(self.tested.reason))
             elif action == "save":
@@ -680,6 +849,7 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
                     )
                 )
             elif action == "delete":
+                assert rule is not None
                 await self.runtime.run_db_call(
                     self.store.delete_binding,
                     self.scope,
@@ -688,7 +858,7 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
                     current=self._current_scope,
                 )
                 await self._reload()
-                self._status("Local pin deleted. Inherited rules may apply again.")
+                self._status("Local override removed. Inherited rules may apply again.")
         except ValueError as exc:
             self._status(reason_copy(str(exc)))
         except Exception:  # noqa: BLE001 - retain editor text and the existing saved binding.

@@ -4968,20 +4968,12 @@ class ChatScreen(BaseAppScreen):
             shortcuts = CONSOLE_WORKBENCH_SHORTCUTS_SINGLE_PANE
         else:
             shortcuts = CONSOLE_WORKBENCH_SHORTCUTS
-        # task-18812 / ADR-299: advertise the focus toggle in the footer —
-        # the only exit affordance visible in focus mode (no nav bar). The
-        # label names the action the key will perform, per the truthfulness
-        # rule. PREPENDED, not appended: AppFooterStatus's degradation drops
-        # hints from the END of the context when width runs out, and the
-        # Console context is already at that budget at common widths — an
-        # appended focus hint never rendered (caught in live verification
-        # at 160 cols: 153-cell context vs 152 available).
-        focus_label = (
-            "exit focus"
-            if bool(getattr(self.app_instance, "focus_mode", False))
-            else "focus"
-        )
-        shortcuts = (("Ctrl+Shift+F", focus_label), *shortcuts)
+        # TASK-45500.9: prepend exit-focus while active; append focus when off
+        # so 80-col footers keep safety/navigation hints visible at rest.
+        if bool(getattr(self.app_instance, "focus_mode", False)):
+            shortcuts = (("Ctrl+Shift+F", "exit focus"), *shortcuts)
+        else:
+            shortcuts = (*shortcuts, ("Ctrl+Shift+F", "focus"))
         if self._console_inspector_active():
             shortcuts = (("n/p", "Sections"), *shortcuts)
         if self._console_rail_focus_active():  # TASK-32322: the rail's exits
@@ -5887,6 +5879,18 @@ class ChatScreen(BaseAppScreen):
                     ret.focus()
                     return
             self._focus_open_console_terminal()
+            return
+        try:
+            focused = self.app.focused
+            focus_mode = bool(self.app_instance.focus_mode)
+        except Exception:
+            focused, focus_mode = None, False
+        if (
+            focus_mode
+            and getattr(focused, "id", None) == "console-native-composer"
+            and not getattr(focused, "draft_text", "").strip()
+        ):
+            self.app_instance.action_toggle_focus_mode()
             return
         self._focus_console_composer_if_needed(force=True)
 
@@ -12169,6 +12173,7 @@ class ChatScreen(BaseAppScreen):
             inspector_rows=console_badge_inspector_rows(inspector_state),
             tool_count=self._console_tool_count(),
             approval_count=self._console_pending_approval_count(),
+            fleet_active_count=self._agent.active_fleet_count(),
             can_save_chatbook=inspector_state.can_save_chatbook,
             available_columns=resolved_available_columns,
             character_context_exists=bool(

@@ -24318,11 +24318,8 @@ class SettingsScreen(BaseAppScreen):
             persist settings changes.
         """
         category = context.get("category")
-        if isinstance(category, SettingsCategoryId):
-            category_value = category.value
-        elif isinstance(category, str):
-            category_value = category
-        else:
+        category_value = category.value if isinstance(category, SettingsCategoryId) else category
+        if not isinstance(category_value, str):
             return
         valid_categories = {
             summary.category.value for summary in self._category_summaries()
@@ -24368,6 +24365,7 @@ class SettingsScreen(BaseAppScreen):
             return
         self._clear_navigation_provider_context()
         self._select_category(category_value, restore_focus=True)
+        self.call_after_refresh(self._focus_category, category_value)  # TASK-45500.12
 
     def _route_to_provider_settings(self, context: Mapping[str, object]) -> None:
         """Providers & Models' share of ``apply_navigation_context``.

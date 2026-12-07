@@ -1246,6 +1246,11 @@ CONSOLE_MODAL_LAUNCH_EDGES = (
         ("tldw_chatbook/Widgets/Console/console_edit_message_modal.py",),
     ),
     _ModalLaunchEdge(
+        ConsoleSystemPromptModal,
+        (ConfirmationDialog,),
+        ("tldw_chatbook/Widgets/Console/console_system_prompt_modal.py",),
+    ),
+    _ModalLaunchEdge(
         ConsoleCodeReviewModal,
         (ConsoleSaveMarkdownModal,),
         ("tldw_chatbook/Widgets/Console/console_code_review_modal.py",),

@@ -344,7 +344,9 @@ async def test_console_has_one_canonical_visible_state_action_strip():
             for child in control_bar.walk_children()
             if _is_displayed(child)
         )
-        assert action_text.count("Settings") == 1
+        assert action_text.count("Chat settings…") == 1
+        assert action_text.count("Hooks") == 1
+        assert "⚓" not in action_text
         assert action_text.count("Search Library") == 1
         # Pills moved out of the control bar into their own strip.
         assert "Provider:" not in action_text
@@ -1351,11 +1353,14 @@ def test_console_workbench_state_exposes_core_actions_visibly():
     action_labels = {action.label for action in state.actions}
 
     assert {
-        "Settings",
+        "Chat settings…",
+        "Hooks",
         "Context rail",
         "Search Library",
         "Help",
     } <= action_labels
+    assert "Settings" not in action_labels
+    assert "⚓" not in "".join(action_labels)
     # Save as Chatbook is deliberately absent: it left the top strip for the
     # ☰ composer menu and the Inspector's Artifacts row.
     assert "Save as Chatbook" not in action_labels
@@ -1392,6 +1397,21 @@ def test_console_workbench_state_exposes_core_actions_visibly():
         "composer",
     )
     assert state.recovery is None
+
+
+def test_console_workbench_state_hooks_count_and_workspace_header_subtitle():
+    """TASK-45500.9 (F-03/F-24): Hooks uses readable text and header surfaces workspace posture."""
+    state = build_console_workbench_state(
+        control_state=_control_state(),
+        hook_attention=3,
+        workspace_label="Workspace: Alpha",
+        authority_label="Authority: local",
+    )
+    actions = {action.id: action for action in state.actions}
+    assert actions["settings"].label == "Chat settings…"
+    assert actions["hooks"].label == "Hooks 3"
+    assert "⚓" not in actions["hooks"].label
+    assert state.header.subtitle == "— Workspace: Alpha · Authority: local"
 
 
 def test_console_workbench_state_hides_recovery_banner_when_provider_blocked():
@@ -2079,11 +2099,10 @@ async def test_console_registers_footer_workbench_shortcuts():
             # task-15512: "/ queue" was added by 14cc326e4 (visible prompt
             # queue); the shortcut genuinely does both now.
             # Trace is the canonical Console label; `y` launches the ledger.
-            # task-18812 (focus mode): the registration always carries the
-            # Ctrl+Shift+F toggle pair PREPENDED — AppFooterStatus drops
-            # trailing hints first when width runs out, and the focus
-            # toggle is the only exit affordance visible in focus mode.
-            "Ctrl+Shift+F focus | F6 next pane | F1 help | "
+            # TASK-45500.9 (F-11): prepend Ctrl+Shift+F only while Focus Mode
+            # is active (so it never pushes primary shortcuts off narrow
+            # footers when Focus Mode is off); append it when off.
+            "F6 next pane | F1 help | "
             # TASK-33004.7: the two model surfaces follow F1, as in mockup (a).
             "Alt+M switch model | Ctrl+O chat settings | "
             # TASK-24604: Alt+I sits before the palette hint. The Inspect
@@ -2098,8 +2117,13 @@ async def test_console_registers_footer_workbench_shortcuts():
             # Y trace belongs only to the transcript's active footer.
             "Ctrl+P palette | Enter send / queue | "
             # Review reports, like Trace, is advertised in transcript mode.
-            "Shift+F6 previous pane | Ctrl+Q quit"
+            "Shift+F6 previous pane | Ctrl+Shift+F focus | Ctrl+Q quit"
         )
+        app.focus_mode = True
+        console._apply_focus_chrome()
+        assert footer.shortcut_text.startswith("Ctrl+Shift+F exit focus | ")
+        app.focus_mode = False
+        console._apply_focus_chrome()
 
         await console.remove()
         await pilot.pause()
