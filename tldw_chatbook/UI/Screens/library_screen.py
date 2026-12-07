@@ -7875,8 +7875,6 @@ class LibraryScreen(BaseAppScreen):
         self._advance_library_ordinary_emergency_user_interaction(target)
         self._mark_library_notes_user_interaction()
         self._withdraw_library_notes_pending_focus_handoffs()
-        if self._library_pending_list_entry_focus:
-            self._disarm_library_list_entry_focus()
 
     def on_mouse_scroll_down(self, event: events.MouseScrollDown) -> None:
         """Let wheel scrolling supersede resize and list-return memory."""
@@ -7885,8 +7883,6 @@ class LibraryScreen(BaseAppScreen):
         )
         self._mark_library_notes_user_interaction()
         self._withdraw_library_notes_pending_focus_handoffs()
-        if self._library_pending_list_entry_focus:
-            self._disarm_library_list_entry_focus()
 
     def on_mouse_scroll_up(self, event: events.MouseScrollUp) -> None:
         """Let wheel scrolling supersede resize and list-return memory."""
@@ -7895,8 +7891,6 @@ class LibraryScreen(BaseAppScreen):
         )
         self._mark_library_notes_user_interaction()
         self._withdraw_library_notes_pending_focus_handoffs()
-        if self._library_pending_list_entry_focus:
-            self._disarm_library_list_entry_focus()
 
     def _notes_footer_tier(
         self,
@@ -8787,8 +8781,6 @@ class LibraryScreen(BaseAppScreen):
             self._advance_library_ordinary_emergency_user_interaction(focused)
         self._mark_library_notes_user_interaction()
         self._withdraw_library_notes_pending_focus_handoffs()
-        if self._library_pending_list_entry_focus:
-            self._disarm_library_list_entry_focus()
         if emergency_tab:
             event.stop()
             event.prevent_default()
@@ -22928,8 +22920,11 @@ class LibraryScreen(BaseAppScreen):
             self._library_notes_filter_row_handoff = (handoff[0], False)
         # TASK-38981: and a pick's landing in the opened item.
         self._library_stage_pick_landing = None
-        # TASK-43528: and Media's first-row request, which waits on its page.
+        # TASK-43528: and Media's first-row request, which waits on its page,
+        # plus any armed list-entry retry (including priority Tab / Shift+F6).
         self._media_state.first_row_landing_owed = False
+        if getattr(self, "_library_pending_list_entry_focus", False):
+            self._disarm_library_list_entry_focus()
         # TASK-34000.29 (ruling T8-d): the Trash view's landing after a page
         # or a Restore (``LibraryNotesController._trash_focus_role``).
         controller = getattr(self, "_notes_controller", None)
