@@ -221,7 +221,7 @@ class ConsoleCommandProvider(Provider):
             ),
             (
                 "Console: Undo last rewind",
-                screen._message.undo_last_rewind,
+                lambda: screen._message.undo_last_rewind(),
                 "Restore the branch position and composer draft from before the last rewind",
             ),
         )
