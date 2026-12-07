@@ -177,7 +177,10 @@ async def test_sync_native_console_chat_ui_refreshes_world_books_on_scope_change
         await pilot.app.workers.wait_for_complete()
         _active_native_session(screen).persisted_conversation_id = "conv-wb"
 
-        await screen._sync_native_console_chat_ui()
+        for _ in range(60):
+            if await screen._sync_native_console_chat_ui():
+                break
+            await pilot.pause(0.05)
         await pilot.app.workers.wait_for_complete()
 
         rows = screen._retrieval._console_world_book_inspector_rows()
