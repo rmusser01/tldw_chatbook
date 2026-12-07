@@ -2394,7 +2394,7 @@ def release_unowned_dispatch_locks(store: Any) -> None:
     if locks is None:
         return
     for assistant_message_id in locks.held_ids():
-        with store._preparation_lock:
+        with _store_guard(store):
             if _lock_still_owned(store, assistant_message_id):
                 continue
             getattr(store, "_console_dispatch_lock_pins", {}).pop(

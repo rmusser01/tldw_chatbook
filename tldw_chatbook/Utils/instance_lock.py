@@ -271,6 +271,7 @@ class KeyedLivenessLocks:
             self._sweep_once()
             path = self._directory / keyed_lock_file_name(key)
             contended = False
+            last_error: Exception | None = None
             for _attempt in range(_KEYED_LOCK_ATTEMPTS):
                 if contended:
                     time.sleep(_KEYED_LOCK_PAUSE_SECONDS)
@@ -278,7 +279,7 @@ class KeyedLivenessLocks:
                     self._directory.mkdir(mode=0o700, exist_ok=True)
                     handle = open(path, "a+b")  # noqa: SIM115 -- held until release
                 except OSError as error:
-                    self._log_fail_open(error)
+                    last_error = error
                     break
                 try:
                     portalocker.lock(handle, _KEYED_LOCK_FLAGS)
@@ -288,7 +289,7 @@ class KeyedLivenessLocks:
                     continue
                 except Exception as error:  # noqa: BLE001 -- a broken mechanism fails open
                     handle.close()
-                    self._log_fail_open(error)
+                    last_error = error
                     break
                 if _same_file(handle, path):
                     self._held[key] = handle
@@ -299,6 +300,8 @@ class KeyedLivenessLocks:
                 contended = True
             if contended:
                 return False
+            if last_error is not None:
+                self._log_fail_open(last_error)
             self._held[key] = None
             return True
 

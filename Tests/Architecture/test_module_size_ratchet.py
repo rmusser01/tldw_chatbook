@@ -534,7 +534,8 @@ _BUDGETS: dict[str, int] = {
     # lower dev's row.
     # 2026-12-12, dev red at eea35844d4 (measured): +1 -> 29,247.
     # Grew on #4079 (a merge on the light tier, which skips this file).
-    "tldw_chatbook/Chat/console_chat_controller.py": 29247,
+    # 2026-12-14, PR #3839 (TASK-33621.195 rebased onto dev): +58 -> 29,305, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29305,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -632,8 +633,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-11, TASK-21311 (owner rule 2026-10-04: raise by the change's own
     # lines): +1, restore_state also clears the TOOL-marker registry.
     # 2026-12-13, rebased onto dev 1d6794e3f4: 22,427 + 1 = 22,428, exact.
-    # 2026-12-14, PR #3839 (TASK-33621.195 device-local checkpoint): +45 -> 22,473.
-    "tldw_chatbook/Chat/console_chat_store.py": 22473,
+    # 2026-12-14, PR #3839 (TASK-33621.195 rebased onto dev): +54 -> 22,482, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22482,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
