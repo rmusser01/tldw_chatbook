@@ -20350,16 +20350,14 @@ class LibraryScreen(BaseAppScreen):
             self._notes_state.tree_filter_state = None
         else:
             # Patch the displayed age in the existing query order.
+            target_id = str(baseline.note_id)
             self._notes_state.tree_filter_state = dataclasses.replace(
                 filter_state,
                 placements=tuple(
-                    dataclasses.replace(
-                        placement,
-                        note={**placement.note, "last_modified": baseline.modified_at},
-                    )
-                    if self._placement_note_id(placement) == baseline.note_id
-                    else placement
-                    for placement in filter_state.placements
+                    dataclasses.replace(p, note={**p.note, "last_modified": baseline.modified_at})
+                    if self._placement_note_id(p) == target_id
+                    else p
+                    for p in filter_state.placements
                 ),
             )
         return title_changed
@@ -32999,6 +32997,7 @@ class LibraryScreen(BaseAppScreen):
                 if (
                     panels[0] is not resume_panel
                     or not resume_panel.is_attached
+                    or resume_panel._pruning
                     or not anchors
                     or anchors[0]._pruning
                     or not resume_panel.query("#library-rag-run-query")
@@ -33007,29 +33006,17 @@ class LibraryScreen(BaseAppScreen):
                 resume_anchor = anchors[0]
 
             panel_state = self._library_rag_panel_state()
-
-            await self._refresh_library_rag_query_status_widgets(panel_state)
-            if resume_anchor is not None and (
-                not resume_anchor.is_attached
-                or resume_anchor._pruning
-                or not scope_owner.query("#library-rag-scope-summary")
-            ):
+            self._rag_search_controller._active_rag_refresh_panel = resume_panel
+            try:
+                await self._refresh_library_rag_query_status_widgets(panel_state)
+            finally:
+                self._rag_search_controller._active_rag_refresh_panel = None
+            if resume_anchor is not None and (not resume_anchor.is_attached or resume_anchor._pruning or not scope_owner.query("#library-rag-scope-summary")):
                 return
-
-            scope_container = scope_owner.query_one(
-                "#library-rag-source-scope", Vertical
-            )
-            scope_owner.query_one("#library-rag-scope-summary", Static).update(
-                self._library_rag_scope_summary(panel_state)
-            )
-            await self._apply_library_rag_scope_recovery_block(
-                scope_container, panel_state
-            )
-            if resume_anchor is not None and (
-                not resume_anchor.is_attached
-                or resume_anchor._pruning
-                or not scope_container.is_attached
-            ):
+            scope_container = scope_owner.query_one("#library-rag-source-scope", Vertical)
+            scope_owner.query_one("#library-rag-scope-summary", Static).update(self._library_rag_scope_summary(panel_state))
+            await self._apply_library_rag_scope_recovery_block(scope_container, panel_state)
+            if resume_anchor is not None and (not resume_anchor.is_attached or resume_anchor._pruning or not scope_container.is_attached):
                 return
             # Full refreshes also replace the rendered recovery target.
             # Record this container and visibility so the next snapshot

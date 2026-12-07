@@ -512,6 +512,7 @@ async def test_held_run_poll_ticks_request_no_layout_outside_their_owners(
             def streaming_status_laid_out() -> bool:
                 return (
                     chips.segment_text("run") == "Run: Streaming reply…"
+                    and bool(line.segment_spans)
                     and line.region.width == line.segment_spans[-1][2]
                 )
 

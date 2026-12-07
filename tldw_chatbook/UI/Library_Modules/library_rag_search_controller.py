@@ -1766,19 +1766,23 @@ class LibraryRagSearchController:
             # TASK-41500: the awaits above can let the app's exit fence land
             # (``_exit``, set first by ``App.exit`` and ``TldwCli._shutdown``),
             # and Textual then refuses any mount here with MountError.
-            if not scope_container.is_attached:
+            if not scope_container.is_attached or scope_container._pruning:
                 return
             await scope_container.mount(child)
 
     def _sync_library_rag_query_gate_widgets(
-        self, panel_state: LibraryRagPanelState, run_button: Button
+        self,
+        panel_state: LibraryRagPanelState,
+        run_button: Button,
+        query_controls: Any = None,
     ) -> None:
         """Update the retained disclosure and Run from one state without yielding."""
+        owner = self if query_controls is None else query_controls
         run_action = panel_state.query_state.run_action
         run_button.label = run_action.label
         run_button.tooltip = run_action.tooltip
         try:
-            self.query_one("#library-rag-query-quiet-line", Static).update(
+            owner.query_one("#library-rag-query-quiet-line", Static).update(
                 library_rag_query_quiet_text(panel_state)
             )
         except (NoMatches, QueryError):
@@ -1787,7 +1791,7 @@ class LibraryRagSearchController:
             return
         run_button.disabled = not run_action.enabled
         try:
-            notice = self.query_one("#library-rag-retrieval-notice", Static)
+            notice = owner.query_one("#library-rag-retrieval-notice", Static)
         except (NoMatches, QueryError):
             return
         notice_text = library_rag_retrieval_notice_text(panel_state)
@@ -1805,14 +1809,15 @@ class LibraryRagSearchController:
         paths write the disclosure and gate together, before yielding, so
         this refresh cannot overwrite a newer snapshot's pair (task-2530).
         """
-        query_controls = self.query_one("#library-rag-query-controls", Vertical)
+        owner = getattr(self, "_active_rag_refresh_panel", None) or self
+        query_controls = owner.query_one("#library-rag-query-controls", Vertical)
         query_controls.set_class(
             library_rag_query_shows_full_recovery(panel_state.query_state),
             "has-recovery",
         )
 
         run_button = query_controls.query_one("#library-rag-run-query", Button)
-        self._sync_library_rag_query_gate_widgets(panel_state, run_button)
+        self._sync_library_rag_query_gate_widgets(panel_state, run_button, query_controls)
 
         for widget_id in (
             "library-rag-query-blocked-callout",
@@ -1828,7 +1833,12 @@ class LibraryRagSearchController:
             for child in library_rag_query_status_children(panel_state)
             if child.id not in kept
         ]
-        if callouts and query_controls.is_attached:  # TASK-41711: the exit fence
+        if (
+            callouts
+            and query_controls.is_attached
+            and not query_controls._pruning
+            and query_controls.query("#library-rag-query-quiet-line")
+        ):  # TASK-41711: the exit fence
             await query_controls.mount(*callouts, after="#library-rag-query-quiet-line")
 
     async def _refresh_library_rag_answer_widgets(
@@ -1863,6 +1873,8 @@ class LibraryRagSearchController:
         if not anchors:
             return
         results_anchor = anchors[0]
+        if not results_anchor.is_attached or results_anchor._pruning:
+            return
         for widget in list(panel.query("#library-rag-answer")):
             await widget.remove()
         # Textual marks retiring children before unlinking them.
