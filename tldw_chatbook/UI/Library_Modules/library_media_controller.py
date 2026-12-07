@@ -5051,16 +5051,19 @@ class LibraryMediaController:
 
         return _restore_library_media_focus(self, previous, globals())
 
-    def _land_library_media_emptied_page(self) -> None:
+    def _land_library_media_emptied_page(
+        self, *, is_current: Callable[[], bool] | None = None
+    ) -> None:
         """Land focus a Reader reset stranded on the emptied page (TASK-40293).
 
-        Called right after the reset's whole-screen recompose is requested.
+        Called after the reset requests or completes results recomposition.
         Focus the user holds outside Media's own panes (the rail search box,
         the nav bar) is left alone. Focus in the Items or Reader pane, on a
         pane grip (Textual parks it there after a prune) or nowhere lands on
         the page's recovery action after the recompose. No list-entry arm:
         Textual's queued grip focus event revoked one. One attempt, no retry:
         a later one could override a user's move or a route switch.
+        An optional caller predicate rechecks ownership at the final write.
         """
 
         def stranded(widget: Widget | None) -> bool:
@@ -5077,7 +5080,11 @@ class LibraryMediaController:
             )
 
         def land() -> None:
-            if not self._screen.is_attached or not owns_focus():
+            if (
+                not self._screen.is_attached
+                or not owns_focus()
+                or (is_current is not None and not is_current())
+            ):
                 return
             target = self._library_media_empty_list_fallback_target()
             if (
@@ -7462,6 +7469,7 @@ class LibraryMediaController:
             self._media_state.type_filter = applied.media_type
         controller = self._library_media_browse_controller
         applied_selection_id = ""
+        reader_was_reset = False
         if (
             applied is not None
             and not controller.loading
@@ -7515,29 +7523,13 @@ class LibraryMediaController:
                 )
             ):
                 self._reset_library_media_reader_to_no_selection()
-                # task-32086 (critique #8 gap in 32043): the reset above cleared
-                # the Reader SESSION, but this seam's tail rebuilds ONLY the
-                # Items pane (``_sync_library_canvas``) and leaves the sibling
-                # ``LibraryMediaViewer`` painting the filtered-out document --
-                # "Media (0)" beside a full stale item with "‹ Back" into an
-                # empty list. The delete path clears the identical split-brain
-                # with a whole-screen recompose (``_delete_library_media_
-                # selection``'s tail); mirror it here so the Reader actually
-                # repaints its "Select a media item…" placeholder. This fires
-                # only on a settled 0-result filter that was holding a loaded
-                # Reader -- as rare as a delete, and never on a page turn
-                # (non-empty ``retained_items``) or mid-load (``loading``
-                # short-circuits the whole block), so the recompose cost is
-                # the delete path's own one-shot completion, not a hot path.
-                if self.is_mounted:
-                    self.refresh(recompose=True)
-                    if focus_identity:
-                        self.call_after_refresh(
-                            self._focus_library_control, focus_identity
-                        )
-                    else:  # TASK-40293: land focus the reset strands.
-                        self._land_library_media_emptied_page()
-                return
+                reader_was_reset = True
+                # Patch the Reader's no-selection surface too (task-32086),
+                # without replacing the filter being edited (TASK-37360).
+                # The normal tail below publishes Items and restores focus.
+                viewer = self._mounted_library_media_viewer()
+                if viewer is not None:
+                    self._sync_library_media_viewer_state(viewer)
         if (
             applied_selection_id
             and self._media_state.reader_session.selected_id != applied_selection_id
@@ -7592,6 +7584,8 @@ class LibraryMediaController:
         if (
             not exact_pending_return
             and pending_entry_focus_generation is None
+            # Reset recovery outranks implicit parking, not an explicit request.
+            and not (reader_was_reset and focus_identity is None)
             and isinstance(focused_id, str)
             and focused_id
             and any(widget.id == "library-media-canvas" for widget in focused.ancestors)
@@ -7670,6 +7664,12 @@ class LibraryMediaController:
                 if focus_identity
                 else None
             )
+            if then is None and reader_was_reset:
+                from .library_media_state import build_emptied_page_focus_callback
+
+                then = build_emptied_page_focus_callback(
+                    self, controller, applied, focused, LIBRARY_ADAPTIVE_READER_GRIP_CLASS
+                )
         if pending_entry_focus_generation is not None:
             # Canvas recompose temporarily drops DOM focus outside Media.
             # Treat that automatic fallback as part of this guarded restore;

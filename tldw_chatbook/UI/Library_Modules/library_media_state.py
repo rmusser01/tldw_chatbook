@@ -678,3 +678,40 @@ class LibraryMediaState:
         ):
             return replace(receipt, scroll_offset=None)
         return None
+
+
+def build_emptied_page_focus_callback(
+    owner: Any,
+    browse_controller: Any,
+    applied: Any,
+    empty_page_focus: Any,
+    grip_class: str,
+) -> Any:
+    """Build a guarded emptied-page focus callback bound to current page ownership."""
+    empty_page_result = browse_controller.applied_result
+    empty_page_generation = owner._library_list_entry_focus_generation
+
+    def empty_page_is_current() -> bool:
+        current_focus = owner.focused
+        return (
+            browse_controller.applied_result is empty_page_result
+            and applied == browse_controller.requested_scope
+            and not browse_controller.loading
+            and not browse_controller.retained_items
+            and owner._media_state.view == "list"
+            and empty_page_generation == owner._library_list_entry_focus_generation
+            and not owner._library_pending_list_entry_focus
+            and not owner._media_state.find_focus_pending
+            and (
+                current_focus is empty_page_focus
+                or current_focus is None
+                or not current_focus.is_attached
+                or current_focus.has_class(grip_class)
+            )
+        )
+
+    def land_emptied_page() -> None:
+        if empty_page_is_current():
+            owner._land_library_media_emptied_page(is_current=empty_page_is_current)
+
+    return land_emptied_page
