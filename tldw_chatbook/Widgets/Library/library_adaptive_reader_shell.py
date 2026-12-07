@@ -199,3 +199,41 @@ def resolve_adaptive_workbench_focus_targets(
             shell.items_grip.id, (shell.items_grip.id,)
         )
     return (rail_target, items_target, *base_targets[2:])
+
+
+def resolve_library_workbench_focus_targets(
+    screen: Any,
+) -> tuple[WorkbenchPaneTarget, ...]:
+    """Return the active Library destination's global F6/Shift+F6 focus targets."""
+    from tldw_chatbook.Library.library_shell_state import (
+        LIBRARY_ROW_BROWSE_COLLECTIONS,
+        LIBRARY_ROW_BROWSE_CONVERSATIONS,
+        LIBRARY_ROW_BROWSE_MEDIA,
+        LIBRARY_ROW_BROWSE_NOTES,
+        LIBRARY_ROW_BROWSE_PROMPTS,
+        LIBRARY_ROW_BROWSE_SKILLS,
+        LIBRARY_ROW_CREATE_NOTE,
+        LIBRARY_ROW_CREATE_PROMPT,
+        LIBRARY_ROW_CREATE_SKILL,
+    )
+
+    row_id = screen._library_selected_row_id
+    if row_id.startswith("artifacts-"):
+        controller = screen._artifacts_controller
+        if controller is not None and controller.shell is not None:
+            return controller.shell.workbench_focus_targets()
+    adaptive_map = {
+        LIBRARY_ROW_BROWSE_MEDIA: screen._MEDIA_WORKBENCH_FOCUS_TARGETS,
+        LIBRARY_ROW_BROWSE_COLLECTIONS: screen._COLLECTIONS_WORKBENCH_FOCUS_TARGETS,
+        LIBRARY_ROW_BROWSE_CONVERSATIONS: screen._CONVERSATION_WORKBENCH_FOCUS_TARGETS,
+        LIBRARY_ROW_BROWSE_NOTES: screen._NOTES_WORKBENCH_FOCUS_TARGETS,
+        LIBRARY_ROW_CREATE_NOTE: screen._NOTES_WORKBENCH_FOCUS_TARGETS,
+        LIBRARY_ROW_BROWSE_PROMPTS: screen._PROMPTS_WORKBENCH_FOCUS_TARGETS,
+        LIBRARY_ROW_CREATE_PROMPT: screen._PROMPTS_WORKBENCH_FOCUS_TARGETS,
+        LIBRARY_ROW_BROWSE_SKILLS: screen._SKILLS_WORKBENCH_FOCUS_TARGETS,
+        LIBRARY_ROW_CREATE_SKILL: screen._SKILLS_WORKBENCH_FOCUS_TARGETS,
+    }
+    base = adaptive_map.get(row_id)
+    if base is not None:
+        return resolve_adaptive_workbench_focus_targets(screen, base)
+    return screen._WORKBENCH_FOCUS_TARGETS

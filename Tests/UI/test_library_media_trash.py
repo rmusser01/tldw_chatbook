@@ -1566,7 +1566,11 @@ async def test_media_trash_compact_status_folds_after_two_readable_rows():
         await _wait_for_selector(screen, pilot, "#library-media-trash-open")
         await _wait_for_condition(
             pilot,
-            lambda: screen._media_state.reader_layout.reader_width > 0,
+            lambda: (
+                screen._media_state.reader_layout.items_width
+                + screen._media_state.reader_layout.reader_width
+                > 0
+            ),
             message="Compact Media layout never settled.",
         )
         if not screen._media_state.reader_layout.items_open:
@@ -2507,7 +2511,11 @@ async def test_media_trash_geometry_four_sizes_paints_all_fixed_controls(size):
         await _wait_for_selector(screen, pilot, "#library-media-trash-open")
         await _wait_for_condition(
             pilot,
-            lambda: screen._media_state.reader_layout.reader_width > 0,
+            lambda: (
+                screen._media_state.reader_layout.items_width
+                + screen._media_state.reader_layout.reader_width
+                > 0
+            ),
             message="Media reader allocation never settled for geometry inspection.",
         )
         if not screen._media_state.reader_layout.items_open:
@@ -2661,7 +2669,8 @@ async def test_media_trash_geometry_four_sizes_paints_all_fixed_controls(size):
 
             painted = _compositor_text(host.export_screenshot(simplify=True))
             if size == (80, 24):
-                assert items_pane.region.width == 32
+                # LIB-02: at 80x24 with no item open, Items owns the full stage (80 - 5 - 5).
+                assert items_pane.region.width == 70
             assert "Previous" in painted
             assert "Next" in painted
             if screen.query("#library-media-trash-retry"):

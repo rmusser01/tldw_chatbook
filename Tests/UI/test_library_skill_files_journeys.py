@@ -37,6 +37,7 @@ def _painted(host, widget=None) -> str:
     )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(170, 48), (80, 24)])
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
@@ -101,7 +102,11 @@ async def test_files_inventory_keyboard_journey_preserves_bundle_and_draft(
         shell = screen.query_one("#library-skills-reader-shell")
         await _wait_for_condition(
             pilot,
-            lambda: shell.effective_layout.reader_width > 0,
+            lambda: (
+                shell.effective_layout.items_width
+                + shell.effective_layout.reader_width
+                > 0
+            ),
             message="Skills layout did not settle",
         )
         if not shell.effective_layout.items_open:

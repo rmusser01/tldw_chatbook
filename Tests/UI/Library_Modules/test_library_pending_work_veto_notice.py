@@ -207,7 +207,7 @@ async def test_navigation_sources_flush_refuses_a_dirty_media_form_out_loud():
 # ---------------------------------------------------------------------------
 
 
-def test_active_local_ingest_job_count_ignores_remote_held_hidden_and_terminal():
+def test_active_local_ingest_job_count_ignores_server_held_and_terminal():
     from types import SimpleNamespace
 
     from tldw_chatbook.Library.library_ingest_jobs import IngestJobState
@@ -216,18 +216,18 @@ def test_active_local_ingest_job_count_ignores_remote_held_hidden_and_terminal()
     )
 
     jobs = [
-        SimpleNamespace(origin="local", state=IngestJobState.QUEUED, dispatch_held=False, hidden=False),
-        SimpleNamespace(origin="local", state=IngestJobState.PARSING, dispatch_held=False, hidden=False),
-        SimpleNamespace(origin="local", state=IngestJobState.WRITING, dispatch_held=False, hidden=False),
-        # Held queued job persists cleanly across restart -> should not block quit.
-        SimpleNamespace(origin="local", state=IngestJobState.QUEUED, dispatch_held=True, hidden=False),
-        # Remote server jobs survive client exit -> should not block quit.
-        SimpleNamespace(origin="remote", state=IngestJobState.PARSING, dispatch_held=False, hidden=False),
-        # Hidden / terminal jobs -> should not block quit.
-        SimpleNamespace(origin="local", state=IngestJobState.PARSING, dispatch_held=False, hidden=True),
-        SimpleNamespace(origin="local", state=IngestJobState.DONE, dispatch_held=False, hidden=False),
-        SimpleNamespace(origin="local", state=IngestJobState.FAILED, dispatch_held=False, hidden=False),
-        SimpleNamespace(origin="local", state=IngestJobState.CANCELLED, dispatch_held=False, hidden=False),
+        SimpleNamespace(origin="local", state=IngestJobState.QUEUED, dispatch_held=False),
+        SimpleNamespace(origin="local", state=IngestJobState.PARSING, dispatch_held=False),
+        SimpleNamespace(origin="local", state=IngestJobState.WRITING, dispatch_held=False),
+        # Held queued job (both enum and plain string state) persists cleanly across restart -> should not block quit.
+        SimpleNamespace(origin="local", state=IngestJobState.QUEUED, dispatch_held=True),
+        SimpleNamespace(origin="local", state="queued", dispatch_held=True),
+        # Server-origin jobs survive client exit -> should not block quit.
+        SimpleNamespace(origin="server", state=IngestJobState.PARSING, dispatch_held=False),
+        # Terminal jobs -> should not block quit.
+        SimpleNamespace(origin="local", state=IngestJobState.DONE, dispatch_held=False),
+        SimpleNamespace(origin="local", state=IngestJobState.FAILED, dispatch_held=False),
+        SimpleNamespace(origin="local", state=IngestJobState.CANCELLED, dispatch_held=False),
     ]
     app = SimpleNamespace(library_ingest_jobs=SimpleNamespace(jobs=lambda: jobs))
 
@@ -259,8 +259,8 @@ async def test_confirm_library_ingest_quit_prompts_with_stay_focused_and_respect
     # No active local jobs -> proceeds immediately without prompting.
     idle_app = _Host(
         [
-            SimpleNamespace(origin="remote", state=IngestJobState.PARSING, dispatch_held=False, hidden=False),
-            SimpleNamespace(origin="local", state=IngestJobState.DONE, dispatch_held=False, hidden=False),
+            SimpleNamespace(origin="server", state=IngestJobState.PARSING, dispatch_held=False),
+            SimpleNamespace(origin="local", state=IngestJobState.DONE, dispatch_held=False),
         ]
     )
     async with idle_app.run_test(size=(90, 30)):
@@ -269,8 +269,8 @@ async def test_confirm_library_ingest_quit_prompts_with_stay_focused_and_respect
     # Active local job -> ConfirmationDialog opens with Stay focused; Escape keeps running.
     busy_app = _Host(
         [
-            SimpleNamespace(origin="local", state=IngestJobState.PARSING, dispatch_held=False, hidden=False),
-            SimpleNamespace(origin="local", state=IngestJobState.QUEUED, dispatch_held=False, hidden=False),
+            SimpleNamespace(origin="local", state=IngestJobState.PARSING, dispatch_held=False),
+            SimpleNamespace(origin="local", state=IngestJobState.QUEUED, dispatch_held=False),
         ]
     )
     async with busy_app.run_test(size=(90, 30)) as pilot:

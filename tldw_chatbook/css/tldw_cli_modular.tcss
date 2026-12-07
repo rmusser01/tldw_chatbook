@@ -11217,20 +11217,13 @@ Button.library-canvas-action.is-active:focus {
     outline-right: heavy $ds-active-fg;
 }
 
-
-LibraryScreen Input:focus {
-    background: $tldw-focus-fill;
-    background-tint: transparent;
-    color: $ds-focus-fg;
-}
-
-LibraryScreen Input > .input--placeholder,
-LibraryScreen Input:disabled > .input--placeholder {
+#library-shell-grid Input > .input--placeholder,
+#library-shell-grid Input:disabled > .input--placeholder {
     color: $ds-text-placeholder;
     text-style: none;
 }
 
-LibraryScreen Input:focus > .input--placeholder {
+#library-shell-grid Input:focus > .input--placeholder {
     color: $ds-focus-fg;
     text-style: $ds-text-emphasis;
 }

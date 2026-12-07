@@ -123,7 +123,9 @@
 
 #library-collections-filter:focus {
     border: tall $ds-input-focus-accent;
-    background: $ds-input-focus-bg;
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 #library-collections-quick-capture-form,
@@ -180,7 +182,9 @@
 #library-collections-highlight-note:focus,
 #library-collections-linked-note-id:focus {
     border: tall $ds-input-focus-accent;
-    background: $ds-input-focus-bg;
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 #library-collections-items-scroll {
@@ -867,8 +871,9 @@
 #library-notes-filter:focus {
     border: tall $ds-input-focus-accent;
     outline: none;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
     text-style: bold;
 }
 

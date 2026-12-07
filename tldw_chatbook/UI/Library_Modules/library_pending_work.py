@@ -161,23 +161,16 @@ def active_local_ingest_job_count(app: Any) -> int:
     jobs_fn = getattr(registry, "jobs", None)
     if not callable(jobs_fn):
         return 0
-    from ...Library.library_ingest_jobs import IngestJobState
+    from ...Library.library_ingest_jobs import ACTIVE_INGEST_STATES, IngestJobState
 
-    active_states = (
-        IngestJobState.QUEUED,
-        IngestJobState.PARSING,
-        IngestJobState.WRITING,
-    )
     count = 0
     for job in jobs_fn():
         if getattr(job, "origin", "local") != "local":
             continue
-        if getattr(job, "hidden", False):
-            continue
         state = getattr(job, "state", None)
-        if state not in active_states:
+        if state not in ACTIVE_INGEST_STATES:
             continue
-        if state is IngestJobState.QUEUED and getattr(job, "dispatch_held", False):
+        if state == IngestJobState.QUEUED and getattr(job, "dispatch_held", False):
             continue
         count += 1
     return count

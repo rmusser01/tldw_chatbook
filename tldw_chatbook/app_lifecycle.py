@@ -1884,11 +1884,19 @@ class LifecycleMixin:
                     return
                 from .UI.Library_Modules.library_pending_work import confirm_library_ingest_quit
                 if not await confirm_library_ingest_quit(self):
-                    self._quit_in_progress = False
                     return
                 if promotion_token is not None:
-                    wait_for_quiescence = getattr(promotion_owner, "wait_for_quiescence", None)
-                    if not callable(wait_for_quiescence) or not await wait_for_quiescence(promotion_token, 2.0):
+                    wait_for_quiescence = getattr(
+                        promotion_owner,
+                        "wait_for_quiescence",
+                        None,
+                    )
+                    if not callable(
+                        wait_for_quiescence
+                    ) or not await wait_for_quiescence(
+                        promotion_token,
+                        2.0,
+                    ):
                         self._quit_in_progress = False
                         self.notify(
                             "A voice response is still being saved; staying in Chatbook.",
