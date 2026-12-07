@@ -150,7 +150,8 @@ async def test_export_canvas_actions_sync_in_place() -> None:
         await _wait_for_selector(screen, pilot, "#library-media-canvas")
         screen.query_one("#library-media-export", Button).press()
         await _wait_for_selector(screen, pilot, "#library-export-canvas")
-        await _wait_for_selector(screen, pilot, "#library-export-quality")
+        await _wait_for_selector(screen, pilot, "#library-export-quality-helper")
+        assert not screen.query("#library-export-quality")
 
         refresh_calls, refresh_spy = _screen_recompose_spy()
         recompose_calls, recompose_spy = _structural_recompose_spy()
@@ -161,18 +162,18 @@ async def test_export_canvas_actions_sync_in_place() -> None:
             screen._export_controller._refuse_library_export_destination(
                 "the disk said no"
             )
-            screen.query_one("#library-export-quality", Button).press()
             for _ in range(15):
                 await pilot.pause(0.05)
 
         assert refresh_calls == []
         assert recompose_calls == []
-        # The refusal landed on the canvas's destination row and the
-        # quality strip actually opened (canvas rebuilt with it).
+        # The refusal landed on the canvas's destination row and the honest
+        # text-only helper note stays mounted without the inert quality knob.
         destination_line = screen.query_one("#library-export-destination-line")
         assert "the disk said no" in str(
             getattr(destination_line, "renderable", "")
         )
-        assert screen.query(".library-export-quality-choice"), (
-            "the quality chooser strip did not open"
-        )
+        helper_line = screen.query_one("#library-export-quality-helper")
+        assert "text and keywords only" in str(
+            getattr(helper_line, "renderable", "")
+        ).lower()

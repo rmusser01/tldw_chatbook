@@ -811,6 +811,17 @@
    above -- entering the Prompts list now parks DOM focus on the first row
    and Up/Down move it between rows. task-31983: same focus-only border-left
    cue (padding compensates so the label holds), distinct from selection. */
+/* TASK-45400.7 (LIB-07): Prompts and Skills selected rows carry a clear
+   non-colour left edge and active foreground in side-by-side layouts. */
+.library-prompt-row.is-selected,
+.library-skill-row.is-selected {
+    background: $ds-surface-raised;
+    color: $ds-active-fg;
+    text-style: bold;
+    border-left: thick $ds-active-fg;
+    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+}
+
 .library-prompt-row:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;
@@ -1025,6 +1036,8 @@
     background: $ds-focus-bg;
     color: $ds-focus-fg;
     text-style: bold underline;
+    border-left: thick $ds-active-fg;
+    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
     outline: none;
 }
 
@@ -1691,6 +1704,7 @@
     border: tall $ds-input-focus-accent;
     outline: heavy $ds-input-focus-accent;
     background: $ds-input-focus-bg;
+    background-tint: transparent;
     color: $ds-text-primary;
     text-style: bold;
 }
@@ -1748,9 +1762,13 @@
     text-style: bold;
 }
 
+/* TASK-45400.3 (LIB-03): Legible Disabled (>=3.0:1) parity with
+   Button.library-canvas-action:disabled (was 2.62:1 in paper_light). */
 #library-ingest-start:disabled {
-    background: $ds-surface-raised;
-    color: $ds-text-disabled;
+    opacity: 100%;
+    text-opacity: 100%;
+    background: $surface-darken-1;
+    color: $ds-text-muted;
     text-style: none;
 }
 
@@ -2526,6 +2544,7 @@ Input.library-media-speaker-input:focus {
     border: solid $ds-input-focus-border;
     border-bottom: solid $ds-input-focus-accent;
     background: $ds-input-focus-bg;
+    background-tint: transparent;
 }
 
 #library-rag-scope-summary {

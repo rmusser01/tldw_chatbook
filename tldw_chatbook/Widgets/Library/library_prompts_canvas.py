@@ -774,15 +774,25 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
             if isinstance(receipt, PromptBatchDeleteResult):
                 if len(receipt.entries) == 1:
                     entry = receipt.entries[0]
+                    entry_label = (
+                        "Mix-in"
+                        if entry.artifact_type == "mixin"
+                        else entry.artifact_type.title()
+                    )
                     receipt_copy = (
-                        f"✓ deleted · {entry.artifact_type.title()} · "
+                        f"✓ deleted · {entry_label} · "
                         f"{_compact_receipt_name(entry.title)}"
                     )
                 else:
                     receipt_copy = f"✓ deleted · {len(receipt.entries)} items"
             else:
+                receipt_label = (
+                    "Mix-in"
+                    if receipt.artifact_type == "mixin"
+                    else receipt.artifact_type.title()
+                )
                 receipt_copy = (
-                    f"✓ deleted · {receipt.artifact_type.title()} · "
+                    f"✓ deleted · {receipt_label} · "
                     f"{_compact_receipt_name(receipt.title)}"
                 )
             receipt_copy_row = Horizontal(
@@ -1149,9 +1159,16 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                     if part
                 ]
                 artifact_summary = escape_markup(" · ".join(summary_parts))
+                is_selected = (
+                    self.editor_state is not None
+                    and self.editor_state.prompt_id is not None
+                    and self.editor_state.prompt_id == row.prompt_id
+                )
                 selection_prefix = ""
                 if state.select_mode:
                     selection_prefix = "☑ " if row.checked else "☐ "
+                elif is_selected:
+                    selection_prefix = "› "
                 label_parts = (
                     f"{selection_prefix}{name}",
                     artifact_summary,
@@ -1165,7 +1182,11 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                         page_actions_disabled,
                     ),
                     id=f"library-prompt-row-{row.prompt_id}",
-                    classes="library-prompt-row",
+                    classes=(
+                        "library-prompt-row is-selected"
+                        if is_selected
+                        else "library-prompt-row"
+                    ),
                     compact=True,
                     disabled=page_actions_disabled,
                     tooltip=page_action_reason,
@@ -1433,10 +1454,17 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                 modes = Horizontal(id="library-prompt-mode-controls")
                 modes.display = not is_mixin
                 with modes:
+                    basic_active = effective_mode == "basic"
+                    advanced_active = effective_mode == "advanced"
+                    info_active = effective_mode == "info"
                     basic_mode = Button(
-                        "Basic",
+                        "✓ Basic" if basic_active else "Basic",
                         id="library-prompt-mode-basic",
-                        classes="library-canvas-action",
+                        classes=(
+                            "library-canvas-action is-active"
+                            if basic_active
+                            else "library-canvas-action"
+                        ),
                         compact=True,
                         disabled=(
                             self.mutation_in_flight
@@ -1446,16 +1474,24 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                     basic_mode.tooltip = self.basic_unavailable_reason or None
                     yield basic_mode
                     yield Button(
-                        "Advanced",
+                        "✓ Advanced" if advanced_active else "Advanced",
                         id="library-prompt-mode-advanced",
-                        classes="library-canvas-action",
+                        classes=(
+                            "library-canvas-action is-active"
+                            if advanced_active
+                            else "library-canvas-action"
+                        ),
                         compact=True,
                         disabled=self.mutation_in_flight,
                     )
                     yield Button(
-                        "Info",
+                        "✓ Info" if info_active else "Info",
                         id="library-prompt-mode-info",
-                        classes="library-canvas-action",
+                        classes=(
+                            "library-canvas-action is-active"
+                            if info_active
+                            else "library-canvas-action"
+                        ),
                         compact=True,
                         disabled=self.mutation_in_flight,
                     )

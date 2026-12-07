@@ -9184,25 +9184,27 @@ class LibraryScreen(BaseAppScreen):
         self,
     ) -> tuple[WorkbenchPaneTarget, ...]:
         """Return the active destination's stable global focus regions."""
-        if self._library_selected_row_id.startswith("artifacts-"):
+        row_id = self._library_selected_row_id
+        if row_id.startswith("artifacts-"):
             controller = self._artifacts_controller
             if controller is not None and controller.shell is not None:
                 return controller.shell.workbench_focus_targets()
-        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA:
-            return self._MEDIA_WORKBENCH_FOCUS_TARGETS
-        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_COLLECTIONS:
-            return self._COLLECTIONS_WORKBENCH_FOCUS_TARGETS
-        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS:
-            return self._CONVERSATION_WORKBENCH_FOCUS_TARGETS
-        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES:
-            return self._NOTES_WORKBENCH_FOCUS_TARGETS
-        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_PROMPTS:
-            return self._PROMPTS_WORKBENCH_FOCUS_TARGETS
-        if self._library_selected_row_id in {
-            LIBRARY_ROW_BROWSE_SKILLS,
-            LIBRARY_ROW_CREATE_SKILL,
-        }:
-            return self._SKILLS_WORKBENCH_FOCUS_TARGETS
+        adaptive_map = {
+            LIBRARY_ROW_BROWSE_MEDIA: self._MEDIA_WORKBENCH_FOCUS_TARGETS,
+            LIBRARY_ROW_BROWSE_COLLECTIONS: self._COLLECTIONS_WORKBENCH_FOCUS_TARGETS,
+            LIBRARY_ROW_BROWSE_CONVERSATIONS: self._CONVERSATION_WORKBENCH_FOCUS_TARGETS,
+            LIBRARY_ROW_BROWSE_NOTES: self._NOTES_WORKBENCH_FOCUS_TARGETS,
+            LIBRARY_ROW_BROWSE_PROMPTS: self._PROMPTS_WORKBENCH_FOCUS_TARGETS,
+            LIBRARY_ROW_CREATE_PROMPT: self._PROMPTS_WORKBENCH_FOCUS_TARGETS,
+            LIBRARY_ROW_BROWSE_SKILLS: self._SKILLS_WORKBENCH_FOCUS_TARGETS,
+            LIBRARY_ROW_CREATE_SKILL: self._SKILLS_WORKBENCH_FOCUS_TARGETS,
+        }
+        base = adaptive_map.get(row_id)
+        if base is not None:
+            from ...Widgets.Library.library_adaptive_reader_shell import (
+                resolve_adaptive_workbench_focus_targets,
+            )
+            return resolve_adaptive_workbench_focus_targets(self, base)
         return self._WORKBENCH_FOCUS_TARGETS
 
     def refresh_notes_sync_runtime(self) -> None:

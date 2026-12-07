@@ -14,18 +14,12 @@ from tldw_chatbook.Library.library_export_state import (
     EXPORT_BUTTON_COPY,
     EXPORT_HEADER_COPY,
     EXPORT_RETRY_BUTTON_COPY,
-    MEDIA_QUALITY_OPTIONS,
     LibraryExportFormState,
     export_button_tooltip,
     media_quality_helper_copy,
 )
 from tldw_chatbook.Library.library_shell_state import (
-    library_choice_label,
-    library_choice_tooltip,
     library_disabled_action_label,
-)
-from tldw_chatbook.Widgets.Library.library_choice_strip import (
-    compose_library_choice_strip,
 )
 from tldw_chatbook.Widgets.Library.library_canvas_sync import (
     PostRecomposeCallback,
@@ -149,29 +143,10 @@ class LibraryExportCanvas(PostRecomposeCallback, VerticalScroll):
             classes="library-export-field",
         )
         if state.show_media_fields:
-            yield Button(
-                # task-14902: a chooser-opener -- press opens the
-                # direct-pick strip below (the per-press cycle retired).
-                library_choice_label("quality", state.media_quality),
-                id="library-export-quality",
-                classes="library-canvas-action",
-                compact=True,
-                tooltip=library_choice_tooltip("media quality", MEDIA_QUALITY_OPTIONS),
-            )
-            if state.quality_choices_visible:
-                # Unlike the list canvases, the opener stays visible (the
-                # form has vertical room and the "quality:" label anchors
-                # what the strip's bare values mean) -- so a second press
-                # on the opener also closes the strip.
-                yield from compose_library_choice_strip(
-                    strip_id="library-export-quality-choices",
-                    choice_class="library-export-quality-choice",
-                    options=tuple(
-                        (f"library-export-quality-{value}", value, value)
-                        for value in MEDIA_QUALITY_OPTIONS
-                    ),
-                    active_value=state.media_quality,
-                )
+            # TASK-45400.6 (LIB-06): local chatbook .zip exports write each
+            # media item's text + keywords only and never package binary media
+            # files. Omit the inert interactive quality knob and surface one
+            # honest read-only note instead.
             yield Static(
                 media_quality_helper_copy(state.media_quality),
                 id="library-export-quality-helper",

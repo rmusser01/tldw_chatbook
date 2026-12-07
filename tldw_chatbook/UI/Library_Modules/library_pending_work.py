@@ -37,7 +37,11 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from ...Library.library_notes_session import NoteFlushOutcomeKind
-from ...Widgets.confirmation_dialog import confirm_quit_discarding_edits
+from ...Widgets.confirmation_dialog import (
+    ConfirmationDialog,
+    await_quit_prompt,
+    confirm_quit_discarding_edits,
+)
 from .screen_constants import LIBRARY_NOTE_BLANK_SEED_TITLE
 
 if TYPE_CHECKING:
@@ -143,6 +147,67 @@ async def gc_untouched_session_blank_note(
 
 
 # --- Quit ----------------------------------------------------------------------
+
+
+def active_local_ingest_job_count(app: Any) -> int:
+    """Count local non-held ingest jobs that quitting now would interrupt.
+
+    TASK-45400.5 (LIB-05): local ``QUEUED`` (non-held), ``PARSING``, and
+    ``WRITING`` jobs are terminated on exit and restored as failed on restart.
+    Remote jobs continue on the server and held ``QUEUED`` jobs stay paused
+    across restarts, so neither blocks quitting.
+    """
+    registry = getattr(app, "library_ingest_jobs", None)
+    jobs_fn = getattr(registry, "jobs", None)
+    if not callable(jobs_fn):
+        return 0
+    from ...Library.library_ingest_jobs import IngestJobState
+
+    active_states = (
+        IngestJobState.QUEUED,
+        IngestJobState.PARSING,
+        IngestJobState.WRITING,
+    )
+    count = 0
+    for job in jobs_fn():
+        if getattr(job, "origin", "local") != "local":
+            continue
+        if getattr(job, "hidden", False):
+            continue
+        state = getattr(job, "state", None)
+        if state not in active_states:
+            continue
+        if state is IngestJobState.QUEUED and getattr(job, "dispatch_held", False):
+            continue
+        count += 1
+    return count
+
+
+async def confirm_library_ingest_quit(app: Any) -> bool:
+    """Ask before quitting while local Library ingest jobs are active or queued."""
+    count = active_local_ingest_job_count(app)
+    if count <= 0:
+        return True
+    if count == 1:
+        title = "Quit while 1 local import is still running?"
+        message = (
+            "1 local import is still running or queued. Quitting now will "
+            "stop it and mark it failed (you can retry it after restarting)."
+        )
+    else:
+        title = f"Quit while {count} local imports are still running?"
+        message = (
+            f"{count} local imports are still running or queued. Quitting now "
+            "will stop them and mark them failed (you can retry them after "
+            "restarting)."
+        )
+    dialog = ConfirmationDialog(
+        title=title,
+        message=message,
+        confirm_label="Stop imports and quit",
+        cancel_label="Stay",
+    )
+    return bool(await await_quit_prompt(app, dialog, no_answer=False))
 
 
 async def confirm_library_quit(screen: LibraryScreen) -> bool:
