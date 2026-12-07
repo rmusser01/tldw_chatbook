@@ -161,6 +161,12 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
             actions.add_class("h-auto")
             with actions:
                 yield Button(
+                    "‹ Back",
+                    id="library-skill-builtin-back",
+                    classes="library-canvas-action",
+                    compact=True,
+                )
+                yield Button(
                     "Customize",
                     id="library-skill-builtin-customize",
                     classes="library-canvas-action",

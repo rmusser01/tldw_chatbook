@@ -434,7 +434,13 @@ def analyze_path(
             path_invalid = True
         else:
             may_probe = url_probe_enabled() if probe_url is None else probe_url
-            probe = _probe_url(path_or_url) if may_probe else UrlProbe()
+            probe = (
+                _probe_url(path_or_url)
+                if may_probe
+                else UrlProbe(
+                    note="Reachability is checked on import (URL preflight check is off)."
+                )
+            )
             if probe.error:
                 errors.append(probe.error)
             else:
@@ -443,7 +449,14 @@ def analyze_path(
                 total_files = 1
                 if probe.note:
                     warnings.append(
-                        {"label": "Could not check the link", "hint": probe.note}
+                        {
+                            "label": (
+                                "URL not checked ahead of time"
+                                if not may_probe
+                                else "Could not check the link"
+                            ),
+                            "hint": probe.note,
+                        }
                     )
                 warnings.extend(get_tooling_warnings(group))
     else:

@@ -2265,7 +2265,7 @@ _LOCAL_STT_PROGRESS_PHASES = frozenset(
 
 
 def ingest_progress_action_signature(job: LibraryIngestJob) -> tuple[bool, bool]:
-    """Return local-STT Cancel and Force-stop availability for ``job``."""
+    """Return local Cancel and Force-stop availability for ``job`` (LIB-19)."""
     progress = job.progress or {}
     active_local_stt = (
         job.origin == "local"
@@ -2273,10 +2273,14 @@ def ingest_progress_action_signature(job: LibraryIngestJob) -> tuple[bool, bool]
         and progress.get("phase") in _LOCAL_STT_PROGRESS_PHASES
     )
     cancel_requested = bool(progress.get("cancel_requested"))
-    return (
-        active_local_stt and not cancel_requested,
-        active_local_stt and cancel_requested,
+    if active_local_stt:
+        return (not cancel_requested, cancel_requested)
+    can_cancel_non_stt = (
+        job.origin == "local"
+        and job.state in (IngestJobState.QUEUED, IngestJobState.PARSING)
+        and not cancel_requested
     )
+    return (can_cancel_non_stt, False)
 
 
 def _build_queue_row(

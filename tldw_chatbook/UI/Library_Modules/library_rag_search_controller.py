@@ -1151,6 +1151,7 @@ class LibraryRagSearchController:
 
     @on(Button.Pressed, "#library-rag-mode-toggle")
     @on(Button.Pressed, "#library-rag-ask-as-answer")
+    @on(Button.Pressed, "#library-rag-switch-to-search")
     def cycle_library_rag_mode(self, event: Button.Pressed) -> None:
         """Cycle Library Search/RAG mode between keyword search and RAG answer.
 
@@ -1161,10 +1162,13 @@ class LibraryRagSearchController:
             self._ask_library_rag_query_as_answer(event)
             return
         event.stop()
-        self._library_rag_mode = (
-            "rag" if self._library_rag_mode == "search" else "search"
-        )
-        self._reset_library_rag_retrieval_state()
+        if getattr(event.button, "id", "") == "library-rag-switch-to-search":
+            self._library_rag_mode = "search"
+        else:
+            self._library_rag_mode = (
+                "rag" if self._library_rag_mode == "search" else "search"
+            )
+        self._reset_library_rag_in_flight_status()
         _sync_library_canvas(self, "search")
 
     def _ask_library_rag_query_as_answer(self, event: Button.Pressed) -> None:

@@ -1235,7 +1235,7 @@ class LibrarySkillsController:
             route_key != self._library_entry_route_key()
             or not self._library_entry_reconcile_is_current(generation, route_key)
             or self._library_selected_row_id != LIBRARY_ROW_BROWSE_SKILLS
-            or self._library_skills_view != "list"
+            or (not retry and self._library_skills_view != "list")
         ):
             return LibraryEntryReconcileResult.SUPERSEDED
         if retry and posture == "ready":

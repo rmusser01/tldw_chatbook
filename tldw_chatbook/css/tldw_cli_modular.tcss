@@ -10922,6 +10922,10 @@ Button.library-canvas-action.is-active:focus {
     text-style: bold;
 }
 
+#library-notes-source-strip Button.-selected {
+    text-style: bold;
+}
+
 /* ===== MODULE: features/_library_prompt_studio.tcss ===== */
 
 

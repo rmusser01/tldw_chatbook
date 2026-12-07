@@ -180,12 +180,10 @@ class LibrarySkillsBuiltinController:
         result = result if isinstance(result, Mapping) else {}
         seeded = result.get("seeded")
         if not seeded or skill_name not in seeded:
-            # Refused as tampered (Qodo #2), or an unindexed same-name folder exists.
             s.app.notify(
                 "Nothing was copied — this built-in failed its integrity check."
                 if skill_name in (result.get("blocked") or {})
-                else "Nothing was copied — a skill with this name may already "
-                "exist in your skills folder.",
+                else "Nothing was copied — a skill with this name may already exist in your skills folder.",
                 severity="warning",
             )
             return
@@ -194,6 +192,8 @@ class LibrarySkillsBuiltinController:
             notice += " It needs review before the assistant can use it."
         s._reset_library_skill_editor_state()
         s._refresh_library_skills_after_committed_mutation()
+        if isinstance(copy, Mapping) and copy.get("name"):
+            await s._open_library_skill_editor_for_review(str(copy["name"]))
         s.app.notify(notice)
 
     def handle_library_skill_builtin_enabled(self, event: Switch.Changed) -> None:
