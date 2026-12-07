@@ -332,6 +332,7 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
                 id=self.state.query_state.run_action.widget_id,
                 disabled=not self.state.query_state.run_action.enabled,
                 tooltip=self.state.query_state.run_action.tooltip,
+                compact=True,
             )
 
         with Vertical(
@@ -347,8 +348,9 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
                 _scope_summary(self.state),
                 id="library-rag-scope-summary",
             )
-            for toggle in library_rag_scope_toggle_children(self.state):
-                yield toggle
+            with Horizontal(id="library-rag-scope-toggles", classes="ds-toolbar"):
+                for toggle in library_rag_scope_toggle_children(self.state):
+                    yield toggle
             # task-12 (spec §10.0/§10.1): the legacy-chunk report line --
             # "Chunked by an older engine: N items" -- lives HERE, on the
             # Library RAG surface ADR-003 names as the owner (not Settings).
@@ -395,7 +397,10 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
 
 def _scope_summary(state: LibraryRagPanelState) -> str:
     """Return the source scope line for the main Search/RAG work lane."""
-    return library_rag_scope_summary(state.scope)
+    summary = library_rag_scope_summary(state.scope)
+    if summary and "Collections" not in summary:
+        return f"{summary} · Collections searched separately"
+    return summary
 
 
 def scope_toggle_label(option: LibraryRagSourceOption) -> str:
@@ -437,6 +442,7 @@ def library_rag_scope_toggle_children(state: LibraryRagPanelState) -> list[Widge
             classes="library-rag-scope-toggle",
             disabled=not option.available,
             tooltip=f"Toggle {option.label} in the retrieval scope.",
+            compact=True,
         )
         for option in state.scope.options
         if option.source_type in LIBRARY_RAG_SCOPE_TOGGLE_SOURCE_TYPES
@@ -956,6 +962,15 @@ def library_rag_query_status_children(state: LibraryRagPanelState) -> list[Widge
                     compact=True,
                 )
             )
+            if query_state.mode == "rag":
+                children.append(
+                    Button(
+                        "Switch to Search",
+                        id="library-rag-switch-to-search",
+                        classes="library-canvas-action",
+                        compact=True,
+                    )
+                )
     return children
 
 
@@ -1091,13 +1106,14 @@ def library_rag_result_row_children(
     )
     card_children: list[Widget] = [
         Static(
-            f"{index + 1}. {row.title}{score}",
+            f"[S{index + 1}] {row.title}{score}",
             id=f"library-rag-result-{index}",
             classes=(
                 "library-rag-result-row is-selected"
                 if selected
                 else "library-rag-result-row"
             ),
+            markup=False,
         ),
         Static(
             row.row_badge_label,
@@ -1258,7 +1274,25 @@ def library_rag_results_body_children(state: LibraryRagPanelState) -> list[Widge
                     classes="library-rag-quiet-line",
                 )
             ]
-        return note_children + [Static(state.recovery_copy, id=state.recovery_selector)]
+        concise_lines = [
+            line.strip()
+            for line in state.recovery_copy.splitlines()
+            if line.strip() and not line.strip().startswith("Owner:")
+        ]
+        concise_copy = "\n".join(concise_lines[:3]) or state.recovery_copy
+        recovery_widgets: list[Widget] = [
+            Static(concise_copy, id=state.recovery_selector, markup=False)
+        ]
+        if state.query_state.mode == "rag":
+            recovery_widgets.append(
+                Button(
+                    "Switch to Search",
+                    id="library-rag-switch-to-search",
+                    classes="library-canvas-action",
+                    compact=True,
+                )
+            )
+        return note_children + recovery_widgets
     if not state.scope.has_available_sources:
         # No Library sources at all: the scope region's single quiet gate
         # line + "Open Import media" action are the entire guidance for

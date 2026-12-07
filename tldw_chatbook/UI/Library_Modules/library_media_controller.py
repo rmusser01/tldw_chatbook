@@ -1561,11 +1561,8 @@ class LibraryMediaController:
         if shell_grid.has_class("library-notes-compact"):
             shell_grid.remove_class("library-notes-compact")
             changed = True
-        if shell_grid.has_class("library-adaptive-compact") != self._library_notes_compact:
-            shell_grid.set_class(
-                self._library_notes_compact,
-                "library-adaptive-compact",
-            )
+        if not shell_grid.has_class("library-adaptive-compact"):
+            shell_grid.add_class("library-adaptive-compact")
             changed = True
         if changed:
             current_owner: LibraryMediaRowScroll | None = None
@@ -4222,7 +4219,8 @@ class LibraryMediaController:
         highlight_id = getattr(event.button, "highlight_id", "")
         if not media_id or not highlight_id:
             return
-        self.run_worker(self._delete_library_media_highlight(media_id, highlight_id))
+        from .library_safety_helpers import confirm_highlight_delete
+        confirm_highlight_delete(self._screen, lambda: self.run_worker(self._delete_library_media_highlight(media_id, highlight_id)))
 
     async def _delete_library_media_highlight(
         self, media_id: str, highlight_id: Any

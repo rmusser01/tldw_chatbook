@@ -967,12 +967,9 @@ class LibraryArtifactsController:
         except Exception as exc:  # noqa: BLE001 - storage/action failures must remain recoverable
             from ...Subscriptions.briefing_keep import KeepRefused
 
-            self.notify(
-                str(exc)
-                if isinstance(exc, KeepRefused)
-                else f"Could not {name} this report. Please retry.",
-                "warning",
-            )
+            from .library_safety_helpers import format_artifact_action_error
+            msg = str(exc) if isinstance(exc, KeepRefused) else format_artifact_action_error(key, name)
+            self.notify(msg, "warning")
             logger.warning(
                 "Library artifact action {} failed: {}", name, type(exc).__name__
             )

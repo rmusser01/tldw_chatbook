@@ -227,11 +227,11 @@ from typing import Any, TYPE_CHECKING
 
 from loguru import logger
 from tldw_chatbook.Utils.input_validation import escape_markup
-# The narrow rich escape is kept for the call sites below whose value
-# reaches a markup-OFF sink, where any escape shows the reader a literal
-# backslash. Escaping there at all is the bug, and TASK-32802.4 owns it;
-# widening the escape would make that leak worse rather than fix it.
-from rich.markup import escape as _escape_for_markup_off_sink  # TASK-32802.4
+from .library_safety_helpers import (
+    confirm_export_overwrite_if_needed,
+    remember_export_dialog_folder,
+    resolve_export_dialog_location,
+)
 from textual import on
 from textual.css.query import NoMatches, QueryError
 from textual.widgets import Button, Input, Static
@@ -920,52 +920,44 @@ class LibraryExportController:
                 LIBRARY_EXPORT_SERVER_DISABLED_TOOLTIP, severity="warning"
             )
             return
-        # Sanitize name/description at the UI boundary before they flow into
-        # the export payload, chatbook manifest, and Artifacts registry
-        # (Qodo review) -- bound length + strip unsafe content via the shared
-        # input_validation helpers, mirroring the media-field path.
         name = self._safe_text(form.get("name", ""), "Chatbook", max_length=200)
         description = self._safe_text(form.get("description", ""), "", max_length=2000)
         media_quality = str(form.get("quality", DEFAULT_MEDIA_QUALITY))
-        self._library_export_running = True
-        self._library_export_error = ""
-        self._library_export_status = f"Exporting ({total} items)…"
-        # task-32055: a bundle write that outlives the patience window says
-        # so and points at the Cancel this canvas already ships.
-        self._screen._begin_library_structural_wait(
-            f"Exporting ({total} items)",
-            WAIT_OWNER_EXPORT,
-            cancel=lambda: self.handle_library_export_cancel(None),
-            repaint=self._refresh_library_export_status_line,
-        )
-        self._library_export_run_id += 1
-        run_id = self._library_export_run_id
-        self._library_export_cancel_event = threading.Event()
-        cancel_event = self._library_export_cancel_event
 
-        # TASK-21243: canvas-scoped. The transition INTO ``running`` only
-        # changes export-canvas inputs (status line, running gate on the
-        # Export button); the whole-screen recompose it used to pay rebuilt
-        # the rail and shell for a form the user never left. The
-        # emergency-guard sync and the worker start are ordered after the
-        # canvas's own recompose via the seam's follow-up hook; a failure
-        # inside the seam takes its own whole-screen fallback and re-runs
-        # the follow-up there, preserving the old ordering.
-        def _after_export_running_recompose() -> None:
-            self._sync_library_emergency_guard_presentation()
-            self._start_library_export_worker(
-                run_id=run_id,
-                scope=self._library_export_scope,
-                name=name,
-                description=description,
-                media_quality=media_quality,
-                destination=destination,
-                cancel_event=cancel_event,
+        def _launch_export() -> None:
+            if self._library_export_running:
+                return
+            self._library_export_running = True
+            self._library_export_error = ""
+            self._library_export_status = f"Exporting ({total} items)…"
+            self._screen._begin_library_structural_wait(
+                f"Exporting ({total} items)",
+                WAIT_OWNER_EXPORT,
+                cancel=lambda: self.handle_library_export_cancel(None),
+                repaint=self._refresh_library_export_status_line,
+            )
+            self._library_export_run_id += 1
+            run_id = self._library_export_run_id
+            self._library_export_cancel_event = threading.Event()
+            cancel_event = self._library_export_cancel_event
+
+            def _after_export_running_recompose() -> None:
+                self._sync_library_emergency_guard_presentation()
+                self._start_library_export_worker(
+                    run_id=run_id,
+                    scope=self._library_export_scope,
+                    name=name,
+                    description=description,
+                    media_quality=media_quality,
+                    destination=destination,
+                    cancel_event=cancel_event,
+                )
+
+            _sync_library_canvas(
+                self._screen, "export", then=_after_export_running_recompose
             )
 
-        _sync_library_canvas(
-            self._screen, "export", then=_after_export_running_recompose
-        )
+        confirm_export_overwrite_if_needed(self._screen, destination, _launch_export)
 
     @staticmethod
     def _build_library_export_payload(
@@ -1241,7 +1233,7 @@ class LibraryExportController:
             return
         self._library_export_running = False
         self._library_export_status = ""
-        self._library_export_error = _escape_for_markup_off_sink(str(message))
+        self._library_export_error = str(message)
         self._sync_library_emergency_guard_presentation()
         self._update_library_export_canvas_after_run()
 
@@ -1276,9 +1268,6 @@ class LibraryExportController:
         if self._library_selected_row_id != LIBRARY_ROW_INGEST_EXPORT:
             return
         if self._close_open_library_choice_strip():
-            return
-        if self._library_export_running:
-            self.handle_library_export_cancel(None)
             return
         origin = self._library_export_origin_row_id
         self._library_export_origin_row_id = ""
@@ -1398,7 +1387,9 @@ class LibraryExportController:
         )
         self.app.push_screen(
             FileSave(
-                location=str(Path.home()),
+                location=resolve_export_dialog_location(
+                    self._screen, str(self._library_export_form.get("destination", ""))
+                ),
                 title="Choose Export Destination",
                 default_file=f"{safe_name}.zip",
             ),
@@ -1454,6 +1445,7 @@ class LibraryExportController:
         self._library_export_form["destination"] = str(normalized_path)
         self._library_export_form["destination_error"] = ""
         self._library_export_form["destination_exists"] = normalized_path.exists()
+        remember_export_dialog_folder(self._screen, normalized_path)
         # TASK-21243: canvas-scoped -- only the export canvas's destination
         # row changes.
         _sync_library_canvas(self._screen, "export")

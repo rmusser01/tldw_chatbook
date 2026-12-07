@@ -194,7 +194,7 @@ class LibraryExportCanvas(PostRecomposeCallback, VerticalScroll):
         error_line = Static(
             state.error_line,
             id="library-export-error-line",
-            classes="destination-purpose",
+            classes="library-export-error-line",
             markup=False,
         )
         error_line.display = bool(state.error_line)

@@ -155,6 +155,7 @@ class LibraryConversationReader(Vertical):
         self._find_navigation_key = None
         self._find_navigation_index = -1
         self._pending_find_navigation_index: int | None = None
+        self._find_open = bool(state.find_query)
 
     def _workspace_block(self) -> str:
         """Return the short workspace refusal reason, or empty when eligible.
@@ -276,6 +277,17 @@ class LibraryConversationReader(Vertical):
             info.set_class(is_info, "-selected")
             info.set_class(is_info, "is-active")
             yield info
+            find_open = self._find_open or bool(self.state.find_query)
+            find_toggle = Button(
+                "✓ Find" if find_open else "Find",
+                id="library-conversation-reader-find-toggle",
+                classes="library-canvas-action",
+                compact=True,
+                tooltip="Find in transcript (Ctrl+F)",
+            )
+            find_toggle.display = is_read
+            find_toggle.set_class(find_open, "is-active")
+            yield find_toggle
         # (task-32056) The hand-off is header chrome, beside Read/Info,
         # where Media puts "Use in Console" -- it used to sit at the very
         # bottom of the pane, below a 30-message transcript. Stacked, not
@@ -383,16 +395,21 @@ class LibraryConversationReader(Vertical):
             id="library-conversation-reader-status",
             markup=False,
         )
+        find_visible = self.state.mode == "read" and (
+            self._find_open or bool(self.state.find_query)
+        )
         find = Input(
             value=self.state.find_query,
             placeholder="Find in complete transcript…",
             id="library-conversation-reader-find",
         )
-        find.display = self.state.mode == "read"
+        find.display = find_visible
         yield find
-        with Horizontal(
+        find_nav = Horizontal(
             classes="ds-toolbar", id="library-conversation-find-navigation"
-        ):
+        )
+        find_nav.display = find_visible
+        with find_nav:
             for direction, label in (
                 ("previous", "Find previous"),
                 ("next", "Find next"),
@@ -403,7 +420,9 @@ class LibraryConversationReader(Vertical):
                     compact=True,
                     disabled=not self.state.find_matches,
                 )
-        yield Static("", id="library-conversation-find-position", markup=False)
+        find_pos = Static("", id="library-conversation-find-position", markup=False)
+        find_pos.display = find_visible
+        yield find_pos
         messages = VerticalScroll(id="library-conversation-reader-messages")
         messages.display = self.state.mode == "read"
         with messages:
@@ -667,14 +686,30 @@ class LibraryConversationReader(Vertical):
         status.update(self._status_text())
         if find.value != state.find_query and not find.has_focus:
             find.value = state.find_query
-        find.display = state.mode == "read"
+        if state.find_query:
+            self._find_open = True
+        find_visible = state.mode == "read" and (
+            self._find_open or bool(state.find_query)
+        )
+        find.display = find_visible
+        try:
+            find_toggle = self.query_one(
+                "#library-conversation-reader-find-toggle", Button
+            )
+        except (NoMatches, QueryError):
+            find_toggle = None
+        if find_toggle is not None:
+            find_toggle.display = is_read
+            find_toggle.label = "✓ Find" if find_visible else "Find"
+            find_toggle.set_class(find_visible, "is-active")
         find_key = (state.loaded_id, state.loaded_generation, state.find_query)
         if find_key != self._find_navigation_key:
             self._find_navigation_key = find_key
             self._find_navigation_index = -1
             self._pending_find_navigation_index = None
             find_position.update("")
-        find_navigation.display = state.mode == "read"
+        find_navigation.display = find_visible
+        find_position.display = find_visible
         for button in find_buttons:
             button.disabled = not (
                 state.loaded_actions_eligible
@@ -717,6 +752,42 @@ class LibraryConversationReader(Vertical):
 
         self._message_sync_generation += 1
         self.call_later(self._sync_messages, self._message_sync_generation)
+
+    @on(Button.Pressed, "#library-conversation-reader-find-toggle")
+    def handle_find_toggle_pressed(self, event: Button.Pressed) -> None:
+        """Toggle the collapsible transcript Find bar (LIB-08)."""
+        event.stop()
+        self.toggle_find_bar()
+
+    def toggle_find_bar(self, open_bar: bool | None = None) -> bool:
+        """Open or close the transcript Find bar and move focus appropriately."""
+        if self.state.mode != "read":
+            return False
+        next_open = (not self._find_open) if open_bar is None else bool(open_bar)
+        self._find_open = next_open
+        find_visible = next_open or bool(self.state.find_query)
+        try:
+            find = self.query_one("#library-conversation-reader-find", Input)
+            find_nav = self.query_one("#library-conversation-find-navigation")
+            find_pos = self.query_one("#library-conversation-find-position", Static)
+            find_toggle = self.query_one(
+                "#library-conversation-reader-find-toggle", Button
+            )
+        except (NoMatches, QueryError):
+            return find_visible
+        find.display = find_visible
+        find_nav.display = find_visible
+        find_pos.display = find_visible
+        find_toggle.label = "✓ Find" if find_visible else "Find"
+        find_toggle.set_class(find_visible, "is-active")
+        if find_visible:
+            find.focus()
+        elif find.has_focus:
+            try:
+                self.query_one("#library-conversation-reader-read", Button).focus()
+            except (NoMatches, QueryError):
+                pass
+        return find_visible
 
     @on(Button.Pressed, "#library-conversation-find-previous")
     @on(Button.Pressed, "#library-conversation-find-next")

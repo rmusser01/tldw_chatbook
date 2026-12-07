@@ -14,8 +14,6 @@
 UI/Chunking_Lab_Modules/results_region.py::ResultsRegion.BUNDLED_CSS	ResultsRegion #chunk-inspector:focus	border	$accent
 UI/Navigation/main_navigation.py::MainNavigationBar.BUNDLED_CSS	.nav-button.is-active:focus	border	$tldw-active-edge
 UI/Navigation/main_navigation.py::MainNavigationBar.BUNDLED_CSS	.nav-button:focus	border	$primary
-UI/Screens/library_screen.py::LibraryScreen.BUNDLED_CSS	#library-note-context-region:focus	border	$accent
-UI/Screens/library_screen.py::LibraryScreen.BUNDLED_CSS	#library-note-preview-region:focus	border	$accent
 UI/Screens/trajectory_screen.py::TrajectoryScreen.BUNDLED_CSS	#trajectory-inspector:focus	border-top	$accent
 UI/stts_profile_library.py::STTSProfileLibrary.DEFAULT_CSS	#stts-profile-actions Button:focus	outline	$accent
 UI/stts_profile_library.py::STTSProfileLibrary.DEFAULT_CSS	#stts-profile-search:focus	border	$accent

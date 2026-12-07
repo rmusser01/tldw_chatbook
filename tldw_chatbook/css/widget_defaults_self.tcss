@@ -239,7 +239,7 @@ LibraryCharacterRepairDialog > Container {
 }
 LibraryCharacterRepairDialog Select.library-character-repair-dialog-select { width: 100%; }
 LibraryCharacterRepairDialog Horizontal.library-character-repair-dialog-horizontal { height: auto; }
-LibraryCharacterRepairDialog Button.library-character-repair-dialog-button { min-width: 14; margin-right: 1; }
+LibraryCharacterRepairDialog Button.library-character-repair-dialog-button { min-width: 12; margin-right: 1; }
 
 /* ===== WIDGET: SkillImportChoiceModal (UI/Library_Modules/skill_import_choice_modal.py) ===== */
 
@@ -377,7 +377,9 @@ DreamsGoalsModal > VerticalScroll {
 DreamsGoalsModal #dgm-region { margin-top: 1; }
 DreamsGoalsModal #dgm-goals { height: auto; max-height: 12; margin-top: 1; }
 DreamsGoalsModal #dgm-new-goal { margin-top: 1; }
-DreamsGoalsModal #dgm-hints { color: $warning; margin-top: 1; }
+DreamsGoalsModal #dgm-hints { color: $text-warning; margin-top: 1; }
+DreamsGoalsModal #dgm-actions { height: auto; margin-top: 1; }
+DreamsGoalsModal #dgm-actions Button { width: auto; min-width: 0; margin-right: 1; }
 
 /* ===== WIDGET: DreamsStoryModal (UI/Screens/artifacts_dreams_modal.py) ===== */
 
@@ -386,7 +388,7 @@ DreamsStoryModal > VerticalScroll {
     width: 76; max-width: 96%; height: auto; max-height: 90%;
     background: $surface; border: solid $primary; padding: 1 2;
 }
-DreamsStoryModal #dsm-hints { color: $warning; margin-top: 1; }
+DreamsStoryModal #dsm-hints { color: $text-warning; margin-top: 1; }
 DreamsStoryModal #dsm-actions {
     grid-size: 2; grid-columns: 1fr 1fr;
     grid-rows: 1; grid-gutter: 1;
@@ -468,11 +470,6 @@ LabModeStrip .lab-mode-chip.is-active {
     border: none;
     text-style: bold underline;
 }
-
-/* ===== WIDGET: LibraryScreen (UI/Screens/library_screen.py) ===== */
-
-LibraryScreen #library-open-chunking-lab, LibraryScreen #library-chunking-selected { height: 1; min-height: 1; width: auto; min-width: 15; }
-LibraryScreen #library-details-chunking-gloss { height: auto; }
 
 /* ===== WIDGET: ModelCatalogConsentModal (UI/Screens/model_catalog_consent.py) ===== */
 

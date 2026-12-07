@@ -17,6 +17,14 @@
     height: $ds-height-auto;
     color: $ds-text-muted;
 }
+#library-artifacts-degradation {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    color: $ds-status-warning-readable;
+    background: $ds-surface-raised;
+    padding: $ds-space-0 $ds-space-inset;
+    margin-bottom: $ds-space-stack;
+}
 .library-artifacts-toolbar {
     height: $ds-height-auto;
     width: $ds-width-full;

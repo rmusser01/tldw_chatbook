@@ -2653,7 +2653,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             id="library-notes-database-purpose",
             markup=False,
         )
-        database_purpose.display = not self.compact
+        database_purpose.display = (not self.compact) and (not bool(list_state.rows))
         yield database_purpose
         with Horizontal(id="library-notes-filter-row"):
             yield Static("Filter", id="library-notes-filter-label", markup=False)
@@ -4496,7 +4496,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             try:
                 self.query_one(
                     "#library-notes-database-purpose", Static
-                ).display = not compact
+                ).display = (not compact) and (not bool(self.list_state.rows))
             except NoMatches:
                 pass
             # task-32261 AC#1 / TASK-34000.82: the select strip's counter,
