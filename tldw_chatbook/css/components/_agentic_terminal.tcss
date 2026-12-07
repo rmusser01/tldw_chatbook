@@ -2511,7 +2511,8 @@ App.-wide-viewport MCPRecoveryReviewDialog #confirmation-dialog {
   width: $ds-percent-85;
   max-width: $ds-size-120;
 }
-App.-wide-viewport #console-tool-details-modal {
+App.-wide-viewport #console-tool-details-modal,
+App.-wide-viewport .research-wide-dialog {
   width: $ds-percent-85;
   max-width: $ds-size-120;
 }

@@ -143,6 +143,18 @@ class ServerQuizService:
             include_workspace_items=False,
         )
 
+    async def list_workspace_quizzes(
+        self,
+        workspace_id: str,
+        *,
+        q: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> Any:
+        return await self._quiz_page(
+            q=q, limit=limit, offset=offset, workspace_id=workspace_id
+        )
+
     async def _quiz_page(self, **params: Any) -> Any:
         self._enforce(self._quiz_action_id("list"))
         response = await self._require_client().list_quizzes(**params)

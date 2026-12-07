@@ -4414,3 +4414,5 @@ Tests/UI/test_console_compaction_forecast.py::test_a_save_keeps_another_app_inst
 Tests/UI/test_console_compaction_forecast.py::test_every_ui_test_saves_tool_costs_to_its_own_file
 Tests/UI/test_console_emergency_stop_hold.py::test_a_raw_command_before_the_arrival_read_lands_is_held
 Tests/UI/test_console_emergency_stop_hold.py::test_a_raw_command_after_a_failed_arrival_read_is_held_until_a_reread
+# TASK-21511: Runs reads the default and selected artifact through SQLite.
+Tests/UI/test_research_run_refresh_publication.py::test_runs_loads_default_and_explicit_artifacts_from_sqlite
