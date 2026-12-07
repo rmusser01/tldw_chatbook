@@ -7650,7 +7650,7 @@ class LibraryMediaController:
                     self.is_attached and not controller.loading
                     and not self._library_pending_list_entry_focus
                     and self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
-                    and self._media_state.view != "trash"
+                    and self._media_state.view == "list"
                     and not self.query(".library-media-row")
                     and (focused is None or not focused.is_attached)
                 ):
