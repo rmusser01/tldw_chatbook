@@ -2702,9 +2702,7 @@ class EvalsScreen(LabScreen):
             if config.subject_kind == "directory":
                 subject = await asyncio.to_thread(subject_from_directory, config.subject_ref)
             else:
-                # The same store-dir resolution app.py's own local skills
-                # stack uses (app.py:8635 precedent, copied verbatim --
-                # see ``skill_eval_launch.store_skill_names``'s docstring).
+                # Same store-dir resolution as app.py (see skill_eval_launch.store_skill_names).
                 service = LocalSkillsService(
                     store_dir=default_local_skills_store_dir(get_user_data_dir())
                 )

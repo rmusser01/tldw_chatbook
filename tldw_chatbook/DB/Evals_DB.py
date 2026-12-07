@@ -1636,11 +1636,12 @@ class EvalsDB:
                 params.append(provider)
 
             if providers is not None:
-                if not providers:
+                normalized = tuple(key.lower() for key in providers)
+                if not normalized:
                     return []
-                placeholders = ", ".join("?" for _ in providers)
+                placeholders = ", ".join("?" for _ in normalized)
                 query += f" AND lower(provider) IN ({placeholders})"
-                params.extend(key.lower() for key in providers)
+                params.extend(normalized)
 
             query += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
             params.extend([limit, offset])
