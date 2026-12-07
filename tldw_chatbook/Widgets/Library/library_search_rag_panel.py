@@ -414,9 +414,13 @@ def scope_toggle_label(option: LibraryRagSourceOption) -> str:
     concurrently with the other refresh callers -- see that method's
     docstring).
     """
+    from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
+
     # task-32235: these toggles are a selection the user makes, so they wear
     # the checkbox pair -- "○" is the disabled-action marker and nothing else.
-    marker = LIBRARY_GLYPH_SELECTED if option.selected else LIBRARY_GLYPH_UNSELECTED
+    marker = resolve_glyph(
+        LIBRARY_GLYPH_SELECTED if option.selected else LIBRARY_GLYPH_UNSELECTED
+    )
     return f"{marker} {option.label} ({option.count})"
 
 

@@ -2392,12 +2392,17 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         # the open/closed state -- same reason it is not a canvas kwarg.
         if event.button.id == "library-note-from-template":
             event.stop()
-            self.templates_open = True
+            self.templates_open = not self.templates_open
             # Without this the recompose drops focus out of the canvas
             # entirely (measured: onto the Items pane grip), so a keyboard
             # user who opened the templates could not then walk into them.
             self.preserve_same_id_focus_after_recompose()
             self.refresh(recompose=True)
+            return
+        if event.button.id == "library-notes-trash-load-more":
+            event.stop()
+            from tldw_chatbook.UI.Library_Modules.library_safety_helpers import load_more_library_notes_trash
+            load_more_library_notes_trash(self.screen)
 
     def sync_state(
         self,
@@ -5269,7 +5274,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             # behind one row now -- and ``ctrl+n``/``n`` skip this canvas
             # entirely for the blank answer (``action_library_notes_new``).
             yield Button(
-                "From a template…",
+                "Hide templates" if self.templates_open else "From a template…",
                 id="library-note-from-template",
                 classes="library-notes-create-row",
                 compact=True,
@@ -5286,9 +5291,8 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 rows = build_library_note_template_rows(NOTE_TEMPLATES)
                 for index, row in enumerate(rows):
                     label = (
-                        f"{row.label}\n{row.resolved_title}"
-                        if row.resolved_title
-                        else row.label
+                        f"{escape_markup(row.label)}\n{escape_markup(row.resolved_title)}"
+                        if row.resolved_title else escape_markup(row.label)
                     )
                     button = Button(
                         label,

@@ -673,6 +673,9 @@ class LibraryRail(PostRecomposeCallback, RecomposeCaptureGuard, Vertical):
         self.styles.min_width = contract.min_width
         self.styles.max_width = contract.max_width
         self._last_ordinary_width_contract = contract
+        if self.is_mounted:
+            for intro in super().query("#library-rail-starter-intro"):
+                intro.display = contract.width == "1fr"
 
     def invalidate_width_contract_owner(self) -> None:
         """Require the next ordinary application to reclaim rail geometry."""
@@ -845,6 +848,12 @@ class LibraryRail(PostRecomposeCallback, RecomposeCaptureGuard, Vertical):
         reveals nothing.
         """
 
+    def on_input_changed(self, event: Any) -> None:
+        """Show the rail search clear button only when the box is non-empty (LIB-30)."""
+        if getattr(getattr(event, "input", None), "id", None) == "library-search-input":
+            for clear in super().query("#library-search-clear"):
+                clear.display = bool(getattr(event, "value", ""))
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Open or close Details ▸ Diagnostics without leaving the rail.
 
@@ -958,22 +967,26 @@ class LibraryRail(PostRecomposeCallback, RecomposeCaptureGuard, Vertical):
         ``LibraryRailRowButton`` refits itself via ``on_resize`` once it
         learns its rendered width.
         """
-        prefix = f"{'▸' if selected else ' '} "
+        from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
+
+        prefix = f"{resolve_glyph('▸') if selected else ' '} "
         # F-014: one count policy -- a dim "(…)" placeholder while the
         # count is in flight, the count (or "+" estimate) when known, and
         # no suffix at all when the source is off.
         if row.count_loading:
-            count_markup = " [dim](…)[/dim]"
-            count_plain = " (…)"
+            ellipsis = resolve_glyph("…")
+            count_markup = f" [dim]({ellipsis})[/dim]"
+            count_plain = f" ({ellipsis})"
         else:
             count_markup = row.count_display or LibraryRail._count_suffix(
                 row.count, row.count_known
             )
             count_plain = count_markup
         raw_title = _truncate_row_title(row.title)
+        dash = resolve_glyph("—")
         subtitle_markup = ""
         if row.subtitle:
-            subtitle_markup = f" [dim]— {escape_markup(row.subtitle)}[/dim]"
+            subtitle_markup = f" [dim]{dash} {escape_markup(row.subtitle)}[/dim]"
         if width > 0:
             fixed_plain = f"{prefix}{raw_title}{count_plain}"
             if len(fixed_plain) > width:
@@ -1039,6 +1052,17 @@ class LibraryRail(PostRecomposeCallback, RecomposeCaptureGuard, Vertical):
             collapse.add_class("border-none")
             yield collapse
         if self.lifecycle in (LibraryLifecycle.UNKNOWN, LibraryLifecycle.STARTER):
+            intro = Static(
+                "Add files or notes, then use them in Console or Study.",
+                id="library-rail-starter-intro",
+                classes="library-rail-empty-copy",
+                markup=False,
+            )
+            intro.display = (
+                self._last_ordinary_width_contract is not None
+                and self._last_ordinary_width_contract.width == "1fr"
+            )
+            yield intro
             for row_id in (LIBRARY_ROW_INGEST_MEDIA, LIBRARY_ROW_CREATE_NOTE):
                 yield self._compose_row_button(self._row(row_id))
             yield Button("Explore all tools", id="library-rail-explore-all")
@@ -1070,6 +1094,7 @@ class LibraryRail(PostRecomposeCallback, RecomposeCaptureGuard, Vertical):
             # `line-pad: 0` in TCSS is rejected by Textual's own integer
             # parser, which errors on a literal 0.
             clear.styles.line_pad = 0
+            clear.display = bool(self.query)
             yield clear
         for section in self.shell.sections:
             yield from self._compose_section(section)

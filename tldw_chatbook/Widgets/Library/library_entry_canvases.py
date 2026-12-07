@@ -281,96 +281,134 @@ class LibraryLandingCanvas(_RetainedSyncCallback, Vertical):
         )
         if get_started:
             yield from self._compose_get_started_steps()
-        else:
-            yield Static(
-                self.state.counts_line,
-                id="library-hub-counts",
-                classes="library-hub-meta",
-                markup=False,
-            )
-        if not get_started and failure is not None:
+            with Horizontal(id="library-hub-actions", classes="ds-toolbar"):
+                yield self._action_button(
+                    "Import…",
+                    "Add files, links, and transcripts to your Library.",
+                    LIBRARY_ROW_INGEST_MEDIA,
+                    "ingest-media",
+                    "library-hub-action-import",
+                )
+                yield self._action_button(
+                    "New note",
+                    "Create a new note.",
+                    LIBRARY_ROW_CREATE_NOTE,
+                    LIBRARY_CANVAS_KIND_NOTES_CREATE,
+                    "library-hub-action-new-note",
+                )
+                if self.state.show_explore:
+                    yield Button("Explore all tools", id="library-hub-explore-all")
+            if self.state.show_retry:
+                yield Button("Retry source check", id="library-hub-retry-evidence")
+            return
+        if failure is not None:
             # The same ``.ds-recovery-callout`` grammar as the "Needs
             # attention" row below, tinted by severity: ``.is-blocked`` is
             # the repo-wide error tint, so a timeout the next attempt may
             # beat never paints like a hard failure.
             yield from self._failure_callout(failure)
         continue_action = self._continue_action(self.state)
-        if not get_started and continue_action is not None:
-            yield Static(
-                "Continue",
-                id="library-hub-continue-heading",
-                classes="destination-section",
-                markup=False,
-            )
-            yield self._continue_button(continue_action)
-            adjustment = self._status(
-                continue_action.adjustment,
-                "library-hub-continue-adjustment",
-            )
-            yield adjustment
-        if not get_started and self.state.attention_action is not None:
-            yield Static(
-                "Needs attention",
-                id="library-hub-attention-heading",
-                classes="destination-section",
-                markup=False,
-            )
-            with Horizontal(
-                id="library-hub-attention",
-                classes="ds-recovery-callout",
-            ):
+        workbench = Vertical(id="library-hub-workbench")
+        workbench.add_class("h-auto")
+        with workbench:
+            primary_col = Vertical(id="library-hub-col-primary")
+            primary_col.add_class("h-auto")
+            with primary_col:
+                if continue_action is not None:
+                    yield Static(
+                        "Continue",
+                        id="library-hub-continue-heading",
+                        classes="destination-section",
+                        markup=False,
+                    )
+                    yield self._continue_button(continue_action)
+                    adjustment = self._status(
+                        continue_action.adjustment,
+                        "library-hub-continue-adjustment",
+                    )
+                    yield adjustment
+                if self.state.attention_action is not None:
+                    yield Static(
+                        "Needs attention",
+                        id="library-hub-attention-heading",
+                        classes="destination-section",
+                        markup=False,
+                    )
+                    with Horizontal(
+                        id="library-hub-attention",
+                        classes="ds-recovery-callout",
+                    ):
+                        yield Static(
+                            self.state.attention_action.message,
+                            id="library-hub-attention-copy",
+                            markup=False,
+                        )
+                        yield self._attention_button(self.state.attention_action)
+                if self.state.recent_items:
+                    yield Static(
+                        "From your Library",
+                        id="library-hub-from-library-heading",
+                        classes="destination-section",
+                        markup=False,
+                    )
+                    recents = Vertical(id="library-hub-recents")
+                    recents.add_class("h-auto")
+                    with recents:
+                        for item in self.state.recent_items:
+                            yield self._recent_button(item)
+            secondary_col = Vertical(id="library-hub-col-secondary")
+            secondary_col.add_class("h-auto")
+            with secondary_col:
                 yield Static(
-                    self.state.attention_action.message,
-                    id="library-hub-attention-copy",
+                    self.state.counts_line,
+                    id="library-hub-counts",
+                    classes="library-hub-meta",
                     markup=False,
                 )
-                yield self._attention_button(self.state.attention_action)
-        if not get_started and self.state.recent_items:
-            yield Static(
-                "From your Library",
-                id="library-hub-from-library-heading",
-                classes="destination-section",
-                markup=False,
-            )
-            recents = Vertical(id="library-hub-recents")
-            recents.add_class("h-auto")
-            with recents:
-                for item in self.state.recent_items:
-                    yield self._recent_button(item)
-        if not get_started:
-            yield Static(
-                "Quick actions",
-                id="library-hub-quick-actions-heading",
-                classes="destination-section",
-                markup=False,
-            )
-        with Horizontal(id="library-hub-actions", classes="ds-toolbar"):
-            yield self._action_button(
-                "Import…",
-                "Add files, links, and transcripts to your Library.",
-                LIBRARY_ROW_INGEST_MEDIA,
-                "ingest-media",
-                "library-hub-action-import",
-            )
-            yield self._action_button(
-                "New note",
-                "Create a new note.",
-                LIBRARY_ROW_CREATE_NOTE,
-                LIBRARY_CANVAS_KIND_NOTES_CREATE,
-                "library-hub-action-new-note",
-            )
-            if not get_started:
-                yield self._action_button(
-                    "Search",
-                    "Search everything in the Library.",
-                    LIBRARY_ROW_BROWSE_SEARCH,
-                    "search",
-                    "library-hub-action-search",
+                yield Static(
+                    "Quick actions",
+                    id="library-hub-quick-actions-heading",
+                    classes="destination-section",
+                    markup=False,
                 )
-            if self.state.show_explore:
-                yield Button("Explore all tools", id="library-hub-explore-all")
+                with Horizontal(id="library-hub-actions", classes="ds-toolbar"):
+                    yield self._action_button(
+                        "Import…",
+                        "Add files, links, and transcripts to your Library.",
+                        LIBRARY_ROW_INGEST_MEDIA,
+                        "ingest-media",
+                        "library-hub-action-import",
+                    )
+                    yield self._action_button(
+                        "New note",
+                        "Create a new note.",
+                        LIBRARY_ROW_CREATE_NOTE,
+                        LIBRARY_CANVAS_KIND_NOTES_CREATE,
+                        "library-hub-action-new-note",
+                    )
+                    yield self._action_button(
+                        "Search",
+                        "Search everything in the Library.",
+                        LIBRARY_ROW_BROWSE_SEARCH,
+                        "search",
+                        "library-hub-action-search",
+                    )
+                    if self.state.show_explore:
+                        yield Button("Explore all tools", id="library-hub-explore-all")
         if self.state.show_retry:
             yield Button("Retry source check", id="library-hub-retry-evidence")
+
+    def on_resize(self) -> None:
+        """Adapt Starter steps wrap at narrow widths (LIB-22) and 2-col layout at ultrawide (LIB-28)."""
+        width = self.content_size.width
+        if width <= 0:
+            return
+        self.set_class(
+            width >= 100 and not self._is_get_started(self.state),
+            "is-wide",
+        )
+        for strip in self.query("#library-hub-steps"):
+            strip.set_class(width < 52, "is-narrow")
 
     #: task-32072: "1 Add · 2 Find · 3 Use" named three steps and gave a
     #: control for only the first, so a first-timer had no path from "I
@@ -538,25 +576,36 @@ class LibraryStudyHandoffCanvas(_RetainedSyncCallback, Vertical):
         yield context
         yield Static(self.state.owner, id="library-study-handoff-owner")
         recovery = Static(self.state.recovery, id="library-study-handoff-recovery")
-        recovery.set_class(self.state.blocked, "ds-recovery-callout")
-        recovery.set_class(self.state.blocked, "is-blocked")
+        recovery.set_class(bool(self.state.recovery), "ds-info-callout")
         yield recovery
         toolbar = Horizontal(id="library-study-handoff-actions", classes="ds-toolbar")
         toolbar.add_class("h-auto")
         with toolbar:
             yield Button(
+                "‹ Back",
+                id="library-study-handoff-back",
+                classes="library-canvas-action",
+                compact=True,
+                tooltip="Return to Library landing.",
+            )
+            yield Button(
                 self.state.button_label,
                 id=self.state.button_id,
                 classes="library-canvas-action console-action-primary",
                 compact=True,
-                tooltip=(
-                    f"Open {self.state.action_label} with the current Library "
-                    "source snapshot, or globally when none is available."
-                ),
+                tooltip="Open this Study destination.",
             )
 
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Handle the visible Back button on Study staging canvases (LIB-23)."""
+        if event.button.id == "library-study-handoff-back":
+            event.stop()
+            action = getattr(self.screen, "action_library_handoff_back", None)
+            if callable(action):
+                self.screen.run_worker(action(), exclusive=False)
+
     def sync_state(self, state: LibraryStudyHandoffCanvasState) -> None:
-        """Patch handoff copy and blocked styling without replacing the action."""
+        """Patch handoff copy and callout styling without replacing the action."""
         self.state = state
         self.query_one("#library-active-mode-title", Static).update(state.header)
         self.query_one("#library-study-handoff-purpose", Static).update(state.purpose)
@@ -566,6 +615,6 @@ class LibraryStudyHandoffCanvas(_RetainedSyncCallback, Vertical):
         self.query_one("#library-study-handoff-owner", Static).update(state.owner)
         recovery = self.query_one("#library-study-handoff-recovery", Static)
         recovery.update(state.recovery)
-        recovery.set_class(state.blocked, "ds-recovery-callout")
-        recovery.set_class(state.blocked, "is-blocked")
+        recovery.set_class(bool(state.recovery), "ds-info-callout")
+        recovery.remove_class("is-blocked")
         self._complete_targeted_sync()

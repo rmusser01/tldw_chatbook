@@ -123,7 +123,7 @@ class LibraryReviewSetPickerDialog(
                     compact=True,
                     tooltip="Build a review set from your read-later queue.",
                 )
-                yield Button("Close", id="library-review-set-picker-close")
+                yield Button("Close", id="library-review-set-picker-close", compact=True)
 
     @on(Button.Pressed, ".library-review-set-open")
     def _open(self, event: Button.Pressed) -> None:

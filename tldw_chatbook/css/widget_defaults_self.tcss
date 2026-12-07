@@ -235,7 +235,7 @@ LLMManagementWindow {
 LibraryCharacterRepairDialog { align: center middle; }
 LibraryCharacterRepairDialog > Container {
     width: 76; max-width: 96%; height: auto; max-height: 90%;
-    border: thick $accent; background: $surface; padding: 1 2;
+    border: thick $primary; background: $panel; padding: 1 2;
 }
 LibraryCharacterRepairDialog Select.library-character-repair-dialog-select { width: 100%; }
 LibraryCharacterRepairDialog Horizontal.library-character-repair-dialog-horizontal { height: auto; }
@@ -360,12 +360,12 @@ MainNavigationBar {
 ArtifactShareDialog { align: center middle; background: $background 70%; }
 ArtifactShareDialog > VerticalScroll.artifact-share-dialog-verticalscroll {
     width: 76; max-width: 96%; height: auto; max-height: 90%;
-    background: $surface; border: solid $primary; padding: 1 2;
+    background: $panel; border: solid $primary; padding: 1 2;
 }
 ArtifactShareDialog Input.artifact-share-dialog-input, ArtifactShareDialog RadioSet, ArtifactShareDialog SelectionList {
     margin-bottom: 1;
 }
-ArtifactShareDialog #share-dialog-status { color: $warning; }
+ArtifactShareDialog #share-dialog-status { color: $text-warning; }
 
 /* ===== WIDGET: DreamsGoalsModal (UI/Screens/artifacts_dreams_goals_modal.py) ===== */
 

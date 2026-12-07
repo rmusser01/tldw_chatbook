@@ -450,3 +450,29 @@ def toggle_conversation_find(screen: Any) -> None:
     readers = screen.query("#library-conversation-reader")
     if readers:
         readers.first(LibraryConversationReader).toggle_find_bar()
+
+
+def cancel_collections_hard_delete_on_escape(screen: Any) -> bool:
+    """Cancel armed Collections hard-delete confirmation on Escape (LIB-21)."""
+    collections_state = getattr(screen, "_collections_state", None)
+    if collections_state is None or not getattr(
+        collections_state, "confirming_hard_delete", False
+    ):
+        return False
+    collections_state.confirming_hard_delete = False
+    controller = getattr(screen, "_collections_controller", None)
+    refresh = getattr(
+        controller, "_refresh_library_collections_capture_reader", None
+    )
+    if callable(refresh):
+        refresh()
+    return True
+
+
+def handle_library_escape_or_save_key(screen: Any, key: str) -> bool:
+    """Handle Escape (Collections hard-delete cancel) or Ctrl+S editor save."""
+    if key == "escape":
+        return cancel_collections_hard_delete_on_escape(screen)
+    if key == "ctrl+s" and not screen._library_skill_save_available():
+        return trigger_library_editor_save(screen)
+    return False

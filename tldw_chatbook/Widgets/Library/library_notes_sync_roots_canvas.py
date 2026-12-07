@@ -243,7 +243,7 @@ class LibraryNotesSyncRootsCanvas(Vertical):
             id=f"notes-sync-root-{action}-{index}",
             classes=(
                 "library-canvas-action console-action-primary"
-                if primary
+                if primary and not disabled
                 else "library-canvas-action"
             ),
             compact=True,

@@ -662,7 +662,7 @@ async def test_skill_editor_production_geometry_contains_basic_and_advanced_work
         ({}, ("Back to list", "More actions")),
         ({"dirty": True}, ("Save changes", "Discard changes")),
         ({"conflict": True}, ("Reload",)),
-        ({"confirming_delete": True}, ("Delete", "Cancel")),
+        ({"confirming_delete": True}, ("Cancel", "Delete")),
     ),
 )
 async def test_skill_editor_lifecycle_exposes_only_valid_primary_actions(

@@ -197,7 +197,7 @@ def check_transcription_readiness(
     if not transcribe_cpp_model_path:
         raise TranscriptionReadinessError(
             "model_missing",
-            "transcribe.cpp needs a local GGUF model. Use Choose GGUF model "
+            "transcribe.cpp needs a local GGUF model. Use Choose GGUF… "
             "in the Audio & video options, then retry.",
         )
     try:
@@ -206,5 +206,5 @@ def check_transcription_readiness(
         raise TranscriptionReadinessError(
             "model_invalid",
             "The selected transcribe.cpp GGUF model is missing or invalid. "
-            "Use Choose GGUF model to select a complete supported file, then retry.",
+            "Use Choose GGUF… to select a complete supported file, then retry.",
         ) from None

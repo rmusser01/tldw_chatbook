@@ -914,9 +914,14 @@ with stray left-edge border fragments), and padding 0 1 so the full
 #library-search-rag-panel {
     scrollbar-size: 1 1;
     scrollbar-background: $ds-surface-panel;
-    scrollbar-color: $ds-grid-line;
+    scrollbar-color: $ds-text-muted;
     scrollbar-color-hover: $ds-grid-line;
     scrollbar-color-active: $ds-action-focus;
+}
+
+/* LIB-30: visual gap between collapsed Nav grip and ordinary canvases (e.g. Ingest at 80x24). */
+LibraryNavigationRailHandle {
+    margin-right: $ds-space-1;
 }
 
 /* Database Notes compact geometry: at the measured compact breakpoint,
@@ -1387,6 +1392,45 @@ with stray left-edge border fragments), and padding 0 1 so the full
    product decision this wave does not own. */
 #library-landing-canvas {
     max-width: $ds-size-96;
+}
+
+/* LIB-28: ultrawide populated Landing (>=140 cols) renders a 2-column workbench
+   instead of sparse single-column dead air. */
+#library-landing-canvas.is-wide {
+    max-width: $ds-width-full;
+}
+
+#library-landing-canvas.is-wide #library-hub-workbench {
+    layout: horizontal;
+    width: $ds-width-full;
+    height: auto;
+}
+
+#library-landing-canvas.is-wide #library-hub-col-primary {
+    width: $ds-fr-3;
+    min-width: $ds-size-0;
+    padding-right: $ds-space-2;
+}
+
+#library-landing-canvas.is-wide #library-hub-col-secondary {
+    width: $ds-fr-2;
+    min-width: $ds-size-0;
+    border-left: solid $ds-grid-line;
+    padding-left: $ds-space-2;
+}
+
+/* LIB-22: stack Starter step chips at narrow widths (80x24) so 'Use it in Console'
+   never clips past the right edge, and keep top Import compact (1 row) on 120x40. */
+#library-hub-steps.is-narrow {
+    layout: vertical;
+    height: auto;
+}
+
+#library-ingest-top-button {
+    width: $ds-width-full;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
 }
 
 /* LIB-16: migrated tokenized Landing hub chrome from retired

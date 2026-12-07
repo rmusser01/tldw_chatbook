@@ -25,6 +25,8 @@ triangles, the draft caret) -- a lone ``x`` on a button reads "close", while
 
 from __future__ import annotations
 
+import os
+
 #: Character -> ASCII substitute, applied only while ASCII mode is on.
 #: Keep in sync with the status-marker vocabulary in
 #: ``Chat/console_glyphs.py``, ``Chat/console_chat_models.py``
@@ -58,6 +60,13 @@ ASCII_GLYPH_FALLBACKS: dict[str, str] = {
     # Composer furniture.
     "▌": "|",  # draft caret
     "📎": "[+]",  # staged attachment indicator
+    # Library / selection / range / disabled markers (LIB-26).
+    "○": "o",  # disabled / unavailable action marker
+    "☑": "[x]",  # checked selection row
+    "☐": "[ ]",  # unchecked selection row
+    "⇄": "<>",  # cycle / sort direction
+    "█": "|",  # solid focus bar
+    "–": "-",  # en-dash in numeric ranges
 }
 
 #: Roleplay frame vocabulary (spec section 4.12; frame slice B1). Resolved
@@ -100,13 +109,22 @@ def set_ascii_glyph_mode(enabled: bool) -> None:
     _ASCII_MODE = bool(enabled)
 
 
+def _env_ascii_glyphs_enabled() -> bool:
+    return os.environ.get("TLDW_ASCII_GLYPHS", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
 def ascii_glyph_mode() -> bool:
     """Return whether ASCII-safe glyph substitution is active.
 
     Returns:
         True while ASCII mode is on, False otherwise.
     """
-    return _ASCII_MODE
+    return _ASCII_MODE or _env_ascii_glyphs_enabled()
 
 
 def resolve_glyph(glyph: str) -> str:
@@ -123,7 +141,7 @@ def resolve_glyph(glyph: str) -> str:
         The mapped ASCII substitute while ASCII mode is on and a mapping
         exists; ``glyph`` unchanged otherwise.
     """
-    if not _ASCII_MODE:
+    if not ascii_glyph_mode():
         return glyph
     if glyph in ASCII_GLYPH_FALLBACKS:
         return ASCII_GLYPH_FALLBACKS[glyph]
@@ -147,6 +165,6 @@ def resolve_glyph_text(text: str) -> str:
         ``text`` with each known marker replaced by its ASCII substitute
         while ASCII mode is on; ``text`` unchanged otherwise.
     """
-    if not _ASCII_MODE:
+    if not ascii_glyph_mode():
         return text
     return "".join(ASCII_GLYPH_FALLBACKS.get(char, char) for char in text)

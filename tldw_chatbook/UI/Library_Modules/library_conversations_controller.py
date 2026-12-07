@@ -1671,7 +1671,7 @@ class LibraryConversationsController:
             await controller.change(captured, archived=archived, expected_versions=versions)
         verb = "Archive" if archived else "Restore"
         self.app.push_screen(ConfirmationDialog(
-            title=f"{verb} {len(captured)} conversation(s)?",
+            title=f"{verb} {len(captured)} {'conversation' if len(captured) == 1 else 'conversations'}?",
             message=("Saved messages stay available in Archived. Active work or unsaved drafts are skipped."
                      if archived else "Restore these saved conversations to Active. Console context stays unchanged."),
             confirm_label=verb, confirm_callback=change,
