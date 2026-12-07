@@ -167,10 +167,8 @@ def test_random_splash_selection_skips_missing_active_card_definitions(
     from tldw_chatbook.Widgets import splash_screen
 
     def fake_get_cli_setting(section, key=None, default=None):
-        if section == "splash_screen" and key == "card_selection":
-            return "random"
-        if section == "splash_screen" and key == "active_cards":
-            return ["neon_sign", "default"]
+        if section == "splash_screen" and key is None:
+            return {"card_selection": "random", "active_cards": ["neon_sign", "default"]}
         return default
 
     choices: list[list[str]] = []
