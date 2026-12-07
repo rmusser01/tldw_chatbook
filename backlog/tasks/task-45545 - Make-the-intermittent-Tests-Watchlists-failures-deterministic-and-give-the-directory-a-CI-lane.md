@@ -34,7 +34,7 @@ when a test seeds rows or swaps `screen._controller`, so the test's own
 `_replace_items_snapshot(reason="initial")` joins that load via the in-flight dedupe
 and gets stale or real-controller rows. Fix (tests only): a settle helper in
 `test_watchlists_collections_screen.py` (`_initial_snapshot_after_mount`, used at all
-34 seed-then-snapshot sites) and an inline settle in `_open_screen` of
+32 seed-then-snapshot sites) and the same settle, imported, in `_open_screen` of
 `test_watchlists_pagination.py` before the mock goes in. Settled = no in-flight
 replacement AND no unfinished `wc_items` worker; the worker is queued in `on_mount`,
 so a not-yet-started load is still an unfinished worker. Negative control: a
@@ -52,7 +52,7 @@ Artifacts load cancels an older one, and `host.workers.wait_for_complete()` rais
 `WorkerCancelled` for the replaced worker. `_settle_workers(host)` in
 `test_watchlists_artifacts_pane.py` waits on each worker and suppresses only
 `WorkerCancelled`, as `Tests/UI/test_console_agent_rail.py` does (TASK-42469). It
-replaces all 67 calls in artifacts_pane, artifacts_selection_in_place and
+replaces all 68 calls in artifacts_pane, artifacts_selection_in_place and
 artifacts_refresh_states. Negative control: a temporary probe test superseded one
 exclusive worker. `wait_for_complete` raised `WorkerCancelled`, `_settle_workers`
 settled it, and a worker that raised still failed `_settle_workers` with

@@ -12,6 +12,9 @@ import pytest
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import DestinationHarness, _static_text
+from Tests.Watchlists.test_watchlists_collections_screen import (
+    _settle_mount_items_load,
+)
 from tldw_chatbook.Subscriptions.watchlist_item_page import (
     WatchlistItemCursor,
     WatchlistItemPage,
@@ -95,19 +98,10 @@ async def _open_screen(controller: AsyncMock):
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
         assert isinstance(screen, WatchlistsCollectionsScreen)
-        # Let the mount-time wc_items load finish against the real controller
-        # before the mock goes in: the worker is queued during mount, so
-        # "no unfinished worker and nothing in flight" proves it ran and
-        # ended; otherwise it would join/consume the mock's side_effect.
-        for _ in range(200):
-            if screen._items_inflight_replacement is None and not any(
-                w.group == "wc_items" and not w.is_finished
-                for w in screen.workers
-            ):
-                break
-            await pilot.pause(0.025)
-        else:
-            raise AssertionError("mount-time wc_items load did not settle")
+        # Let the mount-time load finish against the real controller before
+        # the mock goes in; otherwise it would join or consume the mock's
+        # side_effect.
+        await _settle_mount_items_load(screen, pilot)
         controller.get_overview_data.return_value = {}
         screen._controller = controller
         yield screen, pilot
