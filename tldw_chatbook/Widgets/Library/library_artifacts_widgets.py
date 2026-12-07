@@ -132,8 +132,13 @@ class ArtifactItems(Vertical):
                         [
                             Option(
                                 Text(
-                                    f"{row.title}\n{format_report_timestamp(row.created_at)}\n"
-                                    f"{row.copy_label} · {row.status} · #{row.key.native_id}",
+                                    (
+                                        f"{row.title}\n{format_report_timestamp(row.created_at)}\n"
+                                        f"{row.type_label} · {row.copy_label} · {row.status}"
+                                        if c.scope.view == "all"
+                                        else f"{row.title}\n{format_report_timestamp(row.created_at)}\n"
+                                        f"{row.copy_label} · {row.status}"
+                                    ),
                                     overflow="ellipsis",
                                 ),
                                 id=f"{row.key.source}:{row.key.native_id}",
@@ -150,8 +155,9 @@ class ArtifactItems(Vertical):
                     rows.highlighted = index
             status = "Loading…" if c.loading else c.error
             if not status and page:
+                count_noun = "items" if c.scope.view == "all" else "copies"
                 status = (
-                    f"{page.start + 1}–{page.start + len(page.items)} of {page.total} copies"
+                    f"{page.start + 1}–{page.start + len(page.items)} of {page.total} {count_noun}"
                     if page.items
                     else "No matches. Clear search or change the filter."
                     if c.scope.query or c.scope.kept_only
@@ -159,6 +165,8 @@ class ArtifactItems(Vertical):
                     if c.scope.view == "chatbooks"
                     else "No Dreams yet. Enable Dreams in F4 Settings to begin."
                     if c.scope.view == "dreams"
+                    else "No artifacts yet. Reports, Chatbooks, and Dreams will appear here."
+                    if c.scope.view == "all"
                     else "No reports yet. Open Watchlists, or set up a daily brief below."
                 )
             self.query_one("#library-artifacts-count", Static).update(status)

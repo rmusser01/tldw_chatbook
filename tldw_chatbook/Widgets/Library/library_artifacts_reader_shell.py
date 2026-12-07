@@ -110,18 +110,25 @@ class LibraryArtifactsReaderShell(LibraryAdaptiveReaderShell):
             if isinstance(focused, Select) and focused.expanded:
                 return
             if isinstance(focused, Input) and focused.value:
+                # LIB-10: Escape clears a non-empty search box first.
+                focused.value = ""
+                event.stop()
+                event.prevent_default()
                 return
-            event.stop()
-            event.prevent_default()
             if self.controller.demo_consent is not None:
-                # TASK-34000.23 review 1: the open consent block owns Escape
-                # (dismissal only; nothing is armed). This handler stops the
-                # key before the screen's gated binding would see it, so the
-                # dismissal is dispatched here and the binding stays the
-                # advertised, `check_action`-gated description of it.
+                event.stop()
+                event.prevent_default()
                 self.controller.action("demo-cancel")
                 return
-            self.controller.focus_items()
+            # LIB-10: step Work -> Items, then propagate from Items so
+            # LibraryScreen's narrow 60x24 return binding can fire.
+            in_work = focused is not None and self.work in focused.ancestors_with_self
+            if in_work or not self.items.display:
+                event.stop()
+                event.prevent_default()
+                self.controller.focus_items()
+                return
+            return
         elif event.key == "/" and not isinstance(self.app.focused, Input):
             event.stop()
             event.prevent_default()

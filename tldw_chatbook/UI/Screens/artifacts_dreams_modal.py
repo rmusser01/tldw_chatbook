@@ -324,7 +324,7 @@ class DreamsStoryModal(SafeModalDismissMixin, ModalScreen[None]):
         width: $ds-size-76; max-width: $ds-percent-96; height: auto; max-height: $ds-percent-90;
         background: $ds-surface-raised; border: solid $ds-action-focus; padding: $ds-space-1 $ds-space-2;
     }
-    DreamsStoryModal #dsm-hints { color: $ds-status-warning; margin-top: $ds-space-1; }
+    DreamsStoryModal #dsm-hints { color: $ds-status-warning-readable; margin-top: $ds-space-1; }
     DreamsStoryModal #dsm-actions {
         grid-size: 2; grid-columns: 1fr 1fr;
         grid-rows: $ds-control-height-compact; grid-gutter: $ds-space-1;
@@ -357,7 +357,19 @@ class DreamsStoryModal(SafeModalDismissMixin, ModalScreen[None]):
 
     # --- Compose ---------------------------------------------------------
 
+    def _has_active_watch(self) -> bool:
+        """Return True when this story has an active page or question watch."""
+        db = self._db()
+        story_id = self._story_id()
+        if db is None or story_id is None:
+            return False
+        try:
+            return db.find_tracked_by_story(story_id) is not None
+        except Exception:
+            return False
+
     def compose(self) -> ComposeResult:
+        can_untrack = _ingestable(self._story) or self._has_active_watch()
         with VerticalScroll(id="dsm-dialog"):
             if self._synthetic:
                 yield Static(_synthetic_renderable(self._story), id="dsm-detail")
@@ -381,21 +393,13 @@ class DreamsStoryModal(SafeModalDismissMixin, ModalScreen[None]):
                         yield Button(
                             "Ingest (i)", id="dsm-ingest-button", compact=True
                         )
-                        # Tracking watches the same web destination Ingest
-                        # captures, so it rides the same http(s) gate: a
-                        # dreams://llm row has no URL to watch.
                         yield Button(
                             "Track this (t)", id="dsm-track-button", compact=True
                         )
-                        # Untrack is Track's inverse on the same gate (an
-                        # untrackable row was never trackable).
+                    if can_untrack:
                         yield Button(
                             "Untrack (u)", id="dsm-untrack-button", compact=True
                         )
-                    # Watch question (task-35586): tracks the QUERY, not the
-                    # page -- a dreams://llm row has no URL but its discovery
-                    # query is still a watchable question, so unlike
-                    # Ingest/Track this rides NO http(s) gate.
                     yield Button(
                         "Watch question (w)", id="dsm-watch-button", compact=True
                     )
@@ -405,13 +409,10 @@ class DreamsStoryModal(SafeModalDismissMixin, ModalScreen[None]):
                     yield Button(
                         "Less like this (l)", id="dsm-less-button", compact=True
                     )
+                    yield Button(
+                        "Goals & privacy (g)", id="dsm-goals-button", compact=True
+                    )
                 yield Button("Close (q)", id="dsm-close-button", compact=True)
-            # ADR-299 rule 4: the hint line advertises EXACTLY the
-            # implemented actions -- all eleven for a story with an http(s)
-            # URL (Watch question included), Close only for a synthetic
-            # failed-cycle row, and no Ingest/Track/Untrack for a
-            # dreams://llm row whose actions are gated off (Watch stays:
-            # its query needs no URL).
             yield Static(self._hints_text(), id="dsm-hints")
 
     def _hints_text(self) -> Text:
@@ -420,6 +421,8 @@ class DreamsStoryModal(SafeModalDismissMixin, ModalScreen[None]):
             hints.append("k Keep · d Dive deeper · e Export")
             if _ingestable(self._story):
                 hints.append(" · i Ingest · t Track this · u Untrack")
+            elif self._has_active_watch():
+                hints.append(" · u Untrack")
             hints.append(" · w Watch question")
             hints.append(" · m More like this · l Less like this · "
                          "g Goals & privacy · ")
@@ -603,7 +606,7 @@ class DreamsStoryModal(SafeModalDismissMixin, ModalScreen[None]):
         self.dismiss(None)
 
     def action_export(self) -> None:
-        """Write the Markdown stub to the sanctioned export folder."""
+        """Write the Markdown stub through the shared Library export seam (LIB-20)."""
         if self._synthetic:
             self.notify(_SYNTHETIC_NOTICE, severity="warning", markup=False)
             return
@@ -612,44 +615,69 @@ class DreamsStoryModal(SafeModalDismissMixin, ModalScreen[None]):
             self.notify(_NO_DB_NOTICE, severity="warning", markup=False)
             return
 
-        async def _write_story_export() -> None:
-            # task-34936: the markdown write runs off the click path; the
-            # feedback record and notices apply on completion, on the loop.
-            try:
-                export_dir = await asyncio.to_thread(_dreams_export_dir)
-                await asyncio.to_thread(
-                    export_dir.mkdir, parents=True, exist_ok=True
-                )
-                filename = validate_filename(
-                    f"{_slugify(str(self._story.get('title') or ''))}-{story_id}.md"
-                )
-                path = validate_path_simple(
-                    export_dir / filename, require_exists=False
-                )
-                await asyncio.to_thread(
-                    path.write_text,
-                    _export_markdown(self._story),
-                    encoding="utf-8",
-                )
-            except (OSError, ValueError) as exc:
-                logger.warning(f"Dreams export failed: {type(exc).__name__}")
+        from ..Library_Modules.library_file_export import (
+            describe_export_destination,
+            remember_export_directory,
+            request_export_write,
+            resolve_export_destination,
+            write_export_text,
+        )
+
+        def _report_export_error(exc: Exception) -> None:
+            logger.warning(f"Dreams export failed: {type(exc).__name__}")
+            self.notify(
+                f"Could not export this story: {type(exc).__name__}",
+                severity="error",
+                markup=False,
+            )
+
+        try:
+            export_dir = _dreams_export_dir()
+            export_dir.mkdir(parents=True, exist_ok=True)
+            filename = validate_filename(
+                f"{_slugify(str(self._story.get('title') or ''))}-{story_id}.md"
+            )
+            picked = validate_path_simple(export_dir / filename, require_exists=False)
+            destination = resolve_export_destination(picked)
+        except (OSError, ValueError) as exc:
+            _report_export_error(exc)
+            return
+
+        content = _export_markdown(self._story)
+
+        def _start_write(*, overwrite: bool) -> None:
+            async def _write_story_export() -> None:
+                try:
+                    await asyncio.to_thread(
+                        write_export_text,
+                        destination,
+                        content,
+                        overwrite=overwrite,
+                    )
+                except (OSError, ValueError) as exc:
+                    _report_export_error(exc)
+                    return
+                remember_export_directory(self.app, picked)
+                if not self._record_feedback("exported"):
+                    return
                 self.notify(
-                    f"Could not export this story: {type(exc).__name__}",
-                    severity="error",
+                    f"Exported to {describe_export_destination(picked)}",
                     markup=False,
                 )
-                return
-            if not self._record_feedback("exported"):
-                return
-            # The filename embeds a title-derived slug (web-derived text),
-            # so this notice never parses markup.
-            self.notify(f"Exported to {path.name}", markup=False)
-            self._changed()
+                self._changed()
 
-        self.run_worker(
-            _write_story_export,
-            exclusive=True,
-            group="dreams-story-export",
+            self.run_worker(
+                _write_story_export,
+                exclusive=True,
+                group="dreams-story-export",
+            )
+
+        request_export_write(
+            self.app,
+            destination,
+            on_replace=_start_write,
+            on_cancel=lambda: self.notify("Export cancelled.", markup=False),
+            picked=picked,
         )
 
     async def action_ingest(self) -> None:
@@ -1092,6 +1120,7 @@ class DreamsStoryModal(SafeModalDismissMixin, ModalScreen[None]):
             "dsm-watch-button": self.action_watch,
             "dsm-more-button": self.action_more,
             "dsm-less-button": self.action_less,
+            "dsm-goals-button": self.action_goals,
             "dsm-close-button": self.action_close,
         }
         handler = dispatch.get(button_id)

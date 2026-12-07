@@ -1029,7 +1029,7 @@ class LibraryRail(PostRecomposeCallback, RecomposeCaptureGuard, Vertical):
             heading.add_class("w-fill")
             yield heading
             collapse = Button(
-                "Collapse",
+                "Hide",
                 id="library-rail-collapse",
                 compact=True,
             )
