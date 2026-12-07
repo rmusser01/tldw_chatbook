@@ -151,7 +151,9 @@ async def acquire_audio_output(
             return None
         except OutputBlocked as error:
             app.notify(
-                f"Cannot start audio until {error.owner} stops.", severity="warning"
+                f"Cannot start audio until {error.owner} stops.",
+                severity="warning",
+                markup=False,
             )
             return None
         except OutputHandoffRequired as error:

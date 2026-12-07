@@ -820,9 +820,8 @@ class SpeechPlaybackMixin:
         paused = state is PlaybackState.PLAYING
         changed = await run.pause() if paused else await run.resume()
         if changed and self._file_output.latest is attempt and self.is_attached:
-            self.query_one("#pause-audio-btn", Button).label = (
-                "Resume" if paused else "Pause"
-            )
+            for pause_btn in self.query("#pause-audio-btn"):
+                pause_btn.label = "Resume" if paused else "Pause"
             self._sync_active_transport_actions()
             self.app.notify(
                 "Playback paused" if paused else "Playback resumed",
@@ -843,11 +842,12 @@ class SpeechPlaybackMixin:
         if self._file_output.latest is not attempt or not self.is_attached:
             return stopped
         await self._retire_progress_timer()
-        if self._file_output.latest is not attempt:
+        if self._file_output.latest is not attempt or not self.is_attached:
             return stopped
         if stopped:
             self._sync_idle_transport_actions()
-            self.query_one("#audio-player-transport").add_class("hidden")
+            for transport in self.query("#audio-player-transport"):
+                transport.add_class("hidden")
         else:
             self._sync_blocked_transport_actions()
         from tldw_chatbook.TTS.windows_audio_launch import HAND_OFF_NOTICE
@@ -857,9 +857,10 @@ class SpeechPlaybackMixin:
             if attempt and attempt.run and attempt.run.handed_off
             else self._current_result_status_copy()
         )
-        self.query_one("#audio-player-status", Static).update(
-            status if stopped else "Playback could not be stopped"
-        )
+        for status_widget in self.query("#audio-player-status"):
+            status_widget.update(
+                status if stopped else "Playback could not be stopped"
+            )
         return stopped
 
     def _export_audio(self) -> None:
