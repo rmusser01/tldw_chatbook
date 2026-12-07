@@ -186,6 +186,10 @@ async def run_compact_command(
             preview, anchor_message_id, blocked_copy = await _load_compact_preview(
                 controller, session_id, preview_compact
             )
+            if origin.screen is not screen or refuse_if_chat_changed(
+                "compact", origin=origin
+            ):
+                return False
             if blocked_copy:
                 await screen._append_native_console_system_message(
                     blocked_copy, session_id=session_id

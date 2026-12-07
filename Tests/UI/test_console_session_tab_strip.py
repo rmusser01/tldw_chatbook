@@ -448,7 +448,10 @@ async def test_overflow_hints_follow_hidden_tabs_and_scroll_position() -> None:
         right = app.query_one("#console-tab-overflow-right", Static)
         strip = app.query_one("#console-native-tab-strip", ConsoleSessionTabStrip)
 
-        # At the far-left end: tabs hidden on the right only.
+        # At the far-left end: tabs hidden on the right only. Both hints stay
+        # displayed in layout while overflowing (per-side visibility avoids jitter).
+        assert left.display is True
+        assert right.display is True
         assert right.styles.visibility == "visible", (
             "right hint missing with tabs hidden right"
         )
@@ -457,6 +460,8 @@ async def test_overflow_hints_follow_hidden_tabs_and_scroll_position() -> None:
         )
 
         await _wheel(pilot, strip, down=True)
+        assert left.display is True
+        assert right.display is True
         assert left.styles.visibility == "visible", (
             "left hint missing after scrolling right"
         )
@@ -503,7 +508,7 @@ async def test_overflow_hint_toggles_never_shift_the_strip_region() -> None:
 
 @pytest.mark.asyncio
 async def test_overflow_hints_hidden_without_overflow() -> None:
-    """A strip that fits shows neither hint."""
+    """A strip that fits collapses both hints out of layout (zero left indent)."""
     app = TabStripHost()
     async with app.run_test(size=(80, 24)) as pilot:
         surface = app.query_one(ConsoleSessionSurface)
@@ -511,14 +516,15 @@ async def test_overflow_hints_hidden_without_overflow() -> None:
         await pilot.pause()
         await pilot.pause()
 
-        assert (
-            app.query_one("#console-tab-overflow-left", Static).styles.visibility
-            == "hidden"
-        )
-        assert (
-            app.query_one("#console-tab-overflow-right", Static).styles.visibility
-            == "hidden"
-        )
+        left = app.query_one("#console-tab-overflow-left", Static)
+        right = app.query_one("#console-tab-overflow-right", Static)
+        row = app.query_one(".console-session-tab-strip")
+        strip = app.query_one("#console-native-tab-strip", ConsoleSessionTabStrip)
+        assert left.display is False
+        assert right.display is False
+        assert left.styles.visibility == "hidden"
+        assert right.styles.visibility == "hidden"
+        assert strip.region.x == row.content_region.x
 
 
 def test_chat_screen_exposes_rail_body_height_seam() -> None:

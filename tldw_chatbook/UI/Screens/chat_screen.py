@@ -5043,15 +5043,16 @@ class ChatScreen(BaseAppScreen):
         self.set_class(focused, "-focus")
         if self.is_mounted and (focused or was_focused):
             try:
-                cur_id = getattr(self.app.focused, "id", None)
+                cur_focused = self.app.focused
             except ScreenStackError:
-                cur_id = None
-            in_rail = focused and (
-                self._console_rail_focus_active()
-                or cur_id in {"console-context-rail-handle", "console-inspector-rail-handle"}
+                cur_focused = None
+            hidden_ids = {"console-left-rail", "console-right-rail", "console-context-rail-handle", "console-inspector-rail-handle", "console-workbench-header", "main-navigation-bar"}
+            in_hidden = focused and any(
+                getattr(node, "id", None) in hidden_ids or type(node).__name__ == "MainNavigationBar"
+                for node in getattr(cur_focused, "ancestors_with_self", ())
             )
             self._sync_console_rail_visibility(self._current_console_rail_state())
-            if in_rail:
+            if in_hidden:
                 self._focus_console_composer_if_needed(force=True)
         self._register_console_footer_shortcuts()
 
