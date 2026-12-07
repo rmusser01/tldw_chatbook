@@ -4791,3 +4791,7 @@ Tests/UI/test_scheduled_briefing_summary.py::test_an_unchanged_tick_leaves_the_s
 Tests/UI/test_app_quit_in_flight_modals.py::test_a_save_after_a_conflict_shows_no_stale_failure_under_the_quit_question
 # TASK-1602.7 covers the single Notes deletion confirmation, peer receipts and reconnect refresh.
 Tests/UI/test_library_notes_cross_device_deletion.py
+# TASK-37360 / TASK-40969 / TASK-1378.3: retained Media filter, Console context-memory event origin, Speech category ownership.
+Tests/UI/test_library_media_filter_typing.py
+Tests/UI/test_settings_context_memory_event_origin.py
+Tests/UI/test_settings_speech_category_ownership.py

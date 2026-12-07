@@ -4195,6 +4195,13 @@
     },
     {
       "call_count": 2,
+      "diagnostic_digest": "f7ff91b4a607b77e4394",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Settings_Modules/category_panels.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 2,
       "diagnostic_digest": "c3490034e6729c4b1de5",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Settings_Modules/console_audio_notifications.py",

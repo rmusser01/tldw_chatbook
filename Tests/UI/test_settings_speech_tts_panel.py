@@ -3604,6 +3604,9 @@ async def test_speech_save_and_revert_clicks_work_while_a_field_is_focused(
         panel.call_later(switch_done.set)
         await _wait_until(pilot, switch_done.is_set, "the provider switch to finish")
         endpoint = screen.query_one("#settings-speech-openai-base-url", Input)
+        # TASK-1378.3: the registered panel owns the mounted draft.
+        assert screen.query_one(SpeechTTSSettingsPanel) is panel
+        assert screen._speech_tts_draft_owner is panel
 
         endpoint.focus()
         # Focusing scrolls the endpoint into view after a refresh; let that

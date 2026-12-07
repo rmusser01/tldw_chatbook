@@ -1692,6 +1692,9 @@ MINIMUM_FILES = 3335
 # buttons painted whole at 80x24) as three node ids of the node-split
 # recovery-reason file; 3335 + 3.
 MINIMUM_FILES = 3338
+# TASK-37360 / TASK-40969 / TASK-1378.3: append three retained-editing / Speech
+# ownership UI suites; 3338 + 3.
+MINIMUM_FILES = 3341
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
