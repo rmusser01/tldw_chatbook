@@ -200,9 +200,10 @@ class PluginMCPProvider(MCPToolProvider):
         def native_readers():
             return (
                 standard_console_sources(service, _include_log=False, _bound=False)
-                and getattr(service.gate_tool_test, "__func__", None) is _NATIVE_GATE
-                and getattr(service.arg_rule_allows_call, "__func__", None)
-                is _NATIVE_ARG_RULE
+                and "gate_tool_test" not in vars(service)
+                and type(service).gate_tool_test is _NATIVE_GATE
+                and "arg_rule_allows_call" not in vars(service)
+                and type(service).arg_rule_allows_call is _NATIVE_ARG_RULE
             )
 
         custom_reads = {

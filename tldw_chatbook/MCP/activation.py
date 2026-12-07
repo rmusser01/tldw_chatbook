@@ -3,6 +3,7 @@
 import asyncio
 import sys
 import threading
+import weakref
 from collections.abc import Mapping
 from contextlib import ExitStack, asynccontextmanager, contextmanager
 from contextvars import Context, ContextVar, copy_context
@@ -96,6 +97,13 @@ _MAX_IDLE_TOOL_WORKERS = 4
 _tool_worker = ContextVar("mcp_tool_admission_worker", default=None)
 
 
+def _shutdown_idle_workers(idle: list) -> None:
+    while idle:
+        executor = idle.pop()
+        if executor is not None:
+            executor.shutdown(wait=False)
+
+
 class _ToolWorker:
     """Own the native execution contexts for one asyncio tool-call task."""
 
@@ -111,8 +119,12 @@ class _ToolWorker:
         loop = asyncio.get_running_loop()
         cache = getattr(loop, "_tldw_mcp_admission_workers", None)
         if cache is None or cache[0] != self.owner[0]:
-            cache = (self.owner[0], [])
+            if cache is not None:
+                _shutdown_idle_workers(cache[1])
+            idle: list = []
+            cache = (self.owner[0], idle)
             loop._tldw_mcp_admission_workers = cache
+            weakref.finalize(loop, _shutdown_idle_workers, idle)
         self.idle = cache[1]
         self.executor = (
             self.idle.pop()

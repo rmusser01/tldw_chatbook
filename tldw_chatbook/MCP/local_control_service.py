@@ -25,6 +25,7 @@ from tldw_chatbook.Library.library_tool_contract import (
 
 from .activation import batch_guard, guarded, request_guard, tool_guarded, tool_io, tool_worker_active
 from .client import MCPClient
+from .tool_dispatch import require_tool_dispatch
 from .tool_results import MCPToolResult, current_dispatch, transport_failure
 from .local_runtime_delegate import LocalMCPRuntimeDelegate
 from .local_store import (
@@ -220,7 +221,8 @@ class LocalMCPControlService:
         if (
             tool_worker_active()
             and type(store) is LocalMCPStore
-            and getattr(method, "__func__", None) is _TOOL_STORE_METHODS[name]
+            and name not in vars(store)
+            and getattr(LocalMCPStore, name) is _TOOL_STORE_METHODS[name]
         ):
             return await tool_io(method, *args, **kwargs)
         return method(*args, **kwargs)
@@ -231,10 +233,15 @@ class LocalMCPControlService:
             type(self) is LocalMCPControlService
             and type(self.store) is LocalMCPStore
             and all(
-                getattr(getattr(self, name), "__func__", None) is original
+                name not in vars(self)
+                and getattr(LocalMCPControlService, name) is original
                 for name, original in _TOOL_GOVERNANCE_METHODS.items()
             )
-            and not vars(self.store).keys() & _GOVERNANCE_STORE_METHODS
+            and all(
+                name not in vars(self.store)
+                and getattr(LocalMCPStore, name) is original
+                for name, original in _GOVERNANCE_STORE_METHODS.items()
+            )
         ):
             return await tool_io(function, *args, **kwargs)
         return function(*args, **kwargs)
@@ -909,13 +916,18 @@ class LocalMCPControlService:
                 or digest != binding.profile_sha256
             ):
                 raise AutomaticWorkRefused("mcp_connection_changed")
-            resolver = self.goal_tool_binding
-            if getattr(resolver, "__func__", None) is _STOCK_GOAL_BINDING:
+            if (
+                type(self) is LocalMCPControlService
+                and "goal_tool_binding" not in vars(self)
+                and LocalMCPControlService.goal_tool_binding is _STOCK_GOAL_BINDING
+            ):
                 observed = self._goal_binding_from_profile(
                     profile, profile_id, tool_name, binding.tool_id
                 )
             else:
-                observed = resolver(profile_id, tool_name, tool_id=binding.tool_id)
+                observed = self.goal_tool_binding(
+                    profile_id, tool_name, tool_id=binding.tool_id
+                )
             if observed != binding:
                 raise AutomaticWorkRefused("mcp_definition_changed")
 
@@ -1476,6 +1488,7 @@ class LocalMCPControlService:
             self._admit_builtin_tool, normalized_tool_name, normalized_arguments
         )
         observation = current_dispatch()
+        await require_tool_dispatch(observation)
         observation.state = "uncertain"
         try:
             result = await self.runtime_delegate.execute_tool(
@@ -2000,10 +2013,13 @@ _TOOL_GOVERNANCE_METHODS = {
     )
 }
 _GOVERNANCE_STORE_METHODS = {
-    "list_governance_rules",
-    "list_approval_requests",
-    "save_approval_request",
-    "record_runtime_activity",
+    name: getattr(LocalMCPStore, name)
+    for name in (
+        "list_governance_rules",
+        "list_approval_requests",
+        "save_approval_request",
+        "record_runtime_activity",
+    )
 }
 _TOOL_STORE_METHODS = {
     name: getattr(LocalMCPStore, name)

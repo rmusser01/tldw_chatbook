@@ -2815,8 +2815,7 @@ class UnifiedMCPControlPlaneService:
         except asyncio.TimeoutError:
             duration_ms = int((time.monotonic() - started) * 1000)
             message = f"Timed out after {timeout:.0f}s"
-            await tool_io(
-                self._record_tool_execution,
+            await tool_io(self._record_tool_execution,
                 normalized_key,
                 normalized_tool_name,
                 ok=False,
@@ -2887,8 +2886,7 @@ class UnifiedMCPControlPlaneService:
             # reference the unrelated `runtime_policy` engine's
             # `PolicyDeniedError`. "governance_denied" mirrors this
             # exception's own name (`MCPGovernanceDenied`) instead.
-            await tool_io(
-                self._record_tool_execution,
+            await tool_io(self._record_tool_execution,
                 normalized_key,
                 normalized_tool_name,
                 ok=False,
@@ -2921,8 +2919,7 @@ class UnifiedMCPControlPlaneService:
                 )
             except (TypeError, ValueError):
                 status_code = None
-            await tool_io(
-                self._record_tool_execution,
+            await tool_io(self._record_tool_execution,
                 normalized_key,
                 normalized_tool_name,
                 ok=False,
@@ -2947,8 +2944,7 @@ class UnifiedMCPControlPlaneService:
         failed = isinstance(result, MCPToolResult) and (
             result.is_error or result.transport_error is not None
         )
-        await tool_io(
-            self._record_tool_execution,
+        await tool_io(self._record_tool_execution,
             normalized_key,
             normalized_tool_name,
             ok=not failed,

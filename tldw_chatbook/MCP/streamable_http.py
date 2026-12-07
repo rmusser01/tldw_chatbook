@@ -221,12 +221,10 @@ class StreamableHTTPConnection(_StdioJSONRPCConnection):
                 and not self._closed
             ):
                 try:
-                    await asyncio.wait_for(
-                        self.notify(
+                    async with asyncio.timeout(1.0):
+                        await self.notify(
                             "notifications/cancelled", {"requestId": request_id}
-                        ),
-                        timeout=1.0,
-                    )
+                        )
                 except Exception:  # noqa: BLE001
                     logger.debug("MCP cancellation notification could not be sent")
             raise
