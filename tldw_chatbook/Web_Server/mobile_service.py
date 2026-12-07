@@ -318,13 +318,13 @@ def _profile_config_read() -> tuple[Mapping[str, object], bool]:
     try:
         fresh = load_settings(force_reload=changed)
     except Exception:  # noqa: BLE001 - fence mirror of _provider_config_for_app
+        held = _config_file_identity(path) == identity
         with _SNAPSHOT_LOCK:
             # Re-review item 1 (2026-12-03): a failure never replaces a good
             # load of the same file, whether that load finished while this
-            # one ran or is the one a warm read was served from. (A record of
-            # this file is such a load or, from a concurrent load, this same
-            # failure: a recorded failure returns above without loading.)
-            if _snapshot_loaded_from != identity:
+            # one ran or is the one a warm read was served from, and a load
+            # whose file moved underneath it is not remembered as failed.
+            if held and _snapshot_loaded_from != identity:
                 _snapshot_loaded_from = identity
                 _snapshot_load_failed = True
         return {}, False

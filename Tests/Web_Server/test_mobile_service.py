@@ -2977,9 +2977,7 @@ class _RecordingAdapter:
 
 def _profile_config() -> Mapping[str, object]:
     """The gateway's config reader, as serve.py wires it (fresh, guarded)."""
-    from tldw_chatbook.config import load_settings
-
-    return load_settings()
+    return mobile_service.profile_config_snapshot()
 
 
 def _set_profile(sections: dict[str, dict[str, Any]]) -> None:
@@ -3059,12 +3057,15 @@ class _RefusingTransport:
 
 
 def _gateway(
-    adapter: _RecordingAdapter, transport: _RefusingTransport | None = None
+    adapter: _RecordingAdapter,
+    transport: _RefusingTransport | None = None,
+    *,
+    config_provider: Callable[[], Mapping[str, object]] = _profile_config,
 ) -> ConsoleProviderGateway:
     # ``environ={}``: a developer's exported provider key must not decide
     # readiness here; only the profile does.
     return ConsoleProviderGateway(
-        config_provider=_profile_config,
+        config_provider=config_provider,
         environ={},
         chat_api_call_fn=adapter,
         http_client=(
@@ -3713,9 +3714,11 @@ async def test_an_unreadable_profile_does_not_move_an_unused_phone_chat(
             "api_settings.anthropic": {"api_key": _ANTHROPIC_KEY},
         }
     )
+    from tldw_chatbook.config import load_settings
+
     adapter = _RecordingAdapter()
     transport = _RefusingTransport()
-    gateway = _gateway(adapter, transport)
+    gateway = _gateway(adapter, transport, config_provider=load_settings)
     service = MobileChatService(data_dir=tmp_path / "mobile", provider_gateway=gateway)
     events: list[Any] = []
     subscriber = asyncio.create_task(_subscribe(service, events))
@@ -4029,36 +4032,36 @@ async def test_a_torn_config_write_does_not_move_an_unused_phone_chat(
         path = config.get_cli_config_path()
         finished = path.read_text(encoding="utf-8")
         torn = "" if tear == "zero-bytes" else "[general]\n"
-        with open(path, "w", encoding="utf-8") as handle:  # in place, same inode
-            handle.write(torn)
-        if tear == "moved-during-load":
-            real_load = config.load_settings
-            writes: list[str] = []
+        try:
+            path.write_text(torn, encoding="utf-8")  # in place, same inode
+            if tear == "moved-during-load":
+                real_load = config.load_settings
+                writes: list[str] = []
 
-            def finishes_during_the_load(*args: Any, **kwargs: Any) -> Any:
-                loaded = real_load(*args, **kwargs)
-                if not writes:
-                    writes.append("finished")
-                    with open(path, "w", encoding="utf-8") as handle:
-                        handle.write(finished)
-                return loaded
+                def finishes_during_the_load(*args: Any, **kwargs: Any) -> Any:
+                    loaded = real_load(*args, **kwargs)
+                    if not writes:
+                        writes.append("finished")
+                        path.write_text(finished, encoding="utf-8")
+                    return loaded
 
-            monkeypatch.setattr(config, "load_settings", finishes_during_the_load)
+                monkeypatch.setattr(config, "load_settings", finishes_during_the_load)
 
-        MobileChatService._follow_profile_defaults(engine, session["id"])
-        assert _session_provider(service, session["id"]) == "anthropic"
+            MobileChatService._follow_profile_defaults(engine, session["id"])
+            assert _session_provider(service, session["id"]) == "anthropic"
 
-        if tear == "zero-bytes":
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.write(finished)
-        else:
-            assert writes == ["finished"]
-        # The finished file is read and trusted: nothing to move to.
-        assert mobile_service.profile_config_snapshot()["chat_defaults"]["model"] == (
-            _PROFILE_MODEL
-        )
-        MobileChatService._follow_profile_defaults(engine, session["id"])
-        assert _session_provider(service, session["id"]) == "anthropic"
+            if tear == "zero-bytes":
+                path.write_text(finished, encoding="utf-8")
+            else:
+                assert writes == ["finished"]
+            # The finished file is read and trusted: nothing to move to.
+            assert mobile_service.profile_config_snapshot()["chat_defaults"]["model"] == (
+                _PROFILE_MODEL
+            )
+            MobileChatService._follow_profile_defaults(engine, session["id"])
+            assert _session_provider(service, session["id"]) == "anthropic"
+        finally:
+            path.write_text(finished, encoding="utf-8")
     finally:
         subscriber.cancel()
         try:
@@ -4663,7 +4666,10 @@ def test_phone_page_branches_on_the_error_code_never_the_sentence() -> None:
     ``.code``, and no catch compares the caught value itself to a string.
     """
     resync = _app_js_segment("async function syncOpenSession(", "mergeMessages(")
-    assert 'if (error.code !== "invalid_cursor") showError(error);' in resync, resync
+    assert (
+        'if (state.viewRevision === revision && error?.code !== "invalid_cursor") showError(error);'
+        in resync
+    ), resync
     source = _js_code(_APP_JS.read_text(encoding="utf-8"))
     compares_caught_value = re.findall(
         r'catch \((\w+)\) \{[^}]*?\b\1 *[!=]== *"', source

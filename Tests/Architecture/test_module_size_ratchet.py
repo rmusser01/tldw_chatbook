@@ -1670,7 +1670,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-43744 review (same owner rule; dev 6b4da075a2 measures
     # exactly its row): "Save this chat" runs its promotion through
     # run_owned_db_call so the worker handle retires: 7012 + 6 = 7018.
-    "tldw_chatbook/UI/Console_Modules/session.py": 7018,
+    "tldw_chatbook/UI/Console_Modules/session.py": 6980,
     "tldw_chatbook/DB/Subscriptions_DB.py": 6996,
     "tldw_chatbook/Media/local_media_reading_service.py": 6839,
     # 2026-10-31: re-measured after rebasing onto dev 198eca8b93 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 6686 -> 6701.
