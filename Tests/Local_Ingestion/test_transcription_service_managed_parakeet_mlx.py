@@ -927,9 +927,41 @@ def test_backup_never_drops_a_model_mid_transcription_and_says_why(
     assert hub.calls == []
 
 
+def _wave_soundfile_stub() -> SimpleNamespace:
+    """Minimal wave-backed soundfile shim for CI environments without soundfile."""
+
+    def _info(path: str) -> SimpleNamespace:
+        with wave.open(str(path), "rb") as wav:
+            rate = wav.getframerate()
+            frames = wav.getnframes()
+        return SimpleNamespace(
+            duration=frames / float(rate) if rate else 0.0,
+            samplerate=rate,
+        )
+
+    def _read(path: str) -> tuple[list[bytes], int]:
+        with wave.open(str(path), "rb") as wav:
+            rate = wav.getframerate()
+            width = wav.getsampwidth() * wav.getnchannels()
+            raw = wav.readframes(wav.getnframes())
+        samples = [raw[i : i + width] for i in range(0, len(raw), width)] if width else []
+        return samples, rate
+
+    def _write(path: str, data: list[bytes], samplerate: int) -> None:
+        with wave.open(str(path), "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(int(samplerate))
+            wav.writeframes(b"".join(data))
+
+    return SimpleNamespace(info=_info, read=_read, write=_write)
+
+
 def test_a_file_transcription_keeps_its_own_model_when_cleanup_runs_mid_file(
     boundary, store, hub, backend, tmp_path, monkeypatch
 ) -> None:
+    if ts.sf is None:
+        monkeypatch.setattr(ts, "sf", _wave_soundfile_stub())
     pin = _tiny_pins(monkeypatch, boundary.payloads, DEFAULT_MODEL)[DEFAULT_MODEL]
     _install(store, tmp_path, pin, boundary.payloads)
     resident = _drive("stream", backend, DEFAULT_MODEL, tmp_path)

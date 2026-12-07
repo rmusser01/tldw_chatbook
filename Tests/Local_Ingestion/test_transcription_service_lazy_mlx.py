@@ -118,6 +118,11 @@ def test_service_import_discovers_mlx_without_importing_it(tmp_path: Path) -> No
         import importlib.util
         import json
         import sys
+        import sysconfig
+
+        # Prime sysconfig before faking darwin so loguru's stdlib-dir lookup
+        # on Linux does not try to import _sysconfigdata__darwin_.
+        sysconfig.get_config_vars()
 
         guarded = {"parakeet_mlx", "lightning_whisper_mlx"}
         original_find_spec = importlib.util.find_spec
