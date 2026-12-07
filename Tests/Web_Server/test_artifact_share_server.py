@@ -4,7 +4,6 @@ import json
 import subprocess
 import sys
 import threading
-import uuid
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -247,8 +246,6 @@ def test_build_app_gates_aiohttp_through_optional_deps(tmp_path, monkeypatch):
     # Qodo #3: build_app must fail with the standard guidance (via
     # require_dependency) when the [web] extra is missing, before any
     # lazy route-handler import could surface a bare ModuleNotFoundError.
-    from tldw_chatbook.Web_Server import artifact_share_server as server_module
-
     manifest_path, _manifest = _stage(tmp_path, auth=False)
     server = ArtifactShareServer(manifest_path)
 
@@ -344,3 +341,67 @@ def test_subprocess_ready_line_and_download(tmp_path):
     finally:
         process.terminate()
         process.wait(timeout=10)
+
+
+@pytest.mark.parametrize(
+    ("raw_name", "expected"),
+    [
+        ("Research notes", "Research notes.zip"),
+        ("Meeting notes.txt", "Meeting notes.txt.zip"),
+        ("archive.zip", "archive.zip"),
+        ("日本語.ZIP", "日本語.ZIP"),
+        ("dir/sub\\report", "dir_sub_report.zip"),
+        ("\x00\n\t   ", "artifact.zip"),
+        (".zip", "artifact.zip"),
+        (".ZIP", "artifact.zip"),
+        (" .zip ", "artifact.zip"),
+        ("..", "artifact.zip"),
+        ("...report.zip", "report.zip"),
+    ],
+)
+def test_sanitize_zip_download_name_handles_extensions_and_dotfiles(
+    raw_name: str, expected: str
+) -> None:
+    from tldw_chatbook.Web_Server.artifact_share_server import (
+        _sanitize_zip_download_name,
+    )
+
+    assert _sanitize_zip_download_name(raw_name) == expected
+
+
+def test_individual_artifact_download_preserves_zip_extension_in_content_disposition(
+    tmp_path: Path,
+) -> None:
+    import zipfile
+
+    source = tmp_path / "source.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("hello.txt", "world")
+    manifest = stage_share(
+        [
+            {"id": 1, "name": "Research notes", "file_path": str(source)},
+            {"id": 2, "name": "already.ZIP", "file_path": str(source)},
+            {"id": 3, "name": ".zip", "file_path": str(source)},
+            {"id": 4, "name": "dir/file\\name", "file_path": str(source)},
+        ],
+        share_root=tmp_path,
+        share_name="Reading/Shelf",
+        auth=None,
+    )
+    manifest_path = tmp_path / manifest.share_id / "manifest.json"
+    with _served(manifest_path) as url, _client() as client:
+        expected = [
+            "Research notes.zip",
+            "already.ZIP",
+            "artifact.zip",
+            "dir_file_name.zip",
+        ]
+        for item, want in zip(manifest.artifacts, expected, strict=True):
+            resp = client.get(f"{url}/artifact/{item.key}")
+            assert resp.status_code == 200
+            disposition = resp.headers["Content-Disposition"]
+            assert f'filename="{want}"' in disposition
+            assert "filename*=UTF-8''" in disposition
+        bundle_resp = client.get(f"{url}/bundle.zip")
+        assert bundle_resp.status_code == 200
+        assert 'filename="Reading_Shelf-bundle.zip"' in bundle_resp.headers["Content-Disposition"]

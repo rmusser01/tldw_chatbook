@@ -259,10 +259,7 @@ class ArtifactShareServer:
         except _GoneKeyError:
             raise web.HTTPGone(text="This artifact is no longer available.")
         # A shared artifact always contains a ZIP, regardless of its display title.
-        name = "".join(ch for ch in display_name if ch.isprintable()).strip()
-        name = name.replace("/", "_").replace("\\", "_") or "artifact"
-        if not name.casefold().endswith(".zip"):
-            name += ".zip"
+        name = _sanitize_zip_download_name(display_name)
         return self._file_response(path, name)
 
     async def handle_bundle(self, request: "web.Request") -> "web.StreamResponse":
@@ -277,7 +274,10 @@ class ArtifactShareServer:
         bundle = self._contained_file(self.staging_dir / "bundle.zip")
         if bundle is None:
             raise web.HTTPGone(text="Bundle is no longer available.")
-        return self._file_response(bundle, f"{self.manifest.share_name}-bundle.zip")
+        bundle_name = _sanitize_zip_download_name(
+            f"{self.manifest.share_name}-bundle.zip", fallback="bundle"
+        )
+        return self._file_response(bundle, bundle_name)
 
     def _file_response(self, path: Path, display_name: str) -> "web.StreamResponse":
         """Build a file download response with a safe Content-Disposition."""
@@ -499,6 +499,31 @@ def _escape_fragment(value: str) -> str:
     if "<" in escaped or ">" in escaped:  # pragma: no cover - escape() guarantee
         escaped = html.escape(escaped, quote=True)
     return escaped
+
+
+def _sanitize_zip_download_name(
+    display_name: str, *, fallback: str = "artifact"
+) -> str:
+    """Return a safe, non-hidden ZIP download filename for a shared artifact.
+
+    Args:
+        display_name: Untrusted artifact or bundle display title.
+        fallback: Fallback stem when nothing usable remains after sanitization.
+
+    Returns:
+        Filename guaranteed to carry a ``.zip`` (or existing ``.ZIP``) suffix
+        with a non-empty, non-dotfile stem.
+    """
+    cleaned = "".join(ch for ch in str(display_name) if ch.isprintable()).strip()
+    cleaned = cleaned.replace("/", "_").replace("\\", "_")
+    if cleaned.casefold().endswith(".zip"):
+        stem, suffix = cleaned[:-4], cleaned[-4:]
+    else:
+        stem, suffix = cleaned, ".zip"
+    stem = stem.lstrip(". \t")
+    if not stem:
+        return f"{fallback}.zip"
+    return f"{stem}{suffix}"
 
 
 def _ascii_fallback(name: str) -> str:
