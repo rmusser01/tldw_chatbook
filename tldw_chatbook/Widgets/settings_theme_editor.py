@@ -1274,6 +1274,21 @@ class SettingsThemeEditor(Vertical):
             return
         self.post_message(self.SaveAsRequested(self.current_theme_name))
 
+    def _sync_valid_color_inputs(self) -> None:
+        """Apply any valid but not-yet-delivered colour edits before saving."""
+        changed = False
+        for color_name, box in self.color_inputs.items():
+            color_value = box.value.strip()
+            if color_value and self._validate_color_input(color_value):
+                if self.current_theme_data.get(color_name) != color_value:
+                    self.current_theme_data[color_name] = color_value
+                    self.is_modified = True
+                    changed = True
+                self._update_color_swatch(color_name, color_value)
+                box.remove_class("settings-invalid-input")
+        if changed:
+            self._refresh_preview()
+
     def _refuses_a_refused_colour(self) -> bool:
         """Refuse to save while a colour is refused, and say which (TASK-43118).
 
@@ -1283,6 +1298,7 @@ class SettingsThemeEditor(Vertical):
         Returns:
             True when a save must not run; the user was told why.
         """
+        self._sync_valid_color_inputs()
         refused = self.refused_colours()
         if not refused:
             return False
@@ -1634,7 +1650,7 @@ class SettingsThemeEditor(Vertical):
         # editor follows the same confirmation rule.
         if self._require_theme_name() is None:
             return
-        if not self.is_modified:
+        if not self.is_modified and not self.refused_colours():
             # TASK-31280: nothing to discard -- say so instead of claiming a
             # reset happened (still no confirmation dialog, task-1371).
             self.app.notify("No changes to reset", severity="information")

@@ -299,15 +299,22 @@ def _theme_editor(screen: SettingsScreen) -> SettingsThemeEditor | None:
 
 def _theme_alone(screen: SettingsScreen, losses: list[Loss]) -> bool:
     """Whether the theme editor's own prompt (with Save) can ask about these."""
-    return [category for category, *_ in losses] == [
-        SettingsCategoryId.THEME
-    ] and _theme_editor(screen) is not None
+    if [category for category, *_ in losses] != [SettingsCategoryId.THEME]:
+        return False
+    if not screen._theme_editor_shown():
+        return False
+    editor = _theme_editor(screen)
+    return editor is not None and (
+        editor.is_modified or bool(editor.refused_colours())
+    )
 
 
 def _prompt_open(screen: SettingsScreen) -> bool:
     """One leave prompt at a time: one already asks about these edits."""
-    return screen._category_leave_in_progress or isinstance(
-        screen.app.screen, ThemeLeaveModal
+    return (
+        screen._category_leave_in_progress
+        or screen._speech_tts_leave_in_progress
+        or isinstance(screen.app.screen, ThemeLeaveModal)
     )
 
 
@@ -341,7 +348,7 @@ async def _ask_theme_leave_or_quit(screen: SettingsScreen, *, quitting: bool) ->
         return False
     if choice == "save":
         await editor.save_theme()
-        return not editor.is_modified
+        return not editor.is_modified and not editor.refused_colours()
     if choice != "discard":
         # Stay -- and fail closed: a prompt closed with no answer keeps the
         # edits rather than dropping them (TASK-33622.10 review).
@@ -457,12 +464,80 @@ async def confirm_settings_leave(screen: SettingsScreen) -> bool:
         screen._category_leave_in_progress = False
 
 
+def start_category_leave(
+    screen: SettingsScreen, category_value: str, restore_focus: bool
+) -> None:
+    """Start the category-leave prompt worker without leaking the in-progress flag."""
+    if _prompt_open(screen):
+        return
+    screen._category_leave_in_progress = True
+    try:
+        screen.run_worker(
+            confirm_category_leave(screen, category_value, restore_focus),
+            group="settings-category-leave",
+            exclusive=True,
+            exit_on_error=False,
+        )
+    except Exception:
+        screen._category_leave_in_progress = False
+        raise
+
+
+def start_theme_back(
+    screen: SettingsScreen, pane: Any, editor: SettingsThemeEditor
+) -> None:
+    """Start the theme Back leave prompt worker under the shared prompt latch."""
+    if _prompt_open(screen):
+        return
+    screen._category_leave_in_progress = True
+    try:
+        screen.run_worker(
+            confirm_theme_back(screen, pane, editor),
+            group="settings-theme-back",
+            exclusive=True,
+            exit_on_error=False,
+        )
+    except Exception:
+        screen._category_leave_in_progress = False
+        raise
+
+
+async def confirm_theme_back(
+    screen: SettingsScreen, pane: Any, editor: SettingsThemeEditor
+) -> None:
+    """Ask Stay / Discard / Save before returning from the Theme editor to picker."""
+    try:
+        choice = await await_quit_prompt(
+            screen.app,
+            ThemeLeaveModal(editor.refused_colours()),
+            no_answer="cancel",
+        )
+        if not editor.is_attached or not pane.is_attached:
+            return
+        if choice not in ("save", "discard"):
+            return  # Stay, or closed with no answer: keep the edits
+        if choice == "save":
+            await editor.save_theme()
+            if not editor.is_attached or not pane.is_attached:
+                return
+            if editor.is_modified or editor.refused_colours():
+                return  # refused name/colour or pending overwrite confirmation: stay
+        else:
+            # show_picker below undoes the Try (TASK-33060, review I-1).
+            editor.is_modified = False
+            screen.theme_editor_modified = False
+            screen._refresh_theme_modified_widgets()
+        pane.show_picker()
+    finally:
+        screen._category_leave_in_progress = False
+
+
 async def confirm_category_leave(
     screen: SettingsScreen, category_value: str, restore_focus: bool
 ) -> None:
     """Ask before a category switch drops the showing pane's edits.
 
-    The screen's worker, started by ``_select_category`` with
+    The screen's worker, started by ``start_category_leave`` with
     ``_category_leave_in_progress`` set; switches once they are saved or
     discarded.
 
@@ -473,8 +548,9 @@ async def confirm_category_leave(
     """
     try:
         if await _ask_before_leaving(screen, leaving_settings=False):
-            screen._category_leave_bypass = True
-            screen._select_category(category_value, restore_focus=restore_focus)
+            if screen.is_attached:
+                screen._category_leave_bypass = True
+                screen._select_category(category_value, restore_focus=restore_focus)
     finally:
         screen._category_leave_bypass = False
         screen._category_leave_in_progress = False
