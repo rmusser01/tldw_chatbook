@@ -95,6 +95,19 @@ async def _open_screen(controller: AsyncMock):
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
         assert isinstance(screen, WatchlistsCollectionsScreen)
+        # Let the mount-time wc_items load finish against the real controller
+        # before the mock goes in: the worker is queued during mount, so
+        # "no unfinished worker and nothing in flight" proves it ran and
+        # ended; otherwise it would join/consume the mock's side_effect.
+        for _ in range(200):
+            if screen._items_inflight_replacement is None and not any(
+                w.group == "wc_items" and not w.is_finished
+                for w in screen.workers
+            ):
+                break
+            await pilot.pause(0.025)
+        else:
+            raise AssertionError("mount-time wc_items load did not settle")
         controller.get_overview_data.return_value = {}
         screen._controller = controller
         yield screen, pilot

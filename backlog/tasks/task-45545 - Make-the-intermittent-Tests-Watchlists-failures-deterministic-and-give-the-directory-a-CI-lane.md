@@ -28,6 +28,24 @@ Once Tests/Watchlists stopped raising RecoveryRequired (TASK-45544), two whole-d
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Mount-load race (PR #4039 smoke: 16 IndexErrors). The screen's mount worker
+(`wc_items`, `_replace_items_snapshot(reason="return_to_read")`) is still in flight
+when a test seeds rows or swaps `screen._controller`, so the test's own
+`_replace_items_snapshot(reason="initial")` joins that load via the in-flight dedupe
+and gets stale or real-controller rows. Fix (tests only): a settle helper in
+`test_watchlists_collections_screen.py` (`_initial_snapshot_after_mount`, used at all
+34 seed-then-snapshot sites) and an inline settle in `_open_screen` of
+`test_watchlists_pagination.py` before the mock goes in. Settled = no in-flight
+replacement AND no unfinished `wc_items` worker; the worker is queued in `on_mount`,
+so a not-yet-started load is still an unfinished worker. Negative control: a
+temporary autouse fixture made the real controller's `list_reader_items_page` read
+then sleep 0.5s. Unfixed, `test_s_toggles_star_on_the_open_item`,
+`test_o_opens_the_open_items_url` and
+`test_interrupted_next_keeps_committed_page_reader_and_snapshot[cancel|failure]` all
+failed with IndexError (4 failed); fixed, 4 passed. Both files: 64 failed unfixed vs
+15 fixed (the 15 are tree/rail tests that never take the helper and are sensitive to
+the slow probe, not this race). Probe reverted. Other intermittents and the CI lane
+remain open.
 
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
