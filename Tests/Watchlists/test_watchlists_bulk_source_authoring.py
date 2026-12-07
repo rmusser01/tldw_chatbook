@@ -32,6 +32,16 @@ from tldw_chatbook.UI.Watchlists_Modules.sources_pane import (
 from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import TreeScope
 
 
+@pytest.fixture(autouse=True)
+def _no_layout_persist(monkeypatch):
+    # Rail and region toggles persist the layout to config, which a
+    # bootstrap_profile test must not write.
+    monkeypatch.setattr(
+        "tldw_chatbook.UI.Screens.watchlists_collections_screen.save_region_layout",
+        lambda layout: True,
+    )
+
+
 class BulkSourcesHarness(ConsolidatedCSSApp):
     CSS_PATH = [str(sheet) for sheet in APP_STYLESHEETS]
 

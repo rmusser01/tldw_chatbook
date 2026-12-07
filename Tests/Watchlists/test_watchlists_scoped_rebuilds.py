@@ -64,7 +64,8 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 @pytest.fixture(autouse=True)
 def _no_layout_persist(monkeypatch):
-    # Rail/region toggles persist the layout via config; a bootstrap_profile test must not write config.
+    # Rail and region toggles persist the layout to config, which a
+    # bootstrap_profile test must not write.
     monkeypatch.setattr(
         "tldw_chatbook.UI.Screens.watchlists_collections_screen.save_region_layout",
         lambda layout: True,

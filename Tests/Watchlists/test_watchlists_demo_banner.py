@@ -81,7 +81,9 @@ async def test_dismiss_persists_and_removes_banner(request: pytest.FixtureReques
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_dismiss_after_worker_removed_banner_does_not_raise(request: pytest.FixtureRequest):
+async def test_dismiss_after_worker_removed_banner_does_not_raise(
+    request: pytest.FixtureRequest,
+):
     """A Dismiss press queued just before demo-worker completion dispatches
     after the worker already took the banner down; the handler must no-op
     (an unhandled NoMatches from query_one panics the app)."""

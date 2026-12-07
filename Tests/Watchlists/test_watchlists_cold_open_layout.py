@@ -100,7 +100,9 @@ def _right_rail_is_collapsed(screen) -> bool:
 
 
 @private_profile_test
-async def test_construction_seeds_region_layout_from_a_single_persisted_load(monkeypatch, request: pytest.FixtureRequest):
+async def test_construction_seeds_region_layout_from_a_single_persisted_load(
+    monkeypatch, request: pytest.FixtureRequest
+):
     """A fresh config's `region_layout` must already equal the persisted/
     first-run layout the instant `__init__` returns -- before
     `compose_content` (which reads `self.region_layout` to build the
@@ -146,7 +148,9 @@ async def test_construction_seeds_region_layout_from_a_single_persisted_load(mon
 
 
 @private_profile_test
-async def test_construction_seeds_an_explicitly_saved_non_default_layout(monkeypatch, request: pytest.FixtureRequest):
+async def test_construction_seeds_an_explicitly_saved_non_default_layout(
+    monkeypatch, request: pytest.FixtureRequest
+):
     """The same construction-time seed must reflect a REAL persisted choice,
     not just the first-run default -- proving the fix derives from
     `load_region_layout()` rather than hard-coding RIGHT_RAIL collapsed.
@@ -244,7 +248,9 @@ async def test_cold_open_honors_an_explicit_non_default_layout_with_no_swap(
 
 
 @private_profile_test
-async def test_cold_open_with_a_fresh_real_config_shows_the_collapsed_rail_with_no_swap(monkeypatch, request: pytest.FixtureRequest):
+async def test_cold_open_with_a_fresh_real_config_shows_the_collapsed_rail_with_no_swap(
+    monkeypatch, request: pytest.FixtureRequest
+):
     """End-to-end version of the two tests above: the REAL
     `load_region_layout`, reading the REAL (empty, per-test-sandboxed)
     config file, through a REAL mounted pilot -- proving the production

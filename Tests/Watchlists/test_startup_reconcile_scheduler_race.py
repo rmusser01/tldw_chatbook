@@ -219,7 +219,9 @@ async def test_the_sweep_still_fails_a_run_the_previous_process_stranded(
 
 
 @private_profile_test
-def test_the_app_captures_the_boundary_before_any_loop_exists(request: pytest.FixtureRequest):
+def test_the_app_captures_the_boundary_before_any_loop_exists(
+    request: pytest.FixtureRequest,
+):
     """Pins the fix where a reordering of `on_mount` cannot reach it.
 
     Constructing `TldwCli` runs `__init__` only -- no `on_mount`, no event

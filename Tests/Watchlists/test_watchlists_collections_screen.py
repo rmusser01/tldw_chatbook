@@ -3343,7 +3343,8 @@ async def test_tree_highlight_survives_a_section_switch_and_a_rail_toggle(
     once for `expanded`/`active_tag`. Do not assume the fix generalizes;
     test it (task-876, AC #3).
     """
-    # The rail toggle persists the layout; stub the writer (bootstrap_profile must not write config).
+    # The rail toggle persists the layout; stub the writer, since a
+    # bootstrap_profile test must not write config.
     monkeypatch.setattr(
         "tldw_chatbook.UI.Screens.watchlists_collections_screen.save_region_layout",
         lambda layout: True,
