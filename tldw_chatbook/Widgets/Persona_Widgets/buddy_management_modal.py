@@ -70,10 +70,7 @@ class BuddyManagementModal(
 
     BUNDLED_CSS = """
     BuddyManagementModal { align: center middle; }
-    #buddy-management {
-        width: 78; max-width: 96%; height: 90%; max-height: 48;
-        border: round $ds-action-focus; background: $ds-surface-panel; padding: 0 1;
-    }
+    #buddy-management { width: 78; max-width: 96%; height: 90%; max-height: 48; border: round $ds-action-focus; background: $ds-surface-panel; padding: 0 1; }
     #buddy-management-title { height: 2; text-style: bold; padding-top: 1; }
     #buddy-management-body { height: 1fr; padding-right: 1; }
     .buddy-section { height: auto; margin-top: 1; text-style: bold; }
@@ -82,18 +79,15 @@ class BuddyManagementModal(
     .buddy-toggle-row { height: 3; align-vertical: middle; }
     .buddy-toggle-row Static.buddy-management-modal-static { width: 1fr; height: auto; }
     .buddy-toggle-row Switch { width: auto; }
-    #buddy-import-row { height: 3; }
-    #buddy-management-body #buddy-import-row Input.buddy-management-modal-input { width: 1fr; }
-    #buddy-import-browse { width: auto; min-width: 10; margin-left: 1; }
-    #buddy-size { height: 3; }
+    #buddy-import-row, #buddy-size, #buddy-artwork-pages, #buddy-preview-actions { height: 3; }
+    #buddy-management-body #buddy-import { width: 1fr; }
+    #buddy-import-browse, #buddy-management-actions Button.buddy-management-modal-button { width: auto; min-width: 10; margin-left: 1; }
     #buddy-management-body #buddy-size Input.buddy-management-modal-input { width: 1fr; min-width: 4; }
     #buddy-size Static.buddy-management-modal-static { width: 9; height: 3; content-align: left middle; }
     #buddy-size #buddy-height-label { width: 10; padding-left: 1; }
     #buddy-preview { height: auto; max-height: 12; content-align: center middle; }
-    #buddy-artwork-pages { height: 3; }
     #buddy-artwork-pages Button.buddy-management-modal-button { width: auto; min-width: 10; }
     #buddy-artwork-page { width: 1fr; content-align: center middle; }
-    #buddy-preview-actions { height: 3; }
     #buddy-management-body #buddy-preview-state { width: 1fr; min-width: 10; }
     #buddy-preview-button { width: auto; min-width: 11; }
     #buddy-form-error, #buddy-import-error { height: auto; color: $ds-status-error-readable; }
@@ -101,7 +95,6 @@ class BuddyManagementModal(
     #buddy-advanced { height: auto; padding: 0; }
     #buddy-preview-button:focus { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
     #buddy-management-actions { height: 3; min-height: 3; align-horizontal: right; }
-    #buddy-management-actions Button.buddy-management-modal-button { width: auto; min-width: 10; margin-left: 1; }
     """
 
     def __init__(

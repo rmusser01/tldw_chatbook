@@ -175,68 +175,13 @@ class PersonasCharacterTTSWidget(Container):
     """Render character profile state and emit identity-free action intents."""
 
     BUNDLED_CSS = """
-    PersonasCharacterTTSWidget {
-        width: 100%;
-        height: auto;
-        padding: 0 1;
-        margin: 1 0 0 0;
-    }
-
-    PersonasCharacterTTSWidget .personas-character-tts-row {
-        width: 100%;
-        height: auto;
-    }
-
-    PersonasCharacterTTSWidget .personas-character-tts-profile {
-        width: 1fr;
-    }
-
-    PersonasCharacterTTSWidget .personas-character-tts-status {
-        width: 100%;
-        height: auto;
-    }
-
-    PersonasCharacterTTSWidget .personas-character-tts-header {
-        width: 100%;
-        height: auto;
-    }
-
-    PersonasCharacterTTSWidget .personas-character-tts-caption {
-        width: auto;
-        height: auto;
-        margin-left: 2;
-        color: $ds-text-muted;
-    }
-
-    PersonasCharacterTTSWidget .personas-character-tts-actions {
-        width: 100%;
-        height: auto;
-    }
-
-    PersonasCharacterTTSWidget .personas-character-tts-ordinary-actions {
-        width: 100%;
-        height: 1;
-    }
-
-    PersonasCharacterTTSWidget .personas-character-tts-actions Button {
-        width: auto;
-        min-width: 0;
-        height: 1;
-        min-height: 1;
-        border: none;
-        padding: 0 1;
-        margin-right: 1;
-    }
-
-    PersonasCharacterTTSWidget .personas-character-tts-recovery-actions {
-        width: 100%;
-        height: auto;
-    }
-
-    PersonasCharacterTTSWidget .personas-character-tts-recovery-actions Button {
-        width: 100%;
-        margin-right: 0;
-    }
+    PersonasCharacterTTSWidget { width: 100%; height: auto; padding: 0 1; margin: 1 0 0 0; }
+    PersonasCharacterTTSWidget .personas-character-tts-row, PersonasCharacterTTSWidget .personas-character-tts-status, PersonasCharacterTTSWidget .personas-character-tts-header, PersonasCharacterTTSWidget .personas-character-tts-actions, PersonasCharacterTTSWidget .personas-character-tts-recovery-actions { width: 100%; height: auto; }
+    PersonasCharacterTTSWidget .personas-character-tts-profile { width: 1fr; }
+    PersonasCharacterTTSWidget .personas-character-tts-caption { width: auto; height: auto; margin-left: 2; color: $ds-text-muted; }
+    PersonasCharacterTTSWidget .personas-character-tts-ordinary-actions { width: 100%; height: 1; }
+    PersonasCharacterTTSWidget .personas-character-tts-actions Button { width: auto; min-width: 0; height: 1; min-height: 1; border: none; padding: 0 1; margin-right: 1; }
+    PersonasCharacterTTSWidget .personas-character-tts-recovery-actions Button { width: 100%; margin-right: 0; }
     """
 
     def __init__(

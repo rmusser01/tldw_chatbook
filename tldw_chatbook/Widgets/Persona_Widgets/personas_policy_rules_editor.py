@@ -69,39 +69,11 @@ class PersonasPolicyRulesEditor(Vertical):
     """List + mini-form editor over one persona's policy_rules list."""
 
     BUNDLED_CSS = """
-    PersonasPolicyRulesEditor {
-        height: auto;
-        margin-top: $ds-space-stack;
-    }
-
-    PersonasPolicyRulesEditor #personas-policy-subtitle {
-        height: auto;
-        color: $ds-text-muted;
-        margin-bottom: $ds-space-stack;
-    }
-
-    PersonasPolicyRulesEditor #personas-policy-warning {
-        height: auto;
-        color: $ds-status-warning-readable;
-        margin-bottom: $ds-space-stack;
-    }
-
-    PersonasPolicyRulesEditor #personas-policy-posture {
-        height: auto;
-        color: $ds-text-muted;
-        margin-bottom: $ds-space-stack;
-    }
-
-    PersonasPolicyRulesEditor #personas-policy-rules-list {
-        height: auto;
-        max-height: $ds-size-8;
-        margin-bottom: $ds-space-stack;
-    }
-
-    PersonasPolicyRulesEditor #personas-policy-status {
-        height: auto;
-        color: $ds-text-muted;
-    }
+    PersonasPolicyRulesEditor { height: auto; margin-top: $ds-space-stack; }
+    PersonasPolicyRulesEditor #personas-policy-subtitle, PersonasPolicyRulesEditor #personas-policy-posture { height: auto; color: $ds-text-muted; margin-bottom: $ds-space-stack; }
+    PersonasPolicyRulesEditor #personas-policy-warning { height: auto; color: $ds-status-warning-readable; margin-bottom: $ds-space-stack; }
+    PersonasPolicyRulesEditor #personas-policy-rules-list { height: auto; max-height: $ds-size-8; margin-bottom: $ds-space-stack; }
+    PersonasPolicyRulesEditor #personas-policy-status { height: auto; color: $ds-text-muted; }
     """
 
     def __init__(self, **kwargs: Any) -> None:

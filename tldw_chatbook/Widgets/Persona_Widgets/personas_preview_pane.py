@@ -50,77 +50,18 @@ class PersonasPreviewPane(Vertical):
     """Collapsible test conversation: transcript, input, and actions."""
 
     BUNDLED_CSS = """
-    PersonasPreviewPane {
-        height: auto;
-        max-height: 60%;
-    }
-
-    PersonasPreviewPane #personas-preview-toggle {
-        width: 100%;
-        min-width: 0;
-        height: 1;
-        min-height: 1;
-        padding: 0 1;
-        border: none;
-    }
-
-    PersonasPreviewPane #personas-preview-body {
-        height: auto;
-    }
-
-    PersonasPreviewPane #personas-preview-status {
-        height: 1;
-        min-height: 1;
-    }
-
-    PersonasPreviewPane #personas-preview-provider {
-        height: auto;
-        min-height: 1;
-        color: $text-muted;
-    }
-
-    PersonasPreviewPane #personas-preview-transcript {
-        height: auto;
-        max-height: 10;
-        min-height: 2;
-    }
-
-    PersonasPreviewPane #personas-preview-greeting-row {
-        height: auto;
-        min-height: 1;
-        align: left middle;
-    }
-
-    PersonasPreviewPane .ds-toolbar {
-        height: auto;
-        min-height: 1;
-    }
-
-    PersonasPreviewPane #personas-preview-actions {
-        layout: horizontal;
-        height: auto;
-        min-height: 1;
-    }
-
-    PersonasPreviewPane #personas-preview-actions.personas-preview-actions-wrapped {
-        layout: vertical;
-    }
-
-    PersonasPreviewPane .personas-preview-action-group {
-        width: auto;
-        height: 1;
-        min-height: 1;
-    }
-
-    PersonasPreviewPane .ds-toolbar Button {
-        width: auto;
-        min-width: 0;
-        height: 1;
-        min-height: 1;
-        padding: 0 1;
-        border: none;
-        margin-right: 1;
-    }
+    PersonasPreviewPane { height: auto; max-height: 60%; }
+    PersonasPreviewPane #personas-preview-toggle { width: 100%; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
+    PersonasPreviewPane #personas-preview-body { height: auto; }
+    PersonasPreviewPane #personas-preview-status { height: 1; min-height: 1; }
+    PersonasPreviewPane #personas-preview-provider { height: auto; min-height: 1; color: $text-muted; }
+    PersonasPreviewPane #personas-preview-transcript { height: auto; max-height: 10; min-height: 2; }
+    PersonasPreviewPane #personas-preview-greeting-row { height: auto; min-height: 1; align: left middle; }
+    PersonasPreviewPane .ds-toolbar { height: auto; min-height: 1; }
+    PersonasPreviewPane #personas-preview-actions { layout: horizontal; height: auto; min-height: 1; }
+    PersonasPreviewPane #personas-preview-actions.personas-preview-actions-wrapped { layout: vertical; }
+    PersonasPreviewPane .personas-preview-action-group { width: auto; height: 1; min-height: 1; }
+    PersonasPreviewPane .ds-toolbar Button { width: auto; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; margin-right: 1; }
     """
 
     def __init__(self, **kwargs) -> None:
