@@ -266,7 +266,7 @@ async def test_failed_saved_search_page_keeps_rows_and_visible_retry(monkeypatch
         )
         assert screen._collections_state.saved_searches == first
         assert screen._collections_state.saved_searches_error
-        monkeypatch.setattr(scope, "list_saved_searches", original)
+        monkeypatch.undo()
         await pilot.press("enter")
         await _wait_for_condition(
             pilot,

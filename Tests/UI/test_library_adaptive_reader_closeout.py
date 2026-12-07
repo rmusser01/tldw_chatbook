@@ -2250,9 +2250,9 @@ async def test_prompts_list_takes_the_narrow_stage_and_an_open_prompt_takes_it_b
             preferences = screen._prompts_state.reader_preferences
             for width in (63, 60, 50, 44, 40):
                 await pilot.resize_terminal(width, 30)
-                # The list takes its preferred width, or all the grips leave
-                # (the Notes and Media rule); no empty work pane keeps a share.
-                stage = min(preferences.items_width, width - 10)
+                # TASK-45400.2 (LIB-02): the empty list takes the full narrow
+                # stage (all width left by the two grips) with no empty work pane.
+                stage = width - 10
                 await _wait_for_condition(
                     pilot,
                     lambda: (
