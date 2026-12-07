@@ -10644,10 +10644,10 @@ class LibraryScreen(BaseAppScreen):
                 self._library_list_entry_focus_generation,
             )
         if self._library_list_entry_focus_timer is None:
-            self._library_list_entry_focus_timer = self.set_timer(
-                LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS,
-                self._expire_library_list_entry_focus,
-            )
+            expire = getattr(self, "_expire_library_list_entry_focus", None)
+            if not callable(expire):
+                expire = lambda: LibraryScreen._expire_library_list_entry_focus(self)
+            self._library_list_entry_focus_timer = self.set_timer(LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS, expire)
 
     def _retry_library_list_entry_focus_while_armed(self) -> None:
         """Re-attempt entry focus once the list's rows have actually mounted.
@@ -23287,8 +23287,9 @@ class LibraryScreen(BaseAppScreen):
             self._notify_skill_dirty_veto()
             return
         self._skills_state.view = "list"
-        if self._skills_state.reader_layout.priority_pane == "items":
-            self._skills_state.reader_layout = dataclasses.replace(self._skills_state.reader_layout, priority_pane=None)
+        layout = getattr(self._skills_state, "reader_layout", None)
+        if layout is not None and layout.priority_pane == "items":
+            self._skills_state.reader_layout = dataclasses.replace(layout, priority_pane=None)
         if not self._library_skill_import_coordinator.open_draft():
             self._apply_library_skills_import_status(
                 "An import is already in progress."
@@ -23756,8 +23757,9 @@ class LibraryScreen(BaseAppScreen):
                 skill_name
             )
         self._reset_library_skill_editor_state()
-        if self._skills_state.reader_layout.priority_pane == "items":
-            self._skills_state.reader_layout = dataclasses.replace(self._skills_state.reader_layout, priority_pane=None)
+        layout = getattr(self._skills_state, "reader_layout", None)
+        if layout is not None and layout.priority_pane == "items":
+            self._skills_state.reader_layout = dataclasses.replace(layout, priority_pane=None)
         if isinstance(skill_name, str):
             self._skills_state.selected_skill_name = skill_name
         self._library_selected_row_id = LIBRARY_ROW_BROWSE_SKILLS

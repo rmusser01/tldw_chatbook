@@ -157,7 +157,10 @@ def active_local_ingest_job_count(app: Any) -> int:
     Remote jobs continue on the server and held ``QUEUED`` jobs stay paused
     across restarts, so neither blocks quitting.
     """
-    registry = getattr(app, "library_ingest_jobs", None)
+    try:
+        registry = app.library_ingest_jobs
+    except AttributeError:
+        return 0
     jobs_fn = getattr(registry, "jobs", None)
     if not callable(jobs_fn):
         return 0

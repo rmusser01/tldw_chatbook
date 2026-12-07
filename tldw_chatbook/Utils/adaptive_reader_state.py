@@ -369,7 +369,7 @@ def resolve_adaptive_reader_layout(
         and preferences.items_open
         and not reader_has_item
         and profile.list_first_when_empty
-        and width < required_width(False, True)
+        and width < grip_width + profile.list_min_width + work_min_width
     ):
         # TASK-45400.2 (LIB-02) / task-32389: whenever the width cannot seat
         # the list beside the work pane, an "items" priority with nothing open
