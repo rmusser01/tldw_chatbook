@@ -27,7 +27,6 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from textual.app import App
 
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.

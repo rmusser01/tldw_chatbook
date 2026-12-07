@@ -654,3 +654,40 @@ async def test_overflow_right_badge_counts_hidden_tabs_and_surfaces_highest_mark
         assert "◆" in rendered
         assert "▸" in rendered
         assert "waiting for approval" in (right.tooltip or "")
+
+
+@pytest.mark.asyncio
+async def test_overflow_left_badge_counts_hidden_tabs_and_surfaces_highest_marker() -> None:
+    """Symmetric left overflow indicator shows ◂ ◆ +N with escaped tooltip and ASCII fits."""
+    from rich.cells import cell_len
+    from tldw_chatbook.Widgets.Console.console_session_surface import (
+        CONSOLE_TAB_OVERFLOW_HINT_WIDTH,
+        CONSOLE_TAB_OVERFLOW_RIGHT_WIDTH,
+    )
+
+    assert cell_len("< [!] +10") <= CONSOLE_TAB_OVERFLOW_HINT_WIDTH
+    assert cell_len("+10 [!] >") <= CONSOLE_TAB_OVERFLOW_RIGHT_WIDTH
+
+    app = TabStripHost()
+    async with app.run_test(size=(100, 24)) as pilot:
+        surface = app.query_one(ConsoleSessionSurface)
+        await surface.sync_sessions(
+            sessions=_sessions(8),
+            active_session_id="s8",
+            run_markers={
+                "s1": ConsoleRunMarker.NEEDS_APPROVAL,
+                "s2": ConsoleRunMarker.RUNNING,
+            },
+        )
+        await pilot.pause()
+        await pilot.pause()
+
+        left = app.query_one("#console-tab-overflow-left", Static)
+        assert left.styles.visibility == "visible"
+        rendered = str(left.content)
+        assert rendered.startswith("◂")
+        assert "◆" in rendered
+        assert "+" in rendered
+        tooltip = Content.from_markup(left.tooltip or "").plain
+        assert "hidden left" in tooltip
+        assert "waiting for approval" in tooltip

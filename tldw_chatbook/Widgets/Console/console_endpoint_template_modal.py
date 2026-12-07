@@ -55,6 +55,7 @@ from tldw_chatbook.config import (
     apply_settings_mutation_to_cli_config,
 )
 from tldw_chatbook.Utils.input_validation import escape_markup
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 MODAL_ID = "console-endpoint-template-modal"
@@ -392,11 +393,12 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
                     self._active_template_index = index
                     break
         self._create_in_flight = False
+        self._close_prompt = False
         # H8 (calm dialog): Create is gated from the first frame, but the
         # error banner only renders once the user has actually touched the
         # form -- an untouched blank template is not an error to scold.
         self._form_touched = False
-        self._untouched_form_values: tuple[str, str, str, str] | None = None
+        self._untouched_form_values: tuple[str, str, str, str, str] | None = None
 
     class EndpointCreated(Message):
         """Posted to the opener screen after an entry was persisted."""
@@ -651,13 +653,69 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
             return _LLAMA_URL_PLACEHOLDER
         return DEFAULT_URL_PLACEHOLDER
 
-    def _current_form_values(self) -> tuple[str, str, str, str]:
-        """Return the four editable form values (used for echo filtering)."""
+    def _current_form_values(self) -> tuple[str, str, str, str, str]:
+        """Return the five editable form values (used for echo filtering and dirty checks)."""
         return (
             self.query_one(f"#{NAME_INPUT_ID}", Input).value,
             self._family_value(),
             self.query_one(f"#{URL_INPUT_ID}", Input).value,
             self.query_one(f"#{MODELS_INPUT_ID}", Input).value,
+            self.query_one(f"#{PARAMS_TEXTAREA_ID}", TextArea).text,
+        )
+
+    def _has_unsaved_edits(self) -> bool:
+        try:
+            if self._untouched_form_values is None:
+                return False
+            return self._current_form_values() != self._untouched_form_values
+        except (NoMatches, QueryError):
+            return False
+
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        del source
+        if self._create_in_flight or self._close_prompt:
+            return
+        if not self._has_unsaved_edits():
+            self.dismiss_safe_once(None)
+            return
+        self._close_prompt = True
+
+        def confirmed(choice: bool | None) -> None:
+            self._close_prompt = False
+            if choice and self.is_mounted:
+                self.call_after_refresh(self.dismiss_safe_once_when_on_top, None)
+
+        self.app.push_screen(
+            ConfirmationDialog(
+                title="Discard unsaved edits?",
+                message=(
+                    "Your new endpoint form edits will be lost if you close "
+                    "without creating it."
+                ),
+                confirm_label="Discard edits",
+                cancel_label="Keep editing",
+            ),
+            confirmed,
+        )
+
+    async def confirm_quit(self) -> bool:
+        """Honor the in-flight save and unsaved-edits guards during the quit walk."""
+        if self._create_in_flight:
+            from tldw_chatbook.Widgets.quit_while_working import (
+                refuse_quit_while_working,
+            )
+
+            return await refuse_quit_while_working(
+                self, "The new endpoint is still being saved."
+            )
+        if not self._has_unsaved_edits():
+            return True
+        from tldw_chatbook.Widgets.confirmation_dialog import (
+            confirm_quit_discarding_edits,
+        )
+
+        return await confirm_quit_discarding_edits(
+            self, "Quitting discards your unsaved endpoint form."
         )
 
     @on(Button.Pressed, f"#{CANCEL_BUTTON_ID}")

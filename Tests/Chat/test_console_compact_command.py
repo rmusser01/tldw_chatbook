@@ -25,7 +25,7 @@ def test_compact_is_a_typed_action_command_with_a_description() -> None:
     parse = default_console_registry().parse("/compact")
 
     assert parse.kind == KIND_COMMAND and parse.name == "compact"
-    assert ("compact", "") in CONSOLE_ACTION_COMMANDS
+    assert ("compact", "[--now]") in CONSOLE_ACTION_COMMANDS
     by_name = {c.name: c for c in default_console_registry().commands()}
     assert by_name["compact"].handler_id == CONSOLE_ACTION_COMMAND_HANDLER_ID
     description = _COMMAND_DESCRIPTIONS["compact"]
@@ -47,6 +47,8 @@ def test_the_palette_offers_compact_now() -> None:
     called: list[str] = []
 
     class _ScreenStub:
+        _message = type("_Msg", (), {"undo_last_rewind": staticmethod(lambda: None)})()
+
         def __getattr__(self, name):
             if name.startswith("action_"):
                 return lambda *_args: called.append(name)
@@ -294,3 +296,149 @@ def test_interactive_compact_confirm_forwards_focus_and_immediate_bypasses_modal
     )
     assert pushed == []
     assert controller.calls == ["session-1"]
+
+
+def test_interactive_compact_empty_focus_uses_summarize_up_to_and_releases_pause() -> None:
+    """Confirming preview with empty focus executes the previewed summarize_up_to."""
+    from tldw_chatbook.Chat.console_context_compaction import ManualSummaryPreview
+    from tldw_chatbook.UI.Console_Modules.compact_command import run_compact_command
+
+    preview = ManualSummaryPreview(
+        from_here=False,
+        turns_summarized=3,
+        turns_retained=1,
+        before_tokens=5_000,
+        after_tokens=1_200,
+        output_cap=800,
+    )
+    released: list[str] = []
+
+    class _PreviewController(_Controller):
+        def __init__(self) -> None:
+            super().__init__((True, "Conversation memory updated."))
+            self.summarize_calls: list[tuple[str, str]] = []
+            self._fleet_wake = type(
+                "_Wake", (), {"release_compaction_pause": staticmethod(released.append)}
+            )()
+            self.store = type(
+                "Store",
+                (),
+                {
+                    "active_session_id": "session-1",
+                    "active_path_message_ids": staticmethod(lambda _sid: ["m1", "m2"]),
+                    "get_message": staticmethod(
+                        lambda mid: type(
+                            "Msg",
+                            (),
+                            {"id": mid, "role": "user", "persisted_message_id": f"db-{mid}"},
+                        )()
+                    ),
+                },
+            )()
+
+        async def preview_summarize(self, message_id: str, *, from_here: bool):
+            return preview
+
+        async def summarize_up_to(self, message_id: str, *, focus: str = ""):
+            self.summarize_calls.append((message_id, focus))
+            return type("Submit", (), {"accepted": True, "visible_copy": ""})()
+
+    class _ConfirmEmptyScreen(_Screen):
+        def __init__(self, controller: _PreviewController) -> None:
+            super().__init__(controller)
+
+            async def _push_wait(_modal):
+                return ""
+
+            self.app_instance = type("App", (), {"push_screen_wait": staticmethod(_push_wait)})()
+
+    controller = _PreviewController()
+    screen = _ConfirmEmptyScreen(controller)
+    assert (
+        asyncio.run(run_compact_command(screen, origin=CommandOrigin(screen, "session-1")))
+        is True
+    )
+    assert controller.summarize_calls == [("m2", "")]
+    assert controller.calls == []
+    assert released == ["session-1"]
+    assert screen.rows == [("Conversation memory updated.", "session-1")]
+
+
+def test_blocked_preview_summarize_surfaces_copy_without_compacting() -> None:
+    """Blocked preview_summarize returns visible_copy and skips compact_context_now."""
+    from tldw_chatbook.UI.Console_Modules.compact_command import run_compact_command
+
+    pushed: list[object] = []
+
+    class _BlockedController(_Controller):
+        def __init__(self) -> None:
+            super().__init__((True, "should not run"))
+            self.store = type(
+                "Store",
+                (),
+                {
+                    "active_session_id": "session-1",
+                    "active_path_message_ids": staticmethod(lambda _sid: ["m1"]),
+                    "get_message": staticmethod(
+                        lambda mid: type(
+                            "Msg",
+                            (),
+                            {"id": mid, "role": "user", "persisted_message_id": f"db-{mid}"},
+                        )()
+                    ),
+                },
+            )()
+
+        async def preview_summarize(self, message_id: str, *, from_here: bool):
+            return type(
+                "Blocked",
+                (),
+                {"accepted": False, "visible_copy": "Need at least two turns to compact."},
+            )()
+
+    class _InteractiveScreen(_Screen):
+        def __init__(self, controller: _BlockedController) -> None:
+            super().__init__(controller)
+
+            async def _push_wait(modal):
+                pushed.append(modal)
+                return ""
+
+            self.app_instance = type("App", (), {"push_screen_wait": staticmethod(_push_wait)})()
+
+    controller = _BlockedController()
+    screen = _InteractiveScreen(controller)
+    assert (
+        asyncio.run(run_compact_command(screen, origin=CommandOrigin(screen, "session-1")))
+        is False
+    )
+    assert pushed == []
+    assert controller.calls == []
+    assert screen.rows == [("Need at least two turns to compact.", "session-1")]
+
+
+def test_slash_compact_now_forwards_args_through_action_dispatcher() -> None:
+    """`/compact --now` forwards `--now` from the slash dispatcher into the action."""
+    from typing import ClassVar
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    received: list[str] = []
+
+    class _DispatchScreen:
+        _CONSOLE_ACTION_COMMAND_TARGETS: ClassVar[dict[str, str]] = {
+            "compact": "action_compact_console_context",
+        }
+
+        def action_compact_console_context(self, args: str = "") -> None:
+            received.append(args)
+
+        def _clear_console_composer_draft(self) -> None:
+            pass
+
+        async def _append_native_console_system_message(self, _text: str) -> None:
+            pass
+
+    parse = default_console_registry().parse("/compact --now")
+    assert (parse.kind, parse.name, parse.args) == (KIND_COMMAND, "compact", "--now")
+    asyncio.run(ChatScreen._console_command_run_action(_DispatchScreen(), parse))
+    assert received == ["--now"]

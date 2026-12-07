@@ -2220,7 +2220,8 @@ async def test_console_header_carries_inline_class_and_dash_subtitle():
         )
         subtitle = _widget_text(console.query_one("#workbench-header-subtitle"))
         assert subtitle.lstrip().startswith("—")
-        assert "source handoffs" in subtitle
+        assert "Workspace: Default" in subtitle
+        assert "Local file tools: Private scratch" in subtitle
 
 
 @pytest.mark.asyncio
@@ -2491,3 +2492,127 @@ def test_console_terminal_esc_after_release_focuses_return_not_pty_task_45500_3(
 
     assert focused_ids == ["console-terminal-return"]
     assert retrap_calls == []
+
+
+@pytest.mark.asyncio
+async def test_focus_mode_collapses_open_rails_and_restores_on_exit():
+    """PR #4030 review C2: Focus Mode collapses open rails/handles via inline display and restores on exit."""
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    app.focus_mode = False
+    host = ConsoleHarness(app)
+    async with host.run_test(size=(180, 40)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-left-rail")
+        await _wait_for_console_quiet(pilot, console)
+        console._set_console_rail_preference(left_open=True, right_open=True)
+        await pilot.pause(0.05)
+
+        left_rail = console.query_one("#console-left-rail")
+        right_rail = console.query_one("#console-right-rail")
+        left_handle = console.query_one("#console-context-rail-handle")
+        right_handle = console.query_one("#console-inspector-rail-handle")
+        assert left_rail.display is True and left_rail.styles.display == "block"
+        assert right_rail.display is True and right_rail.styles.display == "block"
+
+        left_rail.focus()
+        await pilot.pause(0.02)
+
+        app.focus_mode = True
+        console._apply_focus_chrome()
+        await pilot.pause(0.05)
+        assert left_rail.display is False and left_rail.styles.display == "none"
+        assert right_rail.display is False and right_rail.styles.display == "none"
+        assert left_handle.display is False and left_handle.styles.display == "none"
+        assert right_handle.display is False and right_handle.styles.display == "none"
+        assert getattr(host.focused, "id", None) == "console-native-composer"
+
+        app.focus_mode = False
+        console._apply_focus_chrome()
+        await pilot.pause(0.05)
+        assert left_rail.display is True and left_rail.styles.display == "block"
+        assert right_rail.display is True and right_rail.styles.display == "block"
+
+
+@pytest.mark.asyncio
+async def test_focus_mode_esc_exits_only_when_composer_empty_and_idle():
+    """PR #4030 review C1: Esc in Focus Mode calls composer.draft_text() and requires idle empty composer."""
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    app.focus_mode = True
+    toggled: list[bool] = []
+    host = ConsoleHarness(app)
+
+    def _toggle_focus():
+        app.focus_mode = not app.focus_mode
+        toggled.append(app.focus_mode)
+        host.screen_stack[-1]._apply_focus_chrome()
+
+    app.action_toggle_focus_mode = _toggle_focus
+    async with host.run_test(size=(120, 40)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _wait_for_console_quiet(pilot, console)
+        composer = console.query_one("#console-native-composer")
+        composer.focus()
+        await pilot.pause(0.02)
+
+        # Non-empty draft stays in Focus Mode (no AttributeError on method draft_text).
+        composer.load_draft("unsent draft")
+        await pilot.pause(0.02)
+        await pilot.press("escape")
+        await pilot.pause(0.05)
+        assert app.focus_mode is True
+        assert console.has_class("-focus")
+        assert toggled == []
+
+        # Empty draft while a run is active stays in Focus Mode.
+        composer.load_draft("")
+        orig_run_active = console._console_run_active
+        console._console_run_active = lambda: True  # type: ignore[method-assign]
+        try:
+            await pilot.press("escape")
+            await pilot.pause(0.05)
+            assert app.focus_mode is True
+            assert toggled == []
+        finally:
+            console._console_run_active = orig_run_active  # type: ignore[method-assign]
+
+        # Empty draft + idle composer exits Focus Mode cleanly.
+        await pilot.press("escape")
+        await pilot.pause(0.05)
+        assert app.focus_mode is False
+        assert not console.has_class("-focus")
+        assert toggled == [False]
+
+
+@pytest.mark.asyncio
+async def test_console_header_displays_named_workspace_and_folder_authority_posture(tmp_path):
+    """PR #4030 review I4: DestinationHeader surfaces active named workspace + ready folder posture."""
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    ws = app.workspace_registry_service.create_workspace(
+        workspace_id="ws-alpha", name="Alpha"
+    )
+    folder = tmp_path / "bound_project"
+    folder.mkdir()
+    app.workspace_registry_service.add_folder_binding(ws.workspace_id, folder)
+    app.workspace_registry_service.set_active_workspace(ws.workspace_id)
+    host = ConsoleHarness(app)
+    async with host.run_test(size=(140, 40)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-workbench-header")
+        await _wait_until(
+            pilot,
+            lambda: bool(
+                console._workspace._workspace_files_runtime_bindings_by_id.get(
+                    ws.workspace_id
+                )
+            ),
+            "workspace folder binding availability snapshot",
+        )
+        await _sync_console_control_bar_now(console)
+        await pilot.pause(0.05)
+        subtitle = _widget_text(console.query_one("#workbench-header-subtitle"))
+        assert "Workspace: Alpha" in subtitle
+        assert "Local file tools: Private scratch + 1 folder" in subtitle

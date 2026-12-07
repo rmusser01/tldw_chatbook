@@ -74,16 +74,17 @@ CONSOLE_SESSION_TITLE_MAX_CHARACTERS = 500
 #: Fleet-UX expert review F2 (task-1232): one-time coach-mark row mounted
 #: under the tab strip, hidden until `show_fleet_coachmark` reveals it.
 CONSOLE_FLEET_COACHMARK_DISMISS_WIDTH = 3
-#: TASK-28028 / TASK-45500.12: overflow hints flanking the tab strip; left is
-#: a 1-cell arrow (◂), right holds counted overflow + highest hidden attention
-#: marker (e.g. ``+3 ◆ ▸`` or ASCII ``+3 [!] >``). Both stay reserved in layout
-#: via ``visibility`` so toggling never shifts the tab strip.
-CONSOLE_TAB_OVERFLOW_HINT_WIDTH = 1
-CONSOLE_TAB_OVERFLOW_RIGHT_WIDTH = 8
+#: TASK-28028 / TASK-45500.12: symmetric overflow hints flanking the tab strip.
+#: Both sides display counted overflow + highest hidden attention marker (e.g.
+#: ``◂ ◆ +3`` / ``+3 ◆ ▸``, or double-digit ASCII ``< [!] +10`` / ``+10 [!] >``
+#: = 9 cells). Both stay reserved in layout via ``visibility`` so toggling never
+#: shifts the tab strip.
+CONSOLE_TAB_OVERFLOW_HINT_WIDTH = 9
+CONSOLE_TAB_OVERFLOW_RIGHT_WIDTH = CONSOLE_TAB_OVERFLOW_HINT_WIDTH
 CONSOLE_TAB_OVERFLOW_LEFT_ID = "console-tab-overflow-left"
 CONSOLE_TAB_OVERFLOW_RIGHT_ID = "console-tab-overflow-right"
 
-#: Highest-urgency-first ordering for the right overflow badge's hidden marker.
+#: Highest-urgency-first ordering for the overflow badges' hidden marker.
 _OVERFLOW_MARKER_PRIORITY: tuple[ConsoleRunMarker, ...] = (
     ConsoleRunMarker.NEEDS_APPROVAL,
     ConsoleRunMarker.FINISHED_FAILED,
@@ -93,12 +94,12 @@ _OVERFLOW_MARKER_PRIORITY: tuple[ConsoleRunMarker, ...] = (
 )
 
 
-def _overflow_right_tooltip(hidden_count: int, meaning: str) -> str:
-    """Build an escaped tooltip describing tabs hidden past the right strip edge."""
+def _overflow_tooltip(side: str, hidden_count: int, meaning: str) -> str:
+    """Build an escaped tooltip describing tabs hidden past a strip edge."""
     noun = "tab" if hidden_count == 1 else "tabs"
     detail = f" ({meaning})" if meaning else ""
     return _escape_markup(
-        f"{hidden_count} more {noun} hidden right{detail} — "
+        f"{hidden_count} more {noun} hidden {side}{detail} — "
         "scroll the tab strip (mouse wheel)."
     )
 
@@ -459,6 +460,8 @@ class ConsoleSessionSurface(Vertical):
         hint.add_class("h-1")
         hint.styles.min_height = 1
         hint.styles.max_height = 1
+        hint.styles.text_wrap = "nowrap"
+        hint.styles.text_overflow = "clip"
         # Qodo PR #2327 review: hide with VISIBILITY, not display:none —
         # a display:none cell leaves the horizontal layout, so re-showing
         # a hint resized/shifted the 1fr strip (one cell of tab jitter at
@@ -469,13 +472,14 @@ class ConsoleSessionSurface(Vertical):
         return hint
 
     def _sync_tab_overflow_hints(self) -> None:
-        """Show overflow indicators on sides with hidden tabs.
+        """Show symmetric overflow indicators on sides with hidden tabs.
 
-        The right indicator displays the count of tabs hidden past the right
-        edge plus the highest-urgency attention marker among them (e.g.
-        ``+3 ▸`` or ``+3 ◆ ▸``). Best-effort by design: toggles ``visibility``
-        and updates with ``layout=False`` so the fixed-width cells never shift
-        the strip's region.
+        Both indicators display the count of tabs hidden past that edge plus
+        the highest-urgency attention marker among them (e.g. ``◂ +3`` /
+        ``◂ ◆ +3`` on the left and ``+3 ▸`` / ``+3 ◆ ▸`` on the right).
+        Best-effort by design: toggles ``visibility`` and updates with
+        ``layout=False`` so the fixed-width cells never shift the strip's
+        region.
         """
         try:
             strip = self.query_one("#console-native-tab-strip", HorizontalScroll)
@@ -486,39 +490,76 @@ class ConsoleSessionSurface(Vertical):
         hidden_right = round(strip.max_scroll_x - strip.scroll_x) > 0
         hidden_left = round(strip.scroll_x) > 0
         viewport = strip.content_region
+        hidden_left_count = 0
+        hidden_left_markers: set[ConsoleRunMarker] = set()
         hidden_right_count = 0
         hidden_right_markers: set[ConsoleRunMarker] = set()
         session_markers = getattr(self, "_session_markers", {})
-        if hidden_right and viewport.width > 0:
+        if (hidden_left or hidden_right) and viewport.width > 0:
+            visible_left = round(strip.scroll_x)
+            visible_right = visible_left + viewport.width
             for child in strip.children:
                 child_id = child.id or ""
                 if not child_id.startswith("console-session-tab-"):
                     continue
-                if child.region.width > 0 and child.region.right > viewport.right:
+                virtual = child.virtual_region
+                if virtual.width <= 0:
+                    continue
+                session_id = child_id.removeprefix("console-session-tab-")
+                marker = session_markers.get(session_id, ConsoleRunMarker.NONE)
+                if hidden_left and virtual.x < visible_left:
+                    hidden_left_count += 1
+                    if marker is not ConsoleRunMarker.NONE:
+                        hidden_left_markers.add(marker)
+                if hidden_right and virtual.right > visible_right:
                     hidden_right_count += 1
-                    session_id = child_id.removeprefix("console-session-tab-")
-                    marker = session_markers.get(session_id, ConsoleRunMarker.NONE)
                     if marker is not ConsoleRunMarker.NONE:
                         hidden_right_markers.add(marker)
-        top_marker = next(
+
+        top_left_marker = next(
+            (m for m in _OVERFLOW_MARKER_PRIORITY if m in hidden_left_markers),
+            ConsoleRunMarker.NONE,
+        )
+        left_arrow = resolve_glyph(GLYPH_COLLAPSE_LEFT)
+        if hidden_left_count > 0:
+            left_marker_glyph = resolve_glyph(
+                CONSOLE_RUN_MARKER_GLYPHS.get(top_left_marker, "")
+            )
+            left_label = (
+                f"{left_arrow} {left_marker_glyph} +{hidden_left_count}"
+                if left_marker_glyph
+                else f"{left_arrow} +{hidden_left_count}"
+            )
+            left_meaning = CONSOLE_RUN_MARKER_MEANINGS.get(top_left_marker, "")
+            left.tooltip = _overflow_tooltip("left", hidden_left_count, left_meaning)
+        else:
+            left_label = left_arrow
+            left.tooltip = "More tabs this way — scroll the tab strip (mouse wheel)."
+        if str(left.content) != left_label:
+            left.update(left_label, layout=False)
+
+        top_right_marker = next(
             (m for m in _OVERFLOW_MARKER_PRIORITY if m in hidden_right_markers),
             ConsoleRunMarker.NONE,
         )
-        arrow = resolve_glyph(GLYPH_COLLAPSE_RIGHT)
+        right_arrow = resolve_glyph(GLYPH_COLLAPSE_RIGHT)
         if hidden_right_count > 0:
-            marker_glyph = resolve_glyph(CONSOLE_RUN_MARKER_GLYPHS.get(top_marker, ""))
-            right_label = (
-                f"+{hidden_right_count} {marker_glyph} {arrow}"
-                if marker_glyph
-                else f"+{hidden_right_count} {arrow}"
+            right_marker_glyph = resolve_glyph(
+                CONSOLE_RUN_MARKER_GLYPHS.get(top_right_marker, "")
             )
-            meaning = CONSOLE_RUN_MARKER_MEANINGS.get(top_marker, "")
-            right.tooltip = _overflow_right_tooltip(hidden_right_count, meaning)
+            right_label = (
+                f"+{hidden_right_count} {right_marker_glyph} {right_arrow}"
+                if right_marker_glyph
+                else f"+{hidden_right_count} {right_arrow}"
+            )
+            right_meaning = CONSOLE_RUN_MARKER_MEANINGS.get(top_right_marker, "")
+            right.tooltip = _overflow_tooltip("right", hidden_right_count, right_meaning)
         else:
-            right_label = arrow
+            right_label = right_arrow
             right.tooltip = "More tabs this way — scroll the tab strip (mouse wheel)."
         if str(right.content) != right_label:
             right.update(right_label, layout=False)
+
         left.styles.visibility = "visible" if hidden_left else "hidden"
         right.styles.visibility = "visible" if hidden_right else "hidden"
 

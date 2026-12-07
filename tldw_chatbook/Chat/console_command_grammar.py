@@ -129,8 +129,8 @@ CONSOLE_ACTION_COMMANDS: tuple[tuple[str, str], ...] = (
     ("settings", ""),
     ("context", ""),
     ("endpoint", ""),
-    # TASK-33621.4: Compact now, without opening Chat settings.
-    ("compact", ""),
+    # TASK-33621.4 / TASK-45500.10: Compact now, without opening Chat settings.
+    ("compact", "[--now]"),
 )
 
 

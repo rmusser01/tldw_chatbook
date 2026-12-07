@@ -11,7 +11,6 @@ truncation marker), and the action string driving the header copy.
 from __future__ import annotations
 
 import pytest
-from textual.app import App
 from textual.containers import VerticalScroll
 from textual.widgets import Button, Input, Static
 
@@ -176,6 +175,9 @@ async def test_comment_action_requires_non_empty_text_with_inline_error(
         modal.query_one("#console-feedback-comment-input", Input).value = "real note"
         await pilot.pause()
         assert error.display is False
+        # Avoid Textual classifying the second synthetic click on the same
+        # button coordinate as the tail of the preceding click chain.
+        await pilot.pause(0.6)
         await pilot.click("#console-feedback-comment-submit")
         await pilot.pause()
 
@@ -241,3 +243,34 @@ async def test_action_drives_header_text(action: str, expected_header: str) -> N
         assert _static_text(modal, "#console-feedback-comment-header") == (
             expected_header
         )
+
+
+async def test_dirty_cancel_confirms_before_discarding_feedback_comment() -> None:
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    app = _CommentModalApp()
+    modal = _modal(action="comment")
+
+    async with app.run_test(size=(100, 40)) as pilot:
+        await app.push_screen(modal, callback=app.results.append)
+        await pilot.pause()
+
+        modal.query_one("#console-feedback-comment-input", Input).value = "draft note"
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#cancel-button")
+        await pilot.pause()
+        assert app.screen is modal
+        assert app.results == []
+
+        await pilot.click("#console-feedback-comment-cancel")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#confirm-button")
+        await pilot.pause()
+        await pilot.pause()
+
+    assert app.results == [None]
