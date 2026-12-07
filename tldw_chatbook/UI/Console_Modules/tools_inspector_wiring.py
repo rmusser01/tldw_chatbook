@@ -62,6 +62,7 @@ class _ScreenToolsState:
 
     controller: ConsoleToolsInspectorController
     corrupt_reset_pending: set[tuple[Any, ...]] = field(default_factory=set)
+    failed_save_errors: dict[tuple[Any, ...], str] = field(default_factory=dict)
     last_scope_key: tuple[Any, ...] | None = None
     last_invalidation_key: tuple[Any, ...] | None = None
     last_run_active: bool = False
@@ -1126,6 +1127,7 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
         persistence = getattr(store, "persistence", None)
         save_fn = getattr(persistence, "save_conversation_tool_overrides", None)
         reset_fn = getattr(persistence, "reset_conversation_tool_overrides", None)
+        get_fn = getattr(persistence, "get_conversation_tool_overrides", None)
 
         async def _save_worker() -> None:
             if (
@@ -1136,6 +1138,7 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
                 await asyncio.sleep(0)
                 if ident is not None:
                     state.corrupt_reset_pending.discard(ident)
+                    state.failed_save_errors.pop(ident, None)
                 state.controller.land_save(save_token, saved_overrides=overrides)
                 return
 
@@ -1147,7 +1150,13 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
             needs_reset = ident in state.corrupt_reset_pending and callable(reset_fn)
             expected_rev = getattr(session, "tool_overrides_durable_revision", 0)
 
-            def _do_persist() -> tuple[ConsoleSessionToolOverrides, bool]:
+            def _do_persist() -> tuple[
+                ConsoleSessionToolOverrides | None, bool, int | None, Exception | None
+            ]:
+                from ...Chat.console_chat_models import ToolOverrideConflictError
+                from ...Chat.console_tool_override_persistence import (
+                    reset_and_save_conversation_tool_overrides,
+                )
                 from ...DB.base_db import operation_owned_connection
 
                 ctx = (
@@ -1157,39 +1166,85 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
                 )
                 with ctx:
                     if needs_reset:
-                        reset_res = reset_fn(str(conversation_id))
                         if not overrides.disabled_tools:
-                            return reset_res, True
+                            reset_res = reset_fn(str(conversation_id))
+                            return reset_res, True, None, None
+                        if db is not None and callable(getattr(db, "transaction", None)):
+                            saved = reset_and_save_conversation_tool_overrides(
+                                db,
+                                conversation_id=str(conversation_id),
+                                value=overrides,
+                            )
+                            return saved, True, None, None
+                        reset_fn(str(conversation_id))
                         saved = save_fn(
                             conversation_id=str(conversation_id),
                             expected_revision=0,
                             value=overrides,
                         )
-                        return saved, True
-                    saved = save_fn(
-                        conversation_id=str(conversation_id),
-                        expected_revision=expected_rev,
-                        value=overrides,
-                    )
-                    return saved, False
+                        return saved, True, None, None
+                    try:
+                        saved = save_fn(
+                            conversation_id=str(conversation_id),
+                            expected_revision=expected_rev,
+                            value=overrides,
+                        )
+                    except ToolOverrideConflictError as conflict:
+                        refreshed_rev: int | None = None
+                        if callable(get_fn):
+                            try:
+                                current_row = get_fn(str(conversation_id))
+                            except Exception:  # noqa: BLE001 -- preserve original conflict
+                                current_row = None
+                            if (
+                                isinstance(current_row, ConsoleSessionToolOverrides)
+                                and not current_row.blocks_send
+                            ):
+                                refreshed_rev = current_row.revision
+                        return None, False, refreshed_rev, conflict
+                    return saved, False, None, None
 
+            conflict_rev: int | None = None
             try:
                 if is_memory_db:
                     await asyncio.sleep(0)
-                    saved, reset_done = _do_persist()
+                    saved, reset_done, conflict_rev, conflict_exc = _do_persist()
                 else:
-                    saved, reset_done = await asyncio.to_thread(_do_persist)
+                    saved, reset_done, conflict_rev, conflict_exc = await asyncio.to_thread(
+                        _do_persist
+                    )
+                if conflict_exc is not None:
+                    raise conflict_exc
             except Exception as exc:  # noqa: BLE001 -- preserve in-memory override & show retry
                 logger.warning(
                     "Console tool override persistence failed (exception_type={})",
                     type(exc).__name__,
                 )
+                mark_durable = getattr(store, "mark_tool_overrides_durable", None)
+                if conflict_rev is not None and callable(mark_durable):
+                    mark_durable(
+                        session_id,
+                        conflict_rev,
+                        expected_conversation_id=conversation_id,
+                        expected_incarnation_id=incarnation_id,
+                        expected_binding_revision=binding_revision,
+                    )
+                err_msg = (
+                    "Tool overrides changed elsewhere; click Retry save to apply your selection."
+                    if conflict_rev is not None
+                    else (str(exc) or type(exc).__name__)
+                )
+                if ident is not None:
+                    state.failed_save_errors[ident] = err_msg
                 state.controller.land_save(
                     save_token,
-                    error=str(exc) or type(exc).__name__,
+                    error=err_msg,
                 )
                 return
 
+            assert saved is not None
+            if ident is not None:
+                state.failed_save_errors.pop(ident, None)
             if reset_done and ident is not None:
                 state.corrupt_reset_pending.discard(ident)
             mark_durable = getattr(store, "mark_tool_overrides_durable", None)
@@ -1215,6 +1270,11 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
                 exclusive=False,
                 exit_on_error=False,
             )
+        else:
+            err_msg = "Tool override persistence worker unavailable."
+            if ident is not None:
+                state.failed_save_errors[ident] = err_msg
+            state.controller.land_save(save_token, error=err_msg)
 
     controller = ConsoleToolsInspectorController(
         is_visible=lambda: is_tools_section_visible(screen),
@@ -1557,6 +1617,24 @@ def sync_from_screen_state(screen: Any) -> None:
         state.last_run_active = run_active
         state.last_run_history_len = len(run_history)
         ctrl.reset_scope()
+        ident = _session_identity(session)
+        if (
+            session is not None
+            and session.persisted_conversation_id is not None
+            and overrides is not None
+            and not overrides.blocks_send
+        ):
+            saved_err = (
+                state.failed_save_errors.get(ident) if ident is not None else None
+            )
+            diverged = overrides.revision != getattr(
+                session, "tool_overrides_durable_revision", 0
+            )
+            if saved_err is not None or diverged:
+                ctrl.restore_unsaved_override(
+                    overrides,
+                    error=saved_err or "Unsaved tool overrides pending retry.",
+                )
         _sync_section_from_controller(screen, state)
         ctrl.request_refresh(reason="session_changed")
         return

@@ -1660,10 +1660,15 @@ def special_tool_session_refusal(
     call_name: str, config: AgentConfig
 ) -> ToolResult | None:
     """Return a blocked ToolResult when session overrides or allow-list forbid a special tool."""
-    if call_name in config.disabled_runtime_tools and call_name not in {
-        FIND_TOOLS_NAME,
-        LOAD_TOOLS_NAME,
-    }:
+    if (
+        call_name in config.disabled_runtime_tools
+        and (
+            call_name in RUNTIME_TOOL_NAMES
+            or call_name
+            in {"search_archived_conversations", "request_conversation_restore"}
+        )
+        and call_name not in {FIND_TOOLS_NAME, LOAD_TOOLS_NAME}
+    ):
         return ToolResult(
             ok=False,
             error=f"Tool disabled for this chat session: {call_name}",

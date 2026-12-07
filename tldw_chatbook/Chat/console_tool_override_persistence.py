@@ -50,6 +50,25 @@ def reset_conversation_tool_overrides(
         return reset_tool_overrides_row(cursor, conversation_id)
 
 
+def reset_and_save_conversation_tool_overrides(
+    db: Any,
+    *,
+    conversation_id: str,
+    value: ConsoleSessionToolOverrides,
+) -> ConsoleSessionToolOverrides:
+    """Atomically delete a corrupt override row and write replacement overrides."""
+    with operation_owned_connection(db), db.transaction(immediate=True) as cursor:
+        reset_res = reset_tool_overrides_row(cursor, conversation_id)
+        if not value.disabled_tools:
+            return reset_res
+        return save_tool_overrides(
+            cursor,
+            conversation_id,
+            expected_revision=0,
+            value=value,
+        )
+
+
 def validate_tool_overrides_for_write(
     tool_overrides: ConsoleSessionToolOverrides | None,
 ) -> None:

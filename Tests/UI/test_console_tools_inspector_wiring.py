@@ -1231,3 +1231,136 @@ def test_handle_reset_overrides_requested_ignores_stale_revision_conflict():
     tools_inspector_wiring.handle_reset_overrides_requested(screen)
     state = screen.__dict__[tools_inspector_wiring._STATE_ATTR]
     assert state.corrupt_reset_pending == set()
+
+
+def test_dispatch_save_settles_when_run_worker_unavailable():
+    from tldw_chatbook.UI.Console_Modules import tools_inspector_wiring
+
+    sess = SimpleNamespace(
+        id="s-noworker",
+        incarnation_id="inc-1",
+        conversation_binding_revision=0,
+        persisted_conversation_id="conv-1",
+        tool_overrides=ConsoleSessionToolOverrides(),
+        tool_overrides_durable_revision=0,
+    )
+    store_stub = SimpleNamespace(
+        active_session_id="s-noworker",
+        sessions=lambda: [sess],
+        persistence=SimpleNamespace(
+            save_conversation_tool_overrides=lambda **_kw: ConsoleSessionToolOverrides(),
+        ),
+    )
+
+    class _NoWorkerScreen:
+        _console_chat_store = store_stub
+        app_instance = None
+
+        def query(self, *_args):
+            return []
+
+    screen = _NoWorkerScreen()
+    ctrl = tools_inspector_wiring.ensure_tools_controller(screen)
+    updated = ConsoleSessionToolOverrides(
+        disabled_tools=frozenset({"builtin:calculator"}),
+        revision=1,
+        read_status=ToolOverrideReadStatus.VALID,
+    )
+    ctrl.apply_local_override(updated)
+    assert ctrl.active_save_token is None
+    assert ctrl._last_save_error == "Tool override persistence worker unavailable."
+
+
+def test_special_tool_session_refusal_ignores_ordinary_tool_names():
+    from tldw_chatbook.Agents.agent_models import (
+        AgentConfig,
+        special_tool_session_refusal,
+    )
+
+    cfg = AgentConfig(
+        model="test-model",
+        system_prompt="test",
+        disabled_runtime_tools=frozenset({"calculator", "spawn_subagent"}),
+    )
+    assert special_tool_session_refusal("calculator", cfg) is None
+    refused = special_tool_session_refusal("spawn_subagent", cfg)
+    assert refused is not None
+    assert refused.ok is False
+
+
+@pytest.mark.asyncio
+async def test_failed_save_banner_survives_session_switch_and_conflict_retry_recovers(
+    tmp_path, monkeypatch
+):
+    async with _console_pilot_with_temp_db(tmp_path, name="conflict_retry.sqlite") as (
+        pilot,
+        screen,
+        store,
+        session,
+        _db,
+        persistence,
+        conv_id,
+    ):
+        screen._set_console_rail_preference(right_open=True)
+        await _wait_for_tools_toggle_settled(pilot, screen)
+        await pilot.click("#console-tools-section-toggle")
+        section = screen.query_one("#console-tools-section", ConsoleToolsInspectorSection)
+        await _until(
+            pilot,
+            lambda: section.snapshot.status in ("ready", "partial"),
+            desc="initial inventory loaded",
+        )
+
+        # Simulate external writer advancing SQLite revision from 0 -> 1.
+        persistence.save_conversation_tool_overrides(
+            conversation_id=conv_id,
+            expected_revision=0,
+            value=ConsoleSessionToolOverrides(
+                disabled_tools=frozenset({"builtin:datetime"}),
+                revision=1,
+                read_status=ToolOverrideReadStatus.VALID,
+            ),
+        )
+
+        # User toggles calculator while session still thinks durable_revision == 0 -> CAS conflict.
+        section.post_message(section.ToolToggleRequested("builtin:calculator"))
+        await _until(
+            pilot,
+            lambda: section.snapshot.save_error is not None,
+            desc="CAS conflict surfaces retry banner",
+        )
+        assert "Retry save" in (section.snapshot.save_error or "")
+        assert session.tool_overrides_durable_revision == 1
+
+        # Switch to a second session and back: unsaved retry banner must be restored.
+        other = store.create_session(title="Other")
+        store.switch_session(other.id)
+        screen._sync_console_rail_and_controls()
+        await pilot.pause(0.05)
+
+        store.switch_session(session.id)
+        screen._sync_console_rail_and_controls()
+        await _until(
+            pilot,
+            lambda: (
+                section.snapshot.status in ("ready", "partial")
+                and section.snapshot.save_error is not None
+            ),
+            desc="returning to session restores unsaved retry banner",
+        )
+
+        # Clicking Retry save now uses refreshed durable_revision == 1 and succeeds.
+        section.post_message(section.RetrySaveRequested())
+        ctrl = screen.__dict__["_console_tools_state"].controller
+        await _until(
+            pilot,
+            lambda: (
+                ctrl.active_save_token is None
+                and section.snapshot.save_error is None
+                and session.tool_overrides_durable_revision == 2
+            ),
+            desc="Retry save succeeds against refreshed revision",
+        )
+        persisted = persistence.get_conversation_tool_overrides(conv_id)
+        assert persisted.revision == 2
+        assert persisted.disabled_tools == frozenset({"builtin:calculator"})

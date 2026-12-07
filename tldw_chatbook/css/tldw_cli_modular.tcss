@@ -4737,6 +4737,10 @@ App.-wide-viewport MCPRecoveryReviewDialog #confirmation-dialog {
   width: $ds-percent-85;
   max-width: $ds-size-120;
 }
+App.-wide-viewport #console-tool-details-modal {
+  width: $ds-percent-85;
+  max-width: $ds-size-120;
+}
 
 
 .deny-reason{min-height:$ds-size-1;margin:$ds-space-0;padding:$ds-space-0;border:none;}
@@ -10835,7 +10839,7 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
 .console-tools-row-locked .console-tools-row-name { color: $ds-text-disabled-readable; }
 .ctd-scr { align: center middle; }
 #console-tool-details-modal { width: $ds-size-76; max-width: $ds-percent-92; height: $ds-size-34; max-height: $ds-percent-92; background: $ds-surface-panel; }
-.ctd-meta { padding-right: $ds-space-1; }
+.ctd-meta { padding-right: $ds-space-1; min-width: $ds-size-0; }
 .ctd-badge { height: $ds-control-height-compact; }
 #console-tool-details-body { height: $ds-height-fill; min-height: $ds-size-4; scrollbar-size: 1 1; }
 .ctd-ortho { color: $ds-status-warning-readable; }

@@ -179,13 +179,11 @@ class ConsoleToolDetailsModal(
                 id="console-tool-details-header",
                 classes="ctd-mb w-full h-auto",
             ):
-                canonical = Label(
+                yield Label(
                     escape_markup(item.canonical_id),
                     id="console-tool-details-canonical-id",
                     classes="ctd-meta w-fill",
                 )
-                canonical.styles.min_width = 0
-                yield canonical
                 yield Label(
                     escape_markup(item.source_label),
                     id="console-tool-details-source",

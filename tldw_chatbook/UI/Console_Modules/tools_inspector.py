@@ -126,6 +126,18 @@ class ConsoleToolsInspectorController:
             surface_banner="",
         )
 
+    def restore_unsaved_override(
+        self,
+        overrides: ConsoleSessionToolOverrides,
+        *,
+        error: str,
+    ) -> None:
+        """Restore pending unsaved override + retry banner when re-entering a session."""
+        self._override_epoch += 1
+        self._latest_overrides = overrides
+        self._failed_save_overrides = overrides
+        self._last_save_error = error
+
     def request_refresh(
         self,
         reason: str = "manual",
