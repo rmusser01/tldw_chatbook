@@ -9184,28 +9184,11 @@ class LibraryScreen(BaseAppScreen):
         self,
     ) -> tuple[WorkbenchPaneTarget, ...]:
         """Return the active destination's stable global focus regions."""
-        row_id = self._library_selected_row_id
-        if row_id.startswith("artifacts-"):
-            controller = self._artifacts_controller
-            if controller is not None and controller.shell is not None:
-                return controller.shell.workbench_focus_targets()
-        adaptive_map = {
-            LIBRARY_ROW_BROWSE_MEDIA: self._MEDIA_WORKBENCH_FOCUS_TARGETS,
-            LIBRARY_ROW_BROWSE_COLLECTIONS: self._COLLECTIONS_WORKBENCH_FOCUS_TARGETS,
-            LIBRARY_ROW_BROWSE_CONVERSATIONS: self._CONVERSATION_WORKBENCH_FOCUS_TARGETS,
-            LIBRARY_ROW_BROWSE_NOTES: self._NOTES_WORKBENCH_FOCUS_TARGETS,
-            LIBRARY_ROW_BROWSE_PROMPTS: self._PROMPTS_WORKBENCH_FOCUS_TARGETS,
-            LIBRARY_ROW_CREATE_PROMPT: self._PROMPTS_WORKBENCH_FOCUS_TARGETS,
-            LIBRARY_ROW_BROWSE_SKILLS: self._SKILLS_WORKBENCH_FOCUS_TARGETS,
-            LIBRARY_ROW_CREATE_SKILL: self._SKILLS_WORKBENCH_FOCUS_TARGETS,
-        }
-        base = adaptive_map.get(row_id)
-        if base is not None:
-            from ...Widgets.Library.library_adaptive_reader_shell import (
-                resolve_adaptive_workbench_focus_targets,
-            )
-            return resolve_adaptive_workbench_focus_targets(self, base)
-        return self._WORKBENCH_FOCUS_TARGETS
+        from ...Widgets.Library.library_adaptive_reader_shell import (
+            resolve_library_workbench_focus_targets,
+        )
+
+        return resolve_library_workbench_focus_targets(self)
 
     def refresh_notes_sync_runtime(self) -> None:
         """Project the app-owned runtime after detached startup settles."""
@@ -11070,6 +11053,12 @@ class LibraryScreen(BaseAppScreen):
             if widget is self._library_entry_restore_landing:
                 self._library_entry_restore_landing = None
                 return
+        if (
+            widget is not None
+            and widget is self._library_pending_list_entry_focus_anchor
+            and not self._library_entry_row_landed
+        ):
+            return
         if grip_reset:
             self.set_focus(None)
             return
@@ -23298,6 +23287,8 @@ class LibraryScreen(BaseAppScreen):
             self._notify_skill_dirty_veto()
             return
         self._skills_state.view = "list"
+        if self._skills_state.reader_layout.priority_pane == "items":
+            self._skills_state.reader_layout = dataclasses.replace(self._skills_state.reader_layout, priority_pane=None)
         if not self._library_skill_import_coordinator.open_draft():
             self._apply_library_skills_import_status(
                 "An import is already in progress."
@@ -23330,7 +23321,7 @@ class LibraryScreen(BaseAppScreen):
                 "An import is already in progress."
             )
             return
-        anchor = self.focused
+        anchors: set[Widget | None] = {None, self.focused}
         self._library_skill_import_coordinator.dismiss()
         generation = self._library_skills_import_generation
 
@@ -23338,11 +23329,12 @@ class LibraryScreen(BaseAppScreen):
             if (
                 self._library_skills_import_row_visible()
                 and generation == self._library_skills_import_generation
-                and self.focused in (None, anchor)
+                and self.focused in anchors
             ):
                 self._focus_library_control("#library-skills-import")
 
         _sync_library_canvas(self, "skills", then=return_to_import)
+        anchors.add(self.focused)
         self.call_after_refresh(return_to_import)
 
     @on(Button.Pressed, "#library-skills-import-browse")
@@ -23764,6 +23756,8 @@ class LibraryScreen(BaseAppScreen):
                 skill_name
             )
         self._reset_library_skill_editor_state()
+        if self._skills_state.reader_layout.priority_pane == "items":
+            self._skills_state.reader_layout = dataclasses.replace(self._skills_state.reader_layout, priority_pane=None)
         if isinstance(skill_name, str):
             self._skills_state.selected_skill_name = skill_name
         self._library_selected_row_id = LIBRARY_ROW_BROWSE_SKILLS

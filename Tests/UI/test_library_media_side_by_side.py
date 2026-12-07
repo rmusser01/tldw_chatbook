@@ -1132,7 +1132,11 @@ async def test_media_trash_compact_pane_priority_survives_page_and_filter_refres
         screen = await _open_media_list(host, pilot)
         await _wait_for_condition(
             pilot,
-            lambda: screen._media_state.reader_layout.reader_width > 0,
+            lambda: (
+                screen._media_state.reader_layout.items_width
+                + screen._media_state.reader_layout.reader_width
+                > 0
+            ),
             message="Compact Media layout never settled.",
         )
         if not screen._media_state.reader_layout.items_open:

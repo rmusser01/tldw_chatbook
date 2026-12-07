@@ -44,6 +44,7 @@ from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
 from tldw_chatbook.Widgets.Library.library_adaptive_reader_shell import (
     LibraryAdaptiveReaderShell,
     resolve_adaptive_workbench_focus_targets,
+    resolve_library_workbench_focus_targets,
 )
 from tldw_chatbook.Widgets.Library.library_conversation_reader import (
     LibraryConversationReader,
@@ -283,19 +284,8 @@ async def test_lib07_mode_tabs_and_selected_prompt_row_expose_unified_active_sta
                     count=1,
                     sort="newest",
                 ),
-                editor_state=PromptEditorState(
-                    prompt_id=7,
-                    name="Active Prompt",
-                    author="",
-                    details="Desc",
-                    system_prompt="Sys",
-                    user_prompt="User",
-                    keywords_csv="",
-                    version=1,
-                    created="",
-                    modified="",
-                    artifact_type="prompt",
-                ),
+                editor_state=None,
+                selected_prompt_id=7,
                 mode="list",
                 id="prompts-list-probe",
             )
@@ -316,15 +306,60 @@ async def test_lib07_mode_tabs_and_selected_prompt_row_expose_unified_active_sta
         assert not skill_overview.has_class("is-active")
         assert str(skill_trust.label).startswith("✓ ")
 
+        prompt_editor = app.query_one("#prompts-editor-probe", LibraryPromptsListCanvas)
         prompt_adv = app.query_one("#library-prompt-mode-advanced", Button)
         prompt_basic = app.query_one("#library-prompt-mode-basic", Button)
+        prompt_info = app.query_one("#library-prompt-mode-info", Button)
         assert prompt_adv.has_class("is-active")
         assert not prompt_basic.has_class("is-active")
         assert str(prompt_adv.label).startswith("✓ ")
 
+        # In-place set_editor_mode updates both .is-active and "✓ " tab labels.
+        await prompt_editor.set_editor_mode("info")
+        await pilot.pause()
+        assert prompt_info.has_class("is-active")
+        assert not prompt_adv.has_class("is-active")
+        assert str(prompt_info.label).startswith("✓ ")
+        assert not str(prompt_adv.label).startswith("✓ ")
+
+        await prompt_editor.set_editor_mode("basic")
+        await pilot.pause()
+        assert prompt_basic.has_class("is-active")
+        assert not prompt_info.has_class("is-active")
+        assert str(prompt_basic.label).startswith("✓ ")
+        assert not str(prompt_info.label).startswith("✓ ")
+
+        # List canvas with editor_state=None highlights via selected_prompt_id.
         prompt_row = app.query_one("#library-prompt-row-7", Button)
         assert prompt_row.has_class("is-selected")
         assert str(prompt_row.label).startswith("› ")
+
+
+def test_lib04_resolve_library_workbench_focus_targets_covers_create_note() -> None:
+    """LIB-04: New note route resolves through the Notes adaptive target tuple."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_CREATE_NOTE
+
+    notes_targets = (
+        WorkbenchPaneTarget("library-rail", ("library-rail-item",)),
+        WorkbenchPaneTarget("library-notes-list", ("library-notes-filter",)),
+        WorkbenchPaneTarget("library-notes-editor", ("note-title-input",)),
+    )
+    fallback = (WorkbenchPaneTarget("library-rail", ("library-rail-item",)),)
+    screen = SimpleNamespace(
+        _library_selected_row_id=LIBRARY_ROW_CREATE_NOTE,
+        _artifacts_controller=None,
+        _MEDIA_WORKBENCH_FOCUS_TARGETS=fallback,
+        _COLLECTIONS_WORKBENCH_FOCUS_TARGETS=fallback,
+        _CONVERSATION_WORKBENCH_FOCUS_TARGETS=fallback,
+        _NOTES_WORKBENCH_FOCUS_TARGETS=notes_targets,
+        _PROMPTS_WORKBENCH_FOCUS_TARGETS=fallback,
+        _SKILLS_WORKBENCH_FOCUS_TARGETS=fallback,
+        _WORKBENCH_FOCUS_TARGETS=fallback,
+        query=lambda *_a, **_kw: (),
+    )
+    assert resolve_library_workbench_focus_targets(screen) == notes_targets
 
 
 def test_lib06_export_media_quality_helper_never_promises_binary_files() -> None:

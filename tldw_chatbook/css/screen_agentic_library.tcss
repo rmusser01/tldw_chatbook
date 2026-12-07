@@ -847,6 +847,24 @@ Button.library-canvas-action:focus {
     outline-right: heavy $ds-active-fg;
 }
 
+#library-skills-canvas Button.library-skill-row:focus,
+#library-collections-canvas Button.library-collections-scope-row:focus,
+#library-artifacts-reader-shell Button.library-adaptive-reader-grip:focus {
+    outline: none;
+}
+
+/* TASK-45400.3 (LIB-03): prevent double-compositing Textual's 5% $foreground
+   tint on focused Library Inputs (which dropped high_contrast_yellow_black
+   typed text to 3.35:1) and pin resting/focused placeholder contrast to AA
+   across all themes (matching Workflows' proven pattern). Scoped under
+   #library-shell-grid so build_css.py routes these rules into
+   screen_agentic_library.tcss rather than the boot bundle. */
+#library-shell-grid Input:focus {
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
+}
+
 /* F-015/F-016: the rail search box takes the same field treatment as its
 sibling filters (#library-conversations-filter / #library-notes-filter):
 a deliberate $ds-grid-line frame on the raised surface instead of the
@@ -1663,7 +1681,9 @@ with stray left-edge border fragments), and padding 0 1 so the full
 
 #library-collections-filter:focus {
     border: tall $ds-input-focus-accent;
-    background: $ds-input-focus-bg;
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 #library-collections-quick-capture-form,
@@ -1720,7 +1740,9 @@ with stray left-edge border fragments), and padding 0 1 so the full
 #library-collections-highlight-note:focus,
 #library-collections-linked-note-id:focus {
     border: tall $ds-input-focus-accent;
-    background: $ds-input-focus-bg;
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 #library-collections-items-scroll {
@@ -2381,8 +2403,9 @@ with stray left-edge border fragments), and padding 0 1 so the full
 #library-notes-filter:focus {
     border: tall $ds-input-focus-accent;
     outline: none;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
     text-style: bold;
 }
 

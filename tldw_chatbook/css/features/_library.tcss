@@ -594,23 +594,31 @@ Button.library-canvas-action:focus {
     outline-right: heavy $ds-active-fg;
 }
 
+#library-skills-canvas Button.library-skill-row:focus,
+#library-collections-canvas Button.library-collections-scope-row:focus,
+#library-artifacts-reader-shell Button.library-adaptive-reader-grip:focus {
+    outline: none;
+}
+
 /* TASK-45400.3 (LIB-03): prevent double-compositing Textual's 5% $foreground
    tint on focused Library Inputs (which dropped high_contrast_yellow_black
    typed text to 3.35:1) and pin resting/focused placeholder contrast to AA
-   across all themes (matching Workflows' proven pattern). */
-LibraryScreen Input:focus {
+   across all themes (matching Workflows' proven pattern). Scoped under
+   #library-shell-grid so build_css.py routes these rules into
+   screen_agentic_library.tcss rather than the boot bundle. */
+#library-shell-grid Input:focus {
     background: $tldw-focus-fill;
     background-tint: transparent;
     color: $ds-focus-fg;
 }
 
-LibraryScreen Input > .input--placeholder,
-LibraryScreen Input:disabled > .input--placeholder {
+#library-shell-grid Input > .input--placeholder,
+#library-shell-grid Input:disabled > .input--placeholder {
     color: $ds-text-placeholder;
     text-style: none;
 }
 
-LibraryScreen Input:focus > .input--placeholder {
+#library-shell-grid Input:focus > .input--placeholder {
     color: $ds-focus-fg;
     text-style: $ds-text-emphasis;
 }

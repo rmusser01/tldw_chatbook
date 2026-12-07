@@ -1764,6 +1764,7 @@ async def test_library_skills_items_priority_floor_moves_with_the_grip_width(
         assert shell.effective_layout.reader_width >= 48
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_library_skills_manual_items_priority_survives_compact_layout_sync(
     monkeypatch: pytest.MonkeyPatch,
@@ -1800,11 +1801,22 @@ async def test_library_skills_manual_items_priority_survives_compact_layout_sync
             pilot,
             lambda: (
                 shell.region.width == 80
-                and shell.effective_layout.reader_width > 0
+                and (
+                    shell.effective_layout.items_width
+                    + shell.effective_layout.reader_width
+                    > 0
+                )
                 and screen.query_one("#library-skills-items-grip").region.width == 5
             ),
             message="Compact Skills grip did not finish layout",
         )
+        # LIB-02: at 80x24 with no skill open, Items owns the full stage.
+        await pilot.pause()
+        assert shell.effective_layout.items_open
+        assert screen.query_one("#library-skills-pager").region.height > 0
+        # Toggle Items closed then manually re-open to verify manual priority survives sync.
+        screen.query_one("#library-skills-items-grip", Button).press()
+        await pilot.pause()
         assert not shell.effective_layout.items_open
         screen.query_one("#library-skills-items-grip", Button).press()
         await pilot.pause()

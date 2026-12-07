@@ -79,6 +79,7 @@ async def test_trust_dialog_text_and_validation_are_readable(
         assert results == ["synthetic-qa-passphrase"]
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(170, 48), (80, 24)])
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
@@ -116,7 +117,11 @@ async def test_import_choice_and_exact_trust_approval_journey(
         shell = screen.query_one("#library-skills-reader-shell")
         await _wait_for_condition(
             pilot,
-            lambda: shell.effective_layout.reader_width > 0,
+            lambda: (
+                shell.effective_layout.items_width
+                + shell.effective_layout.reader_width
+                > 0
+            ),
             message="Skills layout did not settle",
         )
         if not shell.effective_layout.items_open:
