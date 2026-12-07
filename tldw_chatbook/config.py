@@ -82,7 +82,6 @@ from tldw_chatbook.Utils.console_background_effects import (
 from tldw_chatbook.Utils.log_sanitizer import redact_user_paths
 from tldw_chatbook.Utils.path_validation import validate_path_simple
 from tldw_chatbook.Utils.startup_errors import private_path_repair_hint
-from tldw_chatbook.Utils.toml_values import _contains_literal_backslash_x
 from tldw_chatbook.Utils.private_paths import (
     PrivatePathError,
     PrivatePathResult,
@@ -131,6 +130,8 @@ def dumps_cli_config(config_data: Mapping[str, Any]) -> str:
     Returns:
         TOML text using the existing ordinary or literal-backslash-x codec.
     """
+    from tldw_chatbook.Utils.toml_values import _contains_literal_backslash_x
+
     if not _contains_literal_backslash_x(config_data):
         return toml.dumps(config_data)
     from tldw_chatbook.Utils.toml_serialization import dumps_literal_config
