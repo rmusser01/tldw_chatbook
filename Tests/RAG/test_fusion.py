@@ -867,10 +867,10 @@ class TestPipelineRrfMerge:
     def test_perform_hybrid_rag_search_end_to_end_smoke(self):
         """perform_hybrid_rag_search runs the full RRF pipeline without mutating builtins."""
         from types import SimpleNamespace
-        from tldw_chatbook.Event_Handlers.Chat_Events.chat_rag_events import (
+        from tldw_chatbook.RAG_Search.pipeline_builder_simple import (
+            BUILTIN_PIPELINES,
             perform_hybrid_rag_search,
         )
-        from tldw_chatbook.RAG_Search.pipeline_builder_simple import BUILTIN_PIPELINES
         from tldw_chatbook.RAG_Search.simplified.vector_store import (
             SearchResult as VSResult,
         )

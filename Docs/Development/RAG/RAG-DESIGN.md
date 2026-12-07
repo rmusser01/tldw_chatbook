@@ -1873,12 +1873,12 @@ base_pipeline = "semantic"
 enabled = true
 tags = ["research", "academic"]
 
+# Passed as keywords to the base pipeline's function (`semantic` is
+# `perform_full_rag_pipeline`), so only names that function accepts belong here.
 [pipelines.research_assistant.parameters]
 chunk_size = 512
 chunk_overlap = 128
 top_k = 15
-include_citations = true
-score_threshold = 0.7
 
 [pipelines.research_assistant.middleware]
 before = ["query_expansion", "academic_term_enhancer"]
@@ -1922,10 +1922,8 @@ loader = get_pipeline_loader()
 loader.load_pipeline_config(Path("my_custom_pipelines.toml"))
 
 # Use the pipeline
-results = await perform_search_with_pipeline(
-    app, query, sources, 
-    pipeline="research_assistant"
-)
+pipeline = loader.get_pipeline_function("research_assistant")
+results, context = await pipeline(app, query, sources)
 ```
 
 ### Sharing Pipeline Configurations
@@ -2260,6 +2258,8 @@ async def perform_plain_rag_search_v2(
 4. **Monitoring**: Track usage with MigrationMonitor
 
 ### TOML Integration
+
+> **Status (TASK-41048):** nothing executes a functional pipeline's `steps` any more. `RAG_Search/pipeline_loader.py` maps `plain_v2`, `semantic_v2` and `hybrid_v2` onto the built-in pipelines in `pipeline_builder_simple.BUILTIN_PIPELINES` and sends any other functional pipeline to its `base_pipeline`; the step translator that read these tables, and the `parallel_search`, `filter_by_score` and `weighted_merge` steps only it produced, were removed.
 
 #### Functional Pipeline Schema
 ```toml
