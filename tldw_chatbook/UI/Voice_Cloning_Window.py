@@ -38,7 +38,7 @@ from ..config import get_cli_setting
 from ..Utils.input_validation import escape_markup
 from ..Widgets.enhanced_file_picker import (
     EnhancedFileOpen as FileOpen,
-    EnhancedFileSave as FileSave,
+    EnhancedSelectDirectory,
 )
 from ..Third_Party.textual_fspicker import Filters
 from ..Event_Handlers.STTS_Events.stts_events import STTSPlaygroundGenerateEvent
@@ -473,9 +473,16 @@ Tags: {", ".join(profile["tags"]) if profile["tags"] else "None"}
         """Update button states based on selection"""
         has_selection = self.selected_profile is not None
 
-        self.query_one("#edit-profile-btn", Button).disabled = not has_selection
-        self.query_one("#delete-profile-btn", Button).disabled = not has_selection
-        self.query_one("#export-profile-btn", Button).disabled = not has_selection
+        manager = self.backend_managers.get(self.current_backend)
+        self.query_one("#edit-profile-btn", Button).disabled = not (
+            has_selection and callable(getattr(manager, "update_profile", None))
+        )
+        self.query_one("#delete-profile-btn", Button).disabled = not (
+            has_selection and manager is not None
+        )
+        self.query_one("#export-profile-btn", Button).disabled = not (
+            has_selection and manager is not None
+        )
 
     def _reset_backend_to_higgs(self) -> None:
         """Reset backend select to higgs"""
@@ -535,69 +542,105 @@ Tags: {", ".join(profile["tags"]) if profile["tags"] else "None"}
     async def _create_new_profile(self) -> None:
         """Create a new voice profile"""
 
-        # Show file picker for reference audio
-        def handle_audio_selection(path: Optional[Path]) -> None:
-            if path:
-                # Create the profile creation dialog
-                from ..Widgets.voice_profile_dialog import VoiceProfileDialog
-
-                def handle_profile_data(profile_data: Dict[str, Any]) -> None:
-                    # Create profile using the current backend manager
-                    manager = self.backend_managers.get(self.current_backend)
-                    if manager:
-                        create_kwargs: Dict[str, Any] = {
-                            "profile_name": profile_data["name"],
-                            "reference_audio_path": str(path),
-                            "display_name": profile_data["display_name"],
-                            "language": profile_data["language"],
-                            "description": profile_data["description"],
-                            "tags": profile_data["tags"],
-                        }
-                        if self.current_backend == "omnivoice":
-                            # Only OmniVoice consumes the transcript; sibling
-                            # manager signatures do not accept it.
-                            create_kwargs["reference_text"] = profile_data.get(
-                                "reference_text", ""
-                            )
-                        # Creation probes/decodes the clip and copies it:
-                        # keep that file I/O off the UI thread.
-                        self._spawn_action(
-                            self._create_profile_off_thread(manager, create_kwargs),
-                            "voice_cloning_create_profile",
-                        )
-
-                # Push the profile dialog
-                dialog = VoiceProfileDialog(
-                    str(path),
-                    on_submit=handle_profile_data,
-                    request_reference_text=(self.current_backend == "omnivoice"),
-                )
-                self.app.push_screen(dialog)
-
-        # Show file picker
-        file_open = FileOpen(
-            title="Select Reference Audio",
-            filters=Filters(
-                (
-                    "Audio Files",
-                    lambda p: (
-                        p.suffix.lower()
-                        in {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac"}
-                    ),
-                ),
-                ("All Files", lambda p: True),
-            ),
-        )
-        file_open.on_file_selected = handle_audio_selection
-        self.app.push_screen(file_open)
-
-    async def _edit_profile(self) -> None:
-        """Edit selected profile"""
-        if not self.selected_profile:
+        backend = self.current_backend
+        manager = self.backend_managers.get(backend)
+        if manager is None:
+            self.notify("Select an available voice backend", severity="warning")
             return
 
-        # TODO: Implement profile editing dialog
-        self.notify("Profile editing coming soon!", severity="information")
+        def handle_audio_selection(path: Optional[Path]) -> None:
+            if path is None:
+                return
+            from ..Widgets.voice_profile_dialog import VoiceProfileDialog
+
+            def handle_profile_data(data: Dict[str, Any]) -> None:
+                arguments = {
+                    "profile_name": data["name"],
+                    "reference_audio_path": str(path),
+                    "display_name": data["display_name"],
+                    "language": data["language"],
+                    "description": data["description"],
+                    "tags": data["tags"],
+                }
+                if backend == "omnivoice":
+                    arguments["reference_text"] = data["reference_text"]
+                self._spawn_action(
+                    self._create_profile_off_thread(manager, arguments),
+                    "voice_cloning_create_profile",
+                )
+
+            self.app.push_screen(
+                VoiceProfileDialog(
+                    str(path),
+                    on_submit=handle_profile_data,
+                    request_reference_text=backend == "omnivoice",
+                )
+            )
+
+        self.app.push_screen(
+            FileOpen(
+                title="Select Reference Audio",
+                filters=Filters(
+                    (
+                        "Audio Files",
+                        lambda p: (
+                            p.suffix.lower()
+                            in {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac"}
+                        ),
+                    ),
+                    ("All Files", lambda p: True),
+                ),
+            ),
+            handle_audio_selection,
+        )
+
+    async def _edit_profile(self) -> None:
+        """Open the supported metadata fields for the selected stored profile."""
+        from ..Widgets.voice_profile_dialog import VoiceProfileDialog
+
+        backend = self.current_backend
+        manager = self.backend_managers.get(backend)
+        name = self.selected_profile
+        if not name or not callable(getattr(manager, "update_profile", None)):
+            return
+        try:
+            profile = await asyncio.to_thread(manager.get_profile, name)
+        except Exception as exc:
+            if self.is_mounted:
+                self.notify(
+                    f"Failed to load voice profile: {exc}",
+                    severity="error",
+                    markup=False,
+                )
+            return
+        if not self.is_mounted:
+            return
+        if profile is None:
+            self.notify("The selected voice profile is unavailable", severity="warning")
+            return
+
+        def save(data: Dict[str, Any]) -> None:
+            changes = {
+                field: data[field]
+                for field in ("display_name", "language", "description")
+            }
+            if backend != "omnivoice":
+                changes["tags"] = data["tags"]
+            self._spawn_action(
+                self._run_profile_action(
+                    manager.update_profile, name, refresh=True, **changes
+                ),
+                "voice_cloning_edit_profile",
+            )
+
+        self.app.push_screen(
+            VoiceProfileDialog(
+                profile.get("reference_audio") or "",
+                profile_data={**profile, "name": name},
+                on_submit=save,
+                supports_tags=backend != "omnivoice",
+            )
+        )
 
     async def _delete_profile(self) -> None:
         """Delete selected profile"""
@@ -650,53 +693,63 @@ Tags: {", ".join(profile["tags"]) if profile["tags"] else "None"}
 
     async def _export_profile(self) -> None:
         """Export selected profile"""
-        if not self.selected_profile:
+        name = self.selected_profile
+        manager = self.backend_managers.get(self.current_backend)
+        if not name or manager is None:
             return
 
-        # Show directory picker
         def handle_export_path(path: Optional[Path]) -> None:
-            if path:
-                manager = self.backend_managers.get(self.current_backend)
-                if manager:
-                    success, message = manager.export_profile(
-                        self.selected_profile, str(path)
-                    )
-                    if success:
-                        self.notify(message, severity="information")
-                    else:
-                        self.notify(message, severity="error")
+            if path is not None:
+                self._spawn_action(
+                    self._run_profile_action(manager.export_profile, name, str(path)),
+                    "voice_cloning_export_package",
+                )
 
-        # Use FileSave in directory mode
-        file_save = FileSave(title="Select Export Directory", show_dirs_only=True)
-        file_save.on_file_save = handle_export_path
-        self.app.push_screen(file_save)
+        self.app.push_screen(
+            EnhancedSelectDirectory(
+                title="Select Export Directory", context="voice_profile_export"
+            ),
+            handle_export_path,
+        )
 
     async def _import_profile(self) -> None:
-        """Import a voice profile"""
+        """Import a selected profile package with the manager that opened the picker."""
+        manager = self.backend_managers.get(self.current_backend)
+        if manager is None:
+            self.notify("Select an available voice backend", severity="warning")
+            return
 
-        # Show file picker for profile package
         def handle_import_selection(path: Optional[Path]) -> None:
-            if path:
-                manager = self.backend_managers.get(self.current_backend)
-                if manager:
-                    success, message = manager.import_profile(
-                        str(path), overwrite=False
-                    )
-                    if success:
-                        self.notify(message, severity="information")
-                        self._load_profiles()
-                    else:
-                        self.notify(message, severity="error")
+            if path is not None:
+                self._spawn_action(
+                    self._run_profile_action(
+                        manager.import_profile, str(path), overwrite=False, refresh=True
+                    ),
+                    "voice_cloning_import_package",
+                )
 
-        file_open = FileOpen(
-            title="Select Profile Package",
-            filters=Filters(
-                ("Profile Files", lambda p: p.name == "profile.json" or p.is_dir()),
-                ("All Files", lambda p: True),
+        self.app.push_screen(
+            FileOpen(
+                title="Select Profile Package",
+                filters=Filters(
+                    ("Profile Files", lambda p: p.name == "profile.json" or p.is_dir())
+                ),
             ),
+            handle_import_selection,
         )
-        file_open.on_file_selected = handle_import_selection
-        self.app.push_screen(file_open)
+
+    async def _run_profile_action(
+        self, operation, *args, refresh=False, **kwargs
+    ) -> None:
+        """Keep manager file work off the UI loop and refresh the visible list on success."""
+        success, message = await asyncio.to_thread(operation, *args, **kwargs)
+        if not self.is_mounted:
+            return
+        self.notify(
+            message, severity="information" if success else "error", markup=False
+        )
+        if success and refresh:
+            self._load_profiles()
 
     async def _create_profile_off_thread(
         self, manager: VoiceManagerBase, create_kwargs: Dict[str, Any]
@@ -707,14 +760,9 @@ Tags: {", ".join(profile["tags"]) if profile["tags"] else "None"}
             manager: The current backend's voice manager.
             create_kwargs: Keyword arguments for ``manager.create_profile``.
         """
-        success, message = await asyncio.to_thread(
-            manager.create_profile, **create_kwargs
+        await self._run_profile_action(
+            manager.create_profile, refresh=True, **create_kwargs
         )
-        if success:
-            self.notify(message, severity="information")
-            self._load_profiles()
-        else:
-            self.notify(message, severity="error")
 
     async def _test_generate_voice(self) -> None:
         """Generate test audio with selected profile"""
