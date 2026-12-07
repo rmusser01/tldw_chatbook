@@ -20,10 +20,32 @@
 }
 
 #console-style-picker-filter:focus {
-    border: tall $ds-input-focus-accent;
+    border: tall $ds-active-fg;
     outline: none;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
+}
+
+#console-style-picker-filter > .input--placeholder,
+#console-prompts-search > .input--placeholder {
+    color: $ds-text-placeholder;
+    text-style: none;
+}
+
+#console-style-picker-filter:focus > .input--placeholder,
+#console-prompts-search:focus > .input--placeholder {
+    color: $ds-focus-fg;
+    text-style: $ds-text-emphasis;
+}
+
+#console-style-picker-filter:focus > .input--selection,
+#console-style-picker-filter:focus > .input--cursor,
+#console-prompts-search:focus > .input--selection,
+#console-prompts-search:focus > .input--cursor {
+    background: transparent;
+    color: $ds-focus-fg;
+    text-style: reverse;
 }
 
 #console-style-picker-results {
@@ -132,9 +154,14 @@
 }
 
 .console-prompts-primary-action:disabled,
-#console-prompts-modal Button:disabled {
-    background: $surface-darken-1;
-    color: $ds-text-disabled;
+.console-prompts-primary-action:disabled:hover,
+#console-prompts-modal Button:disabled,
+#console-prompts-modal Button:disabled:hover {
+    background: $ds-disabled-bg;
+    color: $ds-text-disabled-readable;
+    opacity: 100%;
+    text-opacity: 100%;
+    text-style: none;
 }
 
 #console-prompts-browse-controls {
@@ -159,13 +186,16 @@
     height: $ds-size-3;
     border: none;
     border-left: solid $ds-grid-line;
-    background: $surface-darken-1;
+    background: $ds-surface-raised;
 }
 
 #console-prompts-source:focus,
 #console-prompts-search:focus {
+    outline: none;
     border-left: thick $ds-active-fg;
     background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
     text-style: bold;
 }
 
@@ -209,9 +239,15 @@
     content-align: left middle;
 }
 
-.console-prompts-result:hover,
+.console-prompts-result:hover {
+    background: $ds-hover-bg;
+    color: $ds-hover-fg;
+}
+
 .console-prompts-result:focus {
     background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold underline;
 }
 
 #console-prompts-pagination,
@@ -264,7 +300,7 @@
     width: $ds-width-full;
     height: auto;
     min-height: $ds-size-2;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
 }
 
 #console-prompts-compat-system,
@@ -346,9 +382,11 @@ ConsolePromptMixinsView Static.console-mixins-copy { height: auto; }
 .console-mixin-row { height: auto; margin-bottom: $ds-space-stack; }
 .console-mixins-actions { height: auto; min-height: $ds-control-height-compact; }
 .console-mixins-actions Button.console-mixins-action { min-width: $ds-size-0; width: auto; height: $ds-control-height-compact; min-height: $ds-control-height-compact; }
+#console-prompts-modal Button.console-mixins-action:focus,
+.console-mixins-actions Button.console-mixins-action:focus { outline: none; background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 ConsolePromptMixinsView .section-title { text-align: left; margin: $ds-space-stack $ds-space-0 $ds-space-0 $ds-space-0; }
 .console-mixin-row Checkbox.console-mixin-toggle { height: $ds-control-height-compact; min-height: $ds-control-height-compact; border: none; padding: $ds-space-0; }
 #console-mixins-library { width: $ds-height-fill; }
-#console-mixins-status { color: $ds-status-warning; }
+#console-mixins-status { color: $ds-status-warning-readable; }
 ConsolePromptsModal.-narrow .console-mixins-actions { layout: grid; grid-size: 2; grid-columns: 1fr 1fr; grid-rows: auto; }
 ConsolePromptsModal.-narrow .console-mixins-actions Button.console-mixins-action { width: $ds-width-full; }

@@ -979,3 +979,68 @@ async def test_controller_revalidates_start_directory_after_modal_returns(
 
     assert created is False
     assert runtime.created == []
+
+
+@pytest.mark.asyncio
+async def test_viewport_renders_visible_cursor_and_rearms_on_click() -> None:
+    session = replace(
+        _session("one", "One", lines=(_line("prompt> "),)),
+        screen=TerminalScreenSnapshot(
+            lines=(_line("prompt> "),),
+            scrollback=(_line("old"),),
+            cursor_row=1,
+            cursor_column=9,
+            cursor_visible=True,
+            generation=1,
+            dirty_lines=(0,),
+        ),
+    )
+    workspace = ConsoleTerminalWorkspace()
+    workspace.project(
+        permitted=True,
+        armed=True,
+        view_state=TerminalViewState(selected_session_id="one", sessions=(session,)),
+    )
+    app = _WorkspaceApp(workspace)
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        viewport = workspace.query_one("#console-terminal-viewport", TerminalViewport)
+        viewport.focus_input()
+        await pilot.pause()
+
+        assert isinstance(viewport.renderable, Text)
+        assert viewport.renderable.plain == "prompt>  "
+        assert any(
+            span.start == 8 and span.end == 9 and getattr(span.style, "reverse", False)
+            for span in viewport.renderable.spans
+        )
+        status = str(workspace.query_one("#console-terminal-status", Static).renderable)
+        assert "Ctrl+] Release input" in status
+        assert "F6 next pane" in status
+
+        # Releasing input switches the cursor to non-reverse underline.
+        viewport.release_input()
+        await pilot.pause()
+        assert any(
+            span.start == 8
+            and span.end == 9
+            and getattr(span.style, "underline", False)
+            and not getattr(span.style, "reverse", False)
+            for span in viewport.renderable.spans
+        )
+
+        # Mouse wheel scroll releases input; clicking the viewport re-arms it.
+        viewport.on_mouse_scroll_up(SimpleNamespace(stop=lambda: None))
+        await pilot.pause()
+        assert viewport.input_focused is False
+        assert viewport.history_offset == 1
+        assert not any(
+            getattr(span.style, "reverse", False)
+            or getattr(span.style, "underline", False)
+            for span in viewport.renderable.spans
+        )
+
+        await pilot.click("#console-terminal-viewport")
+        await pilot.pause()
+        assert viewport.input_focused is True
+        assert viewport.has_focus is True

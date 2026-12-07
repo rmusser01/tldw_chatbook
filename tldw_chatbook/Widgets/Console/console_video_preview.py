@@ -99,6 +99,7 @@ class ConsoleVideoPreview(Vertical):
     #: The one-active-preview registry: the currently playing instance, if any.
     _active: "ConsoleVideoPreview | None" = None
 
+    can_focus = True
     state: reactive[PreviewState] = reactive("poster")
 
     def __init__(
@@ -149,9 +150,9 @@ class ConsoleVideoPreview(Vertical):
         if not self._eligible:
             return f"({self._ineligible_reason})"
         if self._pixels is not None or self.state == "paused":
-            hint = "paused — click to resume"
+            hint = "paused — Enter / click to resume"
         else:
-            hint = "click to play (silent preview)"
+            hint = "Enter / click to play (silent preview)"
         return f"▶ Preview — {hint}"
 
     # -- playback control -----------------------------------------------------
@@ -433,6 +434,17 @@ class ConsoleVideoPreview(Vertical):
     def on_click(self, event: events.Click) -> None:
         """Toggle playback on click (the explicit user action AC6 requires)."""
         event.stop()
+        if self.state == "playing":
+            self.pause()
+        else:
+            self.play()
+
+    def on_key(self, event: events.Key) -> None:
+        """Toggle playback on Enter or Space when focused."""
+        if event.key not in {"enter", "space"}:
+            return
+        event.stop()
+        event.prevent_default()
         if self.state == "playing":
             self.pause()
         else:

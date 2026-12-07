@@ -356,3 +356,80 @@ async def test_toggle_action_without_selection_calls_nothing() -> None:
         await pilot.pause()
 
         assert service.exclusion_calls == []
+
+
+async def test_focus_syncs_selection_button_toggles_and_preserves_focus() -> None:
+    """TASK-45500.8 (F-10): focusing an entry syncs selected_tree_parts, enables
+    Exclude / Include (x), toggles via click or x, and restores focus across rebuilds."""
+    service = _FakeFilesService(_root_page())
+    modal = _files_modal(service, exclusions=())
+    app = App[None]()
+    async with app.run_test(size=(120, 40)) as pilot:
+        app.push_screen(modal)
+        for _ in range(50):
+            await pilot.pause()
+            if list(modal.query(".console-workspace-files-entry")):
+                break
+
+        toggle_btn = modal.query_one("#console-workspace-files-toggle-exclusion", Button)
+        assert toggle_btn.disabled is True
+
+        notes_btn = modal.query_one("#console-workspace-files-entry-1", Button)
+        notes_btn.focus()
+        await pilot.pause()
+
+        assert modal.state.selected_tree_parts == ("notes.md",)
+        assert toggle_btn.disabled is False
+
+        # Press x while focused on notes.md -> excludes notes.md and keeps focus on it.
+        await pilot.press("x")
+        await pilot.pause()
+        await pilot.pause()
+        assert service.exclusion_calls == [("binding-1", "notes.md", True)]
+        assert app.focused is not None
+        assert "notes.md" in app.focused.label.plain
+        assert "[excluded]" in app.focused.label.plain
+
+        # Click Exclude / Include (x) button -> restores notes.md.
+        await pilot.click("#console-workspace-files-toggle-exclusion")
+        await pilot.pause()
+        await pilot.pause()
+        assert service.exclusion_calls[-1] == ("binding-1", "notes.md", False)
+
+
+async def test_filtered_file_click_syncs_selection_for_exclusion() -> None:
+    """TASK-45500.8 (F-10): clicking a filtered result updates selected_tree_parts
+    so x / Exclude / Include targets the filtered path instead of stale tree state."""
+    from tldw_chatbook.Workspaces.file_inspector import (
+        FileReadKind,
+        FileReadResult,
+        FileRef,
+        FilterResult,
+        FilterStatus,
+    )
+
+    service = _FakeFilesService(_root_page())
+    service.read_file = lambda *args, **kwargs: FileReadResult(  # type: ignore[method-assign]
+        FileReadKind.TEXT, text="content"
+    )
+    modal = _files_modal(service, exclusions=())
+    app = App[None]()
+    async with app.run_test(size=(120, 40)) as pilot:
+        app.push_screen(modal)
+        await pilot.pause()
+        modal._state = replace(modal.state, selected_tree_parts=("secrets",))
+        await modal._publish_filter(
+            FilterResult(
+                status=FilterStatus.COMPLETE,
+                matches=(FileRef(("notes.md",), "notes.md"),),
+            )
+        )
+        await pilot.pause()
+
+        await pilot.click("#console-workspace-files-filter-result-0")
+        await pilot.pause()
+        assert modal.state.selected_tree_parts == ("notes.md",)
+
+        await modal.action_toggle_exclusion()
+        await pilot.pause()
+        assert service.exclusion_calls == [("binding-1", "notes.md", True)]

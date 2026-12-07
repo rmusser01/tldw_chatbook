@@ -268,7 +268,11 @@ async def test_older_history_reaches_retained_goal_behind_newer_tombstones(
             await pilot.pause()
             assert app.screen.goal_id == old.id
             assert await pilot.click("#goal-remove")
-            await pilot.pause()
+            await wait_until(pilot, lambda: bool(app.screen.query("#confirm-button")))
+            assert await pilot.click("#confirm-button")
+            await wait_until(
+                pilot, lambda: co.service.get(old.id).status == "removed"
+            )
             removed = co.service.get(old.id)
             assert removed.status == "removed" and removed.request is None
             assert removed.accounting.used == old.accounting.used

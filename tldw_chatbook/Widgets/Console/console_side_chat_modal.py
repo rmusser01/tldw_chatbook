@@ -37,11 +37,13 @@ _STATUS = "#console-side-chat-status"
 _SEND = "#console-side-chat-send"
 _STOP = "#console-side-chat-stop"
 _RETRY = "#console-side-chat-retry"
+_COPY = "#console-side-chat-copy"
 _CLOSE = "#console-side-chat-close"
 
 # Bare widget ids (Textual identifiers must not include the ``#``).
 _ID_MODAL = "console-side-chat-modal"
 _ID_IDENTITY = "console-side-chat-identity"
+_ID_QUOTE_SCROLL = "console-side-chat-quote-scroll"
 _ID_QUOTE = "console-side-chat-quote"
 _ID_PROMPT = "console-side-chat-prompt"
 _ID_REPLY = "console-side-chat-reply"
@@ -49,6 +51,7 @@ _ID_STATUS = "console-side-chat-status"
 _ID_SEND = "console-side-chat-send"
 _ID_STOP = "console-side-chat-stop"
 _ID_RETRY = "console-side-chat-retry"
+_ID_COPY = "console-side-chat-copy"
 _ID_CLOSE = "console-side-chat-close"
 
 _RETAIN_ACTIONS = {
@@ -74,7 +77,10 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
     )
 
     SAFE_MODAL_CONTENT = "#console-side-chat-modal"
-    BINDINGS = (("escape", "request_safe_cancel", "Cancel"),)
+    BINDINGS = (
+        ("escape", "request_safe_cancel", "Cancel"),
+        ("ctrl+enter", "send_prompt", "Send"),
+    )
 
     def __init__(
         self,
@@ -143,6 +149,7 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
                 yield Button("Send", id=_ID_SEND, variant="primary")
                 yield Button("Stop", id=_ID_STOP)
                 yield Button("Retry", id=_ID_RETRY)
+                yield Button("Copy reply", id=_ID_COPY, disabled=True)
                 yield Button("Close", id=_ID_CLOSE)
 
     # Textual composes MRO message handlers, so this event-shaped handler
@@ -275,11 +282,15 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
         if outcome.provider or outcome.model:
             self._update_identity(self._identity_text(outcome.provider, outcome.model))
         self._reply_text = cap_reply_buffer(outcome.text)
+<<<<<<< HEAD
         self._partial = (
             outcome.status != "complete" or len(self._reply_text) > SIDE_CHAT_BUFFER_CAP
         )
         self._update_reply(self._reply_text)
         self._sync_answer_actions()
+=======
+        self._update_reply(self._reply_text)
+>>>>>>> 1dd41c2f36 (fix(console): resolve uncovered P0 Console UX audit findings (TASK-45500.1..8))
         if outcome.status == "complete":
             self._set_status("Complete.")
             self._set_action_visible(_SEND, self._auto_send_prompt is None)
@@ -336,15 +347,36 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
     # Buttons
     # ------------------------------------------------------------------
 
-    @on(Button.Pressed, _SEND)
-    def _send(self, event: Button.Pressed) -> None:
-        event.stop()
+    def action_send_prompt(self) -> None:
+        """Submit the current Ask-mode prompt via Ctrl+Enter."""
+        if self._auto_send_prompt is not None or self._active_request_id is not None:
+            return
+        self._submit_prompt()
+
+    def _submit_prompt(self) -> None:
         # Send always submits the CURRENT TextArea content (Ask mode only).
         prompt = self.query_one(_PROMPT, TextArea).text
         if not prompt.strip():
             self._set_status("Type a question first.")
             return
         self._start_sidechat(prompt)
+
+    @on(Button.Pressed, _SEND)
+    def _send(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._submit_prompt()
+
+    @on(Button.Pressed, _COPY)
+    def _copy_reply(self, event: Button.Pressed) -> None:
+        event.stop()
+        if not self._reply_text:
+            return
+        copy_fn = getattr(self.app, "copy_to_clipboard", None)
+        if callable(copy_fn):
+            copy_fn(self._reply_text)
+            self._set_status("Copied reply to clipboard.")
+        else:
+            self._set_status("Clipboard copy unavailable.")
 
     @on(Button.Pressed, _STOP)
     def _stop(self, event: Button.Pressed) -> None:
@@ -519,6 +551,10 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
     def _update_reply(self, text: str) -> None:
         try:
             self.query_one(_REPLY, Static).update(text)
+        except NoMatches:
+            pass
+        try:
+            self.query_one(_COPY, Button).disabled = not bool(text)
         except NoMatches:
             return
 

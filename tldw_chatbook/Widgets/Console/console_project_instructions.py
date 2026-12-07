@@ -578,6 +578,36 @@ class ProjectInstructionSetupModal(
         self.action_cancel()
 
 
+_NOTICE_CODE_COPY: dict[str, str] = {
+    "omitted_byte_budget": "Omitted because the file exceeded the size limit",
+    "omitted_token_budget": "Omitted because content exceeded the model token budget",
+    "stale": "Instruction file changed while loading",
+    "invalid": "Instruction file could not be read as valid text",
+    "resolution_failed": "Instruction file could not be resolved",
+    "resolver_failed": "Project instruction lookup failed",
+    "binding_retargeted": "Selected workspace folder changed location",
+    "binding_changed": "Selected workspace folder changed",
+    "binding_unavailable": "Selected workspace folder is unavailable",
+    "no_eligible_binding": "No eligible workspace folder is selected",
+    "preview_uncertain_run_log_binding": (
+        "Preview skipped because the run-log binding could not be verified"
+    ),
+}
+
+
+def format_project_instruction_notice_codes(codes: Sequence[str]) -> str:
+    """Render outcome or warning codes in plain English without raw identifiers."""
+    phrases: list[str] = []
+    for raw in codes:
+        key = str(raw or "").strip()
+        if not key:
+            continue
+        phrase = _NOTICE_CODE_COPY.get(key) or key.replace("_", " ").capitalize()
+        if phrase not in phrases:
+            phrases.append(phrase)
+    return "; ".join(phrases)
+
+
 class ProjectInstructionNoticeModal(SafeModalDismissMixin, ModalScreen[str]):
     """First-use disclosure for one session and sanitized provider destination."""
 
@@ -603,18 +633,46 @@ class ProjectInstructionNoticeModal(SafeModalDismissMixin, ModalScreen[str]):
         ("c", "cancel", "Cancel"),
         ("d", "disable", "Disable"),
     ]
-    AUTO_FOCUS = "#console-project-notice-proceed"
+    AUTO_FOCUS = "#console-project-notice-cancel"
 
     def __init__(self, notice: ProjectInstructionDispatchNotice) -> None:
         super().__init__()
         self.notice = notice
+
+    def _session_display_label(self) -> str:
+        """Return the chat's human-readable title, or 'Current chat'."""
+        explicit = str(
+            getattr(self.notice, "session_title", None)
+            or getattr(self.notice, "chat_title", None)
+            or ""
+        ).strip()
+        if explicit:
+            return explicit
+        try:
+            for screen in reversed(self.app.screen_stack):
+                store_fn = getattr(screen, "_ensure_console_chat_store", None)
+                store = (
+                    store_fn()
+                    if callable(store_fn)
+                    else getattr(screen, "_console_chat_store", None)
+                )
+                if store is None:
+                    continue
+                for session in store.sessions():
+                    if getattr(session, "id", None) == self.notice.session_id:
+                        title = str(getattr(session, "title", "") or "").strip()
+                        if title:
+                            return title
+        except Exception:  # noqa: BLE001 - fall back safely outside mounted Console
+            pass
+        return "Current chat"
 
     def compose(self) -> ComposeResult:
         source = self.notice.relative_source or "No root file found"
         with Vertical(id="console-project-notice-modal"):
             yield Static("Send project instructions?", markup=False)
             yield Static(
-                f"Session: {self.notice.session_id}",
+                f"Chat: {self._session_display_label()}",
                 classes="console-project-notice-copy",
                 markup=False,
             )
@@ -636,15 +694,21 @@ class ProjectInstructionNoticeModal(SafeModalDismissMixin, ModalScreen[str]):
                 classes="console-project-notice-copy",
                 markup=False,
             )
-            if self.notice.outcomes:
+            outcomes_copy = format_project_instruction_notice_codes(
+                self.notice.outcomes
+            )
+            if outcomes_copy:
                 yield Static(
-                    f"Outcomes: {', '.join(self.notice.outcomes)}",
+                    f"Status: {outcomes_copy}",
                     classes="console-project-notice-copy",
                     markup=False,
                 )
-            if self.notice.warning_codes:
+            warnings_copy = format_project_instruction_notice_codes(
+                self.notice.warning_codes
+            )
+            if warnings_copy:
                 yield Static(
-                    f"Warnings: {', '.join(self.notice.warning_codes)}",
+                    f"Notes: {warnings_copy}",
                     classes="console-project-notice-copy",
                     markup=False,
                 )

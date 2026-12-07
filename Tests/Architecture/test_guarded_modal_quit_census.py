@@ -93,9 +93,9 @@ GUARDED_CLOSE_DECISIONS: dict[str, str] = {
     "BulkSourcesModal.action_cancel": CONFIRM_QUIT,
     "tldw_chatbook/Widgets/Console/console_session_switcher_modal.py:"
     "ConsoleSessionSwitcherModal._perform_safe_cancel": CONFIRM_QUIT,
-    # TASK-38747: a goal launch, and a portrait-region save.
+    # TASK-38747 / TASK-45500.7: a goal launch, and a portrait-region save.
     "tldw_chatbook/Widgets/Console/console_goal_setup_modal.py:"
-    "ConsoleGoalSetupModal.action_cancel": CONFIRM_QUIT,
+    "ConsoleGoalSetupModal._perform_safe_cancel": CONFIRM_QUIT,
     "tldw_chatbook/Widgets/Persona_Widgets/portrait_region_editor.py:"
     "PortraitRegionEditor.action_cancel": CONFIRM_QUIT,
     # --- Ask before Escape discards something: Ctrl+Q asks the same
@@ -106,6 +106,10 @@ GUARDED_CLOSE_DECISIONS: dict[str, str] = {
     "AutomationDefinitionForm.action_dismiss": CONFIRM_QUIT,
     "tldw_chatbook/Widgets/Console/console_library_access_modal.py:"
     "ConsoleLibraryAccessModal._perform_safe_cancel": CONFIRM_QUIT,
+    "tldw_chatbook/Widgets/Console/console_edit_message_modal.py:"
+    "ConsoleEditMessageModal._perform_safe_cancel": CONFIRM_QUIT,
+    "tldw_chatbook/Widgets/Console/console_edit_message_modal.py:"
+    "ConsoleEditThinkingModal._perform_safe_cancel": CONFIRM_QUIT,
     "tldw_chatbook/Widgets/Console/console_prompts_modal.py:"
     "ConsolePromptsModal._perform_safe_cancel": CONFIRM_QUIT,
     "tldw_chatbook/Widgets/Console/console_settings_unsaved.py:"

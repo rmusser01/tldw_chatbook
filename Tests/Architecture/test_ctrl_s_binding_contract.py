@@ -50,6 +50,10 @@ ALLOWLIST = {
     # embedded in the Library prompt editor's Advanced mode, where it wins
     # the focus chain, so Library's target excludes its subtree.
     ("Widgets/Prompts/prompt_block_editor.py", "save_menu"),
+    # TASK-45500.5 (ADR-299 2026-10-03 editor Save): ConsoleEditMessageModal and
+    # ConsoleEditThinkingModal are dedicated text-editor modals whose visible
+    # Save button commits the edit.
+    ("Widgets/Console/console_edit_message_modal.py", "save_edit"),
 }
 
 
