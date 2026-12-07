@@ -349,3 +349,41 @@ async def test_default_path_avoids_cwd_and_browse_populates_path(
         await app2.push_screen(d_explicit)
         await pilot.pause()
         assert Path(d_explicit.query_one("#exchange-export-path", Input).value) == explicit
+
+
+@pytest.mark.asyncio
+async def test_browse_flow_handles_directory_input_and_dismissal_before_return(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    existing_dir = tmp_path / "exports"
+    existing_dir.mkdir()
+
+    app = _Harness()
+    async with app.run_test(size=(80, 24)) as pilot:
+        dialog = ConsoleExchangeExportDialog(
+            _capture(),
+            expected_capture_revision=1,
+            capture_revision_provider=lambda: 1,
+            default_path=existing_dir,
+        )
+        await app.push_screen(dialog)
+        await pilot.pause()
+        path_input = dialog.query_one("#exchange-export-path", Input)
+
+        pushed = []
+
+        async def fake_push_screen_wait(screen):
+            pushed.append(screen)
+            dialog.dismiss(None)
+            await pilot.pause()
+            return existing_dir / "picked.json"
+
+        monkeypatch.setattr(app, "push_screen_wait", fake_push_screen_wait)
+        await dialog._browse_flow()
+
+        assert len(pushed) == 1
+        assert pushed[0]._location == existing_dir
+        assert pushed[0].default_filename == "exchange-export.json"
+        assert not dialog.is_current
+        assert dialog not in app.screen_stack
+        assert path_input.value == str(existing_dir)

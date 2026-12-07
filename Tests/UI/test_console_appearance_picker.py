@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-from textual.app import ComposeResult
 
 import tldw_chatbook.Widgets.Console.console_appearance_picker_modal as modal_module
 from Tests.private_profile import private_profile_test

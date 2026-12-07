@@ -233,7 +233,9 @@ async def _write_and_report(screen: Any, path_text: str, markdown: str) -> None:
     # user typed it, and "[...]" in a folder name must not be read as markup.
     try:
         target_path = await asyncio.to_thread(_resolve_markdown_target, path_text)
-        if await asyncio.to_thread(target_path.exists):
+        if await asyncio.to_thread(
+            lambda: target_path.exists() and not target_path.is_dir()
+        ):
             if not await _confirm_markdown_overwrite(screen, target_path):
                 screen.app.notify(
                     f"Save cancelled; kept existing {target_path.name}.",

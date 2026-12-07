@@ -349,3 +349,41 @@ async def test_workflow_history_datatable_and_workflow_line_chat_title():
     controller._show_line("conv-uuid-1234", "wf-1", "awaiting_phase_review")
     assert "Release checklist" in str(line.label)
     assert "conv-uuid-1234" not in str(line.label)
+
+
+@pytest.mark.asyncio
+async def test_workflow_history_empty_state_focuses_new_workflow():
+    """Empty workflow history lands initial focus on #workflow-new."""
+    from types import SimpleNamespace
+
+    from textual.app import App
+    from textual.widgets import Button, DataTable
+
+    from tldw_chatbook.Widgets.Console.console_workflow_status import (
+        ConsoleWorkflowHistory,
+    )
+
+    class _EmptyService:
+        def list_history(self, _chat, *, offset=0):
+            del offset
+            return ()
+
+        async def call(self, op, *args, **kwargs):
+            return op(*args, **kwargs)
+
+    started: list[str] = []
+    history = ConsoleWorkflowHistory(
+        SimpleNamespace(service=_EmptyService()),
+        "chat-empty-1",
+        lambda _chat, _wf_id: None,
+        started.append,
+    )
+    host = App()
+    async with host.run_test(size=(100, 32)) as pilot:
+        await host.push_screen(history)
+        await pilot.pause()
+        assert history.query_one("#workflow-saved", DataTable).display is False
+        assert history.focused is history.query_one("#workflow-new", Button)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert started == ["chat-empty-1"]

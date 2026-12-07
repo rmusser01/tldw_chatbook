@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from textual import events
 from textual.app import ComposeResult
 from textual.containers import Container, Vertical
+from textual.css.query import NoMatches
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widgets import Static
@@ -96,6 +97,7 @@ class ConsoleImageViewerModal(SafeModalDismissMixin, ModalScreen[None]):
         self._image = image
         self._title = title
         self._last_fitted_budget: tuple[int, int] | None = None
+        self._fit_generation = 0
 
     def compose(self) -> ComposeResult:
         with Vertical(id="console-image-viewer"):
@@ -122,16 +124,25 @@ class ConsoleImageViewerModal(SafeModalDismissMixin, ModalScreen[None]):
         viewport_width: int | None = None,
         viewport_height: int | None = None,
     ) -> None:
+        self._fit_generation += 1
+        generation = self._fit_generation
+        if not self.is_mounted or not self.is_current:
+            return
         raw_width = viewport_width if viewport_width else self.app.size.width
         raw_height = viewport_height if viewport_height else self.app.size.height
         cols = max(20, raw_width - 8)
         lines = max(10, raw_height - 6)
         budget = (cols, lines)
-        body = self.query_one("#console-image-viewer-body", Container)
+        try:
+            body = self.query_one("#console-image-viewer-body", Container)
+        except NoMatches:
+            return
         if self._last_fitted_budget == budget and body.children:
             return
-        self._last_fitted_budget = budget
+        self._last_fitted_budget = None
         await body.remove_children()
+        if generation != self._fit_generation or not self.is_mounted or not self.is_current:
+            return
         try:
             widget = self._build_full_size_widget(cols=cols, lines=lines)
         except TypeError:
@@ -165,7 +176,11 @@ class ConsoleImageViewerModal(SafeModalDismissMixin, ModalScreen[None]):
         outer.remove_class(*(name for name in outer.classes if name.startswith("h-")))
         outer.set_styles(height=None)
         outer.add_class("h-auto")
+        if generation != self._fit_generation or not self.is_mounted or not self.is_current:
+            return
         await body.mount(widget)
+        if generation == self._fit_generation and self.is_mounted and self.is_current:
+            self._last_fitted_budget = budget
 
     def _build_full_size_widget(
         self,

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 from rich.text import Text
@@ -119,6 +119,17 @@ def _hook_inline_summary(entry) -> str:
     return " · ".join(parts)
 
 
+def _to_jsonable(value: Any) -> Any:
+    """Recursively convert immutable mappings/sequences/sets for json.dumps."""
+    if isinstance(value, Mapping):
+        return {str(k): _to_jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_to_jsonable(item) for item in value]
+    if isinstance(value, (set, frozenset)):
+        return sorted((_to_jsonable(item) for item in value), key=str)
+    return value
+
+
 def _format_hook_details(entry) -> str:
     """Format structured human-readable hook details for the expandable panel."""
     if not entry or not entry.spec:
@@ -140,13 +151,13 @@ def _format_hook_details(entry) -> str:
         if spec.require_context:
             lines.append("Require context: yes")
         if spec.argv:
-            argv_text = json.dumps(list(spec.argv), ensure_ascii=True, indent=2)
+            argv_text = json.dumps(_to_jsonable(spec.argv), ensure_ascii=True, indent=2)
             lines.append(f"Command (argv):\n{argv_text}")
         if spec.cwd:
             lines.append(f"Working dir: {_sanitize_one_line(spec.cwd)}")
         if spec.env:
             env_lines = [
-                f"  {_sanitize_one_line(str(k))} = {json.dumps(v, ensure_ascii=True)}"
+                f"  {_sanitize_one_line(str(k))} = {json.dumps(_to_jsonable(v), ensure_ascii=True)}"
                 for k, v in sorted(spec.env.items())
             ]
             lines.append("Env:\n" + "\n".join(env_lines))
@@ -157,7 +168,9 @@ def _format_hook_details(entry) -> str:
         if spec.vendor_protocol:
             lines.append(f"Protocol: {_sanitize_one_line(spec.vendor_protocol)}")
         if spec.input is not None:
-            input_text = json.dumps(dict(spec.input), ensure_ascii=True, indent=2)
+            input_text = json.dumps(
+                _to_jsonable(spec.input), ensure_ascii=True, indent=2
+            )
             lines.append(f"Input:\n{input_text}")
         return "\n".join(lines)
     return (
@@ -165,7 +178,7 @@ def _format_hook_details(entry) -> str:
         f"Event: {spec.event}\n"
         f"Blocking: {_hook_blocking_posture(entry, verbose=True)}\n"
         f"Command (argv):\n{command_json(spec)}\n"
-        f"Matcher: {json.dumps(spec.matcher)}\n"
+        f"Matcher: {json.dumps(_to_jsonable(spec.matcher))}\n"
         f"Timeout: {spec.timeout_s:g}s"
     )
 

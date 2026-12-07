@@ -630,11 +630,13 @@ async def test_hook_rows_show_inline_metadata_and_waiting_labels(hook_file):
         await pilot.pause()
         assert host.screen is console
 
-        # Re-open in waiting_for_send=True mode via draft send.
-        composer = console._console_composer_or_none()
-        composer.load_draft("waiting draft")
-        await pilot.pause()
-        send = _send_in_worker(console, "waiting draft")
+        # Re-open in waiting_for_send=True mode via the hooks review controller.
+        owner = console._console_runtime().ensure_hook_permissions()
+        snapshot = await asyncio.to_thread(owner.snapshot)
+        review_worker = console.run_worker(
+            console._hooks._review(snapshot, True, lambda: None),
+            group="test-hook-review-waiting",
+        )
         async with asyncio.timeout(5):
             while not isinstance(host.screen, ConsoleHooksReviewModal):
                 await pilot.pause(0.01)
@@ -649,4 +651,52 @@ async def test_hook_rows_show_inline_metadata_and_waiting_labels(hook_file):
             == "Manage in Settings (keeps draft)"
         )
         await pilot.press("escape")
-        assert not await send.wait()
+        result = await review_worker.wait()
+        assert result.kind == "cancel" and host.screen is console
+
+
+def test_format_hook_details_handles_mapping_proxy_env_and_nested_mcp_input():
+    """Regression: v2 handlers store immutable MappingProxyType env/input values."""
+    from types import MappingProxyType, SimpleNamespace
+
+    from tldw_chatbook.Agents.hooks_v2.models import HookHandler
+    from tldw_chatbook.Widgets.Console.console_hooks_review_modal import (
+        _format_hook_details,
+    )
+
+    handler = HookHandler(
+        id="mcp-audit-v2",
+        event="PreToolUse",
+        type="mcp",
+        effects=frozenset({"deny"}),
+        match=MappingProxyType({"tool_id": ("fs_write", "fs_edit")}),
+        timeout_seconds=15.0,
+        env=MappingProxyType(
+            {
+                "PLAIN_VAR": "ok",
+                "SECRET_REF": MappingProxyType({"from_env": "AUDIT_TOKEN"}),
+            }
+        ),
+        server="audit-server",
+        tool="check_policy",
+        input=MappingProxyType(
+            {
+                "nested": MappingProxyType(
+                    {
+                        "modes": ("strict", "log"),
+                        "meta": MappingProxyType({"version": 2}),
+                    }
+                )
+            }
+        ),
+    )
+    entry = SimpleNamespace(source="handler", spec=handler)
+
+    details = _format_hook_details(entry)
+
+    assert "Handler ID: mcp-audit-v2" in details
+    assert 'PLAIN_VAR = "ok"' in details
+    assert 'SECRET_REF = {"from_env": "AUDIT_TOKEN"}' in details
+    assert "MCP target: audit-server / check_policy" in details
+    assert '"strict"' in details
+    assert '"version": 2' in details

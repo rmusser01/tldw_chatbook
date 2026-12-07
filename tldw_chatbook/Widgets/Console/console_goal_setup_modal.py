@@ -312,6 +312,7 @@ class ConsoleGoalSetupModal(SafeModalDismissMixin, ModalScreen[GoalSnapshot | No
         if self._busy or self._submitted is None:
             return
         self._submitted = None
+        self.launch_id = uuid4().hex
         if self.query("#goal-start"):
             self.query_one("#goal-start", Button).label = (
                 "Review launch" if self.configure else "Start"
