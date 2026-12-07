@@ -3260,29 +3260,8 @@ class LibraryIngestQueueMixin:
             self._top_up_ingest_parse_pool()
 
     def cancel_local_ingest_job(self, job_id: str) -> bool:
-        """Cancel a local QUEUED or non-STT PARSING ingest job safely (LIB-19)."""
-        from .Library.library_ingest_state import IngestJobState
-
-        registry = getattr(self, "library_ingest_jobs", None)
-        if registry is None:
-            return False
-        job = registry.get_job(job_id)
-        if (
-            job is None
-            or job.origin != "local"
-            or job.state not in (IngestJobState.QUEUED, IngestJobState.PARSING)
-        ):
-            return False
-        if registry.mark_cancelled(job_id, reason="Cancelled by user.") is None:
-            return False
-        payloads = getattr(self, "_ingest_parsed_payloads", None)
-        if isinstance(payloads, dict):
-            payloads.pop(job_id, None)
-        try:
-            self._top_up_ingest_parse_pool()
-        except Exception:
-            pass
-        return True
+        from .UI.Library_Modules.library_safety_helpers import cancel_local_ingest_job_in_registry
+        return cancel_local_ingest_job_in_registry(getattr(self, "library_ingest_jobs", None), getattr(self, "_ingest_parsed_payloads", None), self._top_up_ingest_parse_pool, job_id)
 
     def _top_up_ingest_parse_pool(self) -> None:
         """Submit ``QUEUED`` jobs to the parse pool up to the worker cap.
