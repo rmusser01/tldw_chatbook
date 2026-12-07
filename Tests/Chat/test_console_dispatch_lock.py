@@ -425,3 +425,88 @@ def test_an_acquire_that_loses_every_inode_race_is_contention_not_fail_open(
     monkeypatch.undo()
     assert other.acquire(REPLY) is True  # nothing was left held
     other.release(REPLY)
+
+
+def test_contended_acquire_followed_by_oserror_does_not_log_fail_open(
+    tmp_path, monkeypatch
+) -> None:
+    """When attempt 0 hits contention and attempt 1 hits OSError, acquire returns False without warning."""
+    import builtins
+
+    from loguru import logger
+    import portalocker
+
+    db = _db(tmp_path)
+    locks = ConsoleDispatchLocks(db)
+    calls = {"open": 0}
+    real_open = builtins.open
+
+    def flaky_open(file, *args, **kwargs):
+        if str(file).startswith(str(tmp_path)):
+            calls["open"] += 1
+            if calls["open"] >= 2:
+                raise OSError("transient dir error")
+        return real_open(file, *args, **kwargs)
+
+    def always_locked(_handle, _flags):
+        raise portalocker.exceptions.AlreadyLocked("contended")
+
+    monkeypatch.setattr(builtins, "open", flaky_open)
+    monkeypatch.setattr(portalocker, "lock", always_locked)
+    messages: list[str] = []
+    sink = logger.add(lambda message: messages.append(str(message)), level="WARNING")
+    try:
+        assert locks.acquire(REPLY) is False
+    finally:
+        logger.remove(sink)
+    assert not locks.holds(REPLY)
+    assert not [m for m in messages if "Keyed liveness lock unavailable" in m]
+
+
+def test_release_unowned_dispatch_locks_works_with_lock_free_store(tmp_path) -> None:
+    """``release_unowned_dispatch_locks`` uses ``_store_guard`` like every sibling helper."""
+    from tldw_chatbook.Chat.console_dispatch_repository import (
+        acquire_dispatch_lock,
+        release_unowned_dispatch_locks,
+    )
+
+    db = _db(tmp_path)
+    store = SimpleNamespace(
+        persistence=SimpleNamespace(db=db),
+        _dispatch_recoveries_by_session={},
+    )
+    assert acquire_dispatch_lock(store, "reply-lock-free")
+    release_unowned_dispatch_locks(store)
+    assert store._console_dispatch_locks.held_ids() == ()
+
+
+@pytest.mark.asyncio
+async def test_discard_dispatch_recovery_cancellation_releases_claimed_lock() -> None:
+    """Cancelling ``discard_dispatch_recovery`` mid-prerequisite releases the claim and OS lock."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+
+    released: list[tuple[str, str]] = []
+    claimed = SimpleNamespace(
+        assistant_message_id="reply-cancel",
+        preparation_id="prep-1",
+        checkpoint=None,
+        queue_entry_id=None,
+    )
+    store = SimpleNamespace(
+        claim_dispatch_recovery_action=lambda _sid, _act: claimed,
+        release_dispatch_recovery_action=lambda sid, mid: released.append((sid, mid)),
+    )
+    controller = object.__new__(ConsoleChatController)
+    controller.store = store
+    controller._recovery_has_live_postcommit_continuation = lambda _sid, _rec: True
+    controller.resume_durable_postcommit = AsyncMock(
+        side_effect=asyncio.CancelledError()
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await controller.discard_dispatch_recovery("sess-1")
+
+    assert released == [("sess-1", "reply-cancel")]
