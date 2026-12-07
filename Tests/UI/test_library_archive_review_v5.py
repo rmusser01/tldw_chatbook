@@ -132,7 +132,7 @@ async def test_cancelled_change_keeps_busy_until_completion_and_retains_receipt(
         await asyncio.wait_for(asyncio.shield(recovery._change_task), 3)
     assert not recovery.busy
     assert recovery.receipt_versions == {"c": 3}
-    assert recovery.receipt_copy == "Archived 1 conversation(s)."
+    assert recovery.receipt_copy == "Archived 1 conversation."
     assert reloads == ([] if navigate else [(1, "")])
     if navigate:
         assert len(paints) == paint_count

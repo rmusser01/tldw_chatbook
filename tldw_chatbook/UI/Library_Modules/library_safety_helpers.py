@@ -209,7 +209,7 @@ def humanize_collections_error(reason: str | None) -> str:
 def list_linkable_local_notes(app: Any, *, limit: int = 6) -> tuple[tuple[str, str], ...]:
     """Return up to ``limit`` recent local ``(note_id, title)`` pairs for quick linking."""
     try:
-        notes_db = app.chacha_notes_db
+        notes_db = app.chachanotes_db
     except AttributeError:
         return ()
     if notes_db is None or not hasattr(notes_db, "list_notes"):
@@ -239,7 +239,7 @@ def load_more_library_notes_trash(screen: Any) -> None:
         getattr(screen, "_library_notes_trash_limit", LIBRARY_NOTES_TRASH_PAGE_SIZE)
         or LIBRARY_NOTES_TRASH_PAGE_SIZE
     )
-    setattr(screen, "_library_notes_trash_limit", current + LIBRARY_NOTES_TRASH_PAGE_SIZE)
+    screen._library_notes_trash_limit = current + LIBRARY_NOTES_TRASH_PAGE_SIZE
     controller = getattr(screen, "_notes_controller", None)
     refresh = getattr(controller, "_refresh_library_notes_trash", None)
     if callable(refresh):

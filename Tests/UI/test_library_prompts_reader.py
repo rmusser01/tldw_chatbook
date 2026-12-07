@@ -1068,7 +1068,24 @@ async def test_mixin_enable_refuses_absent_target_and_replaced_source(tmp_path):
             )
             screen.query_one("#library-prompt-insert-console", Button).press()
             await pilot.pause()
-            assert "Open Console once" in app.notify.call_args.args[0]
+            from tldw_chatbook.UI.Navigation.pending_handoff_store import (
+                ConsoleMixinEnableRequest,
+                HandoffChannel,
+            )
+
+            # LIB-23: when Console has not been visited yet, stage with the
+            # __initial__ sentinel and open Console instead of refusing.
+            initial_claim = app.pending_handoffs.claim(
+                HandoffChannel.CONSOLE_PROMPT_INSERT
+            )
+            assert (
+                initial_claim is not None
+                and type(initial_claim.value) is ConsoleMixinEnableRequest
+                and initial_claim.value.target_session_id == "__initial__"
+            )
+            assert host.seen_routes == ["chat"]
+            app.pending_handoffs.acknowledge(initial_claim)
+            host.seen_routes.clear()
             app.console_prompt_target_projection = lambda: (
                 ConsolePromptTargetProjection(
                     "chat", fingerprint_system_text(""), "incarnation", 0
@@ -1076,10 +1093,6 @@ async def test_mixin_enable_refuses_absent_target_and_replaced_source(tmp_path):
             )
             screen.query_one("#library-prompt-insert-console", Button).press()
             await pilot.pause()
-            from tldw_chatbook.UI.Navigation.pending_handoff_store import (
-                ConsoleMixinEnableRequest,
-                HandoffChannel,
-            )
 
             claim = app.pending_handoffs.claim(HandoffChannel.CONSOLE_PROMPT_INSERT)
             assert claim is not None and type(claim.value) is ConsoleMixinEnableRequest

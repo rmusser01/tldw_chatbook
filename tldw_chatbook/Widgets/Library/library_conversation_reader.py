@@ -358,9 +358,7 @@ class LibraryConversationReader(Vertical):
                 classes="library-canvas-action",
                 compact=True,
             )
-            # LIB-24: "Use as source" already links into the active workspace in
-            # one undoable step; hide the redundant duplicate button visually.
-            link.display = False
+            link.display = self._workspace_link_offered()
             yield link
             # (task-32107) The receipt for the membership "Use as source"
             # just wrote, and its inverse. Workspace membership decides what
@@ -743,7 +741,7 @@ class LibraryConversationReader(Vertical):
             button.disabled = not state.loaded_actions_eligible
         blocked_reason.update(self._blocked_reason_line())
         blocked_reason.display = bool(self._blocked_reason_line())
-        link.display = False
+        link.display = self._workspace_link_offered()
         receipt_workspace = self._workspace_link_receipt()
         receipt.update(
             f"✓ linked · {receipt_workspace} · this conversation can now "
