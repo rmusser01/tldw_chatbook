@@ -285,6 +285,12 @@
     text-style: bold;
 }
 
+#personas-library-tag.roleplay-items-tag-active:focus {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold reverse underline;
+}
+
 /* Frame slice B2b (RP-062): the search placeholder and typed text at AA,
    painted on every measurable theme by Tests/UI/test_theme_contrast.py.
    Textual paints the placeholder $text-disabled, under 4.5:1 on all 89

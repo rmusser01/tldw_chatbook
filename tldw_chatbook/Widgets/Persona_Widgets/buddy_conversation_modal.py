@@ -183,7 +183,6 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
         self.set_class(self.size.height <= 24, "compact")
 
     def on_mount(self) -> None:
-        super().on_mount()
         self.query_one("#buddy-conversation-body", VerticalScroll).anchor()
         self._set_poll_interval(self._POLL_ACTIVE_SECONDS)
         self.call_after_refresh(self.refresh_projection)
@@ -208,31 +207,40 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
         """Timer entry point: a change-gated projection poll (task-10)."""
         self.refresh_projection(force=False)
 
-    def _assistant_speaker_name(self, session: Any) -> str:
-        """Resolve the bound session's Persona or Character display name."""
+    def _assistant_speaker_name(self, session: Any, *, force: bool = False) -> str:
+        """Resolve the bound session's Persona or Character display name (cached)."""
         kind = getattr(session, "assistant_kind", None)
+        assistant_id = getattr(session, "assistant_id", None)
+        assistant_name = getattr(session, "assistant_name", None)
+        character_name = getattr(session, "character_name", None)
+        cache_key = (kind, assistant_id, assistant_name, character_name)
+        cached = getattr(self, "_assistant_speaker_cache", None)
+        if not force and cached is not None and cached[0] == cache_key:
+            return cached[1]
+        label = "Assistant"
         if kind == "character":
-            name = str(getattr(session, "character_name", None) or "").strip()
+            name = str(character_name or "").strip()
             if name:
-                return name
+                label = name
         elif kind == "persona":
-            name = str(getattr(session, "assistant_name", None) or "").strip()
+            name = str(assistant_name or "").strip()
             if name:
-                return name
-            assistant_id = getattr(session, "assistant_id", None)
-            service = getattr(
-                self.coordinator.app, "local_character_persona_service", None
-            )
-            if assistant_id and service is not None:
-                try:
-                    record = service.get_persona_profile(assistant_id)
-                    if isinstance(record, dict) and not record.get("deleted"):
-                        resolved = str(record.get("name") or "").strip()
-                        if resolved:
-                            return resolved
-                except Exception:  # noqa: BLE001 - fall back to Assistant label
-                    pass
-        return "Assistant"
+                label = name
+            else:
+                service = getattr(
+                    self.coordinator.app, "local_character_persona_service", None
+                )
+                if assistant_id and service is not None:
+                    try:
+                        record = service.get_persona_profile(assistant_id)
+                        if isinstance(record, dict) and not record.get("deleted"):
+                            resolved = str(record.get("name") or "").strip()
+                            if resolved:
+                                label = resolved
+                    except Exception:  # noqa: BLE001 - fall back to Assistant label
+                        pass
+        self._assistant_speaker_cache = (cache_key, label)
+        return label
 
     def refresh_projection(self, *, force: bool = True) -> None:
         """Re-render the projection.
@@ -281,7 +289,9 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
             coordinator.voice_control(self) if self.allow_voice else ("idle", None)
         )
         assistant_speaker = (
-            self._assistant_speaker_name(session) if available else "Assistant"
+            self._assistant_speaker_name(session, force=force)
+            if available
+            else "Assistant"
         )
         gate_key = (
             available,
@@ -598,7 +608,6 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
         self.coordinator.close_voice(self)
         if self._timer is not None:
             self._timer.stop()
-        super().on_unmount()
 
     def dismiss_safe_once(self, result: object) -> bool:
         if self.is_mounted:

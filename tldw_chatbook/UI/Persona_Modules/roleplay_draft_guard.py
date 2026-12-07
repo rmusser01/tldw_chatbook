@@ -112,8 +112,13 @@ async def confirm_roleplay_drafts(screen: PersonasScreen, ask: AskPrompt) -> boo
             + snapshot.inflight_save_domains
         )
     )
+    can_save = not (
+        snapshot.entry_edits_dirty
+        or snapshot.policy_rules_dirty
+        or snapshot.portrait_performance_dirty
+    )
     try:
-        choice = await ask(RoleplayDraftNavigationDialog(domains))
+        choice = await ask(RoleplayDraftNavigationDialog(domains, can_save=can_save))
     except Exception:  # noqa: BLE001 - broken presentation fails closed
         logger.opt(exception=True).warning(
             "Could not present aggregate Roleplay navigation guard"
@@ -140,6 +145,8 @@ async def confirm_roleplay_drafts(screen: PersonasScreen, ask: AskPrompt) -> boo
             *screen.query(PersonaProfileEditorWidget),
         ):
             editor.discard_unsaved_form()
+            if isinstance(editor, PersonasCharacterEditorWidget):
+                editor.discard_unsaved_attachment()
         for detail in (
             *screen.query(PersonasDictionaryDetailWidget),
             *screen.query(PersonasLoreDetailWidget),

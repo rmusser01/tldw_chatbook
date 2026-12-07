@@ -177,7 +177,6 @@ class PetdexImportReviewDialog(
         return self._review_closed or self._pruning or self._closing
 
     def on_mount(self) -> None:
-        super().on_mount()
         self._sync()
 
     def _current(self) -> bool:
@@ -588,7 +587,6 @@ class PetdexImportReviewDialog(
         self.dismiss_safe_once(None)
 
     def on_unmount(self) -> None:
-        super().on_unmount()
         self._review_closed = True
         self._cancel_event.set()
         self._preview_generation += 1

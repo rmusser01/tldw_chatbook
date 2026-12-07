@@ -52,7 +52,7 @@ class PersonasPreviewPane(Vertical):
     BUNDLED_CSS = """
     PersonasPreviewPane { height: auto; max-height: 60%; }
     PersonasPreviewPane #personas-preview-toggle { width: 100%; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
-    PersonasPreviewPane #personas-preview-body { height: auto; }
+    PersonasPreviewPane #personas-preview-body { height: auto; max-height: 1fr; }
     PersonasPreviewPane #personas-preview-status { height: 1; min-height: 1; }
     PersonasPreviewPane #personas-preview-provider { height: auto; min-height: 1; color: $text-muted; }
     PersonasPreviewPane #personas-preview-transcript { height: auto; max-height: 10; min-height: 2; }
@@ -159,7 +159,11 @@ class PersonasPreviewPane(Vertical):
                     )
 
     def on_mount(self) -> None:
-        self.query_one("#personas-preview-body").display = False
+        body = self.query_one("#personas-preview-body", VerticalScroll)
+        body.display = False
+        body.add_class("h-auto")
+        # ds-runtime: bound preview body scroll area inside max-height: 60% container.
+        body.styles.max_height = "1fr"
         self.query_one("#personas-preview-greeting-row").display = False
         self._sync_action_bar_wrap()
 

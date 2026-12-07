@@ -4644,6 +4644,7 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
                     await self.character_handler.refresh_character_list()
                     if (
                         actor_id is not None
+                        and self._local_character_actions_allowed()
                         and self._aggregate_roleplay_draft_snapshot().is_clean
                     ):
                         db = self._character_db()
@@ -4654,8 +4655,15 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
                             if db is not None
                             else None
                         )
-                        name = str((card or {}).get("name") or "Unnamed")
-                        await self._select_character(str(actor_id), name)
+                        if (
+                            self.is_attached
+                            and self.state.active_mode == "characters"
+                            and self._local_character_actions_allowed()
+                            and self._aggregate_roleplay_draft_snapshot().is_clean
+                        ):
+                            await self._select_character(
+                                str(actor_id), str((card or {}).get("name") or "Unnamed")
+                            )
             elif actor_kind == "persona":
                 if self.state.active_mode == "personas":
                     await _wait_unless_superseded(self._refresh_profile_rows_worker())
@@ -4664,8 +4672,15 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
                         and self._aggregate_roleplay_draft_snapshot().is_clean
                     ):
                         record = await self._fetch_profile_record(str(actor_id))
-                        name = str((record or {}).get("name") or "Unnamed")
-                        await self._select_profile(str(actor_id), name)
+                        if (
+                            self.is_attached
+                            and self.state.active_mode == "personas"
+                            and self._aggregate_roleplay_draft_snapshot().is_clean
+                        ):
+                            await self._select_profile(
+                                str(actor_id),
+                                str((record or {}).get("name") or "Unnamed"),
+                            )
         except Exception:
             errors.append("actor_pack_import_refresh_failed")
 
@@ -5269,6 +5284,8 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
         if service is None:
             self._notify("Dictionaries service is not configured.", "error")
             return
+        if self._dictionary_settings_save_inflight:
+            return
         entity_id = self.state.selected_entity_id
         completion: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self._dictionary_settings_save_completion = completion
@@ -5282,15 +5299,19 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
                     expected_version=self._selected_dictionary_version,
                 )
             except ConflictError:
-                detail.set_status(
-                    "Save failed: the dictionary changed since it was loaded. Reselect and try again."
-                )
+                msg = "Save failed: the dictionary changed since it was loaded. Reselect and try again."
+                if detail.is_attached and not detail._pruning and self.state.selected_entity_id == entity_id:
+                    detail.set_status(msg)
+                else:
+                    self._notify(msg, "error")
                 return
             except Exception as exc:
-                logger.opt(exception=True).warning(
-                    f"Could not save dictionary {entity_id}."
-                )
-                detail.set_status(f"Save failed: {exc}")
+                logger.opt(exception=True).warning(f"Could not save dictionary {entity_id}.")
+                msg = f"Save failed: {exc}"
+                if detail.is_attached and not detail._pruning and self.state.selected_entity_id == entity_id:
+                    detail.set_status(msg)
+                else:
+                    self._notify(msg, "error")
                 return
             finally:
                 self._dictionary_settings_save_inflight = False
@@ -12430,7 +12451,7 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
             editor = self.query_one(PersonasCharacterEditorWidget)
         except QueryError:
             return
-        editor._character_data.pop("image", None)
+        editor._character_data["image"] = None
         editor._character_data.pop("avatar", None)
         self._note_actor_pack_portrait_change()
         editor._mark_dirty()
@@ -13824,7 +13845,7 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
         self, path: Path, *, intent: tuple[int, int]
     ) -> None:
         """Import one exported Persona JSON payload via the persona scope service."""
-        service = self._persona_scope_service()
+        service = getattr(self.app_instance, "character_persona_scope_service", None)
         if service is None:
             self._notify("Persona import is unavailable.", "error")
             return
@@ -13844,6 +13865,14 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
         mode = self.persona_handler.current_mode()
         try:
             if mode == "local":
+                raw_rules = payload.get("policy_rules")
+                parsed_rules = None
+                if isinstance(raw_rules, list) and raw_rules:
+                    from ...tldw_api.character_persona_schemas import PersonaPolicyRule
+
+                    parsed_rules = [
+                        PersonaPolicyRule.model_validate(rule) for rule in raw_rules
+                    ]
                 request = LocalPersonaProfileCreate(
                     name=persona_name,
                     description=payload.get("description"),
@@ -13851,6 +13880,7 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
                     system_prompt=payload.get("system_prompt"),
                     is_active=bool(payload.get("is_active", True)),
                     personality_traits=str(payload.get("personality_traits") or ""),
+                    policy_rules=parsed_rules,
                 )
             else:
                 request = PersonaProfileCreate(
@@ -13869,27 +13899,13 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
         created_dict = dict(created) if isinstance(created, Mapping) else {}
         created_id = str(created_dict.get("id") or "")
         created_name = str(created_dict.get("name") or persona_name)
-        raw_rules = payload.get("policy_rules")
-        if mode == "local" and created_id and isinstance(raw_rules, list) and raw_rules:
-            set_rules = getattr(service, "set_persona_policy_rules", None)
-            if callable(set_rules):
-                try:
-                    await set_rules(created_id, raw_rules, mode="local")
-                except Exception:
-                    logger.opt(exception=True).warning(
-                        "Imported persona but could not apply policy rules."
-                    )
         try:
             profiles = await self.persona_handler.refresh_persona_list()
             self._profiles = [dict(r) for r in (profiles or [])]
         except Exception:
             pass
         if created_id and await self._land_import("persona", created_id, created_name, intent):
-            self._notify(
-                frame_state.imported_toast(created_name, "persona"),
-                "information",
-                timeout=8.0,
-            )
+            self._notify(frame_state.imported_toast(created_name), "information", timeout=8.0)
         else:
             self._notify(
                 frame_state.import_landed_toast(created_name, "persona"),
@@ -15765,8 +15781,7 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
                     logger.warning("Character save failed (category=conflict).")
                     if current:
                         self._notify(
-                            "Save conflict: this character changed elsewhere. "
-                            "Reload or save again to overwrite.",
+                            "Save conflict: this character changed elsewhere. Reload and try again.",
                             "error",
                         )
                 else:
@@ -16577,7 +16592,11 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
         self.run_worker(self._confirm_then_run(continuation), group="personas-guard")
 
     def _discard_subform_drafts(self) -> None:
-        """Reset Dictionary/Lore subforms, Policy Rules inputs, and Portrait drafts."""
+        """Reset Character/Dictionary/Lore subforms, Policy Rules, and Portrait drafts."""
+        char_editor = self._ready_center_view("character-editor")
+        if isinstance(char_editor, PersonasCharacterEditorWidget):
+            char_editor.discard_unsaved_form()
+            char_editor.discard_unsaved_attachment()
         dict_detail = self._ready_center_view("dictionary-detail")
         if isinstance(dict_detail, PersonasDictionaryDetailWidget):
             dict_detail.discard_unsaved_settings()

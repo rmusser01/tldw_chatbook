@@ -87,7 +87,6 @@ class ConversationAttachPicker(SafeModalDismissMixin, ModalScreen[str | None]):
                 )
 
     def on_mount(self) -> None:
-        super().on_mount()
         self._populate(self._conversations)
 
     def _sync_confirm_button(self) -> None:
