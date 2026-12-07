@@ -1979,16 +1979,35 @@ async def test_a_users_move_while_the_media_page_loads_is_kept_when_it_arrives(
                     "The click missed the Library grip."
                 )
             else:
+                pre_focus_entry_armed: list[tuple[object, bool]] = []
                 if gesture == "search-click-ahead-of-its-mouse-down":
                     monkeypatch.setattr(
                         type(screen),
                         "on_mouse_down",
                         lambda self, event: late_mouse_downs.append(event),
                     )
+
+                    def observe_click_focus(self, widget, *args, **kwargs):
+                        pre_focus_entry_armed.append(
+                            (widget, self._library_pending_list_entry_focus)
+                        )
+                        return set_focus(self, widget, *args, **kwargs)
+
+                    monkeypatch.setattr(type(screen), "set_focus", observe_click_focus)
                 await _until_hittable(screen, pilot, "#library-search-input")
                 assert await pilot.click("#library-search-input"), (
                     "The click missed the search box."
                 )
+                if gesture == "search-click-ahead-of-its-mouse-down":
+                    search_focus_events = [
+                        armed
+                        for widget, armed in pre_focus_entry_armed
+                        if getattr(widget, "id", None) == "library-search-input"
+                    ]
+                    assert search_focus_events == [False], (
+                        "get_focusable_widget_at must disarm Media entry focus "
+                        f"before set_focus/on_descendant_focus: {pre_focus_entry_armed!r}"
+                    )
             await _wait_for_condition(
                 pilot,
                 lambda: screen.focused is not None

@@ -7661,21 +7661,19 @@ class LibraryMediaController:
                 # Not when this restores a first row that held focus: the
                 # repaint removed that row and Textual's reset moved focus,
                 # so what holds it now is not the user's choice.
-                if (
-                    not restores_focused_control
-                    and not self._media_state.first_row_landing_owed
-                    and self._library_focus_is_held()
+                on_media_list = (
+                    self.is_attached and self._media_state.view == "list"
+                    and self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
+                )
+                if not restores_focused_control and (
+                    not on_media_list
+                    or (not self._media_state.first_row_landing_owed and self._library_focus_is_held())
                 ):
                     return
                 self._focus_library_control(focus_identity)
-                focused = self.focused
                 if (
-                    self.is_attached and not controller.loading
-                    and not self._library_pending_list_entry_focus
-                    and self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
-                    and self._media_state.view == "list"
-                    and not self.query(".library-media-row")
-                    and (focused is None or not focused.is_attached)
+                    on_media_list and not controller.loading and not self._library_pending_list_entry_focus
+                    and not self.query(".library-media-row") and not self._library_focus_is_held()
                 ):
                     # TASK-43527: a settled page with no row has no row 0 to
                     # focus. When nothing holds focus (the entry gave up on a
