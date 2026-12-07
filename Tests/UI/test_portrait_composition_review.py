@@ -291,3 +291,107 @@ async def test_retirement_under_cover_keeps_cover_and_removes_stale_review_on_re
         await pilot.pause()
         await pilot.pause()
         assert review not in app.screen_stack
+
+
+@pytest.mark.asyncio
+async def test_composition_review_footer_docked_across_viewports():
+    from textual.containers import VerticalScroll
+
+    recipe, frames = fixture_frames()
+    app = ReviewApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        review = api().PortraitCompositionReview(frames, recipe, lambda: True)
+        await app.push_screen(review)
+        await pilot.pause()
+        await review.wait_for_render()
+
+        assert review.SAFE_MODAL_CONTENT == "#portrait-pairs-dialog"
+        assert review.query_one(review.SAFE_MODAL_CONTENT) is not None
+        body = review.query_one(".portrait-pairs-body", VerticalScroll)
+        close_btn = review.query_one("#portrait-pairs-close", Button)
+        assert body not in close_btn.ancestors
+
+        for size in ((72, 24), (80, 24), (100, 30), (120, 40)):
+            await pilot.resize_terminal(*size)
+            await pilot.pause()
+            assert (
+                close_btn.region.y >= 0 and close_btn.region.bottom <= app.size.height
+            ), f"Close button off-screen at {size}: {close_btn.region}"
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert review._retired and review not in app.screen_stack
+
+
+@pytest.mark.asyncio
+async def test_composition_review_pan_focus_guard_fast_pan_clamp_overview_and_labels():
+    from textual.widgets import Input
+
+    recipe, frames = fixture_frames()
+    app = ReviewApp()
+    async with app.run_test(size=(48, 28)) as pilot:
+        review = api().PortraitCompositionReview(frames, recipe, lambda: True)
+        await app.push_screen(review)
+        await pilot.pause()
+        await review.wait_for_render()
+
+        labels_text = str(review.query_one("#portrait-pairs-labels", Static).renderable)
+        assert "Blink rest | Blink small | Blink open" in labels_text
+        assert "blink_rest" not in labels_text
+
+        pan_x = review.query_one("#portrait-pairs-x", Input)
+        pan_y = review.query_one("#portrait-pairs-y", Input)
+        assert pan_x.disabled and pan_y.disabled
+        assert pan_x.tooltip == "Switch to native crop view to pan."
+        assert pan_y.tooltip == "Switch to native crop view to pan."
+
+        # Switch to mouth detail: Pan inputs enable and crop readout is humanized.
+        review.query_one("#portrait-pairs-region", Select).value = "mouth"
+        await pilot.pause()
+        await review.wait_for_render()
+        assert not pan_x.disabled and not pan_y.disabled
+        assert pan_x.tooltip is None and pan_y.tooltip is None
+        bounds_text = str(review.query_one("#portrait-pairs-bounds", Static).renderable)
+        assert bounds_text.startswith("Crop: x=")
+        assert "review raster" not in bounds_text
+
+        # When canvas is NOT focused, arrow / hjkl / fast-pan keys must not pan.
+        review.query_one("#portrait-pairs-close", Button).focus()
+        await pilot.pause()
+        await pilot.press("right", "l", "L", "shift+right")
+        await pilot.pause()
+        assert review._pan == (0, 0)
+
+        # When canvas IS focused, fast-pan moves 10px and clamps at real max bounds.
+        canvas = review.query_one("#portrait-pairs-canvas", Static)
+        canvas.focus()
+        await pilot.pause()
+        # Use a small synthetic box via pan_bounds to verify clamping with zero overshoot.
+        max_x, max_y = api().pan_bounds(recipe, "mouth", review._canvas_box())
+        # Force a smaller box if current canvas fits entire 20x16 mouth crop.
+        if max_x == 0:
+            await pilot.resize_terminal(16, 20)
+            await pilot.pause()
+            await review.wait_for_render()
+            max_x, max_y = api().pan_bounds(recipe, "mouth", review._canvas_box())
+        assert max_x > 0
+        await pilot.press("L", "L", "L")
+        await pilot.pause()
+        assert review._pan[0] == max_x
+        # Pressing left once immediately moves back by 1 (no dead overshoot).
+        await pilot.press("left")
+        await pilot.pause()
+        assert review._pan[0] == max_x - 1
+        if max_y > 0:
+            await pilot.press("down")
+            await pilot.pause()
+            assert review._pan[1] == 1
+            await pilot.press("J", "J")
+            await pilot.pause()
+            assert review._pan[1] == max_y
+            await pilot.press("up")
+            await pilot.pause()
+            assert review._pan[1] == max_y - 1
+
+        review.retire()
+        await pilot.pause()

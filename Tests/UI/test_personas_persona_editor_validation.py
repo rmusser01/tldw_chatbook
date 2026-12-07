@@ -85,10 +85,8 @@ async def test_validate_returns_typed_findings():
         assert findings == [("personas-editor-name", "required", "error")]
 
 
-async def test_footer_still_shows_name_required_substring():
-    """Backward-compat: the existing 'name: required' substring assertion in
-    test_persona_profile_widgets.py must keep matching the new
-    '<field_id>: <message>' rendering."""
+async def test_footer_shows_human_name_required_label():
+    """Validation footer renders human field labels, never raw DOM IDs."""
     app = _Host()
     async with app.run_test() as pilot:
         ed = app.query_one(PersonaProfileEditorWidget)
@@ -97,7 +95,9 @@ async def test_footer_still_shows_name_required_substring():
         await pilot.click("#personas-editor-save")
         await pilot.pause()
         validation = ed.query_one("#personas-editor-validation", Static)
-        assert "name: required" in str(validation.renderable)
+        rendered = str(validation.renderable)
+        assert "Validation errors:\nName: required" in rendered
+        assert "personas-editor-name" not in rendered
     assert app.saves == []
 
 
@@ -159,4 +159,6 @@ async def test_blank_new_form_does_not_mark_name_invalid_before_interaction():
         name_input.value = ""
         await _settle(pilot)
         assert row.has_class("is-invalid")
-        assert "personas-editor-name: required" in str(validation.renderable)
+        rendered = str(validation.renderable)
+        assert "Validation errors:\nName: required" in rendered
+        assert "personas-editor-name" not in rendered

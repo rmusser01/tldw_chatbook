@@ -8,6 +8,7 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Button, Static
 
+from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
 from tldw_chatbook.Actor_Packs.importer import ActorPackImportService
 from tldw_chatbook.Actor_Packs.repository import ActorPackRepository
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
@@ -25,7 +26,9 @@ FIXTURE = (
 )
 
 
-class _ReviewApp(App[None]):
+class _ReviewApp(ConsolidatedCSSApp[None]):
+    CSS_PATH = str(BUNDLED_STYLESHEET)
+
     def compose(self) -> ComposeResult:
         yield Button("Open", id="open")
 
@@ -77,9 +80,24 @@ async def test_review_is_scrollable_visible_and_action_specific(
         assert "Not included" in str(
             app.screen.query_one("#actor-pack-import-visuals", Static).renderable
         )
-        assert "No warnings" in str(
-            app.screen.query_one("#actor-pack-import-warnings", Static).renderable
-        )
+        # RP-29: empty Warnings and Changes sections are hidden when empty.
+        assert not app.screen.query_one("#actor-pack-import-warnings", Static).display
+        assert not app.screen.query_one(
+            "#actor-pack-import-warnings-heading", Static
+        ).display
+        assert not app.screen.query_one(
+            "#actor-pack-import-differences", Static
+        ).display
+        assert not app.screen.query_one(
+            "#actor-pack-import-differences-heading", Static
+        ).display
+        # RP-29: "Expressions & artwork" replaces "Visual effects".
+        headings = [
+            str(h.renderable)
+            for h in app.screen.query(".actor-pack-import-heading")
+        ]
+        assert "Expressions & artwork" in headings
+        assert "Visual effects" not in headings
 
 
 @pytest.mark.asyncio
@@ -98,8 +116,39 @@ async def test_untrusted_actor_text_is_rendered_as_plain_text(review_material) -
         details = app.screen.query_one("#actor-pack-import-actor-fields", Static)
         assert "[bold]Danger[/bold]" in str(details.renderable)
         assert "\\u001b" in str(details.renderable)
+        assert app.screen.query_one("#actor-pack-import-warnings", Static).display
         warnings = app.screen.query_one("#actor-pack-import-warnings", Static)
         assert "[link=https://example.invalid]" in str(warnings.renderable)
+
+
+@pytest.mark.asyncio
+async def test_humanized_field_labels_replace_internal_json_keys(
+    review_material,
+) -> None:
+    """RP-29: Actor Pack review shows human labels instead of raw JSON keys."""
+    review, preview = review_material
+    labeled = dataclasses.replace(
+        review,
+        actor_fields=(
+            ("name", "Detective Sam"),
+            ("first_mes", "Step inside."),
+            ("mes_example", "Sam: Welcome."),
+            ("system_prompt", "Stay sharp."),
+        ),
+    )
+    app = _ReviewApp()
+    async with app.run_test() as pilot:
+        app.push_screen(ActorPackImportReviewDialog(labeled, preview))
+        await pilot.pause()
+        rendered = str(
+            app.screen.query_one("#actor-pack-import-actor-fields", Static).renderable
+        )
+        assert "Opening greeting: Step inside." in rendered
+        assert "Example dialogue: Sam: Welcome." in rendered
+        assert "System prompt: Stay sharp." in rendered
+        assert "first_mes" not in rendered
+        assert "mes_example" not in rendered
+        assert "system_prompt" not in rendered
 
 
 @pytest.mark.asyncio

@@ -18,9 +18,7 @@ from textual.widgets import OptionList
 from textual.widgets.option_list import Option
 
 from ...UI.Persona_Modules import roleplay_frame_state as frame_state
-from .personas_messages import (
-    PersonaEntityKind,
-)
+from .personas_messages import PersonaEntityKind
 
 logger = logger.bind(module="PersonasLibraryPane")
 
@@ -573,7 +571,7 @@ class RoleplayItemList(OptionList):
         self.toggle_mark(option_id)
 
     def on_mouse_move(self, event: events.MouseMove) -> None:
-        """Hover tooltip: "Click to mark" on the mark column, the full name on a cut one."""
+        """Hover tooltip: mark/unmark on gutter, full name on a cut row."""
         index = event.style.meta.get("option")
         offset = event.get_content_offset(self)
         key: tuple[str, ...] | None = None
@@ -581,7 +579,9 @@ class RoleplayItemList(OptionList):
         if index is not None and offset is not None and 0 <= index < self.option_count:
             option_id = str(self.get_option_at_index(index).id)
             if offset.x in frame_state.gutter_mark_columns():
-                key, tip = ("mark",), Content("Click to mark")
+                marked = option_id in self._marked.get(self._kind, {})
+                label = "Click to unmark" if marked else "Click to mark"
+                key, tip = ("mark", label), Content(label)
             else:
                 prompt = self._prompts.get(option_id)
                 row = self._rows.get(option_id)

@@ -60,6 +60,7 @@ class BuddySpeechControls(Vertical):
                 "Confirm speech",
                 id="buddy-speech-confirm",
                 compact=True,
+                tooltip="Review and confirm your TTS destination before Buddy speaks responses aloud.",
                 classes="buddy-speech-controls-button",
             )
 
@@ -69,27 +70,7 @@ class BuddySpeechControls(Vertical):
 
     def refresh_state(self) -> None:
         state = self.coordinator.queue.state
-        status = self.coordinator.notice or state.error
-        if state.input_active:
-            status = "Microphone active; speech waits"
-        if not status:
-            status = (
-                "Speech muted"
-                if state.muted
-                else "Speech paused · Resume restarts this update"
-                if state.paused
-                else f"Speaking: {state.current_title}"
-                if state.current_title
-                else "Buddy speech enabled"
-                if self.coordinator.enabled
-                else "Buddy speech is off"
-            )
-        # TASK-35028: the queue state rarely moves, so an unchanged poll
-        # tick must not repaint (and re-layout) the height:auto line.
-        if status != self._last_speech_status:
-            self._last_speech_status = status
-            self.query_one("#buddy-speech-status", Static).update(status)
-        self.query_one("#buddy-speech-actions").display = bool(
+        active = bool(
             self.coordinator.enabled
             or self.coordinator.needs_consent
             or state.current_title
@@ -100,14 +81,49 @@ class BuddySpeechControls(Vertical):
             or state.muted
             or state.input_active
         )
+        status = self.coordinator.notice or state.error
+        if state.input_active:
+            status = "Microphone active; speech waits"
+        if not status and active:
+            status = (
+                "Speech muted"
+                if state.muted
+                else "Speech paused · Resume restarts this update"
+                if state.paused
+                else f"Speaking: {state.current_title}"
+                if state.current_title
+                else "Buddy speech enabled"
+                if self.coordinator.enabled
+                else "Confirm speech playback destination to enable Buddy speech."
+            )
+        status_widget = self.query_one("#buddy-speech-status", Static)
+        status_widget.display = active
+        # TASK-35028: the queue state rarely moves, so an unchanged poll
+        # tick must not repaint (and re-layout) the height:auto line.
+        if active and status != self._last_speech_status:
+            self._last_speech_status = status
+            status_widget.update(status)
+        elif not active:
+            self._last_speech_status = None
+        self.query_one("#buddy-speech-actions").display = active
         pause = self.query_one("#buddy-speech-pause", Button)
         pause.label = "Resume" if state.paused else "Pause"
         pause.disabled = not self.coordinator.enabled or state.input_active
+        if state.input_active:
+            pause.tooltip = "Speech waits while the microphone is active."
+        elif not self.coordinator.enabled:
+            pause.tooltip = "Enable Buddy speech in Buddy Management to pause or resume."
+        else:
+            pause.tooltip = None
         self.query_one("#buddy-speech-mute", Button).label = (
             "Unmute" if state.muted else "Mute"
         )
-        self.query_one("#buddy-speech-skip", Button).disabled = not (
-            state.current_title or state.queued
+        skip = self.query_one("#buddy-speech-skip", Button)
+        skip.disabled = not (state.current_title or state.queued)
+        skip.tooltip = (
+            "Nothing is currently speaking or queued to skip."
+            if skip.disabled
+            else None
         )
         self.query_one(
             "#buddy-speech-confirm", Button

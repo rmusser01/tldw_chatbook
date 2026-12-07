@@ -92,8 +92,12 @@ async def test_three_explicit_requests_then_one_component_retry_without_activati
     assert await controller.handle(CharacterPerformanceRequested("generate"))
     assert len(calls) == 3
     assert controller.draft.staged_roles == FRAME_ROLES
+    assert controller.has_unsaved_draft() and controller.is_dirty()
     assert "3 image-edit requests" in disclosures[0]
     assert "test-reference-model" in disclosures[0]
+    character_name = db.get_character_card_by_id(character_id)["name"]
+    assert character_name in disclosures[0]
+    assert f"saved character {character_id}," not in disclosures[0]
     assert all(
         call.backend == "gemini" and call.model == cfg.gemini_image_default_model
         for call in calls

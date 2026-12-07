@@ -128,6 +128,46 @@ def capture_character_authority(
     )
 
 
+def _resolve_active_character_data(
+    db: Any,
+    session: ConsoleChatSession | None,
+    conversation_id: str | None,
+) -> dict[str, Any] | None:
+    """Best-effort resolution of the active character card dict (never raises)."""
+    if db is None:
+        return None
+    get_card = getattr(db, "get_character_card_by_id", None)
+    if not callable(get_card):
+        return None
+    character_id: int | None = None
+    if session is not None:
+        local_id_fn = getattr(session, "local_character_id", None)
+        if callable(local_id_fn):
+            try:
+                raw_id = local_id_fn()
+                if isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id > 0:
+                    character_id = raw_id
+            except Exception:  # noqa: BLE001 -- optional character lookup fails closed
+                character_id = None
+    if character_id is None and conversation_id:
+        get_conv = getattr(db, "get_conversation_by_id", None)
+        if callable(get_conv):
+            try:
+                conv = get_conv(conversation_id)
+                raw_id = conv.get("character_id") if isinstance(conv, Mapping) else None
+                if isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id > 0:
+                    character_id = raw_id
+            except Exception:  # noqa: BLE001 -- optional character lookup fails closed
+                character_id = None
+    if character_id is None:
+        return None
+    try:
+        card = get_card(character_id)
+    except Exception:  # noqa: BLE001 -- optional character lookup fails closed
+        return None
+    return dict(card) if isinstance(card, Mapping) else None
+
+
 def capture_prompt_transform_inputs(
     app: Any, session: ConsoleChatSession
 ) -> dict[str, Any]:
@@ -135,39 +175,62 @@ def capture_prompt_transform_inputs(
     conversation_id = session.persisted_conversation_id
     db = getattr(app, "chachanotes_db", None)
     dictionary_entries: tuple[Any, ...] = ()
+    dictionary_max_tokens: int | None = None
+    dictionary_strategy: str | None = None
     world_books: tuple[Any, ...] = ()
+    world_character_data: dict[str, Any] | None = None
     world_enabled = False
-    if db is not None and conversation_id:
+    char_data = _resolve_active_character_data(db, session, conversation_id)
+    if db is not None and (conversation_id or char_data is not None):
         try:
             from tldw_chatbook.Character_Chat import Chat_Dictionary_Lib as cdl
 
             dictionary_entries = tuple(
-                cdl.collect_active_chatdict_entries(db, conversation_id, None)
+                cdl.collect_active_chatdict_entries(db, conversation_id, char_data)
             )
+            if dictionary_entries:
+                (
+                    dictionary_max_tokens,
+                    dictionary_strategy,
+                ) = cdl.resolve_active_chatdict_settings(
+                    db, conversation_id, char_data
+                )
         except Exception:  # noqa: BLE001 -- optional prompt context fails closed
             dictionary_entries = ()
+            dictionary_max_tokens = None
+            dictionary_strategy = None
         try:
             from tldw_chatbook.Character_Chat.world_info_resolver import (
                 _collect_active_world_books,
             )
             from tldw_chatbook.config import get_cli_setting
 
-            books, _has_character_book = _collect_active_world_books(
-                db, conversation_id, None
+            books, has_character_book = _collect_active_world_books(
+                db, conversation_id, char_data
             )
             world_books = tuple(books)
+            if has_character_book and char_data is not None:
+                world_character_data = char_data
             world_enabled = bool(
                 get_cli_setting("character_chat", "enable_world_info", True)
             )
         except Exception:  # noqa: BLE001 -- optional prompt context fails closed
             world_books = ()
+            world_character_data = None
             world_enabled = False
-    return {
+    result: dict[str, Any] = {
         "conversation_id": conversation_id,
         "dictionary_entries": dictionary_entries,
         "world_books": world_books,
         "world_enabled": world_enabled,
     }
+    if dictionary_max_tokens is not None:
+        result["dictionary_max_tokens"] = dictionary_max_tokens
+    if dictionary_strategy is not None:
+        result["dictionary_strategy"] = dictionary_strategy
+    if world_character_data is not None:
+        result["world_character_data"] = world_character_data
+    return result
 
 
 def _empty_local_skill_context() -> dict[str, Any]:

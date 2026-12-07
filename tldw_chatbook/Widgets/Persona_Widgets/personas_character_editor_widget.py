@@ -21,7 +21,15 @@ from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from ...Character_Chat.character_generation import GENERATABLE_FIELDS
 from textual.timer import Timer
 from textual.widget import Widget
-from textual.widgets import Button, DataTable, Input, Label, Static, TextArea
+from textual.widgets import (
+    Button,
+    Collapsible,
+    DataTable,
+    Input,
+    Label,
+    Static,
+    TextArea,
+)
 
 from ...Character_Chat.world_book_manager import CHARACTER_WORLD_BOOKS_KEY
 from ...Chat.console_expression_state import EXPRESSION_IMAGE_STATES
@@ -124,6 +132,33 @@ class PersonasCharacterEditorWidget(Container):
         height: 2;
     }
 
+    PersonasCharacterEditorWidget #personas-char-editor-example-dialogue {
+        height: 2;
+    }
+
+    PersonasCharacterEditorWidget .personas-char-editor-field-hint {
+        height: auto;
+        color: $ds-text-muted;
+    }
+
+    PersonasCharacterEditorWidget #personas-char-editor-macro-warning {
+        height: auto;
+        color: $ds-status-warning-readable;
+        display: none;
+    }
+
+    PersonasCharacterEditorWidget #personas-char-editor-prompt-preview-body {
+        height: auto;
+        width: 100%;
+        text-wrap: wrap;
+    }
+
+    PersonasCharacterEditorWidget #personas-char-editor-greeting-status {
+        height: auto;
+        color: $ds-status-warning-readable;
+        display: none;
+    }
+
     PersonasCharacterEditorWidget #personas-char-editor-greetings-table {
         min-height: 4;
         max-height: 8;
@@ -216,9 +251,10 @@ class PersonasCharacterEditorWidget(Container):
        columns, and padding used to shrink the content box below that,
        folding every line into a black continuation stripe (task-3793). */
     PersonasCharacterEditorWidget #personas-char-editor-avatar-thumb {
-        height: 10;
+        height: auto;
         max-width: 24;
         max-height: 10;
+        display: none;
     }
 
     /* Import/export set buttons (Roleplay P3d-2 Task 4) - the "Expressions"
@@ -310,9 +346,10 @@ class PersonasCharacterEditorWidget(Container):
        for the expression thumbnails, so the box must match (padding-free
        for the same fold-into-stripes reason, task-3793). */
     PersonasCharacterEditorWidget .personas-char-editor-expr-thumb {
-        height: 10;
+        height: auto;
         max-width: 24;
         max-height: 10;
+        display: none;
     }
 
     PersonasCharacterEditorWidget #personas-char-editor-legacy-expressions,
@@ -340,17 +377,32 @@ class PersonasCharacterEditorWidget(Container):
         margin-right: 1;
     }
 
-    /* Live per-field validation (Roleplay P3b Task 4): a literal color, not
-       a $ds-* token - BUNDLED_CSS must resolve in bare-App test harnesses
-       that never load the app stylesheet. */
+    PersonasCharacterEditorWidget #personas-char-editor-validation {
+        height: auto;
+        color: $ds-status-error-readable;
+    }
+
+    PersonasCharacterEditorWidget #personas-char-editor-validation.ds-text-warning {
+        color: $ds-status-warning-readable;
+    }
+
+    /* Live per-field validation (Roleplay P3b Task 4; RP-33): token-backed
+       error border resolved into widget_defaults_self.tcss by build_css.py. */
     PersonasCharacterEditorWidget .is-invalid {
-        border: round red;
+        border: round $ds-status-error;
     }
     """
 
     #: CSS class toggled on an offending error-level field's enclosing row
     #: by ``_run_validation``.
     _FIELD_ERROR_CLASS = "is-invalid"
+    #: Human-readable labels for validated field IDs (RP-09).
+    _VALIDATION_FIELD_LABELS: dict[str, str] = {
+        "personas-char-editor-name": "Name",
+        "personas-char-editor-avatar-status": "Avatar",
+        "personas-char-editor-pack-status": "Portrait",
+        "personas-char-editor-greetings-table": "Alternate greetings",
+    }
     #: Delay before a field-change-triggered validation pass runs, matching
     #: the library search debounce (``PERSONAS_SEARCH_DEBOUNCE_SECONDS`` in
     #: personas_screen.py).
@@ -370,6 +422,7 @@ class PersonasCharacterEditorWidget(Container):
         # there is no join/split step to corrupt it.
         self._greetings: List[str] = []
         self._selected_greeting_index: int | None = None
+        self._greeting_scratch_dirty: bool = False
         # Dirty tracking (UX-E3): ``_loading`` suppresses Changed events that
         # are dispatched while a programmatic population is in progress;
         # ``_loaded_snapshot`` is the authoritative suppressor for the ones
@@ -472,7 +525,10 @@ class PersonasCharacterEditorWidget(Container):
                 )
             with Vertical(classes="ds-field-row"):
                 with Horizontal(classes="ds-field-label-row"):
-                    yield Label("First message")
+                    yield Label(
+                        "First message — opening assistant reply",
+                        classes="ds-text-muted personas-char-editor-field-hint",
+                    )
                     gen = Button(
                         GENERATE_BUTTON_LABEL,
                         id="personas-char-editor-generate-first-message",
@@ -505,7 +561,10 @@ class PersonasCharacterEditorWidget(Container):
                 yield TextArea(id="personas-char-editor-personality")
             with Vertical(classes="ds-field-row"):
                 with Horizontal(classes="ds-field-label-row"):
-                    yield Label("System prompt")
+                    yield Label(
+                        "System prompt — sent first verbatim",
+                        classes="ds-text-muted personas-char-editor-field-hint",
+                    )
                     gen = Button(
                         GENERATE_BUTTON_LABEL,
                         id="personas-char-editor-generate-system-prompt",
@@ -551,7 +610,10 @@ class PersonasCharacterEditorWidget(Container):
                     yield TextArea(id="personas-char-editor-post-history")
                 with Vertical(classes="ds-field-row"):
                     with Horizontal(classes="ds-field-label-row"):
-                        yield Label("Creator notes")
+                        yield Label(
+                            "Creator notes — private, not sent to model",
+                            classes="ds-text-muted personas-char-editor-field-hint",
+                        )
                         gen = Button(
                             GENERATE_BUTTON_LABEL,
                             id="personas-char-editor-generate-creator-notes",
@@ -565,6 +627,14 @@ class PersonasCharacterEditorWidget(Container):
                     yield DataTable(
                         id="personas-char-editor-greetings-table", cursor_type="row"
                     )
+                    greeting_status = Static(
+                        "",
+                        id="personas-char-editor-greeting-status",
+                        classes="ds-text-warning",
+                        markup=False,
+                    )
+                    greeting_status.display = False
+                    yield greeting_status
                     yield TextArea(id="personas-char-editor-greeting-edit")
                     with Horizontal(classes="ds-toolbar"):
                         yield Button(
@@ -576,22 +646,33 @@ class PersonasCharacterEditorWidget(Container):
                             "Update",
                             id="personas-char-editor-greeting-update",
                             classes="console-action-subdued",
+                            disabled=True,
+                            tooltip="Select a greeting to update.",
                         )
                         yield Button(
                             "Delete",
                             id="personas-char-editor-greeting-delete",
                             classes="console-action-subdued",
+                            disabled=True,
+                            tooltip="Select a greeting to delete.",
                         )
                         yield Button(
                             "Move up",
                             id="personas-char-editor-greeting-move-up",
                             classes="console-action-subdued",
+                            disabled=True,
+                            tooltip="Select a greeting to move.",
                         )
                         yield Button(
                             "Move down",
                             id="personas-char-editor-greeting-move-down",
                             classes="console-action-subdued",
+                            disabled=True,
+                            tooltip="Select a greeting to move.",
                         )
+                with Vertical(classes="ds-field-row"):
+                    yield Label("Example dialogue")
+                    yield TextArea(id="personas-char-editor-example-dialogue")
                 with Vertical(classes="ds-field-row"):
                     yield Label("Creator")
                     yield Input(
@@ -605,6 +686,31 @@ class PersonasCharacterEditorWidget(Container):
                     yield Input(
                         id="personas-char-editor-tags", placeholder="tag, another tag"
                     )
+            macro_warning = Static(
+                "Note: {{persona}} expands to this character's name "
+                "(same as {{char}}), not the user.",
+                id="personas-char-editor-macro-warning",
+                classes="ds-text-warning",
+                markup=False,
+            )
+            macro_warning.display = False
+            yield macro_warning
+            with Collapsible(
+                title="Composed prompt & macro preview",
+                collapsed=True,
+                id="personas-char-editor-prompt-preview-collapsible",
+            ):
+                yield Static(
+                    "",
+                    id="personas-char-editor-prompt-preview-order",
+                    classes="ds-text-muted personas-char-editor-field-hint",
+                    markup=False,
+                )
+                yield Static(
+                    "",
+                    id="personas-char-editor-prompt-preview-body",
+                    markup=False,
+                )
             with Horizontal(id="personas-char-editor-avatar-row"):
                 yield Static("Avatar: none", id="personas-char-editor-avatar-status")
                 yield Button(
@@ -613,7 +719,7 @@ class PersonasCharacterEditorWidget(Container):
                     classes="console-action-subdued",
                 )
                 yield Button(
-                    "✨ Generate",
+                    "Generate",
                     id="personas-char-editor-avatar-generate",
                     classes="console-action-subdued",
                 )
@@ -621,6 +727,8 @@ class PersonasCharacterEditorWidget(Container):
                     "Remove",
                     id="personas-char-editor-avatar-remove",
                     classes="console-action-subdued",
+                    disabled=True,
+                    tooltip="No avatar to remove.",
                 )
             pack_status = Static(
                 "Portrait required: none",
@@ -630,7 +738,9 @@ class PersonasCharacterEditorWidget(Container):
             )
             pack_status.display = False
             yield pack_status
-            yield Container(id="personas-char-editor-avatar-thumb")
+            avatar_thumb = Container(id="personas-char-editor-avatar-thumb")
+            avatar_thumb.display = False
+            yield avatar_thumb
             with Vertical(id="personas-char-editor-legacy-expressions"):
                 with Horizontal(classes="personas-char-editor-expr-set-row"):
                     yield Static(
@@ -650,7 +760,7 @@ class PersonasCharacterEditorWidget(Container):
                         classes="console-action-subdued",
                     )
                     yield Button(
-                        "✨ Generate all",
+                        "Generate all",
                         id="personas-char-editor-expr-generate-all",
                         classes="console-action-subdued",
                         disabled=True,
@@ -687,7 +797,7 @@ class PersonasCharacterEditorWidget(Container):
                                 disabled=True,
                             )
                             yield Button(
-                                "✨ Generate",
+                                "Generate",
                                 id=f"personas-char-editor-expr-{state}-generate",
                                 classes="console-action-subdued personas-char-editor-expr-generate",
                                 disabled=True,
@@ -698,10 +808,12 @@ class PersonasCharacterEditorWidget(Container):
                                 classes="console-action-subdued personas-char-editor-expr-clear",
                                 disabled=True,
                             )
-                        yield Container(
+                        expr_thumb = Container(
                             id=f"personas-char-editor-expr-{state}-thumb",
                             classes="personas-char-editor-expr-thumb",
                         )
+                        expr_thumb.display = False
+                        yield expr_thumb
             yield Container(id="personas-char-editor-visual-identity-host")
             yield PortraitPerformanceEditor()
         # TASK-34400: validation errors echo card text (names, book entries).
@@ -820,6 +932,7 @@ class PersonasCharacterEditorWidget(Container):
             or self.has_unsaved_attachment()
         )
         self.query_one("#personas-char-editor-validation", Static).update("")
+        self._set_avatar_status_from_record()
         # A create-session's first Save assigns the brand-new character its
         # id here - the expression slots must flip from disabled to enabled
         # in that same moment (see _sync_expression_slots_enabled).
@@ -839,6 +952,9 @@ class PersonasCharacterEditorWidget(Container):
             record.get("system_prompt", record.get("system", "")) or ""
         )
         self._area("scenario").text = str(record.get("scenario") or "")
+        self._area("example-dialogue").text = str(
+            record.get("message_example", record.get("mes_example", "")) or ""
+        )
         self._area("post-history").text = str(
             record.get("post_history_instructions") or ""
         )
@@ -854,10 +970,15 @@ class PersonasCharacterEditorWidget(Container):
             str(greeting) for greeting in (record.get("alternate_greetings") or [])
         ]
         self._selected_greeting_index = None
+        self._greeting_scratch_dirty = False
         self.query_one("#personas-char-editor-greeting-edit", TextArea).text = ""
+        self._set_greeting_status("")
         self._render_greetings_table()
+        self._sync_greeting_buttons()
+        self._loaded_attachment_snapshot = self._attachment_snapshot()
         self._set_avatar_status_from_record()
         self._sync_expression_slots_enabled()
+        self._refresh_prompt_preview()
         self.query_one("#personas-char-editor-validation", Static).update("")
         # Clear any stale per-field invalid marks left by a prior session: if
         # the reopened record's values are byte-identical to what's already
@@ -1043,6 +1164,7 @@ class PersonasCharacterEditorWidget(Container):
             ("personality", TextArea, "text"),
             ("system-prompt", TextArea, "text"),
             ("scenario", TextArea, "text"),
+            ("example-dialogue", TextArea, "text"),
             ("post-history", TextArea, "text"),
             ("creator-notes", TextArea, "text"),
             ("creator", Input, "value"),
@@ -1061,13 +1183,17 @@ class PersonasCharacterEditorWidget(Container):
                 )
             self._greetings = list(self._loaded_snapshot[-1])
             self._selected_greeting_index = None
+            self._greeting_scratch_dirty = False
             self._area("greeting-edit").text = ""
+            self._set_greeting_status("")
             self._render_greetings_table()
+            self._sync_greeting_buttons()
             self.discard_unsaved_attachment()
         finally:
             self._loading = False
         self._dirty_posted = False
         self._user_touched = False
+        self._refresh_prompt_preview()
         self.query_one("#personas-char-editor-validation", Static).update("")
         for fid in self._validated_field_ids():
             self.query_one(f"#{fid}").parent.remove_class(self._FIELD_ERROR_CLASS)
@@ -1257,6 +1383,7 @@ class PersonasCharacterEditorWidget(Container):
             filled.append(field)
         if filled:
             self._user_touched = True
+            self._refresh_prompt_preview()
         return filled
 
     @on(Button.Pressed, "#personas-char-editor-generate-whole")
@@ -1290,6 +1417,7 @@ class PersonasCharacterEditorWidget(Container):
         # An accepted generation is an edit like any other, so Save must not be
         # skippable afterwards.
         self._user_touched = True
+        self._refresh_prompt_preview()
         self.clear_generation_preview()
 
     @on(Button.Pressed, "#personas-char-editor-generate-discard")
@@ -1314,8 +1442,15 @@ class PersonasCharacterEditorWidget(Container):
         holder = self.query_one("#personas-char-editor-avatar-thumb", Container)
         holder.remove_children()
         if renderable is None:
+            holder.display = False
+            status_widget = self.query_one("#personas-char-editor-avatar-status", Static)
+            if str(status_widget.renderable) != "Avatar: generating…":
+                self._set_avatar_status_from_record()
+            else:
+                self._sync_avatar_remove_button()
             return
 
+        holder.display = True
         if isinstance(renderable, Widget):
             holder.mount(renderable)
             return
@@ -1398,8 +1533,10 @@ class PersonasCharacterEditorWidget(Container):
         holder = self.query_one(f"#personas-char-editor-expr-{state}-thumb", Container)
         holder.remove_children()
         if renderable is None:
+            holder.display = False
             return
 
+        holder.display = True
         if isinstance(renderable, Widget):
             holder.mount(renderable)
             return
@@ -1523,7 +1660,18 @@ class PersonasCharacterEditorWidget(Container):
         for fid in self._validated_field_ids():
             row = self.query_one(f"#{fid}").parent
             row.set_class(fid in invalid_ids, self._FIELD_ERROR_CLASS)
-        self.show_validation(tuple(f"{fid}: {msg}" for fid, msg, _level in findings))
+        self._sync_avatar_remove_button()
+        errors = tuple(
+            f"{self._VALIDATION_FIELD_LABELS.get(fid, fid)}: {msg}"
+            for fid, msg, level in findings
+            if level == "error"
+        )
+        warnings = tuple(
+            f"{self._VALIDATION_FIELD_LABELS.get(fid, fid)}: {msg}"
+            for fid, msg, level in findings
+            if level != "error"
+        )
+        self.show_validation(errors, warnings=warnings)
         return findings
 
     def _schedule_validation(self) -> None:
@@ -1534,19 +1682,27 @@ class PersonasCharacterEditorWidget(Container):
             self._VALIDATION_DEBOUNCE_SECONDS, self._run_validation
         )
 
-    def show_validation(self, errors: tuple[str, ...]) -> None:
-        """Render screen-side validation errors in the editor footer.
+    def show_validation(
+        self,
+        errors: tuple[str, ...],
+        *,
+        warnings: tuple[str, ...] = (),
+    ) -> None:
+        """Render screen-side and live validation errors/warnings in the footer.
 
         The footer Static is the single in-editor validation surface: the
-        editor's own name-required check and the screen's ``_validate_character``
-        results (e.g. character_book errors) both land here, in the same
-        format. An empty tuple clears it.
+        editor's own checks and the screen's ``_validate_character`` results
+        (e.g. character_book errors) both land here. Empty tuples clear it.
         """
         validation = self.query_one("#personas-char-editor-validation", Static)
+        sections: list[str] = []
         if errors:
-            validation.update("Validation errors:\n" + "\n".join(errors))
-        else:
-            validation.update("")
+            sections.append("Validation errors:\n" + "\n".join(errors))
+        if warnings:
+            sections.append("Warnings:\n" + "\n".join(warnings))
+        validation.update("\n".join(sections))
+        validation.set_class(bool(errors), "ds-text-error")
+        validation.set_class(bool(warnings) and not errors, "ds-text-warning")
 
     def get_character_data(self) -> Dict[str, Any]:
         """Current form values, in the legacy editor's key structure.
@@ -1562,6 +1718,10 @@ class PersonasCharacterEditorWidget(Container):
         data["description"] = self._area("description").text
         data["personality"] = self._area("personality").text
         data["scenario"] = self._area("scenario").text
+        message_example = self._area("example-dialogue").text
+        data["message_example"] = message_example
+        if "mes_example" in data:
+            data["mes_example"] = message_example
         first_message = self._area("first-message").text
         data["first_mes"] = first_message
         if "first_message" in data:
@@ -1632,6 +1792,7 @@ class PersonasCharacterEditorWidget(Container):
             self._area("personality").text,
             self._area("system-prompt").text,
             self._area("scenario").text,
+            self._area("example-dialogue").text,
             self._area("post-history").text,
             self._area("creator-notes").text,
             self._input("creator").value,
@@ -1660,13 +1821,97 @@ class PersonasCharacterEditorWidget(Container):
             self._character_data.get("image") or self._character_data.get("avatar")
         )
 
+    def _sync_avatar_remove_button(self) -> None:
+        """Disable Remove with a reason tooltip whenever no avatar is present."""
+        has_avatar = self.has_avatar_image()
+        remove_btn = self.query_one("#personas-char-editor-avatar-remove", Button)
+        remove_btn.disabled = not has_avatar
+        remove_btn.tooltip = None if has_avatar else "No avatar to remove."
+
     def _set_avatar_status_from_record(self) -> None:
-        avatar = "embedded" if self.has_avatar_image() else "none"
+        has_avatar = self.has_avatar_image()
+        if not has_avatar:
+            status_text = "Avatar: none"
+        elif self.has_unsaved_attachment():
+            status_text = "Avatar: staged (save to persist)"
+        else:
+            status_text = "Avatar: embedded"
         self.query_one("#personas-char-editor-avatar-status", Static).update(
-            f"Avatar: {avatar}"
+            status_text
         )
+        self._sync_avatar_remove_button()
         if self.is_mounted:
             self._sync_actor_pack_mode()
+
+    def _refresh_prompt_preview(self) -> None:
+        """Update the composed prompt & macro preview and {{persona}} warning."""
+        if not self.is_mounted:
+            return
+        from ...Character_Chat.Character_Chat_Lib import (
+            compose_character_card_template,
+            replace_placeholders,
+        )
+
+        char_name = self._input("name").value.strip() or "Character"
+        system_prompt = self._area("system-prompt").text
+        personality = self._area("personality").text
+        description = self._area("description").text
+        scenario = self._area("scenario").text
+        example_dialogue = self._area("example-dialogue").text
+        post_history = self._area("post-history").text
+        first_message = self._area("first-message").text
+        creator_notes = self._area("creator-notes").text
+
+        all_fields = (
+            system_prompt,
+            personality,
+            description,
+            scenario,
+            example_dialogue,
+            post_history,
+            first_message,
+            creator_notes,
+            *self._greetings,
+        )
+        has_persona_macro = any("{{persona}}" in field for field in all_fields)
+        self.query_one("#personas-char-editor-macro-warning", Static).display = (
+            has_persona_macro
+        )
+
+        template = compose_character_card_template(
+            name=char_name,
+            system_prompt=system_prompt,
+            personality=personality,
+            description=description,
+            scenario=scenario,
+            message_example=example_dialogue,
+            post_history_instructions=post_history,
+        )
+        resolved_system = replace_placeholders(template, char_name, "User")
+        resolved_first = (
+            replace_placeholders(first_message, char_name, "User")
+            if first_message.strip()
+            else ""
+        )
+
+        order_line = (
+            "Order: System prompt -> Personality -> Description -> Scenario -> "
+            "Example dialogue -> Post-history instructions | "
+            f"{{{{char}}}} = {char_name}, {{{{user}}}} = User"
+        )
+        self.query_one("#personas-char-editor-prompt-preview-order", Static).update(
+            order_line
+        )
+        body_parts = [
+            resolved_system
+            if resolved_system
+            else "(Empty — Console falls back to 'Stay in character.')"
+        ]
+        if resolved_first:
+            body_parts.append(f"First message (opening reply):\n{resolved_first}")
+        self.query_one("#personas-char-editor-prompt-preview-body", Static).update(
+            "\n\n".join(body_parts)
+        )
 
     def set_expression_generating(self, state: str, busy: bool) -> None:
         """Show/clear the in-slot "Generating…" affordance for one
@@ -1727,11 +1972,52 @@ class PersonasCharacterEditorWidget(Container):
             # TASK-34400: a str cell parses as markup; greetings are card text.
             table.add_row(Text(self._greeting_preview(greeting)), key=str(i))
 
+    def _set_greeting_status(self, message: str) -> None:
+        status = self.query_one("#personas-char-editor-greeting-status", Static)
+        status.update(message)
+        status.display = bool(message)
+
+    def _sync_greeting_buttons(self) -> None:
+        """Disable greeting actions that cannot apply and explain why."""
+        idx = self._selected_greeting_index
+        count = len(self._greetings)
+        has_selection = idx is not None and 0 <= idx < count
+
+        update_btn = self.query_one("#personas-char-editor-greeting-update", Button)
+        update_btn.disabled = not has_selection
+        update_btn.tooltip = None if has_selection else "Select a greeting to update."
+
+        delete_btn = self.query_one("#personas-char-editor-greeting-delete", Button)
+        delete_btn.disabled = not has_selection
+        delete_btn.tooltip = None if has_selection else "Select a greeting to delete."
+
+        can_up = has_selection and idx is not None and idx > 0
+        up_btn = self.query_one("#personas-char-editor-greeting-move-up", Button)
+        up_btn.disabled = not can_up
+        if can_up:
+            up_btn.tooltip = None
+        elif not has_selection:
+            up_btn.tooltip = "Select a greeting to move."
+        else:
+            up_btn.tooltip = "Already at the top."
+
+        can_down = has_selection and idx is not None and idx < count - 1
+        down_btn = self.query_one("#personas-char-editor-greeting-move-down", Button)
+        down_btn.disabled = not can_down
+        if can_down:
+            down_btn.tooltip = None
+        elif not has_selection:
+            down_btn.tooltip = "Select a greeting to move."
+        else:
+            down_btn.tooltip = "Already at the bottom."
+
     def _load_greeting_into_edit(self, index: int) -> None:
         if 0 <= index < len(self._greetings):
             self.query_one(
                 "#personas-char-editor-greeting-edit", TextArea
             ).text = self._greetings[index]
+            self._greeting_scratch_dirty = False
+            self._set_greeting_status("")
 
     def _select_greeting_row(self, index: int) -> None:
         """Move the table cursor to ``index`` after a mutation's re-render.
@@ -1743,13 +2029,19 @@ class PersonasCharacterEditorWidget(Container):
         ``move_cursor`` here posts a second, later message that wins.
         """
         if 0 <= index < len(self._greetings):
+            self._selected_greeting_index = index
+            self._sync_greeting_buttons()
             self.query_one(
                 "#personas-char-editor-greetings-table", DataTable
             ).move_cursor(row=index)
 
     def _greetings_add(self, text: str = "") -> None:
         self._greetings.append(text)
+        self._greeting_scratch_dirty = False
+        self._set_greeting_status("")
         self._render_greetings_table()
+        self._sync_greeting_buttons()
+        self._refresh_prompt_preview()
         self._mark_dirty()
         # A discrete user action (Add button) - validate immediately, no
         # debounce, so a blank-greeting warning appears at once.
@@ -1759,12 +2051,15 @@ class PersonasCharacterEditorWidget(Container):
     def _greetings_update(self, index: int, text: str) -> None:
         if 0 <= index < len(self._greetings):
             self._greetings[index] = text
+            self._greeting_scratch_dirty = False
+            self._set_greeting_status("")
             self._render_greetings_table()
             # Same race as Add/Move: re-render resets the DataTable cursor and
             # queues an async RowHighlighted(row=0). Re-select the row that was
             # actually updated so the edit box keeps showing it (not row 0's
             # text), and so a follow-up Update commits to the right entry.
             self._select_greeting_row(index)
+            self._refresh_prompt_preview()
             self._mark_dirty()
             self._user_touched = True
             self._run_validation()
@@ -1772,6 +2067,8 @@ class PersonasCharacterEditorWidget(Container):
     def _greetings_delete(self, index: int) -> None:
         if 0 <= index < len(self._greetings):
             del self._greetings[index]
+            self._greeting_scratch_dirty = False
+            self._set_greeting_status("")
             self._render_greetings_table()
             if self._greetings:
                 # Select the surviving neighbor at the same position (or the
@@ -1787,6 +2084,8 @@ class PersonasCharacterEditorWidget(Container):
                 self.query_one(
                     "#personas-char-editor-greeting-edit", TextArea
                 ).text = ""
+                self._sync_greeting_buttons()
+            self._refresh_prompt_preview()
             self._mark_dirty()
             self._user_touched = True
             self._run_validation()
@@ -1798,7 +2097,10 @@ class PersonasCharacterEditorWidget(Container):
                 self._greetings[j],
                 self._greetings[index],
             )
+            self._greeting_scratch_dirty = False
+            self._set_greeting_status("")
             self._render_greetings_table()
+            self._sync_greeting_buttons()
             self._mark_dirty()
             self._user_touched = True
             self._run_validation()
@@ -1828,6 +2130,15 @@ class PersonasCharacterEditorWidget(Container):
             isinstance(event, TextArea.Changed)
             and event.text_area.id == "personas-char-editor-greeting-edit"
         ):
+            idx = self._selected_greeting_index
+            expected = (
+                self._greetings[idx]
+                if (idx is not None and 0 <= idx < len(self._greetings))
+                else ""
+            )
+            self._greeting_scratch_dirty = event.text_area.text != expected
+            if not self._greeting_scratch_dirty:
+                self._set_greeting_status("")
             return
         if (
             isinstance(event, Input.Changed)
@@ -1850,6 +2161,7 @@ class PersonasCharacterEditorWidget(Container):
             and self._form_snapshot() != self._loaded_snapshot
         ):
             self._user_touched = True
+        self._refresh_prompt_preview()
         self._schedule_validation()
         if self._loading or self._dirty_posted or self._loaded_snapshot is None:
             return
@@ -1863,16 +2175,33 @@ class PersonasCharacterEditorWidget(Container):
         if event.row_key is not None and event.row_key.value is not None:
             self._selected_greeting_index = int(event.row_key.value)
             self._load_greeting_into_edit(self._selected_greeting_index)
+            self._sync_greeting_buttons()
 
     @on(DataTable.RowHighlighted, "#personas-char-editor-greetings-table")
     def _greeting_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         # Arrow-key navigation only fires RowHighlighted (not RowSelected), so
         # without this the edit TextArea would silently keep stale content
         # from a prior row while _selected_greeting_index tracks the cursor.
+        # Protect uncommitted scratch edits: warn and keep the edit intact
+        # until the user clicks Update/Add or explicitly presses Enter.
         event.stop()
         if event.row_key is not None and event.row_key.value is not None:
-            self._selected_greeting_index = int(event.row_key.value)
-            self._load_greeting_into_edit(self._selected_greeting_index)
+            new_index = int(event.row_key.value)
+            prev_index = self._selected_greeting_index
+            if (
+                self._greeting_scratch_dirty
+                and prev_index is not None
+                and prev_index != new_index
+                and 0 <= prev_index < len(self._greetings)
+            ):
+                self._set_greeting_status(
+                    f"Uncommitted edit for greeting {prev_index + 1} — click "
+                    "Update or Add to save, or press Enter on another row to discard."
+                )
+                return
+            self._selected_greeting_index = new_index
+            self._load_greeting_into_edit(new_index)
+            self._sync_greeting_buttons()
 
     @on(Button.Pressed, "#personas-char-editor-greeting-add")
     def _greeting_add_pressed(self, event: Button.Pressed) -> None:

@@ -600,7 +600,7 @@ async def test_the_server_runtime_toolbar_keeps_its_disabled_controls_whole(
         assert toolbar.region.height == 1
         for part, label in (("sort", "Server"), ("tag", "Tag"), ("new", "+ New")):
             button = screen.query_one(f"#personas-library-{part}", Button)
-            assert button.disabled is (part != "sort")
+            assert button.disabled is (part == "tag")
             region = button.region
             assert rows[region.y][region.x : region.right] == label
         sort = screen.query_one("#personas-library-sort", Button)
@@ -1301,16 +1301,15 @@ async def test_ctrl_n_is_inert_on_server_characters(mock_app_instance):
             pilot, lambda: len(visible_item_ids(screen)) == 3, what="the server rows"
         )
         assert screen.state.runtime_source == "server"
-        assert screen.query_one("#personas-library-new", Button).disabled
+        assert not screen.query_one("#personas-library-new", Button).disabled
         screen.query_one(RoleplayItemList).focus()
         await pilot.press("ctrl+n")
-        for _ in range(5):
-            await pilot.pause()
-        assert not screen._new_chooser_open
-        assert not any(
-            stacked.query(f"#{CHOOSER_OPTIONS_ID}")
-            for stacked in pilot.app.screen_stack
-        )
+        await wait_for_chooser(pilot)
+        chooser = pilot.app.screen
+        char_opt = next(opt for opt in chooser._options if opt.id == "character:blank")
+        assert not char_opt.enabled
+        await pilot.press("escape")
+        await settle(pilot)
         assert pilot.app.screen is screen and screen._edit_mode != "create"
         assert not _editor_shown(screen, "characters")
 
@@ -1475,6 +1474,8 @@ async def test_the_footer_advertises_space_where_it_toggles(
         footer = screen.query_one(AppFooterStatus)
         assert "space" not in footer.shortcut_text
         assert await pilot.click("#personas-mode-lore")
+        await settle(pilot)
+        screen.query_one(RoleplayItemList).focus()
         await settle(pilot)
         assert "space toggle" in footer.shortcut_text
         assert await pilot.click("#personas-mode-characters")

@@ -2,25 +2,87 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from collections.abc import Mapping
+from typing import Any, Literal
 
 from textual import on
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
 from tldw_chatbook.TTS.profile_service import PortableProfileImportPlan
+from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 PortableCollisionChoice = Literal["reuse", "copy"]
 
 
-class CharacterTTSProfileCollisionDialog(ModalScreen[PortableCollisionChoice | None]):
+def _extract_profile_fields(profile: Any) -> tuple[str, str, str, str] | None:
+    """Extract (name, provider, model, voice) from a TTS profile, draft, or dict."""
+    if profile is None:
+        return None
+    source = getattr(profile, "draft", profile)
+    if isinstance(source, Mapping):
+        name = source.get("display_name") or source.get("name")
+        provider = source.get("provider_id") or source.get("provider")
+        model = source.get("model_id") or source.get("model")
+        voice = source.get("voice_id") or source.get("voice")
+    else:
+        name = getattr(source, "display_name", None) or getattr(source, "name", None)
+        provider = getattr(source, "provider_id", None) or getattr(
+            source, "provider", None
+        )
+        model = getattr(source, "model_id", None) or getattr(source, "model", None)
+        voice = getattr(source, "voice_id", None) or getattr(source, "voice", None)
+    if not any((name, provider, model, voice)):
+        return None
+    return (
+        str(name or "Unnamed"),
+        str(provider or "—"),
+        str(model or "—"),
+        str(voice or "default"),
+    )
+
+
+def _format_profile_comparison(
+    current_profile: Any | None,
+    imported_profile: Any | None,
+    *,
+    copy_name: str | None = None,
+) -> str:
+    """Format concise current-vs-imported voice profile lines for review."""
+    lines: list[str] = []
+    current = _extract_profile_fields(current_profile)
+    if current is not None:
+        name, provider, model, voice = current
+        lines.append(
+            f"Current: {name} · provider: {provider} · model: {model} · voice: {voice}"
+        )
+    imported = _extract_profile_fields(imported_profile)
+    if imported is not None:
+        name, provider, model, voice = imported
+        lines.append(
+            f"Imported: {name} · provider: {provider} · model: {model} · voice: {voice}"
+        )
+    if copy_name and (imported is None or copy_name != imported[0]):
+        lines.append(f"Copy name: {copy_name}")
+    return "\n".join(lines)
+
+
+class CharacterTTSProfileCollisionDialog(
+    SafeModalDismissMixin, ModalScreen[PortableCollisionChoice | None]
+):
     """Require an explicit reuse/copy decision for an imported collision."""
 
-    BINDINGS = (("escape", "dismiss", "Cancel"),)
+    BINDINGS = [Binding("escape", "request_safe_cancel", "Cancel", show=False)]
+    SAFE_MODAL_CONTENT = "#character-tts-collision-dialog"
 
     DEFAULT_CSS = """
+    $ds-surface-panel: $panel;
+    $ds-status-info: $accent;
+    $ds-text-muted: $text-muted;
+
     CharacterTTSProfileCollisionDialog {
         align: center middle;
         background: $background 75%;
@@ -28,9 +90,10 @@ class CharacterTTSProfileCollisionDialog(ModalScreen[PortableCollisionChoice | N
 
     #character-tts-collision-dialog {
         width: 70;
+        max-width: 90%;
         height: auto;
-        background: $panel;
-        border: round $accent;
+        background: $ds-surface-panel;
+        border: round $ds-status-info;
         padding: 1 2;
     }
 
@@ -41,6 +104,12 @@ class CharacterTTSProfileCollisionDialog(ModalScreen[PortableCollisionChoice | N
     #character-tts-collision-copy {
         height: auto;
         margin: 1 0;
+    }
+
+    #character-tts-collision-details {
+        height: auto;
+        margin: 0 0 1 0;
+        color: $ds-text-muted;
     }
 
     #character-tts-collision-actions {
@@ -57,13 +126,21 @@ class CharacterTTSProfileCollisionDialog(ModalScreen[PortableCollisionChoice | N
     }
     """
 
-    def __init__(self, plan: PortableProfileImportPlan) -> None:
+    def __init__(
+        self,
+        plan: PortableProfileImportPlan,
+        *,
+        current_profile: Any | None = None,
+    ) -> None:
         super().__init__()
         if type(plan) is not PortableProfileImportPlan or "create" in (
             plan.allowed_choices
         ):
             raise ValueError("collision_plan")
         self.plan = plan
+        self._current_profile = (
+            current_profile if current_profile is not None else plan.reuse_profile
+        )
 
     def compose(self) -> ComposeResult:
         can_reuse = "reuse" in self.plan.allowed_choices
@@ -77,12 +154,23 @@ class CharacterTTSProfileCollisionDialog(ModalScreen[PortableCollisionChoice | N
                 "to preserve the existing profile."
             )
         )
+        details = _format_profile_comparison(
+            self._current_profile,
+            self.plan.observation.profile,
+            copy_name=self.plan.copy_candidate.draft.display_name,
+        )
         with Vertical(id="character-tts-collision-dialog"):
             yield Static(
                 "Imported voice profile conflict",
                 id="character-tts-collision-title",
             )
             yield Static(copy, id="character-tts-collision-copy")
+            if details:
+                yield Static(
+                    details,
+                    id="character-tts-collision-details",
+                    markup=False,
+                )
             with Horizontal(id="character-tts-collision-actions"):
                 yield Button("Cancel", id="character-tts-collision-cancel")
                 if can_reuse:
@@ -96,25 +184,30 @@ class CharacterTTSProfileCollisionDialog(ModalScreen[PortableCollisionChoice | N
     @on(Button.Pressed, "#character-tts-collision-cancel")
     def _cancel(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss(None)
+        self.dismiss_safe_once(None)
 
     @on(Button.Pressed, "#character-tts-collision-reuse")
     def _reuse(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss("reuse")
+        self.dismiss_safe_once("reuse")
 
     @on(Button.Pressed, "#character-tts-collision-copy-profile")
     def _copy(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss("copy")
+        self.dismiss_safe_once("copy")
 
 
-class CharacterTTSExistingAssignmentDialog(ModalScreen[bool]):
+class CharacterTTSExistingAssignmentDialog(SafeModalDismissMixin, ModalScreen[bool]):
     """Confirm that a reused character may receive the imported voice."""
 
-    BINDINGS = (("escape", "dismiss", "Cancel"),)
+    BINDINGS = [Binding("escape", "request_safe_cancel", "Cancel", show=False)]
+    SAFE_MODAL_CONTENT = "#character-tts-existing-dialog"
 
     DEFAULT_CSS = """
+    $ds-surface-panel: $panel;
+    $ds-status-warning: $warning;
+    $ds-text-muted: $text-muted;
+
     CharacterTTSExistingAssignmentDialog {
         align: center middle;
         background: $background 75%;
@@ -122,9 +215,10 @@ class CharacterTTSExistingAssignmentDialog(ModalScreen[bool]):
 
     #character-tts-existing-dialog {
         width: 70;
+        max-width: 90%;
         height: auto;
-        background: $panel;
-        border: round $warning;
+        background: $ds-surface-panel;
+        border: round $ds-status-warning;
         padding: 1 2;
     }
 
@@ -135,6 +229,12 @@ class CharacterTTSExistingAssignmentDialog(ModalScreen[bool]):
     #character-tts-existing-copy {
         height: auto;
         margin: 1 0;
+    }
+
+    #character-tts-existing-details {
+        height: auto;
+        margin: 0 0 1 0;
+        color: $ds-text-muted;
     }
 
     #character-tts-existing-actions {
@@ -151,7 +251,26 @@ class CharacterTTSExistingAssignmentDialog(ModalScreen[bool]):
     }
     """
 
+    def __init__(
+        self,
+        *,
+        current_profile: Any | None = None,
+        imported_profile: Any | None = None,
+    ) -> None:
+        super().__init__()
+        self._current_profile = current_profile
+        self._imported_profile = imported_profile
+
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        """Dismiss with False (never None) on Escape or backdrop cancel."""
+        del source
+        self.dismiss_safe_once(False)
+
     def compose(self) -> ComposeResult:
+        details = _format_profile_comparison(
+            self._current_profile,
+            self._imported_profile,
+        )
         with Vertical(id="character-tts-existing-dialog"):
             yield Static(
                 "Apply imported voice?",
@@ -163,6 +282,12 @@ class CharacterTTSExistingAssignmentDialog(ModalScreen[bool]):
                 "existing character?",
                 id="character-tts-existing-copy",
             )
+            if details:
+                yield Static(
+                    details,
+                    id="character-tts-existing-details",
+                    markup=False,
+                )
             with Horizontal(id="character-tts-existing-actions"):
                 yield Button("Keep current", id="character-tts-existing-cancel")
                 yield Button(
@@ -174,9 +299,9 @@ class CharacterTTSExistingAssignmentDialog(ModalScreen[bool]):
     @on(Button.Pressed, "#character-tts-existing-cancel")
     def _cancel(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss(False)
+        self.dismiss_safe_once(False)
 
     @on(Button.Pressed, "#character-tts-existing-confirm")
     def _confirm(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss(True)
+        self.dismiss_safe_once(True)

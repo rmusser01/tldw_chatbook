@@ -177,3 +177,21 @@ async def test_header_count_tracks_rows_without_resetting_collapse_state():
         await pilot.pause()
         assert str(toggle.label) == "▾ Dictionaries (1)"
         assert panel.query_one("#personas-char-dicts-body").display is True
+
+
+async def test_detach_disabled_when_empty_and_inline_snapshot_caption_visible():
+    async with _Host().run_test(size=(120, 40)) as pilot:
+        panel = pilot.app.query_one(PersonasCharacterDictionariesWidget)
+        await pilot.click("#personas-char-dicts-toggle")
+        await pilot.pause()
+        note = panel.query_one("#personas-char-dicts-note", Static)
+        assert note.display is True
+        assert "Snapshots copied into this character" in str(note.renderable)
+        detach = panel.query_one("#personas-char-dicts-detach", Button)
+        assert detach.disabled is True
+        assert "Select a dictionary row to detach." in str(detach.tooltip or "")
+        panel.load_character_dictionaries(
+            [{"name": "Slang", "entry_count": 1, "enabled": True}]
+        )
+        await pilot.pause()
+        assert detach.disabled is False

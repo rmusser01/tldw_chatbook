@@ -153,3 +153,21 @@ async def test_header_count_tracks_rows_without_resetting_collapse_state():
         await pilot.pause()
         assert str(toggle.label) == "▾ World Books (0)"
         assert w.query_one("#personas-char-worldbooks-body").display is True
+
+
+@pytest.mark.asyncio
+async def test_detach_disabled_when_empty_and_inline_snapshot_caption_visible():
+    app = _Host()
+    async with app.run_test(size=(140, 40)) as pilot:
+        w = app.query_one(PersonasCharacterWorldBooksWidget)
+        await pilot.click("#personas-char-worldbooks-toggle")
+        await pilot.pause()
+        note = w.query_one("#personas-char-worldbooks-note", Static)
+        assert note.display is True
+        assert "Snapshots copied into this character" in str(note.renderable)
+        detach = w.query_one("#personas-char-worldbooks-detach", Button)
+        assert detach.disabled is True
+        assert "Select a world book row to detach." in str(detach.tooltip or "")
+        w.load_world_books([{"name": "Lore", "entry_count": 2, "enabled": True}])
+        await pilot.pause()
+        assert detach.disabled is False

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from rich.text import Text
 from textual import events, on
@@ -18,6 +18,8 @@ from ...Persona_Visual.authoring import (
     PersonaVisualDraftInventory,
     PersonaVisualDraftRow,
 )
+from ...Persona_Visual.contracts import REQUIRED_STATES, RESERVED_STATES
+from ..modal_dismissal import SafeModalDismissMixin
 
 
 class _PersonaVisualStateRequested(Message):
@@ -91,8 +93,13 @@ class PersonaVisualCancelRequested(Message):
     """Ask the screen to cancel work and discard only its isolated draft."""
 
 
-class PersonaVisualCustomStateDialog(ModalScreen[tuple[str, str, str] | None]):
+class PersonaVisualCustomStateDialog(
+    SafeModalDismissMixin, ModalScreen[tuple[str, str, str] | None]
+):
     """Collect one safe custom state key, visible label, and catalog kind."""
+
+    SAFE_MODAL_CONTENT = "#persona-visual-custom-dialog"
+    BINDINGS: ClassVar = [("escape", "request_safe_cancel", "Cancel")]
 
     BUNDLED_CSS = """
     PersonaVisualCustomStateDialog {
@@ -105,8 +112,14 @@ class PersonaVisualCustomStateDialog(ModalScreen[tuple[str, str, str] | None]):
         max-width: 92%;
         height: auto;
         padding: 1 2;
-        border: round $accent;
-        background: $panel;
+        border: round $ds-action-focus;
+        background: $ds-surface-panel;
+    }
+
+    PersonaVisualCustomStateDialog #persona-visual-custom-error {
+        height: auto;
+        color: $ds-status-error-readable;
+        margin-top: $ds-space-stack;
     }
 
     PersonaVisualCustomStateDialog .persona-visual-custom-actions {
@@ -131,34 +144,59 @@ class PersonaVisualCustomStateDialog(ModalScreen[tuple[str, str, str] | None]):
                 (
                     ("Mood", "mood"),
                     ("Reaction", "reaction"),
-                    ("Live variant", "live_variant"),
-                    ("Tool variant", "tool_variant"),
-                    ("MCP runtime", "mcp_runtime"),
-                    ("Pack private", "pack_private"),
+                    ("Live state variant", "live_variant"),
+                    ("Tool activity variant", "tool_variant"),
+                    ("MCP tool state", "mcp_runtime"),
+                    ("Pack-private state", "pack_private"),
                 ),
                 value="mood",
                 allow_blank=False,
                 id="persona-visual-custom-kind",
             )
+            yield Static("", id="persona-visual-custom-error", markup=False)
             with Horizontal(classes="persona-visual-custom-actions"):
                 yield Button("Add State", id="persona-visual-custom-confirm")
                 yield Button("Cancel", id="persona-visual-custom-dismiss")
 
+    @on(Input.Changed, "#persona-visual-custom-key")
+    @on(Input.Changed, "#persona-visual-custom-label")
+    def _clear_validation_error(self) -> None:
+        if self.is_mounted:
+            self.query_one("#persona-visual-custom-error", Static).update("")
+
     @on(Button.Pressed, "#persona-visual-custom-confirm")
     def _confirm(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss(
+        key_input = self.query_one("#persona-visual-custom-key", Input)
+        label_input = self.query_one("#persona-visual-custom-label", Input)
+        key = key_input.value.strip()
+        label = label_input.value.strip()
+        error = self.query_one("#persona-visual-custom-error", Static)
+        if not key:
+            error.update("Custom state key is required.")
+            key_input.focus()
+            return
+        if key in RESERVED_STATES:
+            error.update("Reserved state keys cannot be used as custom states.")
+            key_input.focus()
+            return
+        if not label:
+            error.update("Visible label is required.")
+            label_input.focus()
+            return
+        error.update("")
+        self.dismiss_safe_once(
             (
-                self.query_one("#persona-visual-custom-key", Input).value,
-                self.query_one("#persona-visual-custom-label", Input).value,
+                key,
+                label,
                 str(self.query_one("#persona-visual-custom-kind", Select).value),
             )
         )
 
     @on(Button.Pressed, "#persona-visual-custom-dismiss")
-    def _cancel(self, event: Button.Pressed) -> None:
+    async def _cancel(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss(None)
+        await self.request_safe_cancel(source="button")
 
 
 PersonaVisualAvailability = Literal[
@@ -231,7 +269,7 @@ class PersonasPersonaVisualPackWidget(Vertical):
     }
 
     PersonasPersonaVisualPackWidget #personas-persona-visual-actions Button:focus {
-        outline: heavy $accent;
+        outline: heavy $ds-active-fg;
     }
 
     PersonasPersonaVisualPackWidget.-narrow {
@@ -262,7 +300,7 @@ class PersonasPersonaVisualPackWidget(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Static(
-            "Persona Visual",
+            "Buddy Operational States",
             id="personas-persona-visual-title",
             classes="persona-visual-copy",
         )
@@ -348,6 +386,10 @@ class PersonasPersonaVisualPackWidget(Vertical):
             )
 
     def on_mount(self) -> None:
+        if self.parent is not None and bool(
+            self.parent.query("#personas-editor-persona-visual-title")
+        ):
+            self.query_one("#personas-persona-visual-title", Static).display = False
         self._sync_narrow()
         self._sync_copy_and_controls()
 
@@ -531,41 +573,148 @@ class PersonasPersonaVisualPackWidget(Vertical):
         available = self._availability == "available"
         selected = self._selected is not None
         idle = self._busy is None
-        self.query_one("#personas-persona-visual-replace", Button).disabled = not (
-            available and selected and idle
+        unavailable_tip = {
+            "loading": "Loading Persona Visual draft…",
+            "server": "Save Local Copy first to author a visual pack.",
+            "unavailable": "Persona Visual is unavailable for this Persona.",
+            "unsaved": "Save Persona first to author a visual pack.",
+        }.get(self._availability)
+        busy_tip = "Wait for the current visual pack operation to finish."
+        incomplete_tip = (
+            "Configure all required states (idle, listening, thinking, speaking, error) first."
         )
-        self.query_one("#personas-persona-visual-clear", Button).disabled = not (
-            available and selected and idle
+        dirty_tip = "Save Pack or Cancel Draft first."
+
+        replace_btn = self.query_one("#personas-persona-visual-replace", Button)
+        replace_btn.disabled = not (available and selected and idle)
+        replace_btn.tooltip = (
+            unavailable_tip
+            if not available
+            else (
+                busy_tip
+                if not idle
+                else ("Select a state first." if not selected else None)
+            )
         )
+
+        clear_btn = self.query_one("#personas-persona-visual-clear", Button)
+        clear_btn.disabled = not (available and selected and idle)
+        clear_btn.tooltip = (
+            unavailable_tip
+            if not available
+            else (
+                busy_tip
+                if not idle
+                else ("Select a state first." if not selected else None)
+            )
+        )
+
         for action in ("add-custom", "import"):
-            self.query_one(
-                f"#personas-persona-visual-{action}", Button
-            ).disabled = not (available and idle)
+            btn = self.query_one(f"#personas-persona-visual-{action}", Button)
+            btn.disabled = not (available and idle)
+            btn.tooltip = (
+                unavailable_tip if not available else (busy_tip if not idle else None)
+            )
+
         activatable = self._inventory is not None and self._inventory.activatable
-        self.query_one("#personas-persona-visual-save", Button).disabled = not (
-            available and idle and self._dirty and activatable
-        )
-        self.query_one("#personas-persona-visual-buddy", Button).disabled = (
-            self.saved_inventory is None
-        )
-        self.query_one(
+        save_btn = self.query_one("#personas-persona-visual-save", Button)
+        save_btn.disabled = not (available and idle and self._dirty and activatable)
+        if not available:
+            save_btn.tooltip = unavailable_tip
+        elif not idle:
+            save_btn.tooltip = busy_tip
+        elif not self._dirty:
+            save_btn.tooltip = "No unsaved visual pack changes to save."
+        elif not activatable:
+            save_btn.tooltip = incomplete_tip
+        else:
+            save_btn.tooltip = None
+
+        buddy_btn = self.query_one("#personas-persona-visual-buddy", Button)
+        buddy_btn.disabled = self.saved_inventory is None
+        if not buddy_btn.disabled:
+            buddy_btn.tooltip = "Open Buddy management. Artwork changes require Apply."
+        elif not available:
+            buddy_btn.tooltip = unavailable_tip
+        elif not idle:
+            buddy_btn.tooltip = busy_tip
+        elif self._dirty:
+            buddy_btn.tooltip = dirty_tip
+        else:
+            buddy_btn.tooltip = incomplete_tip
+
+        create_char_btn = self.query_one(
             "#personas-persona-visual-create-character", Button
-        ).disabled = not (available and idle and not self._dirty and activatable)
-        self.query_one(
-            "#personas-persona-visual-character-archive", Button
-        ).disabled = not (available and idle)
-        self.query_one("#personas-persona-visual-petdex", Button).disabled = not (
-            available and idle and not self._dirty
         )
-        self.query_one("#personas-persona-visual-export", Button).disabled = not (
+        create_char_btn.disabled = not (
             available and idle and not self._dirty and activatable
         )
+        if not create_char_btn.disabled:
+            create_char_btn.tooltip = (
+                "Create an independent character from this saved Buddy."
+            )
+        elif not available:
+            create_char_btn.tooltip = unavailable_tip
+        elif not idle:
+            create_char_btn.tooltip = busy_tip
+        elif self._dirty:
+            create_char_btn.tooltip = dirty_tip
+        else:
+            create_char_btn.tooltip = incomplete_tip
+
+        archive_btn = self.query_one(
+            "#personas-persona-visual-character-archive", Button
+        )
+        archive_btn.disabled = not (available and idle)
+        archive_btn.tooltip = (
+            unavailable_tip if not available else (busy_tip if not idle else None)
+        )
+
+        petdex_btn = self.query_one("#personas-persona-visual-petdex", Button)
+        petdex_btn.disabled = not (available and idle and not self._dirty)
+        if not available:
+            petdex_btn.tooltip = unavailable_tip
+        elif not idle:
+            petdex_btn.tooltip = busy_tip
+        elif self._dirty:
+            petdex_btn.tooltip = dirty_tip
+        else:
+            petdex_btn.tooltip = None
+
+        export_btn = self.query_one("#personas-persona-visual-export", Button)
+        export_btn.disabled = not (
+            available and idle and not self._dirty and activatable
+        )
+        if not available:
+            export_btn.tooltip = unavailable_tip
+        elif not idle:
+            export_btn.tooltip = busy_tip
+        elif self._dirty:
+            export_btn.tooltip = dirty_tip
+        elif not activatable:
+            export_btn.tooltip = incomplete_tip
+        else:
+            export_btn.tooltip = None
+
         cancel_allowed = available and (
             self._dirty or self._busy in {"importing", "preparing", "previewing"}
         )
-        self.query_one("#personas-persona-visual-cancel", Button).disabled = not (
-            cancel_allowed and self._busy != "saving"
-        )
+        cancel_btn = self.query_one("#personas-persona-visual-cancel", Button)
+        cancel_btn.disabled = not (cancel_allowed and self._busy != "saving")
+        if self._busy == "saving":
+            cancel_btn.tooltip = "Publication cannot be cancelled while saving."
+        elif not available:
+            cancel_btn.tooltip = unavailable_tip
+        elif not cancel_allowed:
+            cancel_btn.tooltip = "No draft changes or active preparation to cancel."
+        else:
+            cancel_btn.tooltip = None
+
+    def _missing_required_states(self) -> tuple[str, ...]:
+        if self._inventory is None:
+            return ()
+        configured = {row.state for row in self._inventory.rows if row.configured}
+        return tuple(state for state in REQUIRED_STATES if state not in configured)
 
     def _status_copy(self) -> str:
         if self._busy is not None:
@@ -578,8 +727,23 @@ class PersonasPersonaVisualPackWidget(Vertical):
         if self._availability != "available" or self._inventory is None:
             return "No draft loaded"
         if self._dirty:
+            if not self._inventory.activatable:
+                missing = self._missing_required_states()
+                if missing:
+                    return (
+                        "Draft — unsaved changes • missing required states: "
+                        + ", ".join(missing)
+                    )
             return "Draft — unsaved changes"
-        readiness = "complete" if self._inventory.activatable else "incomplete"
+        if self._inventory.activatable:
+            readiness = "complete"
+        else:
+            missing = self._missing_required_states()
+            readiness = (
+                f"incomplete (missing required: {', '.join(missing)})"
+                if missing
+                else "incomplete"
+            )
         suffix = "asset" if self._inventory.asset_count == 1 else "assets"
         return f"Ready — {self._inventory.asset_count} {suffix} • {readiness}"
 

@@ -25,11 +25,19 @@ from .personas_policy_rules_editor import PersonasPolicyRulesEditor
 
 #: The `PersonaMode` literal's values, for the editor's mode `Select` options.
 PERSONA_MODES: tuple[str, ...] = get_args(PersonaMode)
+#: Human-readable labels for `PersonaMode` values (internal values stay exact).
+_PERSONA_MODE_LABELS: dict[str, str] = {
+    "session_scoped": "Session only",
+    "persistent_scoped": "Persistent across sessions",
+}
 #: Default mode for a persona with none set.
 _DEFAULT_MODE = "session_scoped"
 _LOCAL_FIELDS_NOTE = (
     "Description and personality traits are local-only and cannot be saved "
     "to the server."
+)
+_SERVER_POLICY_RULES_NOTE = (
+    "Tool policy rules are local-only and cannot be edited on server personas."
 )
 
 
@@ -62,17 +70,36 @@ class PersonaProfileEditorWidget(Container):
         margin-right: 1;
     }
 
-    /* Live per-field validation (Roleplay P3b Task 4): a literal color, not
-       a $ds-* token - BUNDLED_CSS must resolve in bare-App test harnesses
-       that never load the app stylesheet. */
+    PersonaProfileEditorWidget #personas-editor-local-fields-note,
+    PersonaProfileEditorWidget #personas-editor-policy-rules-server-note {
+        height: auto;
+        color: $ds-text-muted;
+    }
+
+    PersonaProfileEditorWidget #personas-editor-validation {
+        height: auto;
+        color: $ds-status-error-readable;
+    }
+
+    PersonaProfileEditorWidget #personas-editor-validation.ds-text-warning {
+        color: $ds-status-warning-readable;
+    }
+
+    /* Live per-field validation (Roleplay P3b Task 4; RP-33): token-backed
+       error border resolved into widget_defaults_self.tcss by build_css.py. */
     PersonaProfileEditorWidget .is-invalid {
-        border: round red;
+        border: round $ds-status-error;
     }
     """
 
     #: CSS class toggled on an offending error-level field's enclosing row
     #: by ``_run_validation``.
     _FIELD_ERROR_CLASS = "is-invalid"
+    #: Human-readable labels for validated field IDs (RP-09).
+    _VALIDATION_FIELD_LABELS: dict[str, str] = {
+        "personas-editor-name": "Name",
+        "personas-editor-character-portrait": "Portrait character",
+    }
     #: Delay before a field-change-triggered validation pass runs, matching
     #: PersonasCharacterEditorWidget's debounce.
     _VALIDATION_DEBOUNCE_SECONDS = 0.2
@@ -144,7 +171,7 @@ class PersonaProfileEditorWidget(Container):
             with Vertical(classes="ds-field-row"):
                 yield Label("Mode")
                 yield Select(
-                    [(m, m) for m in PERSONA_MODES],
+                    [(_PERSONA_MODE_LABELS.get(m, m), m) for m in PERSONA_MODES],
                     id="personas-editor-mode",
                     allow_blank=False,
                     value=_DEFAULT_MODE,
@@ -152,12 +179,17 @@ class PersonaProfileEditorWidget(Container):
             with Horizontal(classes="ds-field-row"):
                 yield Label("Enabled")
                 yield Switch(id="personas-editor-enabled", value=True)
+            yield Static(
+                "Chat Reactions (Visual Identity)",
+                id="personas-editor-shared-visual-title",
+                classes="destination-section",
+            )
             yield Container(
                 Static("Loading Shared Visual Identity reactions…", markup=False),
                 id="personas-editor-shared-visual-identity-host",
             )
             yield Static(
-                "Persona Visual operational states",
+                "Buddy Operational States (Persona Visual)",
                 id="personas-editor-persona-visual-title",
                 classes="destination-section",
             )
@@ -168,9 +200,17 @@ class PersonaProfileEditorWidget(Container):
             policy_editor = PersonasPolicyRulesEditor()
             policy_editor.display = False
             yield policy_editor
+            policy_server_note = Static(
+                _SERVER_POLICY_RULES_NOTE,
+                id="personas-editor-policy-rules-server-note",
+                classes="ds-text-muted",
+                markup=False,
+            )
+            policy_server_note.display = False
+            yield policy_server_note
         # Validation stays outside the scroll body so it is always visible
         # next to Save (anchored-footer principle, same as the character editor).
-        yield Static("", id="personas-editor-validation")
+        yield Static("", id="personas-editor-validation", markup=False)
         with Horizontal(classes="ds-toolbar"):
             yield Button("Save", id="personas-editor-save")
             yield Button("Cancel", id="personas-editor-cancel")
@@ -208,6 +248,12 @@ class PersonaProfileEditorWidget(Container):
             "#personas-editor-personality-traits", TextArea
         ).disabled = is_server
         self.query_one("#personas-editor-local-fields-note", Static).display = is_server
+        try:
+            self.query_one(
+                "#personas-editor-policy-rules-server-note", Static
+            ).display = is_server
+        except Exception:  # noqa: BLE001 - children not composed yet
+            pass
         # Task 11: policy rules are a local-persona-record attribute.
         try:
             policy_editor = self.query_one(PersonasPolicyRulesEditor)
@@ -608,7 +654,17 @@ class PersonaProfileEditorWidget(Container):
         for fid in self._validated_field_ids():
             row = self.query_one(f"#{fid}").parent
             row.set_class(fid in invalid_ids, self._FIELD_ERROR_CLASS)
-        self.show_validation(tuple(f"{fid}: {msg}" for fid, msg, _level in findings))
+        errors = tuple(
+            f"{self._VALIDATION_FIELD_LABELS.get(fid, fid)}: {msg}"
+            for fid, msg, level in findings
+            if level == "error"
+        )
+        warnings = tuple(
+            f"{self._VALIDATION_FIELD_LABELS.get(fid, fid)}: {msg}"
+            for fid, msg, level in findings
+            if level != "error"
+        )
+        self.show_validation(errors, warnings=warnings)
         return findings
 
     def _schedule_validation(self) -> None:
@@ -619,14 +675,23 @@ class PersonaProfileEditorWidget(Container):
             self._VALIDATION_DEBOUNCE_SECONDS, self._run_validation
         )
 
-    def show_validation(self, errors: tuple[str, ...]) -> None:
-        """Render validation errors in the editor footer (the single
-        in-editor surface); an empty tuple clears it."""
+    def show_validation(
+        self,
+        errors: tuple[str, ...],
+        *,
+        warnings: tuple[str, ...] = (),
+    ) -> None:
+        """Render validation errors/warnings in the editor footer (the single
+        in-editor surface); empty tuples clear it."""
         validation = self.query_one("#personas-editor-validation", Static)
+        sections: list[str] = []
         if errors:
-            validation.update("Validation errors:\n" + "\n".join(errors))
-        else:
-            validation.update("")
+            sections.append("Validation errors:\n" + "\n".join(errors))
+        if warnings:
+            sections.append("Warnings:\n" + "\n".join(warnings))
+        validation.update("\n".join(sections))
+        validation.set_class(bool(errors), "ds-text-error")
+        validation.set_class(bool(warnings) and not errors, "ds-text-warning")
 
     @on(Button.Pressed, "#personas-editor-save")
     def _save_pressed(self, event: Button.Pressed) -> None:

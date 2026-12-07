@@ -44,6 +44,8 @@ def _normalize_character_payload(data: Dict[str, Any]) -> Dict[str, Any]:
     payload = dict(data)
     if "first_mes" in payload and "first_message" not in payload:
         payload["first_message"] = payload["first_mes"]
+    if "mes_example" in payload and "message_example" not in payload:
+        payload["message_example"] = payload["mes_example"]
     return payload
 
 
@@ -107,18 +109,42 @@ def create_character(db: Any, data: Dict[str, Any]) -> CharacterId:
     )
 
 
-def update_character(db: Any, character_id: CharacterId, data: Dict[str, Any]) -> bool:
-    """Compatibility helper for character updates."""
+def update_character(
+    db: Any,
+    character_id: CharacterId,
+    data: Dict[str, Any],
+    expected_version: Optional[int] = None,
+) -> bool:
+    """Compatibility helper for character updates with optimistic locking.
+
+    Honors ``expected_version`` or ``data["version"]`` when provided so stale
+    saves cannot silently overwrite concurrent edits by re-reading the latest
+    DB version. Falls back to fetching the current record only when neither
+    version was supplied (e.g. legacy partial updates).
+
+    Raises:
+        ConflictError: Propagated from ``db.update_character_card`` when the
+            supplied version no longer matches the database row.
+    """
     local_id = _coerce_local_character_id(character_id)
-    current = db.get_character_card_by_id(local_id)
-    if not current:
-        return False
-    expected_version = int(current.get("version") or 1)
+    version: Optional[int] = expected_version
+    if version is None and data.get("version") is not None:
+        raw_version = data.get("version")
+        if not isinstance(raw_version, bool):
+            try:
+                version = int(raw_version)
+            except (TypeError, ValueError):
+                version = None
+    if version is None:
+        current = db.get_character_card_by_id(local_id)
+        if not current:
+            return False
+        version = int(current.get("version") or 1)
     return bool(
         db.update_character_card(
             local_id,
             _normalize_character_payload(data),
-            expected_version,
+            int(version),
         )
     )
 
@@ -940,7 +966,17 @@ class CCPCharacterHandler:
                 logger.error(f"Failed to update character {character_id}")
 
         except Exception as e:
-            logger.opt(exception=True).error(f"Error updating character: {e}")
+            from ...DB.ChaChaNotes_DB import ConflictError
+
+            if isinstance(e, ConflictError):
+                logger.warning("Version conflict updating character (category=conflict).")
+                self._call_from_thread(
+                    self._notify,
+                    "Character was modified elsewhere. Reload and try again.",
+                    "error",
+                )
+            else:
+                logger.opt(exception=True).error(f"Error updating character: {e}")
 
     def _create_character(self, data: Dict[str, Any]) -> None:
         """Create a new character (sync worker method)."""

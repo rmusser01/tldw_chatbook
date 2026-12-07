@@ -160,12 +160,16 @@ class BuddyManagementCoordinator:
             )
         return self._library
 
-    def request_open(self) -> None:
+    def request_open(self, *, initial_import_path: str = "") -> None:
         """Open at most one management surface through an app-owned worker."""
         if self._opening or (self._modal is not None and self._modal.is_mounted):
             return
         self._opening = True
-        self.app.run_worker(self._open(), group="buddy-management-open", exclusive=True)
+        self.app.run_worker(
+            self._open(initial_import_path=initial_import_path),
+            group="buddy-management-open",
+            exclusive=True,
+        )
 
     def request_visibility(self, action: str) -> None:
         """Control the independent Buddy without a Persona selection."""
@@ -226,7 +230,7 @@ class BuddyManagementCoordinator:
 
             open_buddy_workspace(self.app, binding)
 
-    async def _open(self) -> None:
+    async def _open(self, *, initial_import_path: str = "") -> None:
         from tldw_chatbook.Widgets.Persona_Widgets.buddy_management_modal import (
             BuddyManagementChoice,
             BuddyManagementModal,
@@ -261,6 +265,7 @@ class BuddyManagementCoordinator:
                 speak_responses=self.preferences.speak_responses,
                 width=saved.geometry.width,
                 height=saved.geometry.height,
+                import_path=initial_import_path,
             )
             revision = controller.snapshot().preferences_generation
             imports: dict[str, str] = {}

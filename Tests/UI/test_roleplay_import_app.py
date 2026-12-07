@@ -206,16 +206,25 @@ async def test_every_format_imports_through_the_one_picker_into_its_own_kind(
         assert screen.state.active_mode == "characters"
         await _press_import(pilot)
         assert len(opened) == 1
-        if kind in ("actor_pack", "buddy"):
-            dialog = (
-                ActorPackImportReviewDialog
-                if kind == "actor_pack"
-                else BuddyCharacterReviewDialog
-            )
+        if kind == "buddy":
+            await wait_for_chooser(pilot)
+            await pilot.press("down", "enter")
             await wait_until(
                 pilot,
-                lambda: isinstance(pilot.app.screen, dialog),
-                what=f"the {dialog.__name__}",
+                lambda: isinstance(pilot.app.screen, BuddyCharacterReviewDialog),
+                what="the BuddyCharacterReviewDialog",
+            )
+            await pilot.press("escape")
+            await wait_until(
+                pilot, lambda: _import_idle(screen), what="the import done"
+            )
+            assert import_env.characters() == import_env.seeded
+            return
+        if kind == "actor_pack":
+            await wait_until(
+                pilot,
+                lambda: isinstance(pilot.app.screen, ActorPackImportReviewDialog),
+                what="the ActorPackImportReviewDialog",
             )
             await pilot.press("escape")
             await wait_until(
@@ -492,7 +501,9 @@ async def test_a_nested_9_mb_json_says_not_a_roleplay_file_and_imports_nothing(
         await _press_import(pilot)
         await wait_until(pilot, lambda: bool(notices), what="the refusal")
         await wait_until(pilot, lambda: _import_idle(screen), what="the import done")
-    assert notices == ["deep.json is not a Roleplay file; nothing was imported."]
+    assert notices == [
+        "deep.json is not a Roleplay file (not readable JSON (ValueError)); nothing was imported."
+    ]
     assert import_env.characters() == import_env.seeded
     assert import_env.lore_books() == []
     assert import_env.dictionaries() == []
@@ -540,12 +551,15 @@ async def test_a_card_under_the_server_runtime_is_refused_literally_and_a_lore_b
             "Server characters are read-only here. card_v2.json was not imported."
         ]
         await _press_import(pilot)
-        await wait_until(pilot, lambda: len(notices) == 2, what="the Buddy refusal")
-        await wait_until(pilot, lambda: _import_idle(screen), what="the refusal done")
-        assert notices[1] == (
-            "Server characters are read-only here. "
-            "buddy.tldw-persona-vpack was not imported."
+        await wait_for_chooser(pilot)
+        chooser = pilot.app.screen
+        convert_opt = next(
+            opt for opt in chooser._options if opt.id == "character_card"
         )
+        assert not convert_opt.enabled
+        assert convert_opt.reason == "Server characters are read-only here."
+        await pilot.press("escape")
+        await wait_until(pilot, lambda: _import_idle(screen), what="the chooser closed")
         await _press_import(pilot)
         await wait_until(
             pilot,
@@ -757,7 +771,10 @@ async def test_a_hostile_file_name_paints_literally_in_import_as_and_the_refusal
         await pilot.press("escape")
         await wait_until(pilot, lambda: _import_idle(screen), what="the cancel")
         await _press_import(pilot)
-        refusal = f"{stem}.json is not a Roleplay file; nothing was imported."
+        refusal = (
+            f"{stem}.json is not a Roleplay file (JSON that is not an object); "
+            "nothing was imported."
+        )
         await wait_until(
             pilot,
             lambda: refusal in _painted_toasts(pilot.app.screen),
@@ -1798,6 +1815,12 @@ async def test_a_lore_settings_draft_left_by_a_kind_switch_holds_no_later_import
         await _open_lore_book(pilot, screen, kepler, "Kepler Atlas")
         await _dirty_lore_settings(pilot, screen)
         assert await pilot.click("#personas-mode-characters")
+        await wait_until(
+            pilot,
+            lambda: pilot.app.screen is not screen,
+            what="the unsaved guard modal",
+        )
+        await pilot.click("#confirm-button")
         await wait_until(
             pilot,
             lambda: screen.state.active_mode == "characters",

@@ -26,10 +26,143 @@ from ...Widgets.Persona_Widgets.personas_visual_identity_pack_widget import (
     PersonasVisualIdentityPackWidget,
 )
 from ...Widgets.Persona_Widgets.portrait_performance_editor import (
+    FRAME_ROLE_LABELS,
     PortraitPerformanceEditor,
 )
 
 _SAVE_SETTLE_POLL_SECONDS = 0.05
+
+_PERFORMANCE_ERROR_MESSAGES: dict[str, str] = {
+    "portrait_performance_frame_invalid": (
+        "That image could not be used as a pose frame. Choose a valid PNG, JPEG, or WebP still."
+    ),
+    "portrait_performance_frame_bytes_exceeded": (
+        "Image file is too large for a portrait pose frame."
+    ),
+    "portrait_performance_image_limits_exceeded": (
+        "Image must be a single-frame PNG, JPEG, or WebP within size limits."
+    ),
+    "portrait_performance_image_invalid": (
+        "Could not decode that image file. Choose a valid PNG, JPEG, or WebP still."
+    ),
+    "portrait_performance_requires_six_roles": (
+        "Stage all six poses before applying or playing a speech sample."
+    ),
+    "portrait_performance_geometry_mismatch": (
+        "All six poses must have the exact same pixel dimensions."
+    ),
+    "portrait_performance_set_bytes_exceeded": (
+        "Combined size of the six pose frames exceeds the storage limit."
+    ),
+    "portrait_performance_draft_unavailable": (
+        "The portrait draft is no longer active. Prepare saved artwork again."
+    ),
+    "portrait_performance_character_invalid": (
+        "Open a saved local character first."
+    ),
+    "portrait_performance_source_unavailable": (
+        "No saved portrait artwork is available for that expression."
+    ),
+    "portrait_performance_source_reference_invalid": (
+        "Saved portrait reference is invalid. Save the character artwork again."
+    ),
+    "portrait_performance_source_changed": (
+        "The saved artwork changed. Prepare saved artwork again."
+    ),
+    "portrait_performance_reference_bytes_exceeded": (
+        "Prepared reference image exceeds size limits. Import ready-made frames instead."
+    ),
+    "portrait_composition_recipe_invalid": (
+        "Saved eye and mouth regions are invalid. Edit and save regions again."
+    ),
+    "portrait_composition_region_invalid": (
+        "One or more eye/mouth regions are outside the image or smaller than 3×3 pixels."
+    ),
+    "portrait_composition_regions_overlap": (
+        "Eye and mouth regions must not overlap."
+    ),
+    "portrait_composition_candidate_invalid": (
+        "Generated portrait batch is incomplete or out of sync. Retry or generate again."
+    ),
+    "portrait_composition_geometry_mismatch": (
+        "Generated image dimensions did not match the saved base portrait."
+    ),
+    "portrait_composition_base_changed": (
+        "The saved base portrait changed. Prepare saved artwork again."
+    ),
+    "portrait_composition_image_limits_exceeded": (
+        "Image exceeds compositing size limits. Import ready-made frames instead."
+    ),
+    "portrait_composition_image_invalid": (
+        "Could not decode the portrait image."
+    ),
+    "portrait_composition_image_bytes_invalid": (
+        "Portrait image is empty or exceeds size limits."
+    ),
+    "portrait_composition_alpha_changed": (
+        "Generated edit altered transparency outside the selected face regions."
+    ),
+    "portrait_composition_outside_changed": (
+        "Generated edit altered pixels outside the selected face regions."
+    ),
+    "portrait_regions_revision_changed": (
+        "Saved eye and mouth regions changed. Prepare saved artwork again."
+    ),
+}
+
+
+def _humanize_performance_error(error: BaseException) -> str:
+    raw = str(error).strip()
+    if not raw:
+        return "Portrait operation could not be completed."
+    mapped = _PERFORMANCE_ERROR_MESSAGES.get(raw)
+    if mapped is not None:
+        return mapped
+    if " " not in raw and "_" in raw:
+        cleaned = (
+            raw.removeprefix("portrait_performance_")
+            .removeprefix("portrait_composition_")
+            .replace("_", " ")
+            .strip()
+        )
+        if cleaned:
+            return cleaned[0].upper() + cleaned[1:] + "."
+    return raw
+
+
+def _query_saved_expression_keys(
+    db: CharactersRAGDB, character_id: int
+) -> tuple[str, ...]:
+    """Collect saved legacy and visual-identity expression keys for a character."""
+    keys: list[str] = []
+    seen: set[str] = set()
+    for sql, params in (
+        (
+            "SELECT DISTINCT state FROM character_expression_images "
+            "WHERE character_id=? AND deleted=0 ORDER BY state",
+            (character_id,),
+        ),
+        (
+            "SELECT DISTINCT a.expression_key "
+            "FROM visual_identity_bindings b "
+            "JOIN visual_identity_assets a ON a.pack_id=b.pack_id "
+            "AND a.pack_version_id=b.active_version_id AND a.owner_user_id=0 "
+            "WHERE b.owner_user_id=0 AND b.actor_kind='character' "
+            "AND b.actor_id=? AND b.status='active' AND a.deleted=0 "
+            "ORDER BY a.expression_key",
+            (str(character_id),),
+        ),
+    ):
+        try:
+            rows = db.execute_query(sql, params).fetchall()
+        except Exception:  # noqa: BLE001 -- optional expression-key discovery must not block prepare
+            continue
+        for row in rows:
+            value = str(row[0] or "").strip() if row else ""
+            if value and value not in seen:
+                seen.add(value)
+                keys.append(value)
+    return tuple(keys)
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +199,32 @@ class PortraitPerformanceController:
         self._region_modal = None
         self._pair_review = None
         self._review_check_task: asyncio.Task | None = None
+        self._persisted_frame_digests: tuple[tuple[str, str], ...] = ()
+
+    def _draft_frame_digests(self) -> tuple[tuple[str, str], ...]:
+        draft = self.draft
+        if draft is None:
+            return ()
+        return tuple(
+            (role, frame.sha256)
+            for role in draft.staged_roles
+            if (frame := draft.frame(role)) is not None
+        )
+
+    def _sync_persisted_baseline(self) -> None:
+        self._persisted_frame_digests = self._draft_frame_digests()
+
+    def has_unsaved_draft(self) -> bool:
+        """Return whether a prepared Living Portrait draft has unapplied frame changes."""
+        if self.draft is None:
+            return False
+        if self._generation_event is not None:
+            return True
+        return self._draft_frame_digests() != self._persisted_frame_digests
+
+    def is_dirty(self) -> bool:
+        """Alias for ``has_unsaved_draft`` for screen-level draft guards."""
+        return self.has_unsaved_draft()
 
     def _capture(self) -> _Authority:
         screen = self._screen()
@@ -99,7 +258,7 @@ class PortraitPerformanceController:
             browser.has_staged_changes
             for browser in editor.query(PersonasVisualIdentityPackWidget)
         ):
-            raise ValueError("Apply or discard reaction artwork changes first.")
+            raise ValueError("Save or discard reaction artwork changes first.")
         if screen._character_save_inflight:
             raise ValueError("Wait for character Save to finish.")
         identity = (
@@ -262,6 +421,7 @@ class PortraitPerformanceController:
             self.draft.cancel()
         self.draft = None
         self._authority = None
+        self._persisted_frame_digests = ()
         view = self._view()
         if view is not None:
             view.reset()
@@ -361,7 +521,10 @@ class PortraitPerformanceController:
                     from .portrait_regions import prepare_regions
 
                     regions = prepare_regions(authority.db, source, data, record)
-                    return source, data, local, record, regions
+                    saved_keys = _query_saved_expression_keys(
+                        authority.db, authority.character_id
+                    )
+                    return source, data, local, record, regions, saved_keys
 
                 outcome = await self._native(authority, prepare)
                 cancellation = outcome.cancellation
@@ -374,7 +537,14 @@ class PortraitPerformanceController:
                     or not self._current(authority)
                 ):
                     return False
-                source, data, self._local_authority, record, regions = outcome.value
+                (
+                    source,
+                    data,
+                    self._local_authority,
+                    record,
+                    regions,
+                    saved_keys,
+                ) = outcome.value
                 (
                     self._reference,
                     self._base_pixel_sha256,
@@ -389,13 +559,16 @@ class PortraitPerformanceController:
                     self.draft.stage_group(record.frames)
                     if candidate is not None:
                         self.draft.replace_composition(candidate)
+                self._sync_persisted_baseline()
                 self._source_request = requested
+                if saved_keys:
+                    view.set_saved_expressions(saved_keys)
                 view.compositing_available = self._reference is not None
                 view.applied = bool(
                     record and record.active and record.source == source
                 )
                 view.status(
-                    "Saved source captured. Import six matching stills, then review and Apply."
+                    "Saved source captured. Edit regions to generate, or import six matching stills, then review and Apply."
                     if view.compositing_available
                     else "Saved source captured for manual frames. Generation reference unavailable within image limits; import, Apply and Remove remain available."
                 )
@@ -474,8 +647,11 @@ class PortraitPerformanceController:
                         return False
                     draft.stage(outcome.value)
                     self._retire_pair_review()
+                    role_label = FRAME_ROLE_LABELS.get(
+                        message.role, message.role.replace("_", " ").capitalize()
+                    )
                     view.status(
-                        f"{message.role.replace('_', ' ')} ready. All six poses must have matching dimensions."
+                        f"{role_label} pose ready. All six poses must have matching dimensions."
                     )
                 elif message.action == "clear":
                     draft.remove(message.role)
@@ -521,6 +697,7 @@ class PortraitPerformanceController:
                         self.discard()
                         view.status("Performance removed. Ordinary artwork restored.")
                         return True
+                    self._sync_persisted_baseline()
                     view.status(
                         "Performance applied. Saved only in this local profile."
                     )
@@ -546,9 +723,7 @@ class PortraitPerformanceController:
                 view.status(
                     "The artwork changed; Prepare again."
                     if isinstance(error, PerformanceConflict)
-                    else str(error)
-                    .replace("portrait_performance_", "")
-                    .replace("_", " ")
+                    else _humanize_performance_error(error)
                 )
             return False
         except Exception:  # noqa: BLE001 -- optional authoring/invalidation must preserve the saved artwork

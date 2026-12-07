@@ -246,7 +246,7 @@ async def test_staged_bound_pack_requires_explicit_apply(
     controller = screen._portrait_performance()
     assert not await controller.handle(CharacterPerformanceRequested("prepare"))
     assert controller.draft is None
-    assert "Apply or discard" in str(
+    assert "Save or discard" in str(
         editor.query_one("#portrait-performance-status", Static).renderable
     )
 
@@ -719,3 +719,118 @@ async def test_corrupt_optional_regions_keep_manual_import_and_remove_available(
     assert not db.get_character_portrait_performance(
         character_id=cid, expression_key="neutral"
     ).active
+
+
+@pytest.mark.asyncio
+async def test_performance_editor_saved_expressions_order_tooltips_and_dirty_guard(
+    personas_editor_with_saved_character, tmp_path
+):
+    from textual.widgets import Input, Select
+
+    app, screen, _db, _cid, editor = saved_source(personas_editor_with_saved_character)
+    view = editor.query_one(PortraitPerformanceEditor)
+    view.query_one(Collapsible).collapsed = False
+    controller = screen._portrait_performance()
+
+    # Verify linear task flow order in DOM:
+    # Expression & Regions -> Generate/Import -> Preview & Speech -> Review & Apply
+    ordered_ids = [
+        widget.id
+        for widget in view.query("*")
+        if widget.id
+        in {
+            "portrait-performance-source-select",
+            "portrait-performance-prepare",
+            "portrait-performance-regions",
+            "portrait-performance-generate",
+            "portrait-performance-regenerate",
+            "portrait-performance-import",
+            "portrait-performance-preview-mode",
+            "portrait-performance-sample",
+            "portrait-performance-review",
+            "portrait-performance-apply",
+        }
+    ]
+    assert ordered_ids == [
+        "portrait-performance-source-select",
+        "portrait-performance-prepare",
+        "portrait-performance-regions",
+        "portrait-performance-generate",
+        "portrait-performance-regenerate",
+        "portrait-performance-import",
+        "portrait-performance-preview-mode",
+        "portrait-performance-sample",
+        "portrait-performance-review",
+        "portrait-performance-apply",
+    ]
+
+    # Every disabled button must carry a non-empty disabled-reason tooltip (F-037).
+    for btn in view.query(Button):
+        if btn.disabled:
+            assert btn.tooltip, f"Disabled button {btn.id} missing tooltip"
+
+    # Saved expression Select populates options and toggles custom fallback input.
+    source_select = view.query_one("#portrait-performance-source-select", Select)
+    custom_input = view.query_one("#portrait-performance-source", Input)
+    assert not custom_input.display
+    view.set_saved_expressions(["happy", "sad"])
+    source_select.value = "happy"
+    await Pilot(app).pause()
+    assert view.selected_source_expression() == "happy"
+    assert not custom_input.display
+
+    source_select.value = "__custom__"
+    await Pilot(app).pause()
+    assert custom_input.display
+    custom_input.value = "custom:wink"
+    assert view.selected_source_expression() == "custom:wink"
+
+    # Reset back to idle before preparing.
+    source_select.value = "idle"
+    await Pilot(app).pause()
+    assert not custom_input.display
+    assert view.selected_source_expression() == "idle"
+
+    # Dirty / unsaved draft tracking lifecycle on controller.
+    assert not controller.has_unsaved_draft()
+    assert not controller.is_dirty()
+    assert await controller.handle(CharacterPerformanceRequested("prepare"))
+    assert not controller.has_unsaved_draft()
+
+    # Disabled buttons after prepare still explain their prerequisites.
+    for btn in view.query(Button):
+        if btn.disabled:
+            assert btn.tooltip, f"Disabled button {btn.id} missing tooltip after prepare"
+
+    # Importing a mismatched dimension frame yields humanized error text.
+    path = tmp_path / "pose.png"
+    path.write_bytes(png())
+    assert await controller.handle(
+        CharacterPerformanceRequested("import", role="rest"), path=str(path)
+    )
+    assert controller.has_unsaved_draft() and controller.is_dirty()
+
+    bad = tmp_path / "bad.png"
+    bad.write_bytes(png(size=(13, 12)))
+    assert not await controller.handle(
+        CharacterPerformanceRequested("import", role="small"), path=str(bad)
+    )
+    status_text = str(view.query_one("#portrait-performance-status", Static).renderable)
+    assert "dimensions" in status_text.lower()
+    assert "portrait_performance_" not in status_text
+
+    # Stage remaining roles, apply -> clean again.
+    for role in FRAME_ROLES[1:]:
+        assert await controller.handle(
+            CharacterPerformanceRequested("import", role=role), path=str(path)
+        )
+    assert controller.has_unsaved_draft()
+    assert await controller.handle(CharacterPerformanceRequested("apply"))
+    assert not controller.has_unsaved_draft()
+    assert not controller.is_dirty()
+
+    # Clearing a slot dirties draft again; cancel clears it.
+    assert await controller.handle(CharacterPerformanceRequested("clear", role="open"))
+    assert controller.has_unsaved_draft()
+    await controller.handle(CharacterPerformanceRequested("cancel"))
+    assert not controller.has_unsaved_draft()

@@ -1464,10 +1464,17 @@ Button:disabled:hover {
     margin-bottom: $ds-space-stack;
 }
 
-Input:focus,
-TextArea:focus {
+Input:focus {
     border: solid $ds-input-focus-border;
     border-bottom: solid $ds-input-focus-accent;
+    background: $ds-input-focus-bg;
+    color: $ds-text-primary;
+}
+
+
+TextArea:focus {
+    border: solid $ds-active-fg;
+    border-bottom: solid $ds-active-fg;
     background: $ds-input-focus-bg;
     color: $ds-text-primary;
 }
@@ -1673,8 +1680,8 @@ Switch:focus {
 }
 
 .form-textarea:focus {
-    border: solid $ds-input-focus-border;
-    border-bottom: solid $ds-input-focus-accent;
+    border: solid $ds-active-fg;
+    border-bottom: solid $ds-active-fg;
     background: $ds-input-focus-bg;
     color: $ds-text-primary;
 }
@@ -3269,7 +3276,7 @@ ChatScreen.-focus MainNavigationBar {
   margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
   background: $ds-surface-raised;
 
-  color: $accent;
+  color: $ds-active-fg;
   text-style: bold;
 }
 
@@ -3294,7 +3301,7 @@ _CredentialClearModal {
   border: none;
   background: $ds-focus-bg;
   color: $ds-focus-fg;
-  text-style: bold underline;
+  text-style: bold reverse;
 }
 
 .personas-mode-chip.is-active:focus {
@@ -3302,7 +3309,7 @@ _CredentialClearModal {
   border: none;
   background: $ds-focus-bg;
   color: $ds-focus-fg;
-  text-style: bold underline;
+  text-style: bold reverse underline;
 }
 
 

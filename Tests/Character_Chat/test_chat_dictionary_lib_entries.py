@@ -175,3 +175,51 @@ class TestLooseTypedCoercion:
         assert (
             _entry("BP", "x", case_sensitive="maybe").case_sensitive is False
         )  # default
+
+
+class TestStrategyAndMetadataHonesty:
+    def test_list_order_strategy_preserves_stored_order_for_equal_priority(self):
+        first = _entry("zz", "w1")
+        second = _entry("aa", "w1")
+        _, diag = process_user_input_with_diagnostics(
+            "aa zz", [first, second], max_tokens=1, strategy="list_order"
+        )
+        by = {r.pattern: r for r in diag.entries}
+        assert by["zz"].status == "fired"
+        assert by["aa"].status == "skipped:token_budget"
+
+    def test_group_strategies_preserve_list_order_as_tiebreaker(self):
+        from tldw_chatbook.Character_Chat.Chat_Dictionary_Lib import apply_strategy
+
+        e1 = _entry("zz", "1", group="character")
+        e2 = _entry("aa", "2", group="character")
+        e3 = _entry("mm", "3", group="global")
+        ordered = apply_strategy([e3, e1, e2], "character_lore_first")
+        assert [e.raw_key for e in ordered] == ["zz", "aa", "mm"]
+
+    def test_apply_active_chatdicts_honors_saved_max_tokens_and_strategy(self, tmp_path):
+        from tldw_chatbook.Character_Chat import Chat_Dictionary_Lib as cdl
+        from tldw_chatbook.Character_Chat.local_chat_dictionary_service import (
+            LocalChatDictionaryService,
+        )
+        from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+        db = CharactersRAGDB(tmp_path / "strategy_honesty.db", "test-client")
+        try:
+            conv_id = db.add_conversation({"title": "Honesty"})
+            dict_id = cdl.save_chat_dictionary(
+                db,
+                "Ordered",
+                entries=[
+                    cdl.ChatDictionary(key="zz", content="FIRST"),
+                    cdl.ChatDictionary(key="aa", content="SECOND"),
+                ],
+                strategy="list_order",
+                max_tokens=1,
+            )
+            assert dict_id is not None
+            LocalChatDictionaryService(db).attach_to_conversation(dict_id, conv_id)
+            out = cdl.apply_active_chatdicts_to_text(db, conv_id, None, "aa zz")
+            assert out == "aa FIRST"
+        finally:
+            db.close_connection()

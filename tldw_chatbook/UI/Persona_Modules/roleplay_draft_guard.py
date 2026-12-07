@@ -34,6 +34,15 @@ from ...Widgets.Persona_Widgets.persona_profile_editor_widget import (
 from ...Widgets.Persona_Widgets.personas_character_editor_widget import (
     PersonasCharacterEditorWidget,
 )
+from ...Widgets.Persona_Widgets.personas_dictionary_detail import (
+    PersonasDictionaryDetailWidget,
+)
+from ...Widgets.Persona_Widgets.personas_lore_detail import (
+    PersonasLoreDetailWidget,
+)
+from ...Widgets.Persona_Widgets.personas_policy_rules_editor import (
+    PersonasPolicyRulesEditor,
+)
 from ..Navigation.character_conversation_navigation import (
     RoleplayDraftNavigationDialog,
     RoleplayDraftRecoveryDialog,
@@ -131,11 +140,33 @@ async def confirm_roleplay_drafts(screen: PersonasScreen, ask: AskPrompt) -> boo
             *screen.query(PersonaProfileEditorWidget),
         ):
             editor.discard_unsaved_form()
+        for detail in (
+            *screen.query(PersonasDictionaryDetailWidget),
+            *screen.query(PersonasLoreDetailWidget),
+        ):
+            discard_settings = getattr(detail, "discard_unsaved_settings", None)
+            if callable(discard_settings):
+                discard_settings()
+            detail.clear_entry_form()
+        for policy_editor in screen.query(PersonasPolicyRulesEditor):
+            policy_editor._clear_form()
+        portrait_controller = getattr(screen, "_portrait_performance_controller", None)
+        if portrait_controller is not None and portrait_controller.has_unsaved_draft():
+            portrait_controller.discard()
         screen.state.has_unsaved_changes = False
         return not roleplay_has_unsaved_work(
             screen._aggregate_roleplay_draft_snapshot()
         )
     return False
+
+
+def _form_domain_label(screen: PersonasScreen) -> str:
+    """Return the user-facing form owner name for the active Roleplay mode."""
+    return {
+        "personas": "Persona form",
+        "dictionaries": "dictionary settings",
+        "lore": "lore settings",
+    }.get(screen.state.active_mode, "character form")
 
 
 async def _save_aggregate_roleplay_drafts(
@@ -144,9 +175,7 @@ async def _save_aggregate_roleplay_drafts(
     """Save each incumbent owner and return exact domains still failing."""
 
     failures: list[str] = []
-    form_domain = (
-        "Persona form" if screen.state.active_mode == "personas" else "character form"
-    )
+    form_domain = _form_domain_label(screen)
     character_visual = screen._visual_identity_authoring
     if snapshot.character_visual_dirty and character_visual is not None:
         try:
@@ -166,12 +195,14 @@ async def _save_aggregate_roleplay_drafts(
             except Exception:  # noqa: BLE001
                 if "Persona visuals" not in failures:
                     failures.append("Persona visuals")
-    if snapshot.form_dirty:
+    if snapshot.form_dirty or snapshot.attachments_dirty:
         try:
             prior_owners = (
                 screen._character_save_worker_handle,
                 screen._actor_pack_save_worker_handle,
                 screen._profile_save_completion,
+                screen._lore_settings_save_worker_handle,
+                getattr(screen, "_dictionary_settings_save_completion", None),
             )
             screen.action_personas_save()
             # The editor's button posts its save request on the next loop
@@ -183,16 +214,25 @@ async def _save_aggregate_roleplay_drafts(
                     screen._character_save_worker_handle,
                     screen._actor_pack_save_worker_handle,
                     screen._profile_save_completion,
+                    screen._lore_settings_save_worker_handle,
+                    getattr(screen, "_dictionary_settings_save_completion", None),
                 )
                 if (
                     current_owners != prior_owners
-                    or not screen.state.has_unsaved_changes
+                    or (
+                        not screen.state.has_unsaved_changes
+                        and not screen._aggregate_roleplay_draft_snapshot().attachments_dirty
+                    )
                 ):
                     break
             await _await_roleplay_save_owners(screen)
         except Exception:  # noqa: BLE001
             failures.append(form_domain)
-        if screen.state.has_unsaved_changes and form_domain not in failures:
+        if (
+            snapshot.form_dirty
+            and screen.state.has_unsaved_changes
+            and form_domain not in failures
+        ):
             failures.append(form_domain)
     residual = _aggregate_roleplay_dirty_domains(
         screen, screen._aggregate_roleplay_draft_snapshot()
@@ -208,12 +248,16 @@ async def _await_roleplay_save_owners(screen: PersonasScreen) -> None:
     for worker in (
         screen._character_save_worker_handle,
         screen._actor_pack_save_worker_handle,
+        screen._lore_settings_save_worker_handle,
     ):
         if worker is not None:
             waits.append(worker.wait())
-    completion = screen._profile_save_completion
-    if completion is not None and not completion.done():
-        waits.append(asyncio.shield(completion))
+    for completion in (
+        screen._profile_save_completion,
+        getattr(screen, "_dictionary_settings_save_completion", None),
+    ):
+        if completion is not None and not completion.done():
+            waits.append(asyncio.shield(completion))
     current_task = asyncio.current_task()
     for task in (
         screen._visual_identity_operation_task,
@@ -232,6 +276,15 @@ def _aggregate_roleplay_dirty_domains(
     """Name the mounted form owner while preserving stable visual labels."""
 
     domains = list(snapshot.dirty_domains)
-    if screen.state.active_mode == "personas" and "character form" in domains:
-        domains[domains.index("character form")] = "Persona form"
+    if "character form" in domains:
+        domains[domains.index("character form")] = _form_domain_label(screen)
+    if "entry form" in domains:
+        entry_label = (
+            "dictionary entry"
+            if screen.state.active_mode == "dictionaries"
+            else "lore entry"
+            if screen.state.active_mode == "lore"
+            else "entry form"
+        )
+        domains[domains.index("entry form")] = entry_label
     return tuple(domains)

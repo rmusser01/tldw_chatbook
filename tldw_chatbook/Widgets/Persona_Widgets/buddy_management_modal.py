@@ -72,16 +72,19 @@ class BuddyManagementModal(
     BuddyManagementModal { align: center middle; }
     #buddy-management {
         width: 78; max-width: 96%; height: 90%; max-height: 48;
-        border: round $accent; background: $panel; padding: 0 1;
+        border: round $ds-action-focus; background: $ds-surface-panel; padding: 0 1;
     }
     #buddy-management-title { height: 2; text-style: bold; padding-top: 1; }
     #buddy-management-body { height: 1fr; padding-right: 1; }
     .buddy-section { height: auto; margin-top: 1; text-style: bold; }
-    .buddy-help { height: auto; color: $text-muted; }
+    .buddy-help { height: auto; color: $ds-text-muted; }
     #buddy-management-body Select.buddy-management-modal-select, #buddy-management-body Input.buddy-management-modal-input { width: 100%; }
     .buddy-toggle-row { height: 3; align-vertical: middle; }
     .buddy-toggle-row Static.buddy-management-modal-static { width: 1fr; height: auto; }
     .buddy-toggle-row Switch { width: auto; }
+    #buddy-import-row { height: 3; }
+    #buddy-management-body #buddy-import-row Input.buddy-management-modal-input { width: 1fr; }
+    #buddy-import-browse { width: auto; min-width: 10; margin-left: 1; }
     #buddy-size { height: 3; }
     #buddy-management-body #buddy-size Input.buddy-management-modal-input { width: 1fr; min-width: 4; }
     #buddy-size Static.buddy-management-modal-static { width: 9; height: 3; content-align: left middle; }
@@ -93,9 +96,10 @@ class BuddyManagementModal(
     #buddy-preview-actions { height: 3; }
     #buddy-management-body #buddy-preview-state { width: 1fr; min-width: 10; }
     #buddy-preview-button { width: auto; min-width: 11; }
-    #buddy-form-error, #buddy-import-error { height: auto; color: $error; }
+    #buddy-form-error, #buddy-import-error { height: auto; color: $ds-status-error-readable; }
+    #buddy-form-error.-info { color: $ds-text-muted; }
     #buddy-advanced { height: auto; padding: 0; }
-    #buddy-preview-button:focus { text-style: bold reverse; }
+    #buddy-preview-button:focus { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
     #buddy-management-actions { height: 3; min-height: 3; align-horizontal: right; }
     #buddy-management-actions Button.buddy-management-modal-button { width: auto; min-width: 10; margin-left: 1; }
     """
@@ -214,6 +218,7 @@ class BuddyManagementModal(
                             "Previous",
                             id="buddy-artwork-previous",
                             disabled=True,
+                            tooltip="Already on the first page of artwork.",
                             classes="buddy-management-modal-button",
                         )
                         yield Static(
@@ -221,10 +226,14 @@ class BuddyManagementModal(
                             id="buddy-artwork-page",
                             classes="buddy-management-modal-static",
                         )
+                        no_next = len(self._buddies) < self._artwork_page_size
                         yield Button(
                             "Next",
                             id="buddy-artwork-next",
-                            disabled=len(self._buddies) < self._artwork_page_size,
+                            disabled=no_next,
+                            tooltip=(
+                                "No more artwork pages to load." if no_next else None
+                            ),
                             classes="buddy-management-modal-button",
                         )
                 if self._preview_callback is not None:
@@ -306,12 +315,18 @@ class BuddyManagementModal(
                         "Import a native Buddy pack (.tldw-persona-vpack or .zip)",
                         classes="buddy-help buddy-management-modal-static",
                     )
-                    yield Input(
-                        value=initial.import_path,
-                        placeholder="Absolute path or ~/Downloads/pack.tldw-persona-vpack",
-                        id="buddy-import",
-                        classes="buddy-management-modal-input",
-                    )
+                    with Horizontal(id="buddy-import-row"):
+                        yield Input(
+                            value=initial.import_path,
+                            placeholder="Absolute path or ~/Downloads/pack.tldw-persona-vpack",
+                            id="buddy-import",
+                            classes="buddy-management-modal-input",
+                        )
+                        yield Button(
+                            "Browse…",
+                            id="buddy-import-browse",
+                            classes="buddy-management-modal-button",
+                        )
                     yield Static(
                         "",
                         id="buddy-import-error",
@@ -374,28 +389,88 @@ class BuddyManagementModal(
         self._sync_character_control()
         self.query_one("#buddy-enabled").focus()
 
+    def _set_form_status(self, message: str, *, is_error: bool = True) -> None:
+        for widget in self.query("#buddy-form-error"):
+            if isinstance(widget, Static):
+                widget.set_class(not is_error, "-info")
+                widget.update(message)
+
+    @on(Button.Pressed, "#buddy-import-browse")
+    def _browse_import_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        if not self._reviewing and not self._applying:
+            self.run_worker(
+                self._browse_import_pack,
+                group="buddy-import-browse",
+                exclusive=True,
+            )
+
+    async def _browse_import_pack(self) -> None:
+        from ..enhanced_file_picker import EnhancedFileOpen, Filters
+
+        chosen = await self.app.push_screen_wait(
+            EnhancedFileOpen(
+                title="Choose native Buddy pack (.tldw-persona-vpack or .zip)",
+                filters=Filters(
+                    (
+                        "Buddy pack",
+                        lambda path: path.suffix.lower()
+                        in {".tldw-persona-vpack", ".zip"},
+                    )
+                ),
+                context="buddy_pack_import",
+            )
+        )
+        if not chosen or not self.is_mounted:
+            return
+        for field in self.query("#buddy-import"):
+            if isinstance(field, Input):
+                field.value = str(chosen)
+
     @on(Select.Changed, "#buddy-artwork")
     @on(Input.Changed, "#buddy-import")
     def _artwork_changed(self) -> None:
         if not self.is_mounted:
             return
+        had_staged = self.staged_review is not None
         if (
             self.query_one("#buddy-artwork", Select).value != _NO_ARTWORK
             or self.query_one("#buddy-import", Input).value
         ):
             self.staged_review = None
             if self._import_petdex is not None:
-                self.query_one("#buddy-staged", Static).update("")
+                self.query_one("#buddy-staged", Static).update(
+                    "Staged Petdex review cleared because another artwork source was chosen."
+                    if had_staged
+                    else ""
+                )
         self._sync_character_control()
 
     def _sync_character_control(self) -> None:
         if self._create_character is not None:
-            self.query_one("#buddy-character", Button).disabled = bool(
+            btn = self.query_one("#buddy-character", Button)
+            has_import = bool(self.query_one("#buddy-import", Input).value)
+            no_artwork = self.query_one("#buddy-artwork", Select).value == _NO_ARTWORK
+            btn.disabled = bool(
                 self._reviewing
                 or self.staged_review is not None
-                or self.query_one("#buddy-import", Input).value
-                or self.query_one("#buddy-artwork", Select).value == _NO_ARTWORK
+                or has_import
+                or no_artwork
             )
+            if self._reviewing:
+                btn.tooltip = "Review in progress."
+            elif self.staged_review is not None:
+                btn.tooltip = (
+                    "Apply the staged Petdex import before creating a character from it."
+                )
+            elif has_import:
+                btn.tooltip = (
+                    "Apply the imported pack before creating a character from it."
+                )
+            elif no_artwork:
+                btn.tooltip = "Choose installed artwork to create a character."
+            else:
+                btn.tooltip = None
 
     @on(Button.Pressed, "#buddy-petdex")
     @on(Button.Pressed, "#buddy-character")
@@ -428,9 +503,10 @@ class BuddyManagementModal(
                     self, str(self.query_one("#buddy-artwork", Select).value)
                 )
         except (ValueError, OSError, RuntimeError):
-            if self.is_mounted and self.query("#buddy-form-error"):
-                self.query_one("#buddy-form-error", Static).update(
-                    "Source or profile changed, or review failed. Start a fresh review."
+            if self.is_mounted:
+                self._set_form_status(
+                    "Source or profile changed, or review failed. Start a fresh review.",
+                    is_error=True,
                 )
         finally:
             self._reviewing = False
@@ -520,7 +596,7 @@ class BuddyManagementModal(
         try:
             choice = self._choice()
         except ValueError as exc:
-            self.query_one("#buddy-form-error", Static).update(str(exc))
+            self._set_form_status(str(exc), is_error=True)
             return
         if self._apply_callback is None:
             self.dismiss_safe_once(choice)
@@ -530,8 +606,8 @@ class BuddyManagementModal(
         self.query_one("#buddy-apply", Button).label = "Applying…"
         self.query_one("#buddy-cancel", Button).disabled = True
         self.query_one("#buddy-management-body").disabled = True
-        self.query_one("#buddy-form-error", Static).update(
-            "Applying settings… Keep this dialog open."
+        self._set_form_status(
+            "Applying settings… Keep this dialog open.", is_error=False
         )
         self.run_worker(
             self._commit(choice), group="buddy-management-commit", exclusive=True
@@ -550,7 +626,7 @@ class BuddyManagementModal(
                 if isinstance(exc, ValueError)
                 else "Could not save Buddy settings. Check profile storage and retry."
             )
-            self.query_one("#buddy-form-error", Static).update(message)
+            self._set_form_status(message, is_error=True)
             if choice.import_path:
                 self.query_one("#buddy-import-error", Static).update(message)
                 self.query_one("#buddy-advanced", Collapsible).collapsed = False
@@ -579,6 +655,8 @@ class BuddyManagementModal(
         previous = self.query_one("#buddy-artwork-previous", Button)
         following = self.query_one("#buddy-artwork-next", Button)
         previous.disabled = following.disabled = True
+        previous.tooltip = "Loading artwork page…"
+        following.tooltip = "Loading artwork page…"
         try:
             page = self._artwork_page(offset)
             if inspect.isawaitable(page):
@@ -613,14 +691,22 @@ class BuddyManagementModal(
             )
         except Exception:  # noqa: BLE001 - retain staged selection on failed page reads
             if self.is_mounted:
-                self.query_one("#buddy-form-error", Static).update(
-                    "Could not load artwork. Retry this page."
+                self._set_form_status(
+                    "Could not load artwork. Retry this page.", is_error=True
                 )
         finally:
             self._paging = False
             if self.is_mounted:
                 previous.disabled = self._artwork_offset == 0
+                previous.tooltip = (
+                    "Already on the first page of artwork."
+                    if previous.disabled
+                    else None
+                )
                 following.disabled = len(self._buddies) < self._artwork_page_size
+                following.tooltip = (
+                    "No more artwork pages to load." if following.disabled else None
+                )
 
     def _choice(self) -> BuddyManagementChoice:
         # Lazy loading keeps the boot import budget independent of this form.

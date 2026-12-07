@@ -458,21 +458,32 @@ class UnsavedChangesDialog(ConfirmationDialog):
         tab_title: str = "Untitled",
         confirm_callback: Optional[Callable] = None,
         cancel_callback: Optional[Callable] = None,
+        *,
+        message: Optional[str] = None,
+        confirm_label: str = "Close Without Saving",
+        cancel_label: str = "Keep Open",
         **kwargs,
     ):
         """
         Initialize unsaved changes dialog.
 
         Args:
-            tab_title: Title of the tab with unsaved changes
-            confirm_callback: Callback when user confirms close
+            tab_title: Title of the item or tab with unsaved changes
+            confirm_callback: Callback when user confirms close/discard
             cancel_callback: Callback when user cancels
+            message: Optional custom prompt copy overriding the legacy tab wording
+            confirm_label: Label for the discard/close button
+            cancel_label: Label for the keep/stay button
         """
         super().__init__(
             title="Unsaved Changes",
-            message=f'The tab "{tab_title}" has unsaved changes.\n\nAre you sure you want to close it?',
-            confirm_label="Close Without Saving",
-            cancel_label="Keep Open",
+            message=(
+                message
+                if message is not None
+                else f'The tab "{tab_title}" has unsaved changes.\n\nAre you sure you want to close it?'
+            ),
+            confirm_label=confirm_label,
+            cancel_label=cancel_label,
             confirm_callback=confirm_callback,
             cancel_callback=cancel_callback,
             **kwargs,

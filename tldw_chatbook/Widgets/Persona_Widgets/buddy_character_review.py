@@ -41,7 +41,7 @@ class BuddyCharacterReviewDialog(
     BuddyCharacterReviewDialog { align: center middle; }
     BuddyCharacterReviewDialog #buddy-review {
         width: 94%; max-width: 96; height: 94%;
-        border: round $accent; background: $panel; padding: 0 1;
+        border: round $ds-action-focus; background: $ds-surface-panel; padding: 0 1;
     }
     BuddyCharacterReviewDialog #buddy-review-scroll { height: 1fr; }
     BuddyCharacterReviewDialog .buddy-copy { height: auto; }
@@ -220,28 +220,65 @@ class BuddyCharacterReviewDialog(
             return
         created = self._result is not None
         ready = self._conversion is not None and self._conversion_key == self._key()
-        warnings_ok = (
-            not self._conversion
-            or not self._conversion.warnings
-            or self.query_one("#buddy-warnings-accepted", Checkbox).value
+        has_warnings = bool(self._conversion and self._conversion.warnings)
+        self.query_one("#buddy-warnings", Static).display = has_warnings
+        warnings_box = self.query_one("#buddy-warnings-accepted", Checkbox)
+        warnings_box.display = has_warnings
+        warnings_ok = not has_warnings or warnings_box.value
+        name_ok = bool(self.query_one("#buddy-name", Input).value.strip())
+        create_btn = self.query_one("#buddy-create", Button)
+        create_btn.disabled = bool(
+            self._busy or created or not ready or not warnings_ok or not name_ok
         )
-        self.query_one("#buddy-create", Button).disabled = bool(
-            self._busy
-            or created
-            or not ready
-            or not warnings_ok
-            or not self.query_one("#buddy-name", Input).value.strip()
+        if self._busy:
+            create_btn.tooltip = "Working…"
+        elif created:
+            create_btn.tooltip = "Character already created."
+        elif not ready:
+            create_btn.tooltip = (
+                "Prepare preview after editing mappings before creating."
+            )
+        elif not warnings_ok:
+            create_btn.tooltip = (
+                "Confirm that you reviewed the conversion warnings above."
+            )
+        elif not name_ok:
+            create_btn.tooltip = "Enter a character name first."
+        else:
+            create_btn.tooltip = None
+        prepare_btn = self.query_one("#buddy-prepare", Button)
+        prepare_btn.disabled = self._busy or created
+        prepare_btn.tooltip = (
+            "Working…"
+            if self._busy
+            else ("Character already created." if created else None)
         )
-        self.query_one("#buddy-prepare", Button).disabled = self._busy or created
-        self.query_one("#buddy-open", Button).disabled = not created
-        self.query_one("#buddy-open", Button).display = (
-            created and self._allow_open_console
+        open_btn = self.query_one("#buddy-open", Button)
+        open_btn.disabled = not created
+        open_btn.display = created and self._allow_open_console
+        open_btn.tooltip = (
+            "Create the character before opening it in Console."
+            if not created
+            else None
         )
-        self.query_one("#buddy-prepare", Button).display = not created
-        self.query_one("#buddy-create", Button).display = not created
-        self.query_one("#buddy-cancel", Button).disabled = self._publishing
-        self.query_one("#buddy-cancel", Button).label = "Done" if created else "Cancel"
+        prepare_btn.display = not created
+        create_btn.display = not created
+        cancel_btn = self.query_one("#buddy-cancel", Button)
+        cancel_btn.disabled = self._publishing
+        cancel_btn.label = "Done" if created else "Cancel"
+        cancel_btn.tooltip = (
+            "Wait for character creation to finish." if self._publishing else None
+        )
         self.query_one("#buddy-review-scroll").disabled = self._publishing or created
+
+    def _notify_if_preview_stale(self) -> None:
+        if (
+            self._conversion is not None
+            and not self._busy
+            and self._result is None
+            and self._conversion_key != self._key()
+        ):
+            self._set_status("Edits changed — click Prepare preview again.")
 
     @on(Input.Changed)
     @on(TextArea.Changed)
@@ -249,12 +286,14 @@ class BuddyCharacterReviewDialog(
     def _edited(self, event: Any) -> None:
         if self.is_mounted:
             self._sync_controls()
+            self._notify_if_preview_stale()
 
     @on(Select.Changed)
     def _selection_changed(self, event: Select.Changed) -> None:
         if not self.is_mounted:
             return
         self._sync_controls()
+        self._notify_if_preview_stale()
         if self._conversion is not None and event.select.id in {
             "buddy-preview-state",
             "buddy-preview-mode",
@@ -421,7 +460,7 @@ class BuddyCharacterReviewDialog(
             self._set_status(
                 f"Created {name}."
                 + (
-                    " Private-file cleanup is pending."
+                    " Temporary files will be cleaned up automatically."
                     if result.cleanup_pending
                     else " Choose Open in Console when ready."
                     if self._allow_open_console
