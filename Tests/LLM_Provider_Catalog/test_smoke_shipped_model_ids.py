@@ -844,7 +844,10 @@ def test_a_public_list_retry_waits_longer_each_time(smoke, monkeypatch, pauses) 
     assert smoke.main(["--providers", "openrouter"]) == 1
     assert events == ["GET", ("pause", 2.0), "GET", ("pause", 5.0), "GET"]
     assert len(pauses) == smoke.DEFAULT_ATTEMPTS - 1
-    assert all(0 < earlier < later for earlier, later in zip(pauses, pauses[1:]))
+    assert all(
+        0 < earlier < later
+        for earlier, later in zip(pauses, pauses[1:], strict=False)
+    )
 
 
 def test_a_public_list_that_answers_at_once_or_on_a_retry_pauses_only_before_retries(

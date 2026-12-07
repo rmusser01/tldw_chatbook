@@ -289,7 +289,9 @@ def fetch_listed_ids(url: str) -> frozenset[str] | Outcome:
         ids = frozenset(
             record["id"]
             for record in records
-            if isinstance(record, dict) and isinstance(record.get("id"), str)
+            if isinstance(record, dict)
+            and isinstance(record.get("id"), str)
+            and record["id"].strip()
         )
     except (ValueError, KeyError, TypeError) as error:
         return Outcome(url, "unreadable", type(error).__name__)
@@ -344,7 +346,11 @@ def _check_against_list(
     """Check ``ids`` against one public list, named ``name`` in the output."""
     for attempt in range(DEFAULT_ATTEMPTS):
         if attempt:
-            _sleep(_LIST_RETRY_DELAYS_SECONDS[attempt - 1])
+            _sleep(
+                _LIST_RETRY_DELAYS_SECONDS[
+                    min(attempt - 1, len(_LIST_RETRY_DELAYS_SECONDS) - 1)
+                ]
+            )
         listed = fetch_listed_ids(url)
         if not isinstance(listed, Outcome):
             break
