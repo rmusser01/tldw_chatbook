@@ -101,6 +101,7 @@ def test_default_console_registry_registers_prompt_system_skills_prefill_and_gen
         "generate-video",
         "stream-video",
         "steer",
+        "rule",
         "omfg",
         "rules",
         "redirect",
@@ -130,6 +131,9 @@ def test_default_console_registry_registers_prompt_system_skills_prefill_and_gen
     )
     assert registry.parse("/generate-image") == CommandParse(
         "command", "generate-image", ""
+    )
+    assert registry.parse("/rule Be brief") == CommandParse(
+        "command", "rule", "Be brief"
     )
 
 

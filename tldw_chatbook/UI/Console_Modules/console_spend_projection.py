@@ -2081,10 +2081,13 @@ def build_console_spend_cost_state(
         current = replace(current, label="$0.00", compact_label="$0.00")
     if context_state is None:
         return current
+    next_request_tokens = getattr(context_state, "next_request_tokens", None)
+    if next_request_tokens is None:
+        next_request_tokens = context_state.request_tokens
     next_send = build_console_next_send_projection(
         has_historical_media,
         has_pending_attachments,
-        context_state.request_tokens,
+        next_request_tokens,
         input_per_mtok,
         draft_text,
     )

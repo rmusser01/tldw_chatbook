@@ -232,3 +232,31 @@ async def test_compact_meter_follows_layout_not_speech_and_restores_after_resize
     await pilot.pause()
     assert meter.display
     assert not meter.visible
+
+
+@pytest.mark.asyncio
+async def test_plain_chat_hides_portrait_radio_and_disables_reaction_button(
+    console_screen_with_db_and_pilot,
+):
+    """TASK-45500.12 (F-18): no active character hides PortraitRadio and disables Reaction…"""
+    from textual.widgets import Button
+    from tldw_chatbook.Widgets.Console.portrait_radio import PortraitRadio
+
+    _app, screen, db, pilot = console_screen_with_db_and_pilot
+    await screen._character._refresh_active_character_avatar_if_scope_changed(force=True)
+    await pilot.pause()
+    radio = screen.query_one(PortraitRadio)
+    reaction = screen.query_one("#console-character-reaction-open", Button)
+    assert radio.display is False
+    assert reaction.disabled is True
+    assert reaction.tooltip == "Choose a local Character or Persona first"
+
+    character_id = db.add_character_card(
+        {"name": "Radio Ada", "image": performance_record().frames[0].png}
+    )
+    _set_active_console_character(screen, character_id, "Radio Ada")
+    await screen._character._refresh_active_character_avatar_if_scope_changed(force=True)
+    await pilot.pause()
+    assert radio.display is True
+    assert reaction.disabled is False
+    assert reaction.tooltip == "Choose or clear a reaction"

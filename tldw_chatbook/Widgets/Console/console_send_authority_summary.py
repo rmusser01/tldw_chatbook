@@ -33,6 +33,12 @@ _FACTS = (
     ("Approvals", "approvals", "console-send-authority-approvals"),
 )
 
+_OPTIONAL_POSTURE_FACTS = (
+    ("Hooks", "hooks_summary", "console-send-authority-hooks"),
+    ("Library", "library_summary", "console-send-authority-library"),
+    ("Capture", "capture_summary", "console-send-authority-capture"),
+)
+
 #: Rows of the pinned block at its normal density: the heading plus all five
 #: facts.
 CONSOLE_AUTHORITY_SUMMARY_HEIGHT = 6
@@ -81,29 +87,57 @@ CONSOLE_AUTHORITY_SUMMARY_HEADING_ID = "console-send-authority-heading"
 
 @dataclass(frozen=True, slots=True)
 class ConsoleSendAuthorityProjection:
-    """Five complete facts shown by the pinned summary."""
+    """Complete facts shown by the pinned summary."""
 
     where: str
     scope: str
     run: str
     sources: str
     approvals: str
+    hooks_summary: str = ""
+    library_summary: str = ""
+    capture_summary: str = ""
+
+
+#: Compatibility alias for posture-summary callers.
+ConsoleSendAuthorityState = ConsoleSendAuthorityProjection
+
+
+def _resolve_posture_summary(
+    state: ConsoleInspectorState, attr: str, override: str | None
+) -> str:
+    raw = getattr(state, attr, "") if override is None else override
+    return str(raw or "").strip()
 
 
 def project_console_send_authority(
     state: ConsoleInspectorState,
     *,
     ownership_policy: InspectorOwnershipPolicy = InspectorOwnershipPolicy.RESILIENT,
+    hooks_summary: str | None = None,
+    library_summary: str | None = None,
+    capture_summary: str | None = None,
 ) -> ConsoleSendAuthorityProjection:
     """Project the complete next-send facts from one Inspector snapshot.
 
     Args:
         state: The atomic Inspector state to summarize.
         ownership_policy: The ownership policy used to classify Inspector rows.
+        hooks_summary: Optional run-hooks posture summary for the next send.
+        library_summary: Optional Library access posture summary for the next send.
+        capture_summary: Optional capture/persistence posture summary for the next send.
 
     Returns:
-        The five user-facing authority facts.
+        The user-facing authority facts, plus any optional posture summaries.
     """
+
+    resolved_hooks = _resolve_posture_summary(state, "hooks_summary", hooks_summary)
+    resolved_library = _resolve_posture_summary(
+        state, "library_summary", library_summary
+    )
+    resolved_capture = _resolve_posture_summary(
+        state, "capture_summary", capture_summary
+    )
 
     owned = classify_inspector_content(state, ownership_policy)
     rows = {entry.row.label: entry.row for entry in owned.rows}
@@ -121,6 +155,9 @@ def project_console_send_authority(
             sources="Refreshing…",
             approvals=f"{state.pending_approval_count} pending"
             + (" · action required" if state.pending_approval_count > 0 else ""),
+            hooks_summary=resolved_hooks,
+            library_summary=resolved_library,
+            capture_summary=resolved_capture,
         )
 
     workspace_row = rows.get("Workspace")
@@ -204,6 +241,9 @@ def project_console_send_authority(
             if state.pending_approval_count
             else "None pending"
         ),
+        hooks_summary=resolved_hooks,
+        library_summary=resolved_library,
+        capture_summary=resolved_capture,
     )
 
 
@@ -211,25 +251,55 @@ class ConsoleSendAuthoritySummary(Static):
     """One focus stop containing six fixed, single-line physical rows.
 
     At constrained rail heights (TASK-31663 AC#5) it drops to two: the
-    heading and the ``Run`` rollup. All six Statics stay MOUNTED either way
-    -- ``sync_state`` patches them by id, and consumers query them by id --
-    so the compact form costs display, never structure.
+    heading and the ``Run`` rollup. All six core Statics and the three
+    optional posture Statics (Hooks, Library, Capture) stay MOUNTED in
+    canonical order -- ``sync_state`` and ``_apply_density`` only patch
+    their text and ``display`` style, never dynamically removing/mounting
+    rows -- so visibility toggles never race on DOM ids or child order.
     """
 
-    def __init__(self, state: ConsoleInspectorState, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        state: ConsoleInspectorState,
+        *,
+        hooks_summary: str | None = None,
+        library_summary: str | None = None,
+        capture_summary: str | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(id=CONSOLE_AUTHORITY_SUMMARY_ID, **kwargs)
         self.can_focus = True
         self.last_state = state
-        self._projection = project_console_send_authority(state)
+        self._hooks_summary = hooks_summary
+        self._library_summary = library_summary
+        self._capture_summary = capture_summary
+        self._projection = project_console_send_authority(
+            state,
+            hooks_summary=hooks_summary,
+            library_summary=library_summary,
+            capture_summary=capture_summary,
+        )
         self.recompose_count = 0
         self.compact = False
         self._apply_density()
 
+    def _active_optional_facts(
+        self, projection: ConsoleSendAuthorityProjection | None = None
+    ) -> tuple[tuple[str, str, str], ...]:
+        """Return populated optional posture rows in canonical display order."""
+
+        current = self._projection if projection is None else projection
+        return tuple(
+            fact
+            for fact in _OPTIONAL_POSTURE_FACTS
+            if getattr(current, fact[1])
+        )
+
     def compose(self) -> ComposeResult:
-        """Compose the heading and five fixed fact rows.
+        """Compose the heading, five fixed fact rows, and static posture rows.
 
         Returns:
-            The child widgets for the six-row summary.
+            The child widgets for the summary.
         """
 
         yield self._row(
@@ -244,6 +314,14 @@ class ConsoleSendAuthoritySummary(Static):
             # painted frame is six lines tall inside a two-line box.
             yield self._row(
                 f"{label}: {value}", widget_id, hidden=self._fact_is_hidden(attribute)
+            )
+        for label, attribute, widget_id in _OPTIONAL_POSTURE_FACTS:
+            value = getattr(self._projection, attribute)
+            copy = f"{label}: {value}" if value else ""
+            yield self._row(
+                copy,
+                widget_id,
+                hidden=self._optional_fact_is_hidden(attribute),
             )
 
     @staticmethod
@@ -265,6 +343,11 @@ class ConsoleSendAuthoritySummary(Static):
 
         return self.compact and attribute not in _COMPACT_FACT_ATTRIBUTES
 
+    def _optional_fact_is_hidden(self, attribute: str) -> bool:
+        """Whether one optional posture row is hidden for the current state."""
+
+        return self.compact or not getattr(self._projection, attribute)
+
     def _heading_copy(self) -> str:
         """Return the heading for the current density.
 
@@ -272,17 +355,18 @@ class ConsoleSendAuthoritySummary(Static):
         note for why it is separate copy rather than a suffix.
         """
 
-        return (
-            CONSOLE_AUTHORITY_SUMMARY_COMPACT_HEADING
-            if self.compact
-            else CONSOLE_AUTHORITY_SUMMARY_HEADING
-        )
+        if not self.compact:
+            return CONSOLE_AUTHORITY_SUMMARY_HEADING
+        hidden_count = 4 + len(self._active_optional_facts())
+        if hidden_count == 4:
+            return CONSOLE_AUTHORITY_SUMMARY_COMPACT_HEADING
+        return f"If I send now? · +{hidden_count} more"
 
     def set_compact(self, compact: bool) -> None:
-        """Switch the block between its six-line and two-line densities.
+        """Switch the block between its expanded and two-line densities.
 
         Args:
-            compact: Whether the rail is too short to spend six rows here.
+            compact: Whether the rail is too short to spend expanded rows here.
         """
 
         if compact == self.compact:
@@ -293,14 +377,17 @@ class ConsoleSendAuthoritySummary(Static):
     def _apply_density(self) -> None:
         """Pin the block's height and row visibility to ``self.compact``."""
 
+        expanded_height = CONSOLE_AUTHORITY_SUMMARY_HEIGHT + len(
+            self._active_optional_facts()
+        )
         height = (
             CONSOLE_AUTHORITY_SUMMARY_COMPACT_HEIGHT
             if self.compact
-            else CONSOLE_AUTHORITY_SUMMARY_HEIGHT
+            else expanded_height
         )
         self.remove_class(*(name for name in self.classes if name.startswith("h-")))
         self.set_styles(height=None)
-        self.add_class("h-2" if self.compact else "h-6")
+        self.add_class(f"h-{height}")
         self.styles.min_height = height
         self.styles.max_height = height
         self.set_class(self.compact, CONSOLE_AUTHORITY_SUMMARY_COMPACT_CLASS)
@@ -318,13 +405,21 @@ class ConsoleSendAuthoritySummary(Static):
             except (NoMatches, QueryError):
                 continue
             row.styles.display = "none" if self._fact_is_hidden(attribute) else "block"
+        for _label, attribute, widget_id in _OPTIONAL_POSTURE_FACTS:
+            try:
+                row = self.query_one(f"#{widget_id}", Static)
+            except (NoMatches, QueryError):
+                continue
+            row.styles.display = (
+                "none" if self._optional_fact_is_hidden(attribute) else "block"
+            )
         self._sync_compact_tooltip()
         self.recompute_tooltips()
 
     def _sync_compact_tooltip(self) -> None:
-        """Carry the facts that gave up their line, on the block itself."""
+        """Carry hidden facts (and unified posture when populated) on the block."""
 
-        if not self.compact:
+        if not self.compact and not self._active_optional_facts():
             self.tooltip = None
             return
         self.tooltip = Text(
@@ -333,19 +428,82 @@ class ConsoleSendAuthoritySummary(Static):
             )
         )
 
-    def sync_state(self, state: ConsoleInspectorState) -> None:
-        """Patch all five facts from one new snapshot without recomposing.
+    def _sync_optional_rows(
+        self,
+        previous: ConsoleSendAuthorityProjection,
+        projection: ConsoleSendAuthorityProjection,
+    ) -> bool:
+        """Patch statically mounted optional posture rows; return True if height changed."""
+
+        height_changed = False
+        for label, attribute, widget_id in _OPTIONAL_POSTURE_FACTS:
+            prev_value = getattr(previous, attribute)
+            value = getattr(projection, attribute)
+            was_populated = bool(prev_value)
+            is_populated = bool(value)
+            if was_populated != is_populated:
+                height_changed = True
+            try:
+                row = self.query_one(f"#{widget_id}", Static)
+            except (NoMatches, QueryError):
+                continue
+            if value != prev_value:
+                row.update(
+                    Text(f"{label}: {value}" if value else ""),
+                    layout=False,
+                )
+            desired_display = "none" if (self.compact or not is_populated) else "block"
+            if row.styles.display != desired_display:
+                row.styles.display = desired_display
+                height_changed = True
+            if not is_populated:
+                row.tooltip = None
+        return height_changed
+
+    def sync_state(
+        self,
+        state: ConsoleInspectorState,
+        *,
+        hooks_summary: str | None = None,
+        library_summary: str | None = None,
+        capture_summary: str | None = None,
+    ) -> None:
+        """Patch authority facts from one new snapshot without recomposing.
 
         Args:
             state: The replacement atomic Inspector snapshot.
+            hooks_summary: Optional run-hooks posture summary override.
+            library_summary: Optional Library access posture summary override.
+            capture_summary: Optional capture/persistence posture summary override.
         """
 
-        if state == self.last_state:
+        next_hooks = self._hooks_summary if hooks_summary is None else hooks_summary
+        next_library = (
+            self._library_summary if library_summary is None else library_summary
+        )
+        next_capture = (
+            self._capture_summary if capture_summary is None else capture_summary
+        )
+        if (
+            state == self.last_state
+            and next_hooks == self._hooks_summary
+            and next_library == self._library_summary
+            and next_capture == self._capture_summary
+        ):
             return
-        projection = project_console_send_authority(state)
+        projection = project_console_send_authority(
+            state,
+            hooks_summary=next_hooks,
+            library_summary=next_library,
+            capture_summary=next_capture,
+        )
         if not self.is_mounted:
             self.last_state = state
+            self._hooks_summary = next_hooks
+            self._library_summary = next_library
+            self._capture_summary = next_capture
             self._projection = projection
+            self._apply_density()
             return
         try:
             rows = tuple(
@@ -355,6 +513,9 @@ class ConsoleSendAuthoritySummary(Static):
         except (NoMatches, QueryError):
             return
         self.last_state = state
+        self._hooks_summary = next_hooks
+        self._library_summary = next_library
+        self._capture_summary = next_capture
         previous = self._projection
         if projection == previous:
             return
@@ -363,8 +524,12 @@ class ConsoleSendAuthoritySummary(Static):
             value = getattr(projection, attribute)
             if value != getattr(previous, attribute):
                 row.update(Text(f"{label}: {value}"), layout=False)
-        self._sync_compact_tooltip()
-        self.recompute_tooltips()
+        optional_changed = self._sync_optional_rows(previous, projection)
+        if optional_changed:
+            self._apply_density()
+        else:
+            self._sync_compact_tooltip()
+            self.recompute_tooltips()
         self.refresh()
 
     def recompute_tooltips(self) -> None:
@@ -373,12 +538,17 @@ class ConsoleSendAuthoritySummary(Static):
         if not self.is_mounted:
             return
         try:
-            rows = tuple(
+            rows = [
                 (label, attribute, self.query_one(f"#{widget_id}", Static))
                 for label, attribute, widget_id in _FACTS
-            )
+            ]
         except (NoMatches, QueryError):
             return
+        for label, attribute, widget_id in self._active_optional_facts():
+            try:
+                rows.append((label, attribute, self.query_one(f"#{widget_id}", Static)))
+            except (NoMatches, QueryError):
+                continue
         for label, attribute, row in rows:
             value = getattr(self._projection, attribute)
             copy = f"{label}: {value}"
@@ -398,10 +568,16 @@ class ConsoleSendAuthoritySummary(Static):
         """Return all complete fact values for focused contextual help.
 
         Returns:
-            Ordered label/value pairs for the five authority facts.
+            Ordered label/value pairs for the authority facts and any
+            populated posture summaries.
         """
 
-        return tuple(
+        core = tuple(
             (label, getattr(self._projection, attribute))
             for label, attribute, _widget_id in _FACTS
         )
+        optional = tuple(
+            (label, getattr(self._projection, attribute))
+            for label, attribute, _widget_id in self._active_optional_facts()
+        )
+        return core + optional

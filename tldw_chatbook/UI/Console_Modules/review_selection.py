@@ -1068,6 +1068,10 @@ class ConsoleReviewSelectionController:
             comment = await self._show_feedback_comment(action, quote)
             if comment is None:
                 return
+            comment = comment.strip()
+            if action == "comment" and not comment:
+                self._notify("Enter a comment before sending.", severity="warning")
+                return
             lines = [_FEEDBACK_MESSAGE_HEADERS.get(action, "[Comment]")]
             lines.extend(
                 f"> {line}" if line.strip() else ">" for line in quote.splitlines()

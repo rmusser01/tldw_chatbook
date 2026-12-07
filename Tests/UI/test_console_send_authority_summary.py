@@ -38,12 +38,18 @@ def test_projection_is_one_frozen_five_fact_value_for_saved_conversation() -> No
     assert projection.run == "Ready"
     assert projection.sources == "None staged"
     assert projection.approvals == "None pending"
+    assert projection.hooks_summary == ""
+    assert projection.library_summary == ""
+    assert projection.capture_summary == ""
     assert tuple(projection.__dataclass_fields__) == (
         "where",
         "scope",
         "run",
         "sources",
         "approvals",
+        "hooks_summary",
+        "library_summary",
+        "capture_summary",
     )
     with pytest.raises(FrozenInstanceError):
         projection.run = "Changed"  # type: ignore[misc]
@@ -169,6 +175,11 @@ EXPECTED_IDS = (
     "console-send-authority-sources",
     "console-send-authority-approvals",
 )
+OPTIONAL_IDS = (
+    "console-send-authority-hooks",
+    "console-send-authority-library",
+    "console-send-authority-capture",
+)
 
 
 @pytest.mark.asyncio
@@ -180,11 +191,16 @@ async def test_summary_is_one_focus_stop_with_exactly_six_fixed_rows(width) -> N
         summary = app.query_one(
             "#console-send-authority-summary", ConsoleSendAuthoritySummary
         )
-        assert tuple(child.id for child in summary.children) == EXPECTED_IDS
+        assert tuple(child.id for child in summary.children) == (
+            *EXPECTED_IDS,
+            *OPTIONAL_IDS,
+        )
+        visible_children = [child for child in summary.children if child.display]
+        assert tuple(child.id for child in visible_children) == EXPECTED_IDS
         assert summary.can_focus
         assert all(not child.can_focus for child in summary.children)
         assert summary.region.height == 6
-        for child in summary.children:
+        for child in visible_children:
             assert child.region.height == 1
             assert str(child.styles.text_wrap) == "nowrap"
             assert str(child.styles.text_overflow) == "ellipsis"
@@ -319,3 +335,116 @@ async def test_unicode_tooltips_and_context_help_only_expose_complete_values() -
         await pilot.pause()
         assert summary.query_one("#console-send-authority-where").tooltip is None
         assert summary.query_one("#console-send-authority-scope").tooltip is None
+
+
+@pytest.mark.asyncio
+async def test_optional_posture_summaries_render_in_expanded_summary_and_tooltip() -> None:
+    app = _SummaryHarness(_state())
+
+    async with app.run_test(size=(80, 16)) as pilot:
+        summary = app.query_one(
+            "#console-send-authority-summary", ConsoleSendAuthoritySummary
+        )
+        assert summary.region.height == 6
+        assert summary.tooltip is None
+
+        summary.sync_state(
+            _state(),
+            hooks_summary="2 active (PreToolUse)",
+            library_summary="Auto-retrieve on · Direct tools off",
+            capture_summary="Saving to device",
+        )
+        await pilot.pause()
+
+        assert summary.region.height == 9
+        assert tuple(child.id for child in summary.children if child.display) == (
+            *EXPECTED_IDS,
+            *OPTIONAL_IDS,
+        )
+        assert (
+            str(summary.query_one("#console-send-authority-hooks", Static).renderable)
+            == "Hooks: 2 active (PreToolUse)"
+        )
+        assert (
+            str(summary.query_one("#console-send-authority-library", Static).renderable)
+            == "Library: Auto-retrieve on · Direct tools off"
+        )
+        assert (
+            str(summary.query_one("#console-send-authority-capture", Static).renderable)
+            == "Capture: Saving to device"
+        )
+        tooltip_text = str(summary.tooltip)
+        assert "Hooks: 2 active (PreToolUse)" in tooltip_text
+        assert "Library: Auto-retrieve on · Direct tools off" in tooltip_text
+        assert "Capture: Saving to device" in tooltip_text
+        assert ("Hooks", "2 active (PreToolUse)") in summary.contextual_help_rows()
+
+        summary.set_compact(True)
+        await pilot.pause()
+        assert summary.region.height == 2
+        assert (
+            str(summary.query_one("#console-send-authority-heading", Static).renderable)
+            == "If I send now? · +7 more"
+        )
+        assert "Capture: Saving to device" in str(summary.tooltip)
+
+        summary.set_compact(False)
+        summary.sync_state(
+            _state(),
+            hooks_summary="",
+            library_summary="",
+            capture_summary="",
+        )
+        await pilot.pause()
+        assert summary.region.height == 6
+        assert tuple(child.id for child in summary.children if child.display) == (
+            EXPECTED_IDS
+        )
+        assert summary.tooltip is None
+
+
+@pytest.mark.asyncio
+async def test_optional_posture_rows_rapid_toggle_and_canonical_order() -> None:
+    """Static optional rows never raise DuplicateIds on rapid toggles and keep canonical order."""
+    app = _SummaryHarness(_state())
+
+    async with app.run_test(size=(80, 16)) as pilot:
+        summary = app.query_one(
+            "#console-send-authority-summary", ConsoleSendAuthoritySummary
+        )
+        identities = {child.id: child for child in summary.children}
+
+        # Populate capture first, then reveal hooks after it: canonical order
+        # must still place Hooks ahead of Capture.
+        summary.sync_state(_state(), capture_summary="Saving to device")
+        summary.sync_state(
+            _state(),
+            hooks_summary="1 active (PreToolUse)",
+            capture_summary="Saving to device",
+        )
+        # Rapid synchronous toggle on -> off -> on without awaiting between calls.
+        summary.sync_state(_state(), hooks_summary="", capture_summary="")
+        summary.sync_state(
+            _state(),
+            hooks_summary="3 active (PreToolUse)",
+            capture_summary="Saving to device",
+        )
+        await pilot.pause()
+
+        assert {child.id: child for child in summary.children} == identities
+        assert summary.region.height == 8
+        visible_ids = tuple(child.id for child in summary.children if child.display)
+        assert visible_ids == (
+            *EXPECTED_IDS,
+            "console-send-authority-hooks",
+            "console-send-authority-capture",
+        )
+        assert (
+            str(summary.query_one("#console-send-authority-hooks", Static).renderable)
+            == "Hooks: 3 active (PreToolUse)"
+        )
+        assert (
+            str(summary.query_one("#console-send-authority-capture", Static).renderable)
+            == "Capture: Saving to device"
+        )
+        assert summary.query_one("#console-send-authority-library", Static).display is False

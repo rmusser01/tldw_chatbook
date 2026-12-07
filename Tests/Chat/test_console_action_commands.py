@@ -59,7 +59,8 @@ def test_model_takes_a_query_and_help_lists_it():
     hints = {c.name: c.argument_hint for c in reg.commands()}
     assert hints["model"] == "[query]"
     assert {name: hints[name] for name, _ in CONSOLE_ACTION_COMMANDS} == {
-        name: ("[query]" if name == "model" else "") for name, _ in CONSOLE_ACTION_COMMANDS
+        name: ("[query]" if name == "model" else "[--now]" if name == "compact" else "")
+        for name, _ in CONSOLE_ACTION_COMMANDS
     }
     out = build_help_listing(reg.commands(), _COMMAND_DESCRIPTIONS)
     assert "/model [query]" in out

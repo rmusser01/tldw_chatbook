@@ -124,6 +124,50 @@ async def test_trace_privacy_global_scope_requires_explicit_values() -> None:
         assert dialog.query_one("#trace-privacy-pii-inherit", RadioButton).disabled
 
 
+@pytest.mark.asyncio
+async def test_trace_privacy_surfaces_temporary_disclosure_and_full_capture_purge() -> (
+    None
+):
+    temp_host = _PolicyHost(_snapshot(conversation_id=None))
+    temp_bindings = replace(temp_host.bindings(), target_conversation_id=None)
+    app = _Harness()
+    async with app.run_test(size=(80, 24)) as pilot:
+        dialog = ConsoleTracePrivacyDialog(temp_bindings, ephemeral=True)
+        await app.push_screen(dialog)
+        await pilot.pause()
+
+        guidance = str(
+            dialog.query_one("#trace-privacy-temporary-guidance", Static).render()
+        )
+        assert "Temporary chat: no traces are recorded" in guidance
+
+    host = _PolicyHost(_snapshot())
+    app2 = _Harness()
+    async with app2.run_test(size=(80, 24)) as pilot:
+        dialog = ConsoleTracePrivacyDialog(host.bindings())
+        await app2.push_screen(dialog)
+        await pilot.pause()
+
+        count_text = str(dialog.query_one("#trace-privacy-count", Static).render())
+        assert "Stored Full captures: 2" in count_text
+        purge_btn = dialog.query_one("#trace-privacy-purge", Button)
+        assert str(purge_btn.label) == "Delete stored Full captures…"
+        assert purge_btn.disabled is False
+
+        messages: list[str] = []
+
+        async def confirm(message: str, **_kwargs: str) -> bool:
+            messages.append(message)
+            return True
+
+        dialog._confirm = confirm
+        result = await dialog.delete_full_captures()
+        assert result is not None and result.removed_count == 2
+        assert "2 stored Full captures" in messages[0]
+        assert "Deleted 2" in dialog.status_text
+        assert dialog.query_one("#trace-privacy-purge", Button).disabled is True
+
+
 class _Harness(ConsolidatedCSSApp):
     def compose(self) -> ComposeResult:
         yield Static("opener", id="opener")

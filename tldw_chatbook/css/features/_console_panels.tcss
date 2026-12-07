@@ -2417,16 +2417,24 @@ ConsoleConversationActionMenu { width: $ds-conversation-menu-width; }
     text-overflow: ellipsis;
 }
 
-.console-activity-status-queued,
-.console-activity-status-running {
+.console-activity-status-queued {
     color: $ds-text-primary;
-    background: $ds-surface-panel;
+    background: $ds-status-info 10%;
 }
 
-.console-activity-status-awaiting_approval,
+.console-activity-status-running {
+    color: $ds-text-primary;
+    background: $ds-status-running 12%;
+}
+
+.console-activity-status-awaiting_approval {
+    color: $ds-text-primary;
+    background: $ds-status-approval-required 16%;
+}
+
 .console-activity-status-timed_out {
     color: $ds-text-primary;
-    background: $ds-surface-panel;
+    background: $ds-status-warning 16%;
 }
 
 .console-tool-preview {

@@ -1616,11 +1616,6 @@ class ConsoleSettingsModal(
             # is focused, so the container stays out of the focus chain.
             body.can_focus = False
             with body:
-                yield Button(
-                    "Response rules",
-                    id="console-settings-response-rules",
-                    disabled=self._open_response_rules is None,
-                )
                 with Vertical(
                     id="console-settings-provider-model-section",
                     classes="console-settings-model-view",
@@ -1808,6 +1803,11 @@ class ConsoleSettingsModal(
 
                 yield self._request_estimate_disclosure()
                 yield self._name_disclosure()
+                with Horizontal(classes="console-settings-modal-row console-settings-model-view"):
+                    yield self._modal_label("Response rules")
+                    rr_btn = Button("Response rules…", id="console-settings-response-rules", disabled=self._open_response_rules is None)
+                    rr_btn.tooltip = "Manage response rules for this chat" if self._open_response_rules else "Response rules are unavailable outside a Console chat"
+                    yield rr_btn
 
                 context_view = Vertical(
                     id="console-settings-context-view",
@@ -2192,10 +2192,10 @@ class ConsoleSettingsModal(
                     classes="console-settings-action-scope",
                     markup=False,
                 )
-                # Cancel shows only in recovery (finding 20, round 2);
-                # _sync_action_copy sizes every button from its label.
+                # Compact Close stays visible in both views so mouse users can dismiss
+                # (switches to Cancel in recovery); _sync_action_copy sizes from label.
                 with Horizontal(classes="console-settings-action-group"):
-                    yield Button("Cancel", id="console-settings-cancel")
+                    yield Button("Close", id="console-settings-cancel")
                     yield Button(USE_SAVED_DEFAULTS_LABEL, id=USE_SAVED_DEFAULTS_ID)
                     yield Button(
                         SAVE_MODEL_DEFAULT_LABEL,
@@ -2713,7 +2713,7 @@ class ConsoleSettingsModal(
                 button.add_class("w-full")
                 button.styles.min_width = 0
             else:
-                width = max(12, len(str(button.label)) + 2)
+                width = max(7, len(str(button.label)) + 2)
                 button.remove_class(
                     *(name for name in button.classes if name.startswith("w-"))
                 )
@@ -2802,9 +2802,9 @@ class ConsoleSettingsModal(
         self.query_one("#console-settings-scope", Static).update(self._scope_copy())
         self.query_one("#console-settings-make-default", Button).display = show_model
         self.query_one(f"#{USE_SAVED_DEFAULTS_ID}", Button).display = show_model
-        # Esc close is each view's close; Cancel only backs the recovery
-        # actions (TASK-33007 capture finding 20, round 2).
-        self.query_one("#console-settings-cancel", Button).display = recovery_active
+        # Keep Close visible for pointer dismissal (Cancel during recovery, TASK-45500.9).
+        cancel_btn = self.query_one("#console-settings-cancel", Button)
+        cancel_btn.label, cancel_btn.display = ("Cancel" if recovery_active else "Close"), True
         # Save as model default, Apply, the defaults line and the readiness
         # block follow the view from the draft (TASK-33006.6 AC#2).
         self._sync_default_readiness()

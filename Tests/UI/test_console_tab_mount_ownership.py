@@ -75,8 +75,9 @@ async def test_original_tab_sync_waits_for_actual_pending_strip_mount(monkeypatc
         assert strip._mounted_event.is_set()
         assert [child.id for child in strip.children] == [
             "console-session-tab-current", "console-close-session-tab-current",
-            "console-new-chat-tab", "console-new-temporary-tab",
         ]
+        assert surface.query_one("#console-new-chat-tab").parent is not strip
+        assert surface.query_one("#console-new-temporary-tab").parent is not strip
         assert publication is not seen["mount_task"]
 
 

@@ -5,9 +5,11 @@ from __future__ import annotations
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches, QueryError
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Static
 
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 
@@ -61,6 +63,7 @@ class ConsoleRenameSessionModal(SafeModalDismissMixin, ModalScreen[str | None]):
     def __init__(self, *, title: str) -> None:
         super().__init__()
         self._title = title
+        self._close_prompt = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="console-rename-session-modal"):
@@ -83,6 +86,54 @@ class ConsoleRenameSessionModal(SafeModalDismissMixin, ModalScreen[str | None]):
         rename_input = self.query_one("#console-rename-session-title", Input)
         rename_input.focus()
         rename_input.select_all()
+
+    def _has_unsaved_edits(self) -> bool:
+        try:
+            return (
+                self.query_one("#console-rename-session-title", Input).value
+                != self._title
+            )
+        except (NoMatches, QueryError):
+            return False
+
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        del source
+        if self._close_prompt:
+            return
+        if not self._has_unsaved_edits():
+            self.dismiss_safe_once(None)
+            return
+        self._close_prompt = True
+
+        def confirmed(choice: bool | None) -> None:
+            self._close_prompt = False
+            if choice and self.is_mounted:
+                self.call_after_refresh(self.dismiss_safe_once_when_on_top, None)
+
+        self.app.push_screen(
+            ConfirmationDialog(
+                title="Discard unsaved edits?",
+                message=(
+                    "Your edits to the chat tab name will be lost if you close "
+                    "without saving."
+                ),
+                confirm_label="Discard edits",
+                cancel_label="Keep editing",
+            ),
+            confirmed,
+        )
+
+    async def confirm_quit(self) -> bool:
+        """Honor the same unsaved-edits guard during the app's quit walk."""
+        if not self._has_unsaved_edits():
+            return True
+        from tldw_chatbook.Widgets.confirmation_dialog import (
+            confirm_quit_discarding_edits,
+        )
+
+        return await confirm_quit_discarding_edits(
+            self, "Quitting discards your unsaved chat tab name edits."
+        )
 
     @on(Button.Pressed, "#console-rename-session-cancel")
     async def _cancel(self, event: Button.Pressed) -> None:

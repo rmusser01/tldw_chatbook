@@ -7,7 +7,6 @@ from tldw_chatbook.Chat.console_display_state import (
     CONSOLE_EMERGENCY_STOP_HEADER_SHORT_LABEL,
     ConsoleControlState,
 )
-from tldw_chatbook.Chat.console_glyphs import GLYPH_HOOKS
 from tldw_chatbook.UI.Workbench.workbench_state import (
     Density,
     WorkbenchAction,
@@ -19,7 +18,77 @@ from tldw_chatbook.UI.Workbench.workbench_state import (
 from tldw_chatbook.Widgets.Console.console_context_controls import (
     COMPACTION_PAUSE_FORECAST_COPY,
 )
-from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
+
+
+DEFAULT_CONSOLE_HEADER_SUBTITLE = (
+    "— Chat, source handoffs, live runs, and control actions."
+)
+
+
+def build_console_header_state(
+    *,
+    density: Density = "normal",
+    run_active: bool = False,
+    blocker: str = "",
+    held: bool = False,
+    readiness_word: str = "",
+    blocked_turn: str = "",
+    compaction_pause_expected: bool = False,
+    compaction_forecast_unavailable: bool = False,
+    workspace_label: str = "",
+    authority_label: str = "",
+) -> WorkbenchHeaderState:
+    """Build the Console ``DestinationHeader`` state snapshot.
+
+    When workspace or file-authority posture is supplied, surface it in the
+    subtitle instead of generic static copy (TASK-45500.9 / F-03).
+    """
+    subtitle_parts = [
+        part.strip()
+        for part in (workspace_label, authority_label)
+        if part and part.strip()
+    ]
+    subtitle = (
+        f"— {' · '.join(subtitle_parts)}"
+        if subtitle_parts
+        else DEFAULT_CONSOLE_HEADER_SUBTITLE
+    )
+    return WorkbenchHeaderState(
+        title="Console",
+        subtitle=subtitle,
+        # TASK-347: a live generation must not read "Ready". A run only
+        # runs once past the blocker gate, so running takes precedence.
+        status="running"
+        if run_active
+        else ("blocked" if blocker or blocked_turn or held else "ready"),
+        density=density,
+        # TASK-33005.3: the badge is the status row's readiness word, so
+        # the strip below keeps its width for the context/cost chip.
+        # TASK-33620.1: an active emergency stop outranks both: it holds
+        # every new run, so "Ready" would be untrue until it is cleared.
+        # Single-pane widths pass no readiness word, and get the short one.
+        status_label=""
+        if run_active
+        else (
+            (
+                CONSOLE_EMERGENCY_STOP_HEADER_LABEL
+                if readiness_word
+                else CONSOLE_EMERGENCY_STOP_HEADER_SHORT_LABEL
+            )
+            if held
+            else (
+                "Blocked"
+                if blocked_turn
+                else COMPACTION_PAUSE_FORECAST_COPY
+                if compaction_pause_expected and readiness_word and not blocker
+                else "Compaction forecast unavailable"
+                if compaction_forecast_unavailable
+                and readiness_word
+                and not blocker
+                else readiness_word
+            )
+        ),
+    )
 
 
 def build_console_workbench_state(
@@ -37,6 +106,8 @@ def build_console_workbench_state(
     blocked_turn: str = "",
     compaction_pause_expected: bool = False,
     compaction_forecast_unavailable: bool = False,
+    workspace_label: str = "",
+    authority_label: str = "",
 ) -> WorkbenchState:
     """Return a shared Workbench state snapshot for Console.
 
@@ -92,13 +163,12 @@ def build_console_workbench_state(
         ),
         WorkbenchAction(
             id="settings",
-            label="Settings",
-            tooltip="Configure provider, model, tools, and generation",
+            label="Chat settings…",
+            tooltip="Configure this chat's provider, model, tools, and generation (Ctrl+O)",
         ),
         WorkbenchAction(
             id="hooks",
-            label=resolve_glyph(GLYPH_HOOKS)
-            + (f" {hook_attention}" if hook_attention else ""),
+            label=f"Hooks {hook_attention}" if hook_attention else "Hooks",
             tooltip=f"Hook permissions: {hook_attention} need review"
             if hook_attention
             else "Review hook permissions",
@@ -164,41 +234,17 @@ def build_console_workbench_state(
     return WorkbenchState(
         route_id="chat",
         density=workbench_density,
-        header=WorkbenchHeaderState(
-            title="Console",
-            subtitle="— Chat, source handoffs, live runs, and control actions.",
-            # TASK-347: a live generation must not read "Ready". A run only
-            # runs once past the blocker gate, so running takes precedence.
-            status="running"
-            if run_active
-            else ("blocked" if blocker or blocked_turn or held else "ready"),
+        header=build_console_header_state(
             density=workbench_density,
-            # TASK-33005.3: the badge is the status row's readiness word, so
-            # the strip below keeps its width for the context/cost chip.
-            # TASK-33620.1: an active emergency stop outranks both: it holds
-            # every new run, so "Ready" would be untrue until it is cleared.
-            # Single-pane widths pass no readiness word, and get the short one.
-            status_label=""
-            if run_active
-            else (
-                (
-                    CONSOLE_EMERGENCY_STOP_HEADER_LABEL
-                    if readiness_word
-                    else CONSOLE_EMERGENCY_STOP_HEADER_SHORT_LABEL
-                )
-                if held
-                else (
-                    "Blocked"
-                    if blocked_turn
-                    else COMPACTION_PAUSE_FORECAST_COPY
-                    if compaction_pause_expected and readiness_word and not blocker
-                    else "Compaction forecast unavailable"
-                    if compaction_forecast_unavailable
-                    and readiness_word
-                    and not blocker
-                    else readiness_word
-                )
-            ),
+            run_active=run_active,
+            blocker=blocker,
+            held=held,
+            readiness_word=readiness_word,
+            blocked_turn=blocked_turn,
+            compaction_pause_expected=compaction_pause_expected,
+            compaction_forecast_unavailable=compaction_forecast_unavailable,
+            workspace_label=workspace_label,
+            authority_label=authority_label,
         ),
         modes=modes,
         actions=actions,

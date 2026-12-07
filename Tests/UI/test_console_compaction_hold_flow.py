@@ -557,11 +557,24 @@ async def test_compact_action_compacts_and_the_next_send_no_longer_pauses(
             summaries = len(
                 [c for c in adapter_calls if "Summarize" in str(c.get("system_message"))]
             )
+            from tldw_chatbook.Widgets.Console.console_summarize_preview_modal import (
+                ConsoleSummarizePreviewModal,
+            )
+
             # The palette entry's action (``/compact`` dispatches to the same
             # method, but typing it would replace the restored draft).
+            # TASK-45500.11 AC#2: interactive compaction opens the preview
+            # modal first so the operator confirms before the billable call.
             console.action_compact_console_context()
             await settle(
-                lambda: not any(
+                lambda: isinstance(host.screen, ConsoleSummarizePreviewModal)
+                and bool(host.screen.query("#console-summarize-preview-confirm"))
+            )
+            assert isinstance(host.screen, ConsoleSummarizePreviewModal)
+            host.screen.query_one("#console-summarize-preview-confirm", Button).press()
+            await settle(
+                lambda: not isinstance(host.screen, ConsoleSummarizePreviewModal)
+                and not any(
                     w.group == "console-compact" and not w.is_finished
                     for w in host.workers
                 )

@@ -13,6 +13,9 @@ if TYPE_CHECKING:
     from tldw_chatbook.Chat.response_rules.runtime import ResponseRuleRuntime
 
 
+PRIMARY_LEARN_COMMAND = "/rule"
+LEGACY_LEARN_COMMAND = "/omfg"
+
 REASON_COPY = {
     "goal_repair_requires_new_authority": "Rule violation. Automatic repair is unavailable after this Goal iteration has finished.",
     "too_many_effective_rules": "This change would exceed 16 active rules for a Chat. Disable or exclude a rule, then try again.",
@@ -106,7 +109,9 @@ class ConsoleResponseRulesUI:
     async def learn(self, parse: CommandParse) -> None:
         """Learn from the current eligible answer while preserving refused drafts."""
         if not parse.args.strip():
-            self._notify("Usage: /omfg <what was wrong with the answer>")
+            self._notify(
+                f"Usage: {PRIMARY_LEARN_COMMAND} <what was wrong with the answer>"
+            )
             return
         runtime, session_id = self._runtime(), self._session()
         if runtime is None or session_id is None:

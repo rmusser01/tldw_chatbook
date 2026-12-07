@@ -7645,16 +7645,15 @@ class ConsoleWorkspaceController:
                         self._workspace_files_availability_by_id
                     ) or bindings != dict(self._workspace_files_runtime_bindings_by_id)
                     if changed:
-                        self._workspace_files_availability_by_id = MappingProxyType(
-                            availability
-                        )
-                        self._workspace_files_runtime_bindings_by_id = MappingProxyType(
-                            bindings
-                        )
+                        self._workspace_files_availability_by_id = MappingProxyType(availability)
+                        self._workspace_files_runtime_bindings_by_id = MappingProxyType(bindings)
                     self._workspace_files_availability_cached_at = time.monotonic()
                     self._workspace_files_availability_refresh_in_flight = False
                     if changed:
                         self._sync_console_workspace_context()
+                        sync_bar = getattr(self._screen, "_sync_console_control_bar", None)
+                        if callable(sync_bar):
+                            sync_bar()
                     return
         except _WorkspaceAvailabilityObsolete:
             return

@@ -16,6 +16,7 @@ from pydantic import (
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches, QueryError
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Select, Static
 
@@ -26,6 +27,7 @@ from tldw_chatbook.Terminal.launch import (
     resolve_start_directory,
     session_name_key,
 )
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 
@@ -150,6 +152,7 @@ class ConsoleTerminalSessionModal(
         self.shell_options = tuple(
             (choice.label, choice.key) for choice in shell_choices
         )
+        self._close_prompt = False
 
     def compose(self) -> ComposeResult:
         title = "New Terminal Session" if self.mode == "new" else "Rename Session"
@@ -187,6 +190,67 @@ class ConsoleTerminalSessionModal(
 
     def on_mount(self) -> None:
         self.query_one("#console-terminal-session-name", Input).focus()
+
+    def _has_unsaved_edits(self) -> bool:
+        try:
+            if (
+                self.query_one("#console-terminal-session-name", Input).value
+                != self._initial_name
+            ):
+                return True
+            if self.mode == "new":
+                if (
+                    self.query_one("#console-terminal-session-shell", Select).value
+                    != "default"
+                ):
+                    return True
+                if (
+                    self.query_one("#console-terminal-session-directory", Input).value
+                    != str(self._start_directory)
+                ):
+                    return True
+            return False
+        except (NoMatches, QueryError):
+            return False
+
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        del source
+        if self._close_prompt:
+            return
+        if not self._has_unsaved_edits():
+            self.dismiss_safe_once(None)
+            return
+        self._close_prompt = True
+
+        def confirmed(choice: bool | None) -> None:
+            self._close_prompt = False
+            if choice and self.is_mounted:
+                self.call_after_refresh(self.dismiss_safe_once_when_on_top, None)
+
+        self.app.push_screen(
+            ConfirmationDialog(
+                title="Discard unsaved edits?",
+                message=(
+                    "Your terminal session form edits will be lost if you close "
+                    "without saving."
+                ),
+                confirm_label="Discard edits",
+                cancel_label="Keep editing",
+            ),
+            confirmed,
+        )
+
+    async def confirm_quit(self) -> bool:
+        """Honor the same unsaved-edits guard during the app's quit walk."""
+        if not self._has_unsaved_edits():
+            return True
+        from tldw_chatbook.Widgets.confirmation_dialog import (
+            confirm_quit_discarding_edits,
+        )
+
+        return await confirm_quit_discarding_edits(
+            self, "Quitting discards your unsaved terminal session edits."
+        )
 
     @on(Button.Pressed, "#console-terminal-session-cancel")
     async def _cancel(self, event: Button.Pressed) -> None:

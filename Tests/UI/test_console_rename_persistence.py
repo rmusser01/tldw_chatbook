@@ -65,3 +65,38 @@ async def test_rename_modal_persists_saved_conversation_title():
         assert recorder.updates == [
             {"conversation_id": "conv-341", "title": "Reconnect deep dive"}
         ]
+
+
+@pytest.mark.asyncio
+async def test_rename_session_modal_dirty_cancel_confirms_before_discarding():
+    from textual.widgets import Input
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    results: list[str | None] = []
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(90, 30)) as pilot:
+        modal = ConsoleRenameSessionModal(title="Original title")
+        await app.push_screen(modal, callback=results.append)
+        await pilot.pause()
+
+        modal.query_one("#console-rename-session-title", Input).value = "Updated title"
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#cancel-button")
+        await pilot.pause()
+        assert app.screen is modal
+        assert results == []
+
+        await pilot.click("#console-rename-session-cancel")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#confirm-button")
+        await pilot.pause()
+        await pilot.pause()
+
+    assert results == [None]

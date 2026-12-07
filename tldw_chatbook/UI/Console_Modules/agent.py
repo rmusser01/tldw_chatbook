@@ -2448,6 +2448,14 @@ class ConsoleAgentController:
             return False
         return bool(steer_subagent(conversation_id, target_id, str(text or "")))
 
+    def active_fleet_count(self) -> int:
+        """Return count of non-terminal Fleet sub-agents for the active chat."""
+        try:
+            rows = self._console_agent_fleet_rows()
+        except Exception:
+            return 0
+        return sum(1 for row in rows if row.status not in TERMINAL_RUN_STATUSES)
+
     def _console_agent_fleet_section_state(self) -> ConsoleInspectorSectionState:
         """Build the fleet mini-section's rows + header summary (states 1/2).
 

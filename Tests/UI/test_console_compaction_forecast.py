@@ -688,7 +688,7 @@ def test_the_context_chip_leads_with_the_forecast_and_explains_it() -> None:
 
     assert over.label.startswith(COMPACTION_PAUSE_FORECAST_COPY)
     assert over.compact_label.startswith("Pauses to compact")
-    assert "Estimated next send pauses for compaction approval:" in over.tooltip
+    assert "Next send pauses for compaction approval (estimated):" in over.tooltip
     assert "1,656 of 1,500" in over.tooltip
     assert COMPACTION_PAUSE_FORECAST_COPY not in under.label
     assert "compaction approval" not in under.tooltip

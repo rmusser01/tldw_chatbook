@@ -939,13 +939,27 @@ async def test_feedback_routes_composed_message_via_prompt_queue(action, header)
 
 @pytest.mark.asyncio
 async def test_feedback_without_comment_omits_comment_block():
-    """A comment-less submit composes header + quote only."""
+    """A comment-less submit for lgm/request-changes composes header + quote only."""
     async with make_console_pilot() as pilot:
         queue, _, composer, draft_before = await _run_feedback_request(
-            pilot, action="comment", quote="the selection", comment=""
+            pilot, action="lgm", quote="the selection", comment=""
         )
-        assert queue.dispatched == ["[Comment]\n> the selection"]
+        assert queue.dispatched == ["[LGTM]\n> the selection"]
         assert composer.draft_text() == draft_before
+
+
+@pytest.mark.asyncio
+async def test_feedback_comment_action_refuses_empty_comment_without_dispatch():
+    """Defense in depth: bare Comment with empty text never dispatches to the LLM."""
+    async with make_console_pilot() as pilot:
+        notifications: list[str] = []
+        pilot.app.notify = lambda message, **kwargs: notifications.append(str(message))
+        queue, _, composer, draft_before = await _run_feedback_request(
+            pilot, action="comment", quote="the selection", comment="   "
+        )
+        assert queue.dispatched == []
+        assert composer.draft_text() == draft_before
+        assert any("Enter a comment" in msg for msg in notifications)
 
 
 @pytest.mark.asyncio

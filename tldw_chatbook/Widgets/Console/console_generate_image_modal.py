@@ -13,6 +13,7 @@ from typing import Any, Mapping, Sequence
 
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches, QueryError
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Select, Static
 
@@ -20,6 +21,7 @@ from tldw_chatbook.Chat.console_command_grammar import (
     COMMAND_PREFIX,
     GENERATE_IMAGE_COMMAND_NAME,
 )
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 #: Select sentinel for "use whatever the config default is".
@@ -124,6 +126,7 @@ class ConsoleGenerateImageModal(SafeModalDismissMixin, ModalScreen["str | None"]
         super().__init__(**kwargs)
         self._backends = tuple(backends)
         self._styles = dict(styles or {})
+        self._close_prompt = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="console-generate-image-modal"):
@@ -164,6 +167,58 @@ class ConsoleGenerateImageModal(SafeModalDismissMixin, ModalScreen["str | None"]
 
     def on_mount(self) -> None:
         self.query_one("#console-generate-image-prompt", Input).focus()
+
+    def _has_unsaved_edits(self) -> bool:
+        try:
+            prompt = self.query_one("#console-generate-image-prompt", Input).value
+            backend = self.query_one("#console-generate-image-backend", Select).value
+            style = self.query_one("#console-generate-image-style", Select).value
+            return (
+                bool(prompt)
+                or backend != DEFAULT_CHOICE
+                or style != DEFAULT_CHOICE
+            )
+        except (NoMatches, QueryError):
+            return False
+
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        del source
+        if self._close_prompt:
+            return
+        if not self._has_unsaved_edits():
+            self.dismiss_safe_once(None)
+            return
+        self._close_prompt = True
+
+        def confirmed(choice: bool | None) -> None:
+            self._close_prompt = False
+            if choice and self.is_mounted:
+                self.call_after_refresh(self.dismiss_safe_once_when_on_top, None)
+
+        self.app.push_screen(
+            ConfirmationDialog(
+                title="Discard unsaved edits?",
+                message=(
+                    "Your image generation prompt and selections will be lost "
+                    "if you close without pasting."
+                ),
+                confirm_label="Discard edits",
+                cancel_label="Keep editing",
+            ),
+            confirmed,
+        )
+
+    async def confirm_quit(self) -> bool:
+        """Honor the same unsaved-edits guard during the app's quit walk."""
+        if not self._has_unsaved_edits():
+            return True
+        from tldw_chatbook.Widgets.confirmation_dialog import (
+            confirm_quit_discarding_edits,
+        )
+
+        return await confirm_quit_discarding_edits(
+            self, "Quitting discards your unsaved image generation draft."
+        )
 
     def _current_command(self) -> str:
         prompt = self.query_one("#console-generate-image-prompt", Input).value

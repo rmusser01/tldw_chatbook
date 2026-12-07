@@ -21,6 +21,7 @@ from textual.css.query import NoMatches, QueryError
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Static, TextArea
 
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 MODAL_ID = "console-system-prompt-modal"
@@ -40,6 +41,7 @@ MISSING_NAME_COPY = "Enter a name to save this system prompt to Library."
 MISSING_TEXT_COPY = "Enter a system prompt to save."
 SAVE_TO_LIBRARY_ERROR_COPY = "Couldn't save this prompt. Try again."
 SAVING_COPY = "Saving…"
+CLEAR_IN_PLACE_COPY = "Cleared — press Apply to save or Cancel to discard."
 
 # Async callable the caller binds to the scope service's create-prompt seam
 # (Task 4's save flow); receives the modal's current (name, text) and
@@ -89,6 +91,7 @@ class ConsoleSystemPromptModal(SafeModalDismissMixin, ModalScreen[Optional[str]]
         self._initial_text = system_prompt or ""
         self._save_to_library = save_to_library
         self._save_worker = None
+        self._close_prompt = False
 
     def compose(self) -> ComposeResult:
         """Build the editor's text area, name/save row, and action buttons."""
@@ -130,6 +133,53 @@ class ConsoleSystemPromptModal(SafeModalDismissMixin, ModalScreen[Optional[str]]
         except (NoMatches, QueryError):
             pass
 
+    def _has_unsaved_edits(self) -> bool:
+        try:
+            return (
+                self.query_one(f"#{TEXT_AREA_ID}", TextArea).text != self._initial_text
+            )
+        except (NoMatches, QueryError):
+            return False
+
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        del source
+        if self._close_prompt:
+            return
+        if not self._has_unsaved_edits():
+            self.dismiss_safe_once(None)
+            return
+        self._close_prompt = True
+
+        def confirmed(choice: bool | None) -> None:
+            self._close_prompt = False
+            if choice and self.is_mounted:
+                self.call_after_refresh(self.dismiss_safe_once_when_on_top, None)
+
+        self.app.push_screen(
+            ConfirmationDialog(
+                title="Discard unsaved edits?",
+                message=(
+                    "Your edits to the session system prompt will be lost if "
+                    "you close without applying."
+                ),
+                confirm_label="Discard edits",
+                cancel_label="Keep editing",
+            ),
+            confirmed,
+        )
+
+    async def confirm_quit(self) -> bool:
+        """Honor the same unsaved-edits guard during the app's quit walk."""
+        if not self._has_unsaved_edits():
+            return True
+        from tldw_chatbook.Widgets.confirmation_dialog import (
+            confirm_quit_discarding_edits,
+        )
+
+        return await confirm_quit_discarding_edits(
+            self, "Quitting discards your unsaved system prompt edits."
+        )
+
     @on(Button.Pressed, f"#{CANCEL_BUTTON_ID}")
     async def _cancel(self, event: Button.Pressed) -> None:
         event.stop()
@@ -144,7 +194,10 @@ class ConsoleSystemPromptModal(SafeModalDismissMixin, ModalScreen[Optional[str]]
     @on(Button.Pressed, f"#{CLEAR_BUTTON_ID}")
     def _clear(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss("")
+        area = self.query_one(f"#{TEXT_AREA_ID}", TextArea)
+        area.load_text("")
+        area.focus()
+        self._set_save_status(CLEAR_IN_PLACE_COPY)
 
     @on(Button.Pressed, f"#{SAVE_LIBRARY_BUTTON_ID}")
     def _save_to_library_pressed(self, event: Button.Pressed) -> None:

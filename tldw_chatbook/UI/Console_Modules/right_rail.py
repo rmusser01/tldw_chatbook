@@ -1067,11 +1067,24 @@ class ConsoleInspectorRail(Vertical):
 
     def _mounted_boundaries(
         self,
-    ) -> tuple[tuple[ConsoleBoundedSection, Widget], ...]:
-        """Return visible direct boundaries as body and external header."""
+    ) -> tuple[tuple[ConsoleBoundedSection | ConsoleInspectorSection, Widget], ...]:
+        """Return visible Inspector boundaries as section and header in DOM order."""
 
-        boundaries: list[tuple[ConsoleBoundedSection, Widget]] = []
-        for section in self.query(ConsoleBoundedSection):
+        boundaries: list[
+            tuple[ConsoleBoundedSection | ConsoleInspectorSection, Widget]
+        ] = []
+        for section in self.query("*"):
+            if isinstance(section, ConsoleInspectorSection):
+                if not self._is_visible(section):
+                    continue
+                try:
+                    header = section.query_one(f"#{section._header_id}", Widget)
+                except (NoMatches, QueryError):
+                    header = section
+                boundaries.append((section, header))
+                continue
+            if not isinstance(section, ConsoleBoundedSection):
+                continue
             if not self._is_visible(section):
                 continue
             parent = section.parent
@@ -1091,7 +1104,9 @@ class ConsoleInspectorRail(Vertical):
     def _boundary_index_for_target(
         self,
         target: Widget,
-        boundaries: tuple[tuple[ConsoleBoundedSection, Widget], ...],
+        boundaries: tuple[
+            tuple[ConsoleBoundedSection | ConsoleInspectorSection, Widget], ...
+        ],
     ) -> int | None:
         for index, (section, header) in enumerate(boundaries):
             if (
@@ -1106,7 +1121,9 @@ class ConsoleInspectorRail(Vertical):
     def _positional_boundary_index(
         self,
         target: Widget,
-        boundaries: tuple[tuple[ConsoleBoundedSection, Widget], ...],
+        boundaries: tuple[
+            tuple[ConsoleBoundedSection | ConsoleInspectorSection, Widget], ...
+        ],
         direction: int,
     ) -> int | None:
         """Resolve compact non-boundary descendants by mounted DOM position."""
@@ -1213,7 +1230,7 @@ class ConsoleInspectorRail(Vertical):
 
     def _focus_boundary(
         self,
-        boundary: tuple[ConsoleBoundedSection, Widget],
+        boundary: tuple[ConsoleBoundedSection | ConsoleInspectorSection, Widget],
         *,
         generation: int,
         index: int | None = None,
@@ -1224,13 +1241,22 @@ class ConsoleInspectorRail(Vertical):
         except (NoMatches, QueryError):
             return
         target: Widget = outer
-        if section.viewport.can_focus and self._is_visible(section.viewport):
+        if (
+            isinstance(section, ConsoleBoundedSection)
+            and section.viewport.can_focus
+            and self._is_visible(section.viewport)
+        ):
             target = section.viewport
         else:
+            body_root: Widget = (
+                section.viewport
+                if isinstance(section, ConsoleBoundedSection)
+                else section
+            )
             boundary_targets = (
                 header,
                 *header.query("*"),
-                *section.viewport.query("*"),
+                *body_root.query("*"),
             )
             for widget in boundary_targets:
                 if isinstance(widget, Widget) and self._is_enabled_focus_target(widget):
@@ -1320,10 +1346,17 @@ class ConsoleInspectorRail(Vertical):
             and self.app.focused is target
         )
 
-    def _body_controls(self, section: ConsoleBoundedSection) -> tuple[Widget, ...]:
+    def _body_controls(
+        self, section: ConsoleBoundedSection | ConsoleInspectorSection
+    ) -> tuple[Widget, ...]:
+        root: Widget = (
+            section.viewport
+            if isinstance(section, ConsoleBoundedSection)
+            else section
+        )
         return tuple(
             widget
-            for widget in section.viewport.query("*")
+            for widget in root.query("*")
             if isinstance(widget, Widget) and self._is_enabled_focus_target(widget)
         )
 
@@ -1453,6 +1486,7 @@ class ConsoleInspectorRail(Vertical):
         boundaries = {
             section.section_id: section
             for section, _header in self._mounted_boundaries()
+            if isinstance(section, ConsoleBoundedSection)
         }
         for section_id, (previous, old_controls) in tuple(
             self._section_focus_history.items()
@@ -1532,7 +1566,9 @@ class ConsoleInspectorRail(Vertical):
             index = self._boundary_index_for_target(focused, boundaries)
             if index is not None:
                 section, header = boundaries[index]
-                if focused is section.viewport or section.viewport in focused.ancestors:
+                if isinstance(section, ConsoleBoundedSection) and (
+                    focused is section.viewport or section.viewport in focused.ancestors
+                ):
                     active_header = header
         headers = [header for _section, header in self._mounted_boundaries()]
         try:
@@ -1598,6 +1634,8 @@ class ConsoleInspectorRail(Vertical):
         if not self._pending_focus_recoveries:
             self._section_focus_history.clear()
         for section, _header in self._mounted_boundaries():
+            if not isinstance(section, ConsoleBoundedSection):
+                continue
             if target is section.viewport or section.viewport in target.ancestors:
                 incident = self._pending_focus_recoveries.get(section.section_id)
                 if (
@@ -1672,6 +1710,21 @@ class ConsoleInspectorRail(Vertical):
             self._section_focus_history.clear()
             self._pending_focus_recoveries.clear()
         self._set_inspector_focus_active(active)
+
+    @on(Button.Pressed, "#console-inspector-library-access")
+    def _handle_library_access_pressed(self, event: Button.Pressed) -> None:
+        """Open the per-conversation Library access modal from the Inspector."""
+
+        library_policy = getattr(self.screen, "_library_policy", None)
+        open_access = getattr(library_policy, "open_access", None)
+        if callable(open_access):
+            event.stop()
+            open_access()
+            return
+        screen_open = getattr(self.screen, "open_library_access", None)
+        if callable(screen_open):
+            event.stop()
+            screen_open()
 
     def _set_inspector_focus_active(self, active: bool) -> None:
         if active == self._inspector_focus_active:
@@ -1769,7 +1822,7 @@ class ConsoleInspectorRail(Vertical):
             yield environment_section
 
             tasks_section = ConsoleInspectorSection(
-                title="Tasks",
+                title="Backlog tasks",
                 section_id=TASKS_SECTION_ID,
                 rows=self._tasks_section_state.rows,
                 summary=self._tasks_section_state.summary,
@@ -1835,6 +1888,20 @@ class ConsoleInspectorRail(Vertical):
             retrieval_scope_row.styles.min_width = 0
             retrieval_scope_row.add_class("h-auto")
             yield frame_console_region(retrieval_scope_row, variant="quiet")
+
+            library_access_button = Button(
+                "Library access…",
+                id="console-inspector-library-access",
+                classes="console-inspector-context-section console-rail-focus-carrier",
+                compact=True,
+            )
+            library_access_button.tooltip = "Configure per-conversation Library access"
+            library_access_button.add_class("w-auto")
+            library_access_button.add_class("h-1")
+            library_access_button.styles.min_width = 0
+            library_access_button.styles.min_height = 1
+            library_access_button.styles.max_height = 1
+            yield library_access_button
 
             # task-10: the Agent rail's fleet mini-section, moved here from
             # the left rail's Agent section (it stays ordinary content --

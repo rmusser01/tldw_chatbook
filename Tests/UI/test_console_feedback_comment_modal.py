@@ -11,12 +11,13 @@ truncation marker), and the action string driving the header copy.
 from __future__ import annotations
 
 import pytest
-from textual.app import App
-from textual.widgets import Input, Static
+from textual.containers import VerticalScroll
+from textual.widgets import Button, Input, Static
 
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
 
 from tldw_chatbook.Widgets.Console.console_feedback_comment_modal import (
+    EMPTY_COMMENT_ERROR,
     PREVIEW_QUOTE_CAP,
     PREVIEW_TRUNCATION_MARKER,
     ConsoleFeedbackCommentModal,
@@ -117,15 +118,16 @@ async def test_enter_returns_comment_text() -> None:
     assert app.results == ["looks good to me"]
 
 
+@pytest.mark.parametrize("action", ["request-changes", "lgm"])
 @pytest.mark.parametrize("value", ["", "   ", "\t"])
-async def test_blank_comment_submits_empty_string(value: str) -> None:
-    """Submitting without a comment sends feedback anyway (comment optional).
+async def test_blank_comment_submits_empty_string(action: str, value: str) -> None:
+    """For request-changes/lgm, submitting without a comment still sends feedback.
 
     ``""`` means "submit, no comment"; only Cancel/Escape/backdrop return
     ``None`` and abandon the feedback.
     """
     app = _CommentModalApp()
-    modal = _modal()
+    modal = _modal(action=action)
 
     async with app.run_test(size=(100, 40)) as pilot:
         await app.push_screen(modal, callback=app.results.append)
@@ -136,6 +138,50 @@ async def test_blank_comment_submits_empty_string(value: str) -> None:
         await pilot.pause()
 
     assert app.results == [""]
+
+
+@pytest.mark.parametrize("value", ["", "   ", "\t"])
+async def test_comment_action_requires_non_empty_text_with_inline_error(
+    value: str,
+) -> None:
+    """Comment action refuses blank submits so empty prompts never bill the LLM."""
+    app = _CommentModalApp()
+    modal = _modal(action="comment")
+
+    async with app.run_test(size=(100, 40)) as pilot:
+        await app.push_screen(modal, callback=app.results.append)
+        await pilot.pause()
+
+        help_text = _static_text(modal, "#console-feedback-comment-help")
+        assert (
+            "Sends this quote and comment to the assistant now (and saves a review note)."
+            in help_text
+        )
+        submit_btn = modal.query_one("#console-feedback-comment-submit", Button)
+        assert str(submit_btn.label) == "Send comment"
+        assert isinstance(
+            modal.query_one("#console-feedback-comment-quote-scroll"), VerticalScroll
+        )
+
+        modal.query_one("#console-feedback-comment-input", Input).value = value
+        await pilot.click("#console-feedback-comment-submit")
+        await pilot.pause()
+
+        assert app.results == []
+        error = modal.query_one("#console-feedback-comment-error", Static)
+        assert error.display is True
+        assert str(error.render()) == EMPTY_COMMENT_ERROR
+
+        modal.query_one("#console-feedback-comment-input", Input).value = "real note"
+        await pilot.pause()
+        assert error.display is False
+        # Avoid Textual classifying the second synthetic click on the same
+        # button coordinate as the tail of the preceding click chain.
+        await pilot.pause(0.6)
+        await pilot.click("#console-feedback-comment-submit")
+        await pilot.pause()
+
+    assert app.results == ["real note"]
 
 
 # ---------------------------------------------------------------------------
@@ -197,3 +243,34 @@ async def test_action_drives_header_text(action: str, expected_header: str) -> N
         assert _static_text(modal, "#console-feedback-comment-header") == (
             expected_header
         )
+
+
+async def test_dirty_cancel_confirms_before_discarding_feedback_comment() -> None:
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    app = _CommentModalApp()
+    modal = _modal(action="comment")
+
+    async with app.run_test(size=(100, 40)) as pilot:
+        await app.push_screen(modal, callback=app.results.append)
+        await pilot.pause()
+
+        modal.query_one("#console-feedback-comment-input", Input).value = "draft note"
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#cancel-button")
+        await pilot.pause()
+        assert app.screen is modal
+        assert app.results == []
+
+        await pilot.click("#console-feedback-comment-cancel")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#confirm-button")
+        await pilot.pause()
+        await pilot.pause()
+
+    assert app.results == [None]

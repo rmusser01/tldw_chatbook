@@ -14,7 +14,6 @@ from tldw_chatbook.Chat.console_ephemeral import ACTION_SAVE_CHAT
 # trips the config-participant admission (sibling strip suites' opt-in).
 pytestmark = pytest.mark.bootstrap_profile
 
-import asyncio
 
 from textual import on
 from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
@@ -525,6 +524,48 @@ async def test_generate_image_modal_scrolls_80x24_button_order_and_selects():
             assert app.screen.region.contains_region(button.region)
 
 
+@pytest.mark.asyncio
+async def test_generate_image_modal_dirty_cancel_confirms_before_discarding():
+    from textual.widgets import Input
+
+    from tldw_chatbook.Widgets.Console.console_generate_image_modal import (
+        ConsoleGenerateImageModal,
+    )
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    class _Host(ConsolidatedCSSApp):
+        pass
+
+    received: list[str | None] = []
+    app = _Host()
+    async with app.run_test(size=(90, 30)) as pilot:
+        modal = ConsoleGenerateImageModal(
+            backends=("swarmui",), styles={"anime": "Anime"}
+        )
+        await app.push_screen(modal, callback=received.append)
+        await pilot.pause()
+
+        modal.query_one("#console-generate-image-prompt", Input).value = "a red fox"
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#cancel-button")
+        await pilot.pause()
+        assert app.screen is modal
+        assert received == []
+
+        await pilot.click("#console-generate-image-cancel")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#confirm-button")
+        await pilot.pause()
+        await pilot.pause()
+
+    assert received == [None]
+
+
 def _fake_controller_with(messages):
     """Build a controller stub whose transcript is ``messages``.
 
@@ -831,9 +872,6 @@ async def test_activate_console_session_for_workspace_keeps_temporary_chip_hones
     from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
         ConsoleHarness,
     )
-    from tldw_chatbook.Widgets.Console.console_status_chips import (
-        ConsoleTemporaryChip,
-    )
 
     app = _build_test_app()
     host = ConsoleHarness(app)
@@ -898,9 +936,6 @@ async def test_character_picker_new_chat_clears_a_stale_temporary_chip():
     from tldw_chatbook.Widgets.Console.console_character_picker_modal import (
         ConsoleCharacterChoice,
     )
-    from tldw_chatbook.Widgets.Console.console_status_chips import (
-        ConsoleTemporaryChip,
-    )
 
     app = _build_test_app()
     host = ConsoleHarness(app)
@@ -951,9 +986,6 @@ async def test_workspace_conversation_row_click_on_open_tab_keeps_temporary_chip
     from Tests.UI.test_destination_shells import _wait_for_selector
     from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
         ConsoleHarness,
-    )
-    from tldw_chatbook.Widgets.Console.console_status_chips import (
-        ConsoleTemporaryChip,
     )
 
     app = _build_test_app()
@@ -1020,9 +1052,6 @@ async def test_temporary_chip_survives_screen_recreation_return():
     from Tests.UI.test_destination_shells import _wait_for_selector
     from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
         ConsoleHarness,
-    )
-    from tldw_chatbook.Widgets.Console.console_status_chips import (
-        ConsoleTemporaryChip,
     )
 
     app = _build_test_app()

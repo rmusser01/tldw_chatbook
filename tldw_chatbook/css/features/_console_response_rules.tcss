@@ -10,13 +10,21 @@ ResponseRulesModal #response-rules-dialog {
     padding: $ds-space-0 $ds-space-inline;
     background: $ds-surface-panel;
 }
+ResponseRulesModal .dialog-title {
+    height: $ds-size-1;
+    margin: $ds-space-0;
+    padding: $ds-space-0;
+}
 ResponseRulesModal #rr-notice, ResponseRulesModal #rr-status {
     height: auto;
-    max-height: $ds-size-3;
+    max-height: $ds-size-2;
     color: $ds-text-muted;
 }
+ResponseRulesModal #rr-scope {
+    margin: $ds-space-0;
+}
 ResponseRulesModal #rr-body {
-    height: $ds-width-fill;
+    height: $ds-height-fill;
 }
 ResponseRulesModal #rr-rules {
     height: $ds-size-4;
@@ -24,12 +32,23 @@ ResponseRulesModal #rr-rules {
 ResponseRulesModal #rr-details, ResponseRulesModal #rr-examples {
     height: auto;
 }
+ResponseRulesModal .rr-rule-actions {
+    height: $ds-control-height-compact;
+    margin: $ds-space-0;
+}
+ResponseRulesModal .rr-rule-actions Button {
+    width: $ds-width-auto;
+    min-width: $ds-size-8;
+    height: $ds-control-height-compact;
+    margin: $ds-space-0 $ds-space-inline $ds-space-0 $ds-space-0;
+}
 ResponseRulesModal .rr-actions {
-    height: $ds-control-height;
+    height: $ds-control-height-compact;
     margin: $ds-space-0;
 }
 ResponseRulesModal .rr-actions Button {
-    width: $ds-width-fill;
-    min-width: $ds-size-8;
-    margin: $ds-space-0;
+    width: $ds-width-auto;
+    min-width: $ds-size-6;
+    height: $ds-control-height-compact;
+    margin: $ds-space-0 $ds-space-inline $ds-space-0 $ds-space-0;
 }

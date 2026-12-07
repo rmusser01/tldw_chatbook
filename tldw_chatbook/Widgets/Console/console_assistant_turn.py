@@ -28,7 +28,7 @@ from tldw_chatbook.Chat.console_chat_models import (
 from tldw_chatbook.UI.Navigation.surface_swap_guard import finish_removal
 
 _RAW_CLI_ELAPSED_STATES = frozenset({"running", "stopping"})
-_RAW_CLI_ELAPSED_TICK_SECONDS = 0.1
+_RAW_CLI_ELAPSED_TICK_SECONDS = 0.5
 
 
 class TranscriptCompositionMixin:
@@ -497,6 +497,8 @@ class ConsoleActivityDisclosure(Vertical):
             expanded=self.expanded,
             expandable=self.detail_available,
             selected=self.selected,
+            raw_cli_presentation=self.raw_cli_presentation,
+            tool_presentation=self.tool_presentation,
         )
         self._sync_visibility()
 

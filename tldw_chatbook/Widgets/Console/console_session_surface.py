@@ -9,6 +9,7 @@ from types import CoroutineType, FunctionType
 from typing import Any, Callable
 
 from tldw_chatbook.Utils.input_validation import escape_markup as _escape_markup
+from rich.cells import cell_len
 from rich.text import Text
 from textual import events
 from textual._context import active_message_pump
@@ -73,11 +74,35 @@ CONSOLE_SESSION_TITLE_MAX_CHARACTERS = 500
 #: Fleet-UX expert review F2 (task-1232): one-time coach-mark row mounted
 #: under the tab strip, hidden until `show_fleet_coachmark` reveals it.
 CONSOLE_FLEET_COACHMARK_DISMISS_WIDTH = 3
-#: TASK-28028: 1-cell overflow hints flanking the tab strip (‹ ›); shown
-#: only while tabs are hidden past that edge. Width includes no padding.
-CONSOLE_TAB_OVERFLOW_HINT_WIDTH = 1
+#: TASK-28028 / TASK-45500.12: symmetric overflow hints flanking the tab strip.
+#: Both sides display counted overflow + highest hidden attention marker (e.g.
+#: ``◂ ◆ +3`` / ``+3 ◆ ▸``, or double-digit ASCII ``< [!] +10`` / ``+10 [!] >``
+#: = 9 cells). Both collapse out of layout (``display = False``) when the strip
+#: does not overflow, and stay displayed via ``visibility`` while overflowing so
+#: scrolling across left/right overflow boundaries never shifts the tab strip.
+CONSOLE_TAB_OVERFLOW_HINT_WIDTH = 9
+CONSOLE_TAB_OVERFLOW_RIGHT_WIDTH = CONSOLE_TAB_OVERFLOW_HINT_WIDTH
 CONSOLE_TAB_OVERFLOW_LEFT_ID = "console-tab-overflow-left"
 CONSOLE_TAB_OVERFLOW_RIGHT_ID = "console-tab-overflow-right"
+
+#: Highest-urgency-first ordering for the overflow badges' hidden marker.
+_OVERFLOW_MARKER_PRIORITY: tuple[ConsoleRunMarker, ...] = (
+    ConsoleRunMarker.NEEDS_APPROVAL,
+    ConsoleRunMarker.FINISHED_FAILED,
+    ConsoleRunMarker.RUNNING,
+    ConsoleRunMarker.FINISHED_OK,
+    ConsoleRunMarker.SUBAGENT_UNSEEN,
+)
+
+
+def _overflow_tooltip(side: str, hidden_count: int, meaning: str) -> str:
+    """Build an escaped tooltip describing tabs hidden past a strip edge."""
+    noun = "tab" if hidden_count == 1 else "tabs"
+    detail = f" ({meaning})" if meaning else ""
+    return _escape_markup(
+        f"{hidden_count} more {noun} hidden {side}{detail} — "
+        "scroll the tab strip (mouse wheel)."
+    )
 
 
 def _session_tab_tooltip(
@@ -123,8 +148,7 @@ def _session_tab_tooltip(
     # here in the tab tooltip; it is documented nowhere else in the UI.
     if active:
         text = (
-            f"Active Console tab: {display_title}{tail} Click again to rename."
-            " Middle-click closes the tab."
+            f"Active Console tab: {display_title}{tail} Middle-click closes the tab."
         )
     else:
         text = (
@@ -328,6 +352,9 @@ class ConsoleSessionSurface(Vertical):
         #: Title of the active conversation/session shown in the transcript
         #: header; ``None`` renders the static section label.
         self._session_title: str | None = None
+        #: Per-session run markers from the most recent ``sync_sessions`` pass,
+        #: read by ``_sync_tab_overflow_hints`` to surface hidden attention.
+        self._session_markers: dict[str, ConsoleRunMarker] = {}
 
     def compose(self) -> ComposeResult:
         title = Static(
@@ -379,8 +406,8 @@ class ConsoleSessionSurface(Vertical):
         )
         tab_strip.set_styles(width=None)
         tab_strip.add_class("w-fill")
+        tab_strip.styles.scrollbar_size_horizontal = 0
         tab_strip.on_overflow_state_changed = self._sync_tab_overflow_hints
-        tab_strip.compose_add_child(self._build_new_tab_button())
 
         strip_row = Horizontal(classes="console-session-tab-strip")
         strip_row.remove_class(
@@ -393,48 +420,67 @@ class ConsoleSessionSurface(Vertical):
         # Children attach via compose_add_child (mirrors the
         # `_build_fleet_coachmark` pattern) because this helper returns the
         # built row rather than yielding through the compose generator.
+        # TASK-45500.12 (F-17): New tab & Temporary stay pinned outside the
+        # HorizontalScroll so they never scroll off-screen when many tabs open.
         strip_row.compose_add_child(
             self._build_overflow_hint(CONSOLE_TAB_OVERFLOW_LEFT_ID, GLYPH_COLLAPSE_LEFT)
         )
         strip_row.compose_add_child(tab_strip)
         strip_row.compose_add_child(
             self._build_overflow_hint(
-                CONSOLE_TAB_OVERFLOW_RIGHT_ID, GLYPH_COLLAPSE_RIGHT
+                CONSOLE_TAB_OVERFLOW_RIGHT_ID,
+                GLYPH_COLLAPSE_RIGHT,
+                width=CONSOLE_TAB_OVERFLOW_RIGHT_WIDTH,
+                align_right=True,
             )
         )
+        strip_row.compose_add_child(self._build_new_tab_button())
+        strip_row.compose_add_child(self._build_new_temporary_tab_button())
         return strip_row
 
-    def _build_overflow_hint(self, hint_id: str, glyph: str) -> Static:
-        """Build one (initially hidden) 1-cell tab-strip overflow hint."""
+    def _build_overflow_hint(
+        self,
+        hint_id: str,
+        glyph: str,
+        *,
+        width: int = CONSOLE_TAB_OVERFLOW_HINT_WIDTH,
+        align_right: bool = False,
+    ) -> Static:
+        """Build one (initially hidden) fixed-width tab-strip overflow hint."""
         hint = Static(resolve_glyph(glyph), id=hint_id, markup=False)
         hint.tooltip = "More tabs this way — scroll the tab strip (mouse wheel)."
         hint.remove_class(*(name for name in hint.classes if name.startswith("w-")))
         hint.set_styles(width=None)
-        hint.add_class("w-1")
-        hint.styles.min_width = CONSOLE_TAB_OVERFLOW_HINT_WIDTH
-        hint.styles.max_width = CONSOLE_TAB_OVERFLOW_HINT_WIDTH
+        hint.add_class(f"w-{width}")
+        hint.styles.min_width = width
+        hint.styles.max_width = width
+        if align_right:
+            hint.styles.text_align = "right"
         hint.remove_class(*(name for name in hint.classes if name.startswith("h-")))
         hint.set_styles(height=None)
         hint.add_class("h-1")
         hint.styles.min_height = 1
         hint.styles.max_height = 1
-        # Qodo PR #2327 review: hide with VISIBILITY, not display:none —
-        # a display:none cell leaves the horizontal layout, so re-showing
-        # a hint resized/shifted the 1fr strip (one cell of tab jitter at
-        # each threshold crossing). visibility:hidden keeps the cell's
-        # box in layout at all times, so hint toggles can never move the
-        # strip; the cost is one permanently reserved cell per side.
+        hint.styles.text_wrap = "nowrap"
+        hint.styles.text_overflow = "clip"
+        # Collapsed out of layout while the strip does not overflow so short
+        # tab strips have zero left indentation and full width. Once the strip
+        # overflows, both hints stay displayed and hide per-side with
+        # visibility:hidden so scrolling across left/right overflow boundaries
+        # never shifts the 1fr strip (Qodo PR #2327 anti-jitter).
+        hint.display = False
         hint.styles.visibility = "hidden"
         return hint
 
     def _sync_tab_overflow_hints(self) -> None:
-        """Show ‹ › only on the side of the strip with hidden tabs.
+        """Show symmetric overflow indicators on sides with hidden tabs.
 
-        Best-effort by design (hints are an affordance, not a critical
-        path): absent widgets or a not-yet-laid-out strip leave the hints
-        as-is. Toggles ``visibility`` only — never ``display`` — so the
-        hint cells keep their one-cell boxes in the row's layout and the
-        strip's own region is stable across every toggle.
+        Both indicators display the count of tabs hidden past that edge plus
+        the highest-urgency attention marker among them (e.g. ``◂ +3`` /
+        ``◂ ◆ +3`` on the left and ``+3 ▸`` / ``+3 ◆ ▸`` on the right).
+        Best-effort by design: toggles ``visibility`` and updates with
+        ``layout=False`` so the fixed-width cells never shift the strip's
+        region.
         """
         try:
             strip = self.query_one("#console-native-tab-strip", HorizontalScroll)
@@ -444,8 +490,92 @@ class ConsoleSessionSurface(Vertical):
             return
         hidden_right = round(strip.max_scroll_x - strip.scroll_x) > 0
         hidden_left = round(strip.scroll_x) > 0
-        left.styles.visibility = "visible" if hidden_left else "hidden"
-        right.styles.visibility = "visible" if hidden_right else "hidden"
+        overflowing = hidden_left or hidden_right
+        viewport = strip.content_region
+        hidden_left_count = 0
+        hidden_left_markers: set[ConsoleRunMarker] = set()
+        hidden_right_count = 0
+        hidden_right_markers: set[ConsoleRunMarker] = set()
+        session_markers = getattr(self, "_session_markers", {})
+        if (hidden_left or hidden_right) and viewport.width > 0:
+            visible_left = round(strip.scroll_x)
+            visible_right = visible_left + viewport.width
+            for child in strip.children:
+                child_id = child.id or ""
+                if not child_id.startswith("console-session-tab-"):
+                    continue
+                virtual = child.virtual_region
+                if virtual.width <= 0:
+                    continue
+                session_id = child_id.removeprefix("console-session-tab-")
+                marker = session_markers.get(session_id, ConsoleRunMarker.NONE)
+                if hidden_left and virtual.x < visible_left:
+                    hidden_left_count += 1
+                    if marker is not ConsoleRunMarker.NONE:
+                        hidden_left_markers.add(marker)
+                if hidden_right and virtual.right > visible_right:
+                    hidden_right_count += 1
+                    if marker is not ConsoleRunMarker.NONE:
+                        hidden_right_markers.add(marker)
+
+        top_left_marker = next(
+            (m for m in _OVERFLOW_MARKER_PRIORITY if m in hidden_left_markers),
+            ConsoleRunMarker.NONE,
+        )
+        left_arrow = resolve_glyph(GLYPH_COLLAPSE_LEFT)
+        if hidden_left_count > 0:
+            left_marker_glyph = resolve_glyph(
+                CONSOLE_RUN_MARKER_GLYPHS.get(top_left_marker, "")
+            )
+            left_label = (
+                f"{left_arrow} {left_marker_glyph} +{hidden_left_count}"
+                if left_marker_glyph
+                else f"{left_arrow} +{hidden_left_count}"
+            )
+            left_meaning = CONSOLE_RUN_MARKER_MEANINGS.get(top_left_marker, "")
+            left.tooltip = _overflow_tooltip("left", hidden_left_count, left_meaning)
+        else:
+            left_label = left_arrow
+            left.tooltip = "More tabs this way — scroll the tab strip (mouse wheel)."
+        if str(left.content) != left_label:
+            left.update(left_label, layout=False)
+
+        top_right_marker = next(
+            (m for m in _OVERFLOW_MARKER_PRIORITY if m in hidden_right_markers),
+            ConsoleRunMarker.NONE,
+        )
+        right_arrow = resolve_glyph(GLYPH_COLLAPSE_RIGHT)
+        if hidden_right_count > 0:
+            right_marker_glyph = resolve_glyph(
+                CONSOLE_RUN_MARKER_GLYPHS.get(top_right_marker, "")
+            )
+            right_label = (
+                f"+{hidden_right_count} {right_marker_glyph} {right_arrow}"
+                if right_marker_glyph
+                else f"+{hidden_right_count} {right_arrow}"
+            )
+            right_meaning = CONSOLE_RUN_MARKER_MEANINGS.get(top_right_marker, "")
+            right.tooltip = _overflow_tooltip("right", hidden_right_count, right_meaning)
+        else:
+            right_label = right_arrow
+            right.tooltip = "More tabs this way — scroll the tab strip (mouse wheel)."
+        if str(right.content) != right_label:
+            right.update(right_label, layout=False)
+
+        if not overflowing:
+            if left.display:
+                left.display = False
+            if right.display:
+                right.display = False
+            left.styles.visibility = "hidden"
+            right.styles.visibility = "hidden"
+        else:
+            if not left.display:
+                left.display = True
+            if not right.display:
+                right.display = True
+            left.styles.visibility = "visible" if hidden_left else "hidden"
+            right.styles.visibility = "visible" if hidden_right else "hidden"
 
     def _build_fleet_coachmark(self) -> Horizontal:
         """Build the (initially hidden) one-time parallel-agents coach-mark.
@@ -550,8 +680,8 @@ class ConsoleSessionSurface(Vertical):
         return button
 
     @classmethod
-    def _display_title(cls, title: str) -> str:
-        """Return a tab label that preserves space for close/rename controls.
+    def _display_title(cls, title: str, *, prefix_cells: int = 0) -> str:
+        """Return a tab label that preserves space for prefixes and close controls.
 
         TASK-375 originally middle-truncated here ("Long conv…local RAG")
         so a shared first word wouldn't collapse two conversations to the
@@ -560,15 +690,10 @@ class ConsoleSessionSurface(Vertical):
         truncated ("What is t…ate an."), which live UAT judged the worse
         defect. END-truncation now matches ``derive_console_session_title``
         (``console_chat_models.py``, the auto-title helper this label
-        usually renders) -- one truncation convention, not two. TASK-375's
-        own word-wrap fix (``ConsoleSessionTabButton``'s ``text-wrap:
-        nowrap`` BUNDLED_CSS above) is untouched and still what keeps a
-        single-line label from hiding the ellipsis off-screen; only the
-        cut POSITION changes here. Trade-off accepted: two conversations
-        sharing a long common prefix can once again render identical tab
-        labels (the disambiguation TASK-375 added AC#2 for) -- the full
-        title always remains one hover away in the tab's tooltip
-        (``_session_tab_tooltip``).
+        usually renders) -- one truncation convention, not two. TASK-45500.12
+        (F-17): ``prefix_cells`` subtracts prefix markers (``Q2 ◌ ● `` etc.)
+        from the 19-cell usable budget BEFORE truncating, using terminal cell
+        width so prefixes never clip the right end of titles or their ``…``.
         """
         normalized_title = (
             sanitize_character_display_label(
@@ -577,10 +702,21 @@ class ConsoleSessionSurface(Vertical):
             )
             or "Untitled"
         )
-        if len(normalized_title) <= CONSOLE_SESSION_TAB_DISPLAY_CHARS:
+        budget = max(1, CONSOLE_SESSION_TAB_DISPLAY_CHARS - max(0, prefix_cells))
+        if cell_len(normalized_title) <= budget:
             return normalized_title
-        keep = CONSOLE_SESSION_TAB_DISPLAY_CHARS - 1  # room for the ellipsis cell
-        return f"{normalized_title[:keep].rstrip()}…"
+        if budget <= 1:
+            return "…"
+        keep_cells = budget - 1  # room for the 1-cell ellipsis
+        kept: list[str] = []
+        used = 0
+        for ch in normalized_title:
+            ch_cells = cell_len(ch)
+            if used + ch_cells > keep_cells:
+                break
+            kept.append(ch)
+            used += ch_cells
+        return f"{''.join(kept).rstrip()}…"
 
     def _build_session_tab_button(
         self,
@@ -648,17 +784,19 @@ class ConsoleSessionSurface(Vertical):
         never-saved chat), so the two markers stack: ``◌ ● Title`` rather
         than one replacing the other.
         """
-        label = cls._display_title(title)
-        glyph = resolve_glyph(CONSOLE_RUN_MARKER_GLYPHS.get(marker, ""))
-        if glyph:
-            label = f"{glyph} {label}"
+        prefixes: list[str] = []
+        if queued_count:
+            prefixes.append(f"Q{queued_count}")
         # Presentation only: never written into session.title, which
         # promotion saves verbatim.
         if ephemeral:
-            label = f"{resolve_glyph(GLYPH_TEMPORARY)} {label}"
-        if queued_count:
-            label = f"Q{queued_count} {label}"
-        return label
+            prefixes.append(resolve_glyph(GLYPH_TEMPORARY))
+        glyph = resolve_glyph(CONSOLE_RUN_MARKER_GLYPHS.get(marker, ""))
+        if glyph:
+            prefixes.append(glyph)
+        prefix = f"{' '.join(prefixes)} " if prefixes else ""
+        label = cls._display_title(title, prefix_cells=cell_len(prefix))
+        return f"{prefix}{label}"
 
     @staticmethod
     def _resolve_tab_marker(
@@ -714,13 +852,11 @@ class ConsoleSessionSurface(Vertical):
         sessions: list[ConsoleChatSession],
         active_session_id: str | None,
     ) -> list[str]:
-        """Return the expected child ID sequence for the session tab strip."""
+        """Return the expected child ID sequence for the scrollable tab strip."""
         desired_ids: list[str] = []
         for session in sessions:
             desired_ids.append(f"console-session-tab-{session.id}")
             desired_ids.append(f"console-close-session-tab-{session.id}")
-        desired_ids.append("console-new-chat-tab")
-        desired_ids.append("console-new-temporary-tab")
         return desired_ids
 
     def _update_existing_tab_strip(
@@ -907,6 +1043,14 @@ class ConsoleSessionSurface(Vertical):
                 await tab_strip._mounted_event.wait()
             if not self._session_strip_is_attached(tab_strip):
                 return
+            self._session_markers = {
+                session.id: self._resolve_tab_marker(
+                    session.id,
+                    streaming_session_id=streaming_session_id,
+                    run_markers=run_markers,
+                )
+                for session in sessions
+            }
             desired_ids = self._desired_tab_child_ids(
                 sessions=sessions,
                 active_session_id=active_session_id,
@@ -921,12 +1065,12 @@ class ConsoleSessionSurface(Vertical):
                     run_markers=run_markers,
                     queue_counts=queue_counts,
                 )
+                self._sync_tab_overflow_hints()
                 return
 
             appended = (
                 len(desired_ids) == len(existing_ids) + 2
-                and existing_ids[-2:] == desired_ids[-2:]
-                and existing_ids[:-2] == desired_ids[:-4]
+                and existing_ids == desired_ids[:-2]
             )
             if appended:
                 self._update_existing_tab_strip(
@@ -961,20 +1105,12 @@ class ConsoleSessionSurface(Vertical):
                     await tab_strip.mount(
                         tab,
                         self._build_close_tab_button(session),
-                        before=tab_strip.children[-2],
                     )
                 else:
                     await tab_strip.mount(tab)
                     if not self._session_strip_is_attached(tab_strip):
                         return
                     await tab_strip.mount(self._build_close_tab_button(session))
-                if not self._session_strip_is_attached(tab_strip):
-                    return
-            if not appended:
-                await tab_strip.mount(self._build_new_tab_button())
-                if not self._session_strip_is_attached(tab_strip):
-                    return
-                await tab_strip.mount(self._build_new_temporary_tab_button())
                 if not self._session_strip_is_attached(tab_strip):
                     return
             self._record_mount_churn(
