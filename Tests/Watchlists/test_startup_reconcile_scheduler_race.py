@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
+from Tests.private_profile import private_profile_test
 
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.Scheduling.scheduler.handlers.watchlist_check_handler import (
@@ -40,7 +41,7 @@ from tldw_chatbook.Subscriptions.startup_reconcile import (
     reconcile_interrupted_subscription_work,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 #: Every await here is bounded: the subject is a shutdown path, and a test
 #: that hangs is a test that tells nobody anything.
@@ -217,7 +218,8 @@ async def test_the_sweep_still_fails_a_run_the_previous_process_stranded(
             pass
 
 
-def test_the_app_captures_the_boundary_before_any_loop_exists():
+@private_profile_test
+def test_the_app_captures_the_boundary_before_any_loop_exists(request: pytest.FixtureRequest):
     """Pins the fix where a reordering of `on_mount` cannot reach it.
 
     Constructing `TldwCli` runs `__init__` only -- no `on_mount`, no event

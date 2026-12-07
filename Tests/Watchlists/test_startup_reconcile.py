@@ -24,7 +24,7 @@ from tldw_chatbook.Subscriptions.startup_reconcile import (
     reconcile_interrupted_subscription_work,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
 @pytest.fixture

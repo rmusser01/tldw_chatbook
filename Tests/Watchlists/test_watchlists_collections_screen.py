@@ -55,6 +55,8 @@ from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
 )
 from tldw_chatbook.Utils.input_validation import validate_url as real_validate_url
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class BundledWatchlistsDestinationHarness(DestinationHarness):
     """Destination host with the same app-tier stylesheet as production."""
@@ -3332,13 +3334,20 @@ async def test_breadcrumb_promotion_moves_the_tree_highlight_same_as_a_click():
 
 
 @pytest.mark.asyncio
-async def test_tree_highlight_survives_a_section_switch_and_a_rail_toggle():
+async def test_tree_highlight_survives_a_section_switch_and_a_rail_toggle(
+    monkeypatch,
+):
     """Both a section switch (`watch_active_section`) and a rail toggle
     (`action_toggle_left_rail`) rebuild the whole workbench, constructing a
     brand new `WatchlistTree` -- the same class of bug Phase C already fixed
     once for `expanded`/`active_tag`. Do not assume the fix generalizes;
     test it (task-876, AC #3).
     """
+    # The rail toggle persists the layout; stub the writer (bootstrap_profile must not write config).
+    monkeypatch.setattr(
+        "tldw_chatbook.UI.Screens.watchlists_collections_screen.save_region_layout",
+        lambda layout: True,
+    )
     app = _build_test_app()
     morning = app.watchlist_bundle_service.create("Morning AI Brief")
     host = DestinationHarness(app, "watchlists_collections")

@@ -10,6 +10,7 @@ import tomllib
 from contextlib import asynccontextmanager
 
 import pytest
+from Tests.private_profile import private_profile_test
 from textual.widgets import Button
 
 from Tests.UI.app_factory import _build_test_app
@@ -18,7 +19,7 @@ from tldw_chatbook.UI.Screens.watchlists_collections_screen import (
     WatchlistsCollectionsScreen,
 )
 
-pytestmark = pytest.mark.ui
+pytestmark = [pytest.mark.ui, pytest.mark.bootstrap_profile]
 
 
 def _seed_schedule(app) -> None:
@@ -64,7 +65,8 @@ async def test_banner_absent_when_a_schedule_exists():
 
 
 @pytest.mark.asyncio
-async def test_dismiss_persists_and_removes_banner():
+@private_profile_test
+async def test_dismiss_persists_and_removes_banner(request: pytest.FixtureRequest):
     app = _build_test_app(configured_default="watchlists_collections")
     async with _open(app) as (screen, pilot):
         screen.query_one("#watchlists-daily-report-banner-dismiss").press()
@@ -78,7 +80,8 @@ async def test_dismiss_persists_and_removes_banner():
 
 
 @pytest.mark.asyncio
-async def test_dismiss_after_worker_removed_banner_does_not_raise():
+@private_profile_test
+async def test_dismiss_after_worker_removed_banner_does_not_raise(request: pytest.FixtureRequest):
     """A Dismiss press queued just before demo-worker completion dispatches
     after the worker already took the banner down; the handler must no-op
     (an unhandled NoMatches from query_one panics the app)."""

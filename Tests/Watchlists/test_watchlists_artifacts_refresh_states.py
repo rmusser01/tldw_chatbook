@@ -30,7 +30,7 @@ from tldw_chatbook.UI.Watchlists_Modules.artifacts_pane import (
 )
 from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import TreeScope
 
-pytestmark = pytest.mark.ui
+pytestmark = [pytest.mark.ui, pytest.mark.bootstrap_profile]
 
 
 COMPLETE_BRIEFING = {

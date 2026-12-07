@@ -55,7 +55,7 @@ from tldw_chatbook.UI.Watchlists_Modules.watchlists_workbench import (
     WatchlistsWorkbench,
 )
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 _LOAD_REGION_LAYOUT_TARGET = (
     "tldw_chatbook.UI.Screens.watchlists_collections_screen.load_region_layout"

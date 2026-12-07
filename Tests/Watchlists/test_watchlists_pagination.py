@@ -44,6 +44,8 @@ from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
     WatchlistTree,
 )
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _item(index: int, *, day: int = 13, status: str = "new") -> dict[str, object]:
     effective = f"2026-08-{day:02d} 12:{index % 60:02d}:00"
