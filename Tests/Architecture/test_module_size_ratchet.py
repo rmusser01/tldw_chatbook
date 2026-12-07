@@ -1426,7 +1426,8 @@ _BUDGETS: dict[str, int] = {
     # own lines): +3, exact measurement. That factory copies
     # the admitted request's re-dispatch mark.
     # 2026-12-07, PR #3919 (agent runtime ownership): 10177 -> 10189.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10189,
+    # 2026-12-08, PR #3854 / TASK-33620.1.18.1.9 (hook context trace component): 10189 -> 10196.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10196,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
@@ -1905,7 +1906,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-33621.222 review round 1 (same rule): 7187 -> 7184
     # (-3), exact measurement. A live parent of another policy is set aside
     # instead of refused, as a restarted factory plans it.
-    "tldw_chatbook/Chat/console_trace_service.py": 7184,
+    # 2026-12-07, PR #3854 / TASK-33620.1.18.1.9 (hook context trace component): 7184 -> 7191.
+    "tldw_chatbook/Chat/console_trace_service.py": 7191,
     # 2026-11-17, TASK-41310 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4017, exact measurement. The owner-
     # approved child trace segments (ADR-337 amendment 2026-11-17): create and
@@ -1948,7 +1950,8 @@ _BUDGETS: dict[str, int] = {
     # 4178 -> 4184, exact measurement. The unreadable-reply class is terminal
     # for retry, so the ADR-110/ADR-200 fallback predicate names it (dev's 502
     # reached the chain once its retries ran out).
-    "tldw_chatbook/Agents/agent_runtime.py": 4184,
+    # 2026-12-07, PR #3854 / TASK-33620.1.18.1.9 (hook context trace component): 4184 -> 4187.
+    "tldw_chatbook/Agents/agent_runtime.py": 4187,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.

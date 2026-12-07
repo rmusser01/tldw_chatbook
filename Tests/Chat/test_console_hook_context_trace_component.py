@@ -818,11 +818,8 @@ async def test_a_fork_or_a_rewind_drops_the_cut_turns_hook_context(
     or after /rewind or after the last turn was deleted, is sent with its own
     hook context only and captured, and so is the next: the trace drops the
     cut turn's hook_context with the rest of the replaced tail (ADR-337
-    amendments 2026-11-30, with TASK-33621.220's turn-context rule and
-    TASK-33621.208's fork rule). As with AGENTS.md on dev, the tail then ends
-    with the turn's context rows; only on the agent path with no context row
-    at all (a silent hook) are /rewind and a deleted last turn refused, as
-    without any hook (a one-row replacement with no live checkpoint)."""
+    amendments 2026-11-30 and 2026-12-03 TASK-33621.222, with TASK-33621.220's
+    turn-context rule and TASK-33621.208's fork rule)."""
     hooked = shape.endswith("context")
     async with _shaped_console(tmp_path, monkeypatch, hook_file, shape) as app:
         if plain_path:
@@ -839,9 +836,6 @@ async def test_a_fork_or_a_rewind_drops_the_cut_turns_hook_context(
 
         await app.controller.submit_draft("Next", session_id=app.session.id)
 
-        if not plain_path and flow != "fork" and shape == "silent":
-            _assert_refused_unsent(app, "Next")
-            return
         for prompt in ("Next", "After"):
             if prompt == "After":
                 await _send(app, prompt)
