@@ -414,6 +414,16 @@ class SpeechSetupStep(SetupStep):
         item = self._installed_item
         return bool(item is not None and item.active)
 
+    @staticmethod
+    def _selection_differs(
+        prefill: speech_state.SpeechPrefill,
+        selection: speech_state.SpeechSelection,
+    ) -> bool:
+        return (selection.model_id, selection.language) != (
+            prefill.model_id,
+            prefill.language,
+        ) or prefill.precision not in ("", selection.precision)
+
     def _prefill_status_text(self) -> str:
         """AC#5's "re-run prefills" clause: show what is already persisted.
 
@@ -432,17 +442,15 @@ class SpeechSetupStep(SetupStep):
             runtime_installed=self._runtime_installed(),
             selected_label=self._model_label(),
             # TASK-34100.10 AC#11: picking another model warns before it replaces.
-            selection_differs=(selection.model_id, selection.language)
-            != (prefill.model_id, prefill.language)
-            or prefill.precision not in ("", selection.precision),
+            selection_differs=self._selection_differs(prefill, selection),
         )
 
     def _use_as_default_offer(self) -> bool:
         """Review NEW-2: offer the real affordance the prefill sentence
         promises -- installed AND active (so neither Install nor Activate
-        is available), a DIFFERENT provider is currently persisted, the
-        runtime can actually run Parakeet, and the user has not already
-        opted in this run (once acted, commit() already persists on Next).
+        is available), a DIFFERENT provider or Parakeet selection is currently
+        persisted, the runtime can actually run Parakeet, and the user has not
+        already opted in this run (once acted, commit() already persists on Next).
         """
         if self._acted_this_run:
             return False
@@ -450,8 +458,10 @@ class SpeechSetupStep(SetupStep):
             return False
         if not self._installed_active():
             return False
-        prefill = self._prefill()
-        return prefill.provider_id != speech_state.routing_policy().parakeet_provider_id
+        prefill, selection = self._prefill(), self._selection()
+        return prefill.provider_id != speech_state.routing_policy().parakeet_provider_id or self._selection_differs(
+            prefill, selection
+        )
 
     @property
     def _lifecycle_pending(self) -> bool:

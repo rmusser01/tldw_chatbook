@@ -438,10 +438,15 @@ def speech_prefill_status(
                 f"{selected_label} will become your default when you continue "
                 f"(currently: {saved})."
             )
-        if installed_active or not runtime_installed:
+        if not runtime_installed:
             # Review r1 (g02-r1-07): without the runtime Install is disabled,
             # so, as in the branch below, promise no install (NEW-2).
             return f"Your default is {saved}."
+        if installed_active:
+            return (
+                f"Your default is {saved} — choose "
+                f'"Use {selected_label} as my default" below to switch.'
+            )
         return (
             f"Your default is {saved} — installing or activating "
             f"{selected_label} here will replace it."

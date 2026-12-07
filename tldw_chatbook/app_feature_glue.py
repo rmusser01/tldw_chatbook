@@ -692,6 +692,7 @@ class FeatureGlueMixin:
                 "Failed to import the model catalog consent modal "
                 f"(screen=model_catalog_consent): {type(exc).__name__}"
             )
+            self._startup_model_catalog_consent_required = False
             self._release_what_the_launch_held()  # nothing is asked (code review)
             return
         scope = consent_scope(self)
@@ -700,6 +701,7 @@ class FeatureGlueMixin:
             self._startup_model_catalog_refresh_scheduled = False
             self._release_what_the_launch_held()
             return
+        self._startup_skills_offer_held = False
         self.push_screen(ModelCatalogConsentModal(scope), self._handle_model_catalog_consent)
 
     def _release_what_the_launch_held(self) -> None:

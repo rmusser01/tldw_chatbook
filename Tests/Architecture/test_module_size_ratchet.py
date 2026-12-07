@@ -339,7 +339,8 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): TASK-34100.10 code review +5
     # (2026-11-28) -- a consent modal that cannot load releases the held
     # notice and offer too, through one release step: 764 -> 769, exact.
-    "tldw_chatbook/app_feature_glue.py": 769,
+    # 2026-12-07, PR #3819 review: clear consent/held-offer flags consistently: +2 -> 771.
+    "tldw_chatbook/app_feature_glue.py": 771,
     # TASK-35190: the rebaser's endpoint choice moved to
     # console_settings_apply.rebased_endpoint: 29,182 -> 29,150.
     # Rebased onto dev 0fef489ece, whose TASK-35444 Console refresh deferral is +1: 29,151.
@@ -1253,7 +1254,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-28, TASK-34100.10 code review: the pick's label is built by
     # first_run_speech_step_state.parakeet_label, which names the saved
     # default too: 1,717 -> 1,714 (+2 over dev), exact measurement.
-    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1714,
+    # 2026-12-07, PR #3819 review: offer "Use as default" on Parakeet-to-Parakeet
+    # selection changes via shared _selection_differs: +10 -> 1,724.
+    "tldw_chatbook/UI/Wizards/first_run_speech_step.py": 1724,
     # TASK-34100.8: Voice 1,070 -> 1,014 -- its OmniVoice half moved to
     # first_run_voice_omnivoice.py and its Advanced fields to
     # first_run_voice_pickers.compose_voice_advanced while the step gained

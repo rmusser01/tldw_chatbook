@@ -227,3 +227,17 @@ def test_the_step_names_its_pick_with_the_same_label(restarted_settings) -> None
     step._selected_language, step._selected_precision = "de", "int8"
 
     assert step._model_label() == "Parakeet v3 (German, INT8)"
+
+
+def test_parakeet_to_parakeet_switch_offers_use_as_default_when_artifact_already_active(
+    restarted_settings,
+) -> None:
+    step = _step(_wizard(SimpleNamespace, restarted_settings), runtime=True)
+    step._selected_language = "fr"
+    step._installed_active = lambda: True  # type: ignore[method-assign]
+
+    assert step._use_as_default_offer() is True
+    assert step._prefill_status_text() == (
+        "Your default is Parakeet v3 (German, F32) — choose "
+        '"Use Parakeet v3 (French, F32) as my default" below to switch.'
+    )
