@@ -142,6 +142,34 @@ def _physical(targets, installed, artifacts, budget, custody):
     return states
 
 
+def _verify_restored_schemas(targets, budget, cancel):
+    """Require each restored database to match a schema its owner installs."""
+    from .journal import _mobile_version_current
+    from .mobile_consolidation_recovery import _open_completion_read
+    from .owner_registry import install_adapters
+    from .sqlite_validation import _check, _restrict_connection
+
+    owners = install_adapters()
+    budget.container(len(owners) + 3)
+    for target in targets:
+        owner = next(row for row in owners if row.owner_id == target.owner_id)
+        budget.container(12)
+        with _open_completion_read(
+            Path(target.witnesses[-1].path)
+        ) as connection:
+            connection.execute("BEGIN")
+            restrictions = _restrict_connection(connection, cancel)
+            issues, version = _check(
+                connection, owner, owner.schema_policy(), restrictions
+            )
+            if (
+                issues
+                or not _mobile_version_current(target, version)
+                or restrictions.expired()
+            ):
+                raise ValueError("mobile_restored_schema_changed")
+
+
 @contextmanager
 def _direct_restoration(
     mobile, rows, prepared, witnesses, claim, terminal, configuration, budget, custody
@@ -269,29 +297,7 @@ def _direct_restoration(
             before = _physical(
                 terminal.targets, installed, replacement.artifacts, budget, custody
             )
-            from .mobile_consolidation_recovery import _open_completion_read
-            from .owner_registry import install_adapters
-            from .sqlite_validation import _check, _restrict_connection
-
-            owners = install_adapters()
-            budget.container(len(owners) + 3)
-            for target in terminal.targets:
-                owner = next(row for row in owners if row.owner_id == target.owner_id)
-                budget.container(12)
-                with _open_completion_read(
-                    Path(target.witnesses[-1].path)
-                ) as connection:
-                    connection.execute("BEGIN")
-                    restrictions = _restrict_connection(connection, cancel)
-                    issues, version = _check(
-                        connection, owner, owner.schema_policy(), restrictions
-                    )
-                    if (
-                        issues
-                        or version != target.schema_version
-                        or restrictions.expired()
-                    ):
-                        raise ValueError("mobile_restored_schema_changed")
+            _verify_restored_schemas(terminal.targets, budget, cancel)
             if (
                 _physical(
                     terminal.targets, installed, replacement.artifacts, budget, custody

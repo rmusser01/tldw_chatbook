@@ -57,6 +57,7 @@ from .models import (
     WorkspaceRuntimeBinding,
     WorkspaceSyncStatus,
     WorkspaceTransferPolicy,
+    _WorkspaceOutputMembershipAccess,
     registry_now_iso,
 )
 from .change_review_consent import (
@@ -272,6 +273,12 @@ class WorkspaceFolderPin:
 
     binding: WorkspaceRuntimeBinding
     inserted: bool
+
+
+class WorkspaceMembershipConflict(WorkspaceRegistryServiceError):
+    """The output membership changed after the caller captured it."""
+    def __init__(self) -> None:
+        super().__init__("The workspace output link changed. Refresh and try again.")
 
 
 class WorkspaceArchiveConflict(WorkspaceRegistryServiceError):
@@ -673,7 +680,7 @@ def _validated_remote_exclusion_relative(binding: Any, path: str) -> PurePosixPa
     return candidate
 
 
-class LocalWorkspaceRegistryService:
+class LocalWorkspaceRegistryService(_WorkspaceOutputMembershipAccess):
     """SQLite-backed local workspace registry."""
 
     def __init__(

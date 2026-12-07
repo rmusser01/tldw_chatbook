@@ -1,14 +1,25 @@
 """Real terminal codec; prefix doubles prove pricing mechanics, not authority."""
 
 import json
+import sqlite3
 import sys
+from contextlib import closing, nullcontext
 from threading import Event
 from types import SimpleNamespace
 
 import pytest
+from pydantic import ValidationError
 
+from tldw_chatbook.Backup_Recovery import journal
 from tldw_chatbook.Backup_Recovery import mobile_terminal_pricing as pricing
-from tldw_chatbook.Backup_Recovery.journal import _Event, _MobileCommitted
+from tldw_chatbook.Backup_Recovery.bootstrap import _key
+from tldw_chatbook.Backup_Recovery.journal import (
+    _MOBILE_OWNERS,
+    _Event,
+    _MobileCommitted,
+    _MobileTargetFinal,
+    _validate_mobile_committed,
+)
 from tldw_chatbook.Chat.console_trace_read_budget import (
     _TraceReadBudget,
     _TraceReadLimit,
@@ -190,7 +201,7 @@ def test_each_actual_dump_has_independent_full_tree_reservation(
     first, second = seen["event_dumps"]
     assert tuple(
         target["schema_version"] for target in first["evidence"]["targets"]
-    ) == (101, 16, 33)
+    ) == (101, 18, 33)
     for stale_version in (87, 88, 89, 90, 91, 92):
         stale = {
             **first["evidence"],
@@ -249,3 +260,210 @@ def test_native_path_validation_and_record_limit_remain(monkeypatch):
         pricing._preprice_terminal(captured, **kwargs)
     assert len(seen["event_dumps"]) == 2 and len(seen["encoded"]) == 1
     assert seen["roundtrips"] == []
+
+
+@pytest.mark.parametrize(
+    ("versions", "accepted"),
+    [
+        ((101, 18, 33), True),
+        # An import finished before Workspaces v17 still replays after the upgrade.
+        ((101, 16, 33), True),
+        ((101, 17, 33), False),
+        ((101, 33, 33), False),
+        ((18, 101, 33), False),
+    ],
+)
+def test_replay_accepts_only_versions_an_import_could_have_recorded(
+    monkeypatch, versions, accepted
+):
+    root = "/tmp/terminal-replay"
+    claim = "/tmp/terminal-claim"
+    witness = SimpleNamespace(
+        path=root + "/db", inode=2, model_dump=lambda: {"path": root + "/db"}
+    )
+    targets = [
+        SimpleNamespace(
+            owner_id=owner, schema_version=version, witnesses=[witness], sidecars=[]
+        )
+        for owner, version in zip(_MOBILE_OWNERS, versions, strict=True)
+    ]
+    record = SimpleNamespace(evidence={"path": claim, "purpose": "canonical"})
+    monkeypatch.setattr(journal, "_mobile_referenced", lambda *_: record)
+    monkeypatch.setattr(journal, "_mobile_sidecar_state", lambda *_: {})
+    monkeypatch.setattr(journal, "_validate_mobile_sidecars", lambda *_: None)
+    prior = [
+        SimpleNamespace(
+            event="mobile_claim_intended",
+            operation_id="replayed",
+            evidence={"destination_identity": "b" * 64, "claim_path": claim},
+        ),
+        SimpleNamespace(event="mobile_source_empty", evidence={}),
+    ]
+    value = SimpleNamespace(
+        kind="no_data",
+        claim=None,
+        prepared=SimpleNamespace(sequence=0),
+        source_fingerprint="a" * 64,
+        destination_identity="b" * 64,
+        bootstrap=SimpleNamespace(path=root),
+        pending=SimpleNamespace(
+            path=root + "/pending-" + _key("replayed") + ".json", kind="file"
+        ),
+        targets=targets,
+        owners=[],
+        captures=[SimpleNamespace(purpose="canonical", verified=None)],
+        history=None,
+    )
+    prepared = SimpleNamespace(
+        source_fingerprint="a" * 64, bootstrap_root=root, targets=targets
+    )
+
+    def replay():
+        _validate_mobile_committed(
+            value, prior, prepared, {witness.path: witness.model_dump()}
+        )
+
+    if accepted:
+        replay()
+    else:
+        with pytest.raises(ValueError, match="mobile_terminal_scope_invalid"):
+            replay()
+
+
+@pytest.mark.parametrize(("version", "accepted"), [(16, True), (18, True), (17, False)])
+def test_the_recorded_target_model_keeps_finished_import_versions(version, accepted):
+    row = {
+        "owner_id": "db.workspaces",
+        "schema_version": version,
+        "witnesses": [],
+        "sidecars": [],
+    }
+    try:
+        _MobileTargetFinal.model_validate(row)
+        errors = []
+    except ValidationError as error:
+        errors = error.errors()
+    refused = any(item["loc"] == ("schema_version",) for item in errors)
+    assert refused is not accepted
+
+
+def _upgraded_workspaces(tmp_path, monkeypatch, live):
+    from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+
+    path = tmp_path / "workspaces.sqlite"
+    with monkeypatch.context() as imported:
+        imported.setattr(WorkspaceDB, "_CURRENT_SCHEMA_VERSION", 16)
+        with closing(WorkspaceDB(path)) as database:
+            assert database.get_schema_version() == 16
+    if live >= 18:
+        with closing(WorkspaceDB(path)) as database:
+            assert database.get_schema_version() == 18
+    if live > 18:
+        with closing(sqlite3.connect(path)) as raw, raw:
+            raw.execute("INSERT INTO schema_version(version) VALUES (?)", (live,))
+    return path
+
+
+_UPGRADES = [
+    (16, 16, True),
+    (16, 18, True),
+    (18, 18, True),
+    (18, 16, False),
+    (16, 19, False),
+]
+
+
+@pytest.mark.parametrize(("recorded", "live", "accepted"), _UPGRADES)
+def test_mobile_chat_still_opens_after_a_finished_import_is_upgraded(
+    tmp_path, monkeypatch, recorded, live, accepted
+):
+    from tldw_chatbook.Backup_Recovery import (
+        mobile_consolidation_recovery,
+        mobile_preview_budget,
+        sqlite_validation,
+    )
+    from tldw_chatbook.DB import mobile_consolidation_receipts
+
+    path = _upgraded_workspaces(tmp_path, monkeypatch, live)
+    versions = dict(zip(_MOBILE_OWNERS, (101, recorded, 33), strict=True))
+    read_version = sqlite_validation._version
+    # Only the Workspaces owner is real here; the other two never changed version.
+    monkeypatch.setattr(
+        sqlite_validation,
+        "_version",
+        lambda connection, owner: read_version(connection, owner)
+        if owner == "db.workspaces"
+        else versions[owner],
+    )
+    monkeypatch.setattr(
+        mobile_preview_budget, "_completion_observation", lambda *_: nullcontext()
+    )
+    monkeypatch.setattr(
+        mobile_consolidation_recovery,
+        "_open_completion_read",
+        lambda opened: closing(sqlite3.connect(opened)),
+    )
+    monkeypatch.setattr(
+        mobile_consolidation_receipts, "_read_owner_receipt", lambda *_: None
+    )
+    terminal = SimpleNamespace(
+        kind="no_data",
+        source_fingerprint="a" * 64,
+        owners=[],
+        targets=[
+            SimpleNamespace(
+                owner_id=owner,
+                schema_version=version,
+                witnesses=[SimpleNamespace(path=str(path))],
+            )
+            for owner, version in versions.items()
+        ],
+    )
+
+    def verify():
+        mobile_consolidation_recovery._verify_terminal_owners(
+            None,
+            SimpleNamespace(operation_id="finished"),
+            terminal,
+            SimpleNamespace(container=lambda *_: None),
+            Event(),
+        )
+
+    if accepted:
+        verify()
+    else:
+        with pytest.raises(ValueError, match="mobile_terminal_schema_changed"):
+            verify()
+
+
+@pytest.mark.parametrize(("recorded", "live", "accepted"), _UPGRADES)
+def test_mobile_chat_still_opens_after_a_restored_import_is_upgraded(
+    tmp_path, monkeypatch, recorded, live, accepted
+):
+    from tldw_chatbook.Backup_Recovery import (
+        mobile_consolidation_recovery,
+        mobile_restored_observer,
+    )
+
+    path = _upgraded_workspaces(tmp_path, monkeypatch, live)
+    monkeypatch.setattr(
+        mobile_consolidation_recovery,
+        "_open_completion_read",
+        lambda opened: closing(sqlite3.connect(opened)),
+    )
+    target = SimpleNamespace(
+        owner_id="db.workspaces",
+        schema_version=recorded,
+        witnesses=[SimpleNamespace(path=str(path))],
+    )
+
+    def verify():
+        mobile_restored_observer._verify_restored_schemas(
+            [target], SimpleNamespace(container=lambda *_: None), Event()
+        )
+
+    if accepted:
+        verify()
+    else:
+        with pytest.raises(ValueError, match="mobile_restored_schema_changed"):
+            verify()

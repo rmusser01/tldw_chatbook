@@ -26,7 +26,7 @@ def hold(db, *authorities):
 
 
 def test_installed_heads_have_atomic_batch_receipts():
-    for cls, version in ((AgentRunsDB, 33), (WorkspaceDB, 16), (CharactersRAGDB, 101)):
+    for cls, version in ((AgentRunsDB, 33), (WorkspaceDB, 18), (CharactersRAGDB, 101)):
         database = cls(":memory:", client_id="import-test")
         try:
             assert cls._CURRENT_SCHEMA_VERSION == version

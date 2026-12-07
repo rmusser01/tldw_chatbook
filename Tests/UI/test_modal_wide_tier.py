@@ -62,6 +62,7 @@ from tldw_chatbook.UI.Library_Modules.skills_trust_modals import (
     SkillRecoveryReviewModal,
 )
 from tldw_chatbook.UI.MCP_Modules.mcp_recovery_review import MCPRecoveryReviewDialog
+from tldw_chatbook.UI.Research_Workspace_Modules.chat_message import ResearchChatMessageEditor
 from tldw_chatbook.UI.Screens.artifacts_dreams_goals_modal import DreamsGoalsModal
 from tldw_chatbook.UI.Screens.artifacts_dreams_modal import DreamsStoryModal
 from tldw_chatbook.UI.Screens.settings_screen import GuardianRuleEditModal
@@ -167,6 +168,11 @@ WIDE_TIER_SPLITS = (
         "features/_library_prompt_studio.tcss",
         "screen_agentic_library.tcss",
         "StudioDialog.library-studio-dialog > VerticalScroll",
+    ),
+    (
+        "features/_research_workspace.tcss",
+        "screen_feature_research.tcss",
+        ".research-wide-dialog",
     ),
 )
 
@@ -762,6 +768,7 @@ SPOT_REPRESENTATIVES: dict[str, tuple[int, tuple[int, int | None]]] = {
     # TASK-34000.30 N-36: base and tier both come from its own split sheet.
     "#file-notes-git-diff-dialog": (170, (110, 95)),
     "StudioDialog.library-studio-dialog > VerticalScroll": (170, (104, 92)),
+    ".research-wide-dialog": (120, (76, 90)),
 }
 SPOT_BUILDERS = {
     WIDE_TIER_CAPS[170]: _build_prompts_modal,
@@ -790,6 +797,7 @@ SPOT_BUILDERS = {
     "WorkflowRunSetup .workflow-run-dialog": _build_workflow_run_setup_modal,
     "#file-notes-git-diff-dialog": _build_session_git_diff_modal,
     "StudioDialog.library-studio-dialog > VerticalScroll": _build_studio_compare_modal,
+    ".research-wide-dialog": lambda _app: ResearchChatMessageEditor("Grounded message"),
 }
 
 #: TASK-38641 / TASK-36522: every spot entry from the portrait dialogs on is

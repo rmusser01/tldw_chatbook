@@ -40,6 +40,7 @@ from tldw_chatbook.UI.Navigation.shell_destinations import (
     get_shell_destination,
     resolve_shell_route,
 )
+from tldw_chatbook.Widgets.confirmation_dialog import await_flush
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from tldw_chatbook.UI.Navigation.screen_state_store import RuntimeIdentity
@@ -522,20 +523,19 @@ class NavigationMixin:
                     else flush()
                 )
                 if inspect.isawaitable(flush_result):
-                    # Shielded: giving up on the WAIT must not give up on the
+                    # Uncancelled: giving up on the WAIT must not give up on the
                     # SAVE. The Library File Notes flush persists through
                     # `asyncio.to_thread`, which cannot be cancelled -- an
                     # unshielded `wait_for` killed the coroutine at that await
                     # while the thread kept writing, so `_save_draft` never ran
                     # its reconciliation: `_save_state` stayed "saving" (which
                     # makes `leave_allowed` False *forever*) and the cached
-                    # `content_hash` stayed stale, so the next save reported a
-                    # spurious conflict.
-                    flush_task = asyncio.ensure_future(flush_result)
-                    self._retain_unfinished_flush(flush_task, screen_name)
-                    flush_result = await asyncio.wait_for(
-                        asyncio.shield(flush_task),
-                        timeout=self.NAVIGATION_FLUSH_TIMEOUT_SECONDS,
+                    # `content_hash` stayed stale: a false conflict on next save.
+                    flush_result = await await_flush(
+                        self,
+                        flush_result,
+                        self.NAVIGATION_FLUSH_TIMEOUT_SECONDS,
+                        lambda task: self._retain_unfinished_flush(task, screen_name),
                     )
                 if flush_result is False:
                     logger.info(
@@ -688,7 +688,7 @@ class NavigationMixin:
     def _retain_unfinished_flush(self, flush_task: Any, screen_name: str) -> None:
         """Keep every accepted flush alive until it finishes on its own.
 
-        The navigation wait is shielded, so the flush keeps running after the
+        The navigation wait never cancels it, so the flush keeps running after the
         app stops waiting -- but asyncio only holds a weak reference to a
         running task, so without a strong reference here it could be garbage
         collected mid-save. Retaining it also gives somewhere to consume the

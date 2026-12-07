@@ -126,6 +126,22 @@ _EVALS_VERSION_COLUMN_TABLES = frozenset(
 )
 
 
+_WORKSPACE_ALTER_TABLES = {9: "workspace_records", 16: "workspace_memberships"}
+_WORKSPACE_COPY_TABLES = frozenset({"research_copy_operations", "research_copy_items"})
+_WORKSPACE_COPY_EXPLICIT_INDEXES = {
+    "idx_research_copy_destination": "research_copy_operations",
+    "idx_research_copy_source": "research_copy_operations",
+}
+_WORKSPACE_COPY_INDEXES = {
+    **_WORKSPACE_COPY_EXPLICIT_INDEXES,
+    **{
+        f"sqlite_autoindex_{table}_{ordinal}": table
+        for table in _WORKSPACE_COPY_TABLES
+        for ordinal in (1, 2)
+    },
+}
+
+
 class _Restrictions:
     def __init__(self, connection, cancel=None):
         self.cancel = cancel
@@ -158,6 +174,7 @@ class _Restrictions:
         self.mobile_chat_receipts_migration = False
         self.canvas_sibling_migration = False
         self.portrait_migration = None
+        self.workspace_migration = None
         self.archive_chronology_migration = False
         self.workflow_statistics = ()
         self.dropping_workflow_phase = False
@@ -432,6 +449,10 @@ class _Restrictions:
                     allowed |= {"trim", "sqlite_rename_table"}
                 if self.migration_owner == "db.subscriptions":
                     allowed |= {"json_valid", "json_type", "json_extract", "json_set"}
+                if self.workspace_migration == 16:
+                    allowed |= {"json_valid", "json_type"}
+                if self.workspace_migration == 17:
+                    allowed.add("json_valid")
                 if self.migration_owner == "db.dreams":
                     allowed |= {"sqlite_rename_table", "sqlite_rename_column"}
                 if self.migration_owner == "db.agent_runs":
@@ -510,9 +531,9 @@ class _Restrictions:
             )
             permitted |= (
                 self.migrating
-                and self.migration_owner == "db.workspaces"
+                and self.workspace_migration in _WORKSPACE_ALTER_TABLES
                 and first == "quick_check"
-                and second == "workspace_records"
+                and second == _WORKSPACE_ALTER_TABLES[self.workspace_migration]
             )
             permitted |= (
                 self.migrating
@@ -1156,7 +1177,9 @@ class _Restrictions:
                 }
                 allowed = (
                     action == sqlite3.SQLITE_ALTER_TABLE
-                    and (first, second, database) == ("main", "workspace_records", None)
+                    and self.workspace_migration in _WORKSPACE_ALTER_TABLES
+                    and (first, second, database)
+                    == ("main", _WORKSPACE_ALTER_TABLES[self.workspace_migration], None)
                     or database == "main"
                     and (
                         action == sqlite3.SQLITE_INSERT
@@ -1195,6 +1218,16 @@ class _Restrictions:
                         or action == sqlite3.SQLITE_UPDATE
                         and first == "sqlite_master"
                         and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                        or self.workspace_migration == 17
+                        and (
+                            action == sqlite3.SQLITE_CREATE_TABLE
+                            and first in _WORKSPACE_COPY_TABLES
+                            or action == sqlite3.SQLITE_CREATE_INDEX
+                            and first in _WORKSPACE_COPY_INDEXES
+                            and second == _WORKSPACE_COPY_INDEXES[first]
+                            or action == sqlite3.SQLITE_REINDEX
+                            and first in _WORKSPACE_COPY_EXPLICIT_INDEXES
+                        )
                     )
                 )
                 if allowed:
@@ -2565,6 +2598,8 @@ def _validate_candidate(
                             restrictions.product_files_migration = (
                                 installed.owner_id == "db.media.primary" and version == 9
                             )
+                            if installed.owner_id == "db.workspaces":
+                                restrictions.workspace_migration = version
                             # The mobile receipt table has its own catalog
                             # bookkeeping, separate from the native lineage trigger.
                             restrictions.mobile_chat_receipts_migration = (
@@ -2600,6 +2635,7 @@ def _validate_candidate(
                                 restrictions.mobile_chat_receipts_migration = False
                                 restrictions.portrait_migration = None
                                 restrictions.product_files_migration = False
+                                restrictions.workspace_migration = None
                         restrictions.migrating = False
                         issues, version = _check(
                             connection, installed, policy, restrictions

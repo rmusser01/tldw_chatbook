@@ -138,7 +138,7 @@ def test_actual_captured_sqlite_reads_preserve_frozen_schemas_and_bytes(
                     ("legacy", "workspaces", 8),
                     ("legacy", "runs", 25),
                     ("canonical", "chat", 101),
-                    ("canonical", "workspaces", 16),
+                    ("canonical", "workspaces", 18),
                     ("canonical", "runs", 33),
                 )
                 columns, rows = reads.page("legacy", "chat", "messages", limit=100)
