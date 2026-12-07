@@ -8,7 +8,6 @@ from tldw_chatbook.Library.library_tool_contract import LIBRARY_TOOL_DESCRIPTORS
 from .activation import batch_guard, guarded, in_worker, request_guard, tool_guarded
 from .hub_tool_catalog import DIRECT_RUNTIME_UNAVAILABLE_TOOLS
 from .server import MCP_AVAILABLE, describe_local_mcp_capabilities
-from .tool_dispatch import require_tool_dispatch
 from .tool_results import current_dispatch
 
 # Fix Round A (PR-T3 whole-branch review), Item 2. Task 6 (PR-T3) refused a
@@ -408,6 +407,8 @@ class LocalMCPRuntimeDelegate:
         payload = dict(arguments or {})
         observation = current_dispatch()
         if observation.state != "uncertain":
+            from .tool_dispatch import require_tool_dispatch
+
             await require_tool_dispatch(observation)
         if normalized_name in LIBRARY_TOOL_DESCRIPTORS:
             # task-1337 (plan Task 9): descriptor-backed Library tools dispatch

@@ -25,7 +25,6 @@ from tldw_chatbook.Library.library_tool_contract import (
 
 from .activation import batch_guard, guarded, request_guard, tool_guarded, tool_io, tool_worker_active
 from .client import MCPClient
-from .tool_dispatch import require_tool_dispatch
 from .tool_results import MCPToolResult, current_dispatch, transport_failure
 from .local_runtime_delegate import LocalMCPRuntimeDelegate
 from .local_store import (
@@ -1487,6 +1486,8 @@ class LocalMCPControlService:
         governance = await self._tool_governance_io(
             self._admit_builtin_tool, normalized_tool_name, normalized_arguments
         )
+        from .tool_dispatch import require_tool_dispatch
+
         observation = current_dispatch()
         await require_tool_dispatch(observation)
         observation.state = "uncertain"

@@ -31,7 +31,6 @@ from tldw_chatbook.Utils.timestamps import utc_now_iso
 
 from .activation import client_guard, guarded, tool_client_guard, tool_guarded, tool_worker_isolation
 from .local_store import TransportProfile
-from .tool_dispatch import ToolDispatchRefused, require_tool_dispatch, tool_dispatch_check
 
 from .tool_results import (
     MAX_JSON_DEPTH,
@@ -577,6 +576,8 @@ class _StdioJSONRPCConnection:
         if token is not None:
             params["_meta"] = {"progressToken": token}
             observers[token] = (sink, float("-inf"))
+        from .tool_dispatch import ToolDispatchRefused
+
         try:
             raw = await self.request(
                 "tools/call",
@@ -1023,6 +1024,8 @@ class _StdioJSONRPCConnection:
         encoded = serialized.encode("utf-8") + b"\n"
         async with self._write_lock:
             if _dispatch is not None:
+                from .tool_dispatch import require_tool_dispatch
+
                 await require_tool_dispatch(_dispatch)
             if self._reader_unavailable or self._cleanup_complete:
                 raise RuntimeError("MCP connection closed")
@@ -1884,6 +1887,12 @@ class MCPClient:
         def require_session():
             if self.sessions.get(server_id) is not session:
                 raise PermissionError("mcp_session_changed")
+
+        from .tool_dispatch import (
+            ToolDispatchRefused,
+            require_tool_dispatch,
+            tool_dispatch_check,
+        )
 
         try:
             with observe_dispatch(observation), tool_dispatch_check(current=require_session):
