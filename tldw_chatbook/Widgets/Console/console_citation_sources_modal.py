@@ -31,6 +31,7 @@ from tldw_chatbook.Constants import (
     LIBRARY_NAV_CONTEXT_OPEN_SOURCE_ID,
     LIBRARY_NAV_CONTEXT_OPEN_SOURCE_TYPE,
 )
+from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 
@@ -337,14 +338,16 @@ class ConsoleCitationSourcesModal(
         with Vertical(id="console-citation-sources-modal"):
             yield Static("Cited sources", classes="console-modal-header", markup=False)
             yield Static(
-                "Loading sources…",
+                f"Loading sources{resolve_glyph('…')}",
                 id="console-citation-sources-state",
                 classes="console-citation-sources-state",
                 markup=False,
             )
             with Horizontal(id="console-citation-sources-body"):
                 yield ListView(id="console-citation-source-list")
-                with ScrollableContainer(id="console-citation-source-detail"):
+                with ScrollableContainer(
+                    id="console-citation-source-detail", can_focus=True
+                ):
                     yield Static(
                         Text(),
                         id="console-citation-source-marker",
@@ -370,6 +373,10 @@ class ConsoleCitationSourcesModal(
             yield Button("Close", id="console-citation-sources-close")
 
     def on_mount(self) -> None:
+        try:
+            self.query_one("#console-citation-source-list", ListView).focus()
+        except Exception:  # noqa: BLE001 - defensive if modal closes during mount
+            pass
         if self._worker_started:
             return
         self._worker_started = True
@@ -487,6 +494,11 @@ class ConsoleCitationSourcesModal(
         # Nothing to list: the cause and its next step are the whole window.
         # (A query, not query_one: the window may have closed during the await.)
         self.query("#console-citation-sources-body").set(display=False)
+        for close_button in self.query("#console-citation-sources-close").results(
+            Button
+        ):
+            close_button.focus()
+            break
 
     async def _show_rows(
         self,

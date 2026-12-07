@@ -356,6 +356,8 @@ async def test_actual_setup_derives_immutable_authority_and_reviews_before_launc
             assert modal.request.provider == goal.request.provider
             assert modal.request.binding == goal.request.binding
             assert modal.request.human_review_required
+            modal.query_one("#goal-objective", TextArea).load_text("Audit fixture")
+            modal.query_one("#goal-criteria", TextArea).load_text("All checks pass")
             await wait_until(pilot, lambda: not modal.query_one("#goal-start").disabled)
             assert await pilot.click("#goal-start")
             await wait_until(pilot, lambda: modal._submitted is not None)
@@ -529,6 +531,8 @@ async def test_ro_first_rw_second_binding_refresh_launches_authorized_edit(
             )
             choices.select("local:fs_edit")
             choices.deselect("local:fs_read")
+            modal.query_one("#goal-objective", TextArea).load_text("Edit fixture")
+            modal.query_one("#goal-criteria", TextArea).load_text("Fixture contains valid")
             await pilot.click("#goal-start")
             await pilot.pause()
             await wait_until(pilot, lambda: modal._submitted is not None)
@@ -870,3 +874,160 @@ async def test_rejected_validation_restores_completed_discovery_without_stale_ch
         assert not choices.disabled and not modal.query_one("#goal-start").disabled
         assert "local:fs_edit" not in choices.selected
         assert modal._submitted is None
+
+
+@pytest.mark.asyncio
+async def test_goal_setup_placeholders_collapsed_validation_and_back_to_edit(stores):
+    """F-30: true placeholders, collapsed validation skill without fake JSON, and Back to edit."""
+    from textual.widgets import Button, Collapsible, Input, Static
+
+    from tldw_chatbook.Agents.goal_models import GoalRequest
+
+    req = stores[3].model_copy(
+        update={
+            "objective": "Describe the result you want",
+            "criteria": "Describe how the result will be checked",
+        }
+    )
+    configured = []
+
+    async def configure(values, skill, script, arguments, inputs):
+        configured.append((skill, script, arguments, inputs))
+        return GoalRequest.model_validate(values)
+
+    async def no_start(*args):
+        pytest.fail("Review/back test must not dispatch start")
+
+    app = App(css_path=str(BUNDLED_STYLESHEET))
+    async with app.run_test(size=(100, 40)) as pilot:
+        modal = setup_view()(
+            req,
+            start=no_start,
+            bindings=(req.binding,),
+            tool_ids=req.tool_scope.catalog_tools,
+            configure=configure,
+        )
+        app.push_screen(modal)
+        await pilot.pause()
+
+        objective = modal.query_one("#goal-objective", TextArea)
+        criteria = modal.query_one("#goal-criteria", TextArea)
+        assert objective.text == ""
+        assert objective.placeholder == "Describe the result you want"
+        assert criteria.text == ""
+        assert criteria.placeholder == "Describe how the result will be checked"
+
+        section = modal.query_one("#goal-validation-section", Collapsible)
+        assert section.collapsed is True
+        assert modal.query_one("#goal-inputs", Input).value == ""
+        assert modal.query_one("#goal-arguments", Input).value == ""
+        assert not modal.query_one("#goal-back-to-edit", Button).display
+
+        # Submitting with empty objective/criteria shows a clean error.
+        start_button = modal.query_one("#goal-start", Button)
+        start_button.press()
+        await wait_until(
+            pilot,
+            lambda: (
+                not modal._busy
+                and not start_button.disabled
+                and "objective"
+                in str(modal.query_one("#goal-setup-error", Static).render()).lower()
+            ),
+        )
+        assert modal._submitted is None
+
+        # Fill objective & criteria only — blank validation inputs must NOT fail JSON parsing.
+        objective.load_text("Ship clean docs")
+        criteria.load_text("All links valid")
+        start_button.press()
+        await wait_until(
+            pilot,
+            lambda: modal._submitted is not None and not modal._busy,
+        )
+        assert configured == [("", "", (), ())]
+        back_button = modal.query_one("#goal-back-to-edit", Button)
+        assert back_button.display
+        assert str(start_button.label) == "Start"
+        assert objective.disabled is True
+
+        # Back to edit unlocks fields without losing typed values.
+        initial_launch_id = modal.launch_id
+        back_button.press()
+        await pilot.pause()
+        assert modal._submitted is None
+        assert modal.launch_id != initial_launch_id
+        assert len(modal.launch_id) == 32
+        assert objective.disabled is False
+        assert objective.text == "Ship clean docs"
+        assert criteria.text == "All links valid"
+        assert not back_button.display
+        assert str(start_button.label) == "Review launch"
+
+
+@pytest.mark.asyncio
+async def test_goal_setup_back_to_edit_rotates_launch_id_on_resubmit(stores):
+    """Important #4: returning to edit rotates launch_id before any new launch attempt."""
+    from textual.widgets import Button
+
+    from tldw_chatbook.Agents.goal_models import GoalRequest
+
+    req = stores[3]
+    seen_launch_ids: list[str] = []
+
+    async def configure(values, skill, script, arguments, inputs):
+        del skill, script, arguments, inputs
+        return GoalRequest.model_validate(values)
+
+    async def start(submitted, launch_id):
+        seen_launch_ids.append(launch_id)
+        if len(seen_launch_ids) == 1:
+            raise RuntimeError("Transient start failure")
+        return submitted
+
+    app = App(css_path=str(BUNDLED_STYLESHEET))
+    async with app.run_test(size=(100, 40)) as pilot:
+        modal = setup_view()(
+            req,
+            start=start,
+            bindings=(req.binding,),
+            tool_ids=req.tool_scope.catalog_tools,
+            configure=configure,
+        )
+        app.push_screen(modal)
+        await pilot.pause()
+
+        first_launch_id = modal.launch_id
+        start_button = modal.query_one("#goal-start", Button)
+
+        # Enter review step, attempt Start (which fails), then go Back to edit.
+        start_button.press()
+        await wait_until(
+            pilot,
+            lambda: modal._submitted is not None and not modal._busy,
+        )
+        start_button.press()
+        await wait_until(
+            pilot,
+            lambda: len(seen_launch_ids) == 1 and not modal._busy,
+        )
+        assert seen_launch_ids == [first_launch_id]
+
+        modal.query_one("#goal-back-to-edit", Button).press()
+        await pilot.pause()
+        rotated_launch_id = modal.launch_id
+        assert rotated_launch_id != first_launch_id
+        assert len(rotated_launch_id) == 32
+
+        # Re-review and start must dispatch the rotated launch_id.
+        start_button.press()
+        await wait_until(
+            pilot,
+            lambda: modal._submitted is not None and not modal._busy,
+        )
+        start_button.press()
+        await wait_until(
+            pilot,
+            lambda: len(seen_launch_ids) == 2 and not modal._busy,
+        )
+        assert seen_launch_ids == [first_launch_id, rotated_launch_id]

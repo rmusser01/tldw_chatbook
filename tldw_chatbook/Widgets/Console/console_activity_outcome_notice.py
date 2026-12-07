@@ -15,6 +15,7 @@ from textual.widgets import Button, Static
 
 from tldw_chatbook.Chat.console_switcher_state import CapturedReceipt
 from tldw_chatbook.Utils.character_display_text import sanitize_character_display_label
+from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
 
 MarkSeenHandler = Callable[
     ["ConsoleActivityOutcomePresentation", int], bool | Awaitable[bool]
@@ -124,7 +125,10 @@ class ConsoleActivityOutcomeNotice(Horizontal):
         mark_seen.styles.min_height = 1
         yield mark_seen
         dismiss = Button(
-            "×", id="console-activity-outcome-dismiss", compact=True
+            Text(resolve_glyph("×")),
+            id="console-activity-outcome-dismiss",
+            compact=True,
+            tooltip="Dismiss notice",
         )
         dismiss.remove_class(*(name for name in dismiss.classes if name.startswith("w-")))
         dismiss.set_styles(width=None)
@@ -150,10 +154,14 @@ class ConsoleActivityOutcomeNotice(Horizontal):
             presentation.title,
             max_characters=64,
         ) or "Conversation activity"
-        statuses = tuple(receipt.status.upper() for receipt in presentation.receipts)
-        summary = " + ".join(dict.fromkeys(statuses))
+        sep = f" {resolve_glyph('·')} "
+        statuses = tuple(
+            receipt.status.replace("_", " ").capitalize()
+            for receipt in presentation.receipts
+        )
+        summary = sep.join(dict.fromkeys(statuses))
         self.query_one("#console-activity-outcome-copy", Static).update(
-            Text(f"{summary} · {title}")
+            Text(f"{summary}{sep}{title}")
         )
         requires_mark = any(
             receipt.status != "done" for receipt in presentation.receipts

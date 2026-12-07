@@ -1109,3 +1109,48 @@ class TestSuspendGuardUnit:
                 )
             finally:
                 console._console_auto_speak = real
+
+
+@pytest.mark.asyncio
+async def test_auto_speak_consent_modal_sets_initial_focus_and_speech_settings_action() -> (
+    None
+):
+    """F-32: explicit initial focus, and Speech settings… action when hands-free lacks TTS."""
+    from textual.app import App
+    from textual.widgets import Button
+
+    from tldw_chatbook.Constants import TAB_SETTINGS
+    from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+
+    navigations: list[tuple[str, dict[str, object]]] = []
+
+    class _Host(App[None]):
+        def on_navigate_to_screen(self, message: NavigateToScreen) -> None:
+            navigations.append((message.screen_name, dict(message.screen_context)))
+
+    app = _Host()
+    async with app.run_test(size=(100, 30)) as pilot:
+        # 1) Standard consent focuses Enable on mount.
+        standard = AutoSpeakConsentModal("OpenAI", "https://api.openai.com", True)
+        await app.push_screen(standard)
+        await pilot.pause()
+        assert app.focused is standard.query_one(
+            "#console-auto-speak-consent-confirm", Button
+        )
+        assert not standard.query("#console-auto-speak-consent-settings")
+        await pilot.press("escape")
+        await pilot.pause()
+
+        # 2) Hands-free without TTS focuses Speech settings… and navigates to Settings -> Speech.
+        results: list[bool] = []
+        hands_free = AutoSpeakConsentModal(None, None, False, hands_free=True)
+        await app.push_screen(hands_free, callback=results.append)
+        await pilot.pause()
+        settings_btn = hands_free.query_one(
+            "#console-auto-speak-consent-settings", Button
+        )
+        assert app.focused is settings_btn
+        settings_btn.press()
+        await pilot.pause()
+        assert results == [False]
+        assert navigations == [(TAB_SETTINGS, {"category": "speech-tts"})]

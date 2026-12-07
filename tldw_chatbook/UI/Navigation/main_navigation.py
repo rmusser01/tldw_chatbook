@@ -12,6 +12,9 @@ from textual.widgets import Button, Static
 from textual.message import Message
 from textual import on
 
+from tldw_chatbook.Utils.input_validation import escape_markup
+from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
+
 from .shell_destinations import (
     SHELL_DESTINATION_ORDER,
     SHELL_DESTINATION_SHORTCUTS,
@@ -64,7 +67,8 @@ def nav_button_label(destination_id: str, label: str) -> str:
     """
     shortcut = SHELL_DESTINATION_SHORTCUTS[destination_id]
     if shortcut.startswith("ctrl+"):
-        return f"{NAV_HOTKEY_GLYPH}{shortcut.removeprefix('ctrl+')} {label}"
+        hotkey_glyph = resolve_glyph(NAV_HOTKEY_GLYPH)
+        return f"{hotkey_glyph}{shortcut.removeprefix('ctrl+')} {label}"
     return f"{shortcut.upper()} {label}"
 
 
@@ -481,9 +485,11 @@ class MainNavigationBar(Container):
         # Left overflow indicator: visible only when the strip is scrolled
         # right, so off-screen destinations on the left stay discoverable.
         left_hint = Static(
-            "‹", id="nav-overflow-hint-left", classes="nav-overflow-hint"
+            resolve_glyph("‹"), id="nav-overflow-hint-left", classes="nav-overflow-hint"
         )
-        left_hint.tooltip = "More destinations to the left — scroll back"
+        left_hint.tooltip = (
+            f"More destinations to the left {escape_markup(resolve_glyph('—'))} scroll back"
+        )
         left_hint.display = False
         yield left_hint
         with Horizontal(id="nav-destination-strip", classes="main-nav"):
@@ -514,7 +520,10 @@ class MainNavigationBar(Container):
         # itself (NV-01, TASK-2154.21; the old 14-cell static hint is what
         # truncated "Settings" to "Set").
         overflow_hint = Button(
-            "More ▾", id="nav-overflow-hint", classes="nav-overflow-hint", compact=True
+            Text(f"More {resolve_glyph('▾')}"),
+            id="nav-overflow-hint",
+            classes="nav-overflow-hint",
+            compact=True,
         )
         overflow_hint.tooltip = "All destinations"
         # Hidden until `_refresh_overflow_hint_visibility` (post-layout) knows

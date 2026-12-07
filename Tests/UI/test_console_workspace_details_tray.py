@@ -170,3 +170,56 @@ def test_private_scratch_status_splits_into_truthful_label_and_value() -> None:
 
     assert label == "Local file tools"
     assert value == "Private scratch + 2 folders"
+
+
+def test_ssh_runtime_label_is_never_mislabeled_as_local_files() -> None:
+    """F-32: SSH roots must display 'SSH remote', never 'Local files'."""
+    for raw in (
+        "SSH: devbox:/srv/app",
+        "Runtime: ssh://devbox/srv/app",
+        "Local file tools: ssh://devbox/srv/app",
+    ):
+        friendly = ConsoleWorkspaceDetailsTray._friendly_status_label(raw)
+        label, value = ConsoleWorkspaceDetailsTray._split_status_row(
+            friendly, "Local file tools"
+        )
+        assert label == "SSH remote", (raw, friendly)
+        assert "devbox" in value
+
+
+@pytest.mark.asyncio
+async def test_details_tray_surfaces_ssh_remote_row_and_cached_status() -> None:
+    """F-32: named workspaces with SSH bindings show an accurate SSH remote badge."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Tools.remote_binding_status import (
+        RemoteBindingStatusCache,
+        TransportFailureKind,
+        set_remote_binding_status_cache,
+    )
+
+    cache = RemoteBindingStatusCache()
+    cache.record_transport_failure(
+        "ssh-b1", TransportFailureKind.UNREACHABLE, "unreachable or auth failed"
+    )
+    set_remote_binding_status_cache(cache)
+    try:
+        app = TrayApp(_state(workspace_id="ws-ssh", workspace_name="Remote"))
+        app.workspace_registry_service = SimpleNamespace(
+            list_ssh_bindings=lambda ws_id: (
+                (SimpleNamespace(binding_id="ssh-b1"),) if ws_id == "ws-ssh" else ()
+            )
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            ssh_label = str(
+                app.query_one("#console-workspace-ssh-label", Static).renderable
+            )
+            ssh_value = str(
+                app.query_one("#console-workspace-ssh-value", Static).renderable
+            )
+            assert ssh_label == "SSH remote"
+            assert "1 remote" in ssh_value
+            assert "unreachable" in ssh_value
+    finally:
+        set_remote_binding_status_cache(None)

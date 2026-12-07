@@ -580,5 +580,5 @@ ConsolePromptMixinsView Static.console-mixins-copy { height: auto; }
 #console-prompts-modal Button.console-mixins-action:focus,
 .console-mixins-actions Button.console-mixins-action:focus { outline: none; background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 .console-mixin-row Checkbox.console-mixin-toggle { height: $ds-control-height-compact; min-height: $ds-control-height-compact; border: none; padding: $ds-space-0; }
-#console-mixins-library { width: $ds-height-fill; }
+#console-mixins-library { width: $ds-width-fill; }
 #console-mixins-status { color: $ds-status-warning-readable; }

@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import partial
 from typing import Literal
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
@@ -110,6 +111,7 @@ class ConsoleVideoCapacityModal(SafeModalDismissMixin, ModalScreen[CapacityActio
         reason: CapacityReason,
         size_bytes: int,
         max_bytes: int,
+        evicted_count: int | None = None,
     ) -> None:
         """Initialize the modal from safe, display-only capacity facts.
 
@@ -117,25 +119,62 @@ class ConsoleVideoCapacityModal(SafeModalDismissMixin, ModalScreen[CapacityActio
             reason: Why the result remains outside managed storage.
             size_bytes: Size of the generated payload.
             max_bytes: Configured managed-store capacity.
+            evicted_count: Optional count of existing cached videos that
+                keeping this video will evict from managed storage.
         """
         if reason not in ("over_capacity", "store_failure"):
             raise ValueError("Unsupported generated-video storage reason.")
+        if evicted_count is not None and (
+            isinstance(evicted_count, bool) or evicted_count < 0
+        ):
+            raise ValueError("Evicted video count must be non-negative.")
         super().__init__()
         self._reason = reason
         self._size_bytes = size_bytes
         self._max_bytes = max_bytes
+        self._evicted_count = evicted_count
         self._discard_confirmation_open = False
         self._discard_confirmation_guard: CancelConfirmationDialog | None = None
         self._discard_confirmation_generation: int | None = None
 
     def compose(self) -> ComposeResult:
         """Compose the reason-specific copy and three terminal actions."""
+        summary = (
+            "Generated size: "
+            f"{_format_bytes(self._size_bytes)} · Configured capacity: "
+            f"{_format_bytes(self._max_bytes)}"
+        )
         if self._reason == "over_capacity":
-            guidance = (
-                "This generated video exceeds the configured capacity. Keep it "
-                "here by removing other videos, save it to disk, or discard it."
-            )
-            keep_label = "Keep here (remove other videos)"
+            if self._evicted_count == 0:
+                summary = (
+                    f"Generated size: {_format_bytes(self._size_bytes)} · "
+                    f"Capacity: {_format_bytes(self._max_bytes)} · "
+                    "Evicts: none"
+                )
+                guidance = (
+                    "This generated video exceeds capacity. No other cached "
+                    "videos will be evicted; keep it here, save to disk, or "
+                    "discard."
+                )
+                keep_label: str | Text = "Keep here"
+            elif self._evicted_count is not None:
+                noun = "video" if self._evicted_count == 1 else "videos"
+                summary = (
+                    f"Generated size: {_format_bytes(self._size_bytes)} · "
+                    f"Capacity: {_format_bytes(self._max_bytes)} · "
+                    f"Evicts: {self._evicted_count} {noun}"
+                )
+                guidance = (
+                    f"This generated video exceeds capacity. Keeping it evicts "
+                    f"{self._evicted_count} cached {noun}; save to disk or discard."
+                )
+                keep_label = Text(f"Keep here (evicts {self._evicted_count})")
+            else:
+                guidance = (
+                    "This generated video exceeds capacity. Keeping it removes "
+                    "all other cached videos; save to disk or discard."
+                )
+                keep_label = "Keep here (remove other videos)"
             keep_variant = "default"
             save_variant = "primary"
         else:
@@ -152,9 +191,7 @@ class ConsoleVideoCapacityModal(SafeModalDismissMixin, ModalScreen[CapacityActio
                 "Generated video", classes="console-modal-header", markup=False
             )
             yield Static(
-                "Generated size: "
-                f"{_format_bytes(self._size_bytes)} · Configured capacity: "
-                f"{_format_bytes(self._max_bytes)}",
+                summary,
                 id="video-capacity-summary",
                 markup=False,
             )
@@ -274,6 +311,6 @@ class ConsoleVideoCapacityModal(SafeModalDismissMixin, ModalScreen[CapacityActio
         self.dismiss("save_external")
 
     @on(Button.Pressed, "#video-capacity-discard")
-    def _discard(self, event: Button.Pressed) -> None:
+    async def _discard(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss("discard")
+        await self.request_safe_cancel(source="button")

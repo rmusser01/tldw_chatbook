@@ -203,7 +203,7 @@ async def test_older_history_reaches_retained_goal_behind_newer_tombstones(
     from types import SimpleNamespace
 
     from textual.app import App
-    from textual.widgets import Select
+    from textual.widgets import DataTable
 
     from Tests.Chat.test_console_goal_dispatch import build_goal_rig
     from tldw_chatbook.UI.Console_Modules.goals import ConsoleGoalsController
@@ -256,7 +256,9 @@ async def test_older_history_reaches_retained_goal_behind_newer_tombstones(
                 pilot, lambda: hasattr(app.screen, "rows") and len(app.screen.rows) == 1
             )
             await pilot.pause()
-            app.screen.query_one("#goal-history", Select).value = old.id
+            table = app.screen.query_one("#goal-history", DataTable)
+            assert table.row_count == 1
+            assert app.screen.selected_goal_id == old.id
             assert await pilot.click("#goal-history-open")
             await wait_until(
                 pilot,
@@ -281,3 +283,57 @@ async def test_older_history_reaches_retained_goal_behind_newer_tombstones(
     finally:
         await co.shutdown()
         await gateway.aclose()
+
+
+@pytest.mark.asyncio
+async def test_goal_history_uses_datatable_and_status_humanizes_evidence(
+    stores, monkeypatch, tmp_path
+):
+    """F-30: scannable DataTable history and human-readable goal evidence/status."""
+    from textual.app import App
+    from textual.widgets import DataTable, Static
+
+    from Tests.Agents.test_goal_progress import run_verifier
+    from tldw_chatbook.Widgets.Console.console_goal_status import (
+        ConsoleGoalHistory,
+        ConsoleGoalStatus,
+    )
+
+    co, goal, result, *_ = await run_verifier(stores, monkeypatch, tmp_path, human=True)
+    co.service.checkpoint(result)
+    rows = co.service.list_goals()
+    opened: list[str] = []
+
+    app = App(css_path=str(BUNDLED_STYLESHEET))
+    async with app.run_test(size=(100, 32)) as pilot:
+        history = ConsoleGoalHistory(
+            rows,
+            open_goal=opened.append,
+            new_goal=lambda: None,
+        )
+        await app.push_screen(history)
+        await pilot.pause()
+
+        table = history.query_one("#goal-history", DataTable)
+        assert table.row_count == len(rows)
+        headings = [str(col.label) for col in table.columns.values()]
+        assert headings == ["Status", "Updated", "Details", "Run"]
+        await pilot.press("enter")
+        await pilot.pause()
+        assert opened == [rows[0].id]
+
+        status = ConsoleGoalStatus(co, goal.id)
+        await app.push_screen(status)
+        await wait_until(
+            pilot,
+            lambda: (
+                status.snapshot is not None
+                and bool(str(status.query_one("#goal-evidence", Static).render()))
+            ),
+        )
+        evidence_copy = str(status.query_one("#goal-evidence", Static).render())
+        report_copy = str(status.query_one("#goal-report", Static).render())
+        assert "passed=" not in evidence_copy
+        assert "Passed" in evidence_copy
+        assert "Artifact " not in report_copy
+        assert "Checkpoint " not in report_copy

@@ -10,6 +10,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.widget import Widget
 from textual.widgets import Button, Checkbox, Static, TextArea
 
+from ..glyph_fallback import resolve_glyph
 from .console_composer_bar import ComposerDraftSnapshot, ComposerModelProjection
 
 
@@ -49,7 +50,8 @@ def improvement_provider_summary(context: object) -> str:
     provider = str(getattr(context, "provider_label", "") or "Not configured")
     model = str(getattr(context, "model_label", "") or "Not configured")
     endpoint = str(getattr(context, "endpoint_label", "") or "Provider default")
-    return f"Provider: {provider} · Model: {model} · Endpoint: {endpoint}"
+    sep = resolve_glyph("·")
+    return f"Provider: {provider} {sep} Model: {model} {sep} Endpoint: {endpoint}"
 
 
 class ConsolePromptImproveView(Widget):
@@ -96,7 +98,11 @@ class ConsolePromptImproveView(Widget):
         preview = (
             projection.text
             if projection is not None
-            else "Preview unavailable. Remove reserved protected-placeholder text from the draft to use model improvement."
+            else (
+                "Preview unavailable. The draft contains a placeholder token "
+                "reserved by the prompt template; remove or rename it to use "
+                "model improvement."
+            )
         )
         with VerticalScroll(id="console-prompts-improve-scroll"):
             yield Static(

@@ -215,7 +215,7 @@ async def test_dialog_shows_truthful_destination_and_system_authorization_copy()
         )
         checkbox = dialog.query_one(f"#{SYSTEM_CHECKBOX_ID}", Checkbox)
         assert str(checkbox.label) == (
-            "Replace the current session System prompt with this System lane"
+            "Replace the current session System prompt with this System template"
         )
         assert checkbox.value is False
         assert len(dialog.query(VerticalScroll)) == 1
@@ -366,7 +366,7 @@ async def test_system_only_defaults_to_no_active_lane_until_explicitly_selected(
         assert dialog.query_one(f"#{ORIGINAL_BUTTON_ID}", Button).disabled is True
         assert dialog.query_one(f"#{CANCEL_BUTTON_ID}", Button).disabled is False
         assert str(dialog.query_one(f"#{STATUS_ID}", Static).renderable) == (
-            "Select a lane to apply"
+            "Select a prompt slot to apply"
         )
 
         await pilot.click(f"#{SYSTEM_CHECKBOX_ID}")
@@ -594,7 +594,7 @@ async def test_real_bundle_keeps_one_scroll_owner_and_fixed_actions_reachable(
         assert "Replace the current Console draft" in normalized_paint
         system_copy = dialog.query_one(f"#{SYSTEM_COPY_ID}", Static)
         assert _painted_region_text(system_copy) == (
-            "Replace the current session System prompt with this System lane"
+            "Replace the current session System prompt with this System template"
         )
         assert "Use original placeholders" in normalized_paint
         assert "Cancel" in normalized_paint
@@ -678,3 +678,31 @@ async def test_dirty_cancel_confirms_before_discarding_prompt_variable_values() 
         await pilot.pause()
 
     assert app.results == [None]
+
+
+@pytest.mark.asyncio
+async def test_initial_focus_and_enter_advances_then_submits() -> None:
+    """F-33: dialog focuses the first variable input on mount, Enter advances
+    through inputs, and Enter on the last input applies the prompt."""
+    app = DialogHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        app.show(_request(user_text="Hello {first} from {second}"))
+        await pilot.pause()
+        dialog = app.screen
+        first_input = _input_for(dialog, "first")
+        second_input = _input_for(dialog, "second")
+
+        assert app.focused is first_input
+        await pilot.press(*"Alice", "enter")
+        await pilot.pause()
+
+        assert app.results == []
+        assert app.focused is second_input
+
+        await pilot.press(*"Acme", "enter")
+        await pilot.pause()
+
+    assert len(app.results) == 1
+    result = app.results[0]
+    assert isinstance(result, PromptVariableApplication)
+    assert result.user_text == "Hello Alice from Acme"

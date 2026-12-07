@@ -73,8 +73,21 @@ def test_details_omit_unknown_model_and_add_negative():
 
 
 def test_status_lines():
-    assert "Ready" in video_card_status_line(_spec("ready"))
-    assert "Expired" in video_card_status_line(_spec("expired"))
+    ready = video_card_status_line(_spec("ready"))
+    expired = video_card_status_line(_spec("expired"))
+    assert "Ready" in ready
+    assert "Play" in ready and "Save a copy" in ready
+    assert "select message to Regenerate" in ready
+    assert "Expired" in expired
+    assert "select message to Regenerate" in expired
+
+
+def test_video_card_uses_theme_frame_class_without_hardcoded_hex():
+    import tldw_chatbook.Widgets.Console.console_video_card as video_card_mod
+
+    card = video_card_mod.ConsoleVideoCard(_spec("ready"))
+    assert card.has_class("console-generation-frame")
+    assert not hasattr(video_card_mod, "CARD_BORDER_COLOR")
 
 
 def test_random_seed_and_unknown_duration_format():

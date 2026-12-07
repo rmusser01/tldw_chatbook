@@ -46,6 +46,7 @@ class ConsoleCodeReviewModal(SafeModalDismissMixin, ModalScreen[None]):
         self._next_offset = None
         self._history = []
         self._options_loaded = False
+        self._released = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="code-review-dialog"):
@@ -75,7 +76,7 @@ class ConsoleCodeReviewModal(SafeModalDismissMixin, ModalScreen[None]):
                 self._service.native_report_slots, self._review_id
             )
             sources = await asyncio.to_thread(self._source_options)
-            if self.is_attached and not self._pruning:
+            if self.is_attached and not self._pruning and not self._released:
                 self.query_one(Select).set_options(
                     [(f"{slot} · originals", slot) for slot in slots]
                     + [(f"{slot} · raw output", "raw:" + slot) for slot in slots]
@@ -97,6 +98,8 @@ class ConsoleCodeReviewModal(SafeModalDismissMixin, ModalScreen[None]):
 
     @on(Select.Changed, "#code-review-view")
     def _select(self, event: Select.Changed) -> None:
+        if self._released:
+            return
         if (
             isinstance(event.value, str)
             and event.value == self.query_one(Select).value
@@ -123,22 +126,54 @@ class ConsoleCodeReviewModal(SafeModalDismissMixin, ModalScreen[None]):
             self._service.native_report_page(self._review_id, selection, offset)
         )
 
-    async def _read(self, selection: str, generation: int, offset: int = 0) -> None:
+    async def _read(
+        self,
+        selection: str,
+        generation: int,
+        offset: int = 0,
+        *,
+        focus_target: str | None = None,
+    ) -> None:
         try:
             page = await asyncio.to_thread(self._read_page, selection, offset)
         except Exception as exc:
-            if generation == self._generation:
+            if generation == self._generation and not self._released:
                 self._error(exc)
             return
-        if self.is_attached and not self._pruning and generation == self._generation:
+        if (
+            self.is_attached
+            and not self._pruning
+            and not self._released
+            and generation == self._generation
+        ):
             try:
                 body = self.query_one(TextArea)
                 self._body, self._offset = page["body"], offset
                 self._next_offset = page["next_offset"]
                 self._show_page()
-                body.focus()
+                self._restore_page_focus(focus_target, body)
             except NoMatches:
                 return
+
+    def _restore_page_focus(
+        self, focus_target: str | None, body: TextArea
+    ) -> None:
+        """Keep focus on the active pagination button across page turns."""
+        if focus_target in {"code-review-next", "code-review-previous"}:
+            target = self.query_one(f"#{focus_target}", Button)
+            if not target.disabled:
+                target.focus()
+                return
+            fallback_id = (
+                "code-review-previous"
+                if focus_target == "code-review-next"
+                else "code-review-next"
+            )
+            fallback = self.query_one(f"#{fallback_id}", Button)
+            if not fallback.disabled:
+                fallback.focus()
+                return
+        body.focus()
 
     def present_original(self, slot_id: str, page: dict) -> bool:
         """Receive an off-loop sanitized bounded page after an actual mount."""
@@ -180,6 +215,8 @@ class ConsoleCodeReviewModal(SafeModalDismissMixin, ModalScreen[None]):
     async def _action(self, event: Button.Pressed) -> None:
         key = event.button.id
         event.stop()
+        if self._released and key != "code-review-close":
+            return
         if key in {"code-review-previous", "code-review-next"}:
             if key.endswith("next") and self._next_offset is not None:
                 self._history.append(self._offset)
@@ -192,7 +229,9 @@ class ConsoleCodeReviewModal(SafeModalDismissMixin, ModalScreen[None]):
             self.query_one("#code-review-next", Button).disabled = True
             self.query_one("#code-review-previous", Button).disabled = True
             self.run_worker(
-                self._read(self._selection, self._generation, offset),
+                self._read(
+                    self._selection, self._generation, offset, focus_target=key
+                ),
                 exclusive=True,
                 group="review-reader",
             )
@@ -236,17 +275,38 @@ class ConsoleCodeReviewModal(SafeModalDismissMixin, ModalScreen[None]):
                 markup=False,
             )
 
+    def _disable_released_controls(self) -> None:
+        """Disable stale report controls after Release removes the bundle."""
+        try:
+            self.query_one("#code-review-view", Select).disabled = True
+            self.query_one("#code-review-previous", Button).disabled = True
+            self.query_one("#code-review-next", Button).disabled = True
+            self.query_one("#code-review-export", Button).disabled = True
+            release_btn = self.query_one("#code-review-release", Button)
+            release_btn.label = "Released"
+            release_btn.disabled = True
+            self.query_one("#code-review-close", Button).focus()
+        except NoMatches:
+            return
+
     async def _release(self) -> None:
         try:
             receipt = await asyncio.to_thread(
                 self._service.release_native, self._review_id
             )
+            self._released = True
+            self._generation += 1
             self._body = ""
+            self._next_offset = None
+            self._history = []
+            if not self.is_attached or self._pruning:
+                return
             self.query_one(TextArea).load_text("")
             self.query_one("#code-review-status", Static).update(
                 "Reports released."
                 if receipt.cleaned
                 else "Reports released; cleanup pending."
             )
+            self._disable_released_controls()
         except Exception as exc:
             self._error(exc)

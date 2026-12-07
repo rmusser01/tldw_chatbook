@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 from rich.text import Text
@@ -38,6 +38,149 @@ if TYPE_CHECKING:
 def command_json(spec: HookSpec) -> str:
     """Display exact argument boundaries, with control characters escaped."""
     return json.dumps(list(spec.command), ensure_ascii=True, indent=2)
+
+
+def _sanitize_one_line(text: str, limit: int | None = None) -> str:
+    """Escape control characters for safe single-line display, with optional truncation."""
+    escaped = json.dumps(text, ensure_ascii=True)[1:-1]
+    if limit is not None and len(escaped) > limit:
+        return escaped[: max(1, limit - 1)] + "…"
+    return escaped
+
+
+def _hook_blocking_posture(entry, *, verbose: bool = False) -> str:
+    """Describe whether a hook blocks execution or only observes/notifies."""
+    spec = entry.spec
+    if entry.source == "handler":
+        if spec.required:
+            return "Fail-closed (required)" if verbose else "Fail-closed"
+        if "deny" in spec.effects:
+            return (
+                "Blocking (can deny; fail-open on error)"
+                if verbose
+                else "Blocking"
+            )
+        if spec.effects:
+            return "Fail-open (adds context or edits input)" if verbose else "Fail-open"
+        return "Notify (non-blocking)" if verbose else "Notify"
+    if spec.event == "PreToolUse":
+        return "Fail-closed (blocks tool on deny or error)" if verbose else "Fail-closed"
+    if spec.event == "UserPromptSubmit":
+        return "Fail-open (can deny; fails open on error)" if verbose else "Fail-open"
+    return "Notify (non-blocking)" if verbose else "Notify"
+
+
+def _hook_matcher_summary(entry, *, limit: int | None = 36) -> str | None:
+    """Summarize the hook matcher/filter if configured."""
+    spec = entry.spec
+    if entry.source == "handler":
+        if not spec.match:
+            return None
+        parts = [
+            f"{key}={','.join(values)}"
+            for key, values in sorted(spec.match.items())
+        ]
+        return _sanitize_one_line(", ".join(parts), limit)
+    if not spec.matcher:
+        return None
+    return _sanitize_one_line(spec.matcher, limit)
+
+
+def _hook_command_summary(entry, *, limit: int = 44) -> str:
+    """Summarize the command or target for inline row display."""
+    spec = entry.spec
+    if entry.source == "handler":
+        if spec.argv:
+            joined = " ".join((Path(spec.argv[0]).name, *spec.argv[1:]))
+            return _sanitize_one_line(joined, limit)
+        if spec.server or spec.tool:
+            target = f"mcp:{spec.server or '?'}/{spec.tool or '?'}"
+            return _sanitize_one_line(target, limit)
+        return _sanitize_one_line(spec.type, limit)
+    if spec.command:
+        joined = " ".join((Path(spec.command[0]).name, *spec.command[1:]))
+        return _sanitize_one_line(joined, limit)
+    return ""
+
+
+def _hook_inline_summary(entry) -> str:
+    """Build a single-line metadata summary shown inline on each hook row."""
+    spec = entry.spec
+    parts = [
+        _sanitize_one_line(spec.event),
+        _hook_blocking_posture(entry, verbose=False),
+    ]
+    matcher = _hook_matcher_summary(entry, limit=32)
+    if matcher:
+        parts.append(f"match: {matcher}")
+    command = _hook_command_summary(entry, limit=44)
+    if command:
+        parts.append(command)
+    return " · ".join(parts)
+
+
+def _to_jsonable(value: Any) -> Any:
+    """Recursively convert immutable mappings/sequences/sets for json.dumps."""
+    if isinstance(value, Mapping):
+        return {str(k): _to_jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_to_jsonable(item) for item in value]
+    if isinstance(value, (set, frozenset)):
+        return sorted((_to_jsonable(item) for item in value), key=str)
+    return value
+
+
+def _format_hook_details(entry) -> str:
+    """Format structured human-readable hook details for the expandable panel."""
+    if not entry or not entry.spec:
+        return "Invalid definition. Open Settings to inspect and repair the saved entry."
+    spec = entry.spec
+    if entry.source == "handler":
+        matcher = _hook_matcher_summary(entry, limit=None)
+        effects = ", ".join(sorted(spec.effects)) if spec.effects else "none"
+        lines = [
+            "Source: User config · v2",
+            f"Handler ID: {_sanitize_one_line(spec.id)}",
+            f"Type: {_sanitize_one_line(spec.type)}",
+            f"Event: {_sanitize_one_line(spec.event)}",
+            f"Blocking: {_hook_blocking_posture(entry, verbose=True)}",
+            f"Effects: {effects}",
+            f"Matcher: {matcher or 'all'}",
+            f"Timeout: {spec.timeout_seconds:g}s",
+        ]
+        if spec.require_context:
+            lines.append("Require context: yes")
+        if spec.argv:
+            argv_text = json.dumps(_to_jsonable(spec.argv), ensure_ascii=True, indent=2)
+            lines.append(f"Command (argv):\n{argv_text}")
+        if spec.cwd:
+            lines.append(f"Working dir: {_sanitize_one_line(spec.cwd)}")
+        if spec.env:
+            env_lines = [
+                f"  {_sanitize_one_line(str(k))} = {json.dumps(_to_jsonable(v), ensure_ascii=True)}"
+                for k, v in sorted(spec.env.items())
+            ]
+            lines.append("Env:\n" + "\n".join(env_lines))
+        if spec.server or spec.tool:
+            server = _sanitize_one_line(spec.server or "?")
+            tool = _sanitize_one_line(spec.tool or "?")
+            lines.append(f"MCP target: {server} / {tool}")
+        if spec.vendor_protocol:
+            lines.append(f"Protocol: {_sanitize_one_line(spec.vendor_protocol)}")
+        if spec.input is not None:
+            input_text = json.dumps(
+                _to_jsonable(spec.input), ensure_ascii=True, indent=2
+            )
+            lines.append(f"Input:\n{input_text}")
+        return "\n".join(lines)
+    return (
+        f"Source: User config\n"
+        f"Event: {spec.event}\n"
+        f"Blocking: {_hook_blocking_posture(entry, verbose=True)}\n"
+        f"Command (argv):\n{command_json(spec)}\n"
+        f"Matcher: {json.dumps(_to_jsonable(spec.matcher))}\n"
+        f"Timeout: {spec.timeout_s:g}s"
+    )
 
 
 class ConsoleHooksReviewModal(SafeModalDismissMixin, ModalScreen[HookReviewResult]):
@@ -193,7 +336,9 @@ class ConsoleHooksReviewModal(SafeModalDismissMixin, ModalScreen[HookReviewResul
             rows.compose = self._rows
             yield rows
             yield Button(
-                "Manage in Settings",
+                "Manage in Settings (keeps draft)"
+                if self._waiting
+                else "Manage in Settings",
                 id="console-hooks-settings",
                 classes="hook-review-action",
             )
@@ -204,7 +349,7 @@ class ConsoleHooksReviewModal(SafeModalDismissMixin, ModalScreen[HookReviewResul
                     classes="hook-review-action",
                 )
                 yield Button(
-                    "Allow all",
+                    "Allow all & Send" if self._waiting else "Allow all",
                     id="console-hooks-allow-all",
                     disabled=not self._pending(),
                     classes="hook-review-action",
@@ -329,6 +474,12 @@ class ConsoleHooksReviewModal(SafeModalDismissMixin, ModalScreen[HookReviewResul
                     classes="hook-review-state",
                     markup=False,
                 )
+                if entry.spec is not None:
+                    yield Static(
+                        _hook_inline_summary(entry),
+                        classes="hook-review-meta",
+                        markup=False,
+                    )
                 if entry.error:
                     yield Static(
                         entry.error + " Repair in Settings or disable Console hooks.",
@@ -435,16 +586,7 @@ class ConsoleHooksReviewModal(SafeModalDismissMixin, ModalScreen[HookReviewResul
                 await existing.remove()
             else:
                 entry = self.snapshot.rows[index].entry
-                if entry and entry.spec:
-                    spec = entry.spec
-                    if entry.source == "handler":
-                        details = "Source: User config · v2\n" + json.dumps(
-                            spec.model_dump(mode="json"), ensure_ascii=True, indent=2
-                        )
-                    else:
-                        details = f"Source: User config\nEvent: {spec.event}\nCommand (argv):\n{command_json(spec)}\nMatcher: {json.dumps(spec.matcher)}\nTimeout: {spec.timeout_s:g}s"
-                else:
-                    details = "Invalid definition. Open Settings to inspect and repair the saved entry."
+                details = _format_hook_details(entry)
                 detail = Static(details, classes="hook-review-detail", markup=False)
                 controls = container.query(".hook-review-controls")
                 if not controls:

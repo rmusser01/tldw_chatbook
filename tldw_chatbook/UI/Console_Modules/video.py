@@ -939,6 +939,47 @@ class ConsoleVideoController:
             return target
         raise ValueError("external video target extension does not match")
 
+    @staticmethod
+    def _planned_eviction_count_from_stored(
+        stored: list[Any],
+        *,
+        size_bytes: int,
+        max_bytes: int,
+    ) -> int:
+        """Compute how many stored videos keeping an incoming payload evicts."""
+        if size_bytes > max_bytes:
+            return len(stored)
+        ordered = sorted(
+            stored,
+            key=lambda item: (item.mtime, item.message_id, item.path.name),
+        )
+        total = sum(item.size_bytes for item in ordered) + size_bytes
+        evicted = 0
+        for item in ordered:
+            if total <= max_bytes:
+                break
+            total -= item.size_bytes
+            evicted += 1
+        return evicted
+
+    async def _planned_console_video_evictions(
+        self, artifact: PendingVideoArtifact
+    ) -> int | None:
+        """Estimate how many cached videos keeping ``artifact`` will evict."""
+        video_store = self._ensure_console_video_store()
+        iter_stored = getattr(video_store, "iter_stored", None)
+        if not callable(iter_stored):
+            return None
+        try:
+            stored = await asyncio.to_thread(lambda: list(iter_stored()))
+        except (OSError, VideoStoreSaveError):
+            return None
+        return ConsoleVideoController._planned_eviction_count_from_stored(
+            stored,
+            size_bytes=artifact.size_bytes,
+            max_bytes=artifact.max_bytes,
+        )
+
     async def _resolve_generated_video_outcome(
         self,
         outcome: tuple[Any, Path] | PendingVideoArtifact,
@@ -975,11 +1016,19 @@ class ConsoleVideoController:
                     ConsoleVideoCapacityModal,
                 )
 
+                evicted_count: int | None = None
+                if artifact.reason == "over_capacity":
+                    evicted_count = await ConsoleVideoController._planned_console_video_evictions(
+                        self, artifact
+                    )
+                    if not self._owns_pending_console_video(artifact):
+                        return
                 choice = await self._wait_for_console_screen_result(
                     ConsoleVideoCapacityModal(
                         reason=artifact.reason,
                         size_bytes=artifact.size_bytes,
                         max_bytes=artifact.max_bytes,
+                        evicted_count=evicted_count,
                     )
                 )
                 if not self._owns_pending_console_video(artifact):

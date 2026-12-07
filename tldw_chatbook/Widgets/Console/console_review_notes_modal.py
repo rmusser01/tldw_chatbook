@@ -20,6 +20,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Static, TextArea
 
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 _EDIT_BUTTON_PREFIX = "console-review-notes-edit-button-"
@@ -42,7 +43,7 @@ def _format_meta(note: dict[str, Any]) -> str:
     quote = (note.get("quote_text") or "").strip()
     created_at = note.get("created_at") or ""
     if quote and created_at:
-        return f'"{quote}" — {created_at}'
+        return f'"{quote}" {resolve_glyph("—")} {created_at}'
     if quote:
         return f'"{quote}"'
     return created_at
@@ -176,8 +177,16 @@ class ConsoleReviewNotesModal(SafeModalDismissMixin, ModalScreen[bool]):
         with Vertical(id="console-review-notes-modal"):
             yield Static("Review notes", id="console-review-notes-header")
             with VerticalScroll(id="console-review-notes-list"):
-                for annotation_id in self._order:
-                    yield from self._compose_row(self._notes[annotation_id])
+                if self._order:
+                    for annotation_id in self._order:
+                        yield from self._compose_row(self._notes[annotation_id])
+                else:
+                    yield Static(
+                        "No review notes for this message yet.",
+                        id="console-review-notes-empty",
+                        classes="console-review-notes-meta",
+                        markup=False,
+                    )
             with Horizontal(id="console-review-notes-close-bar"):
                 yield Button("Close", id=_CLOSE_BUTTON_ID)
 

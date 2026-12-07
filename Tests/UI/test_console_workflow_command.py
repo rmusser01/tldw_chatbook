@@ -332,7 +332,7 @@ async def mounted_workflow(tmp_path, mode):
                 await wait_until(
                     pilot,
                     lambda: (
-                        host.screen.query_one("#workflow-saved", Select).value
+                        getattr(host.screen, "selected_workflow_id", None)
                         == old_row[0]["id"]
                     ),
                 )
@@ -905,8 +905,7 @@ async def mounted_workflow(tmp_path, mode):
                     pilot, lambda: bool(host.screen.query("#workflow-history"))
                 )
                 capture("history")
-                select = host.screen.query_one("#workflow-saved", Select)
-                assert select.value == workflow_id
+                assert host.screen.selected_workflow_id == workflow_id
                 host.screen.query_one("#workflow-open", Button).focus()
                 await pilot.press("enter")
                 await wait_until(
@@ -1093,9 +1092,10 @@ async def mounted_workflow(tmp_path, mode):
                 )
                 heading = str(status.query_one("#workflow-state").content)
                 assert (
-                    f"phase {status.decision.phase_id} · plan {status.decision.plan_revision} · control revision {status.decision.control_revision}"
+                    f"Phase {status.decision.phase_id} · Plan v{status.decision.plan_revision}"
                     in heading
                 )
+                assert "control revision" not in heading
                 assert status.decision.phase_id == "phase-2"
                 capture("phase-handoff")
                 print("WORKFLOW_HANDOFF_HEADING", heading, flush=True)

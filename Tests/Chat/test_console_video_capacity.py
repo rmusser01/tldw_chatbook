@@ -124,7 +124,6 @@ async def test_store_failure_modal_has_exact_choices_without_capacity_claim() ->
         ("over_capacity", "video-capacity-keep", "keep"),
         ("store_failure", "video-capacity-keep", "keep"),
         ("over_capacity", "video-capacity-save", "save_external"),
-        ("store_failure", "video-capacity-discard", "discard"),
     ],
 )
 @pytest.mark.asyncio
@@ -142,6 +141,108 @@ async def test_modal_buttons_dismiss_with_typed_actions(
         await pilot.pause()
 
     assert results == [expected]
+
+
+@pytest.mark.asyncio
+async def test_discard_button_requires_explicit_confirmation_before_dismissing() -> None:
+    app = _ModalHost()
+    results: list[CapacityAction] = []
+    async with app.run_test(size=(120, 40)) as pilot:
+        modal = await _mount_modal(app, reason="store_failure", results=results)
+        await pilot.pause()
+        await pilot.click("#video-capacity-discard")
+        await pilot.pause()
+
+        assert results == []
+        assert isinstance(app.screen, CancelConfirmationDialog)
+        await pilot.click("#cancel-button")
+        await pilot.pause()
+        assert app.screen is modal
+        assert results == []
+
+        await pilot.click("#video-capacity-discard")
+        await pilot.pause()
+        assert isinstance(app.screen, CancelConfirmationDialog)
+        await pilot.click("#confirm-button")
+        await pilot.pause()
+
+    assert results == ["discard"]
+
+
+@pytest.mark.parametrize(
+    ("evicted_count", "expected_fragment", "expected_label"),
+    [
+        (0, "Evicts: none", "Keep here"),
+        (1, "Evicts: 1 video", "Keep here (evicts 1)"),
+        (3, "Evicts: 3 videos", "Keep here (evicts 3)"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_over_capacity_modal_displays_eviction_count_and_fits_compact_viewport(
+    evicted_count: int,
+    expected_fragment: str,
+    expected_label: str,
+) -> None:
+    app = _ModalHost()
+    results: list[CapacityAction] = []
+    async with app.run_test(size=(90, 14)) as pilot:
+        modal = ConsoleVideoCapacityModal(
+            reason="over_capacity",
+            size_bytes=3 * 1024 * 1024 + 512 * 1024,
+            max_bytes=2 * 1024 * 1024,
+            evicted_count=evicted_count,
+        )
+        await app.push_screen(modal, callback=results.append)
+        await pilot.pause()
+
+        summary = _static_text(modal.query_one("#video-capacity-summary", Static))
+        guidance = _static_text(modal.query_one("#video-capacity-guidance", Static))
+        assert expected_fragment in summary
+        if evicted_count == 0:
+            assert "No other cached videos" in guidance
+        else:
+            assert f"evicts {evicted_count}" in guidance
+        assert _button_label(modal.query_one("#video-capacity-keep", Button)) == (
+            expected_label
+        )
+        dialog = modal.query_one("#video-capacity-dialog")
+        assert 0 <= dialog.region.y < dialog.region.bottom <= modal.size.height
+
+
+@pytest.mark.asyncio
+async def test_over_capacity_resolver_wires_planned_eviction_count_from_store(
+    tmp_path: Path,
+) -> None:
+    config = SimpleNamespace(max_store_mb=1, retention="ttl", retention_ttl_hours=24)
+    store = VideoStore(root=tmp_path / "videos", config=config)
+
+    # Empty store -> evicted_count == 0
+    empty_artifact = _artifact(b"x" * (1024 * 1024 + 17), message_id="oversized-empty")
+    empty_harness = _OutcomeHarness(actions=["discard"], video_store=store)
+    await empty_harness._resolve_generated_video_outcome(
+        empty_artifact, session_id="session", message_id=empty_artifact.message_id
+    )
+    assert len(empty_harness.waited_screens) == 1
+    empty_modal = empty_harness.waited_screens[0]
+    assert isinstance(empty_modal, ConsoleVideoCapacityModal)
+    assert empty_modal._evicted_count == 0
+
+    # Two existing cached videos -> evicted_count == 2
+    assert isinstance(
+        store.save("old-1", "clip-1", b"a" * (300 * 1024), extension="mp4"), Path
+    )
+    assert isinstance(
+        store.save("old-2", "clip-2", b"b" * (300 * 1024), extension="mp4"), Path
+    )
+    full_artifact = _artifact(b"y" * (1024 * 1024 + 17), message_id="oversized-full")
+    full_harness = _OutcomeHarness(actions=["discard"], video_store=store)
+    await full_harness._resolve_generated_video_outcome(
+        full_artifact, session_id="session", message_id=full_artifact.message_id
+    )
+    assert len(full_harness.waited_screens) == 1
+    full_modal = full_harness.waited_screens[0]
+    assert isinstance(full_modal, ConsoleVideoCapacityModal)
+    assert full_modal._evicted_count == 2
 
 
 @pytest.mark.parametrize(

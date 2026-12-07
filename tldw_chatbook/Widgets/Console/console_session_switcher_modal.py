@@ -332,7 +332,7 @@ class ConsoleSessionSwitcherModal(
     .console-switcher-result-working { border-left: solid $primary; }
     .console-switcher-result-new { border-left: solid $success; }
     .console-switcher-result-current { border-left: solid $accent; }
-    .console-switcher-result-error { border-left: solid $error; }
+    .console-switcher-result-error { border: round $error; height: 4; min-height: 4; }
     """
 
     SAFE_MODAL_CONTENT = "#console-switcher-modal"
@@ -502,8 +502,12 @@ class ConsoleSessionSwitcherModal(
             yield Static("", id="console-switcher-receipt-state", markup=False)
             yield Static("", id="console-switcher-status", markup=False)
             yield Static("", id="console-switcher-feedback", markup=False)
-            yield Static("", id="console-switcher-selected-detail", markup=False)
-            with Horizontal(id="console-switcher-page-controls"):
+            detail = Static("", id="console-switcher-selected-detail", markup=False)
+            detail.display = False
+            yield detail
+            page_controls = Horizontal(id="console-switcher-page-controls")
+            page_controls.display = False
+            with page_controls:
                 yield Button("Previous", id="console-switcher-previous-page")
                 yield Static("", id="console-switcher-page-status", markup=False)
                 yield Button("Refresh results", id="console-switcher-recovery")
@@ -589,6 +593,18 @@ class ConsoleSessionSwitcherModal(
         viewport_height = self.app.size.height
         viewport_width = self.app.size.width
         chrome_rows = 13 if self._on_full_search is not None else 12
+        try:
+            if not self.query_one("#console-switcher-selected-detail", Static).display:
+                chrome_rows -= 2
+        except NoMatches:
+            pass
+        try:
+            if not self.query_one(
+                "#console-switcher-page-controls", Horizontal
+            ).display:
+                chrome_rows -= 1
+        except NoMatches:
+            pass
         self._compact_layout = viewport_height <= 20 or viewport_width <= 52
         modal.styles.max_height = min(35, viewport_height)
         if self._compact_layout:
@@ -617,9 +633,15 @@ class ConsoleSessionSwitcherModal(
             section_count = len(
                 {str(getattr(entry, "section", "") or "") for entry in self._entries}
             )
-            result_rows = min(22, (2 * len(self._entries)) + section_count)
+            entry_rows = sum(
+                4
+                if "console-switcher-result-error" in self._result_classes(entry)
+                else 2
+                for entry in self._entries
+            )
+            result_rows = min(22, entry_rows + section_count)
             estimated_rows = chrome_rows + result_rows
-            modal_height = min(35, viewport_height, max(14, estimated_rows))
+            modal_height = min(35, viewport_height, max(chrome_rows + 2, estimated_rows))
             modal.remove_class(
                 *(name for name in modal.classes if name.startswith("h-"))
             )
@@ -830,6 +852,7 @@ class ConsoleSessionSwitcherModal(
             self.query_one("#console-switcher-recovery", Button).display = False
         except NoMatches:
             pass
+        self._sync_page_controls_visibility()
 
         page: ConsoleSwitcherHistoryPage | None = None
         character_page: CharacterConversationPage | None = None
@@ -919,7 +942,9 @@ class ConsoleSessionSwitcherModal(
             recovery = self.query_one("#console-switcher-recovery", Button)
             recovery.label = "Refresh results"
             recovery.display = True
+            self._sync_page_controls_visibility()
             self._update_selected_detail()
+            self._sync_modal_max_height()
         return True
 
     @staticmethod
@@ -1468,10 +1493,13 @@ class ConsoleSessionSwitcherModal(
                 with event.input.prevent(Input.Changed):
                     self._restore_owned_query()
                 self._set_feedback("Previous search kept. Max 200; no controls.")
-                self.query_one("#console-switcher-selected-detail", Static).update(
+                detail = self.query_one("#console-switcher-selected-detail", Static)
+                detail.display = True
+                detail.update(
                     "Previous search kept.\nMax 200 characters; no control characters.",
                     layout=False,
                 )
+                self._sync_modal_max_height()
                 return
             self._character_query = event.value
         else:
@@ -1513,9 +1541,10 @@ class ConsoleSessionSwitcherModal(
             self._query_pending = False
             if self._mode is SwitcherMode.CHARACTER_CHATS:
                 self._set_feedback(str(error))
-                self.query_one("#console-switcher-selected-detail", Static).update(
-                    str(error), layout=False
-                )
+                detail = self.query_one("#console-switcher-selected-detail", Static)
+                detail.display = True
+                detail.update(str(error), layout=False)
+                self._sync_modal_max_height()
                 return None
             self._set_feedback(
                 f"Search is limited to {CONSOLE_SWITCHER_QUERY_MAX_LENGTH} characters."
@@ -1912,6 +1941,7 @@ class ConsoleSessionSwitcherModal(
             self.query_one("#console-switcher-confirm-mark-seen", Button).display = True
         except NoMatches:
             pass
+        self._sync_page_controls_visibility()
         self._sync_modal_max_height()
         self._set_feedback(
             f"{input_name.capitalize()} again or use Mark seen; Esc keeps it unseen."
@@ -1925,6 +1955,7 @@ class ConsoleSessionSwitcherModal(
             return
         if confirm.display:
             confirm.display = False
+            self._sync_page_controls_visibility()
             self._sync_modal_max_height()
 
     @on(Button.Pressed, "#console-switcher-confirm-mark-seen")
@@ -2134,6 +2165,22 @@ class ConsoleSessionSwitcherModal(
         ):
             control.disabled = self._activation_in_flight
 
+    def _sync_page_controls_visibility(self) -> None:
+        try:
+            controls = self.query_one("#console-switcher-page-controls", Horizontal)
+            previous = self.query_one("#console-switcher-previous-page", Button)
+            following = self.query_one("#console-switcher-next-page", Button)
+            recovery = self.query_one("#console-switcher-recovery", Button)
+            mark_seen = self.query_one("#console-switcher-confirm-mark-seen", Button)
+        except NoMatches:
+            return
+        controls.display = bool(
+            previous.display
+            or following.display
+            or recovery.display
+            or mark_seen.display
+        )
+
     def _update_page_controls(
         self,
         page: ConsoleSwitcherHistoryPage | None,
@@ -2141,7 +2188,6 @@ class ConsoleSessionSwitcherModal(
         character_page: CharacterConversationPage | None = None,
     ) -> None:
         try:
-            controls = self.query_one("#console-switcher-page-controls", Horizontal)
             previous = self.query_one("#console-switcher-previous-page", Button)
             following = self.query_one("#console-switcher-next-page", Button)
             status = self.query_one("#console-switcher-page-status", Static)
@@ -2158,11 +2204,11 @@ class ConsoleSessionSwitcherModal(
         visible = source is not None and (
             source.total > CONSOLE_SWITCHER_PAGE_LIMIT or offset > 0
         )
-        controls.display = True
         previous.display = visible
         following.display = visible
         if not visible:
             self._update_static_copy(status, "", layout=False)
+            self._sync_page_controls_visibility()
             return
         assert source is not None
         previous.disabled = offset <= 0
@@ -2177,6 +2223,7 @@ class ConsoleSessionSwitcherModal(
         self._update_static_copy(
             status, f"{first}–{last} of {source.total}", layout=False
         )
+        self._sync_page_controls_visibility()
 
     def _update_receipt_status(self) -> None:
         """Expose only content-free local activity storage readiness."""
@@ -2320,18 +2367,28 @@ class ConsoleSessionSwitcherModal(
             detail = self.query_one("#console-switcher-selected-detail", Static)
         except NoMatches:
             return
+        was_visible = detail.display
         if self._query_pending:
+            detail.display = False
             self._update_static_copy(detail, "", layout=False)
+            if was_visible:
+                self._sync_modal_max_height()
             return
         if self._mode is SwitcherMode.CHARACTER_CHATS and self._character_search_error:
+            detail.display = True
             self._update_static_copy(
                 detail,
                 f"{self._character_search_error}\nRefresh results · This profile · Local chats",
                 layout=False,
             )
+            if not was_visible:
+                self._sync_modal_max_height()
             return
         if self._mode is not SwitcherMode.CHARACTER_CHATS or not self._entries:
+            detail.display = False
             self._update_static_copy(detail, "", layout=False)
+            if was_visible:
+                self._sync_modal_max_height()
             return
         entry = self._committed_character_result if self._activation_in_flight else None
         if entry is None:
@@ -2343,8 +2400,12 @@ class ConsoleSessionSwitcherModal(
                 else None
             )
         if entry is None:
+            detail.display = False
             self._update_static_copy(detail, "", layout=False)
+            if was_visible:
+                self._sync_modal_max_height()
             return
+        detail.display = True
         excerpt = sanitize_character_display_label(
             entry.selected_excerpt, max_characters=_SUBTITLE_LIMIT * 2
         )
@@ -2367,6 +2428,8 @@ class ConsoleSessionSwitcherModal(
         copy = Text.assemble(first, "\n", second)
         if detail.content != copy:
             detail.update(copy, layout=False)
+        if not was_visible:
+            self._sync_modal_max_height()
 
     def _restore_owned_query(self) -> None:
         try:
@@ -2663,8 +2726,10 @@ class ConsoleSessionSwitcherModal(
             recovery.display = True
         except NoMatches:
             pass
+        self._sync_page_controls_visibility()
         self._update_hints(self._committed_character_result)
         self._update_selected_detail()
+        self._sync_modal_max_height()
 
     def _clear_character_failure(self) -> None:
         """Retire recovery when its selected query/row context is left."""
@@ -2678,6 +2743,7 @@ class ConsoleSessionSwitcherModal(
             self.query_one("#console-switcher-recovery", Button).display = False
         except NoMatches:
             pass
+        self._sync_page_controls_visibility()
 
     def _set_activation_controls_disabled(self, disabled: bool) -> None:
         try:

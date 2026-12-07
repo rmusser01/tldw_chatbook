@@ -1378,7 +1378,7 @@ ConsoleEndpointTemplateModal .console-settings-error {
     background: $error 25%;
     color: $text-error;
     text-style: bold;
-    border-left: thick $error;
+    border: round $error;
     height: auto;
     min-height: 1;
     margin: 1 0;
@@ -1387,7 +1387,7 @@ ConsoleEndpointTemplateModal .console-settings-error {
 
 ConsoleEndpointTemplateModal #endpoint-template-picker {
     height: auto;
-    max-height: 8;
+    max-height: 6;
     margin: 0 0 1 0;
 }
 
@@ -1411,25 +1411,30 @@ ConsoleEndpointTemplateModal .console-settings-control {
 }
 
 ConsoleEndpointTemplateModal Input.console-endpoint-template-modal-input,
-ConsoleEndpointTemplateModal Select.console-endpoint-template-modal-select,
-ConsoleEndpointTemplateModal Button.console-endpoint-template-modal-button {
+ConsoleEndpointTemplateModal Select.console-endpoint-template-modal-select {
     height: 3;
     min-height: 3;
 }
 
+ConsoleEndpointTemplateModal Button.console-endpoint-template-modal-button {
+    height: 1;
+    min-height: 1;
+}
+
 ConsoleEndpointTemplateModal #endpoint-template-params {
-    height: 5;
+    height: 3;
     min-height: 3;
 }
 
 ConsoleEndpointTemplateModal .console-endpoint-template-hint {
     color: $text-muted;
-    height: 1;
+    height: auto;
+    min-height: 1;
 }
 
 ConsoleEndpointTemplateModal .console-endpoint-template-actions {
     height: auto;
-    min-height: 3;
+    min-height: 1;
     align-horizontal: right;
 }
 
@@ -1456,19 +1461,6 @@ ConsoleHeldToolSlotsModal {
 
 ConsoleLibraryAccessModal {
     align: center middle;
-}
-
-/* ===== WIDGET: ConsoleLibrarySearchModal (Widgets/Console/console_library_search_modal.py) ===== */
-
-ConsoleLibrarySearchModal {
-    align: center middle;
-}
-
-ConsoleLibrarySearchModal #console-rag-settings {
-    width: 64;
-    max-width: 96%;
-    height: 20;
-    max-height: 96%;
 }
 
 /* ===== WIDGET: ConsoleMessageMoreMenu (Widgets/Console/console_message_more_menu.py) ===== */
@@ -1522,6 +1514,25 @@ ProjectInstructionSetupModal { align: center middle; }
 /* ===== WIDGET: ProjectInstructionNoticeModal (Widgets/Console/console_project_instructions.py) ===== */
 
 ProjectInstructionNoticeModal { align: center middle; }
+
+/* ===== WIDGET: ConsoleRagSettingsModal (Widgets/Console/console_rag_settings_modal.py) ===== */
+
+ConsoleRagSettingsModal {
+    align: center middle;
+}
+
+/* ===== WIDGET: ConsoleLibrarySearchModal (Widgets/Console/console_library_search_modal.py) ===== */
+
+ConsoleLibrarySearchModal {
+    align: center middle;
+}
+
+ConsoleLibrarySearchModal #console-rag-settings {
+    width: 64;
+    max-width: 96%;
+    height: 20;
+    max-height: 96%;
+}
 
 /* ===== WIDGET: ConsoleReactionPickerModal (Widgets/Console/console_reaction_picker_modal.py) ===== */
 

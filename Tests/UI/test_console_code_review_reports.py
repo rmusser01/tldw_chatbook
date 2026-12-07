@@ -67,6 +67,76 @@ async def test_native_modal_literal_pages_focus_and_safe_close(review_case, size
         assert modal not in app.screen_stack
 
 
+@pytest.mark.asyncio
+async def test_native_modal_pagination_preserves_focus_and_release_disables_controls(
+    review_case,
+):
+    """F-32: pagination preserves keyboard focus on Next/Previous and Release
+    disables stale post-Release controls so operators cannot click dead actions."""
+    from textual.widgets import Button, Select, TextArea
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp
+    from tldw_chatbook.Widgets.Console.console_code_review_modal import (
+        ConsoleCodeReviewModal,
+    )
+
+    c = review_case
+    prepared = c.prepare()
+    with c.participant(prepared) as provider:
+        rows = [
+            finding(c, prepared, str(i), trigger="detail-line " * 220)
+            for i in range(6)
+        ]
+        provider.service.submit(prepared.review_id, "findings", rows, 0, "multi-page")
+        provider.service.settle_review_run(
+            provider.service.actor.run_id,
+            terminal_status="done",
+            receipt_id="terminal",
+        )
+    modal = ConsoleCodeReviewModal(service=c.primary, review_id=prepared.review_id)
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(100, 30)) as pilot:
+        await app.push_screen(modal)
+        for _ in range(100):
+            await pilot.pause(0.01)
+            if modal.query_one(TextArea).text:
+                break
+        next_btn = modal.query_one("#code-review-next", Button)
+        prev_btn = modal.query_one("#code-review-previous", Button)
+        assert not next_btn.disabled
+
+        page1 = modal.query_one(TextArea).text
+        next_btn.focus()
+        await pilot.press("enter")
+        for _ in range(100):
+            await pilot.pause(0.01)
+            if modal.query_one(TextArea).text != page1:
+                break
+        assert modal.query_one(TextArea).text != page1
+        # Focus stays on Next (or Previous if page 2 happened to be last) — never TextArea.
+        expected_focus = next_btn if not next_btn.disabled else prev_btn
+        assert app.focused is expected_focus
+
+        # Two-click Release confirmation disables stale controls.
+        release_btn = modal.query_one("#code-review-release", Button)
+        await pilot.click("#code-review-release")
+        await pilot.pause()
+        assert release_btn.label.plain == "Discard?"
+        await pilot.pause(0.25)
+        await pilot.click("#code-review-release")
+        for _ in range(100):
+            await pilot.pause(0.01)
+            if release_btn.disabled:
+                break
+        assert release_btn.disabled is True
+        assert release_btn.label.plain == "Released"
+        assert modal.query_one("#code-review-view", Select).disabled is True
+        assert modal.query_one("#code-review-export", Button).disabled is True
+        assert prev_btn.disabled is True
+        assert next_btn.disabled is True
+        assert app.focused is modal.query_one("#code-review-close", Button)
+
+
 def test_model_release_requires_native_discard_and_native_busy_is_preserved(
     review_case,
 ):

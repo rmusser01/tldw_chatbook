@@ -7,6 +7,7 @@ import sqlite3
 
 from loguru import logger
 from pydantic import ValidationError
+from rich.text import Text
 from textual.widgets import Button
 
 from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
@@ -217,7 +218,7 @@ class ConsoleWorkflowLine(Button):
 
     def show_workflow(self, conversation_id, workflow_id, label):
         self.target = (conversation_id, workflow_id)
-        self.label = label
+        self.label = Text(str(label))
         self.display = True
 
     def on_button_pressed(self, event):
@@ -499,12 +500,23 @@ class ConsoleWorkflowsController:
                         markup=False,
                     )
 
+    def _chat_display_title(self, chat_id) -> str:
+        session = self._session(chat_id)
+        title = (
+            " ".join(str(getattr(session, "title", "") or "").split())
+            if session is not None
+            else ""
+        )
+        if title:
+            return title[:40] + ("…" if len(title) > 40 else "")
+        return "another chat"
+
     def _show_line(self, chat, workflow_id, status):
         from tldw_chatbook.Widgets.Console.console_workflow_status import status_label
 
         label = f"Workflow · {status_label(status)}"
         if chat != self._active_id:
-            label += f" · chat {chat}"
+            label += f" · {self._chat_display_title(chat)}"
         if not self.screen.query("#console-workflow-line"):
             return
         self.screen.query_one(

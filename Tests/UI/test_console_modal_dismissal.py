@@ -1360,7 +1360,7 @@ CONSOLE_MODAL_LAUNCH_EDGES = (
     ),
     _ModalLaunchEdge(
         ConsoleExchangeExportDialog,
-        (ConfirmationDialog,),
+        (ConfirmationDialog, EnhancedFileSave),
         ("tldw_chatbook/Widgets/Console/console_exchange_export_dialog.py",),
     ),
     # No source path: the class body is this owner's whole launch surface

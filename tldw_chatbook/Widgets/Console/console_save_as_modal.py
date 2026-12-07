@@ -82,7 +82,7 @@ class ConsoleSaveAsModal(SafeModalDismissMixin, ModalScreen[str | None]):
                 empty_state_text = (
                     "This chat is temporary, so Save as destinations are not available."
                     if self.ephemeral
-                    else "No Save as destinations are wired for selected messages yet."
+                    else "No Save as destinations are available for selected messages yet."
                 )
                 yield Static(
                     empty_state_text,

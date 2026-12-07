@@ -18,8 +18,12 @@ from .console_rag_settings_modal import (
     console_rag_source_toggle_label,
 )
 
+
 class ConsoleLibrarySearchModal(ConsoleRagSettingsModal):
     """Search now without reading or changing standing Library policy."""
+
+    SAFE_MODAL_CONTENT = "#console-rag-settings"
+    BINDINGS = [("escape", "request_safe_cancel", "Cancel")]
 
     BUNDLED_CSS = """
     ConsoleLibrarySearchModal {

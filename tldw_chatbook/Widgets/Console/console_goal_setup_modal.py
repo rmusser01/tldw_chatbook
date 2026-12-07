@@ -13,6 +13,7 @@ from textual.screen import ModalScreen
 from textual.widgets import (
     Button,
     Checkbox,
+    Collapsible,
     Input,
     Label,
     Select,
@@ -23,6 +24,9 @@ from textual.widgets import (
 
 from tldw_chatbook.Agents.goal_models import GoalRequest, GoalSnapshot
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
+
+_DEFAULT_OBJECTIVE_SENTINEL = "Describe the result you want"
+_DEFAULT_CRITERIA_SENTINEL = "Describe how the result will be checked"
 
 
 class ConsoleGoalSetupModal(SafeModalDismissMixin, ModalScreen[GoalSnapshot | None]):
@@ -64,14 +68,26 @@ class ConsoleGoalSetupModal(SafeModalDismissMixin, ModalScreen[GoalSnapshot | No
                     classes="goal-dialog-text",
                 )
                 yield Label("Objective", classes="goal-dialog-text")
+                initial_objective = (
+                    ""
+                    if self.request.objective == _DEFAULT_OBJECTIVE_SENTINEL
+                    else self.request.objective
+                )
                 yield TextArea(
-                    self.request.objective,
+                    initial_objective,
+                    placeholder=_DEFAULT_OBJECTIVE_SENTINEL,
                     id="goal-objective",
                     classes="goal-dialog-editor",
                 )
                 yield Label("Success criteria", classes="goal-dialog-text")
+                initial_criteria = (
+                    ""
+                    if self.request.criteria == _DEFAULT_CRITERIA_SENTINEL
+                    else self.request.criteria
+                )
                 yield TextArea(
-                    self.request.criteria,
+                    initial_criteria,
+                    placeholder=_DEFAULT_CRITERIA_SENTINEL,
                     id="goal-criteria",
                     classes="goal-dialog-editor",
                 )
@@ -112,34 +128,39 @@ class ConsoleGoalSetupModal(SafeModalDismissMixin, ModalScreen[GoalSnapshot | No
                         id="goal-tools",
                         classes="goal-dialog-selections",
                     )
-                    yield Label(
-                        "Trusted validation skill (optional)",
-                        classes="goal-dialog-text",
-                    )
-                    yield Input(placeholder="Skill name", id="goal-skill")
-                    yield Label(
-                        "Script path within the trusted skill",
-                        classes="goal-dialog-text",
-                    )
-                    yield Input(placeholder="scripts/check.py", id="goal-script")
-                    yield Label(
-                        "Arguments (JSON array; include the project path explicitly)",
-                        classes="goal-dialog-text",
-                    )
-                    yield Input(
-                        "[]",
-                        placeholder="Arguments as a JSON array; pass the project path explicitly",
-                        id="goal-arguments",
-                    )
-                    yield Label(
-                        "Checked input paths (JSON array, relative to the project)",
-                        classes="goal-dialog-text",
-                    )
-                    yield Input(
-                        '["fixture.txt"]',
-                        placeholder="Checked relative input paths as a JSON array",
-                        id="goal-inputs",
-                    )
+                    with Collapsible(
+                        title="Optional: trusted validation skill",
+                        collapsed=True,
+                        id="goal-validation-section",
+                    ):
+                        yield Label(
+                            "Trusted validation skill (optional)",
+                            classes="goal-dialog-text",
+                        )
+                        yield Input(placeholder="Skill name", id="goal-skill")
+                        yield Label(
+                            "Script path within the trusted skill",
+                            classes="goal-dialog-text",
+                        )
+                        yield Input(placeholder="scripts/check.py", id="goal-script")
+                        yield Label(
+                            "Arguments (JSON array; include the project path explicitly)",
+                            classes="goal-dialog-text",
+                        )
+                        yield Input(
+                            "",
+                            placeholder='Optional JSON array, e.g. ["/path/to/project"]',
+                            id="goal-arguments",
+                        )
+                        yield Label(
+                            "Checked input paths (JSON array, relative to the project)",
+                            classes="goal-dialog-text",
+                        )
+                        yield Input(
+                            "",
+                            placeholder='JSON array of relative paths, e.g. ["file.txt"]',
+                            id="goal-inputs",
+                        )
                 yield Static(
                     "Selected tools: "
                     + ", ".join(
@@ -183,6 +204,14 @@ class ConsoleGoalSetupModal(SafeModalDismissMixin, ModalScreen[GoalSnapshot | No
                 )
             with Horizontal(classes="goal-dialog-actions"):
                 yield Button("Cancel", id="goal-cancel", classes="goal-dialog-action")
+                if self.configure:
+                    back_button = Button(
+                        "Back to edit",
+                        id="goal-back-to-edit",
+                        classes="goal-dialog-action",
+                    )
+                    back_button.display = False
+                    yield back_button
                 yield Button(
                     "Review launch" if self.configure else "Start",
                     id="goal-start",
@@ -278,6 +307,22 @@ class ConsoleGoalSetupModal(SafeModalDismissMixin, ModalScreen[GoalSnapshot | No
     async def cancel_pressed(self) -> None:
         await self.request_safe_cancel(source="button")
 
+    @on(Button.Pressed, "#goal-back-to-edit")
+    def back_to_edit_pressed(self) -> None:
+        if self._busy or self._submitted is None:
+            return
+        self._submitted = None
+        self.launch_id = uuid4().hex
+        if self.query("#goal-start"):
+            self.query_one("#goal-start", Button).label = (
+                "Review launch" if self.configure else "Start"
+            )
+        if self.query("#goal-setup-error"):
+            self.query_one("#goal-setup-error", Static).update("")
+        self._update_controls()
+        if self.query("#goal-objective"):
+            self.query_one("#goal-objective", TextArea).focus()
+
     @on(Button.Pressed, "#goal-start")
     def start_pressed(self) -> None:
         if not self._busy and not self._refreshing_tools:
@@ -296,6 +341,10 @@ class ConsoleGoalSetupModal(SafeModalDismissMixin, ModalScreen[GoalSnapshot | No
             self.query_one("#goal-tools", SelectionList).disabled = (
                 locked or self._refreshing_tools or self._catalog_binding_id is None
             )
+        if self.query("#goal-back-to-edit"):
+            back_button = self.query_one("#goal-back-to-edit", Button)
+            back_button.display = self._submitted is not None
+            back_button.disabled = self._busy
         self.query_one("#goal-start", Button).disabled = (
             self._busy
             or self._refreshing_tools
@@ -324,10 +373,16 @@ class ConsoleGoalSetupModal(SafeModalDismissMixin, ModalScreen[GoalSnapshot | No
         try:
             if self._submitted is None:
                 version = self._binding_version
+                objective = self.query_one("#goal-objective", TextArea).text
+                criteria = self.query_one("#goal-criteria", TextArea).text
+                if not objective.strip() or not criteria.strip():
+                    raise ValueError(
+                        "Enter both an objective and success criteria before continuing."
+                    )
                 values = self.request.model_dump()
                 values.update(
-                    objective=self.query_one("#goal-objective", TextArea).text,
-                    criteria=self.query_one("#goal-criteria", TextArea).text,
+                    objective=objective,
+                    criteria=criteria,
                     human_review_required=self.query_one(
                         "#goal-human-review", Checkbox
                     ).value,
@@ -359,18 +414,35 @@ class ConsoleGoalSetupModal(SafeModalDismissMixin, ModalScreen[GoalSnapshot | No
                     values["tool_scope"]["catalog_tools"] = tuple(
                         self.query_one("#goal-tools", SelectionList).selected
                     )
-                    arguments = json.loads(
-                        self.query_one("#goal-arguments", Input).value
-                    )
-                    inputs = json.loads(self.query_one("#goal-inputs", Input).value)
-                    if not isinstance(arguments, list) or not isinstance(inputs, list):
-                        raise ValueError(
-                            "Arguments and checked inputs must be JSON arrays."
-                        )
+                    skill_name = self.query_one("#goal-skill", Input).value.strip()
+                    script_path = self.query_one("#goal-script", Input).value.strip()
+                    raw_arguments = self.query_one(
+                        "#goal-arguments", Input
+                    ).value.strip()
+                    raw_inputs = self.query_one("#goal-inputs", Input).value.strip()
+                    if not skill_name and not script_path:
+                        arguments: list[object] = []
+                        inputs: list[object] = []
+                    else:
+                        try:
+                            arguments = (
+                                json.loads(raw_arguments) if raw_arguments else []
+                            )
+                            inputs = json.loads(raw_inputs) if raw_inputs else []
+                        except json.JSONDecodeError as exc:
+                            raise ValueError(
+                                "Arguments and checked inputs must be valid JSON arrays."
+                            ) from exc
+                        if not isinstance(arguments, list) or not isinstance(
+                            inputs, list
+                        ):
+                            raise ValueError(
+                                "Arguments and checked inputs must be JSON arrays."
+                            )
                     submitted = await self.configure(
                         values,
-                        self.query_one("#goal-skill", Input).value.strip(),
-                        self.query_one("#goal-script", Input).value.strip(),
+                        skill_name,
+                        script_path,
                         tuple(arguments),
                         tuple(inputs),
                     )
@@ -415,7 +487,7 @@ class ConsoleGoalSetupModal(SafeModalDismissMixin, ModalScreen[GoalSnapshot | No
                     ):
                         widget.disabled = True
                     self.query("#goal-setup-error").first(Static).update(
-                        "Launch selections are fixed. Start to run; Cancel to change the setup."
+                        "Launch selections are fixed. Start to run, or Back to edit to change the setup."
                     )
                     self.query("#goal-start").first(Button).label = "Start"
                     self.query("#goal-selected-checks").first().scroll_visible()

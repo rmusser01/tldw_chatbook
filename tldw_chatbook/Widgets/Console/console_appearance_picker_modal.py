@@ -3,9 +3,9 @@
 Cursor-style customization: one modal picks a conversation's emoji icon
 (reusing the dormant ``Widgets/emoji_picker`` grid + recents store) and a
 palette color. The modal is result-driven like the workspace rename modal —
-``dismiss(ConsoleConversationAppearance)`` on Apply, an all-unset appearance
-on Clear, ``dismiss(None)`` on cancel — so the pushing controller owns the
-write path.
+``dismiss(ConsoleConversationAppearance)`` on Apply, ``Clear`` stages an
+all-unset preview before Apply, ``dismiss(None)`` on cancel — so the pushing
+controller owns the write path.
 """
 
 from __future__ import annotations
@@ -397,7 +397,6 @@ class ConsoleAppearancePickerModal(
             hex_input = None
         if hex_input is not None:
             hex_input.value = self._selected_color or ""
-        self._focus_filter()
 
     @on(Button.Pressed, f"#{APPLY_ID}")
     def _apply_pressed(self, event: Button.Pressed) -> None:
@@ -415,7 +414,17 @@ class ConsoleAppearancePickerModal(
     @on(Button.Pressed, f"#{CLEAR_ID}")
     def _clear_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss(ConsoleConversationAppearance())
+        self._selected_icon = None
+        self._selected_color = None
+        self._sync_emoji_highlight()
+        self._sync_swatch_highlight()
+        self._sync_preview()
+        try:
+            hex_input = self.query_one(f"#{HEX_INPUT_ID}", Input)
+        except (NoMatches, QueryError):
+            hex_input = None
+        if hex_input is not None:
+            hex_input.value = ""
 
     @on(Button.Pressed, f"#{CANCEL_ID}")
     async def _cancel_pressed(self, event: Button.Pressed) -> None:
@@ -471,7 +480,6 @@ class ConsoleAppearancePickerModal(
         self._selected_icon = char
         self._sync_emoji_highlight()
         self._sync_preview()
-        self._focus_filter()
 
     def _sync_emoji_highlight(self) -> None:
         grid = self._grid()
