@@ -87,7 +87,6 @@ class DictionaryPicker(SafeModalDismissMixin, ModalScreen[int | None]):
                 )
 
     def on_mount(self) -> None:
-        super().on_mount()
         self._populate(self._dictionaries)
 
     def _sync_confirm_button(self) -> None:

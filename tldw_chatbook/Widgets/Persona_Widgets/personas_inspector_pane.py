@@ -76,9 +76,11 @@ def _format_snapshot_timestamp(completed_at: str) -> str:
 class _FocusableAvatarBox(ClickableAvatarBox):
     """Keyboard-accessible avatar thumbnail box (Enter/Space opens viewer)."""
 
-    can_focus = True
+    can_focus = False
 
     def on_key(self, event: events.Key) -> None:
+        if not self.children:
+            return
         if event.key in ("enter", "space"):
             event.stop()
             event.prevent_default()
@@ -1282,9 +1284,8 @@ class PersonasInspectorPane(VerticalScroll):
             if isinstance(child, Static):
                 natural = self._avatar_natural_cols or _THUMB_BOX_COLS
                 target = min(natural, fit_cols)
-                if target < natural:
-                    # ds-runtime: clamp portrait width to narrow pane without clipping.
-                    child.set_styles(width=target)
+                # ds-runtime: fit portrait width to current pane inner width on shrink/grow.
+                child.set_styles(width=target)
 
     def set_avatar_thumbnail(self, renderable: object | None) -> None:
         """Mount a prepared portrait renderable, or clear the box.
@@ -1306,7 +1307,11 @@ class PersonasInspectorPane(VerticalScroll):
         holder.remove_children()
         self._avatar_natural_cols = None
         if renderable is None:
+            holder.can_focus = False
+            holder.tooltip = None
             return
+        holder.can_focus = True
+        holder.tooltip = "View full-size portrait (Enter/Space)"
         fit_cols = self._avatar_fit_cols()
         # ds-runtime: dynamically fit portrait thumbnail to current pane inner width.
         holder.styles.max_width = fit_cols

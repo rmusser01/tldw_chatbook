@@ -710,6 +710,11 @@ class ConsoleRetrievalController:
                 "Could not summarize active world books for the Console inspector."
             )
             summary = {"world_books": []}
+        if self._active_console_world_book_scope_ids() != (
+            conversation_id,
+            character_id,
+        ):
+            return
         merged = dict(summary) if isinstance(summary, dict) else {"world_books": []}
         merged["world_info_enabled"] = world_info_enabled
         self._active_world_books_summary = merged

@@ -1710,6 +1710,9 @@ async def test_inspector_cta_first_priority_and_snapshot_preserves_header():
         assert snapshot.display is True
         assert str(snapshot.renderable) == "Keyword snapshot: 2026-12-06 14:23 UTC"
 
+        assert avatar.can_focus is False
+        pane.set_avatar_thumbnail("portrait")
+        await pilot.pause()
         assert avatar.can_focus is True
         avatar.focus()
         await pilot.pause()
@@ -1719,3 +1722,6 @@ async def test_inspector_cta_first_priority_and_snapshot_preserves_header():
         await pilot.press("space")
         await pilot.pause()
         assert len(avatar_requests) == 2
+        pane.set_avatar_thumbnail(None)
+        await pilot.pause()
+        assert avatar.can_focus is False

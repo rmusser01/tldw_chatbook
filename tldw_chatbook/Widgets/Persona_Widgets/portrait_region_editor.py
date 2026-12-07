@@ -332,7 +332,6 @@ class PortraitRegionEditor(SafeModalDismissMixin, ModalScreen[bool]):
                 yield Button("Cancel", id="portrait-regions-cancel")
 
     def on_mount(self) -> None:
-        super().on_mount()
         starter_btn = self.query_one("#portrait-regions-starter", Button)
         if starter_rectangles(self._width, self._height) is None:
             starter_btn.disabled = True
@@ -478,9 +477,9 @@ class PortraitRegionEditor(SafeModalDismissMixin, ModalScreen[bool]):
             role = self._active_role()
             rect = self._rectangles.get(role)
             for key in ("x", "y", "width", "height"):
-                self.query_one(f"#portrait-region-{key}", Input).value = (
-                    str(getattr(rect, key)) if rect else ""
-                )
+                field = self.query_one(f"#portrait-region-{key}", Input)
+                with field.prevent(Input.Changed):
+                    field.value = str(getattr(rect, key)) if rect else ""
         finally:
             self._loading = False
         self._validate()
@@ -552,7 +551,8 @@ class PortraitRegionEditor(SafeModalDismissMixin, ModalScreen[bool]):
             return
         focused = self.focused
         if focused is not None and any(
-            isinstance(node, (Input, Select)) for node in focused.ancestors_with_self
+            isinstance(node, (Input, Select, Button, Checkbox))
+            for node in focused.ancestors_with_self
         ):
             return
         role = self._active_role()
@@ -764,4 +764,3 @@ class PortraitRegionEditor(SafeModalDismissMixin, ModalScreen[bool]):
         self._stop_preview_timer()
         self._retired = True
         self._base = b""
-        super().on_unmount()

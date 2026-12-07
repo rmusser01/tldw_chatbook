@@ -90,7 +90,6 @@ class WorldBookPicker(SafeModalDismissMixin, ModalScreen[int | None]):
                 )
 
     def on_mount(self) -> None:
-        super().on_mount()
         self._populate(self._world_books)
 
     def _sync_confirm_button(self) -> None:

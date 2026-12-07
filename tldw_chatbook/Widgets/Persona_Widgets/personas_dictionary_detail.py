@@ -1073,8 +1073,9 @@ class PersonasDictionaryDetailWidget(Vertical):
         strategy = str(snap.get("strategy") or "sorted_evenly")
         if strategy in STRATEGIES:
             self.query_one("#personas-dict-strategy", Select).value = strategy
-        self.query_one("#personas-dict-max-tokens", Input).value = str(
-            snap.get("max_tokens") or "1000"
+        raw_max = snap.get("max_tokens")
+        self.query_one("#personas-dict-max-tokens", Input).value = (
+            "1000" if raw_max is None else str(raw_max)
         )
         self.query_one("#personas-dict-enabled", Switch).value = bool(
             snap.get("enabled", True)

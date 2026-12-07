@@ -183,7 +183,6 @@ class BuddyCharacterReviewDialog(
                 yield Button("Cancel", id="buddy-cancel")
 
     def on_mount(self) -> None:
-        super().on_mount()
         self._sync_controls()
 
     def collect_mappings(self) -> dict[str, str | None]:
@@ -511,7 +510,6 @@ class BuddyCharacterReviewDialog(
         )
 
     def on_unmount(self) -> None:
-        super().on_unmount()
         self._review_closed = True
         self._preview_generation += 1
         self._conversion = None

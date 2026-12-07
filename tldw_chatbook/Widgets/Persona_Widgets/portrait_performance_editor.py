@@ -296,21 +296,20 @@ class PortraitPerformanceEditor(Vertical):
             PersonasVisualIdentityPackWidget,
         )
 
-        keys: list[str] = list(self._saved_expressions)
         ancestor = self.parent
         while ancestor is not None:
             browsers = list(ancestor.query(PersonasVisualIdentityPackWidget))
             if browsers:
+                keys: list[str] = []
                 for browser in browsers:
                     pack = getattr(browser, "pack", None)
                     for asset in getattr(pack, "assets", ()) or ():
                         expr_key = getattr(asset, "expression_key", None)
                         if expr_key:
                             keys.append(str(expr_key))
-                break
+                self.set_saved_expressions(keys)
+                return
             ancestor = ancestor.parent
-        if keys:
-            self.set_saved_expressions(keys)
 
     def set_saved_expressions(self, expression_keys: Iterable[str]) -> None:
         """Update the saved-expression Select options while keeping current selection."""
@@ -333,17 +332,18 @@ class PortraitPerformanceEditor(Vertical):
             return
         options = self._source_options()
         valid_values = {value for _, value in options}
-        current_value = str(select.value) if select.value is not Select.BLANK else "idle"
+        current_value = str(select.value) if select.value is not Select.NULL else "idle"
         self._syncing_source = True
         try:
-            select.set_options(options)
-            if current_value in valid_values:
-                select.value = current_value
-            else:
-                select.value = "idle"
-                if isinstance(custom_input, Input):
-                    custom_input.value = "idle"
-                    custom_input.display = False
+            with select.prevent(Select.Changed):
+                select.set_options(options)
+                if current_value in valid_values:
+                    select.value = current_value
+                else:
+                    select.value = "idle"
+                    if isinstance(custom_input, Input):
+                        custom_input.value = "idle"
+                        custom_input.display = False
         finally:
             self._syncing_source = False
 
@@ -357,7 +357,7 @@ class PortraitPerformanceEditor(Vertical):
         if isinstance(select, Select) and select.value != _CUSTOM_EXPRESSION_VALUE:
             if input_value:
                 return input_value
-            return str(select.value) if select.value is not Select.BLANK else "idle"
+            return str(select.value) if select.value is not Select.NULL else "idle"
         return input_value or "idle"
 
     @on(Select.Changed, "#portrait-performance-source-select")
@@ -386,9 +386,16 @@ class PortraitPerformanceEditor(Vertical):
         self._draft = None
         self.applied = False
         self.compositing_available = False
-        self._saved_expressions = ()
         if self.is_mounted:
             self.set_saved_expressions(())
+            select = next(iter(self.query("#portrait-performance-source-select")), None)
+            custom_input = next(iter(self.query("#portrait-performance-source")), None)
+            if isinstance(select, Select):
+                with select.prevent(Select.Changed):
+                    select.value = "idle"
+            if isinstance(custom_input, Input):
+                custom_input.value = "idle"
+                custom_input.display = False
             for container in self.query(
                 "#portrait-performance-source-image, #portrait-performance-preview"
             ):
@@ -397,6 +404,8 @@ class PortraitPerformanceEditor(Vertical):
                 slots.update("")
             self.status("Draft discarded; current artwork kept.")
             self.set_busy(False)
+        else:
+            self._saved_expressions = ()
 
     def set_allowed(self, allowed: bool) -> None:
         """Expose the saved-character prerequisite; operation handlers revalidate."""

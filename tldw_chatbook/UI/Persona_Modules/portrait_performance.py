@@ -138,8 +138,8 @@ def _query_saved_expression_keys(
     seen: set[str] = set()
     for sql, params in (
         (
-            "SELECT DISTINCT state FROM character_expression_images "
-            "WHERE character_id=? AND deleted=0 ORDER BY state",
+            "SELECT DISTINCT state_id FROM character_expression_images "
+            "WHERE character_id=? AND deleted=0 ORDER BY state_id",
             (character_id,),
         ),
         (

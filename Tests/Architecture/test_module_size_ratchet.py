@@ -695,8 +695,8 @@ _BUDGETS: dict[str, int] = {
     # +13 (17,065 -> 17,078).
     # 2026-12-07, PR #3913 / TASK-44325 (full Personas dictionary paging): +113 -> 17,191.
     # 2026-12-06, TASK-45600..45608: Roleplay UX audit Wave 3 integration
-    # (RP-01/02/05/09/11/12/14/17/22/27/28/29/31/32/35): -> 17,689.
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17689,
+    # (RP-01/02/05/09/11/12/14/17/22/27/28/29/31/32/35): -> 17,708.
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17708,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a

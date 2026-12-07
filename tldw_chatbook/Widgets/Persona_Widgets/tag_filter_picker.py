@@ -77,7 +77,6 @@ class TagFilterPicker(SafeModalDismissMixin, ModalScreen[str | None]):
             yield Static("Enter to pick — Esc to cancel", classes="destination-purpose")
 
     async def on_mount(self) -> None:
-        super().on_mount()
         await self._populate(self._tags, searching=False)
 
     async def _perform_safe_cancel(self, *, source: str) -> None:
