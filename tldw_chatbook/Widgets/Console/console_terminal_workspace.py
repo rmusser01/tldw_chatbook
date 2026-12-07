@@ -168,9 +168,19 @@ def _render_lines(
                 col += run_width
                 continue
             for cell in run.cells:
-                span = max(1, cell.width)
-                if not cursor_applied and col <= cursor_col < col + span:
-                    rendered.append(cell.text or " ", style=base_style + cursor_style)
+                if (
+                    not cursor_applied
+                    and cell.width > 0
+                    and col <= cursor_col < col + cell.width
+                ):
+                    cell_cursor_style = (
+                        Style(reverse=not run.style.reverse)
+                        if cursor_style.reverse
+                        else cursor_style
+                    )
+                    rendered.append(
+                        cell.text or " ", style=base_style + cell_cursor_style
+                    )
                     cursor_applied = True
                 else:
                     rendered.append(cell.text, style=base_style)
@@ -376,6 +386,8 @@ class TerminalViewport(Static):
     def on_click(self, event: Any) -> None:
         """Return keyboard ownership to the viewport when clicked."""
         event.stop()
+        if self.history_offset > 0:
+            self.jump_live()
         self.focus_input()
 
     def on_mouse_scroll_up(self, event: Any) -> None:

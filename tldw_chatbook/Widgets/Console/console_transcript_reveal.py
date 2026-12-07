@@ -34,6 +34,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from tldw_chatbook.Chat.console_chat_models import message_dom_token
+
 from .console_transcript_fill import pace, paceable
 
 if TYPE_CHECKING:
@@ -225,7 +227,7 @@ def should_dismiss_more_menu_on_refresh(transcript: Any) -> bool:
 
 
 def scroll_selected_message_into_view(
-    transcript: Any, message_id: str, dom_token: str
+    transcript: Any, message_id: str, _dom_token: str | None = None
 ) -> None:
     """Scroll a selected message or activity row into view without re-anchoring."""
     if (
@@ -238,9 +240,9 @@ def scroll_selected_message_into_view(
     if not transcript._messages or transcript._messages[-1].id != message_id:
         transcript.release_anchor()
     for selector in (
-        f"#console-message-{dom_token}",
-        f"#console-activity-header-{dom_token}",
-        f"#console-activity-disclosure-{dom_token}",
+        f"#console-message-{message_dom_token(message_id)}",
+        f"#console-activity-header-{message_dom_token(message_id)}",
+        f"#console-activity-disclosure-{message_dom_token(message_id)}",
     ):
         matches = transcript.query(selector)
         if matches:
@@ -249,13 +251,13 @@ def scroll_selected_message_into_view(
 
 
 def focus_first_selected_action(
-    transcript: Any, message_id: str, dom_token: str, focus_fn: Any
+    transcript: Any, message_id: str, _dom_token: str | None, focus_fn: Any
 ) -> bool:
     """Focus the first enabled action button on the selected message row."""
     if not transcript.is_mounted or transcript.selected_message_id != message_id:
         return False
     for button in transcript.query(
-        f"#console-message-actions-{dom_token} ConsoleTranscriptActionButton"
+        f"#console-message-actions-{message_dom_token(message_id)} ConsoleTranscriptActionButton"
     ):
         if not button.disabled:
             focus_fn(transcript, button)
@@ -264,7 +266,7 @@ def focus_first_selected_action(
 
 
 def dispatch_overflow_delete_action(
-    transcript: Any, message_id: str, dom_token: str
+    transcript: Any, message_id: str, _dom_token: str | None = None
 ) -> bool:
     """Trigger the overflow Delete action via the synthetic Button.Pressed seam."""
     from textual.widgets import Button
@@ -290,7 +292,7 @@ def dispatch_overflow_delete_action(
             severity="warning",
         )
         return True
-    synth = Button("", id=f"console-message-action-delete-{dom_token}")
+    synth = Button("", id=f"console-message-action-delete-{message_dom_token(message_id)}")
     synth.console_action_id = "delete"
     synth.console_message_id = message_id
     transcript.post_message(Button.Pressed(synth).set_sender(transcript))

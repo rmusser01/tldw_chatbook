@@ -372,13 +372,14 @@ async def restarted_goal(stores, monkeypatch):
     )
     runtime = ConsoleRuntime(backend)
     runtime._chat_store = store
-    runtime.ensure_chat_controller(
+    controller = runtime.ensure_chat_controller(
         store=store,
         provider_gateway=gateway,
         agent_bridge=bridge,
         agent_runtime_enabled=True,
     )
     runtime.set_agent_bridge(bridge)
+    controller._confirm_project_instruction_dispatch = lambda notice: "proceed"
     co = runtime.ensure_goal_coordinator()
     await co.recover()
     return co, co.service.get(goal.id), runtime, backend, ordinary, calls
