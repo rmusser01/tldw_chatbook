@@ -47,6 +47,19 @@ failed with IndexError (4 failed); fixed, 4 passed. Both files: 64 failed unfixe
 the slow probe, not this race). Probe reverted. Other intermittents and the CI lane
 remain open.
 
+Superseded workers (PR #4039 smoke: 2 `WorkerCancelled` in artifacts_pane). A newer
+Artifacts load cancels an older one, and `host.workers.wait_for_complete()` raises
+`WorkerCancelled` for the replaced worker. `_settle_workers(host)` in
+`test_watchlists_artifacts_pane.py` waits on each worker and suppresses only
+`WorkerCancelled`, as `Tests/UI/test_console_agent_rail.py` does (TASK-42469). It
+replaces all 67 calls in artifacts_pane, artifacts_selection_in_place and
+artifacts_refresh_states. Negative control: a temporary probe test superseded one
+exclusive worker. `wait_for_complete` raised `WorkerCancelled`, `_settle_workers`
+settled it, and a worker that raised still failed `_settle_workers` with
+`WorkerFailed` (3 passed). Probe deleted. collections_screen, cold_open_layout,
+bulk_source_authoring, layout_hysteresis_probe and scoped_rebuilds still call
+`wait_for_complete` (38 sites); no cancellation has been seen there.
+
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

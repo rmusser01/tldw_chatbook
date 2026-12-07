@@ -14,6 +14,7 @@ from textual.worker import NoActiveWorker, WorkerCancelled, get_current_worker
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import DestinationHarness
+from Tests.Watchlists.test_watchlists_artifacts_pane import _settle_workers
 from tldw_chatbook.UI.Screens import watchlists_collections_screen as screen_module
 from tldw_chatbook.UI.Watchlists_Modules.artifacts_pane import (
     ArtifactsPane,
@@ -391,7 +392,7 @@ async def test_refresh_failure_preserves_screen_owned_last_good_content(monkeypa
         screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=watchlist_id)
         screen.active_section = "artifacts"
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         selected = next(
             row for row in screen._loaded_briefings if row["id"] == briefing_id
@@ -441,7 +442,7 @@ async def test_generation_failure_preserves_last_good_content_and_has_own_state(
         screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=watchlist_id)
         screen.active_section = "artifacts"
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         screen._selected_briefing = next(
             row for row in screen._loaded_briefings if row["id"] == briefing_id
         )
@@ -487,7 +488,7 @@ async def test_failed_generation_receipt_does_not_replace_readable_selection(
         screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=watchlist_id)
         screen.active_section = "artifacts"
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         screen._selected_briefing = next(
             row for row in screen._loaded_briefings if row["id"] == briefing_id
         )
@@ -535,7 +536,7 @@ async def test_durable_receipt_mismatch_retains_last_good_content(monkeypatch):
         screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=watchlist_id)
         screen.active_section = "artifacts"
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         screen._selected_briefing = next(
             row for row in screen._loaded_briefings if row["id"] == briefing_id
         )
@@ -584,7 +585,7 @@ async def test_accepted_missing_receipt_retries_its_exact_id(
         screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=watchlist_id)
         screen.active_section = "artifacts"
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         screen._selected_briefing = next(
             row for row in screen._loaded_briefings if row["id"] == last_good_id
         )
@@ -667,7 +668,7 @@ async def test_coordinated_briefing_follow_releases_ui_when_receipt_stays_genera
         screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=watchlist_id)
         screen.active_section = "artifacts"
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         reload_groups: list[str | None] = []
 
         async def record_reload_group(**_kwargs):
@@ -735,7 +736,7 @@ async def test_coordinated_failed_receipt_shows_the_generation_failed_state(
         screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=watchlist_id)
         screen.active_section = "artifacts"
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         screen._selected_briefing = next(
             row for row in screen._loaded_briefings if row["id"] == briefing_id
         )
@@ -785,7 +786,7 @@ async def test_generation_completion_does_not_publish_into_a_new_watchlist_scope
         )
         screen.active_section = "artifacts"
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         entered = asyncio.Event()
         release = asyncio.Event()
 
@@ -871,7 +872,7 @@ async def test_scope_change_does_not_suppress_generation_cancellation(monkeypatc
         )
         screen.active_section = "artifacts"
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         entered = asyncio.Event()
 
         async def wait_forever(*_args, **_kwargs):
@@ -905,7 +906,7 @@ async def test_citation_resolution_failure_retains_last_good_citations(monkeypat
         screen.tree_scope = TreeScope(kind="watchlist", watchlist_id=watchlist_id)
         screen.active_section = "artifacts"
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         screen._selected_briefing = next(
             row for row in screen._loaded_briefings if row["id"] == briefing_id
         )

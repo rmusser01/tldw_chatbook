@@ -28,6 +28,7 @@ from textual.coordinate import Coordinate
 from textual.widgets import Button, DataTable, Static
 
 from Tests.Watchlists.test_watchlists_artifacts_pane import (
+    _settle_workers,
     _briefing_rows,
     _build_test_app,
     _open_artifacts,
@@ -69,7 +70,7 @@ def _seed_briefings(app, watchlist_id: int, *, count: int, citation_id=None):
 async def _settle(pilot, host) -> None:
     """Let the selection's own `wl-briefings-load` worker land completely."""
     await pilot.pause(0.05)
-    await host.workers.wait_for_complete()
+    await _settle_workers(host)
     await pilot.pause(0.05)
 
 
