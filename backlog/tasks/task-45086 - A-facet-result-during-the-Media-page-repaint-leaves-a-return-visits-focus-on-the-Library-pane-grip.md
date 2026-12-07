@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-04T17:23:00Z'
-updated_date: '2026-12-05T06:00:00Z'
+updated_date: '2026-12-07T00:30:00Z'
 labels:
   - library
   - focus
@@ -39,6 +39,7 @@ Found by the TASK-43527 and TASK-43528 sessions (2026-12-03 and 2026-12-04), whi
 - [x] #3 A Media sync that names a control of its own still replaces a queued follow-up; tests pin both halves and each fails under its own mutant
 - [x] #4 The three resident-Media cases of the rail-switch first-row test pass in repeated runs under parallel load, compared with unchanged code in interleaved rounds with the load recorded
 - [x] #5 No timeout is lengthened, no retry is added and no test node is skipped
+- [x] #6 The every-route resume walk clears focus only after the route it selected has finished arriving, so a landing still owed when the row is selected (Prompts' sort control, Notes' filter, Media's empty-page Import) cannot fail its set-up; compared with the current walk in interleaved rounds under parallel load with the load recorded, and still failing when route entries never land
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -50,6 +51,7 @@ Found by the TASK-43527 and TASK-43528 sessions (2026-12-03 and 2026-12-04), whi
 4. Pin it in `Tests/UI/test_library_rail_switch_keeps_reader_and_note.py`: the forced order (red on unchanged code), and each half of the seam (the armed entry's sync joins a queued follow-up; a sync with a control of its own still replaces it). One mutant run per condition.
 5. Compare the three resident-Media cases with unchanged code in interleaved rounds, with the CPU load sampled, and read the histories of the failures on unchanged code against the forced one.
 6. Run the rail-switch file, the test files that reach a Media browse sync, `Tests/Architecture`, ruff and preflight. Size-ratchet rows by the exact growth. Notes, lesson, criteria.
+7. (2026-12-06, after CI failed the every-route resume walk on 34dc24ee7f; the owner chose to fix it in this pull request.) Check whether this change acts in the failing group, compare the walk on the CI-like trees with and without it, snapshot what is in flight when the walk clears focus, make the walk wait for that, and compare the old and new walk in alternating rounds, with a negative control.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -117,8 +119,29 @@ Unchanged code: 21 of 432. The fix: 0 of 432. The load was not the same in every
 - **Lint and preflight on 5bb9c5f893.** `ruff check tldw_chatbook --select F` and `Tests/lint/ruff_gate.py` pass with ruff 0.16.6 (the gate takes `ruff` from PATH; with this machine's global 0.4.5 it reports rules the baseline does not know). `./scripts/preflight.sh`: 12 of 13, the same local-only Mermaid check.
 - **Not run again on 5bb9c5f893:** the covering run of the 72 Media test files and the whole `Tests/Architecture` directory.
 - **On pull request 3993's next head (this branch's base now, 69f14e9090, 2026-12-05).** Between 5bb9c5f893 and 69f14e9090 pull request 3985's review pass 5 added two key cases to the rail-switch file (`test_a_key_that_leaves_focus_nowhere_is_followed_by_the_late_landing[empty|failed]`) and reworded one comment in `library_media_controller.py`; no other product line changed. The four commits rebased without a conflict, all patch-identical. Unchanged product code fails the forced-order test and the armed-entry pin, the two mutants that never ask fail the same two, the mutant that always composes fails the own-control pin only, and the fix passes all three. The rail-switch file, serially: 55 of 55. One pair of the three cases at six processes with the event plugin, six repeats per process: unchanged code 13 of 108, all on the grip (CPU median 19 %, 3 to 37); the fix 0 of 108 (20 %, 2 to 38). All 13 histories hold the step-4 replacement, after the grip reset and before the grip's focus event disarms the entry. Pull request 3985's two new key cases, one pair at four processes, six repeats: 48 of 48 on unchanged code (CPU median 20 %) and 48 of 48 with the fix (22 %). `library_media_controller.py` measures 11260 against its row of 11260; the size-row, lint and preflight results are as on 5bb9c5f893, with the same seven dev rows failing and the same local-only Mermaid check. Not run on this base either: the covering run and the whole `Tests/Architecture` directory.
+- **Replayed by the owner onto pull request 3993's head c3e8b82049 (2026-12-06).** The owner force-pushed these five commits, patch-identical, onto c3e8b82049 (pull request 3993's review fix, on pull request 3985's 8174e6e23b, on dev de9ca3f02b) as 34dc24ee7f, and armed it. Dev's seven stale size rows had been fixed by pull request 3973 and passed.
 
-**Status.** All five criteria are met on Windows, on the first base, on 5bb9c5f893 and on the present base 69f14e9090. The task is left In Progress: nothing has run on Linux yet.
+**The every-route resume walk (criterion 6, 2026-12-06).** CI's run on 34dc24ee7f (merged with dev 280c422607) failed one node, `Tests/UI/test_library_resume_focus_every_route.py::test_every_library_route_lands_its_entry_or_own_row[0]`, in its set-up: `_clear_focus` reported "a parked restore re-landed focus on 'library-prompts-sort'". The walk selects each rail row, disarms the list entry, clears focus and asserts that nothing lands again, then opens and closes F1 and judges where the resume lands. Pull requests 3985 and 3993 passed it at their heads, and no other failed run of that workflow since 2026-12-03 failed it.
+- **Not this change in that group.** A probe counting the Media syncs that ask to compose found no Media sync at all in groups 0, 2 and 3, three composing calls in group 1, and two in the forced-order test (the positive control). The walk imports nothing this branch changes.
+- **But this change makes Media reach the same set-up race.** Local merges with dev 984335b29e (pull request 3993 + dev, and this branch + dev, built with `git merge-tree`, not pushed), two alternating pairs at three processes, two repeats: the walk failed 5 of 48 without this change, all in group 3 on `library-notes-filter`, and 12 of 48 with it, 9 in group 3 and 3 in group 1 on `library-media-empty-import` (CPU median 38 and 39 %). The Media one is the rail press's owed first-row landing (TASK-43528: owed until the user's own input withdraws it). On the walk's empty library it arms the entry, which lands Import. The walk's disarm and clear are code, not input, so the landing still arrives after the clear. Before this change the facet sync's dead re-request replaced it: the drop this task removes.
+- **What was in flight at each clear.** A probe snapshotting state at every `_clear_focus` caught two failures: Prompts' page load still running (`library-prompt-browse`, status `loading`) and Notes' trash load still running (`library_notes_trash`, with the Notes canvas holding a follow-up). In every other clear nothing was running and no canvas held a follow-up, except once on Skills, which passed.
+- **Change.** `_walk_routes` now waits, after a row is selected and before the disarm and the clear, until `_route_settled`: no list entry armed, no unfinished worker, and no widget holding a post-recompose follow-up. `_clear_focus` is unchanged and still fails closed on anything that lands after that. The wait is `_until` with its existing 15 s; no timeout lengthened, no retry, no node skipped.
+- **Old and new walk in alternating rounds** on this branch + dev 984335b29e, the four nodes, two repeats per process. One process per side at six processes failed at boot with `RecoveryRequired: raw_resources_not_retired`, before any Library code ran (old 6 nodes, new 4); those nodes are left out of the counts.
+
+| Pair | Walk | Processes | Focus re-landed | CPU % median (min to max) |
+| --- | --- | --- | --- | --- |
+| 1 | current | 3 | 1 of 24 (Notes) | 18 (4 to 43) |
+| 1 | waits for its route | 3 | 0 of 24 | 19 (7 to 57) |
+| 2 | current | 3 | 1 of 24 (Notes) | 18 (8 to 43) |
+| 2 | waits for its route | 3 | 0 of 24 | 18 (4 to 41) |
+| 3 | current | 6 | 3 of 42 (Notes) | 33 (9 to 45) |
+| 3 | waits for its route | 6 | 0 of 44 | 31 (6 to 43) |
+
+  The current walk: 5 of 90. The new walk: 0 of 92. Rounds take about 3 % longer with the wait (186 to 193 s against 177 to 186 s per process at three processes).
+- **Negative control.** With `_land_route_entry` returning False at once (no route entry ever lands), the new walk fails all four nodes and names each miss (for example `(hub): 'library-rail-collapse' is rail chrome`).
+- **Other checks.** The whole walk file on this branch + dev: 14 of 14. `ruff check` and `Tests/lint/ruff_gate.py` pass with ruff 0.16.6; `ruff format --check` reports the same 20 lines on the file before and after this change, none of them changed here. `./scripts/preflight.sh`: 12 of 13, the same local-only Mermaid check. The walk's nodes are unchanged in `scripts/ui_pr_gate_census.txt`.
+
+**Status.** All six criteria are met on Windows: the first five on the first base, on 5bb9c5f893 and on 69f14e9090, the sixth on 34dc24ee7f merged with dev 984335b29e. The task is left In Progress: nothing has run on Linux yet.
 
 **Other checks.**
 - Covering run: the 72 test files that name a Media browse seam (the rail's Media row, `library-media-row`, `library-media-canvas`, the browse controller or its sync), eight xdist workers, fixed tree, CPU median 46 %: 2,524 passed, 819 failed, 3 skipped. Most of the failures are `RecoveryRequired: raw_source_selection_changed`, which tests without the profile marker raise in a multi-file run before any Library code. All 819 nodes were then rerun with the two product files as the base commit has them: 801 failed there too. The 18 that did not were rerun on both trees, three alternating rounds at four workers: 27 failures with the fix and 26 without, the same count per node for 16 of them. `test_library_phase_c_switch_residency.py::test_library_rail_mode_switch_does_not_rebuild_the_screen` failed 1 of 3 with the fix and 2 of 3 without. `test_library_media_reader_match_nav_t22209.py::test_multi_megabyte_document_match_navigation_timings` failed 3 of 3 and 1 of 3; it reads `#library-media-reader-find` right after the reader's session settles and fails with `NoMatches` on both trees. Alone, in six alternating pairs, it failed 2 of 6 with the fix and 3 of 6 without.
@@ -133,5 +156,5 @@ Unchanged code: 21 of 432. The fix: 0 of 432. The load was not the same in every
 - Two more follow-ups in the same queue are tied to the entry's generation and still replace. Neither was run. `_sync_library_canvas` queues its own armed re-request with `queue_after_recompose` when the sync has no other follow-up (a Conversations, Prompts or Skills sync without a `then`). The Media exact-return branch (`arm_exact_return`) passes a generation-guarded `then` too; it clears focus first, so the reset that ends this task's entry has no row to remove there.
 - With the fix, a follow-up queued before an armed entry's sync now runs after the entry's re-request where it used to be dropped. In the flows read (a rail press, the deep-link Back, a bulk delete or undo that arms the entry) that follow-up is the first-row request or a default restore, and the first-row request keeps TASK-43528's guard. The covering run above is the check that nothing else relied on the drop.
 
-**Files.** `tldw_chatbook/UI/Library_Modules/canvas_sync.py`, `tldw_chatbook/UI/Library_Modules/library_media_controller.py`, `Tests/UI/test_library_rail_switch_keeps_reader_and_note.py`, `Tests/Architecture/test_library_modules_size_ratchet.py`, `Tests/Architecture/test_module_size_ratchet.py`, `backlog/docs/lessons-textual.md`, this file.
+**Files.** `tldw_chatbook/UI/Library_Modules/canvas_sync.py`, `tldw_chatbook/UI/Library_Modules/library_media_controller.py`, `Tests/UI/test_library_rail_switch_keeps_reader_and_note.py`, `Tests/UI/test_library_resume_focus_every_route.py`, `Tests/Architecture/test_library_modules_size_ratchet.py`, `Tests/Architecture/test_module_size_ratchet.py`, `backlog/docs/lessons-textual.md`, this file.
 <!-- SECTION:NOTES:END -->
