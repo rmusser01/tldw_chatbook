@@ -851,8 +851,6 @@ MainNavigationBar .nav-overflow-hint:focus {
 /* ===== WIDGET: LibraryScreen (UI/Screens/library_screen.py) ===== */
 
 
-
-
 LibraryScreen #library-contract-grid {
     height: 1fr;
     min-height: 20;
@@ -925,7 +923,6 @@ LibraryScreen .library-hub-spacer {
     height: 1;
     min-height: 1;
 }
-
 
 LibraryScreen .library-hub-meta {
     color: $text-muted;
@@ -1023,7 +1020,6 @@ LibraryScreen #library-notes-create-viewport {
     overflow-x: hidden;
 }
 
-
 LibraryScreen #library-note-preview-region {
     margin: 0 0 1 0;
     border: solid $surface-lighten-1;
@@ -1034,7 +1030,6 @@ LibraryScreen #library-note-preview-region {
 LibraryScreen #library-note-context-region {
     border: solid $surface-lighten-1;
 }
-
 
 LibraryScreen #library-note-preview-region:focus,
 LibraryScreen #library-note-context-region:focus {
@@ -1314,7 +1309,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-re
     margin: 0;
 }
 
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-meta {
     height: auto;
     min-height: 1;
@@ -1436,7 +1430,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-loading-vi
     overflow-y: auto;
     overflow-x: hidden;
 }
-
 
 LibraryScreen #library-media-workbench {
     width: 100%;
