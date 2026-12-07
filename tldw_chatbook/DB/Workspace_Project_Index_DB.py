@@ -348,7 +348,10 @@ class WorkspaceProjectIndexDB(SQLiteStoreKernel):
                     ):
                         raise ValueError("index_cache_permissions")
             return connect_private_sqlite(
-                OWNER_ID, self.db_path, read_only=True, must_exist=True
+                "db.workspace_project_index",
+                self.db_path,
+                read_only=True,
+                must_exist=True,
             )
         return super()._open_connection()
 
