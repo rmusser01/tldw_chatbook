@@ -2958,8 +2958,8 @@ class LibraryIngestQueueMixin:
         executor = getattr(self, "_local_stt_executor", None)
         job = self.library_ingest_jobs.get_job(job_id)
         if binding is None:
-            from .UI.Library_Modules.library_safety_helpers import cancel_non_stt_local_ingest_job
-            return cancel_non_stt_local_ingest_job(self, job_id)
+            from .UI.Library_Modules.library_safety_helpers import cancel_local_ingest_job_in_registry
+            return cancel_local_ingest_job_in_registry(self.library_ingest_jobs, getattr(self, "_ingest_parsed_payloads", None), self._top_up_ingest_parse_pool, job_id)
         if binding[0] <= 0 or executor is None or job is None or job.state is not IngestJobState.PARSING:
             return False
         if not executor.cancel(binding[1]):
@@ -3258,10 +3258,6 @@ class LibraryIngestQueueMixin:
         executor = getattr(self, "_local_stt_executor", None)
         if executor is None or not executor.retiring:
             self._top_up_ingest_parse_pool()
-
-    def cancel_local_ingest_job(self, job_id: str) -> bool:
-        from .UI.Library_Modules.library_safety_helpers import cancel_local_ingest_job_in_registry
-        return cancel_local_ingest_job_in_registry(getattr(self, "library_ingest_jobs", None), getattr(self, "_ingest_parsed_payloads", None), self._top_up_ingest_parse_pool, job_id)
 
     def _top_up_ingest_parse_pool(self) -> None:
         """Submit ``QUEUED`` jobs to the parse pool up to the worker cap.
