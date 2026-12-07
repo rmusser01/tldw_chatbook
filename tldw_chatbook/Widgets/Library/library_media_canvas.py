@@ -1473,14 +1473,10 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                     classes="library-media-action-reason",
                     markup=False,
                 )
-                bulk_reason_line.styles.visibility = (
-                    "visible"
-                    if (
-                        self.canvas.selected_count == 0
-                        and rendered_count > 0
-                        and not bulk_list_failed
-                    )
-                    else "hidden"
+                bulk_reason_line.display = (
+                    self.canvas.selected_count == 0
+                    and rendered_count > 0
+                    and not bulk_list_failed
                 )
                 yield bulk_reason_line
                 # task-28007 AC#4: Analyze gets its own row -- see

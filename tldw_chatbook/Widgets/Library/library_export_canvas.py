@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from textual.app import ComposeResult
-from textual.containers import VerticalScroll
+from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, Input, Static
+
+from tldw_chatbook.Library.library_export_scope import ExportScope
 
 from tldw_chatbook.Library.library_export_state import (
     CHOOSE_DESTINATION_COPY,
@@ -110,11 +112,41 @@ class LibraryExportCanvas(PostRecomposeCallback, VerticalScroll):
             classes="destination-section",
             markup=False,
         )
+        with Horizontal(id="library-export-scope-switcher", classes="ds-toolbar"):
+            for scope_kind, inactive_label, active_label in (
+                ("everything", "Everything", "✓ Everything"),
+                ("media", "Media", "✓ Media"),
+                ("conversations", "Conversations", "✓ Conversations"),
+                ("notes", "Notes", "✓ Notes"),
+                ("prompts", "Prompts", "✓ Prompts"),
+            ):
+                active = state.scope.kind == scope_kind and not state.scope.ids
+                btn = Button(
+                    active_label if active else inactive_label,
+                    id=f"library-export-scope-{scope_kind}",
+                    classes=(
+                        "library-canvas-action library-export-scope-choice is-active"
+                        if active
+                        else "library-canvas-action library-export-scope-choice"
+                    ),
+                    compact=True,
+                    disabled=bool(state.running),
+                )
+                btn.export_scope_kind = scope_kind
+                yield btn
         yield Static(
             state.scope_line,
             id="library-export-scope-line",
             markup=False,
         )
+        exclusion_note = Static(
+            "Skills, Collections, and Artifacts are exported separately from their own views.",
+            id="library-export-exclusion-note",
+            classes="library-export-quiet-line",
+            markup=False,
+        )
+        exclusion_note.display = state.scope.kind == "everything"
+        yield exclusion_note
         # Always composed (display-toggled, never conditionally yielded):
         # the empty-scope helper is the one widget whose presence can
         # change when the counts worker lands, and counts landing must
@@ -130,12 +162,14 @@ class LibraryExportCanvas(PostRecomposeCallback, VerticalScroll):
         )
         empty_line.display = bool(state.empty_scope_line)
         yield empty_line
+        yield Static("Export name", classes="form-label", markup=False)
         yield Input(
             value=state.name,
             placeholder="Export name",
             id="library-export-name",
             classes="library-export-field",
         )
+        yield Static("Description (optional)", classes="form-label", markup=False)
         yield Input(
             value=state.description,
             placeholder="Description (optional)",
@@ -263,3 +297,15 @@ class LibraryExportCanvas(PostRecomposeCallback, VerticalScroll):
         )
         cancel_button.display = bool(state.running)
         yield cancel_button
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Handle in-place Export scope switching without re-navigating (LIB-25)."""
+        scope_kind = getattr(event.button, "export_scope_kind", None)
+        if not scope_kind or self.state.running:
+            return
+        event.stop()
+        if scope_kind == self.state.scope.kind and not self.state.scope.ids:
+            return
+        opener = getattr(self.screen, "_open_library_export_canvas", None)
+        if callable(opener):
+            self.screen.run_worker(opener(ExportScope(scope_kind)), exclusive=False)

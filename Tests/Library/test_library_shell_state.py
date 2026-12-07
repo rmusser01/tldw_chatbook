@@ -152,7 +152,7 @@ def test_jargon_rows_carry_plain_language_subtitles():
     assert subtitles["browse-media"] == "your files"
     assert subtitles[LIBRARY_ROW_BROWSE_PROMPTS] == "reuse"
     assert subtitles[LIBRARY_ROW_BROWSE_SKILLS] == "AI add-ons"
-    assert subtitles["browse-collections"] == "saved captures"
+    assert subtitles["browse-collections"] == "captures"
     assert subtitles["browse-search"] == "find all"
     # Plain-language rows carry no gloss.
     assert subtitles["browse-conversations"] == ""

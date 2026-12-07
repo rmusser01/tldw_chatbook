@@ -279,7 +279,9 @@ def library_disabled_action_label(
         above for why (task-32549).
     """
     if disabled:
-        return f"{LIBRARY_DISABLED_ACTION_MARKER} {label}"
+        from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
+
+        return f"{resolve_glyph(LIBRARY_DISABLED_ACTION_MARKER)} {label}"
     return f"{LIBRARY_ACTION_LABEL_PAD}{label}" if align else label
 
 
@@ -619,7 +621,7 @@ def build_library_shell_state(
             count=state.collections_count,
             count_known=state.collections_known,
             count_display=" (—)" if state.collections_count_unavailable else "",
-            subtitle="saved captures",
+            subtitle="captures",
             # Collections' authority-qualified capture count is fetched lazily
             # on first canvas
             # visit), unlike every other counts_loading row -- flagging it

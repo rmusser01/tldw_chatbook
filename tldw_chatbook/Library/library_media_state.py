@@ -1417,7 +1417,7 @@ def _secondary_text(
         # When no type, return 'media' regardless of age
         text = "media"
     if analysed:
-        text = f"{text} · analysed"
+        text = f"{text} · analyzed"
     if keyword:
         # ``chop_cells`` cuts by CELLS, so a wide character costs the two
         # cells it actually paints and a ZWJ emoji cluster is never split

@@ -106,11 +106,12 @@ class LibraryConversationsCanvas(
                     compact=True,
                     disabled=not self.canvas.undo_available,
                 )
-                yield Button(
-                    "View archived",
-                    id="library-conversations-view-archived",
-                    compact=True,
-                )
+                if self.canvas.archive_scope != "archived" and "archived" in self.canvas.receipt_copy.lower():
+                    yield Button(
+                        "View archived",
+                        id="library-conversations-view-archived",
+                        compact=True,
+                    )
         if (
             pager is not None
             and title_count == 0
@@ -148,39 +149,42 @@ class LibraryConversationsCanvas(
             stale_action_reason = (
                 pager.status_copy if pager is not None else self.canvas.status_copy
             )
-        export_btn = Button(
-            library_disabled_action_label("Export…", actions_disabled),
-            id="library-conversations-export",
-            classes="library-canvas-action",
-            compact=True,
-        )
-        export_btn.disabled = actions_disabled
-        export_btn.display = not select_mode
-        if actions_disabled:
-            export_btn.tooltip = stale_action_reason
-        yield export_btn
-        # Disable only when nothing to select AND not already in select mode --
-        # in select mode "Done" must stay pressable so the user can always exit,
-        # even if the rows dropped to zero (e.g. a background snapshot refresh).
-        select_disabled = actions_disabled or (rendered_count == 0 and not select_mode)
-        select_btn = Button(
-            # task-4023 AC#1 (RC-07): disabled carries the non-colour "○"
-            # marker; the F-018 reason tooltip below says why.
-            library_disabled_action_label(
-                "Done" if select_mode else "Select", select_disabled
-            ),
-            id="library-conversations-select-toggle",
-            classes="library-canvas-action",
-            compact=True,
-        )
-        select_btn.disabled = select_disabled
-        if select_disabled:
-            select_btn.tooltip = (
-                stale_action_reason
-                if actions_disabled
-                else LIBRARY_SELECT_TOGGLE_DISABLED_TOOLTIP
+        with Horizontal(
+            id="library-conversations-primary-actions", classes="ds-toolbar"
+        ):
+            export_btn = Button(
+                library_disabled_action_label("Export…", actions_disabled),
+                id="library-conversations-export",
+                classes="library-canvas-action",
+                compact=True,
             )
-        yield select_btn
+            export_btn.disabled = actions_disabled
+            export_btn.display = not select_mode
+            if actions_disabled:
+                export_btn.tooltip = stale_action_reason
+            yield export_btn
+            # Disable only when nothing to select AND not already in select mode --
+            # in select mode "Done" must stay pressable so the user can always exit,
+            # even if the rows dropped to zero (e.g. a background snapshot refresh).
+            select_disabled = actions_disabled or (rendered_count == 0 and not select_mode)
+            select_btn = Button(
+                # task-4023 AC#1 (RC-07): disabled carries the non-colour "○"
+                # marker; the F-018 reason tooltip below says why.
+                library_disabled_action_label(
+                    "Done" if select_mode else "Select", select_disabled
+                ),
+                id="library-conversations-select-toggle",
+                classes="library-canvas-action",
+                compact=True,
+            )
+            select_btn.disabled = select_disabled
+            if select_disabled:
+                select_btn.tooltip = (
+                    stale_action_reason
+                    if actions_disabled
+                    else LIBRARY_SELECT_TOGGLE_DISABLED_TOOLTIP
+                )
+            yield select_btn
         if select_mode:
             # task-32042 (critique #7 P1): parity with the Media canvas's
             # select toolbar (task-30043). A single ds-toolbar row of four
@@ -263,18 +267,24 @@ class LibraryConversationsCanvas(
                 yield export_selected
 
             with Horizontal(classes="ds-toolbar"):
-                yield Button(
-                    "Archive selected",
+                archive_btn = Button(
+                    library_disabled_action_label("Archive selected", export_disabled),
                     id="library-conversations-archive-selected",
+                    classes="library-canvas-action",
                     compact=True,
                     disabled=export_disabled,
                 )
-                yield Button(
-                    "Restore selected",
+                archive_btn.display = self.canvas.archive_scope != "archived"
+                yield archive_btn
+                restore_btn = Button(
+                    library_disabled_action_label("Restore selected", export_disabled),
                     id="library-conversations-restore-selected",
+                    classes="library-canvas-action",
                     compact=True,
                     disabled=export_disabled,
                 )
+                restore_btn.display = self.canvas.archive_scope != "active"
+                yield restore_btn
 
         # task-2859 item 1: the filter box now renders ABOVE the empty-state/
         # status text, matching Notes/Prompts (title -> filter -> toolbar ->
@@ -405,7 +415,7 @@ class LibraryConversationsCanvas(
                 yield previous
                 if pager is not None and pager.retry_visible:
                     yield Button(
-                        "Try again",
+                        "Retry",
                         id="library-conversations-retry",
                         classes="library-canvas-action",
                         compact=True,

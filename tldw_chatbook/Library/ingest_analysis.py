@@ -224,8 +224,8 @@ def resolve_ingest_analysis_provider(
             short_reason=NO_ANALYSIS_PROVIDER_REASON,
             hint=(
                 "Analyze after import is on, but no analysis provider is "
-                "configured — imports will run without analysis. Set "
-                "provider under [analysis_defaults] in your config."
+                "configured — imports will run without analysis. Set a "
+                "provider in Settings ▸ Providers & Models."
             ),
         )
 
@@ -248,8 +248,8 @@ def resolve_ingest_analysis_provider(
                 hint=(
                     f"Analyze after import is on, but provider '{provider}' "
                     "is not supported for ingest analysis — imports will run "
-                    "without analysis. Set a chat-capable provider under "
-                    "[analysis_defaults] in your config."
+                    "without analysis. Set a chat-capable provider in "
+                    "Settings ▸ Providers & Models."
                 ),
             )
         return IngestAnalysisResolution(

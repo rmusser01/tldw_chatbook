@@ -372,30 +372,22 @@ LIBRARY_RAG_ANSWERABLE_RETRIEVAL_STATUSES = frozenset({"ready", "empty"})
 
 LIBRARY_STUDY_HANDOFF_MODES = {
     "study": {
-        # "header" mirrors the rail row title that opens this canvas
-        # (LibraryRailRow "Study decks", library_shell_state.py) so the
-        # canvas doesn't restate the mode name a second, differently-worded
-        # way (L3b Task 8/9 follow-up: UX wave C/D, handoff copy
-        # consolidation).
         "header": "Study decks",
         "action_label": "Study Dashboard",
-        # UX wave L2: the button reads as a verb ("Continue in Study")
-        # instead of restating the destination's own name -- action_label
-        # still backs the header/purpose/recovery copy below.
-        "button_label": "Continue in Study",
+        "button_label": "Open Study decks",
         "purpose": "Plan study decks from Library sources.",
     },
     "flashcards": {
         "header": "Flashcards",
         "action_label": "Flashcards",
-        "button_label": "Continue in Study",
-        "purpose": "Generate or review cards from Library sources.",
+        "button_label": "Open Flashcards",
+        "purpose": "Review or create flashcards in Study.",
     },
     "quizzes": {
         "header": "Quizzes",
         "action_label": "Quizzes",
-        "button_label": "Continue in Study",
-        "purpose": "Generate or resume quizzes from Library sources.",
+        "button_label": "Open Quizzes",
+        "purpose": "Review or resume quizzes in Study.",
     },
 }
 
@@ -466,6 +458,8 @@ LIBRARY_NAV_MODE_TO_ROW_ID = {
     "skills": LIBRARY_ROW_BROWSE_SKILLS,
     "media": LIBRARY_ROW_BROWSE_MEDIA,
     "study": LIBRARY_ROW_CREATE_STUDY,
+    "flashcards": LIBRARY_ROW_CREATE_FLASHCARDS,
+    "quizzes": LIBRARY_ROW_CREATE_QUIZZES,
 }
 
 #: task-4023 AC#7: the three Study staging (handoff) rows -- the surfaces

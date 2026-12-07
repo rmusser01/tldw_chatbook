@@ -2068,16 +2068,28 @@ class ConsolePromptsController:
         store = self._ensure_console_chat_store()
         session_id = store.active_session_id
         composer = self._console_composer_or_none()
-        if session_id != application.target_session_id or composer is None:
+        initial_handoff = (
+            destination == "append_active"
+            and application.target_session_id == "__initial__"
+        )
+        if (
+            (not initial_handoff and session_id != application.target_session_id)
+            or session_id is None
+            or composer is None
+        ):
             self._warn_prompt_application(stale_copy)
             return False
         settings = store.session_settings(session_id)
         if settings is None:
             self._warn_prompt_application(stale_copy)
             return False
-        if application.apply_system and (
-            fingerprint_system_text(str(settings.system_prompt or ""))
-            != application.system_fingerprint
+        if (
+            application.apply_system
+            and application.system_fingerprint is not None
+            and (
+                fingerprint_system_text(str(settings.system_prompt or ""))
+                != application.system_fingerprint
+            )
         ):
             self._warn_prompt_application(stale_copy)
             return False
@@ -2329,11 +2341,30 @@ class ConsolePromptsController:
 
         if type(application) is ConsoleMixinEnableRequest:
             store = self._ensure_console_chat_store()
+            if application.target_session_id == "__initial__":
+                live = self.console_prompt_target_projection()
+                if (
+                    live is None
+                    or live.target_incarnation_id is None
+                    or live.preference_revision is None
+                ):
+                    handoffs.acknowledge(claim)
+                    self._warn_prompt_application(
+                        "Console chat is not ready yet. Please retry Enable in current chat."
+                    )
+                    return
+                resolved_session_id = live.target_session_id
+                resolved_incarnation_id = live.target_incarnation_id
+                resolved_revision = live.preference_revision
+            else:
+                resolved_session_id = application.target_session_id
+                resolved_incarnation_id = application.target_incarnation_id
+                resolved_revision = application.preference_revision
 
             def is_current():
                 return (
                     handoffs.is_current_claim(claim)
-                    and store.active_session_id == application.target_session_id
+                    and store.active_session_id == resolved_session_id
                     and self._screen.is_mounted
                     and self._screen.is_active
                     and not application.is_expired(now_monotonic=time.monotonic())
@@ -2341,10 +2372,10 @@ class ConsolePromptsController:
 
             try:
                 await self._mixin_service().enable_reference(
-                    application.target_session_id,
+                    resolved_session_id,
                     source=application.source,
-                    target_incarnation_id=application.target_incarnation_id,
-                    expected_revision=application.preference_revision,
+                    target_incarnation_id=resolved_incarnation_id,
+                    expected_revision=resolved_revision,
                     expected_source_fences=application.source_fences,
                     is_current=is_current,
                 )

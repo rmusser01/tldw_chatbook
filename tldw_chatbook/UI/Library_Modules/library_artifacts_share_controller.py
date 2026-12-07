@@ -30,19 +30,19 @@ class _ShareStrip(Horizontal):
         self.display = False
 
     def compose(self) -> ComposeResult:
-        yield Static(
-            "",
-            id="library-artifacts-share-status",
-            classes="status-label",
-            markup=False,
-        )
-        yield Button(
-            "Manage", id="library-artifacts-share-manage", classes="action-button"
-        )
+        yield Static("", id="library-artifacts-share-status", classes="status-label", markup=False)
+        yield Button("Copy URL", id="library-artifacts-share-copy-url", classes="action-button")
+        yield Button("Manage", id="library-artifacts-share-manage", classes="action-button")
         yield Button("Stop", id="library-artifacts-share-stop", classes="action-button")
 
     def on_mount(self) -> None:
         self.owner.refresh_status()
+
+    @on(Button.Pressed, "#library-artifacts-share-copy-url")
+    def copy_url(self, event: Button.Pressed) -> None:
+        event.stop()
+        from .library_safety_helpers import copy_artifact_share_strip_url
+        copy_artifact_share_strip_url(self)
 
     @on(Button.Pressed, "#library-artifacts-share-manage")
     def manage(self, event: Button.Pressed) -> None:
@@ -163,11 +163,8 @@ class LibraryArtifactsShareController:
             return
         if getattr(self._owner, "artifact_share_controller", None) is not controller:
             return
-        notice = (
-            f"Sharing {status.artifact_count} Chatbooks. Starting a new share replaces the current share."
-            if status
-            else None
-        )
+        from .library_safety_helpers import format_artifact_share_count
+        notice = f"{format_artifact_share_count(status.artifact_count)}. Starting a new share replaces the current share." if status else None
         dialog = ArtifactShareDialog(records, active_share_notice=notice)
         # The modal itself suspends Library: result ownership is distinct from
         # the now-invalid pending presentation generation.
@@ -293,15 +290,8 @@ class LibraryArtifactsShareController:
     def _render_status(self, status: ShareStatus | None) -> None:
         if self._strip is None or not self._strip.is_mounted:
             return
-        self._strip.display = status is not None
-        description = ""
-        if status is not None:
-            description = " · ".join(
-                (f"Sharing {status.artifact_count} Chatbooks", *status.urls)
-            )
-        self._strip.query_one("#library-artifacts-share-status", Static).update(
-            description
-        )
+        from .library_safety_helpers import render_artifact_share_strip
+        render_artifact_share_strip(self._strip, status)
 
     def stop_share(self) -> None:
         """Stop the app's current share without changing Library selection."""

@@ -531,9 +531,7 @@ def _apply_library_row_toggle(
             # painting nothing, so rows never move.
             bulk_reason = screen.query("#library-media-select-bulk-reason")
             if bulk_reason:
-                bulk_reason.first().styles.visibility = (
-                    "hidden" if selection.count else "visible"
-                )
+                bulk_reason.first().display = not bool(selection.count)
             # task-28007 AC#4: same in-place flip for "Analyze", with the
             # provider gate still outranking the count -- an unready
             # provider keeps the action off wearing its own reason, however
