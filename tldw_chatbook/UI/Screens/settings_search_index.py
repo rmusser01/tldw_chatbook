@@ -490,7 +490,7 @@ def build_field_search_index() -> None:
                     "settings-console-os-notifications-needs-approval",
                     "Notify needs approval",
                 ),
-                # ADR-361: Console audio notifications section (15 persisted settings).
+                # ADR-375: Console audio notifications section (15 persisted settings).
                 ("settings-console-audio-notifications-enabled", "Audio notifications"),
                 (
                     "settings-console-audio-notifications-enabled",
@@ -547,6 +547,10 @@ def build_field_search_index() -> None:
                 (
                     "settings-console-audio-notifications-custom-needs-approval",
                     "Approval needed custom sound",
+                ),
+                (
+                    "settings-console-audio-notifications-test-kind",
+                    "Preview event",
                 ),
                 # Review finding 5: a toggle with no labeled row (a Checkbox
                 # since capture finding 12), indexed by hand.

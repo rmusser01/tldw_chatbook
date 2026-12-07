@@ -4,7 +4,7 @@ Date: 2026-12-05
 Status: Draft (awaiting user review)
 Governance:
 - `ADR required: yes`
-- `ADR path: backlog/decisions/361-console-audio-notifications.md`
+- `ADR path: backlog/decisions/375-console-audio-notifications.md`
 - `Reason: Introduces a cross-platform audio notification runtime boundary (synthesized WAV cache, native fixed-argv audio players, Windows winsound async lifecycle, and shutdown reaping), new [console.audio_notifications] config/Settings surface, and explicit suppression semantics for legacy [console] interrupt_bell.`
 
 Related ADRs & docs:
@@ -273,7 +273,7 @@ Added directly beneath **OS notifications** in `tldw_chatbook/UI/Screens/setting
 
 | File | Responsibility |
 | --- | --- |
-| `backlog/decisions/361-console-audio-notifications.md` | ADR recording playback/runtime boundary, synthesized cache, security/shutdown reaping, and `interrupt_bell` replacement |
+| `backlog/decisions/375-console-audio-notifications.md` | ADR recording playback/runtime boundary, synthesized cache, security/shutdown reaping, and `interrupt_bell` replacement |
 | `tldw_chatbook/Utils/audio_notifications.py` | New module: `ConsoleAudioNotificationSettings`, WAV chime synthesizer + atomic cache, custom path validator, per-player format allowlists & argv builders, scrubbed-env `Popen`/`winsound` runner, `ConsoleAudioNotificationDispatcher` (priority cooldown, 1-slot pending, shutdown) |
 | `tldw_chatbook/Config_Files/default_config.toml` | Add documented `[console.audio_notifications]` default block |
 | `tldw_chatbook/Chat/console_runtime.py` | Own `ConsoleAudioNotificationDispatcher`, bind `controller.notify_audio_event`, expose `is_console_audio_busy()` helper, call `dispatcher.shutdown()` in `dispose()` |

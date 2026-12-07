@@ -114,7 +114,7 @@ running the notifier synchronously. See [ADR-282](../../backlog/decisions/282-co
 for the separation from the inbox and configurable run hooks, platform limits,
 and the shutdown tradeoff.
 
-## Console audio notification channel (ADR-361)
+## Console audio notification channel (ADR-375)
 
 `Utils/audio_notifications.py` (Rank 0 kernel, zero Textual/UI/Chat/TTS imports)
 owns `ConsoleAudioNotificationSettings`, `ConsoleAudioNotificationDispatcher`,
@@ -184,4 +184,4 @@ Headless apps (`is_headless=True`) stay silent; `CHATBOOK_SERVED_CHILD=1` skips
 host audio (`chime`/`custom`) while permitting `bell`; SSH sessions
 (`SSH_CONNECTION`/`SSH_TTY`) and hosts without a compatible player fall back to
 `app.bell()`; debug logs record only event kind, mode, backend, return code, and
-exception type. See [ADR-361](../../backlog/decisions/361-console-audio-notifications.md).
+exception type. See [ADR-375](../../backlog/decisions/375-console-audio-notifications.md).

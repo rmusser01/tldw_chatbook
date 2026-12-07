@@ -1,4 +1,4 @@
-"""Console audio notification runtime orchestration and interrupt hooks (ADR-361).
+"""Console audio notification runtime orchestration and interrupt hooks (ADR-375).
 
 Extracted from ``console_runtime.py``, ``console_chat_controller.py``, and
 ``console_interrupt_rounds.py`` to keep those modules within their architecture
@@ -11,6 +11,7 @@ This is a Rank 2 domain module: it must never import ``UI``, ``Widgets``, or
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import os
 import sys
@@ -38,6 +39,63 @@ _TERMINAL_PRIOR_STATUSES = frozenset(
 )
 
 
+def _target_is_headless(target: Any) -> bool:
+    if target is None:
+        return False
+    try:
+        return bool(target.is_headless)
+    except AttributeError:
+        return False
+
+
+def _target_has_focus(target: Any) -> bool:
+    if target is None:
+        return True
+    try:
+        return target.app_focus is not False
+    except AttributeError:
+        return True
+
+
+def _target_bell(target: Any) -> Callable[[], None] | None:
+    if target is None:
+        return None
+    try:
+        bell = target.bell
+    except AttributeError:
+        return None
+    return bell if callable(bell) else None
+
+
+def _target_call_from_thread(target: Any) -> Callable[..., Any] | None:
+    if target is None:
+        return None
+    try:
+        fn = target.call_from_thread
+    except AttributeError:
+        return None
+    return fn if callable(fn) else None
+
+
+def _target_thread_id(target: Any) -> int | None:
+    if target is None:
+        return None
+    try:
+        tid = target._thread_id
+    except AttributeError:
+        return None
+    return tid if isinstance(tid, int) else None
+
+
+def _round_state_live(state: Mapping[str, Any] | None) -> bool:
+    """Return whether an interrupt/hook/chat-create round is still unsettled."""
+    if state is None or bool(state.get("revoked")) or bool(state.get("settled")):
+        return False
+    event = state.get("event")
+    is_set = getattr(event, "is_set", None)
+    return not (callable(is_set) and bool(is_set()))
+
+
 def audio_notifications_enabled_fast(
     *,
     reader: Callable[..., Any] | None = None,
@@ -46,7 +104,7 @@ def audio_notifications_enabled_fast(
     """Cheap pre-check for ``[console.audio_notifications] enabled``.
 
     Avoids importing ``tldw_chatbook.Utils.audio_notifications`` on the default
-    disabled path (ADR-097 / ADR-361).
+    disabled path (ADR-097 / ADR-375).
 
     Args:
         reader: Optional ``get_cli_setting`` callable (e.g., from
@@ -100,7 +158,7 @@ def is_console_audio_busy(runtime: Any) -> bool:
 
     Inspects already-loaded modules via ``sys.modules`` and runtime view state
     only — never imports ``sounddevice``, ``TTS.audio_player``, or
-    ``Audio.streaming_sink``, and never instantiates audio singletons (ADR-361).
+    ``Audio.streaming_sink``, and never instantiates audio singletons (ADR-375).
 
     Args:
         runtime: The ``ConsoleRuntime`` instance (or compatible view holder).
@@ -181,25 +239,41 @@ def shutdown_audio_notification_dispatcher(runtime: Any) -> None:
 
 def build_audio_bell_callback(runtime: Any) -> Callable[[], None] | None:
     """Return a UI-thread-safe terminal bell callback guarded against disposal."""
-    app = getattr(runtime, "_app", None)
-    bell = getattr(app, "bell", None) if app is not None else None
-    if not callable(bell):
+    app_obj = getattr(runtime, "_app", None)
+    bell = _target_bell(app_obj)
+    if bell is None:
         return None
-    call_from_thread = getattr(app, "call_from_thread", None)
+    call_from_thread = _target_call_from_thread(app_obj)
+    try:
+        ui_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+    except RuntimeError:
+        ui_loop = None
+
+    def _safe_ui_bell() -> None:
+        if getattr(runtime, "_disposed", False):
+            return
+        bell()
 
     def _ring_bell() -> None:
         if getattr(runtime, "_disposed", False):
             return
-        app_thread_id = getattr(app, "_thread_id", None)
+        app_thread_id = _target_thread_id(app_obj)
         ui_thread_id = (
             app_thread_id
-            if isinstance(app_thread_id, int)
+            if app_thread_id is not None
             else getattr(runtime, "_receipt_owner_thread_id", None)
         )
-        if get_ident() == ui_thread_id or not callable(call_from_thread):
-            bell()
-        else:
+        if get_ident() == ui_thread_id:
+            _safe_ui_bell()
+            return
+        if ui_loop is not None and not ui_loop.is_closed():
+            with contextlib.suppress(RuntimeError):
+                ui_loop.call_soon_threadsafe(_safe_ui_bell)
+            return
+        if call_from_thread is not None:
             call_from_thread(bell)
+        else:
+            _safe_ui_bell()
 
     return _ring_bell
 
@@ -207,7 +281,7 @@ def build_audio_bell_callback(runtime: Any) -> Callable[[], None] | None:
 def handle_console_audio_event(
     runtime: Any, kind: str, session_id: str | None = None
 ) -> bool:
-    """Evaluate gating rules and dispatch a Console audio notification (ADR-361).
+    """Evaluate gating rules and dispatch a Console audio notification (ADR-375).
 
     Args:
         runtime: Owning ``ConsoleRuntime`` instance.
@@ -218,8 +292,9 @@ def handle_console_audio_event(
     Returns:
         ``True`` when the dispatcher played or queued the notification.
     """
-    app = getattr(runtime, "_app", None)
-    if getattr(runtime, "_disposed", False) or bool(getattr(app, "is_headless", False)):
+    app_obj = getattr(runtime, "_app", None)
+    is_headless = _target_is_headless(app_obj)
+    if getattr(runtime, "_disposed", False) or is_headless:
         return False
     enabled, raw_cfg = audio_notifications_enabled_fast()
     if not enabled:
@@ -250,7 +325,7 @@ def handle_console_audio_event(
             (session_id is not None and session_id != active_session_id)
             or getattr(interrupt_host, "view_visible", None) is False
             or getattr(runtime, "view", None) is None
-            or getattr(app, "app_focus", True) is False
+            or not _target_has_focus(app_obj)
         )
         if not is_unfocused:
             return False
@@ -264,7 +339,7 @@ def handle_console_audio_event(
             kind,
             settings=settings,
             bell_callback=build_audio_bell_callback(runtime),
-            is_headless=bool(getattr(app, "is_headless", False)),
+            is_headless=is_headless,
         )
         return bool(getattr(result, "played", False))
     except Exception as exc:  # noqa: BLE001 -- audio notifications are best-effort
@@ -375,13 +450,9 @@ def _chat_create_round_live(host: Any, round_id: str | None) -> bool:
     with chat_create_lock:
         if round_id is None:
             return any(
-                not bool(state.get("revoked")) and not bool(state.get("settled"))
-                for state in chat_create_rounds.values()
+                _round_state_live(state) for state in chat_create_rounds.values()
             )
-        state = chat_create_rounds.get(round_id)
-        return state is not None and not bool(state.get("revoked")) and not bool(
-            state.get("settled")
-        )
+        return _round_state_live(chat_create_rounds.get(round_id))
 
 
 def apply_interrupt_round_audio_attention(
@@ -395,15 +466,15 @@ def apply_interrupt_round_audio_attention(
     round_id: str | None,
     current: int,
 ) -> None:
-    """Dispatch ADR-361 interrupt audio cues or legacy off-screen ``interrupt_bell``."""
-    is_headless = bool(getattr(app, "is_headless", False))
+    """Dispatch ADR-375 interrupt audio cues or legacy off-screen ``interrupt_bell``."""
+    is_headless = _target_is_headless(app)
     enabled, _raw_cfg = audio_notifications_enabled_fast(
         reader=host.read_global_get_cli_setting(),
         env=host.read_global_os().environ,
     )
     chat_create_kind = host.read_global_CONSOLE_PENDING_CHAT_CREATE_KIND()
     if enabled:
-        # ADR-361: suppress legacy interrupt_bell across ALL interrupt rounds
+        # ADR-375: suppress legacy interrupt_bell across ALL interrupt rounds
         # whenever audio_notifications is enabled.
         if raised and not is_headless:
             if round_id is None:
@@ -413,11 +484,7 @@ def apply_interrupt_round_audio_attention(
             else:
                 with host.lock:
                     state = host.registries.get(kind, {}).get(round_id)
-                    round_live = (
-                        state is not None
-                        and not bool(state.get("revoked"))
-                        and not bool(state.get("settled"))
-                    )
+                    round_live = _round_state_live(state)
                 if not round_live and kind == chat_create_kind:
                     round_live = _chat_create_round_live(host, round_id)
             if round_live:
@@ -443,13 +510,13 @@ def apply_interrupt_round_audio_attention(
     ring = (
         raised
         and total > 0
-        and kind != chat_create_kind
+        and kind not in (chat_create_kind, CONSOLE_PENDING_HOOK_REVIEW_KIND)
         and host.read_controller__interrupt_bell_enabled()()
         and host.read_controller__approval_view_is_detached()()
         and not is_headless
     )
-    bell = getattr(app, "bell", None) if ring else None
-    if callable(bell):
+    bell = _target_bell(app) if ring else None
+    if bell is not None:
         bell()
 
 
@@ -467,11 +534,7 @@ def schedule_hook_review_audio_attention(host: Any, state: Mapping[str, Any]) ->
             return
         with host.lock:
             live = host.registries[CONSOLE_PENDING_HOOK_REVIEW_KIND].get(review_id)
-            still_live = (
-                live is state
-                and not bool(live.get("settled"))
-                and not bool(live.get("revoked"))
-            )
+            still_live = live is state and _round_state_live(live)
         if not still_live:
             return
         current = host.pending_total()

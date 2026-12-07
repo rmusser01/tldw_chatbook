@@ -837,7 +837,7 @@ __all__ = [
     "ConsoleViewHookSlot",
     "dispose_console_runtime",
     "ensure_console_runtime",
-    "is_console_audio_busy",
+    "is_console_audio_busy",  # noqa: F822 -- lazy PEP 562 __getattr__ re-export
     "leave_console_runtime",
     "viewless_conversation_in_view",
     "viewless_user_display_name",

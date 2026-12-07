@@ -202,7 +202,9 @@ async def test_audio_notifications_round_trip_save_and_reload(
             SettingsCategoryId.CONSOLE_BEHAVIOR
         )
 
-        saved = tomllib.loads(config_path.read_text(encoding="utf-8"))
+        saved = tomllib.loads(
+            await asyncio.to_thread(config_path.read_text, encoding="utf-8")
+        )
         audio_cfg = saved["console"]["audio_notifications"]
         assert audio_cfg["enabled"] is True
         assert audio_cfg["mode"] == "custom"
@@ -334,7 +336,9 @@ async def test_audio_notifications_save_validation_and_blank_custom_fallback(
         assert not screen._category_has_unsaved_changes(
             SettingsCategoryId.CONSOLE_BEHAVIOR
         )
-        saved = tomllib.loads(config_path.read_text(encoding="utf-8"))
+        saved = tomllib.loads(
+            await asyncio.to_thread(config_path.read_text, encoding="utf-8")
+        )
         assert saved["console"]["audio_notifications"]["mode"] == "custom"
         assert saved["console"]["audio_notifications"]["custom_sound_path"] == ""
         assert "fallback" in _rendered_text(result_line).lower()

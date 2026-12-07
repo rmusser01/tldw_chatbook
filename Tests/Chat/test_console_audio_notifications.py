@@ -1,4 +1,4 @@
-"""Tests for Console audio notification runtime, controller, and interrupt integration (ADR-361)."""
+"""Tests for Console audio notification runtime, controller, and interrupt integration (ADR-375)."""
 
 from __future__ import annotations
 
@@ -535,17 +535,29 @@ def test_run_round_forwards_session_and_round_id_and_keeps_3arg_doubles_working(
     controller.store.switch_session(active)
 
     bg_state = {"event": threading.Event(), "session_id": bg}
-    bg_state["event"].set()
-    controller._interrupt_host.run_round(
-        "question",
-        "r-bg",
-        {"round_id": "r-bg", "session_id": bg},
-        bg_state,
-        session_id=bg,
-        owning_session_id=bg,
-        deadline=None,
-        is_parked=True,
-    )
+    orig_notify = dispatcher.notify
+
+    def _notify_and_resolve(*args, **kwargs):
+        res = orig_notify(*args, **kwargs)
+        bg_state["event"].set()
+        return res
+
+    dispatcher.notify = _notify_and_resolve  # type: ignore[method-assign]
+    failsafe = threading.Timer(1.0, bg_state["event"].set)
+    failsafe.start()
+    try:
+        controller._interrupt_host.run_round(
+            "question",
+            "r-bg",
+            {"round_id": "r-bg", "session_id": bg},
+            bg_state,
+            session_id=bg,
+            owning_session_id=bg,
+            deadline=None,
+            is_parked=True,
+        )
+    finally:
+        failsafe.cancel()
     # Background tab round fires ask_user even when Console is visible & focused.
     assert [c["kind"] for c in dispatcher.calls] == ["ask_user"]
 
@@ -915,3 +927,137 @@ async def test_begin_hook_review_marshals_live_needs_approval_and_skips_settled(
     assert len(dispatcher.calls) == 1
     assert app.bells == 0
     await runtime.dispose()
+
+
+@pytest.mark.asyncio
+async def test_bell_callback_uses_nonblocking_loop_and_skips_after_dispose(
+    monkeypatch,
+) -> None:
+    import asyncio
+
+    from tldw_chatbook.Chat.console_audio_notifications import (
+        build_audio_bell_callback,
+    )
+
+    _patch_audio_config(monkeypatch, {"enabled": True, "focus_policy": "always"})
+    app = _FakeApp(headless=False)
+    runtime, _ctrl, _ = _make_runtime_and_controller(
+        app=app, attached=False, view_visible=False, dispatcher=_FakeDispatcher()
+    )
+    bell_cb = build_audio_bell_callback(runtime)
+    assert callable(bell_cb)
+
+    # Worker thread schedules via loop.call_soon_threadsafe without blocking on call_from_thread.
+    done = threading.Event()
+
+    def _worker() -> None:
+        bell_cb()
+        done.set()
+
+    t = threading.Thread(target=_worker)
+    t.start()
+    assert done.wait(timeout=2.0)
+    t.join(timeout=2.0)
+    assert app.bell_via_marshal == 0
+    await asyncio.sleep(0)
+    assert app.bells == 1
+
+    # Once disposed, scheduled bells are dropped even if queued before loop tick.
+    await runtime.dispose()
+    bell_cb()
+    await asyncio.sleep(0)
+    assert app.bells == 1
+
+
+@pytest.mark.asyncio
+async def test_begin_hook_review_does_not_ring_legacy_bell_when_audio_disabled(
+    monkeypatch,
+) -> None:
+    import asyncio
+
+    _patch_audio_config(monkeypatch, {"enabled": False}, interrupt_bell=True)
+    dispatcher = _FakeDispatcher()
+    runtime, controller, app = _make_runtime_and_controller(
+        attached=False, view_visible=False, dispatcher=dispatcher
+    )
+    session = controller.store.ensure_session()
+    owner = runtime.ensure_hook_permissions()
+    snapshot = SimpleNamespace(rows=())
+    loop = asyncio.get_running_loop()
+
+    ans = controller._interrupt_host.begin_hook_review(
+        session.id,
+        "review-disabled",
+        1,
+        snapshot,
+        waiting_for_send=True,
+        owner=owner,
+        loop=loop,
+    )
+    await asyncio.sleep(0)
+    assert dispatcher.calls == []
+    assert app.bells == 0
+    controller._interrupt_host._cancel_hook_review_exact("review-disabled", 1)
+    await asyncio.sleep(0)
+    assert ans.done()
+    await runtime.dispose()
+
+
+@pytest.mark.unit
+def test_event_is_set_suppresses_stale_chat_create_and_interrupt_round(
+    monkeypatch,
+) -> None:
+    from tldw_chatbook.Chat.console_audio_notifications import (
+        apply_interrupt_round_audio_attention,
+    )
+    from tldw_chatbook.Chat.console_chat_models import CONSOLE_PENDING_QUESTION_KIND
+
+    _patch_audio_config(monkeypatch, {"enabled": True, "focus_policy": "always"})
+    dispatcher = _FakeDispatcher()
+    runtime, controller, app = _make_runtime_and_controller(
+        attached=False, view_visible=False, dispatcher=dispatcher
+    )
+    host = controller._interrupt_host
+    resolved_event = threading.Event()
+    resolved_event.set()
+    with host.lock:
+        host.registries[CONSOLE_PENDING_QUESTION_KIND]["q-resolved"] = {
+            "event": resolved_event,
+            "revoked": False,
+            "settled": False,
+        }
+    apply_interrupt_round_audio_attention(
+        host,
+        app,
+        total=1,
+        kind=CONSOLE_PENDING_QUESTION_KIND,
+        raised=True,
+        session_id="s1",
+        round_id="q-resolved",
+        current=1,
+    )
+    assert dispatcher.calls == []
+    with host.lock:
+        host.registries[CONSOLE_PENDING_QUESTION_KIND].pop("q-resolved", None)
+
+    chat_create_kind = host.read_global_CONSOLE_PENDING_CHAT_CREATE_KIND()
+    chat_create_lock = host.read_controller__pending_chat_create_lock()
+    chat_create_rounds = host.read_controller__pending_chat_create_rounds()
+    with chat_create_lock:
+        chat_create_rounds["cc-resolved"] = {
+            "event": resolved_event,
+            "revoked": False,
+        }
+    apply_interrupt_round_audio_attention(
+        host,
+        app,
+        total=1,
+        kind=chat_create_kind,
+        raised=True,
+        session_id="s1",
+        round_id="cc-resolved",
+        current=1,
+    )
+    assert dispatcher.calls == []
+    with chat_create_lock:
+        chat_create_rounds.pop("cc-resolved", None)

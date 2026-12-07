@@ -2,13 +2,15 @@
 
 Kept in ``UI/Settings_Modules/`` and imported lazily by ``SettingsScreen`` so
 neither this module nor ``Utils/audio_notifications.py`` inflates the Settings
-route's pre-import payload budget (ADR-097 / ADR-361).
+route's pre-import payload budget (ADR-097 / ADR-375).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
+import threading
 from threading import get_ident
 from typing import TYPE_CHECKING, Any
 
@@ -286,11 +288,20 @@ def _shutdown_preview_fallback_dispatcher(screen: SettingsScreen) -> None:
         logger.debug("Settings audio fallback dispatcher shutdown failed.")
 
 
+def _cancel_active_preview_event(screen: SettingsScreen) -> None:
+    """Signal and clear any active audio preview cancellation event."""
+    cancel_event = getattr(screen, "_audio_notification_preview_cancel_event", None)
+    if cancel_event is not None:
+        cancel_event.set()
+        screen._audio_notification_preview_cancel_event = None
+
+
 def cancel_audio_notification_preview(screen: SettingsScreen) -> None:
     """Cancel in-flight audio previews and tear down any fallback dispatcher."""
     from textual.message_pump import NoActiveAppError
 
     screen._audio_notification_preview_session += 1
+    _cancel_active_preview_event(screen)
     try:
         screen.workers.cancel_group(screen, "settings_audio_preview")
     except (NoActiveAppError, RuntimeError):
@@ -635,6 +646,7 @@ def handle_audio_input_changed(screen: SettingsScreen, event: Input.Changed) -> 
         return
     raw = str(event.value)
     if widget_id == "settings-console-audio-notifications-volume":
+        event.stop()
         loaded_volume = loaded_console_audio_notifications(screen).get("volume")
         if raw.strip() == format_audio_volume_percent(loaded_volume):
             staged: object = loaded_volume
@@ -647,6 +659,7 @@ def handle_audio_input_changed(screen: SettingsScreen, event: Input.Changed) -> 
         screen._mark_console_behavior_settings_staged()
         return
     if widget_id == "settings-console-audio-notifications-cooldown":
+        event.stop()
         loaded_cooldown = loaded_console_audio_notifications(screen).get(
             "cooldown_seconds"
         )
@@ -662,8 +675,22 @@ def handle_audio_input_changed(screen: SettingsScreen, event: Input.Changed) -> 
         return
     key = CONSOLE_AUDIO_NOTIFICATION_CUSTOM_PATH_KEY_BY_WIDGET_ID.get(widget_id)
     if key is not None:
+        event.stop()
         stage_console_audio_notification_value(screen, key, raw.strip())
         screen._mark_console_behavior_settings_staged()
+
+
+def _resolve_console_runtime(screen: SettingsScreen, app_ref: Any) -> Any:
+    for owner in (app_ref, screen.app_instance):
+        if owner is None:
+            continue
+        try:
+            runtime = owner.console_runtime
+        except AttributeError:
+            runtime = None
+        if runtime is not None:
+            return runtime
+    return None
 
 
 def handle_audio_test_pressed(
@@ -690,16 +717,21 @@ def handle_audio_test_pressed(
         )
         return
 
+    _cancel_active_preview_event(screen)
+    cancel_event = threading.Event()
+    screen._audio_notification_preview_cancel_event = cancel_event
     screen._audio_notification_preview_session += 1
     session = screen._audio_notification_preview_session
     runner = screen._audio_notification_preview_runner
     app_ref = screen.app
     is_headless = bool(getattr(app_ref, "is_headless", False))
+    try:
+        ui_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+    except RuntimeError:
+        ui_loop = None
     dispatcher: Any | None = None
     if runner is None:
-        runtime = getattr(app_ref, "console_runtime", None) or getattr(
-            screen.app_instance, "console_runtime", None
-        )
+        runtime = _resolve_console_runtime(screen, app_ref)
         ensure_dispatcher = (
             getattr(runtime, "ensure_audio_notification_dispatcher", None)
             if runtime is not None
@@ -720,19 +752,35 @@ def handle_audio_test_pressed(
                 screen._audio_notification_preview_fallback_dispatcher = dispatcher
 
     def ui_safe_bell() -> None:
-        if app_ref is None:
+        if app_ref is None or cancel_event.is_set():
             return
         bell = getattr(app_ref, "bell", None)
         if not callable(bell):
             return
-        app_thread_id = getattr(app_ref, "_thread_id", None)
-        call_from_thread = getattr(app_ref, "call_from_thread", None)
-        if (
-            isinstance(app_thread_id, int) and get_ident() == app_thread_id
-        ) or not callable(call_from_thread):
+
+        def _guarded_bell() -> None:
+            if (
+                cancel_event.is_set()
+                or session != screen._audio_notification_preview_session
+                or not screen.is_attached
+                or not screen.is_mounted
+            ):
+                return
             bell()
+
+        app_thread_id = getattr(app_ref, "_thread_id", None)
+        if isinstance(app_thread_id, int) and get_ident() == app_thread_id:
+            _guarded_bell()
+            return
+        if ui_loop is not None and not ui_loop.is_closed():
+            with contextlib.suppress(RuntimeError):
+                ui_loop.call_soon_threadsafe(_guarded_bell)
+            return
+        call_from_thread = getattr(app_ref, "call_from_thread", None)
+        if callable(call_from_thread):
+            call_from_thread(_guarded_bell)
         else:
-            call_from_thread(bell)
+            _guarded_bell()
 
     async def _run_preview() -> None:
         try:
@@ -746,19 +794,28 @@ def handle_audio_test_pressed(
                     settings=draft_settings,
                     bell_callback=ui_safe_bell,
                     is_headless=is_headless,
+                    cancel_event=cancel_event,
                 )
         except asyncio.CancelledError:
+            cancel_event.set()
             raise
         except Exception as exc:
             logger.debug(
-                "Settings audio notification preview failed (error_type=%s).",
+                "Settings audio notification preview failed (error_type={}).",
                 type(exc).__name__,
             )
             message = "Audio preview failed."
         else:
             message = str(getattr(result, "message", "") or "")
+        finally:
+            if (
+                getattr(screen, "_audio_notification_preview_cancel_event", None)
+                is cancel_event
+            ):
+                screen._audio_notification_preview_cancel_event = None
         if (
-            session != screen._audio_notification_preview_session
+            cancel_event.is_set()
+            or session != screen._audio_notification_preview_session
             or not screen.is_attached
             or not screen.is_mounted
         ):

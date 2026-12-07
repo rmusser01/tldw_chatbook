@@ -12,7 +12,7 @@
 
 ```text
 ADR required: yes
-ADR path: backlog/decisions/361-console-audio-notifications.md
+ADR path: backlog/decisions/375-console-audio-notifications.md
 Reason: Introduces a cross-platform audio notification runtime boundary (synthesized WAV cache, native fixed-argv audio players, Windows winsound async lifecycle, and shutdown reaping), new [console.audio_notifications] config/Settings surface, and explicit suppression semantics for legacy [console] interrupt_bell.
 ```
 
@@ -32,7 +32,7 @@ Reason: Introduces a cross-platform audio notification runtime boundary (synthes
 
 ## File Map
 
-- **Create**: `backlog/decisions/361-console-audio-notifications.md` — ADR for audio notification runtime boundary and `interrupt_bell` interaction.
+- **Create**: `backlog/decisions/375-console-audio-notifications.md` — ADR for audio notification runtime boundary and `interrupt_bell` interaction.
 - **Create**: `tldw_chatbook/Utils/audio_notifications.py` — Settings model, WAV chime synthesizer/cache, custom path validator, player selection & argv builder, bounded `Popen`/`winsound` runner, `ConsoleAudioNotificationDispatcher`.
 - **Modify**: `tldw_chatbook/Config_Files/default_config.toml` — `[console.audio_notifications]` defaults.
 - **Modify**: `tldw_chatbook/Chat/console_runtime.py` — Lazy dispatcher ownership, `is_console_audio_busy()`, `_handle_console_audio_event()`, controller wiring in `ensure_chat_controller()`, `dispatcher.shutdown()` in `dispose()`.
@@ -44,10 +44,10 @@ Reason: Introduces a cross-platform audio notification runtime boundary (synthes
 
 ---
 
-### Task 1: ADR-361 and Default Configuration Schema
+### Task 1: ADR-375 and Default Configuration Schema
 
 **Files:**
-- Create: `backlog/decisions/361-console-audio-notifications.md`
+- Create: `backlog/decisions/375-console-audio-notifications.md`
 - Modify: `tldw_chatbook/Config_Files/default_config.toml:120-132`
 - Test: `Tests/test_config_console_defaults.py`
 
@@ -55,12 +55,12 @@ Reason: Introduces a cross-platform audio notification runtime boundary (synthes
 - Consumes: `tldw_chatbook.config.DEFAULT_CONFIG_FROM_TOML`, `tldw_chatbook.config.load_settings`
 - Produces: `[console.audio_notifications]` default dict in `default_config.toml` with exact 15 keys: `enabled`, `mode`, `focus_policy`, `volume`, `cooldown_seconds`, `suppress_during_speech`, `run_finished`, `run_failed`, `ask_user`, `needs_approval`, `custom_sound_path`, `custom_sound_run_finished`, `custom_sound_run_failed`, `custom_sound_ask_user`, `custom_sound_needs_approval`.
 
-- [ ] **Step 1: Write ADR-361 before implementation begins**
+- [ ] **Step 1: Write ADR-375 before implementation begins**
 
-Create `backlog/decisions/361-console-audio-notifications.md` matching `backlog/decisions/282-console-os-notification-dispatch.md` structure:
+Create `backlog/decisions/375-console-audio-notifications.md` matching `backlog/decisions/282-console-os-notification-dispatch.md` structure:
 
 ```markdown
-# ADR-361: Opt-in Console audio notification channel
+# ADR-375: Opt-in Console audio notification channel
 
 Status: Accepted
 Date: 2026-12-05
@@ -151,7 +151,7 @@ Insert directly below `[console.os_notifications]` (after line 129):
 
 ```toml
 # Opt-in audio notifications for Console turn completion, failure, ask_user
-# questions, and approval/confirmation rounds (ADR-361). Off by default;
+# questions, and approval/confirmation rounds (ADR-375). Off by default;
 # when enabled, replaces legacy off-screen [console] interrupt_bell.
 # Environment override for enabled: TLDW_CONSOLE_AUDIO_NOTIFICATIONS
 [console.audio_notifications]
@@ -180,8 +180,8 @@ Expected: PASS.
 - [ ] **Step 6: Commit Task 1**
 
 ```bash
-git add backlog/decisions/361-console-audio-notifications.md tldw_chatbook/Config_Files/default_config.toml Tests/test_config_console_defaults.py
-git commit -m "docs(adr): add ADR-361 and default config for Console audio notifications" -- backlog/decisions/361-console-audio-notifications.md tldw_chatbook/Config_Files/default_config.toml Tests/test_config_console_defaults.py
+git add backlog/decisions/375-console-audio-notifications.md tldw_chatbook/Config_Files/default_config.toml Tests/test_config_console_defaults.py
+git commit -m "docs(adr): add ADR-375 and default config for Console audio notifications" -- backlog/decisions/375-console-audio-notifications.md tldw_chatbook/Config_Files/default_config.toml Tests/test_config_console_defaults.py
 ```
 
 ---
@@ -691,11 +691,11 @@ git commit -m "feat(settings): add Console audio notifications controls and prev
 
 **Interfaces:**
 - Consumes: Implemented code from Tasks 1–4.
-- Produces: Updated `Docs/Architecture/notifications.md` section documenting the Console audio notification channel (ADR-361).
+- Produces: Updated `Docs/Architecture/notifications.md` section documenting the Console audio notification channel (ADR-375).
 
 - [ ] **Step 1: Update `Docs/Architecture/notifications.md`**
 
-Append a `## Console audio notification channel (ADR-361)` section directly after `## Console OS notification channel (ADR-282)` documenting:
+Append a `## Console audio notification channel (ADR-375)` section directly after `## Console OS notification channel (ADR-282)` documenting:
 - Authoritative module (`Utils/audio_notifications.py`), config table (`[console.audio_notifications]`), env override (`TLDW_CONSOLE_AUDIO_NOTIFICATIONS`), Settings surface (`Settings → Console Behavior`).
 - Runtime ownership (`ConsoleRuntime` lazy dispatcher + `dispose()` shutdown reaping), exact hook sites (`_set_run_state`, `_publish_queue_chain_terminal`, `console_interrupt_rounds.py::on_pending_rounds_changed`), focus policy, speech-busy probe, and `interrupt_bell` suppression.
 - Platform playback matrix, format allowlists, served-mode skip, SSH bell fallback, and security invariants.
@@ -729,5 +729,5 @@ Expected: PASS (zero new modules added to cold-boot import set because `audio_no
 
 ```bash
 git add Docs/Architecture/notifications.md
-git commit -m "docs(architecture): document Console audio notification channel (ADR-361)" -- Docs/Architecture/notifications.md
+git commit -m "docs(architecture): document Console audio notification channel (ADR-375)" -- Docs/Architecture/notifications.md
 ```

@@ -733,7 +733,7 @@ def test_load_settings_exposes_console_os_notifications_defaults(tmp_path, monke
 
 
 def test_console_audio_notifications_default_off():
-    """ADR-361: Audio notifications ship disabled (opt-in), with chime mode,
+    """ADR-375: Audio notifications ship disabled (opt-in), with chime mode,
     unfocused focus policy, and all four per-type toggles enabled."""
     audio_notifications = config_module.DEFAULT_CONFIG_FROM_TOML["console"][
         "audio_notifications"
