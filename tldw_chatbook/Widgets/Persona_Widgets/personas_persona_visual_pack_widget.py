@@ -102,36 +102,12 @@ class PersonaVisualCustomStateDialog(
     BINDINGS: ClassVar = [("escape", "request_safe_cancel", "Cancel")]
 
     BUNDLED_CSS = """
-    PersonaVisualCustomStateDialog {
-        align: center middle;
-        background: $background 60%;
-    }
-
-    PersonaVisualCustomStateDialog #persona-visual-custom-dialog {
-        width: 64;
-        max-width: 92%;
-        height: auto;
-        padding: 1 2;
-        border: round $ds-action-focus;
-        background: $ds-surface-panel;
-    }
-
-    PersonaVisualCustomStateDialog #persona-visual-custom-error {
-        height: auto;
-        color: $ds-status-error-readable;
-        margin-top: $ds-space-stack;
-    }
-
-    PersonaVisualCustomStateDialog .persona-visual-custom-actions {
-        height: 3;
-        margin-top: 1;
-    }
-
-    PersonaVisualCustomStateDialog Button {
-        width: 1fr;
-        min-width: 0;
-    }
-"""
+    PersonaVisualCustomStateDialog { align: center middle; background: $background 60%; }
+    PersonaVisualCustomStateDialog #persona-visual-custom-dialog { width: 64; max-width: 92%; height: auto; padding: 1 2; border: round $ds-action-focus; background: $ds-surface-panel; }
+    PersonaVisualCustomStateDialog #persona-visual-custom-error { height: auto; color: $ds-status-error-readable; margin-top: $ds-space-stack; }
+    PersonaVisualCustomStateDialog .persona-visual-custom-actions { height: 3; margin-top: 1; }
+    PersonaVisualCustomStateDialog Button { width: 1fr; min-width: 0; }
+    """
 
     def compose(self) -> ComposeResult:
         with Vertical(id="persona-visual-custom-dialog"):
@@ -209,81 +185,19 @@ class PersonasPersonaVisualPackWidget(Vertical):
     """Browse one path-free draft inventory and emit typed authoring actions."""
 
     BUNDLED_CSS = """
-    PersonasPersonaVisualPackWidget {
-        width: 100%;
-        height: 33;
-        min-height: 20;
-        margin-top: 1;
-        padding: 1;
-        border: round $surface-lighten-1;
-        background: $panel;
-    }
-
-    PersonasPersonaVisualPackWidget .persona-visual-copy {
-        width: 100%;
-        height: auto;
-    }
-
-    PersonasPersonaVisualPackWidget #personas-persona-visual-notice,
-    PersonasPersonaVisualPackWidget #personas-persona-visual-status {
-        color: $text-muted;
-    }
-
-    PersonasPersonaVisualPackWidget #personas-persona-visual-body {
-        width: 100%;
-        height: 1fr;
-        min-height: 8;
-        margin-top: 1;
-    }
-
-    PersonasPersonaVisualPackWidget #personas-persona-visual-results {
-        width: 2fr;
-        height: 100%;
-        min-width: 20;
-    }
-
-    PersonasPersonaVisualPackWidget #personas-persona-visual-preview-host {
-        width: 1fr;
-        height: 100%;
-        min-width: 18;
-        margin-left: 1;
-        padding: 1;
-        background: $surface;
-        content-align: center middle;
-    }
-
-    PersonasPersonaVisualPackWidget #personas-persona-visual-actions {
-        width: 100%;
-        height: 12;
-        layout: grid;
-        grid-size: 3 4;
-        grid-gutter: 0 1;
-        margin-top: 1;
-    }
-
-    PersonasPersonaVisualPackWidget #personas-persona-visual-actions Button {
-        width: 1fr;
-        height: 3;
-        min-width: 0;
-        border: none;
-    }
-
-    PersonasPersonaVisualPackWidget #personas-persona-visual-actions Button:focus {
-        outline: heavy $ds-active-fg;
-    }
-
-    PersonasPersonaVisualPackWidget.-narrow {
-        height: 37;
-    }
-
-    PersonasPersonaVisualPackWidget.-narrow #personas-persona-visual-body {
-        height: 12;
-    }
-
-    PersonasPersonaVisualPackWidget.-narrow #personas-persona-visual-preview-host {
-        min-width: 14;
-        padding: 0 1;
-    }"""
+    PersonasPersonaVisualPackWidget { width: 100%; height: 33; min-height: 20; margin-top: 1; padding: 1; border: round $surface-lighten-1; background: $panel; }
+    PersonasPersonaVisualPackWidget .persona-visual-copy { width: 100%; height: auto; }
+    PersonasPersonaVisualPackWidget #personas-persona-visual-notice, PersonasPersonaVisualPackWidget #personas-persona-visual-status { color: $text-muted; }
+    PersonasPersonaVisualPackWidget #personas-persona-visual-body { width: 100%; height: 1fr; min-height: 8; margin-top: 1; }
+    PersonasPersonaVisualPackWidget #personas-persona-visual-results { width: 2fr; height: 100%; min-width: 20; }
+    PersonasPersonaVisualPackWidget #personas-persona-visual-preview-host { width: 1fr; height: 100%; min-width: 18; margin-left: 1; padding: 1; background: $surface; content-align: center middle; }
+    PersonasPersonaVisualPackWidget #personas-persona-visual-actions { width: 100%; height: 12; layout: grid; grid-size: 3 4; grid-gutter: 0 1; margin-top: 1; }
+    PersonasPersonaVisualPackWidget #personas-persona-visual-actions Button { width: 1fr; height: 3; min-width: 0; border: none; }
+    PersonasPersonaVisualPackWidget #personas-persona-visual-actions Button:focus { outline: heavy $ds-active-fg; }
+    PersonasPersonaVisualPackWidget.-narrow { height: 37; }
+    PersonasPersonaVisualPackWidget.-narrow #personas-persona-visual-body { height: 12; }
+    PersonasPersonaVisualPackWidget.-narrow #personas-persona-visual-preview-host { min-width: 14; padding: 0 1; }
+    """
 
     def __init__(self, **kwargs: Any) -> None:
         kwargs.setdefault("id", "personas-persona-visual-pack")

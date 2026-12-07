@@ -599,10 +599,9 @@ class ConsoleRetrievalController:
         conversation_id: str | None,
         character_id: int | None,
     ) -> dict[str, Any]:
-        """Summarize conversation and character world books plus global enable state."""
+        """Summarize conversation and character world books off the UI loop."""
         from ...Character_Chat.world_book_manager import resolve_character_world_books
         from ...Character_Chat.world_info_resolver import summarize_active_world_books
-        from ...config import get_cli_setting
 
         char_data: dict[str, Any] | None = None
         if character_id is not None:
@@ -670,27 +669,24 @@ class ConsoleRetrievalController:
                     }
                 )
 
-        world_info_enabled = bool(
-            get_cli_setting("character_chat", "enable_world_info", True)
-        )
         return {
             "world_books": books,
             "source": "local",
-            "world_info_enabled": world_info_enabled,
         }
 
     async def refresh_active_world_books_summary(self) -> None:
         """Refresh the DB-backed world-book summary cache off the UI loop."""
+        from ...config import get_cli_setting
+
         conversation_id, character_id = self._active_console_world_book_scope_ids()
         db = getattr(self.app_instance, "chachanotes_db", None)
+        world_info_enabled = bool(
+            get_cli_setting("character_chat", "enable_world_info", True)
+        )
         if db is None or (not conversation_id and character_id is None):
-            from ...config import get_cli_setting
-
             self._active_world_books_summary = {
                 "world_books": [],
-                "world_info_enabled": bool(
-                    get_cli_setting("character_chat", "enable_world_info", True)
-                ),
+                "world_info_enabled": world_info_enabled,
             }
             self._request_control_bar_sync()
             return
@@ -714,9 +710,9 @@ class ConsoleRetrievalController:
                 "Could not summarize active world books for the Console inspector."
             )
             summary = {"world_books": []}
-        self._active_world_books_summary = (
-            summary if isinstance(summary, dict) else {"world_books": []}
-        )
+        merged = dict(summary) if isinstance(summary, dict) else {"world_books": []}
+        merged["world_info_enabled"] = world_info_enabled
+        self._active_world_books_summary = merged
         self._request_control_bar_sync()
 
     async def _refresh_active_world_books_summary_if_scope_changed(self) -> None:
@@ -724,8 +720,9 @@ class ConsoleRetrievalController:
         scope_ids = self._active_console_world_book_scope_ids()
         if scope_ids == self._last_console_world_book_scope_ids:
             return
-        self._last_console_world_book_scope_ids = scope_ids
         await self.refresh_active_world_books_summary()
+        if self._active_console_world_book_scope_ids() == scope_ids:
+            self._last_console_world_book_scope_ids = scope_ids
 
     def _console_world_book_inspector_rows(self) -> tuple[ConsoleDisplayRow, ...]:
         """Project cached world-book data into inspector rows without I/O."""

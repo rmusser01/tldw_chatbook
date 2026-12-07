@@ -36,82 +36,19 @@ class PersonasVisualIdentityPackWidget(Vertical):
     """Browse path-free pack metadata and request one selected preview."""
 
     BUNDLED_CSS = """
-    PersonasVisualIdentityPackWidget {
-        width: 100%;
-        height: 1fr;
-        min-height: 16;
-    }
-
-    PersonasVisualIdentityPackWidget #personas-visual-identity-title,
-    PersonasVisualIdentityPackWidget #personas-visual-identity-notice,
-    PersonasVisualIdentityPackWidget #personas-visual-identity-count,
-    PersonasVisualIdentityPackWidget #personas-visual-identity-label,
-    PersonasVisualIdentityPackWidget #personas-visual-identity-key,
-    PersonasVisualIdentityPackWidget #personas-visual-identity-dirty {
-        width: 100%;
-        height: auto;
-    }
-
-    PersonasVisualIdentityPackWidget #personas-visual-identity-notice,
-    PersonasVisualIdentityPackWidget #personas-visual-identity-count,
-    PersonasVisualIdentityPackWidget #personas-visual-identity-key,
-    PersonasVisualIdentityPackWidget #personas-visual-identity-dirty {
-        color: $ds-text-muted;
-    }
-
-    PersonasVisualIdentityPackWidget #personas-visual-identity-filter {
-        width: 100%;
-        height: 3;
-    }
-
-    PersonasVisualIdentityPackWidget #personas-visual-identity-body {
-        width: 100%;
-        height: 1fr;
-        min-height: 5;
-    }
-
-    PersonasVisualIdentityPackWidget #personas-visual-identity-results {
-        width: 2fr;
-        height: 100%;
-        min-width: 0;
-    }
-
-    PersonasVisualIdentityPackWidget #personas-visual-identity-preview {
-        width: 1fr;
-        height: 100%;
-        min-width: 0;
-        margin-left: 1;
-        padding: 1;
-        background: $ds-surface-panel;
-    }
-
-    PersonasVisualIdentityPackWidget #personas-visual-identity-preview-image {
-        width: 100%;
-        height: 1fr;
-        content-align: center middle;
-    }
-
-    PersonasVisualIdentityPackWidget #personas-visual-identity-actions {
-        width: 100%;
-        height: 3;
-        overflow-x: auto;
-    }
-
-    PersonasVisualIdentityPackWidget #personas-visual-identity-actions Button {
-        width: 1fr;
-        height: 3;
-        min-width: 0;
-        border: none;
-        margin-right: 1;
-    }
-
-    PersonasVisualIdentityPackWidget #personas-visual-identity-actions Button:focus {
-        outline: heavy $ds-active-fg;
-    }
-
-    PersonasVisualIdentityPackWidget.-narrow #personas-visual-identity-preview-image {
-        display: none;
-    }"""
+    PersonasVisualIdentityPackWidget { width: 100%; height: 1fr; min-height: 16; }
+    PersonasVisualIdentityPackWidget #personas-visual-identity-title, PersonasVisualIdentityPackWidget #personas-visual-identity-notice, PersonasVisualIdentityPackWidget #personas-visual-identity-count, PersonasVisualIdentityPackWidget #personas-visual-identity-label, PersonasVisualIdentityPackWidget #personas-visual-identity-key, PersonasVisualIdentityPackWidget #personas-visual-identity-dirty { width: 100%; height: auto; }
+    PersonasVisualIdentityPackWidget #personas-visual-identity-notice, PersonasVisualIdentityPackWidget #personas-visual-identity-count, PersonasVisualIdentityPackWidget #personas-visual-identity-key, PersonasVisualIdentityPackWidget #personas-visual-identity-dirty { color: $ds-text-muted; }
+    PersonasVisualIdentityPackWidget #personas-visual-identity-filter { width: 100%; height: 3; }
+    PersonasVisualIdentityPackWidget #personas-visual-identity-body { width: 100%; height: 1fr; min-height: 5; }
+    PersonasVisualIdentityPackWidget #personas-visual-identity-results { width: 2fr; height: 100%; min-width: 0; }
+    PersonasVisualIdentityPackWidget #personas-visual-identity-preview { width: 1fr; height: 100%; min-width: 0; margin-left: 1; padding: 1; background: $ds-surface-panel; }
+    PersonasVisualIdentityPackWidget #personas-visual-identity-preview-image { width: 100%; height: 1fr; content-align: center middle; }
+    PersonasVisualIdentityPackWidget #personas-visual-identity-actions { width: 100%; height: 3; overflow-x: auto; }
+    PersonasVisualIdentityPackWidget #personas-visual-identity-actions Button { width: 1fr; height: 3; min-width: 0; border: none; margin-right: 1; }
+    PersonasVisualIdentityPackWidget #personas-visual-identity-actions Button:focus { outline: heavy $ds-active-fg; }
+    PersonasVisualIdentityPackWidget.-narrow #personas-visual-identity-preview-image { display: none; }
+    """
 
     def __init__(
         self,

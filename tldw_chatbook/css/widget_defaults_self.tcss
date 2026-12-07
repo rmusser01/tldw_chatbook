@@ -345,10 +345,7 @@ RoleplayDraftNavigationDialog Button.roleplay-draft-navigation-dialog-button { w
 /* ===== WIDGET: RoleplayDraftRecoveryDialog (UI/Navigation/character_conversation_navigation.py) ===== */
 
 RoleplayDraftRecoveryDialog { align: center middle; }
-RoleplayDraftRecoveryDialog > Container {
-    width: 72; max-width: 96%; height: auto; border: round $tldw-boundary;
-    background: $panel; padding: 1 2;
-}
+RoleplayDraftRecoveryDialog > Container { width: 72; max-width: 96%; height: auto; border: round $tldw-boundary; background: $panel; padding: 1 2; }
 
 /* ===== WIDGET: MainNavigationBar (UI/Navigation/main_navigation.py) ===== */
 
@@ -940,9 +937,7 @@ RemoteView.-narrow .remote-completion-actions Button {
 
 /* ===== WIDGET: PersonasScreen (UI/Screens/personas_screen.py) ===== */
 
-PersonasScreen {
-    background: $background;
-}
+PersonasScreen { background: $background; }
 
 /* ===== WIDGET: ConflictsTab (UI/Screens/scheduling/conflicts_tab.py) ===== */
 
@@ -2220,49 +2215,14 @@ PersonaProfileCardWidget .ds-toolbar Button {
 
 /* ===== WIDGET: PersonaProfileEditorWidget (Widgets/Persona_Widgets/persona_profile_editor_widget.py) ===== */
 
-PersonaProfileEditorWidget {
-    width: 100%;
-    height: 100%;
-}
-
-PersonaProfileEditorWidget #personas-editor-body {
-    height: 1fr;
-}
-
-PersonaProfileEditorWidget .ds-toolbar {
-    height: 1;
-    min-height: 1;
-}
-
-PersonaProfileEditorWidget .ds-toolbar Button {
-    width: auto;
-    min-width: 0;
-    height: 1;
-    min-height: 1;
-    padding: 0 1;
-    border: none;
-    margin-right: 1;
-}
-
-PersonaProfileEditorWidget #personas-editor-local-fields-note,
-PersonaProfileEditorWidget #personas-editor-policy-rules-server-note {
-    height: auto;
-    color: $text-muted;
-}
-
-PersonaProfileEditorWidget #personas-editor-validation {
-    height: auto;
-    color: $text-error;
-}
-
-PersonaProfileEditorWidget #personas-editor-validation.ds-text-warning {
-    color: $text-warning;
-}
-
-
-PersonaProfileEditorWidget .is-invalid {
-    border: round $error;
-}
+PersonaProfileEditorWidget { width: 100%; height: 100%; }
+PersonaProfileEditorWidget #personas-editor-body { height: 1fr; }
+PersonaProfileEditorWidget .ds-toolbar { height: 1; min-height: 1; }
+PersonaProfileEditorWidget .ds-toolbar Button { width: auto; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; margin-right: 1; }
+PersonaProfileEditorWidget #personas-editor-local-fields-note, PersonaProfileEditorWidget #personas-editor-policy-rules-server-note { height: auto; color: $text-muted; }
+PersonaProfileEditorWidget #personas-editor-validation { height: auto; color: $text-error; }
+PersonaProfileEditorWidget #personas-editor-validation.ds-text-warning { color: $text-warning; }
+PersonaProfileEditorWidget .is-invalid { border: round $error; }
 
 /* ===== WIDGET: PersonasCharacterCardWidget (Widgets/Persona_Widgets/personas_character_card_widget.py) ===== */
 
@@ -2325,341 +2285,47 @@ PersonasCharacterDictionariesWidget #personas-char-dicts-table { height: auto; m
 
 /* ===== WIDGET: PersonasCharacterEditorWidget (Widgets/Persona_Widgets/personas_character_editor_widget.py) ===== */
 
-PersonasCharacterEditorWidget {
-    width: 100%;
-    height: 100%;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-body {
-    height: 1fr;
-}
-
-PersonasCharacterEditorWidget .ds-field-row {
-    height: auto;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-first-message {
-    height: 3;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-description {
-    height: 4;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-personality {
-    height: 3;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-system-prompt {
-    height: 3;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-advanced {
-    height: auto;
-    display: none;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-scenario,
-PersonasCharacterEditorWidget #personas-char-editor-post-history,
-PersonasCharacterEditorWidget #personas-char-editor-creator-notes {
-    height: 2;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-example-dialogue {
-    height: 2;
-}
-
-PersonasCharacterEditorWidget .personas-char-editor-field-hint {
-    height: auto;
-    color: $text-muted;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-macro-warning {
-    height: auto;
-    color: $text-warning;
-    display: none;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-prompt-preview-body {
-    height: auto;
-    width: 100%;
-    text-wrap: wrap;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-greeting-status {
-    height: auto;
-    color: $text-warning;
-    display: none;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-greetings-table {
-    min-height: 4;
-    max-height: 8;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-greeting-edit {
-    height: 3;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-advanced-toggle {
-    width: auto;
-    min-width: 0;
-    height: 1;
-    min-height: 1;
-    padding: 0 1;
-    border: none;
-}
-
-
-PersonasCharacterEditorWidget #personas-char-editor-generate-toolbar {
-    height: auto;
-    width: 100%;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-concept-row {
-    height: auto;
-    width: 100%;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-concept {
-    width: 1fr;
-    min-width: 0;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-generate-preview {
-    height: auto;
-    width: 100%;
-    padding: 0 1;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-generate-preview-text {
-    height: auto;
-    width: 100%;
-    text-wrap: wrap;
-}
-
-PersonasCharacterEditorWidget .ds-field-label-row {
-    height: auto;
-    width: 100%;
-}
-
-PersonasCharacterEditorWidget .personas-generate-button {
-    width: auto;
-    min-width: 10;
-    height: 1;
-    min-height: 1;
-    padding: 0 1;
-    border: none;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-avatar-row {
-    height: auto;
-    min-height: 1;
-    padding: 0 1;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-avatar-status {
-    width: auto;
-    margin-right: 2;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-avatar-upload,
-PersonasCharacterEditorWidget #personas-char-editor-avatar-remove,
-PersonasCharacterEditorWidget #personas-char-editor-avatar-generate {
-    width: auto;
-    min-width: 0;
-    height: 1;
-    min-height: 1;
-    padding: 0 1;
-    border: none;
-}
-
-
-PersonasCharacterEditorWidget #personas-char-editor-avatar-thumb {
-    height: auto;
-    max-width: 24;
-    max-height: 10;
-    display: none;
-}
-
-
-PersonasCharacterEditorWidget .personas-char-editor-expr-set-row {
-    height: auto;
-    min-height: 1;
-    overflow-x: auto;
-    scrollbar-size-horizontal: 0;
-}
-
-
-PersonasCharacterEditorWidget #personas-char-editor-expr-header {
-    width: auto;
-    min-width: 0;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-expr-import,
-PersonasCharacterEditorWidget #personas-char-editor-expr-export,
-PersonasCharacterEditorWidget #personas-char-editor-expr-generate-all,
-PersonasCharacterEditorWidget #personas-char-editor-style-pick {
-    width: auto;
-    min-width: 0;
-    height: 1;
-    min-height: 1;
-    padding: 0 1;
-    margin-left: 1;
-    border: none;
-}
-
-
-PersonasCharacterEditorWidget #personas-char-editor-style-readout {
-    width: auto;
-    min-width: 0;
-    margin-left: 2;
-}
-
-
-PersonasCharacterEditorWidget .personas-char-editor-expression-slot {
-    height: auto;
-    min-height: 1;
-}
-
-PersonasCharacterEditorWidget .personas-char-editor-expr-row {
-    height: auto;
-    min-height: 1;
-    padding: 0 1;
-}
-
-PersonasCharacterEditorWidget .personas-char-editor-expr-label {
-    width: auto;
-    margin-right: 1;
-}
-
-PersonasCharacterEditorWidget .personas-char-editor-expr-hint {
-    width: auto;
-    margin-right: 2;
-}
-
-PersonasCharacterEditorWidget .personas-char-editor-expr-upload,
-PersonasCharacterEditorWidget .personas-char-editor-expr-clear,
-PersonasCharacterEditorWidget .personas-char-editor-expr-generate {
-    width: auto;
-    min-width: 0;
-    height: 1;
-    min-height: 1;
-    padding: 0 1;
-    border: none;
-}
-
-
-PersonasCharacterEditorWidget .personas-char-editor-expr-thumb {
-    height: auto;
-    max-width: 24;
-    max-height: 10;
-    display: none;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-legacy-expressions,
-PersonasCharacterEditorWidget #personas-char-editor-visual-identity-host {
-    width: 100%;
-    height: auto;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-visual-identity-host {
-    min-height: 16;
-}
-
-PersonasCharacterEditorWidget .ds-toolbar {
-    height: 1;
-    min-height: 1;
-}
-
-PersonasCharacterEditorWidget .ds-toolbar Button {
-    width: auto;
-    min-width: 0;
-    height: 1;
-    min-height: 1;
-    padding: 0 1;
-    border: none;
-    margin-right: 1;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-validation {
-    height: auto;
-    color: $text-error;
-}
-
-PersonasCharacterEditorWidget #personas-char-editor-validation.ds-text-warning {
-    color: $text-warning;
-}
-
-
-PersonasCharacterEditorWidget .is-invalid {
-    border: round $error;
-}
+PersonasCharacterEditorWidget { width: 100%; height: 100%; }
+PersonasCharacterEditorWidget #personas-char-editor-body { height: 1fr; }
+PersonasCharacterEditorWidget .ds-field-row { height: auto; }
+PersonasCharacterEditorWidget #personas-char-editor-first-message, PersonasCharacterEditorWidget #personas-char-editor-personality, PersonasCharacterEditorWidget #personas-char-editor-system-prompt, PersonasCharacterEditorWidget #personas-char-editor-greeting-edit { height: 3; }
+PersonasCharacterEditorWidget #personas-char-editor-description { height: 4; }
+PersonasCharacterEditorWidget #personas-char-editor-advanced { height: auto; display: none; }
+PersonasCharacterEditorWidget #personas-char-editor-scenario, PersonasCharacterEditorWidget #personas-char-editor-post-history, PersonasCharacterEditorWidget #personas-char-editor-creator-notes, PersonasCharacterEditorWidget #personas-char-editor-example-dialogue { height: 2; }
+PersonasCharacterEditorWidget .personas-char-editor-field-hint { height: auto; color: $text-muted; }
+PersonasCharacterEditorWidget #personas-char-editor-macro-warning, PersonasCharacterEditorWidget #personas-char-editor-greeting-status { height: auto; color: $text-warning; display: none; }
+PersonasCharacterEditorWidget #personas-char-editor-prompt-preview-body, PersonasCharacterEditorWidget #personas-char-editor-generate-preview-text { height: auto; width: 100%; text-wrap: wrap; }
+PersonasCharacterEditorWidget #personas-char-editor-greetings-table { min-height: 4; max-height: 8; }
+PersonasCharacterEditorWidget #personas-char-editor-advanced-toggle, PersonasCharacterEditorWidget #personas-char-editor-avatar-upload, PersonasCharacterEditorWidget #personas-char-editor-avatar-remove, PersonasCharacterEditorWidget #personas-char-editor-avatar-generate, PersonasCharacterEditorWidget .personas-char-editor-expr-upload, PersonasCharacterEditorWidget .personas-char-editor-expr-clear, PersonasCharacterEditorWidget .personas-char-editor-expr-generate { width: auto; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
+PersonasCharacterEditorWidget #personas-char-editor-generate-toolbar, PersonasCharacterEditorWidget #personas-char-editor-concept-row, PersonasCharacterEditorWidget .ds-field-label-row, PersonasCharacterEditorWidget #personas-char-editor-legacy-expressions, PersonasCharacterEditorWidget #personas-char-editor-visual-identity-host { height: auto; width: 100%; }
+PersonasCharacterEditorWidget #personas-char-editor-concept { width: 1fr; min-width: 0; }
+PersonasCharacterEditorWidget #personas-char-editor-generate-preview { height: auto; width: 100%; padding: 0 1; }
+PersonasCharacterEditorWidget .personas-generate-button { width: auto; min-width: 10; height: 1; min-height: 1; padding: 0 1; border: none; }
+PersonasCharacterEditorWidget #personas-char-editor-avatar-row, PersonasCharacterEditorWidget .personas-char-editor-expr-row { height: auto; min-height: 1; padding: 0 1; }
+PersonasCharacterEditorWidget #personas-char-editor-avatar-status, PersonasCharacterEditorWidget .personas-char-editor-expr-hint { width: auto; margin-right: 2; }
+PersonasCharacterEditorWidget #personas-char-editor-avatar-thumb, PersonasCharacterEditorWidget .personas-char-editor-expr-thumb { height: auto; max-width: 24; max-height: 10; display: none; }
+PersonasCharacterEditorWidget .personas-char-editor-expr-set-row { height: auto; min-height: 1; overflow-x: auto; scrollbar-size-horizontal: 0; }
+PersonasCharacterEditorWidget #personas-char-editor-expr-header { width: auto; min-width: 0; }
+PersonasCharacterEditorWidget #personas-char-editor-expr-import, PersonasCharacterEditorWidget #personas-char-editor-expr-export, PersonasCharacterEditorWidget #personas-char-editor-expr-generate-all, PersonasCharacterEditorWidget #personas-char-editor-style-pick { width: auto; min-width: 0; height: 1; min-height: 1; padding: 0 1; margin-left: 1; border: none; }
+PersonasCharacterEditorWidget #personas-char-editor-style-readout { width: auto; min-width: 0; margin-left: 2; }
+PersonasCharacterEditorWidget .personas-char-editor-expression-slot { height: auto; min-height: 1; }
+PersonasCharacterEditorWidget .personas-char-editor-expr-label { width: auto; margin-right: 1; }
+PersonasCharacterEditorWidget #personas-char-editor-visual-identity-host { min-height: 16; }
+PersonasCharacterEditorWidget .ds-toolbar { height: 1; min-height: 1; }
+PersonasCharacterEditorWidget .ds-toolbar Button { width: auto; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; margin-right: 1; }
+PersonasCharacterEditorWidget #personas-char-editor-validation { height: auto; color: $text-error; }
+PersonasCharacterEditorWidget #personas-char-editor-validation.ds-text-warning { color: $text-warning; }
+PersonasCharacterEditorWidget .is-invalid { border: round $error; }
 
 /* ===== WIDGET: PersonasCharacterTTSWidget (Widgets/Persona_Widgets/personas_character_tts_widget.py) ===== */
 
-PersonasCharacterTTSWidget {
-    width: 100%;
-    height: auto;
-    padding: 0 1;
-    margin: 1 0 0 0;
-}
-
-PersonasCharacterTTSWidget .personas-character-tts-row {
-    width: 100%;
-    height: auto;
-}
-
-PersonasCharacterTTSWidget .personas-character-tts-profile {
-    width: 1fr;
-}
-
-PersonasCharacterTTSWidget .personas-character-tts-status {
-    width: 100%;
-    height: auto;
-}
-
-PersonasCharacterTTSWidget .personas-character-tts-header {
-    width: 100%;
-    height: auto;
-}
-
-PersonasCharacterTTSWidget .personas-character-tts-caption {
-    width: auto;
-    height: auto;
-    margin-left: 2;
-    color: $text-muted;
-}
-
-PersonasCharacterTTSWidget .personas-character-tts-actions {
-    width: 100%;
-    height: auto;
-}
-
-PersonasCharacterTTSWidget .personas-character-tts-ordinary-actions {
-    width: 100%;
-    height: 1;
-}
-
-PersonasCharacterTTSWidget .personas-character-tts-actions Button {
-    width: auto;
-    min-width: 0;
-    height: 1;
-    min-height: 1;
-    border: none;
-    padding: 0 1;
-    margin-right: 1;
-}
-
-PersonasCharacterTTSWidget .personas-character-tts-recovery-actions {
-    width: 100%;
-    height: auto;
-}
-
-PersonasCharacterTTSWidget .personas-character-tts-recovery-actions Button {
-    width: 100%;
-    margin-right: 0;
-}
+PersonasCharacterTTSWidget { width: 100%; height: auto; padding: 0 1; margin: 1 0 0 0; }
+PersonasCharacterTTSWidget .personas-character-tts-row, PersonasCharacterTTSWidget .personas-character-tts-status, PersonasCharacterTTSWidget .personas-character-tts-header, PersonasCharacterTTSWidget .personas-character-tts-actions, PersonasCharacterTTSWidget .personas-character-tts-recovery-actions { width: 100%; height: auto; }
+PersonasCharacterTTSWidget .personas-character-tts-profile { width: 1fr; }
+PersonasCharacterTTSWidget .personas-character-tts-caption { width: auto; height: auto; margin-left: 2; color: $text-muted; }
+PersonasCharacterTTSWidget .personas-character-tts-ordinary-actions { width: 100%; height: 1; }
+PersonasCharacterTTSWidget .personas-character-tts-actions Button { width: auto; min-width: 0; height: 1; min-height: 1; border: none; padding: 0 1; margin-right: 1; }
+PersonasCharacterTTSWidget .personas-character-tts-recovery-actions Button { width: 100%; margin-right: 0; }
 
 /* ===== WIDGET: PersonasCharacterWorldBooksWidget (Widgets/Persona_Widgets/personas_character_world_books.py) ===== */
 
@@ -2708,194 +2374,44 @@ PersonasConversationTranscriptWidget .personas-transcript-line {
 
 /* ===== WIDGET: PersonasDictionaryDetailWidget (Widgets/Persona_Widgets/personas_dictionary_detail.py) ===== */
 
-PersonasDictionaryDetailWidget {
-    height: 1fr;
-    min-height: 0;
-}
-PersonasDictionaryDetailWidget #personas-dict-entries-scroll,
-PersonasDictionaryDetailWidget #personas-dict-settings-scroll {
-    height: 1fr;
-}
-PersonasDictionaryDetailWidget #personas-dict-entries-table {
-    min-height: 6;
-    max-height: 12;
-}
-PersonasDictionaryDetailWidget .personas-dict-form-row {
-    height: auto;
-}
-PersonasDictionaryDetailWidget .personas-dict-field-label {
-    width: auto;
-    height: 1;
-    color: $text-muted;
-}
-PersonasDictionaryDetailWidget #personas-dict-entry-pattern {
-    width: 1fr;
-}
-PersonasDictionaryDetailWidget #personas-dict-entry-replacement,
-PersonasDictionaryDetailWidget #personas-dict-description {
-    height: 4;
-}
-PersonasDictionaryDetailWidget #personas-dict-entry-error {
-    width: 1fr;
-    height: auto;
-    color: $text-error;
-    padding-left: 1;
-}
-PersonasDictionaryDetailWidget #personas-dict-status {
-    height: 1;
-}
-PersonasDictionaryDetailWidget #personas-dict-validation {
-    height: auto;
-    max-height: 5;
-}
-PersonasDictionaryDetailWidget #personas-dict-stats-body {
-    height: auto;
-}
-PersonasDictionaryDetailWidget #personas-dict-versions-table {
-    height: auto;
-    max-height: 8;
-}
-PersonasDictionaryDetailWidget #personas-dict-version-snapshot {
-    height: auto;
-}
-PersonasDictionaryDetailWidget #personas-dict-attachments-table {
-    height: auto;
-    max-height: 8;
-}
+PersonasDictionaryDetailWidget { height: 1fr; min-height: 0; }
+PersonasDictionaryDetailWidget #personas-dict-entries-scroll, PersonasDictionaryDetailWidget #personas-dict-settings-scroll { height: 1fr; }
+PersonasDictionaryDetailWidget #personas-dict-entries-table { min-height: 6; max-height: 12; }
+PersonasDictionaryDetailWidget .personas-dict-form-row, PersonasDictionaryDetailWidget #personas-dict-stats-body, PersonasDictionaryDetailWidget #personas-dict-version-snapshot { height: auto; }
+PersonasDictionaryDetailWidget .personas-dict-field-label { width: auto; height: 1; color: $text-muted; }
+PersonasDictionaryDetailWidget #personas-dict-entry-pattern { width: 1fr; }
+PersonasDictionaryDetailWidget #personas-dict-entry-replacement, PersonasDictionaryDetailWidget #personas-dict-description { height: 4; }
+PersonasDictionaryDetailWidget #personas-dict-entry-error { width: 1fr; height: auto; color: $text-error; padding-left: 1; }
+PersonasDictionaryDetailWidget #personas-dict-status { height: 1; }
+PersonasDictionaryDetailWidget #personas-dict-validation { height: auto; max-height: 5; }
+PersonasDictionaryDetailWidget #personas-dict-versions-table, PersonasDictionaryDetailWidget #personas-dict-attachments-table { height: auto; max-height: 8; }
 
 /* ===== WIDGET: PersonasDictionaryTryItWidget (Widgets/Persona_Widgets/personas_dictionary_tryit.py) ===== */
 
-PersonasDictionaryTryItWidget {
-    height: auto;
-    max-height: 45%;
-}
-PersonasDictionaryTryItWidget #personas-dict-tryit-toggle {
-    width: 100%;
-    min-width: 0;
-    height: 1;
-    min-height: 1;
-    padding: 0 1;
-    border: none;
-}
-PersonasDictionaryTryItWidget #personas-dict-tryit-body {
-    height: auto;
-    max-height: 1fr;
-}
-PersonasDictionaryTryItWidget #personas-dict-tryit-unsaved {
-    height: auto;
-    color: $text-warning;
-}
-PersonasDictionaryTryItWidget #personas-dict-tryit-sample {
-    height: 3;
-}
-PersonasDictionaryTryItWidget .personas-dict-tryit-section-label {
-    height: 1;
-    color: $text-muted;
-    text-style: bold;
-}
-PersonasDictionaryTryItWidget #personas-dict-tryit-original,
-PersonasDictionaryTryItWidget #personas-dict-tryit-processed {
-    height: auto;
-}
-PersonasDictionaryTryItWidget #personas-dict-tryit-status {
-    height: auto;
-}
-PersonasDictionaryTryItWidget #personas-dict-tryit-summary {
-    height: auto;
-}
-PersonasDictionaryTryItWidget #personas-dict-tryit-details {
-    height: auto;
-}
-PersonasDictionaryTryItWidget #personas-dict-tryit-fired,
-PersonasDictionaryTryItWidget #personas-dict-tryit-nearmiss {
-    height: auto;
-}
+PersonasDictionaryTryItWidget { height: auto; max-height: 45%; }
+PersonasDictionaryTryItWidget #personas-dict-tryit-toggle { width: 100%; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
+PersonasDictionaryTryItWidget #personas-dict-tryit-body { height: auto; max-height: 1fr; }
+PersonasDictionaryTryItWidget #personas-dict-tryit-unsaved { height: auto; color: $text-warning; }
+PersonasDictionaryTryItWidget #personas-dict-tryit-sample { height: 3; }
+PersonasDictionaryTryItWidget .personas-dict-tryit-section-label { height: 1; color: $text-muted; text-style: bold; }
+PersonasDictionaryTryItWidget #personas-dict-tryit-original, PersonasDictionaryTryItWidget #personas-dict-tryit-processed, PersonasDictionaryTryItWidget #personas-dict-tryit-status, PersonasDictionaryTryItWidget #personas-dict-tryit-summary, PersonasDictionaryTryItWidget #personas-dict-tryit-details, PersonasDictionaryTryItWidget #personas-dict-tryit-fired, PersonasDictionaryTryItWidget #personas-dict-tryit-nearmiss { height: auto; }
 
 /* ===== WIDGET: PersonasInspectorPane (Widgets/Persona_Widgets/personas_inspector_pane.py) ===== */
 
-
-PersonasInspectorPane #personas-inspector-avatar-thumb {
-    height: auto;
-    max-width: 24;
-    max-height: 10;
-}
-
-PersonasInspectorPane .personas-inspector-avatar-fallback {
-    height: 10;
-}
-
-PersonasInspectorPane #personas-conversations-list {
-    height: auto;
-    max-height: 10;
-}
-
-PersonasInspectorPane #personas-conversations-snapshot {
-    height: auto;
-    color: $text-muted;
-}
-
-PersonasInspectorPane #personas-readiness-console {
-    width: 100%;
-    min-width: 0;
-    height: auto;
-    text-wrap: wrap;
-}
-
-PersonasInspectorPane .personas-conversation-row {
-    width: 100%;
-    min-width: 0;
-    height: 1;
-    min-height: 1;
-    padding: 0 1;
-    border: none;
-}
-
-PersonasInspectorPane .personas-conversation-row Static {
-    width: 100%;
-    height: 1;
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
-}
-
-PersonasInspectorPane .personas-conversations-tail {
-    height: auto;
-    min-height: 2;
-}
-
-PersonasInspectorPane .personas-conversations-tail Static {
-    height: auto;
-    min-height: 2;
-    text-wrap: wrap;
-}
-
-PersonasInspectorPane #personas-inspector-actions, PersonasInspectorPane #personas-independent-buddy-actions {
-    height: auto;
-}
-
-PersonasInspectorPane #personas-inspector-actions Button, PersonasInspectorPane #personas-independent-buddy-actions Button {
-    width: 100%;
-    min-width: 0;
-    height: 1;
-    min-height: 1;
-    padding: 0 1;
-    border: none;
-}
-
-PersonasInspectorPane #personas-export-include-tts {
-    width: 100%;
-    height: auto;
-}
-
-
-PersonasInspectorPane #personas-export-include-tts:disabled {
-    opacity: 100%;
-    color: $text-muted;
-}
-
-PersonasInspectorPane #personas-export-include-tts:disabled .toggle--button {
-    background: $surface;
-    color: $text;
-}
+PersonasInspectorPane #personas-inspector-avatar-thumb { height: auto; max-width: 24; max-height: 10; }
+PersonasInspectorPane .personas-inspector-avatar-fallback { height: 10; }
+PersonasInspectorPane #personas-conversations-list { height: auto; max-height: 10; }
+PersonasInspectorPane #personas-conversations-snapshot { height: auto; color: $text-muted; }
+PersonasInspectorPane #personas-readiness-console { width: 100%; min-width: 0; height: auto; text-wrap: wrap; }
+PersonasInspectorPane .personas-conversation-row { width: 100%; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
+PersonasInspectorPane .personas-conversation-row Static { width: 100%; height: 1; text-wrap: nowrap; text-overflow: ellipsis; }
+PersonasInspectorPane .personas-conversations-tail { height: auto; min-height: 2; }
+PersonasInspectorPane .personas-conversations-tail Static { height: auto; min-height: 2; text-wrap: wrap; }
+PersonasInspectorPane #personas-inspector-actions, PersonasInspectorPane #personas-independent-buddy-actions { height: auto; }
+PersonasInspectorPane #personas-inspector-actions Button, PersonasInspectorPane #personas-independent-buddy-actions Button { width: 100%; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
+PersonasInspectorPane #personas-export-include-tts { width: 100%; height: auto; }
+PersonasInspectorPane #personas-export-include-tts:disabled { opacity: 100%; color: $text-muted; }
+PersonasInspectorPane #personas-export-include-tts:disabled .toggle--button { background: $surface; color: $text; }
 
 /* ===== WIDGET: PersonasLibraryPane (Widgets/Persona_Widgets/personas_library_pane.py) ===== */
 
@@ -2926,400 +2442,88 @@ PersonasLibraryPane .roleplay-items-controls-stacked {
 
 /* ===== WIDGET: PersonasLoreDetailWidget (Widgets/Persona_Widgets/personas_lore_detail.py) ===== */
 
-PersonasLoreDetailWidget {
-    height: 1fr;
-    min-height: 0;
-}
-PersonasLoreDetailWidget #personas-lore-world-info-disabled {
-    height: auto;
-    color: $text-warning;
-    padding: 0 1;
-}
-PersonasLoreDetailWidget #personas-lore-entries-scroll,
-PersonasLoreDetailWidget #personas-lore-settings-scroll {
-    height: 1fr;
-}
-PersonasLoreDetailWidget #personas-lore-entries-table {
-    min-height: 6;
-    max-height: 12;
-}
-PersonasLoreDetailWidget .personas-lore-form-row {
-    height: auto;
-}
-PersonasLoreDetailWidget .personas-lore-field-label {
-    width: auto;
-    height: 1;
-    color: $text-muted;
-}
-PersonasLoreDetailWidget #personas-lore-entry-keys,
-PersonasLoreDetailWidget #personas-lore-entry-secondary-keys {
-    width: 1fr;
-}
-PersonasLoreDetailWidget #personas-lore-entry-error {
-    width: 1fr;
-    height: auto;
-    color: $text-error;
-    padding-left: 1;
-}
-PersonasLoreDetailWidget #personas-lore-entry-content,
-PersonasLoreDetailWidget #personas-lore-description {
-    height: 4;
-}
-PersonasLoreDetailWidget #personas-lore-status {
-    height: 1;
-}
-PersonasLoreDetailWidget #personas-lore-attachments-table {
-    height: auto;
-    max-height: 8;
-}
+PersonasLoreDetailWidget { height: 1fr; min-height: 0; }
+PersonasLoreDetailWidget #personas-lore-world-info-disabled { height: auto; color: $text-warning; padding: 0 1; }
+PersonasLoreDetailWidget #personas-lore-entries-scroll, PersonasLoreDetailWidget #personas-lore-settings-scroll { height: 1fr; }
+PersonasLoreDetailWidget #personas-lore-entries-table { min-height: 6; max-height: 12; }
+PersonasLoreDetailWidget .personas-lore-form-row { height: auto; }
+PersonasLoreDetailWidget .personas-lore-field-label { width: auto; height: 1; color: $text-muted; }
+PersonasLoreDetailWidget #personas-lore-entry-keys, PersonasLoreDetailWidget #personas-lore-entry-secondary-keys { width: 1fr; }
+PersonasLoreDetailWidget #personas-lore-entry-error { width: 1fr; height: auto; color: $text-error; padding-left: 1; }
+PersonasLoreDetailWidget #personas-lore-entry-content, PersonasLoreDetailWidget #personas-lore-description { height: 4; }
+PersonasLoreDetailWidget #personas-lore-status { height: 1; }
+PersonasLoreDetailWidget #personas-lore-attachments-table { height: auto; max-height: 8; }
 
 /* ===== WIDGET: PersonasLoreTryItWidget (Widgets/Persona_Widgets/personas_lore_tryit.py) ===== */
 
-PersonasLoreTryItWidget {
-    height: auto;
-    max-height: 45%;
-}
-PersonasLoreTryItWidget #personas-lore-tryit-toggle {
-    width: 100%;
-    min-width: 0;
-    height: 1;
-    min-height: 1;
-    padding: 0 1;
-    border: none;
-}
-PersonasLoreTryItWidget #personas-lore-tryit-body {
-    height: auto;
-    max-height: 1fr;
-}
-PersonasLoreTryItWidget #personas-lore-tryit-world-info-disabled,
-PersonasLoreTryItWidget #personas-lore-tryit-unsaved,
-PersonasLoreTryItWidget #personas-lore-tryit-book-disabled {
-    height: auto;
-    color: $text-warning;
-}
-PersonasLoreTryItWidget #personas-lore-tryit-sample {
-    height: 3;
-}
-PersonasLoreTryItWidget .personas-lore-tryit-section-label {
-    height: 1;
-    color: $text-muted;
-    text-style: bold;
-}
-PersonasLoreTryItWidget #personas-lore-tryit-status {
-    height: auto;
-}
-PersonasLoreTryItWidget #personas-lore-tryit-injections {
-    height: auto;
-}
-PersonasLoreTryItWidget #personas-lore-tryit-summary {
-    height: auto;
-}
-PersonasLoreTryItWidget #personas-lore-tryit-details {
-    height: auto;
-}
-PersonasLoreTryItWidget #personas-lore-tryit-fired,
-PersonasLoreTryItWidget #personas-lore-tryit-nearmiss {
-    height: auto;
-}
+PersonasLoreTryItWidget { height: auto; max-height: 45%; }
+PersonasLoreTryItWidget #personas-lore-tryit-toggle { width: 100%; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
+PersonasLoreTryItWidget #personas-lore-tryit-body { height: auto; max-height: 1fr; }
+PersonasLoreTryItWidget #personas-lore-tryit-world-info-disabled, PersonasLoreTryItWidget #personas-lore-tryit-unsaved, PersonasLoreTryItWidget #personas-lore-tryit-book-disabled { height: auto; color: $text-warning; }
+PersonasLoreTryItWidget #personas-lore-tryit-sample { height: 3; }
+PersonasLoreTryItWidget .personas-lore-tryit-section-label { height: 1; color: $text-muted; text-style: bold; }
+PersonasLoreTryItWidget #personas-lore-tryit-status, PersonasLoreTryItWidget #personas-lore-tryit-injections, PersonasLoreTryItWidget #personas-lore-tryit-summary, PersonasLoreTryItWidget #personas-lore-tryit-details, PersonasLoreTryItWidget #personas-lore-tryit-fired, PersonasLoreTryItWidget #personas-lore-tryit-nearmiss { height: auto; }
 
 /* ===== WIDGET: PersonaVisualCustomStateDialog (Widgets/Persona_Widgets/personas_persona_visual_pack_widget.py) ===== */
 
-PersonaVisualCustomStateDialog {
-    align: center middle;
-    background: $background 60%;
-}
-
-PersonaVisualCustomStateDialog #persona-visual-custom-dialog {
-    width: 64;
-    max-width: 92%;
-    height: auto;
-    padding: 1 2;
-    border: round $primary;
-    background: $panel;
-}
-
-PersonaVisualCustomStateDialog #persona-visual-custom-error {
-    height: auto;
-    color: $text-error;
-    margin-top: 1;
-}
-
-PersonaVisualCustomStateDialog .persona-visual-custom-actions {
-    height: 3;
-    margin-top: 1;
-}
-
-PersonaVisualCustomStateDialog Button {
-    width: 1fr;
-    min-width: 0;
-}
+PersonaVisualCustomStateDialog { align: center middle; background: $background 60%; }
+PersonaVisualCustomStateDialog #persona-visual-custom-dialog { width: 64; max-width: 92%; height: auto; padding: 1 2; border: round $primary; background: $panel; }
+PersonaVisualCustomStateDialog #persona-visual-custom-error { height: auto; color: $text-error; margin-top: 1; }
+PersonaVisualCustomStateDialog .persona-visual-custom-actions { height: 3; margin-top: 1; }
+PersonaVisualCustomStateDialog Button { width: 1fr; min-width: 0; }
 
 /* ===== WIDGET: PersonasPersonaVisualPackWidget (Widgets/Persona_Widgets/personas_persona_visual_pack_widget.py) ===== */
 
-PersonasPersonaVisualPackWidget {
-    width: 100%;
-    height: 33;
-    min-height: 20;
-    margin-top: 1;
-    padding: 1;
-    border: round $surface-lighten-1;
-    background: $panel;
-}
-
-PersonasPersonaVisualPackWidget .persona-visual-copy {
-    width: 100%;
-    height: auto;
-}
-
-PersonasPersonaVisualPackWidget #personas-persona-visual-notice,
-PersonasPersonaVisualPackWidget #personas-persona-visual-status {
-    color: $text-muted;
-}
-
-PersonasPersonaVisualPackWidget #personas-persona-visual-body {
-    width: 100%;
-    height: 1fr;
-    min-height: 8;
-    margin-top: 1;
-}
-
-PersonasPersonaVisualPackWidget #personas-persona-visual-results {
-    width: 2fr;
-    height: 100%;
-    min-width: 20;
-}
-
-PersonasPersonaVisualPackWidget #personas-persona-visual-preview-host {
-    width: 1fr;
-    height: 100%;
-    min-width: 18;
-    margin-left: 1;
-    padding: 1;
-    background: $surface;
-    content-align: center middle;
-}
-
-PersonasPersonaVisualPackWidget #personas-persona-visual-actions {
-    width: 100%;
-    height: 12;
-    layout: grid;
-    grid-size: 3 4;
-    grid-gutter: 0 1;
-    margin-top: 1;
-}
-
-PersonasPersonaVisualPackWidget #personas-persona-visual-actions Button {
-    width: 1fr;
-    height: 3;
-    min-width: 0;
-    border: none;
-}
-
-PersonasPersonaVisualPackWidget #personas-persona-visual-actions Button:focus {
-    outline: heavy $text-primary;
-}
-
-PersonasPersonaVisualPackWidget.-narrow {
-    height: 37;
-}
-
-PersonasPersonaVisualPackWidget.-narrow #personas-persona-visual-body {
-    height: 12;
-}
-
-PersonasPersonaVisualPackWidget.-narrow #personas-persona-visual-preview-host {
-    min-width: 14;
-    padding: 0 1;
-}
+PersonasPersonaVisualPackWidget { width: 100%; height: 33; min-height: 20; margin-top: 1; padding: 1; border: round $surface-lighten-1; background: $panel; }
+PersonasPersonaVisualPackWidget .persona-visual-copy { width: 100%; height: auto; }
+PersonasPersonaVisualPackWidget #personas-persona-visual-notice, PersonasPersonaVisualPackWidget #personas-persona-visual-status { color: $text-muted; }
+PersonasPersonaVisualPackWidget #personas-persona-visual-body { width: 100%; height: 1fr; min-height: 8; margin-top: 1; }
+PersonasPersonaVisualPackWidget #personas-persona-visual-results { width: 2fr; height: 100%; min-width: 20; }
+PersonasPersonaVisualPackWidget #personas-persona-visual-preview-host { width: 1fr; height: 100%; min-width: 18; margin-left: 1; padding: 1; background: $surface; content-align: center middle; }
+PersonasPersonaVisualPackWidget #personas-persona-visual-actions { width: 100%; height: 12; layout: grid; grid-size: 3 4; grid-gutter: 0 1; margin-top: 1; }
+PersonasPersonaVisualPackWidget #personas-persona-visual-actions Button { width: 1fr; height: 3; min-width: 0; border: none; }
+PersonasPersonaVisualPackWidget #personas-persona-visual-actions Button:focus { outline: heavy $text-primary; }
+PersonasPersonaVisualPackWidget.-narrow { height: 37; }
+PersonasPersonaVisualPackWidget.-narrow #personas-persona-visual-body { height: 12; }
+PersonasPersonaVisualPackWidget.-narrow #personas-persona-visual-preview-host { min-width: 14; padding: 0 1; }
 
 /* ===== WIDGET: PersonasPolicyRulesEditor (Widgets/Persona_Widgets/personas_policy_rules_editor.py) ===== */
 
-PersonasPolicyRulesEditor {
-    height: auto;
-    margin-top: 1;
-}
-
-PersonasPolicyRulesEditor #personas-policy-subtitle {
-    height: auto;
-    color: $text-muted;
-    margin-bottom: 1;
-}
-
-PersonasPolicyRulesEditor #personas-policy-warning {
-    height: auto;
-    color: $text-warning;
-    margin-bottom: 1;
-}
-
-PersonasPolicyRulesEditor #personas-policy-posture {
-    height: auto;
-    color: $text-muted;
-    margin-bottom: 1;
-}
-
-PersonasPolicyRulesEditor #personas-policy-rules-list {
-    height: auto;
-    max-height: 8;
-    margin-bottom: 1;
-}
-
-PersonasPolicyRulesEditor #personas-policy-status {
-    height: auto;
-    color: $text-muted;
-}
+PersonasPolicyRulesEditor { height: auto; margin-top: 1; }
+PersonasPolicyRulesEditor #personas-policy-subtitle, PersonasPolicyRulesEditor #personas-policy-posture { height: auto; color: $text-muted; margin-bottom: 1; }
+PersonasPolicyRulesEditor #personas-policy-warning { height: auto; color: $text-warning; margin-bottom: 1; }
+PersonasPolicyRulesEditor #personas-policy-rules-list { height: auto; max-height: 8; margin-bottom: 1; }
+PersonasPolicyRulesEditor #personas-policy-status { height: auto; color: $text-muted; }
 
 /* ===== WIDGET: PersonasPreviewPane (Widgets/Persona_Widgets/personas_preview_pane.py) ===== */
 
-PersonasPreviewPane {
-    height: auto;
-    max-height: 60%;
-}
-
-PersonasPreviewPane #personas-preview-toggle {
-    width: 100%;
-    min-width: 0;
-    height: 1;
-    min-height: 1;
-    padding: 0 1;
-    border: none;
-}
-
-PersonasPreviewPane #personas-preview-body {
-    height: auto;
-}
-
-PersonasPreviewPane #personas-preview-status {
-    height: 1;
-    min-height: 1;
-}
-
-PersonasPreviewPane #personas-preview-provider {
-    height: auto;
-    min-height: 1;
-    color: $text-muted;
-}
-
-PersonasPreviewPane #personas-preview-transcript {
-    height: auto;
-    max-height: 10;
-    min-height: 2;
-}
-
-PersonasPreviewPane #personas-preview-greeting-row {
-    height: auto;
-    min-height: 1;
-    align: left middle;
-}
-
-PersonasPreviewPane .ds-toolbar {
-    height: auto;
-    min-height: 1;
-}
-
-PersonasPreviewPane #personas-preview-actions {
-    layout: horizontal;
-    height: auto;
-    min-height: 1;
-}
-
-PersonasPreviewPane #personas-preview-actions.personas-preview-actions-wrapped {
-    layout: vertical;
-}
-
-PersonasPreviewPane .personas-preview-action-group {
-    width: auto;
-    height: 1;
-    min-height: 1;
-}
-
-PersonasPreviewPane .ds-toolbar Button {
-    width: auto;
-    min-width: 0;
-    height: 1;
-    min-height: 1;
-    padding: 0 1;
-    border: none;
-    margin-right: 1;
-}
+PersonasPreviewPane { height: auto; max-height: 60%; }
+PersonasPreviewPane #personas-preview-toggle { width: 100%; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
+PersonasPreviewPane #personas-preview-body { height: auto; }
+PersonasPreviewPane #personas-preview-status { height: 1; min-height: 1; }
+PersonasPreviewPane #personas-preview-provider { height: auto; min-height: 1; color: $text-muted; }
+PersonasPreviewPane #personas-preview-transcript { height: auto; max-height: 10; min-height: 2; }
+PersonasPreviewPane #personas-preview-greeting-row { height: auto; min-height: 1; align: left middle; }
+PersonasPreviewPane .ds-toolbar { height: auto; min-height: 1; }
+PersonasPreviewPane #personas-preview-actions { layout: horizontal; height: auto; min-height: 1; }
+PersonasPreviewPane #personas-preview-actions.personas-preview-actions-wrapped { layout: vertical; }
+PersonasPreviewPane .personas-preview-action-group { width: auto; height: 1; min-height: 1; }
+PersonasPreviewPane .ds-toolbar Button { width: auto; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; margin-right: 1; }
 
 /* ===== WIDGET: PersonasVisualIdentityPackWidget (Widgets/Persona_Widgets/personas_visual_identity_pack_widget.py) ===== */
 
-PersonasVisualIdentityPackWidget {
-    width: 100%;
-    height: 1fr;
-    min-height: 16;
-}
-
-PersonasVisualIdentityPackWidget #personas-visual-identity-title,
-PersonasVisualIdentityPackWidget #personas-visual-identity-notice,
-PersonasVisualIdentityPackWidget #personas-visual-identity-count,
-PersonasVisualIdentityPackWidget #personas-visual-identity-label,
-PersonasVisualIdentityPackWidget #personas-visual-identity-key,
-PersonasVisualIdentityPackWidget #personas-visual-identity-dirty {
-    width: 100%;
-    height: auto;
-}
-
-PersonasVisualIdentityPackWidget #personas-visual-identity-notice,
-PersonasVisualIdentityPackWidget #personas-visual-identity-count,
-PersonasVisualIdentityPackWidget #personas-visual-identity-key,
-PersonasVisualIdentityPackWidget #personas-visual-identity-dirty {
-    color: $text-muted;
-}
-
-PersonasVisualIdentityPackWidget #personas-visual-identity-filter {
-    width: 100%;
-    height: 3;
-}
-
-PersonasVisualIdentityPackWidget #personas-visual-identity-body {
-    width: 100%;
-    height: 1fr;
-    min-height: 5;
-}
-
-PersonasVisualIdentityPackWidget #personas-visual-identity-results {
-    width: 2fr;
-    height: 100%;
-    min-width: 0;
-}
-
-PersonasVisualIdentityPackWidget #personas-visual-identity-preview {
-    width: 1fr;
-    height: 100%;
-    min-width: 0;
-    margin-left: 1;
-    padding: 1;
-    background: $panel;
-}
-
-PersonasVisualIdentityPackWidget #personas-visual-identity-preview-image {
-    width: 100%;
-    height: 1fr;
-    content-align: center middle;
-}
-
-PersonasVisualIdentityPackWidget #personas-visual-identity-actions {
-    width: 100%;
-    height: 3;
-    overflow-x: auto;
-}
-
-PersonasVisualIdentityPackWidget #personas-visual-identity-actions Button {
-    width: 1fr;
-    height: 3;
-    min-width: 0;
-    border: none;
-    margin-right: 1;
-}
-
-PersonasVisualIdentityPackWidget #personas-visual-identity-actions Button:focus {
-    outline: heavy $text-primary;
-}
-
-PersonasVisualIdentityPackWidget.-narrow #personas-visual-identity-preview-image {
-    display: none;
-}
+PersonasVisualIdentityPackWidget { width: 100%; height: 1fr; min-height: 16; }
+PersonasVisualIdentityPackWidget #personas-visual-identity-title, PersonasVisualIdentityPackWidget #personas-visual-identity-notice, PersonasVisualIdentityPackWidget #personas-visual-identity-count, PersonasVisualIdentityPackWidget #personas-visual-identity-label, PersonasVisualIdentityPackWidget #personas-visual-identity-key, PersonasVisualIdentityPackWidget #personas-visual-identity-dirty { width: 100%; height: auto; }
+PersonasVisualIdentityPackWidget #personas-visual-identity-notice, PersonasVisualIdentityPackWidget #personas-visual-identity-count, PersonasVisualIdentityPackWidget #personas-visual-identity-key, PersonasVisualIdentityPackWidget #personas-visual-identity-dirty { color: $text-muted; }
+PersonasVisualIdentityPackWidget #personas-visual-identity-filter { width: 100%; height: 3; }
+PersonasVisualIdentityPackWidget #personas-visual-identity-body { width: 100%; height: 1fr; min-height: 5; }
+PersonasVisualIdentityPackWidget #personas-visual-identity-results { width: 2fr; height: 100%; min-width: 0; }
+PersonasVisualIdentityPackWidget #personas-visual-identity-preview { width: 1fr; height: 100%; min-width: 0; margin-left: 1; padding: 1; background: $panel; }
+PersonasVisualIdentityPackWidget #personas-visual-identity-preview-image { width: 100%; height: 1fr; content-align: center middle; }
+PersonasVisualIdentityPackWidget #personas-visual-identity-actions { width: 100%; height: 3; overflow-x: auto; }
+PersonasVisualIdentityPackWidget #personas-visual-identity-actions Button { width: 1fr; height: 3; min-width: 0; border: none; margin-right: 1; }
+PersonasVisualIdentityPackWidget #personas-visual-identity-actions Button:focus { outline: heavy $text-primary; }
+PersonasVisualIdentityPackWidget.-narrow #personas-visual-identity-preview-image { display: none; }
 
 /* ===== WIDGET: PetdexImportReviewDialog (Widgets/Persona_Widgets/petdex_import_review.py) ===== */
 
@@ -3376,30 +2580,17 @@ PortraitPerformanceEditor.portrait-review-compact .portrait-review-images { layo
 /* ===== WIDGET: PortraitRegionEditor (Widgets/Persona_Widgets/portrait_region_editor.py) ===== */
 
 PortraitRegionEditor { align: center middle; }
-PortraitRegionEditor > .portrait-regions-dialog {
-    width: 120; max-width: 100%;
-    height: 100%; max-height: 100%;
-    padding: 1 2;
-    background: $panel; border: tall $primary;
-}
-PortraitRegionEditor .portrait-regions-body {
-    width: 100%;
-    height: 1fr;
-    background: $panel;
-}
-PortraitRegionEditor .region-toolbar { height: auto; width: 100%; }
-PortraitRegionEditor .region-toolbar Select { width: 1fr; }
+PortraitRegionEditor > .portrait-regions-dialog { width: 120; max-width: 100%; height: 100%; max-height: 100%; padding: 1 2; background: $panel; border: tall $primary; }
+PortraitRegionEditor .portrait-regions-body { width: 100%; height: 1fr; background: $panel; }
+PortraitRegionEditor .region-toolbar, PortraitRegionEditor #portrait-regions-detail, PortraitRegionEditor .region-fields, PortraitRegionEditor .dialog-buttons { height: auto; width: 100%; }
+PortraitRegionEditor .region-toolbar #portrait-regions-role { width: 1fr; }
 PortraitRegionEditor .region-preset-button { width: auto; margin-left: 1; }
 PortraitRegionEditor .region-summary { height: auto; color: $text; }
 PortraitRegionEditor .region-copy { height: auto; color: $text-muted; }
 PortraitRegionEditor #portrait-regions-source { height: 13; width: 100%; }
-PortraitRegionEditor #portrait-regions-detail { height: auto; width: 100%; }
-PortraitRegionEditor .region-fields { height: auto; width: 100%; }
 PortraitRegionEditor .region-field { width: 1fr; height: auto; }
 PortraitRegionEditor Input.portrait-region-input { width: 100%; }
-PortraitRegionEditor .dialog-buttons { height: auto; width: 100%; }
-PortraitRegionEditor.region-compact .region-fields,
-PortraitRegionEditor.region-compact .region-toolbar { layout: vertical; }
+PortraitRegionEditor.region-compact .region-fields, PortraitRegionEditor.region-compact .region-toolbar { layout: vertical; }
 
 /* ===== WIDGET: ToolPackImportOptionsModal (Widgets/Settings_Widgets/tool_pack_import_review.py) ===== */
 

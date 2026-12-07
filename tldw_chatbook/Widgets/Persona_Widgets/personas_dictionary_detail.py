@@ -159,60 +159,17 @@ class PersonasDictionaryDetailWidget(Vertical):
     """Entries + Settings tabs for one dictionary. Emits intents; owns no I/O."""
 
     BUNDLED_CSS = """
-    PersonasDictionaryDetailWidget {
-        height: 1fr;
-        min-height: 0;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-entries-scroll,
-    PersonasDictionaryDetailWidget #personas-dict-settings-scroll {
-        height: 1fr;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-entries-table {
-        min-height: 6;
-        max-height: 12;
-    }
-    PersonasDictionaryDetailWidget .personas-dict-form-row {
-        height: auto;
-    }
-    PersonasDictionaryDetailWidget .personas-dict-field-label {
-        width: auto;
-        height: 1;
-        color: $ds-text-muted;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-entry-pattern {
-        width: 1fr;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-entry-replacement,
-    PersonasDictionaryDetailWidget #personas-dict-description {
-        height: 4;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-entry-error {
-        width: 1fr;
-        height: auto;
-        color: $ds-status-error-readable;
-        padding-left: 1;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-status {
-        height: 1;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-validation {
-        height: auto;
-        max-height: 5;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-stats-body {
-        height: auto;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-versions-table {
-        height: auto;
-        max-height: 8;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-version-snapshot {
-        height: auto;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-attachments-table {
-        height: auto;
-        max-height: 8;
-    }
+    PersonasDictionaryDetailWidget { height: 1fr; min-height: 0; }
+    PersonasDictionaryDetailWidget #personas-dict-entries-scroll, PersonasDictionaryDetailWidget #personas-dict-settings-scroll { height: 1fr; }
+    PersonasDictionaryDetailWidget #personas-dict-entries-table { min-height: 6; max-height: 12; }
+    PersonasDictionaryDetailWidget .personas-dict-form-row, PersonasDictionaryDetailWidget #personas-dict-stats-body, PersonasDictionaryDetailWidget #personas-dict-version-snapshot { height: auto; }
+    PersonasDictionaryDetailWidget .personas-dict-field-label { width: auto; height: 1; color: $ds-text-muted; }
+    PersonasDictionaryDetailWidget #personas-dict-entry-pattern { width: 1fr; }
+    PersonasDictionaryDetailWidget #personas-dict-entry-replacement, PersonasDictionaryDetailWidget #personas-dict-description { height: 4; }
+    PersonasDictionaryDetailWidget #personas-dict-entry-error { width: 1fr; height: auto; color: $ds-status-error-readable; padding-left: 1; }
+    PersonasDictionaryDetailWidget #personas-dict-status { height: 1; }
+    PersonasDictionaryDetailWidget #personas-dict-validation { height: auto; max-height: 5; }
+    PersonasDictionaryDetailWidget #personas-dict-versions-table, PersonasDictionaryDetailWidget #personas-dict-attachments-table { height: auto; max-height: 8; }
     """
 
     def __init__(self, **kwargs: Any) -> None:

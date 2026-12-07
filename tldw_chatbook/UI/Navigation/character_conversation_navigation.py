@@ -308,10 +308,7 @@ class RoleplayDraftRecoveryDialog(SafeModalDismissMixin, ModalScreen[str | None]
     SAFE_MODAL_CONTENT = "#roleplay-draft-recovery-dialog"
     BUNDLED_CSS = """
     RoleplayDraftRecoveryDialog { align: center middle; }
-    RoleplayDraftRecoveryDialog > Container {
-        width: 72; max-width: 96%; height: auto; border: round $ds-grid-line;
-        background: $ds-surface-panel; padding: 1 2;
-    }
+    RoleplayDraftRecoveryDialog > Container { width: 72; max-width: 96%; height: auto; border: round $ds-grid-line; background: $ds-surface-panel; padding: 1 2; }
     """
 
     def __init__(self, failed_domains: tuple[str, ...]) -> None:

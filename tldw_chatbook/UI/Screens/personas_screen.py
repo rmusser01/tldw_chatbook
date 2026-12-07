@@ -220,10 +220,6 @@ from ...Widgets.destination_workbench import DestinationModeStrip
 from ...Widgets.Persona_Widgets.persona_profile_card_widget import (
     PersonaProfileCardWidget,
 )
-from ...Widgets.Persona_Widgets.actor_pack_recovery_notice import show_actor_pack_recovery_notice
-from ...Widgets.Persona_Widgets.actor_pack_import_review import (
-    ActorPackImportReviewDialog,
-)
 from ...Widgets.Persona_Widgets.persona_profile_editor_widget import (
     PersonaProfileEditorWidget,
 )
@@ -261,22 +257,16 @@ from ...Widgets.Persona_Widgets.personas_character_tts_widget import (
     CharacterTTSPresentationState,
     PersonasCharacterTTSWidget,
 )
-from ...Widgets.Persona_Widgets.character_tts_portability_dialogs import (
-    CharacterTTSExistingAssignmentDialog,
-    CharacterTTSProfileCollisionDialog,
-)
 from ...Widgets.Persona_Widgets.personas_character_dictionaries import (
     PersonasCharacterDictionariesWidget,
     CharacterDictionaryAttachRequested,
     CharacterDictionaryDetachRequested,
 )
-from ...Widgets.Persona_Widgets.dictionary_picker import DictionaryPicker
 from ...Widgets.Persona_Widgets.personas_character_world_books import (
     PersonasCharacterWorldBooksWidget,
     CharacterWorldBookAttachRequested,
     CharacterWorldBookDetachRequested,
 )
-from ...Widgets.Persona_Widgets.world_book_picker import WorldBookPicker
 from ...Widgets.Persona_Widgets.personas_conversation_transcript_widget import (
     PersonasConversationTranscriptWidget,
 )
@@ -299,7 +289,6 @@ from ...Widgets.Persona_Widgets.personas_messages import (
     PersonaSortCycleRequested,
     PersonaTagFilterRequested,
 )
-from ...Widgets.Persona_Widgets.tag_filter_picker import TagFilterPicker
 from ...Widgets.Persona_Widgets.personas_pane_messages import (
     CharacterAvatarGenerateRequested,
     CharacterEditorCancelled,
@@ -363,9 +352,6 @@ from ...Widgets.Persona_Widgets.personas_dictionary_detail import (
 from ...Widgets.Persona_Widgets.personas_dictionary_tryit import (
     DictionaryTryItRunRequested,
     PersonasDictionaryTryItWidget,
-)
-from ...Widgets.Persona_Widgets.conversation_attach_picker import (
-    ConversationAttachPicker,
 )
 from ...Widgets.Persona_Widgets.personas_lore_detail import (
     LoreAttachRequested,
@@ -473,6 +459,16 @@ def run_generation(*args: Any, **kwargs: Any) -> Any:
     from ...Image_Generation.worker import run_generation as run
 
     return run(*args, **kwargs)
+
+
+def ActorPackImportReviewDialog(*args: Any, **kwargs: Any) -> Any:
+    """Load the Actor Pack import review modal only when an import opens it."""
+
+    from ...Widgets.Persona_Widgets.actor_pack_import_review import (
+        ActorPackImportReviewDialog as dialog_cls,
+    )
+
+    return dialog_cls(*args, **kwargs)
 
 
 logger = logger.bind(module="PersonasScreen")
@@ -845,164 +841,28 @@ class PersonasScreen(BaseAppScreen):
     # the app stylesheet (e.g. harness tests). The agentic-terminal TCSS uses
     # equal-specificity selectors and takes precedence when loaded.
     BUNDLED_CSS = """
-    PersonasScreen {
-        background: $background;
-    }
-
-    #personas-mode-strip {
-        height: 1;
-        min-height: 1;
-        padding: 0 1;
-        overflow: hidden;
-    }
-
-    #personas-mode-label {
-        width: 8;
-        min-width: 8;
-        height: 1;
-        min-height: 1;
-    }
-
-    Button.personas-mode-chip {
-        width: auto;
-        min-width: 0;
-        height: 1;
-        min-height: 1;
-        padding: 0 1;
-        border: none;
-    }
-
-    .personas-mode-chip.is-active {
-        border: none;
-        text-style: bold reverse;
-    }
-
-    #personas-workbench {
-        height: 1fr;
-        /* Keep below the worst-case available height (80x24 harness: ~13
-           lines after nav/header/status) so rows never spill under the
-           footer status bar; the ListView scrolls internally instead. */
-        min-height: 10;
-        padding: 1;
-    }
-
-    #personas-workbench .destination-workbench-pane {
-        min-width: 0;
-        height: 100%;
-        min-height: 6;
-        padding: 0 1;
-    }
-
-    #personas-library-pane {
-        width: 2fr;
-    }
-
-    #personas-work-area {
-        width: 4fr;
-        /* The center card is the workbench's primary surface; keep it from
-           collapsing to an unusable sliver when the window narrows (~80 col).
-           A full responsive pass (collapsing a side pane, etc.) is tracked
-           separately. */
-        min-width: 40;
-    }
-
-    #personas-inspector-pane {
-        width: 2fr;
-    }
-
-    #personas-workbench.personas-workbench-compact {
-        padding: 0;
-    }
-
-    #personas-library-pane.personas-workbench-compact-pane {
-        width: 1fr;
-        min-width: 16;
-        padding: 0 1;
-    }
-
-    #personas-work-area.personas-workbench-compact-pane {
-        width: 3fr;
-        min-width: 34;
-        padding: 0 1;
-    }
-
-    #personas-inspector-pane.personas-workbench-compact-pane {
-        width: 1fr;
-        min-width: 22;
-        padding: 0 1;
-    }
-
-    #personas-detail-stack {
-        width: 100%;
-        height: 1fr;
-        min-height: 0;
-    }
-
-    #personas-character-editor-slot,
-    #personas-persona-editor-slot,
-    #personas-dictionary-detail-slot,
-    #personas-lore-detail-slot {
-        width: 100%;
-        height: 100%;
-        min-height: 6;
-    }
-
-    #personas-characters-empty {
-        width: 1fr;
-        height: 1fr;
-        /* F-035: left/top like the app's other empty states (cf.
-           .chat-empty-state) - centered in the void read as broken layout. */
-        content-align: left top;
-        text-align: left;
-        padding: 1 2;
-        color: $text-muted;
-    }
-
-    #personas-library-rows {
-        height: 1fr;
-        min-height: 1;
-    }
-
-    #personas-conversation-actions {
-        height: auto;
-        min-height: 0;
-        width: 100%;
-    }
-
-    #personas-conversation-actions Button {
-        min-width: 0;
-        height: 3;
-        margin: 0;
-    }
-
-    #personas-conversation-resume,
-    #personas-conversation-continue-console,
-    #personas-conversation-navigation-actions {
-        width: 100%;
-        height: 3;
-    }
-
-    #personas-conversation-navigation-actions Button {
-        width: 1fr;
-    }
-
-    /* The character dictionaries + world-books sections sit alongside the
-       character card view (both visible when a character is selected), not
-       swapped by _show_center like the other detail-stack children. The
-       stack is a VerticalScroll and the card fills its viewport
-       (height: 100%), so the sections flow BELOW the fold in document
-       order and the user scrolls the center column down to them
-       (task-2231). This replaced the old bottom-docked wrapper: docked,
-       the two panels owned up to 16 lines even when empty, displaced the
-       card entirely at 100x30, and left a dead void between the panels at
-       170x50. Each section is now a one-line collapsed header by default,
-       so no explicit max-height cap is needed here (the panels' own
-       BUNDLED_CSS keeps every part height: auto, which the old cap existed
-       to force). */
-    #personas-character-attachments {
-        height: auto;
-        width: 100%;
-    }
+    PersonasScreen { background: $background; }
+    #personas-mode-strip { height: 1; min-height: 1; padding: 0 1; overflow: hidden; }
+    #personas-mode-label { width: 8; min-width: 8; height: 1; min-height: 1; }
+    Button.personas-mode-chip { width: auto; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
+    .personas-mode-chip.is-active { border: none; text-style: bold reverse; }
+    #personas-workbench { height: 1fr; min-height: 10; padding: 1; }
+    #personas-workbench .destination-workbench-pane { min-width: 0; height: 100%; min-height: 6; padding: 0 1; }
+    #personas-library-pane, #personas-inspector-pane { width: 2fr; }
+    #personas-work-area { width: 4fr; min-width: 40; }
+    #personas-workbench.personas-workbench-compact { padding: 0; }
+    #personas-library-pane.personas-workbench-compact-pane { width: 1fr; min-width: 16; padding: 0 1; }
+    #personas-work-area.personas-workbench-compact-pane { width: 3fr; min-width: 34; padding: 0 1; }
+    #personas-inspector-pane.personas-workbench-compact-pane { width: 1fr; min-width: 22; padding: 0 1; }
+    #personas-detail-stack { width: 100%; height: 1fr; min-height: 0; }
+    #personas-character-editor-slot, #personas-persona-editor-slot, #personas-dictionary-detail-slot, #personas-lore-detail-slot { width: 100%; height: 100%; min-height: 6; }
+    #personas-characters-empty { width: 1fr; height: 1fr; content-align: left top; text-align: left; padding: 1 2; color: $text-muted; }
+    #personas-library-rows { height: 1fr; min-height: 1; }
+    #personas-conversation-actions { height: auto; min-height: 0; width: 100%; }
+    #personas-conversation-actions Button { min-width: 0; height: 3; margin: 0; }
+    #personas-conversation-resume, #personas-conversation-continue-console, #personas-conversation-navigation-actions { width: 100%; height: 3; }
+    #personas-conversation-navigation-actions Button { width: 1fr; }
+    #personas-character-attachments { height: auto; width: 100%; }
     """
 
     def __init__(self, app_instance: Any, **kwargs: Any) -> None:
@@ -1803,6 +1663,10 @@ class PersonasScreen(BaseAppScreen):
                 self.app_instance, "ensure_actor_pack_recovery", None
             )
             if callable(ensure_recovery):
+                from ...Widgets.Persona_Widgets.actor_pack_recovery_notice import (
+                    show_actor_pack_recovery_notice,
+                )
+
                 await asyncio.to_thread(ensure_recovery)
                 await show_actor_pack_recovery_notice(self)  # TASK-41114
             loading_manager = getattr(self, "loading_manager", None)
@@ -4359,6 +4223,8 @@ class PersonasScreen(BaseAppScreen):
             db = self._character_db()
             if db is None:
                 return
+            from ...Widgets.Persona_Widgets.tag_filter_picker import TagFilterPicker
+
             tags = await asyncio.to_thread(list_character_tags, db)
             picked = await self.app.push_screen_wait(
                 TagFilterPicker(tags, self.state.tag_filter)
@@ -5457,6 +5323,10 @@ class PersonasScreen(BaseAppScreen):
                     self._actor_pack_import_review = None
                     continue
                 if activated.result is None:
+                    from ...Widgets.Persona_Widgets.actor_pack_recovery_notice import (
+                        show_actor_pack_recovery_notice,
+                    )
+
                     self._notify(
                         _actor_pack_import_error_copy(activated.error_category), "error"
                     )
@@ -6569,6 +6439,10 @@ class PersonasScreen(BaseAppScreen):
                 )
                 return
             try:
+                from ...Widgets.Persona_Widgets.dictionary_picker import (
+                    DictionaryPicker,
+                )
+
                 picked = await self.app.push_screen_wait(DictionaryPicker(dicts))
             except Exception:
                 logger.opt(exception=True).warning(
@@ -6721,6 +6595,8 @@ class PersonasScreen(BaseAppScreen):
                 self._notify("Attach failed: could not list world books.", "error")
                 return
             try:
+                from ...Widgets.Persona_Widgets.world_book_picker import WorldBookPicker
+
                 picked = await self.app.push_screen_wait(WorldBookPicker(books))
             except Exception:
                 logger.opt(exception=True).warning(
@@ -7407,6 +7283,10 @@ class PersonasScreen(BaseAppScreen):
                 self._notify(f"Attach failed: {exc}", "error")
                 return
             try:
+                from ...Widgets.Persona_Widgets.conversation_attach_picker import (
+                    ConversationAttachPicker,
+                )
+
                 picked = await self.app.push_screen_wait(
                     ConversationAttachPicker(convs)
                 )
@@ -8653,6 +8533,10 @@ class PersonasScreen(BaseAppScreen):
         ):
             copy = error.user_message
         elif getattr(error, "category", None) == "actor_pack_creation_blocked":
+            from ...Widgets.Persona_Widgets.actor_pack_recovery_notice import (
+                show_actor_pack_recovery_notice,
+            )
+
             copy = _actor_pack_import_error_copy("actor_pack_import_creation_blocked")
             self.call_later(show_actor_pack_recovery_notice, self)  # TASK-41114
         self._notify(copy, "error")
@@ -14528,13 +14412,17 @@ class PersonasScreen(BaseAppScreen):
                 return False
             await self._import_actor_pack_from_path(path, controller, importer)
         elif kind == "buddy":
-            await self._route_vpack_import(path, buddy_import_guard)
+            if buddy_import_guard is None:
+                self._notify("Buddy source or destination is unavailable.", "error")
+                return False
+            if self._local_character_actions_allowed() and not buddy_import_guard():
+                self._notify("Destination changed. Start a fresh Buddy import.", "warning")
+                return False
+            await PersonasScreen._route_vpack_import(self, path, buddy_import_guard)
         return False
 
     async def _route_vpack_import(
-        self,
-        path: Path,
-        buddy_import_guard: Callable[[], bool] | None,
+        self, path: Path, buddy_import_guard: Callable[[], bool] | None
     ) -> None:
         """Disambiguate .tldw-persona-vpack between Visual Pack install and Character conversion."""
         from ...Widgets.Persona_Widgets.roleplay_choice_modal import (
@@ -14560,9 +14448,7 @@ class PersonasScreen(BaseAppScreen):
             ),
         ]
         picked = await self.app.push_screen_wait(
-            RoleplayChoiceModal(
-                f"Import {path.name}:", options, preselect="visual_pack"
-            )
+            RoleplayChoiceModal(f"Import {path.name}:", options, preselect="visual_pack")
         )
         if picked == "visual_pack":
             if self._persona_visual_authoring is not None:
@@ -14570,9 +14456,7 @@ class PersonasScreen(BaseAppScreen):
             else:
                 from ..Navigation.buddy_management import get_buddy_management
 
-                get_buddy_management(self.app).request_open(
-                    initial_import_path=str(path)
-                )
+                get_buddy_management(self.app).request_open(initial_import_path=str(path))
             return
         if picked != "character_card":
             return
@@ -14582,16 +14466,11 @@ class PersonasScreen(BaseAppScreen):
                 "warning",
             )
             return
+        if buddy_import_guard is None or not buddy_import_guard():
+            self._notify("Destination changed. Start a fresh Buddy import.", "warning")
+            return
         from ..Persona_Modules.buddy_conversion import review_buddy_character
 
-        if buddy_import_guard is None:
-            self._notify("Buddy source or destination is unavailable.", "error")
-            return
-        if not buddy_import_guard():
-            self._notify(
-                "Destination changed. Start a fresh Buddy import.", "warning"
-            )
-            return
         await review_buddy_character(self, archive=True, archive_path=path)
 
     async def _import_persona_from_path(
@@ -15139,12 +15018,20 @@ class PersonasScreen(BaseAppScreen):
     ) -> str | None:
         if plan.allowed_choices == ("create",):
             return "create"
+        from ...Widgets.Persona_Widgets.character_tts_portability_dialogs import (
+            CharacterTTSProfileCollisionDialog,
+        )
+
         result = await self.app.push_screen_wait(
             CharacterTTSProfileCollisionDialog(plan)
         )
         return result if result in {"reuse", "copy"} else None
 
     async def _confirm_reused_character_tts_apply(self) -> bool:
+        from ...Widgets.Persona_Widgets.character_tts_portability_dialogs import (
+            CharacterTTSExistingAssignmentDialog,
+        )
+
         result = await self.app.push_screen_wait(CharacterTTSExistingAssignmentDialog())
         return result is True
 
