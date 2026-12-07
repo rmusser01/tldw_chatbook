@@ -1293,7 +1293,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-06, dec02-batch-2: 22,955 -> 22,982 (+27 lines for scalar
     # export counts and batched research note keyword queries).
     # 2026-12-07, PR #3890 (RAG keyword search snippet projection): +10 -> 22,992.
-    "tldw_chatbook/DB/ChaChaNotes_DB.py": 22992,
+    # 2026-12-08, PR #3829 / TASK-42130 (schema v91 replacement lineage trigger): +7 -> 22,999.
+    "tldw_chatbook/DB/ChaChaNotes_DB.py": 22999,
     # TASK-39147: the rebased report reader and workflow migrations cross 4000.
     # 2026-11-12, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
