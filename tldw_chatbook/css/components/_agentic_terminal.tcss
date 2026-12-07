@@ -833,9 +833,10 @@ ChatScreen.-focus MainNavigationBar {
   padding: $ds-space-0 $ds-space-1;
   margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
   background: $ds-surface-raised;
-    /* task-1625: the pane titles are the screen's one visual-voice
-       carrier -- Focus Phosphor per DESIGN.md, bold, nowhere else. */
-  color: $accent;
+    /* task-1625 / RP-08: pane titles use $ds-active-fg (guarded >=3:1/AA
+       on $surface across all themes, instead of raw $accent which fell to
+       1.24:1-1.38:1 on light themes). */
+  color: $ds-active-fg;
   text-style: bold;
 }
 
@@ -862,7 +863,7 @@ _CredentialClearModal {
   border: none;
   background: $ds-focus-bg;
   color: $ds-focus-fg;
-  text-style: bold underline;
+  text-style: bold reverse;
 }
 
 .personas-mode-chip.is-active:focus {
@@ -870,7 +871,7 @@ _CredentialClearModal {
   border: none;
   background: $ds-focus-bg;
   color: $ds-focus-fg;
-  text-style: bold underline;
+  text-style: bold reverse underline;
 }
 
 /* Keyboard-browse cursor: visually distinct from the flat subdued bg.

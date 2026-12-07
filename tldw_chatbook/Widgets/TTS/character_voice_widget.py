@@ -259,10 +259,12 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
                 # Preview controls
                 with Horizontal(classes="form-row"):
                     yield Button(
-                        "🔊 Preview Voice",
+                        "Preview Voice (unavailable)",
                         id="preview-voice-btn",
-                        variant="success",
+                        variant="default",
                         classes="voice-preview-button",
+                        disabled=True,
+                        tooltip="Live audio preview is not available in this audiobook voice editor.",
                     )
                     yield Button(
                         "💾 Save Assignment",
@@ -279,9 +281,11 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
                             "Apply to All", id="apply-all-btn", variant="default"
                         )
                         yield Button(
-                            "Apply to Selected",
+                            "Apply to Selected (unavailable)",
                             id="apply-selected-btn",
                             variant="default",
+                            disabled=True,
+                            tooltip="Multi-row selection is not yet implemented; use Apply to All or save per character.",
                         )
 
                 # Voice assignment summary
@@ -409,11 +413,9 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
                 assigned_voice = self.voice_assignments.get(character.name, "narrator")
                 voice_select.value = assigned_voice
 
-                # Update sample text
+                # Update sample text with a clean, non-accumulating line
                 sample_text = self.query_one("#sample-text-area", TextArea)
-                sample_text.text = (
-                    f'"{character.name} speaking: {sample_text.text.strip()}"'
-                )
+                sample_text.text = f"{character.name}: Hello, this is a voice sample."
             except Exception as e:
                 logger.debug(f"Some UI elements not ready: {e}")
         else:
@@ -507,31 +509,10 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
         self.app.notify("All voices reset to narrator", severity="information")
 
     def _preview_character_voice(self) -> None:
-        """Preview the selected character's voice"""
-        if not (0 <= self.selected_character_index < len(self.characters)):
-            self.app.notify("Please select a character", severity="warning")
-            return
-
-        character = self.characters[self.selected_character_index]
-        voice_select = self.query_one("#character-voice-select", Select)
-        voice_id = voice_select.value
-
-        if not voice_id or voice_id == Select.BLANK:
-            self.app.notify("Please select a voice", severity="warning")
-            return
-
-        # Get sample text
-        sample_text = self.query_one("#sample-text-area", TextArea).text.strip()
-        if not sample_text:
-            sample_text = f"Hello, I am {character.name}."
-
-        # Get voice settings
-        self._get_current_voice_settings()
-
-        # This would typically trigger a TTS preview event
+        """Report honestly that inline audio preview is not wired here."""
         self.app.notify(
-            f"Preview: {character.name} with voice {self._get_voice_label(voice_id)}",
-            severity="information",
+            "Live audio preview is not available in this audiobook voice editor.",
+            severity="warning",
         )
 
     def _save_voice_assignment(self) -> None:
@@ -619,8 +600,11 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
         )
 
     def _apply_voice_to_selected(self) -> None:
-        """Apply voice to selected characters (would need multi-select)"""
-        self.app.notify("Multi-select not yet implemented", severity="information")
+        """Report honestly that multi-row selection is not implemented."""
+        self.app.notify(
+            "Multi-row selection is not yet implemented; use Apply to All or save per character.",
+            severity="warning",
+        )
 
     def _update_assignment_summary(self) -> None:
         """Update the assignment summary display"""

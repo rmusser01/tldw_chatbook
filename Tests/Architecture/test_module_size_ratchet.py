@@ -751,7 +751,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-41049 (same rule): the screen answers the backup check:
     # +13 (17,065 -> 17,078).
     # 2026-12-07, PR #3913 / TASK-44325 (full Personas dictionary paging): +113 -> 17,191.
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17191,
+    # 2026-12-06, TASK-45600..45608: Roleplay UX audit Wave 3 integration
+    # (RP-01/02/05/09/11/12/14/17/22/27/28/29/31/32/35): +611 -> 17,802.
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17802,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -1966,7 +1968,9 @@ _BUDGETS: dict[str, int] = {
     # measurement; the AgentRuns retirement fence and the refusal's owners.
     # 2026-12-09, TASK-45341 (shrink): 7223 -> 7222 (-1), exact measurement;
     # AgentRuns is not retired while a fleet-wake call is still registered.
-    "tldw_chatbook/Chat/console_runtime.py": 7222,
+    # 2026-12-06, TASK-45600..45608: Roleplay dictionary/lore prompt transform
+    # wiring (RP-04): 7222 -> 7264 (+42).
+    "tldw_chatbook/Chat/console_runtime.py": 7264,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

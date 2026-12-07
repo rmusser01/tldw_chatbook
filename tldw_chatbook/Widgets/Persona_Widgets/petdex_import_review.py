@@ -14,7 +14,16 @@ from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.screen import ModalScreen
-from textual.widgets import Button, Checkbox, Input, Label, Select, Static, TextArea
+from textual.widgets import (
+    Button,
+    Checkbox,
+    Collapsible,
+    Input,
+    Label,
+    Select,
+    Static,
+    TextArea,
+)
 
 from ...Petdex.review import (
     PetdexPreviewCodecUnavailable,
@@ -38,12 +47,15 @@ class PetdexImportReviewDialog(
     PetdexImportReviewDialog { align: center middle; }
     PetdexImportReviewDialog #petdex-review {
         width: 94%; max-width: 96; height: 94%;
-        border: round $accent; background: $panel; padding: 0 1;
+        border: round $ds-action-focus; background: $ds-surface-panel; padding: 0 1;
     }
     PetdexImportReviewDialog #petdex-scroll { height: 1fr; }
     PetdexImportReviewDialog .petdex-copy { height: auto; }
+    PetdexImportReviewDialog #petdex-advanced-states { height: auto; padding: 0; }
     PetdexImportReviewDialog #petdex-states { height: 10; }
     PetdexImportReviewDialog #petdex-preview-host { height: 10; }
+    PetdexImportReviewDialog #petdex-status { height: auto; max-height: 4; }
+    PetdexImportReviewDialog #petdex-status.-error { color: $ds-status-error-readable; }
     PetdexImportReviewDialog .petdex-actions { height: 3; }
     PetdexImportReviewDialog .petdex-actions Button {
         width: 1fr; min-width: 0; border: none;
@@ -97,15 +109,19 @@ class PetdexImportReviewDialog(
                 yield Static(
                     "", id="petdex-layout", markup=False, classes="petdex-copy"
                 )
-                yield Label("Source states — editable JSON array")
-                yield Static(
-                    'Each row needs {"name":"idle","row":0,"frames":4,"duration_ms":1000,"loop":true}. '
-                    "Rows start at zero. Unknown v2 layouts require explicit rows, counts and timing.",
-                    classes="petdex-copy",
-                    markup=False,
-                )
-                yield TextArea("[]", id="petdex-states")
-                yield Button("Apply state list", id="petdex-apply-states")
+                with Collapsible(
+                    title="Advanced: custom spritesheet states (JSON)",
+                    collapsed=True,
+                    id="petdex-advanced-states",
+                ):
+                    yield Static(
+                        'Each row needs {"name":"idle","row":0,"frames":4,"duration_ms":1000,"loop":true}. '
+                        "Rows start at zero. Unknown v2 layouts require explicit rows, counts and timing.",
+                        classes="petdex-copy",
+                        markup=False,
+                    )
+                    yield TextArea("[]", id="petdex-states")
+                    yield Button("Apply state list", id="petdex-apply-states")
                 yield Static(
                     "Required native mappings (all must be selected)",
                     classes="petdex-copy",
@@ -133,23 +149,39 @@ class PetdexImportReviewDialog(
                     else "Active visuals stay unchanged until Save Pack.",
                     classes="petdex-copy",
                 )
-                yield Static(
-                    "Load a source to begin.",
-                    id="petdex-status",
-                    markup=False,
-                    classes="petdex-copy",
-                )
+            yield Static(
+                "Load a source to begin.",
+                id="petdex-status",
+                markup=False,
+                classes="petdex-copy",
+            )
             with Horizontal(classes="petdex-actions"):
-                yield Button("Prepare preview", id="petdex-prepare", disabled=True)
-                yield Button("Use draft", id="petdex-accept", disabled=True)
+                yield Button(
+                    "Prepare preview",
+                    id="petdex-prepare",
+                    disabled=True,
+                    tooltip="Load a Petdex source first.",
+                )
+                yield Button(
+                    "Use draft",
+                    id="petdex-accept",
+                    disabled=True,
+                    tooltip="Prepare a preview before using this draft.",
+                )
                 yield Button("Cancel", id="petdex-cancel")
+
+    def on_mount(self) -> None:
+        super().on_mount()
+        self._sync()
 
     def _current(self) -> bool:
         return self.is_mounted and not self._review_closed and self._authority_guard()
 
-    def _status(self, message: str) -> None:
+    def _status(self, message: str, *, error: bool = False) -> None:
         if self.is_mounted and not self._review_closed:
-            self.query_one("#petdex-status", Static).update(message)
+            status_widget = self.query_one("#petdex-status", Static)
+            status_widget.set_class(error, "-error")
+            status_widget.update(message)
 
     def collect_states(self) -> tuple:
         """Decode the explicit schema; conversion remains the validation boundary."""
@@ -191,15 +223,32 @@ class PetdexImportReviewDialog(
             return
         for action in ("fetch", "local", "choose", "apply-states"):
             self.query_one(f"#petdex-{action}", Button).disabled = self._busy
-        self.query_one("#petdex-prepare", Button).disabled = (
-            self._busy or self.source is None
+        prepare = self.query_one("#petdex-prepare", Button)
+        prepare.disabled = self._busy or self.source is None
+        if self._busy:
+            prepare.tooltip = "Working…"
+        elif self.source is None:
+            prepare.tooltip = "Load a Petdex source first."
+        else:
+            prepare.tooltip = None
+        reviewed = self.query_one("#petdex-reviewed", Checkbox).value
+        accept = self.query_one("#petdex-accept", Button)
+        stale_key = self._prepared is not None and self._prepared_key != self._key()
+        accept.disabled = bool(
+            self._busy or self._prepared is None or stale_key or not reviewed
         )
-        self.query_one("#petdex-accept", Button).disabled = bool(
-            self._busy
-            or self._prepared is None
-            or self._prepared_key != self._key()
-            or not self.query_one("#petdex-reviewed", Checkbox).value
-        )
+        if self._busy:
+            accept.tooltip = "Working…"
+        elif self._prepared is None:
+            accept.tooltip = "Prepare a preview before using this draft."
+        elif stale_key:
+            accept.tooltip = "States or mappings changed — prepare preview again."
+        elif not reviewed:
+            accept.tooltip = (
+                "Check the source terms and warnings box above before using this draft."
+            )
+        else:
+            accept.tooltip = None
 
     async def _reset_source_display(self) -> None:
         """Clear display state once a replacement source load is committed."""
@@ -274,6 +323,9 @@ class PetdexImportReviewDialog(
                 )
                 if not value or not self._current():
                     return
+                for source_input in self.query("#petdex-source"):
+                    if isinstance(source_input, Input):
+                        source_input.value = str(value)
             if not self._current():
                 return
             await self._reset_source_display()
@@ -317,13 +369,17 @@ class PetdexImportReviewDialog(
             self.query_one("#petdex-warnings", Static).update(
                 "\n".join(inspection.warnings)
             )
+            if not inspection.states:
+                for advanced in self.query("#petdex-advanced-states"):
+                    if isinstance(advanced, Collapsible):
+                        advanced.collapsed = False
             self._status(
                 "Review source states and mappings, then prepare preview."
                 if inspection.states
                 else "This layout needs a manual state list before preview."
             )
         except (ValueError, OSError, RuntimeError) as exc:
-            self._status(f"Could not load source: {exc}")
+            self._status(f"Could not load source: {exc}", error=True)
         finally:
             self._busy = False
             self._sync()
@@ -363,7 +419,7 @@ class PetdexImportReviewDialog(
                 "State list applied. Select all required mappings and prepare preview."
             )
         except (ValueError, TypeError) as exc:
-            self._status(f"Invalid state list: {exc}")
+            self._status(f"Invalid state list: {exc}", error=True)
         self._sync()
 
     @on(Button.Pressed, "#petdex-prepare")
@@ -422,7 +478,7 @@ class PetdexImportReviewDialog(
             )
             await self._show_preview()
         except (ValueError, OSError, RuntimeError, TypeError) as exc:
-            self._status(f"Could not prepare: {exc}")
+            self._status(f"Could not prepare: {exc}", error=True)
         finally:
             self._busy = False
             self._sync()

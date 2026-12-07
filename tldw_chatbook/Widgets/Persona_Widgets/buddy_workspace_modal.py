@@ -29,12 +29,12 @@ class BuddyWorkspaceModal(SafeModalDismissMixin, ModalScreen[None]):
     BuddyWorkspaceModal { align: center middle; }
     #buddy-inbox {
         width: 82; max-width: 96%; height: 85%; max-height: 42;
-        border: round $accent; background: $panel; padding: 0 1;
+        border: round $ds-action-focus; background: $ds-surface-panel; padding: 0 1;
     }
     #buddy-inbox-title { height: 2; text-style: bold; padding-top: 1; }
-    #buddy-inbox-help { height: auto; color: $text-muted; }
+    #buddy-inbox-help { height: auto; color: $ds-text-muted; }
     #buddy-inbox-list { height: 1fr; margin-top: 1; }
-    #buddy-inbox-error { height: auto; color: $error; }
+    #buddy-inbox-error { height: auto; color: $ds-status-error-readable; }
     #buddy-inbox-actions { height: 3; min-height: 3; align-horizontal: right; }
     #buddy-inbox-actions Button.buddy-workspace-modal-button { width: auto; min-width: 8; margin-left: 1; }
     """
@@ -81,12 +81,14 @@ class BuddyWorkspaceModal(SafeModalDismissMixin, ModalScreen[None]):
                     id="buddy-inbox-open",
                     variant="primary",
                     disabled=True,
+                    tooltip="Select a conversation to open.",
                     classes="buddy-workspace-modal-button",
                 )
                 yield Button(
                     "Mark seen",
                     id="buddy-inbox-seen",
                     disabled=True,
+                    tooltip="Only completed results can be marked seen.",
                     classes="buddy-workspace-modal-button",
                 )
                 yield Button(
@@ -140,19 +142,22 @@ class BuddyWorkspaceModal(SafeModalDismissMixin, ModalScreen[None]):
                         disabled=True,
                     )
                 )
-            for group, label in (
-                ("needs_you", "Needs you"),
-                ("running", "Running"),
-                ("results", "Results"),
-            ):
-                rows = [entry for entry in entries if entry.group == group]
-                listing.add_option(
-                    Option(Text(f"{label} ({len(rows)})", style="bold"), disabled=True)
-                )
-                for entry in rows:
+            else:
+                for group, label in (
+                    ("needs_you", "Needs you"),
+                    ("running", "Running"),
+                    ("results", "Results"),
+                ):
+                    rows = [entry for entry in entries if entry.group == group]
                     listing.add_option(
-                        Option(Text(f"{entry.title}\n{entry.summary}"), id=entry.key)
+                        Option(
+                            Text(f"{label} ({len(rows)})", style="bold"), disabled=True
+                        )
                     )
+                    for entry in rows:
+                        listing.add_option(
+                            Option(Text(f"{entry.title}\n{entry.summary}"), id=entry.key)
+                        )
             if selected and any(row.key == selected.key for row in entries):
                 listing.highlighted = listing.get_option_index(selected.key)
             elif entries:
@@ -171,19 +176,35 @@ class BuddyWorkspaceModal(SafeModalDismissMixin, ModalScreen[None]):
                 if message != self._last_inbox_error:
                     self._last_inbox_error = message
                     self.query_one("#buddy-inbox-error", Static).update(message)
-                self.query_one("#buddy-inbox-open", Button).disabled = True
-                self.query_one("#buddy-inbox-seen", Button).disabled = True
+                open_btn = self.query_one("#buddy-inbox-open", Button)
+                open_btn.disabled = True
+                open_btn.tooltip = "Inbox could not be refreshed."
+                seen_btn = self.query_one("#buddy-inbox-seen", Button)
+                seen_btn.disabled = True
+                seen_btn.tooltip = "Inbox could not be refreshed."
         finally:
             self._refreshing = False
 
     def _sync_actions(self) -> None:
         entry = self.selected_entry()
-        self.query_one("#buddy-inbox-open", Button).disabled = (
-            not self._fresh or entry is None
-        )
-        self.query_one("#buddy-inbox-seen", Button).disabled = (
-            not self._fresh or entry is None or not entry.receipt_ids
-        )
+        open_btn = self.query_one("#buddy-inbox-open", Button)
+        open_btn.disabled = not self._fresh or entry is None
+        if not self._fresh:
+            open_btn.tooltip = "Inbox could not be refreshed."
+        elif entry is None:
+            open_btn.tooltip = "Select a conversation to open."
+        else:
+            open_btn.tooltip = None
+        seen_btn = self.query_one("#buddy-inbox-seen", Button)
+        seen_btn.disabled = not self._fresh or entry is None or not entry.receipt_ids
+        if not self._fresh:
+            seen_btn.tooltip = "Inbox could not be refreshed."
+        elif entry is None:
+            seen_btn.tooltip = "Select a completed result to mark seen."
+        elif not entry.receipt_ids:
+            seen_btn.tooltip = "Only completed results can be marked seen."
+        else:
+            seen_btn.tooltip = None
 
     @on(OptionList.OptionHighlighted, "#buddy-inbox-list")
     def _highlighted(self) -> None:

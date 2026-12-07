@@ -102,10 +102,19 @@
     margin-bottom: $ds-space-stack;
 }
 
-Input:focus,
-TextArea:focus {
+Input:focus {
     border: solid $ds-input-focus-border;
     border-bottom: solid $ds-input-focus-accent;
+    background: $ds-input-focus-bg;
+    color: $ds-text-primary;
+}
+
+/* RP-19: TextArea focus border uses $ds-active-fg (clears 3:1 on textual-dark
+   where $ds-input-focus-border (#0178d4) over $ds-input-focus-bg (#194466)
+   measured 2.25:1). */
+TextArea:focus {
+    border: solid $ds-active-fg;
+    border-bottom: solid $ds-active-fg;
     background: $ds-input-focus-bg;
     color: $ds-text-primary;
 }
@@ -416,8 +425,8 @@ Switch:focus {
 }
 
 .form-textarea:focus {
-    border: solid $ds-input-focus-border;
-    border-bottom: solid $ds-input-focus-accent;
+    border: solid $ds-active-fg;
+    border-bottom: solid $ds-active-fg;
     background: $ds-input-focus-bg;
     color: $ds-text-primary;
 }

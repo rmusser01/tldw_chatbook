@@ -12,7 +12,7 @@ from typing import Any
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.timer import Timer
 from textual.widgets import Button, Input, Label, ListItem, ListView, Static
@@ -38,12 +38,14 @@ class WorldBookPicker(SafeModalDismissMixin, ModalScreen[int | None]):
     SAFE_MODAL_CONTENT = "#world-book-picker-dialog"
 
     DEFAULT_CSS = """
+    $ds-grid-line: $tldw-boundary;
     WorldBookPicker { align: center middle; }
     WorldBookPicker > Vertical {
         width: 60%; max-width: 80; height: auto; max-height: 80%;
-        padding: 1 2; border: round $panel;
+        padding: 1 2; border: round $ds-grid-line;
     }
     WorldBookPicker #worldbook-pick-list { height: auto; max-height: 16; }
+    WorldBookPicker #worldbook-pick-empty { height: auto; padding: 1 0; color: $text-muted; }
     """
 
     def __init__(
@@ -65,12 +67,21 @@ class WorldBookPicker(SafeModalDismissMixin, ModalScreen[int | None]):
         with Vertical(id="world-book-picker-dialog"):
             yield Label(self._title, markup=False)
             yield Input(placeholder="Search world books…", id="worldbook-pick-search")
+            empty = Static(
+                "No world books available to attach.",
+                id="worldbook-pick-empty",
+                markup=False,
+            )
+            empty.display = False
+            yield empty
             yield ListView(id="worldbook-pick-list")
-            with Vertical(id="worldbook-pick-actions"):
+            with Horizontal(id="worldbook-pick-actions", classes="dialog-buttons"):
                 yield Button(
                     self._confirm_label,
                     id="worldbook-pick-confirm",
-                    classes="console-action-secondary",
+                    classes="console-action-primary",
+                    disabled=True,
+                    tooltip="Select an item to attach.",
                 )
                 yield Button(
                     "Cancel",
@@ -79,9 +90,27 @@ class WorldBookPicker(SafeModalDismissMixin, ModalScreen[int | None]):
                 )
 
     def on_mount(self) -> None:
+        super().on_mount()
         self._populate(self._world_books)
 
-    def _populate(self, rows: list[dict[str, Any]]) -> None:
+    def _sync_confirm_button(self) -> None:
+        try:
+            confirm = self.query_one("#worldbook-pick-confirm", Button)
+        except Exception:
+            return
+        if not isinstance(confirm, Button):
+            return
+        has_selection = self._selected_id() is not None
+        confirm.disabled = not has_selection
+        confirm.tooltip = (
+            "Attach the selected world book."
+            if has_selection
+            else "Select an item to attach."
+        )
+
+    def _populate(
+        self, rows: list[dict[str, Any]], *, filtered: bool = False
+    ) -> None:
         listing = self.query_one("#worldbook-pick-list", ListView)
         listing.clear()
         self._row_ids = []
@@ -91,6 +120,20 @@ class WorldBookPicker(SafeModalDismissMixin, ModalScreen[int | None]):
             )
             self._row_ids.append(int(row.get("world_book_id")))
         listing.index = None
+        if isinstance(listing, ListView):
+            listing.display = bool(rows)
+        try:
+            empty = self.query_one("#worldbook-pick-empty", Static)
+        except Exception:
+            empty = None
+        if isinstance(empty, Static):
+            empty.update(
+                "No matching world books."
+                if filtered
+                else "No world books available to attach."
+            )
+            empty.display = not rows
+        self._sync_confirm_button()
 
     @on(Input.Changed, "#worldbook-pick-search")
     def _filter(self, event: Input.Changed) -> None:
@@ -110,7 +153,7 @@ class WorldBookPicker(SafeModalDismissMixin, ModalScreen[int | None]):
             if needle
             else self._world_books
         )
-        self._populate(rows)
+        self._populate(rows, filtered=bool(needle))
 
     def _selected_id(self) -> int | None:
         listing = self.query_one("#worldbook-pick-list", ListView)
@@ -119,10 +162,24 @@ class WorldBookPicker(SafeModalDismissMixin, ModalScreen[int | None]):
             return None
         return self._row_ids[index]
 
+    @on(ListView.Highlighted, "#worldbook-pick-list")
+    def _highlighted(self, event: ListView.Highlighted) -> None:
+        event.stop()
+        self._sync_confirm_button()
+
+    @on(ListView.Selected, "#worldbook-pick-list")
+    def _selected(self, event: ListView.Selected) -> None:
+        event.stop()
+        selected = self._selected_id()
+        if selected is not None:
+            self.dismiss(selected)
+
     @on(Button.Pressed, "#worldbook-pick-confirm")
     def _confirm(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss(self._selected_id())
+        selected = self._selected_id()
+        if selected is not None:
+            self.dismiss(selected)
 
     @on(Button.Pressed, "#worldbook-pick-cancel")
     def _cancel(self, event: Button.Pressed) -> None:

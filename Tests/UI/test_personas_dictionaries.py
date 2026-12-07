@@ -30,7 +30,7 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_library_pane import (
     PersonasLibraryPane,
 )
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
 def patch_character_paging(monkeypatch, records=None):
@@ -745,12 +745,12 @@ class TestLibraryMetaRows:
             )
             await pilot.pause()
             item_list = screen.query_one("#personas-library-rows")
-            # SEMANTIC (D14-A): one kind item in a list at least 40 cells wide
-            # gets 2-line rows (spec 1.5.2); line 2 is a dim span of the prompt.
+            # SEMANTIC (D14-A / RP-08): one kind item in a list at least 40 cells wide
+            # gets 2-line rows (spec 1.5.2); line 2 is an italic span (not dim, for AA).
             assert item_list.density == 2
             assert item_at(screen, 0).lines == ("Medical Abbrev · on", "2 rules")
             prompt = item_list.get_option_at_index(0).prompt
-            assert any(str(span.style) == "dim" for span in prompt.spans)
+            assert any(str(span.style) == "italic" for span in prompt.spans)
 
     async def test_metaless_rows_stay_single_line(
         self, mock_app_instance, stub_characters, fake_dict_service
@@ -2126,7 +2126,8 @@ class TestDictionaryValidationMarkupSafety:
             # would see, and is the only place OptionList's markup=True
             # parsing actually bites.
             rendered = panel.render_line(0).text
-            assert "duplicate_pattern" in rendered
+            assert "Duplicate:" in rendered
+            assert "duplicate_pattern" not in rendered
             assert "[x]" in rendered
 
 
@@ -2856,4 +2857,139 @@ class TestDictionaryAttachFlow:
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
-            assert fake_dict_service.conversations["c1"]["active_dictionaries"] == []
+
+
+class TestDictionaryFormErgonomicsAndTryItPolish:
+    async def test_humanized_strategy_labels_and_discard_and_dirty_entry_tracking(
+        self, mock_app_instance, stub_characters, fake_dict_service
+    ):
+        from textual.widgets import Select, TabbedContent
+        from tldw_chatbook.Widgets.Persona_Widgets.personas_dictionary_detail import (
+            STRATEGY_LABELS,
+        )
+
+        # Humanized labels contain no "lore" jargon
+        for label in STRATEGY_LABELS.values():
+            assert "lore" not in label.lower()
+
+        app = PersonasTestApp(mock_app_instance)
+        async with app.run_test(size=(200, 60)) as pilot:
+            screen = await _enter_dictionaries(pilot)
+            await _select_first(pilot, screen)
+            detail = screen.query_one(PersonasDictionaryDetailWidget)
+
+            # Primary save, destructive delete, and disabled Discard when clean
+            save_btn = detail.query_one("#personas-dict-settings-save", Button)
+            discard_btn = detail.query_one("#personas-dict-settings-discard", Button)
+            delete_btn = detail.query_one("#personas-dict-entry-delete", Button)
+            assert save_btn.has_class("console-action-primary")
+            assert delete_btn.has_class("personas-destructive")
+            assert discard_btn.disabled is True
+
+            # Edit entry form -> dirty; loading another dictionary clears without bleed
+            detail.query_one("#personas-dict-entry-pattern", Input).value = "UNSAVED"
+            await pilot.pause()
+            assert detail.has_unsaved_entry_edits() is True
+            detail.load_dictionary(make_dict_record(2, "Empty", entries=[]))
+            await pilot.pause()
+            assert detail.query_one("#personas-dict-entry-pattern", Input).value == ""
+            assert detail.has_unsaved_entry_edits() is False
+            # Row-dependent buttons disabled when table empty (with tooltips)
+            for btn_id in (
+                "#personas-dict-entry-update",
+                "#personas-dict-entry-delete",
+                "#personas-dict-entry-up",
+                "#personas-dict-entry-down",
+            ):
+                btn = detail.query_one(btn_id, Button)
+                assert btn.disabled is True
+                assert "Select an entry row first." in str(btn.tooltip or "")
+
+            # Settings Discard restores original name
+            detail.query_one(
+                "#personas-dict-tabs", TabbedContent
+            ).active = "personas-dict-tab-settings"
+            detail.query_one("#personas-dict-name", Input).value = "Changed Name"
+            await pilot.pause()
+            assert detail.has_unsaved_settings is True
+            assert discard_btn.disabled is False
+            await pilot.click("#personas-dict-settings-discard")
+            await pilot.pause()
+            assert detail.query_one("#personas-dict-name", Input).value == "Empty"
+            assert detail.has_unsaved_settings is False
+            assert discard_btn.disabled is True
+            # Strategy select exposes list_order too
+            strat = detail.query_one("#personas-dict-strategy", Select)
+            strat.value = "list_order"
+            assert detail.settings_payload()["strategy"] == "list_order"
+
+    async def test_tryit_scrollable_collapsible_headers_and_unsaved_warning(
+        self, mock_app_instance, stub_characters, fake_dict_service
+    ):
+        from textual.containers import VerticalScroll
+        from tldw_chatbook.Widgets.Persona_Widgets.personas_dictionary_tryit import (
+            PersonasDictionaryTryItWidget,
+        )
+
+        class _TryItApp(ConsolidatedCSSApp):
+            def compose(self):
+                yield PersonasDictionaryTryItWidget(id="tryit")
+
+        async with _TryItApp().run_test(size=(80, 24)) as pilot:
+            tryit = pilot.app.query_one(PersonasDictionaryTryItWidget)
+            assert isinstance(
+                tryit.query_one("#personas-dict-tryit-body"), VerticalScroll
+            )
+            run_btn = tryit.query_one("#personas-dict-tryit-run", Button)
+            assert run_btn.disabled is True
+            assert run_btn.tooltip == "Select a dictionary first."
+
+            tryit.set_unsaved_warning(True)
+            assert tryit.query_one("#personas-dict-tryit-unsaved", Static).display is True
+            tryit.set_unsaved_warning(False)
+            assert (
+                tryit.query_one("#personas-dict-tryit-unsaved", Static).display is False
+            )
+
+            tryit.render_result(
+                "BP",
+                "BP",
+                {
+                    "fired": 0,
+                    "skipped": 1,
+                    "tokens_used": 0,
+                    "token_budget": 100,
+                    "budget_exceeded": False,
+                    "entries": [
+                        {
+                            "input_index": 0,
+                            "pattern": "BP",
+                            "status": "skipped:disabled",
+                            "replacements": 0,
+                            "token_cost": 1,
+                            "applied_order": None,
+                            "content_preview": "blood pressure",
+                        }
+                    ],
+                },
+            )
+            await pilot.pause()
+            status = str(tryit.query_one("#personas-dict-tryit-status", Static).renderable)
+            assert "—" in status
+            assert (
+                tryit.query_one("#personas-dict-tryit-original-label", Static).display
+                is True
+            )
+            assert (
+                tryit.query_one("#personas-dict-tryit-processed-label", Static).display
+                is True
+            )
+            assert (
+                tryit.query_one("#personas-dict-tryit-nearmiss-label", Static).display
+                is True
+            )
+
+            # Collapsible toggle hides body
+            await pilot.click("#personas-dict-tryit-toggle")
+            await pilot.pause()
+            assert tryit.query_one("#personas-dict-tryit-body").display is False

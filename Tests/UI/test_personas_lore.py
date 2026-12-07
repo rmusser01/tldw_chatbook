@@ -533,9 +533,8 @@ async def test_detach_button_posts_selected_conversation():
 
 @pytest.mark.asyncio
 async def test_detach_with_no_selection_does_not_post():
-    """Clicking Detach with no attachment row selected must not post
-    LoreDetachRequested (which would raise on a None conversation id downstream)
-    — it should short-circuit with a status message instead."""
+    """With no attachment row selected, Detach is disabled with an explanatory
+    tooltip and must not post LoreDetachRequested."""
     app = _DetailHost()
     async with app.run_test(size=(140, 40)) as pilot:
         widget = app.query_one(PersonasLoreDetailWidget)
@@ -555,11 +554,12 @@ async def test_detach_with_no_selection_does_not_post():
             "#personas-lore-tabs", TabbedContent
         ).active = "personas-lore-tab-attachments"
         await pilot.pause()
+        detach_btn = app.query_one("#personas-lore-attach-detach", Button)
+        assert detach_btn.disabled is True
+        assert "Select an attached conversation first." in str(detach_btn.tooltip or "")
         await pilot.click("#personas-lore-attach-detach")
         await pilot.pause()
         assert app.detach_posts == []
-        status = str(app.query_one("#personas-lore-status", Static).renderable)
-        assert "Select an attached conversation first." in status
 
 
 class _TryItHost(ConsolidatedCSSApp):
@@ -1601,3 +1601,175 @@ async def test_refresh_skips_write_when_selection_changed_mid_query(
         await pilot.pause()
         # The stale book's rows must not have landed on the current table.
         assert table.row_count == 0
+
+
+@pytest.mark.asyncio
+async def test_lore_detail_positions_validation_discard_dirty_and_disabled_banner(
+    monkeypatch,
+):
+    from tldw_chatbook.Widgets.Persona_Widgets.personas_lore_detail import (
+        LoreSettingsEdited,
+        POSITION_LABELS,
+    )
+    import tldw_chatbook.config as config_module
+
+    real_get = config_module.get_cli_setting
+    monkeypatch.setattr(
+        config_module,
+        "get_cli_setting",
+        lambda sec, key, default=None: (
+            False
+            if sec == "character_chat" and key == "enable_world_info"
+            else real_get(sec, key, default)
+        ),
+    )
+
+    dirty_events = []
+
+    class _DirtyHost(_DetailHost):
+        def on_lore_settings_edited(self, msg: LoreSettingsEdited) -> None:
+            dirty_events.append(msg.is_dirty)
+
+    app = _DirtyHost()
+    async with app.run_test(size=(140, 40)) as pilot:
+        widget = app.query_one(PersonasLoreDetailWidget)
+        # Global enable_world_info = False banner is shown
+        assert (
+            widget.query_one("#personas-lore-world-info-disabled", Static).display
+            is True
+        )
+
+        widget.load_book(
+            {
+                "id": 1,
+                "name": "Blackreach",
+                "description": "",
+                "scan_depth": 3,
+                "token_budget": 500,
+                "recursive_scanning": False,
+                "enabled": True,
+                "entries": [
+                    {
+                        "id": 7,
+                        "keys": ["Warden"],
+                        "content": "grim jailer",
+                        "position": "before_char",
+                        "priority": 10,
+                        "enabled": True,
+                        "insertion_order": 0,
+                    }
+                ],
+            }
+        )
+        await pilot.pause()
+        # Humanized position displayed in table (not raw "before_char")
+        table = widget.query_one("#personas-lore-entries-table", DataTable)
+        pos_cell = table.get_cell_at(Coordinate(0, 2)).plain
+        assert pos_cell == POSITION_LABELS["before_char"]
+        assert pos_cell != "before_char"
+
+        # Inline validation on empty keys, empty content, and out-of-range priority
+        widget.clear_entry_form()
+        add_btn = widget.query_one("#personas-lore-entry-add", Button)
+        add_btn.press()
+        await pilot.pause()
+        assert "key is required" in str(
+            widget.query_one("#personas-lore-entry-error", Static).renderable
+        ).lower()
+
+        widget.query_one("#personas-lore-entry-keys", Input).value = "Hero"
+        add_btn.press()
+        await pilot.pause()
+        assert "content is required" in str(
+            widget.query_one("#personas-lore-entry-error", Static).renderable
+        ).lower()
+
+        widget.query_one("#personas-lore-entry-content", TextArea).text = "Brave"
+        widget.query_one("#personas-lore-entry-priority", Input).value = "250"
+        add_btn.press()
+        await pilot.pause()
+        assert "0–100" in str(
+            widget.query_one("#personas-lore-entry-error", Static).renderable
+        )
+        assert widget.has_unsaved_entry_edits() is True
+
+        # Loading another book clears entry form (no cross-book bleed)
+        widget.load_book(
+            {
+                "id": 2,
+                "name": "EmptyBook",
+                "description": "",
+                "scan_depth": 3,
+                "token_budget": 500,
+                "recursive_scanning": False,
+                "enabled": True,
+                "entries": [],
+            }
+        )
+        await pilot.pause()
+        assert widget.query_one("#personas-lore-entry-keys", Input).value == ""
+        assert widget.has_unsaved_entry_edits() is False
+        assert widget.query_one("#personas-lore-entry-delete", Button).disabled is True
+        assert widget.query_one("#personas-lore-entry-delete", Button).has_class(
+            "personas-destructive"
+        )
+        assert widget.query_one("#personas-lore-settings-save", Button).has_class(
+            "console-action-primary"
+        )
+
+        # LoreSettingsEdited + Discard + numeric bounds on settings
+        widget.query_one(
+            "#personas-lore-tabs", TabbedContent
+        ).active = "personas-lore-tab-settings"
+        widget.query_one("#personas-lore-name", Input).value = "Edited"
+        await pilot.pause()
+        assert dirty_events[-1] is True
+        assert widget.query_one("#personas-lore-settings-discard", Button).disabled is False
+        await pilot.click("#personas-lore-settings-discard")
+        await pilot.pause()
+        assert widget.query_one("#personas-lore-name", Input).value == "EmptyBook"
+        assert dirty_events[-1] is False
+
+
+@pytest.mark.asyncio
+async def test_lore_tryit_scrollable_banners_tooltips_and_no_roadmap_stub(monkeypatch):
+    from textual.containers import VerticalScroll
+    import tldw_chatbook.config as config_module
+
+    real_get = config_module.get_cli_setting
+    monkeypatch.setattr(
+        config_module,
+        "get_cli_setting",
+        lambda sec, key, default=None: (
+            False
+            if sec == "character_chat" and key == "enable_world_info"
+            else real_get(sec, key, default)
+        ),
+    )
+
+    app = _TryItHost()
+    async with app.run_test(size=(80, 24)) as pilot:
+        tryit = app.query_one(PersonasLoreTryItWidget)
+        assert isinstance(tryit.query_one("#personas-lore-tryit-body"), VerticalScroll)
+        assert not list(tryit.query("#personas-lore-tryit-pull-history"))
+        assert tryit.pull_history() is False
+
+        run_btn = tryit.query_one("#personas-lore-tryit-run", Button)
+        assert run_btn.disabled is True
+        assert run_btn.tooltip == "Select a lore book first."
+
+        assert (
+            tryit.query_one("#personas-lore-tryit-world-info-disabled", Static).display
+            is True
+        )
+        tryit.set_book_disabled_warning(True)
+        assert (
+            tryit.query_one("#personas-lore-tryit-book-disabled", Static).display
+            is True
+        )
+        tryit.set_unsaved_warning(True)
+        assert tryit.query_one("#personas-lore-tryit-unsaved", Static).display is True
+
+        await pilot.click("#personas-lore-tryit-toggle")
+        await pilot.pause()
+        assert tryit.query_one("#personas-lore-tryit-body").display is False

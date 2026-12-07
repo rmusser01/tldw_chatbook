@@ -409,6 +409,12 @@ $ds-approval-compact-body-height: 6;
     text-style: bold underline;
 }
 
+#personas-header-blocked:focus {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold underline;
+}
+
 /* Adaptive pane shell (spec 2.12 item 2): the Library's shell and grip rules
    (features/_library.tcss) keyed to Roleplay's destination classes
    (ROLEPLAY_PANE_CLASS_NAMES in UI/Persona_Modules/roleplay_frame_state.py).
@@ -486,8 +492,10 @@ $ds-approval-compact-body-height: 6;
     background-tint: transparent;
 }
 
+/* RP-24: keep a subtle recessed fill on the unfocused highlighted row so
+   tabbing out of the list does not lose sight of the cursor position. */
 .roleplay-items-list > .option-list--option-highlighted {
-    background: transparent;
+    background: $ds-surface-sunken;
     color: $ds-text-primary;
     text-style: none;
 }
@@ -578,6 +586,14 @@ $ds-approval-compact-body-height: 6;
     padding: $ds-space-0;
     margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1;
     border: none;
+}
+
+/* RP-24: visible active state on the Tag button while a tag filter narrows
+   the list. */
+#personas-library-tag.roleplay-items-tag-active {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold;
 }
 
 /* Frame slice B2b (RP-062): the search placeholder and typed text at AA,

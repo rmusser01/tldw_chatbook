@@ -203,6 +203,10 @@ async def test_one_console_send_collects_world_books_and_dictionaries_once(
         WorldBookManager, "get_world_books_for_conversation", spy_book_fetch
     )
     monkeypatch.setattr(
+        "tldw_chatbook.Chat.console_configuration_capture.capture_prompt_transform_inputs",
+        spy_capture,
+    )
+    monkeypatch.setattr(
         "tldw_chatbook.Chat.console_chat_controller.capture_prompt_transform_inputs",
         spy_capture,
     )
@@ -334,3 +338,90 @@ async def test_runtime_applier_override_diagnostic_reports_only_ignored_keys(
         )
     finally:
         await runtime.dispose()
+
+
+@pytest.mark.asyncio
+async def test_console_executes_character_dictionaries_and_world_books_and_honors_dict_settings(
+    db,
+):
+    """RP-04: active character char_data is wired into Console prompt transforms,
+    and dictionary max_tokens + strategy metadata are honored at runtime."""
+    from tldw_chatbook.Character_Chat import Chat_Dictionary_Lib as cdl
+    from tldw_chatbook.Character_Chat.local_chat_dictionary_service import (
+        LocalChatDictionaryService,
+    )
+
+    char_id = db.add_character_card(
+        {
+            "name": "Noir",
+            "extensions": {
+                "chat_dictionaries": [
+                    {
+                        "name": "CharDict",
+                        "enabled": True,
+                        "strategy": "list_order",
+                        "max_tokens": 1,
+                        "entries": [
+                            {"key": "zz", "content": "ZED"},
+                            {"key": "aa", "content": "ALPHA"},
+                        ],
+                    }
+                ],
+                "character_world_books": [
+                    {
+                        "name": "CharLore",
+                        "enabled": True,
+                        "entries": [
+                            {
+                                "keys": ["alley"],
+                                "content": "Rain slicks the cobblestones.",
+                                "position": "before_char",
+                                "enabled": True,
+                            }
+                        ],
+                    }
+                ],
+            },
+        }
+    )
+
+    controller, session = _armed_controller(db, RecordingGateway())
+    gateway = controller.provider_gateway
+    session.runtime_backend = "local"
+    session.assistant_kind = "character"
+    session.character_id = char_id
+    session.assistant_id = str(char_id)
+    session.character_name = "Noir"
+
+    # Turn 1 creates the durable conversation; turn 2 executes prompt transforms.
+    init_turn = await controller.submit_draft("hello")
+    assert init_turn.accepted, init_turn.visible_copy
+
+    first = await controller.submit_draft("aa zz in the alley")
+    assert first.accepted, first.visible_copy
+
+    final_user = gateway.messages_seen[-1]["content"]
+    # Character dictionary fired with list_order + max_tokens=1 -> zz won, aa skipped by budget.
+    assert "ZED" in final_user
+    assert "ALPHA" not in final_user
+    # Character world book fired too.
+    assert "Rain slicks the cobblestones." in final_user
+
+    # Conversation dictionary with explicit max_tokens=1 & list_order also honored.
+    conv_id = session.persisted_conversation_id
+    dict_id = cdl.save_chat_dictionary(
+        db,
+        "ConvOrdered",
+        entries=[
+            cdl.ChatDictionary(key="qq", content="FIRST"),
+            cdl.ChatDictionary(key="bb", content="SECOND"),
+        ],
+        strategy="list_order",
+        max_tokens=1,
+    )
+    LocalChatDictionaryService(db).attach_to_conversation(dict_id, conv_id)
+    second = await controller.submit_draft("bb qq")
+    assert second.accepted, second.visible_copy
+    final_user_2 = gateway.messages_seen[-1]["content"]
+    assert "FIRST" in final_user_2
+    assert "SECOND" not in final_user_2

@@ -147,10 +147,8 @@ _GO = "›"
 #: (spec G8). Moved verbatim from ``personas_screen.py`` in B1.
 MODE_DESCRIPTORS: dict[str, str] = {
     "characters": "Characters — who the AI plays.",
-    # F-034: the descriptor teaches the genre convention (characters = who
-    # the AI plays, personas = who YOU play) instead of the vague "assistant
-    # profiles" - without reviving the retired human-identity framing.
-    "personas": "Personas — who you play in the chat.",
+    # RP-03 / ADR-037: Personas are assistant profiles, not user identity.
+    "personas": "Personas — assistant profiles, workspace defaults, and tool rules.",
     "prompts": "Prompts — moving to the Library.",
     "dictionaries": "Dictionaries — text find/replace rules.",
     "lore": "Lore — world facts injected on keywords.",
@@ -257,7 +255,8 @@ class RoleplayHeaderView:
 
 def mode_descriptor(mode: str) -> str:
     """The kind's one-line descriptor (falls back to its label, then its id)."""
-    return MODE_DESCRIPTORS.get(mode, MODE_LABELS.get(mode, mode))
+    raw = MODE_DESCRIPTORS.get(mode, MODE_LABELS.get(mode, mode))
+    return raw.replace("—", resolve_glyph("—"))
 
 
 def purpose_line(mode: str, count: int | None) -> str:
@@ -273,7 +272,7 @@ def purpose_line(mode: str, count: int | None) -> str:
     descriptor = mode_descriptor(mode)
     if count is None:
         return descriptor
-    return f"{descriptor.rstrip('.')} · {count}"
+    return f"{descriptor.rstrip('.')} {resolve_glyph(_SEPARATOR)} {count}"
 
 
 def header_kind(mode: str) -> str:
@@ -449,8 +448,8 @@ SORT_LABELS: dict[str, tuple[str, str]] = {
 TOOLBAR_CONTROLS: dict[str, tuple[str, ...]] = {
     "characters": ("sort", "tag", "new"),
     "personas": ("sort", "new"),
-    "lore": ("new",),
-    "dictionaries": ("new",),
+    "lore": ("sort", "new"),
+    "dictionaries": ("sort", "new"),
 }
 
 

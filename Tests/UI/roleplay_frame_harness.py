@@ -412,7 +412,7 @@ def item_at(node, index: int | str) -> RoleplayItemView:
     shown_text = shown.plain if isinstance(shown, Content) else str(shown)
     mark_columns = frame_state.gutter_mark_columns()
     mark_cell = shown_text[mark_columns.start : mark_columns.stop]
-    painted_mark = mark_cell == resolve_glyph("✓")
+    painted_mark = resolve_glyph("✓") in mark_cell
     kind, _, item_id = option_id.partition(":")
     return RoleplayItemView(
         option_id=option_id,

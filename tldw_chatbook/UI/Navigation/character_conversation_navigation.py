@@ -20,6 +20,7 @@ from tldw_chatbook.Character_Chat.character_conversation_navigation import (
     serialize_character_conversation_key,
 )
 from tldw_chatbook.Constants import TAB_CHAT, TAB_PERSONAS
+from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 _PAYLOAD_VERSION = 1
 _ID_MAX_BYTES = 256
@@ -195,6 +196,9 @@ class RoleplayDraftSnapshot:
     persona_visual_dirty: bool
     attachments_dirty: bool
     inflight_save_domains: tuple[str, ...]
+    entry_edits_dirty: bool = False
+    policy_rules_dirty: bool = False
+    portrait_performance_dirty: bool = False
 
     def __post_init__(self) -> None:
         if not all(
@@ -204,6 +208,9 @@ class RoleplayDraftSnapshot:
                 self.character_visual_dirty,
                 self.persona_visual_dirty,
                 self.attachments_dirty,
+                self.entry_edits_dirty,
+                self.policy_rules_dirty,
+                self.portrait_performance_dirty,
             )
         ):
             raise TypeError("draft flags must be booleans")
@@ -221,6 +228,9 @@ class RoleplayDraftSnapshot:
                 (self.character_visual_dirty, "character visuals"),
                 (self.persona_visual_dirty, "Persona visuals"),
                 (self.attachments_dirty, "attachments"),
+                (self.entry_edits_dirty, "entry form"),
+                (self.policy_rules_dirty, "policy rule form"),
+                (self.portrait_performance_dirty, "portrait performance"),
             )
             if dirty
         )
@@ -230,15 +240,18 @@ class RoleplayDraftSnapshot:
         return not self.dirty_domains and not self.inflight_save_domains
 
 
-class RoleplayDraftNavigationDialog(ModalScreen[str | None]):
+class RoleplayDraftNavigationDialog(SafeModalDismissMixin, ModalScreen[str | None]):
     """Exactly-three-choice aggregate draft veto owned by app navigation."""
 
-    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "stay", "Stay", show=False)]
+    BINDINGS: ClassVar[list[Binding]] = [
+        Binding("escape", "request_safe_cancel", "Stay", show=False)
+    ]
+    SAFE_MODAL_CONTENT = "#roleplay-draft-navigation-dialog"
     BUNDLED_CSS = """
     RoleplayDraftNavigationDialog { align: center middle; }
     RoleplayDraftNavigationDialog > Container {
-        width: 72; max-width: 96%; height: auto; border: thick $accent;
-        background: $surface; padding: 1 2;
+        width: 72; max-width: 96%; height: auto; border: round $ds-grid-line;
+        background: $ds-surface-panel; padding: 1 2;
     }
     RoleplayDraftNavigationDialog Vertical.roleplay-draft-navigation-dialog-vertical { height: auto; }
     RoleplayDraftNavigationDialog Button.roleplay-draft-navigation-dialog-button { width: 100%; margin-top: 1; }
@@ -286,10 +299,20 @@ class RoleplayDraftNavigationDialog(ModalScreen[str | None]):
         self.dismiss(None)
 
 
-class RoleplayDraftRecoveryDialog(ModalScreen[str | None]):
+class RoleplayDraftRecoveryDialog(SafeModalDismissMixin, ModalScreen[str | None]):
     """Recover a partial aggregate save without losing the pending navigation."""
 
-    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "stay", "Stay", show=False)]
+    BINDINGS: ClassVar[list[Binding]] = [
+        Binding("escape", "request_safe_cancel", "Stay", show=False)
+    ]
+    SAFE_MODAL_CONTENT = "#roleplay-draft-recovery-dialog"
+    BUNDLED_CSS = """
+    RoleplayDraftRecoveryDialog { align: center middle; }
+    RoleplayDraftRecoveryDialog > Container {
+        width: 72; max-width: 96%; height: auto; border: round $ds-grid-line;
+        background: $ds-surface-panel; padding: 1 2;
+    }
+    """
 
     def __init__(self, failed_domains: tuple[str, ...]) -> None:
         super().__init__()

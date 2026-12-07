@@ -259,4 +259,46 @@ async def test_buddy_management_shortcut_requires_saved_clean_idle_local_pack(
         button = widget.query_one("#personas-persona-visual-buddy", Button)
         assert button.disabled is not enabled
         assert str(button.label) == "Manage Buddy…"
-        assert button.tooltip == "Open Buddy management. Artwork changes require Apply."
+        if enabled:
+            assert (
+                button.tooltip
+                == "Open Buddy management. Artwork changes require Apply."
+            )
+        else:
+            assert button.tooltip
+
+
+async def test_incomplete_pack_lists_missing_required_states_and_custom_dialog_validates():
+    async with PackApp().run_test(size=(100, 32)) as pilot:
+        widget = pilot.app.query_one(PersonasPersonaVisualPackWidget)
+        widget.show_inventory(_inventory(activatable=False), dirty=False)
+        await pilot.pause()
+        status = str(
+            pilot.app.query_one("#personas-persona-visual-status", Static).renderable
+        )
+        assert "listening" in status
+        assert "thinking" in status
+        assert "speaking" in status
+        assert "error" in status
+        assert pilot.app.query_one("#personas-persona-visual-save", Button).tooltip
+
+    class DialogApp(ConsolidatedCSSApp):
+        result: object = "UNSET"
+
+        def on_mount(self) -> None:
+            self.push_screen(
+                PersonaVisualCustomStateDialog(),
+                callback=lambda value: setattr(self, "result", value),
+            )
+
+    async with DialogApp().run_test() as pilot:
+        await pilot.pause()
+        await pilot.click("#persona-visual-custom-confirm")
+        await pilot.pause()
+        assert pilot.app.result == "UNSET"
+        assert "required" in str(
+            pilot.app.screen.query_one("#persona-visual-custom-error", Static).renderable
+        ).lower()
+        await pilot.press("escape")
+        await pilot.pause()
+        assert pilot.app.result is None

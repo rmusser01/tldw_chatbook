@@ -181,3 +181,48 @@ async def test_console_bootstrap_workspace_activation_and_details_use_target_def
         assert store.ensure_session().assistant_id == "author"
         future = store.create_session(workspace_id="second")
         assert future.assistant_kind == "generic"
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_default_modal_prechecks_existing_read_write_and_exposes_disabled_tooltips(
+    request, tmp_path
+):
+    from tldw_chatbook.Widgets.workspace_persona_default import (
+        WorkspacePersonaDefaultModal,
+    )
+    from tldw_chatbook.Workspaces.models import WorkspaceAssistantDefaults
+
+    personas = Personas()
+    registry, _permissions = build(tmp_path, personas)
+    registry.create_workspace(
+        workspace_id="rw",
+        name="RW",
+        assistant_defaults=WorkspaceAssistantDefaults(
+            assistant_id="author", persona_memory_mode="read_write"
+        ),
+        confirm_read_write=True,
+    )
+    app = App()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.push_screen(WorkspacePersonaDefaultModal(registry, personas, "rw"))
+        await pilot.pause()
+        modal = app.screen
+        assert modal.query_one("#workspace-default-memory-confirm", Checkbox).value is True
+        modal.query_one("#workspace-default-apply", Button).press()
+        await pilot.pause()
+        assert app.screen is not modal
+        assert (
+            registry.get_workspace("rw").assistant_defaults.persona_memory_mode
+            == "read_write"
+        )
+
+        await app.push_screen(WorkspacePersonaDefaultModal(registry, personas, "rw"))
+        await pilot.pause()
+        modal = app.screen
+        modal.query_one(
+            "#workspace-default-persona", Select
+        ).value = WorkspacePersonaChoice.NONE
+        await pilot.pause()
+        assert modal.query_one("#workspace-default-memory", Select).tooltip
+        assert modal.query_one("#workspace-default-memory-confirm", Checkbox).tooltip

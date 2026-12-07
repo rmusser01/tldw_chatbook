@@ -1210,7 +1210,22 @@ async def test_keyboard_move_resize_reset_collapse_close_exact_bindings():
         await _wait_until(lambda: not controller.preferences.open)
 
         keys = {binding.key for binding in PersonaBuddyWidget.BINDINGS}
-        assert keys == {"h", "j", "k", "l", "H", "J", "K", "L", "0", "c", "x", "m", "enter"}
+        assert keys == {
+            "h",
+            "j",
+            "k",
+            "l",
+            "H",
+            "J",
+            "K",
+            "L",
+            "0",
+            "c",
+            "x",
+            "m",
+            "enter",
+            "escape",
+        }
         assert not any(key.startswith("ctrl+") for key in keys)
 
 
@@ -2547,3 +2562,49 @@ async def test_native_mouse_release_commits_final_geometry(mode, intermediate_mo
         assert controller.persisted[0].geometry == expected
         if mode == "drag":
             assert (buddy.region.x, buddy.region.y) == (6, 3)
+
+
+@pytest.mark.asyncio
+async def test_buddy_escape_blurs_contains_unhandled_letters_and_focuses_settings():
+    leaked: list[str] = []
+
+    class _LeakProbeScreen(_BuddyScreen):
+        BINDINGS = [("p", "leaked_p", "P"), ("d", "leaked_d", "D")]
+
+        def action_leaked_p(self) -> None:
+            leaked.append("p")
+
+        def action_leaked_d(self) -> None:
+            leaked.append("d")
+
+    class _LeakProbeApp(_BuddyApp):
+        def __init__(self, controller: _FakeController) -> None:
+            super().__init__(controller)
+            self.buddy_screen = _LeakProbeScreen(controller)
+
+    controller = _FakeController()
+    app = _LeakProbeApp(controller)
+    async with app.run_test(size=(100, 36)) as pilot:
+        buddy = app.screen.query_one(PersonaBuddyWidget)
+        await _wait_until(lambda: "BUDDY-A" in _compositor_text(app.screen))
+        assert buddy.tooltip and "Esc" in str(buddy.tooltip)
+        focus_rule = PersonaBuddyWidget.BUNDLED_CSS.split(
+            "PersonaBuddyWidget .persona-buddy-control:focus {", 1
+        )[1].split("}", 1)[0]
+        assert "color: $ds-focus-fg;" in focus_rule
+
+        buddy.focus(scroll_visible=False)
+        await pilot.pause()
+        assert app.screen.focused is buddy
+        await pilot.press("p", "d")
+        await pilot.pause()
+        assert leaked == []
+
+        settings = buddy.query_one("#persona-buddy-settings", Button)
+        settings.focus(scroll_visible=False)
+        await pilot.pause()
+        assert str(settings.label) == "Manage"
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.screen.focused is None
