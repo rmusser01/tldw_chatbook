@@ -16,7 +16,9 @@ if not __package__:
     import sys
     from pathlib import Path
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
+    _repo_root = str(Path(__file__).resolve().parents[4])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
 
 from tldw_chatbook.Widgets.Tamagotchi import (
     Tamagotchi,

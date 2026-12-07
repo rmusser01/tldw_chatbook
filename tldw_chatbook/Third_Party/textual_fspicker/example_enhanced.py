@@ -10,7 +10,9 @@ from textual.containers import Container, Vertical
 if not __package__:
     import sys
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+    _repo_root = str(Path(__file__).resolve().parents[3])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
 
 from tldw_chatbook.Third_Party.textual_fspicker import FileOpen, FileSave, Filters
 

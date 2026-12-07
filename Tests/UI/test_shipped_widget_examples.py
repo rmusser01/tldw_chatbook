@@ -48,3 +48,41 @@ async def test_standalone_pet_demo_accepts_an_interaction():
         await pilot.pause()
         assert "Pixel:" in str(app.query_one("#status", Static).content)
 
+
+@pytest.mark.parametrize(
+    ("rel_path", "class_name"),
+    [
+        ("tldw_chatbook/Third_Party/textual_fspicker/example_enhanced.py", "EnhancedFilePickerExample"),
+        ("tldw_chatbook/Widgets/Tamagotchi/examples/simple_tamagotchi.py", "SimpleTamagotchiApp"),
+    ],
+)
+def test_direct_script_examples_bootstrap_repo_root_without_package(
+    rel_path: str,
+    class_name: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib.util
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[2]
+    script_path = repo_root / rel_path
+    # Simulate direct script execution where only the script directory is on sys.path
+    # and __package__ is empty.
+    clean_sys_path = [
+        entry
+        for entry in sys.path
+        if Path(entry).resolve() != repo_root
+    ]
+    clean_sys_path.insert(0, str(script_path.parent))
+    monkeypatch.setattr(sys, "path", clean_sys_path)
+
+    spec = importlib.util.spec_from_file_location("_direct_example_probe", script_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    module.__package__ = ""
+    spec.loader.exec_module(module)
+
+    assert hasattr(module, class_name)
+    assert sys.path.count(str(repo_root)) == 1
+
+
