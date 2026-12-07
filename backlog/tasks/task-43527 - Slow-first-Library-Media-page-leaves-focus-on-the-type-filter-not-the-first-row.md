@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-30T05:02:00Z'
-updated_date: '2026-12-05 01:00'
+updated_date: '2026-12-07 22:30'
 labels:
   - library
   - focus
@@ -209,6 +209,15 @@ No timeout was lengthened and no test was skipped or retried.
 
 **Review pass 4 (2026-12-04)**, text only, about 2 minutes, after the rebase. Nothing from pass 3 was open and it found nothing in the code or tests. Three wording points, all applied: how the pushed head's behaviour in the return-visit case was established (from the code), the breakdown of its 12 toolbar runs, and naming the new base. It also tallied the 26 failing histories of the second four-process sitting: 25 follow the same sequence as the first twelve (11 of 11 with the hunks, 14 of 15 without); the one exception, without the hunks, never focused row 0 and ended at the window's close.
 
+**The clicked-grip test's CI failure (2026-12-07).** `test_a_clicked_pane_grip_keeps_focus_when_a_late_page_has_no_row[empty]` failed once, in pull request 4003's CI (run 47894880472, attempt 1, job "Dev smoke and affected contracts", which turned the required check red; attempt 2 passed). Focus was None after the click on the Library pane grip. The test, not the product, was at fault: it clicked as soon as the entry counted its first attempt. The Media shell starts on a zero-width layout (both panes closed, grip at x=2) and opens the Library pane once it learns its width (grip at x=38). If the attempt is counted in the same step as that layout is applied, Pilot reads the grip's old cells and MouseDown lands on the Library rail, which takes no focus. The test discarded the click's False. Evidence (Windows, private profile):
+- Natural order, 36 runs under load before the fix: the zero-width layout, then the measured one, then the attempt with the grip at x=38; every click hit.
+- Forced order, the click aimed after the measured layout was applied and before it was drawn: 4 of 4 missed with focus None, CI's end state. `Screen._layout_required` was False at the click.
+- The fix (test only): wait for `_media_panes_drawn`, then assert the click. `_media_panes_drawn` holds when each pane's region has the width of the layout the shell applied, that layout is not the zero-width one, and the grip is under its own region. The forced order then hit 4 of 4, in two runs. Without the zero-width exclusion, the wait passed on the drawn zero-width layout when the measured one came a step later, and the click missed 4 of 4. With it: 4 of 4 hit.
+- Not covered: a layout change after the wait other than the first measurement still misses (forced, 4 of 4). In 16 natural runs pinned to one CPU with two burners, the zero-width and measured layouts were the only ones before the click, and all 16 hit; that batch's 17th run hit the 300 s timeout at a point not traced.
+- The real test: both nodes passed unloaded, and 4 of 4 node runs pinned (one call took 255 s). Two earlier pinned runs hit the 300 s timeout. One was still inside the click. The other was formatting an exception raised before the app logged its own start (its captured log ends at the config load), so before any Library code ran; what it raised is not known.
+- The whole file: 43 of 43, serial. `ruff check` passes; `ruff format --check` reports 26 hunks in the file before and after (none in the new lines).
+- Lesson added to `backlog/docs/lessons-testing-evidence.md` (the placeholder-layout variant of the silent-miss trap).
+
 **Not verified.**
 - Linux, beyond the one CI run above. All other runs are Windows.
 - The two changed tests in `Tests/UI/test_library_shell.py` on Linux: no pull request lane runs that file.
@@ -224,4 +233,4 @@ No timeout was lengthened and no test was skipped or retried.
 - A return visit by a real click, with a page that has no row and settles after the window: focus stays on the Media rail row, the control whose press asked for the list (review pass 3: 8 of 8, empty and failed; released 0.6 s after the arm it lands **Import media** or **Retry**, 2 of 2). The re-arm leaves it alone because a focused control holds focus. The reviewer says the pushed head does the same, from the code and not from a run; the code before this task was not run on this case. The User Guide's "lands on that one button" is not met there. Passed to the session working on TASK-43528, which is deciding when a page result may move focus off a control outside the list.
 - The clicked-grip test clicks inside the entry window. A click after the window behaved the same in the reviewer's probe (2 of 2) and is not pinned by a test.
 
-**Files (after the rework).** `tldw_chatbook/UI/Library_Modules/library_media_controller.py`, `Docs/User_Guide/library.md`, `Tests/UI/test_library_rail_switch_keeps_reader_and_note.py`, `Tests/UI/test_library_shell.py`, `Tests/Architecture/test_library_modules_size_ratchet.py`, `backlog/docs/lessons-textual.md`, `backlog/docs/lessons-backlog-hygiene.md`, and the TASK-41909 and TASK-43528 task files. `library_screen.py` and `Tests/Architecture/test_screen_size_ratchet.py` are dev's.
+**Files (after the rework).** `tldw_chatbook/UI/Library_Modules/library_media_controller.py`, `Docs/User_Guide/library.md`, `Tests/UI/test_library_rail_switch_keeps_reader_and_note.py`, `Tests/UI/test_library_shell.py`, `Tests/Architecture/test_library_modules_size_ratchet.py`, `backlog/docs/lessons-textual.md`, `backlog/docs/lessons-backlog-hygiene.md`, `backlog/docs/lessons-testing-evidence.md`, and the TASK-41909 and TASK-43528 task files. `library_screen.py` and `Tests/Architecture/test_screen_size_ratchet.py` are dev's.

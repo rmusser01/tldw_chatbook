@@ -35,6 +35,7 @@ import asyncio
 
 import pytest
 from textual.containers import VerticalScroll
+from textual.errors import NoWidget
 from textual.widgets import Button, Input, TextArea
 
 from Tests.UI.library_quit_guard_support import (
@@ -1471,6 +1472,38 @@ _SLOW_FIRST_PAGE_LANDING = {
 }
 
 
+def _media_panes_drawn(screen) -> bool:
+    """Whether the Media panes are drawn at the shell's first measured layout.
+
+    TASK-43527 (CI run 47894880472): the Media shell applies its pane layout
+    when it learns its width, and the list entry can count an attempt in the
+    same step, before the screen redraws. A click aimed then reads the
+    Library grip's old place (the Library pane not drawn yet) and lands on
+    the Library rail, which takes no focus. A test that clicks a Media pane
+    grip right after the entry's first attempt waits for this first.
+
+    Until that first measurement the shell holds the zero-width sentinel
+    layout (every pane width 0; see ``_sync_library_media_reader_layout_from_shell``),
+    which is drawn too, so being drawn is not enough: the real layout would
+    still move the grip after the wait.
+    """
+    shell = screen.query_one(".library-media-route")
+    layout = shell.effective_layout
+    if not (layout.library_width or layout.items_width or layout.reader_width):
+        return False
+    grip = shell.library_grip
+    try:
+        under_grip, _ = screen.get_widget_at(grip.region.x, grip.region.y)
+    except NoWidget:
+        return False
+    return (
+        shell.library.region.width
+        == (layout.library_width if layout.library_open else 0)
+        and shell.items.region.width == (layout.items_width if layout.items_open else 0)
+        and under_grip is grip
+    )
+
+
 def _hold_the_first_media_page(
     monkeypatch,
     screen,
@@ -1807,7 +1840,12 @@ async def test_a_clicked_pane_grip_keeps_focus_when_a_late_page_has_no_row(
                 lambda: bool(loading_attempts),
                 message="No entry attempt saw the canvas settled and loading.",
             )
-            await pilot.click(f"#{grip}")
+            await _wait_for_condition(
+                pilot,
+                lambda: _media_panes_drawn(screen),
+                message="The Media panes were never drawn at their applied layout.",
+            )
+            assert await pilot.click(f"#{grip}"), "The click did not land on the grip."
             await pilot.pause()
             assert getattr(screen.focused, "id", None) == grip, repr(screen.focused)
             assert not screen._library_pending_list_entry_focus
