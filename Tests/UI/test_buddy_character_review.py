@@ -313,6 +313,9 @@ async def test_entry_opens_created_character_through_personas_console_action(
 
                 screen = await _open_editor(pilot)
                 assert screen._persona_visual_authoring is not None
+            else:
+                await app.workers.wait_for_complete()
+                await pilot.pause()
             monkeypatch.setattr(screen, "_provider_send_block_reason", lambda: None)
             original_selection = screen.state.selected_entity_id
             if archive_source:
