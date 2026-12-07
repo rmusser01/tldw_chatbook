@@ -1239,7 +1239,7 @@ def test_format_ingest_progress_line_omits_enormous_integer_percent() -> None:
     [
         ({"phase": "transcribing"}, (True, False)),
         ({"phase": "transcribing", "cancel_requested": True}, (False, True)),
-        ({"phase": "extracting"}, (False, False)),
+        ({"phase": "extracting"}, (True, False)),
     ],
 )
 def test_ingest_progress_action_signature_uses_local_stt_progress_rules(
@@ -1393,7 +1393,7 @@ def test_a_running_local_job_offers_no_cancel():
     job = LibraryIngestJob(
         job_id="ingest-job-1",
         source_path="/tmp/a.txt",
-        state=IngestJobState.PARSING,
+        state=IngestJobState.WRITING,
     )
 
     assert _row_for(job).can_cancel is False

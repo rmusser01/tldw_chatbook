@@ -1561,8 +1561,11 @@ class LibraryMediaController:
         if shell_grid.has_class("library-notes-compact"):
             shell_grid.remove_class("library-notes-compact")
             changed = True
-        if not shell_grid.has_class("library-adaptive-compact"):
-            shell_grid.add_class("library-adaptive-compact")
+        if shell_grid.has_class("library-adaptive-compact") != self._library_notes_compact:
+            shell_grid.set_class(
+                self._library_notes_compact,
+                "library-adaptive-compact",
+            )
             changed = True
         if changed:
             current_owner: LibraryMediaRowScroll | None = None
@@ -5944,13 +5947,11 @@ class LibraryMediaController:
         self._toggle_library_media_find()
 
     def action_library_media_reader_find(self) -> None:
-        """Open (or close) the Reader's Find bar from the keyboard (task-32348).
+        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS:
+            from .library_keyboard_focus import toggle_conversation_find
 
-        The same gesture the Find button performs -- one implementation, so
-        the key can never diverge from the control (the ``check_action``
-        gate is the same reason string the button's own disabled state
-        reads).
-        """
+            toggle_conversation_find(self)
+            return
         self._toggle_library_media_find()
 
     def _toggle_library_media_find(self) -> None:

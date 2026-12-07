@@ -1704,6 +1704,12 @@ class LibraryScreen(BaseAppScreen):
     # (e.g., harness tests without tldw_cli_modular.tcss). All live Library
     # styles live tokenized in css/features/_library*.tcss (LIB-16).
     BUNDLED_CSS = """
+    LibraryScreen #library-open-chunking-lab, LibraryScreen #library-chunking-selected { height: 1; min-height: 1; width: auto; min-width: 15; }
+    LibraryScreen #library-details-chunking-gloss { height: auto; }
+    /* Standalone fallback chrome: the app bundle overrides these ID/class
+       rules with $ds-grid-line tokens (css/tldw_cli_modular.tcss), but the
+       screen must render its workbench borders when mounted outside TldwCli
+       (e.g. test harnesses), where the bundle stylesheet is not loaded. */
     #library-contract-grid {
         height: 1fr;
         min-height: 20;
@@ -1717,6 +1723,667 @@ class LibraryScreen(BaseAppScreen):
         min-height: 20;
         padding: 1;
         border: solid $surface-lighten-1;
+    }
+
+    #library-source-browser {
+        width: 31;
+        min-width: 31;
+        max-width: 31;
+    }
+
+    #library-source-detail {
+        width: 5fr;
+    }
+
+    #library-source-inspector {
+        width: 2fr;
+    }
+
+    #library-source-browser .library-source-action {
+        height: 1;
+        min-height: 1;
+        width: auto;
+        min-width: 0;
+        padding: 0 1;
+        border: none;
+        background: transparent;
+        content-align: left middle;
+        text-style: none;
+    }
+
+    #library-source-browser .library-source-action-spacer {
+        height: 0;
+        min-height: 0;
+    }
+
+    .library-source-active-marker {
+        height: 1;
+        min-height: 1;
+        padding: 0 1;
+        background: $surface;
+        color: $text;
+        text-style: bold;
+    }
+
+    .library-source-group-rule {
+        height: 1;
+        min-height: 1;
+        color: $text-muted;
+    }
+
+    .library-source-action-meta {
+        color: $text-muted;
+        height: 1;
+        min-height: 1;
+        margin-bottom: 1;
+    }
+
+    .library-hub-spacer {
+        height: 1;
+        min-height: 1;
+    }
+
+    /* F-010: the landing hub's counts/recents lines -- quiet dim meta,
+    same tier as .library-source-action-meta just above. */
+    .library-hub-meta {
+        color: $text-muted;
+        height: auto;
+        min-height: 0;
+        margin-top: 1;
+    }
+    /* F-010: the next-action rows hug their own height inside the
+    ds-toolbar band. */
+    #library-hub-actions {
+        height: auto;
+        min-height: 0;
+        margin-top: 1;
+    }
+    Button.library-hub-action {
+        height: 1;
+        min-height: 1;
+    }
+    /* task-2238: the hub's recents rows hug their own height, quiet like
+    the action triad above them. */
+    Button.library-hub-recent {
+        height: 1;
+        min-height: 1;
+        width: 100%;
+        text-align: left;
+        content-align: left middle;
+    }
+
+    #library-collection-form Input {
+        height: 3;
+        min-height: 3;
+        padding: 0 1;
+        border: tall $surface-lighten-1;
+        background: $surface;
+        color: $text;
+    }
+
+    #library-collection-actions Button {
+        height: 1;
+        min-height: 1;
+        padding: 0 1;
+        border: none;
+        background: transparent;
+        content-align: left middle;
+    }
+
+    #library-notes-source-strip {
+        height: 1;
+        min-height: 1;
+    }
+
+    #library-notes-source-strip Button {
+        width: auto;
+        min-width: 0;
+        height: 1;
+        min-height: 1;
+        padding: 0 1;
+        border: none;
+        background: transparent;
+    }
+
+    #library-notes-source-strip Button.-selected {
+        text-style: bold;
+    }
+
+    #library-notes-source-separator {
+        width: 1;
+        min-width: 1;
+        max-width: 1;
+        height: 1;
+        min-height: 1;
+        content-align: center middle;
+    }
+    #library-notes-authority {
+        width: 100%;
+        height: auto;
+        min-height: 1;
+        color: $text-muted;
+    }
+    /* Presentation-only row wrappers keep the established wide stacked
+       workbench. Compact rules below switch only these wrappers to rows. */
+    #library-notes-filter-row,
+    #library-notes-status-row,
+    #library-note-heading,
+    #library-note-title-row,
+    #library-note-keywords-row,
+    #library-note-context-keywords-row,
+    #library-notes-create-heading {
+        layout: vertical;
+        height: auto;
+        min-height: 0;
+    }
+
+    #library-notes-create-viewport {
+        height: 1fr;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+
+    /* task-32217 (Qodo #2590 comment 3): NO sizing here. The build scopes this
+       block to `LibraryScreen #library-note-preview-region`, one type selector
+       more specific than the app sheet's bare id, so the old
+       `height: auto / min-height: 12 / max-height: 20` silently outranked the
+       density rule and Preview stayed capped at 20 rows in a 40-row pane while
+       Edit expanded. `#library-note-body` never had a copy here, which is why
+       only Preview was affected. Deleting the three sizing declarations rather
+       than restating them keeps ONE home for the rule: with the app sheet the
+       bare id applies, and without it (harness tests) `VerticalScroll`'s own
+       `height: 1fr` gives the same shape. Chrome stays -- it is the fallback
+       this block exists for. */
+    #library-note-preview-region {
+        margin: 0 0 1 0;
+        border: solid $surface-lighten-1;
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+
+    #library-note-context-region {
+        border: solid $surface-lighten-1;
+    }
+
+    /* task-32613 AC#1: heavy, not solid -- the only shape change these two
+       scroll owners get on focus (see the app-sheet block for the
+       measurement). Same one-cell geometry. */
+    #library-note-preview-region:focus,
+    #library-note-context-region:focus {
+        border: heavy $accent;
+        outline: none;
+        background: $boost;
+    }
+
+    #library-note-conflict-copy:focus {
+        background: $boost;
+        color: $text;
+        text-style: bold underline;
+    }
+
+    #library-note-preview-body {
+        height: auto;
+        min-height: 0;
+        margin: 0;
+        padding: 0 1;
+        border: none;
+        overflow-y: hidden;
+        overflow-x: hidden;
+    }
+    /* Database Notes compact geometry: at the measured compact breakpoint,
+       the shell becomes a single 15-row workbench and every Notes state
+       assigns surplus height to exactly one scroll owner. */
+    #library-shell-grid.library-notes-compact {
+        padding: 0;
+        margin: 0;
+        border: none;
+    }
+
+    #library-shell-grid.library-notes-compact #library-canvas {
+        padding: 0;
+        margin: 0;
+        border: none;
+        overflow-x: hidden;
+        overflow-y: hidden;
+    }
+
+    #library-shell-grid.library-notes-compact #library-notes-canvas,
+    #library-shell-grid.library-notes-compact #library-note-work-pane {
+        width: 1fr;
+        max-width: 100%;
+        height: 100%;
+        min-height: 0;
+        padding: 0;
+        margin: 0;
+        overflow-x: hidden;
+        overflow-y: hidden;
+    }
+    #library-shell-grid.library-notes-compact #library-notes-authority,
+    #library-shell-grid.library-notes-compact #library-note-work-authority {
+        height: 2;
+        min-height: 2;
+        max-height: 2;
+        margin: 0;
+        padding: 0 1;
+        text-wrap: wrap;
+        overflow: hidden hidden;
+    }
+    #library-shell-grid.library-notes-compact #library-notes-header {
+        height: 1;
+        min-height: 1;
+        max-height: 1;
+        margin: 0;
+        padding: 0 1;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+
+    #library-shell-grid.library-notes-compact #library-notes-filter-row {
+        layout: horizontal;
+        height: 1;
+        min-height: 1;
+        max-height: 1;
+        margin: 0;
+    }
+
+    #library-shell-grid.library-notes-compact #library-notes-filter-label {
+        width: 8;
+        height: 1;
+        padding: 0 1;
+    }
+
+    #library-shell-grid.library-notes-compact #library-notes-filter {
+        width: 1fr;
+        height: 1;
+        min-height: 1;
+        margin: 0;
+        padding: 0 1;
+        border: none;
+    }
+
+    #library-shell-grid.library-notes-compact #library-notes-browse-actions,
+    #library-shell-grid.library-notes-compact #library-notes-sort-choices,
+    #library-shell-grid.library-notes-compact #library-notes-transfer-actions,
+    #library-shell-grid.library-notes-compact #library-notes-selection-actions,
+    #library-shell-grid.library-notes-compact #library-note-primary-actions,
+    #library-shell-grid.library-notes-compact #library-note-conflict-actions,
+    #library-shell-grid.library-notes-compact #library-note-delete-actions {
+        height: 1;
+        min-height: 1;
+        max-height: 1;
+        margin: 0;
+        overflow-x: hidden;
+    }
+
+    #library-shell-grid.library-notes-compact .library-canvas-action {
+        width: auto;
+        min-width: 0;
+        height: 1;
+        min-height: 1;
+        max-height: 1;
+        margin: 0 1 0 0;
+        padding: 0 1;
+        border: none;
+    }
+
+    #library-shell-grid.library-notes-compact #library-notes-status-row {
+        layout: horizontal;
+        height: 1;
+        min-height: 1;
+        max-height: 1;
+        margin: 0;
+        overflow-x: hidden;
+    }
+
+    #library-shell-grid.library-notes-compact #library-notes-status {
+        width: 1fr;
+        height: 1;
+        min-height: 1;
+        margin: 0;
+        padding: 0 1;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+
+    #library-shell-grid.library-notes-compact #library-notes-filter-clear {
+        width: auto;
+    }
+
+    #library-shell-grid.library-notes-compact #library-notes-selection-status {
+        height: 1;
+        min-height: 1;
+        max-height: 1;
+        margin: 0;
+        padding: 0 1;
+    }
+
+    #library-shell-grid.library-notes-compact #library-notes-list {
+        width: 1fr;
+        max-width: 100%;
+        height: 1fr;
+        min-height: 0;
+        margin: 0;
+        padding: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+
+    #library-shell-grid.library-notes-compact #library-notes-empty {
+        height: 1fr;
+        min-height: 0;
+        margin: 0;
+        padding: 0 1;
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-heading {
+        layout: horizontal;
+        height: 1;
+        min-height: 1;
+        max-height: 1;
+        margin: 0;
+        overflow-x: hidden;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-editor-title,
+    #library-shell-grid.library-notes-compact #library-note-preview-title,
+    #library-shell-grid.library-notes-compact #library-note-context-title,
+    #library-shell-grid.library-notes-compact #library-note-loading-title,
+    #library-shell-grid.library-notes-compact #library-notes-create-header {
+        width: 1fr;
+        height: 1;
+        min-height: 1;
+        max-height: 1;
+        margin: 0;
+        padding: 0 1;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-editor-region {
+        height: 1fr;
+        min-height: 0;
+        margin: 0;
+        overflow-x: hidden;
+        overflow-y: hidden;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-title-row,
+    #library-shell-grid.library-notes-compact #library-note-keywords-row {
+        layout: horizontal;
+        height: 1;
+        min-height: 1;
+        max-height: 1;
+        margin: 0;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-title-label,
+    #library-shell-grid.library-notes-compact #library-note-keywords-label,
+    #library-shell-grid.library-notes-compact #library-note-context-keywords-label {
+        width: 10;
+        height: 1;
+        padding: 0 1;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-title,
+    #library-shell-grid.library-notes-compact #library-note-keywords,
+    #library-shell-grid.library-notes-compact #library-note-context-keywords {
+        width: 1fr;
+        height: 1;
+        min-height: 1;
+        margin: 0;
+        padding: 0 1;
+        border: none;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-body-label {
+        height: 1;
+        min-height: 1;
+        max-height: 1;
+        margin: 0;
+        padding: 0 1;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-body {
+        height: 1fr;
+        min-height: 0;
+        max-height: 100%;
+        margin: 0;
+        overflow-x: hidden;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-preview-region {
+        height: 1fr;
+        min-height: 0;
+        max-height: 100%;
+        margin: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-preview-body {
+        height: auto;
+        min-height: 0;
+        margin: 0;
+        padding: 0 1;
+        border: none;
+        overflow-y: hidden;
+        overflow-x: hidden;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-context-region {
+        height: 1fr;
+        min-height: 0;
+        margin: 0;
+        padding: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-context-region .destination-section,
+    #library-shell-grid.library-notes-compact #library-note-context-region > .library-canvas-action {
+        height: 1;
+        min-height: 1;
+        margin: 0;
+    }
+
+    /* task-32642 AC#2: Info's properties are one row each here too, unpadded --
+       the joined sentence they replaced ran to ~85 characters against this
+       `height: 1`, so the compact pane truncated the values it was stating.
+       `auto` is the smallest change that lets the rows exist; the zero margin
+       this Static shares with its compact siblings is kept. */
+    #library-shell-grid.library-notes-compact #library-note-context-meta {
+        height: auto;
+        min-height: 1;
+        margin: 0;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-context-keywords-row {
+        layout: horizontal;
+        height: 1;
+        min-height: 1;
+        margin: 0;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-status {
+        height: 1;
+        min-height: 1;
+        max-height: 1;
+        margin: 0;
+        padding: 0 1;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+
+    #library-shell-grid.library-notes-compact .library-note-validation #library-note-status {
+        height: 2;
+        min-height: 2;
+        max-height: 2;
+        text-wrap: wrap;
+        text-overflow: clip;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-transfer-status,
+    #library-shell-grid.library-notes-compact #library-note-context-transfer-status {
+        display: none;
+        height: 0;
+        min-height: 0;
+        margin: 0;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-conflict-region {
+        height: 3;
+        min-height: 3;
+        max-height: 3;
+        margin: 0;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-conflict-copy {
+        height: 2;
+        min-height: 2;
+        max-height: 2;
+        margin: 0;
+        padding: 0 1;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-delete-confirmation {
+        height: 2;
+        min-height: 2;
+        max-height: 2;
+        margin: 0;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-delete-confirm-copy {
+        height: 1;
+        min-height: 1;
+        max-height: 1;
+        margin: 0;
+        padding: 0 1;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+
+    #library-shell-grid.library-notes-compact #library-notes-create-heading {
+        layout: horizontal;
+        height: 1;
+        min-height: 1;
+        max-height: 1;
+        margin: 0;
+    }
+
+    #library-shell-grid.library-notes-compact #library-notes-create-viewport {
+        height: 1fr;
+        min-height: 0;
+        margin: 0;
+        padding: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-load-state {
+        width: 100%;
+        height: 1fr;
+        min-height: 0;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-load-heading {
+        height: 1;
+        min-height: 1;
+        max-height: 1;
+        margin: 0;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-loading {
+        height: 1;
+        min-height: 1;
+        max-height: 1;
+        margin: 0;
+        padding: 0 1;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+
+    #library-shell-grid.library-notes-compact #library-note-loading-viewport {
+        height: 1fr;
+        min-height: 0;
+        margin: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+
+    /* task-14900: Media list|preview side by side above the measured
+       compact breakpoint; the host's library-notes-compact class flips it
+       back to the stacked flow. No-bundle harness fallback -- the bundle
+       (css/components/_agentic_terminal.tcss) carries the same rules and
+       wins when loaded. */
+    #library-media-workbench {
+        width: 100%;
+        height: 1fr;
+        min-height: 0;
+    }
+
+    #library-media-list,
+    #library-media-preview,
+    #library-media-detail-empty {
+        width: 1fr;
+        min-width: 0;
+        height: 100%;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+
+    #library-media-preview,
+    #library-media-detail-empty {
+        margin: 0 0 0 1;
+        padding: 0 1;
+    }
+
+    #library-media-detail-empty {
+        color: $text-muted;
+    }
+
+    #library-media-workbench.has-preview #library-media-detail-empty {
+        display: none;
+    }
+
+    #library-shell-grid.library-notes-compact #library-media-workbench {
+        layout: vertical;
+        height: 1fr;
+        min-height: 0;
+    }
+
+    #library-shell-grid.library-notes-compact #library-media-list {
+        width: 100%;
+        height: 100%;
+        min-height: 0;
+        margin: 0;
+        padding: 0;
+        overflow-y: hidden;
+    }
+
+    #library-shell-grid.library-notes-compact #library-media-row-scroll {
+        height: 1fr;
+        min-height: 0;
+    }
+
+    #library-shell-grid.library-notes-compact .library-media-row {
+        height: 1;
+        min-height: 1;
+        margin: 0;
+    }
+
+    #library-shell-grid.library-notes-compact #library-media-preview {
+        display: none;
+    }
+
+    #library-shell-grid.library-notes-compact #library-media-detail-empty {
+        display: none;
     }
     """
 
@@ -3514,9 +4181,7 @@ class LibraryScreen(BaseAppScreen):
         # still genuinely showing, just with its toolbar swapped out).
         """
         if self._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH:
-            if not self._rag_search_state.results or isinstance(
-                self.focused, (Input, TextArea)
-            ):
+            if isinstance(self.focused, (Input, TextArea)):
                 return (("/", "focus search"), ("F6", "next pane"))
             return self.LIBRARY_SHORTCUTS
         if not self._library_selected_row_id:
@@ -3735,13 +4400,6 @@ class LibraryScreen(BaseAppScreen):
                 # above -- an advertised key that does nothing is the same
                 # lie task-31271 closed at the other four seams.
                 escape_label = self._library_media_escape_label()
-                from ..Library_Modules.library_keyboard_focus import (
-                    focused_saveable_editor_chip,
-                )
-
-                ctrl_s = focused_saveable_editor_chip(self)
-                if ctrl_s is not None and not any(k == "ctrl+s" for k, _ in shortcuts):
-                    shortcuts.append(ctrl_s)
                 if escape_label:
                     shortcuts.append(("esc", escape_label))
                 return tuple(shortcuts)
@@ -8154,15 +8812,6 @@ class LibraryScreen(BaseAppScreen):
             event.stop()
             event.prevent_default()
             return
-        if event.key == "ctrl+s" and not self._library_skill_save_available():
-            from ..Library_Modules.library_keyboard_focus import (
-                trigger_library_editor_save,
-            )
-
-            if trigger_library_editor_save(self):
-                event.stop()
-                event.prevent_default()
-                return
         if isinstance(self.focused, (Input, TextArea)):
             return
         if (
@@ -8183,22 +8832,12 @@ class LibraryScreen(BaseAppScreen):
             event.stop()
             event.prevent_default()
             return
-        if (
-            event.key in ("j", "k")
-            and self._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH
-            and self._rag_search_state.results
-        ):
-            cards = list(self.query(".library-rag-result-card"))
-            if cards:
-                try:
-                    idx = cards.index(self.focused)  # type: ignore[arg-type]
-                except ValueError:
-                    idx = -1 if event.key == "j" else 0
-                next_idx = (idx + (1 if event.key == "j" else -1)) % len(cards)
-                cards[next_idx].focus()
-                event.stop()
-                event.prevent_default()
-                return
+        from ..Library_Modules.library_keyboard_focus import handle_library_rag_jk_key
+
+        if handle_library_rag_jk_key(self, event.key):
+            event.stop()
+            event.prevent_default()
+            return
         if event.key in ("up", "down") and _move_library_list_row_focus(
             self.focused, event.key
         ):
@@ -14683,11 +15322,6 @@ class LibraryScreen(BaseAppScreen):
         shell_grid.add_class("h-fill")
         shell_grid.styles.min_height = 12
         shell_grid.set_class(self._notes_state.compact, "library-notes-compact")
-        shell_grid.set_class(
-            not self._library_ordinary_route_active()
-            and not self._library_selected_row_id.startswith("artifacts-"),
-            "library-adaptive-compact",
-        )
         self.call_after_refresh(self._sync_library_ordinary_rail_width_contract)
         from ..Library_Modules.library_browse_route_swap import (  # noqa: PLC0415 -- lazy, same reason as the source-strip import above
             build_library_ordinary_shell_trio,
@@ -23784,11 +24418,9 @@ class LibraryScreen(BaseAppScreen):
             action == "library_media_reader_find"
             and self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS
         ):
-            readers = self.query("#library-conversation-reader")
-            if not readers:
-                return False
-            reader = readers.first(LibraryConversationReader)
-            return reader.state.mode == "read"
+            from ..Library_Modules.library_keyboard_focus import conversation_find_available
+
+            return conversation_find_available(self)
         if action in (
             "library_media_read_later",
             "library_media_use_in_console",
@@ -31364,12 +31996,6 @@ class LibraryScreen(BaseAppScreen):
     @on(Button.Pressed, "#library-rag-mode-toggle")
     @on(Button.Pressed, "#library-rag-switch-to-search")
     def cycle_library_rag_mode(self, event: Button.Pressed) -> None:
-        if getattr(event.button, "id", "") == "library-rag-switch-to-search":
-            event.stop()
-            self._rag_search_state.mode = "search"
-            self._rag_search_controller._reset_library_rag_in_flight_status()
-            _sync_library_canvas(self, "search")
-            return
         return self._rag_search_controller.cycle_library_rag_mode(event)
 
     @on(Button.Pressed, ".library-rag-scope-toggle")

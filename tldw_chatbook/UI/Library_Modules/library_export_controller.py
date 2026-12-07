@@ -957,7 +957,9 @@ class LibraryExportController:
                 self._screen, "export", then=_after_export_running_recompose
             )
 
-        confirm_export_overwrite_if_needed(self._screen, destination, _launch_export)
+        confirm_export_overwrite_if_needed(
+            getattr(self, "_screen", self), destination, _launch_export
+        )
 
     @staticmethod
     def _build_library_export_payload(
@@ -1388,7 +1390,8 @@ class LibraryExportController:
         self.app.push_screen(
             FileSave(
                 location=resolve_export_dialog_location(
-                    self._screen, str(self._library_export_form.get("destination", ""))
+                    getattr(self, "_screen", self),
+                    str(self._library_export_form.get("destination", "")),
                 ),
                 title="Choose Export Destination",
                 default_file=f"{safe_name}.zip",
@@ -1445,10 +1448,10 @@ class LibraryExportController:
         self._library_export_form["destination"] = str(normalized_path)
         self._library_export_form["destination_error"] = ""
         self._library_export_form["destination_exists"] = normalized_path.exists()
-        remember_export_dialog_folder(self._screen, normalized_path)
+        remember_export_dialog_folder(getattr(self, "_screen", self), normalized_path)
         # TASK-21243: canvas-scoped -- only the export canvas's destination
         # row changes.
-        _sync_library_canvas(self._screen, "export")
+        _sync_library_canvas(getattr(self, "_screen", self), "export")
 
     def _refuse_library_export_destination(self, reason: str) -> None:
         """Clear the destination and say why, on the destination row.
@@ -1462,7 +1465,7 @@ class LibraryExportController:
             f"Can't save there: {reason}"
         )
         # TASK-21243: canvas-scoped (same destination-row-only delta).
-        _sync_library_canvas(self._screen, "export")
+        _sync_library_canvas(getattr(self, "_screen", self), "export")
 
 # --- BEGIN generated export-controller-state shims ---
 # Permanent, not a cleanup-PR deletion target -- same reasoning as

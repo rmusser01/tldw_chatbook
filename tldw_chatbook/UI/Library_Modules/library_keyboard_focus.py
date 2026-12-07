@@ -410,3 +410,43 @@ def focus_library_route_entry(screen: Any, *, force: bool = False) -> bool:
             ".library-rail-row",
         ),
     )
+
+
+def handle_library_rag_jk_key(screen: Any, key: str) -> bool:
+    """Move focus between Search/RAG result cards on ``j``/``k`` (LIB-08)."""
+    if (
+        key not in ("j", "k")
+        or getattr(screen, "_library_selected_row_id", "") != LIBRARY_ROW_BROWSE_SEARCH
+        or not getattr(getattr(screen, "_rag_search_state", None), "results", None)
+    ):
+        return False
+    cards = list(screen.query(".library-rag-result-card"))
+    if not cards:
+        return False
+    try:
+        idx = cards.index(screen.focused)
+    except ValueError:
+        idx = -1 if key == "j" else 0
+    cards[(idx + (1 if key == "j" else -1)) % len(cards)].focus()
+    return True
+
+
+def conversation_find_available(screen: Any) -> bool:
+    """Return True when the active Conversations reader can open Find (LIB-08)."""
+    from tldw_chatbook.Widgets.Library.library_conversation_reader import (
+        LibraryConversationReader,
+    )
+
+    readers = screen.query("#library-conversation-reader")
+    return bool(readers) and readers.first(LibraryConversationReader).state.mode == "read"
+
+
+def toggle_conversation_find(screen: Any) -> None:
+    """Toggle the active Conversations reader's Find bar if mounted (LIB-08)."""
+    from tldw_chatbook.Widgets.Library.library_conversation_reader import (
+        LibraryConversationReader,
+    )
+
+    readers = screen.query("#library-conversation-reader")
+    if readers:
+        readers.first(LibraryConversationReader).toggle_find_bar()

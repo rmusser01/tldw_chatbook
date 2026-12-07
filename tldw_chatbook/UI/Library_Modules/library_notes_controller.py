@@ -2815,7 +2815,7 @@ class LibraryNotesController:
         for widget in compact_widgets:
             if widget.has_class("library-notes-compact") != legacy_compact:
                 widget.set_class(legacy_compact, "library-notes-compact")
-        adaptive_compact = adaptive_reader
+        adaptive_compact = self._library_notes_compact and adaptive_reader
         if adaptive_media:
             # Media's Task 1 projection is the single class writer and the
             # presentation-epoch/floor producer for its adaptive shell.

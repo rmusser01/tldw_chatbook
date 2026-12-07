@@ -862,6 +862,9 @@ MainNavigationBar .nav-overflow-hint:focus {
 
 /* ===== WIDGET: LibraryScreen (UI/Screens/library_screen.py) ===== */
 
+
+
+
 LibraryScreen #library-contract-grid {
     height: 1fr;
     min-height: 20;
@@ -875,6 +878,641 @@ LibraryScreen .library-region {
     min-height: 20;
     padding: 1;
     border: solid $surface-lighten-1;
+}
+
+LibraryScreen #library-source-browser {
+    width: 31;
+    min-width: 31;
+    max-width: 31;
+}
+
+LibraryScreen #library-source-detail {
+    width: 5fr;
+}
+
+LibraryScreen #library-source-inspector {
+    width: 2fr;
+}
+
+LibraryScreen #library-source-browser .library-source-action {
+    height: 1;
+    min-height: 1;
+    width: auto;
+    min-width: 0;
+    padding: 0 1;
+    border: none;
+    background: transparent;
+    content-align: left middle;
+    text-style: none;
+}
+
+LibraryScreen #library-source-browser .library-source-action-spacer {
+    height: 0;
+    min-height: 0;
+}
+
+LibraryScreen .library-source-active-marker {
+    height: 1;
+    min-height: 1;
+    padding: 0 1;
+    background: $surface;
+    color: $text;
+    text-style: bold;
+}
+
+LibraryScreen .library-source-group-rule {
+    height: 1;
+    min-height: 1;
+    color: $text-muted;
+}
+
+LibraryScreen .library-source-action-meta {
+    color: $text-muted;
+    height: 1;
+    min-height: 1;
+    margin-bottom: 1;
+}
+
+LibraryScreen .library-hub-spacer {
+    height: 1;
+    min-height: 1;
+}
+
+
+LibraryScreen .library-hub-meta {
+    color: $text-muted;
+    height: auto;
+    min-height: 0;
+    margin-top: 1;
+}
+
+LibraryScreen #library-hub-actions {
+    height: auto;
+    min-height: 0;
+    margin-top: 1;
+}
+LibraryScreen Button.library-hub-action {
+    height: 1;
+    min-height: 1;
+}
+
+LibraryScreen Button.library-hub-recent {
+    height: 1;
+    min-height: 1;
+    width: 100%;
+    text-align: left;
+    content-align: left middle;
+}
+
+LibraryScreen #library-collection-form Input {
+    height: 3;
+    min-height: 3;
+    padding: 0 1;
+    border: tall $surface-lighten-1;
+    background: $surface;
+    color: $text;
+}
+
+LibraryScreen #library-collection-actions Button {
+    height: 1;
+    min-height: 1;
+    padding: 0 1;
+    border: none;
+    background: transparent;
+    content-align: left middle;
+}
+
+LibraryScreen #library-notes-source-strip {
+    height: 1;
+    min-height: 1;
+}
+
+LibraryScreen #library-notes-source-strip Button {
+    width: auto;
+    min-width: 0;
+    height: 1;
+    min-height: 1;
+    padding: 0 1;
+    border: none;
+    background: transparent;
+}
+
+LibraryScreen #library-notes-source-strip Button.-selected {
+    text-style: bold;
+}
+
+LibraryScreen #library-notes-source-separator {
+    width: 1;
+    min-width: 1;
+    max-width: 1;
+    height: 1;
+    min-height: 1;
+    content-align: center middle;
+}
+LibraryScreen #library-notes-authority {
+    width: 100%;
+    height: auto;
+    min-height: 1;
+    color: $text-muted;
+}
+
+LibraryScreen #library-notes-filter-row,
+LibraryScreen #library-notes-status-row,
+LibraryScreen #library-note-heading,
+LibraryScreen #library-note-title-row,
+LibraryScreen #library-note-keywords-row,
+LibraryScreen #library-note-context-keywords-row,
+LibraryScreen #library-notes-create-heading {
+    layout: vertical;
+    height: auto;
+    min-height: 0;
+}
+
+LibraryScreen #library-notes-create-viewport {
+    height: 1fr;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+
+LibraryScreen #library-note-preview-region {
+    margin: 0 0 1 0;
+    border: solid $surface-lighten-1;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+LibraryScreen #library-note-context-region {
+    border: solid $surface-lighten-1;
+}
+
+
+LibraryScreen #library-note-preview-region:focus,
+LibraryScreen #library-note-context-region:focus {
+    border: heavy $accent;
+    outline: none;
+    background: $boost;
+}
+
+LibraryScreen #library-note-conflict-copy:focus {
+    background: $boost;
+    color: $text;
+    text-style: bold underline;
+}
+
+LibraryScreen #library-note-preview-body {
+    height: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0 1;
+    border: none;
+    overflow-y: hidden;
+    overflow-x: hidden;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact {
+    padding: 0;
+    margin: 0;
+    border: none;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-canvas {
+    padding: 0;
+    margin: 0;
+    border: none;
+    overflow-x: hidden;
+    overflow-y: hidden;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-canvas,
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-work-pane {
+    width: 1fr;
+    max-width: 100%;
+    height: 100%;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    overflow-x: hidden;
+    overflow-y: hidden;
+}
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-authority,
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-work-authority {
+    height: 2;
+    min-height: 2;
+    max-height: 2;
+    margin: 0;
+    padding: 0 1;
+    text-wrap: wrap;
+    overflow: hidden hidden;
+}
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-header {
+    height: 1;
+    min-height: 1;
+    max-height: 1;
+    margin: 0;
+    padding: 0 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-filter-row {
+    layout: horizontal;
+    height: 1;
+    min-height: 1;
+    max-height: 1;
+    margin: 0;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-filter-label {
+    width: 8;
+    height: 1;
+    padding: 0 1;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-filter {
+    width: 1fr;
+    height: 1;
+    min-height: 1;
+    margin: 0;
+    padding: 0 1;
+    border: none;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-browse-actions,
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-sort-choices,
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-transfer-actions,
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-selection-actions,
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-primary-actions,
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-conflict-actions,
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-delete-actions {
+    height: 1;
+    min-height: 1;
+    max-height: 1;
+    margin: 0;
+    overflow-x: hidden;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact .library-canvas-action {
+    width: auto;
+    min-width: 0;
+    height: 1;
+    min-height: 1;
+    max-height: 1;
+    margin: 0 1 0 0;
+    padding: 0 1;
+    border: none;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-status-row {
+    layout: horizontal;
+    height: 1;
+    min-height: 1;
+    max-height: 1;
+    margin: 0;
+    overflow-x: hidden;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-status {
+    width: 1fr;
+    height: 1;
+    min-height: 1;
+    margin: 0;
+    padding: 0 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-filter-clear {
+    width: auto;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-selection-status {
+    height: 1;
+    min-height: 1;
+    max-height: 1;
+    margin: 0;
+    padding: 0 1;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-list {
+    width: 1fr;
+    max-width: 100%;
+    height: 1fr;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-empty {
+    height: 1fr;
+    min-height: 0;
+    margin: 0;
+    padding: 0 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-heading {
+    layout: horizontal;
+    height: 1;
+    min-height: 1;
+    max-height: 1;
+    margin: 0;
+    overflow-x: hidden;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-editor-title,
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-preview-title,
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-title,
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-loading-title,
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-create-header {
+    width: 1fr;
+    height: 1;
+    min-height: 1;
+    max-height: 1;
+    margin: 0;
+    padding: 0 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-editor-region {
+    height: 1fr;
+    min-height: 0;
+    margin: 0;
+    overflow-x: hidden;
+    overflow-y: hidden;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-title-row,
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-keywords-row {
+    layout: horizontal;
+    height: 1;
+    min-height: 1;
+    max-height: 1;
+    margin: 0;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-title-label,
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-keywords-label,
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-keywords-label {
+    width: 10;
+    height: 1;
+    padding: 0 1;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-title,
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-keywords,
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-keywords {
+    width: 1fr;
+    height: 1;
+    min-height: 1;
+    margin: 0;
+    padding: 0 1;
+    border: none;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-body-label {
+    height: 1;
+    min-height: 1;
+    max-height: 1;
+    margin: 0;
+    padding: 0 1;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-body {
+    height: 1fr;
+    min-height: 0;
+    max-height: 100%;
+    margin: 0;
+    overflow-x: hidden;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-preview-region {
+    height: 1fr;
+    min-height: 0;
+    max-height: 100%;
+    margin: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-preview-body {
+    height: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0 1;
+    border: none;
+    overflow-y: hidden;
+    overflow-x: hidden;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-region {
+    height: 1fr;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-region .destination-section,
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-region > .library-canvas-action {
+    height: 1;
+    min-height: 1;
+    margin: 0;
+}
+
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-meta {
+    height: auto;
+    min-height: 1;
+    margin: 0;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-keywords-row {
+    layout: horizontal;
+    height: 1;
+    min-height: 1;
+    margin: 0;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-status {
+    height: 1;
+    min-height: 1;
+    max-height: 1;
+    margin: 0;
+    padding: 0 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact .library-note-validation #library-note-status {
+    height: 2;
+    min-height: 2;
+    max-height: 2;
+    text-wrap: wrap;
+    text-overflow: clip;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-transfer-status,
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-transfer-status {
+    display: none;
+    height: 0;
+    min-height: 0;
+    margin: 0;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-conflict-region {
+    height: 3;
+    min-height: 3;
+    max-height: 3;
+    margin: 0;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-conflict-copy {
+    height: 2;
+    min-height: 2;
+    max-height: 2;
+    margin: 0;
+    padding: 0 1;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-delete-confirmation {
+    height: 2;
+    min-height: 2;
+    max-height: 2;
+    margin: 0;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-delete-confirm-copy {
+    height: 1;
+    min-height: 1;
+    max-height: 1;
+    margin: 0;
+    padding: 0 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-create-heading {
+    layout: horizontal;
+    height: 1;
+    min-height: 1;
+    max-height: 1;
+    margin: 0;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-notes-create-viewport {
+    height: 1fr;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-load-state {
+    width: 100%;
+    height: 1fr;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-load-heading {
+    height: 1;
+    min-height: 1;
+    max-height: 1;
+    margin: 0;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-loading {
+    height: 1;
+    min-height: 1;
+    max-height: 1;
+    margin: 0;
+    padding: 0 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-note-loading-viewport {
+    height: 1fr;
+    min-height: 0;
+    margin: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+
+LibraryScreen #library-media-workbench {
+    width: 100%;
+    height: 1fr;
+    min-height: 0;
+}
+
+LibraryScreen #library-media-list,
+LibraryScreen #library-media-preview,
+LibraryScreen #library-media-detail-empty {
+    width: 1fr;
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+LibraryScreen #library-media-preview,
+LibraryScreen #library-media-detail-empty {
+    margin: 0 0 0 1;
+    padding: 0 1;
+}
+
+LibraryScreen #library-media-detail-empty {
+    color: $text-muted;
+}
+
+LibraryScreen #library-media-workbench.has-preview #library-media-detail-empty {
+    display: none;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-media-workbench {
+    layout: vertical;
+    height: 1fr;
+    min-height: 0;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-media-list {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow-y: hidden;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-media-row-scroll {
+    height: 1fr;
+    min-height: 0;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact .library-media-row {
+    height: 1;
+    min-height: 1;
+    margin: 0;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-media-preview {
+    display: none;
+}
+
+LibraryScreen #library-shell-grid.library-notes-compact #library-media-detail-empty {
+    display: none;
 }
 
 /* ===== WIDGET: ModelCatalogConsentModal (UI/Screens/model_catalog_consent.py) ===== */

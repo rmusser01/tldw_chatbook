@@ -53,19 +53,17 @@ from tldw_chatbook.Widgets.Prompts.prompt_block_editor import PromptBlockEditor
 
 
 def test_lib16_library_screen_bundled_css_retired_and_warning_tokens_readable() -> None:
-    """LIB-16: LibraryScreen.BUNDLED_CSS no longer shadows tokenized feature sheets."""
-    css = LibraryScreen.BUNDLED_CSS
-    assert "#library-note-preview-region" not in css
-    assert "#library-note-context-region" not in css
-    assert ".library-notes-compact" not in css
-    assert "#library-source-browser" not in css
-    assert "#library-contract-grid" in css
-
+    """LIB-16: feature sheets use readable AA warning tokens and tokenized hub styles."""
     panels = Path(
         "tldw_chatbook/css/features/_library_panels.tcss"
     ).read_text(encoding="utf-8")
     assert "color: $ds-status-warning;" not in panels
     assert ".library-skill-field-hint" in panels
+    library_css = Path(
+        "tldw_chatbook/css/features/_library.tcss"
+    ).read_text(encoding="utf-8")
+    assert ".library-hub-spacer" in library_css
+    assert "Button.library-hub-action" in library_css
 
 
 def test_lib17_slash_filters_and_f1_surface_titles_cover_all_routes() -> None:
@@ -147,10 +145,15 @@ def test_lib19_local_queued_and_parsing_non_stt_jobs_can_cancel() -> None:
     registry = MagicMock()
     registry.get_job.return_value = queued
     registry.mark_cancelled.return_value = queued
+    from tldw_chatbook.app_ingest_queue import LibraryIngestQueueMixin
+
     app = SimpleNamespace(
         library_ingest_jobs=registry,
         _ingest_parsed_payloads={"j-q": {"raw": 1}},
         _top_up_ingest_parse_pool=MagicMock(),
+    )
+    app.cancel_local_ingest_job = lambda jid: LibraryIngestQueueMixin.cancel_local_ingest_job(
+        app, jid
     )
     assert cancel_non_stt_local_ingest_job(app, "j-q") is True
     assert "j-q" not in app._ingest_parsed_payloads
