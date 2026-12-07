@@ -270,10 +270,14 @@ async def test_unavailable_unicode_rows_keep_metadata_on_their_second_painted_li
         buttons = list(screen.query(".console-switcher-result"))
         assert len(buttons) == 4
         for button in buttons:
-            assert button.region.height == 2
+            button.scroll_visible(animate=False, immediate=True)
+            await pilot.pause()
+            strips = screen._compositor.render_strips()
+            assert button.region.height == 4
+            assert button.content_region.height == 2
             second = (
-                strips[button.region.y + 1]
-                .crop(button.region.x, button.region.right)
+                strips[button.content_region.y + 1]
+                .crop(button.content_region.x, button.content_region.right)
                 .text
             )
             assert "Historical Ada" in second

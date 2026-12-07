@@ -267,16 +267,27 @@ class ConsoleExchangeExportDialog(SafeModalDismissMixin, ModalScreen[None]):
         from tldw_chatbook.Third_Party.textual_fspicker import Filters
         from tldw_chatbook.Widgets.enhanced_file_picker import EnhancedFileSave
 
-        current = self.query_one("#exchange-export-path", Input).value.strip()
+        if not self.is_mounted:
+            return
+        try:
+            current = self.query_one("#exchange-export-path", Input).value.strip()
+        except NoMatches:
+            return
         default_dir = _default_export_directory()
         start_dir = default_dir
         default_filename = "exchange-export.json"
         if current:
-            candidate = Path(current).expanduser()
-            if candidate.parent.is_dir():
-                start_dir = candidate.parent
-            if candidate.name:
-                default_filename = candidate.name
+            try:
+                candidate = Path(current).expanduser()
+                if candidate.is_dir():
+                    start_dir = candidate
+                else:
+                    if candidate.parent.is_dir():
+                        start_dir = candidate.parent
+                    if candidate.name:
+                        default_filename = candidate.name
+            except (OSError, RuntimeError):
+                pass
 
         picker = EnhancedFileSave(
             location=start_dir,
@@ -289,13 +300,16 @@ class ConsoleExchangeExportDialog(SafeModalDismissMixin, ModalScreen[None]):
             context="exchange_export",
         )
         selected = await self.app.push_screen_wait(picker)
-        if selected is not None:
+        if selected is None or not self.is_mounted or not self.is_current:
+            return
+        try:
             if self._destination != "file":
                 await self.select_destination("file")
-            try:
-                self.query_one("#exchange-export-path", Input).value = str(selected)
-            except NoMatches:
+            if not self.is_mounted or not self.is_current:
                 return
+            self.query_one("#exchange-export-path", Input).value = str(selected)
+        except NoMatches:
+            return
 
     @on(Button.Pressed, "#exchange-export-submit")
     def _export(self, event: Button.Pressed) -> None:

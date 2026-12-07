@@ -150,6 +150,7 @@ async def test_workspace_rename_blank_shows_inline_validation() -> None:
         error = modal.query_one("#console-workspace-rename-error", Static)
         assert error.display is True
         assert "blank" in str(error.render()).lower()
+        assert error.styles.color.hex.lower() == app.get_css_variables()["text-error"].lower()
 
         name_input.value = "Renamed"
         await pilot.pause()

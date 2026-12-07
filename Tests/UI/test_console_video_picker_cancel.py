@@ -45,7 +45,7 @@ from tldw_chatbook.Widgets.enhanced_file_picker import EnhancedFileSave
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
 
 #: The storage choice's buttons for a video over the configured capacity.
-_OVER_CAPACITY_CHOICES = ["Keep here (remove other videos)", "Save to disk", "Discard"]
+_OVER_CAPACITY_CHOICES = ["Keep here", "Save to disk", "Discard"]
 _QUIT_TITLE = "Discard generated video and quit?"
 
 

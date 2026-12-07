@@ -332,7 +332,7 @@ class ConsoleSessionSwitcherModal(
     .console-switcher-result-working { border-left: solid $primary; }
     .console-switcher-result-new { border-left: solid $success; }
     .console-switcher-result-current { border-left: solid $accent; }
-    .console-switcher-result-error { border-left: solid $error; }
+    .console-switcher-result-error { border: round $error; height: 4; min-height: 4; }
     """
 
     SAFE_MODAL_CONTENT = "#console-switcher-modal"
@@ -633,7 +633,13 @@ class ConsoleSessionSwitcherModal(
             section_count = len(
                 {str(getattr(entry, "section", "") or "") for entry in self._entries}
             )
-            result_rows = min(22, (2 * len(self._entries)) + section_count)
+            entry_rows = sum(
+                4
+                if "console-switcher-result-error" in self._result_classes(entry)
+                else 2
+                for entry in self._entries
+            )
+            result_rows = min(22, entry_rows + section_count)
             estimated_rows = chrome_rows + result_rows
             modal_height = min(35, viewport_height, max(chrome_rows + 2, estimated_rows))
             modal.remove_class(

@@ -405,6 +405,12 @@ class ConsoleWorkspaceRenameModal(SafeModalDismissMixin, ModalScreen[str | None]
         margin: 1 0 0 0;
     }
 
+    #console-workspace-rename-error {
+        height: auto;
+        min-height: 1;
+        color: $text-error;
+    }
+
     #console-workspace-rename-actions {
         height: 3;
         min-height: 3;

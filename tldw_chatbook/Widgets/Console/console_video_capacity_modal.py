@@ -145,7 +145,19 @@ class ConsoleVideoCapacityModal(SafeModalDismissMixin, ModalScreen[CapacityActio
             f"{_format_bytes(self._max_bytes)}"
         )
         if self._reason == "over_capacity":
-            if self._evicted_count is not None:
+            if self._evicted_count == 0:
+                summary = (
+                    f"Generated size: {_format_bytes(self._size_bytes)} · "
+                    f"Capacity: {_format_bytes(self._max_bytes)} · "
+                    "Evicts: none"
+                )
+                guidance = (
+                    "This generated video exceeds capacity. No other cached "
+                    "videos will be evicted; keep it here, save to disk, or "
+                    "discard."
+                )
+                keep_label: str | Text = "Keep here"
+            elif self._evicted_count is not None:
                 noun = "video" if self._evicted_count == 1 else "videos"
                 summary = (
                     f"Generated size: {_format_bytes(self._size_bytes)} · "
@@ -156,9 +168,7 @@ class ConsoleVideoCapacityModal(SafeModalDismissMixin, ModalScreen[CapacityActio
                     f"This generated video exceeds capacity. Keeping it evicts "
                     f"{self._evicted_count} cached {noun}; save to disk or discard."
                 )
-                keep_label: str | Text = Text(
-                    f"Keep here (remove {self._evicted_count} {noun})"
-                )
+                keep_label = Text(f"Keep here (evicts {self._evicted_count})")
             else:
                 guidance = (
                     "This generated video exceeds capacity. Keeping it removes "

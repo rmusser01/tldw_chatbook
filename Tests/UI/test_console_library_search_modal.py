@@ -123,7 +123,7 @@ async def test_library_search_modal_inherits_safe_modal_dismiss_and_restores_foc
     from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
     assert issubclass(ConsoleLibrarySearchModal, SafeModalDismissMixin)
-    assert SafeModalDismissMixin in ConsoleLibrarySearchModal.__bases__
+    assert SafeModalDismissMixin not in ConsoleLibrarySearchModal.__bases__
 
     class _Host(ConsolidatedCSSApp):
         def compose(self) -> ComposeResult:

@@ -215,6 +215,11 @@ class ConsoleWorkflowHistory(SafeModalDismissMixin, ModalScreen[None]):
             table.display = bool(self._row_ids)
             if self._row_ids:
                 table.focus()
+            else:
+                try:
+                    self.query_one("#workflow-new", Button).focus()
+                except NoMatches:
+                    pass
             self.query_one("#workflow-open", Button).disabled = not self._row_ids
             self.query_one("#workflow-prev", Button).disabled = page == 0
             self.query_one("#workflow-next", Button).disabled = len(rows) < 50

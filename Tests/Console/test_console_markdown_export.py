@@ -259,3 +259,35 @@ async def test_interactive_save_confirms_before_overwriting_existing_file(
     await markdown_export._write_and_report(screen, str(fresh), "# Fresh\n")
     assert len(pushed) == 2
     assert fresh.read_text(encoding="utf-8") == "# Fresh\n"
+
+
+@pytest.mark.asyncio
+async def test_interactive_save_to_existing_directory_skips_overwrite_prompt(
+    tmp_path,
+) -> None:
+    """Saving to an existing directory falls through to a save error without prompting."""
+    from types import SimpleNamespace
+
+    existing_dir = tmp_path / "exports-folder"
+    existing_dir.mkdir()
+
+    pushed: list[object] = []
+    notifications: list[tuple[str, dict]] = []
+
+    async def fake_push_screen_wait(dialog):
+        pushed.append(dialog)
+        return True
+
+    app = SimpleNamespace(
+        push_screen_wait=fake_push_screen_wait,
+        notify=lambda message, **kwargs: notifications.append((message, kwargs)),
+    )
+    screen = SimpleNamespace(app=app)
+
+    await markdown_export._write_and_report(screen, str(existing_dir), "# Chat\n")
+
+    assert pushed == []
+    assert notifications
+    message, kwargs = notifications[-1]
+    assert kwargs.get("severity") == "error"
+    assert message.startswith("Could not save")

@@ -952,11 +952,82 @@ async def test_goal_setup_placeholders_collapsed_validation_and_back_to_edit(sto
         assert objective.disabled is True
 
         # Back to edit unlocks fields without losing typed values.
+        initial_launch_id = modal.launch_id
         back_button.press()
         await pilot.pause()
         assert modal._submitted is None
+        assert modal.launch_id != initial_launch_id
+        assert len(modal.launch_id) == 32
         assert objective.disabled is False
         assert objective.text == "Ship clean docs"
         assert criteria.text == "All links valid"
         assert not back_button.display
         assert str(start_button.label) == "Review launch"
+
+
+@pytest.mark.asyncio
+async def test_goal_setup_back_to_edit_rotates_launch_id_on_resubmit(stores):
+    """Important #4: returning to edit rotates launch_id before any new launch attempt."""
+    from textual.widgets import Button
+
+    from tldw_chatbook.Agents.goal_models import GoalRequest
+
+    req = stores[3]
+    seen_launch_ids: list[str] = []
+
+    async def configure(values, skill, script, arguments, inputs):
+        del skill, script, arguments, inputs
+        return GoalRequest.model_validate(values)
+
+    async def start(submitted, launch_id):
+        seen_launch_ids.append(launch_id)
+        if len(seen_launch_ids) == 1:
+            raise RuntimeError("Transient start failure")
+        return submitted
+
+    app = App(css_path=str(BUNDLED_STYLESHEET))
+    async with app.run_test(size=(100, 40)) as pilot:
+        modal = setup_view()(
+            req,
+            start=start,
+            bindings=(req.binding,),
+            tool_ids=req.tool_scope.catalog_tools,
+            configure=configure,
+        )
+        app.push_screen(modal)
+        await pilot.pause()
+
+        first_launch_id = modal.launch_id
+        start_button = modal.query_one("#goal-start", Button)
+
+        # Enter review step, attempt Start (which fails), then go Back to edit.
+        start_button.press()
+        await wait_until(
+            pilot,
+            lambda: modal._submitted is not None and not modal._busy,
+        )
+        start_button.press()
+        await wait_until(
+            pilot,
+            lambda: len(seen_launch_ids) == 1 and not modal._busy,
+        )
+        assert seen_launch_ids == [first_launch_id]
+
+        modal.query_one("#goal-back-to-edit", Button).press()
+        await pilot.pause()
+        rotated_launch_id = modal.launch_id
+        assert rotated_launch_id != first_launch_id
+        assert len(rotated_launch_id) == 32
+
+        # Re-review and start must dispatch the rotated launch_id.
+        start_button.press()
+        await wait_until(
+            pilot,
+            lambda: modal._submitted is not None and not modal._busy,
+        )
+        start_button.press()
+        await wait_until(
+            pilot,
+            lambda: len(seen_launch_ids) == 2 and not modal._busy,
+        )
+        assert seen_launch_ids == [first_launch_id, rotated_launch_id]
