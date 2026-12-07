@@ -170,9 +170,32 @@ def test_a_file_this_process_may_not_execute_is_skipped(tmp_path):
 
 def test_an_entry_with_a_nul_is_skipped_not_raised(tmp_path):
     expected = _program(tmp_path / "bin")
+    bad_entry = f"{tmp_path}{os.sep}bad\0dir"
     assert find_path_program(
-        "tool", path=_search_path("/bad\0dir", tmp_path / "bin")
+        "tool", path=_search_path(bad_entry, tmp_path / "bin")
     ) == (str(expected))
+
+
+def test_empty_env_path_returns_none_without_defpath_fallback(monkeypatch):
+    monkeypatch.setenv("PATH", "")
+    assert find_path_program("git") is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink semantics")
+def test_symlink_is_not_resolved_and_dangling_symlink_is_skipped(tmp_path):
+    real_bin = _program(tmp_path / "real")
+    dangling_dir = tmp_path / "dangling"
+    dangling_dir.mkdir()
+    os.symlink(tmp_path / "missing-target", dangling_dir / "tool")
+    link_dir = tmp_path / "links"
+    link_dir.mkdir()
+    link_path = link_dir / "tool"
+    os.symlink(real_bin, link_path)
+
+    found = find_path_program(
+        "tool", path=_search_path(dangling_dir, link_dir, tmp_path / "real")
+    )
+    assert found == str(link_path)
 
 
 @pytest.mark.parametrize(

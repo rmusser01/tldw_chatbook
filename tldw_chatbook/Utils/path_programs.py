@@ -93,7 +93,10 @@ class _CurrentDirectory:
         except OSError:
             self._spelling = None
         try:
-            self._identity: os.stat_result | None = os.stat(os.curdir)
+            identity = os.stat(os.curdir)
+            self._identity: os.stat_result | None = (
+                None if identity.st_ino == 0 and identity.st_dev == 0 else identity
+            )
         except OSError:
             self._identity = None
 

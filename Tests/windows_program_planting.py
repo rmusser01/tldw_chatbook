@@ -122,8 +122,12 @@ def recording_process_starts():
                     pid=pid,
                 )
             )
-        finally:
+        except BaseException:
             kernel32.ResumeThread(int(thread))
+            _winapi.CloseHandle(int(thread))
+            _winapi.CloseHandle(int(process))
+            raise
+        kernel32.ResumeThread(int(thread))
         return process, thread, pid, thread_id
 
     with pytest.MonkeyPatch.context() as patch:

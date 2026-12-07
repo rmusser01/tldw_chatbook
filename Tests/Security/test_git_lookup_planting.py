@@ -26,7 +26,8 @@ from Tests.Chat.test_console_reference_custody import (  # noqa: F401 - fixtures
     git,
     reference_host,
 )
-from Tests.windows_program_planting import planted_program, windows_only
+from pathlib import Path
+from Tests.windows_program_planting import _same_file, planted_program, windows_only
 from tldw_chatbook.Chat import console_references as refs
 from tldw_chatbook.Utils.path_programs import find_path_program
 
@@ -44,9 +45,12 @@ def _assert_real_git_ran(plant, real_git: str | None) -> None:
     plant.assert_never_ran()
     if real_git is None:
         return  # no Git on this machine: the site refuses, and nothing ran
-    assert any(start.image.lower() == real_git.lower() for start in plant.started), (
-        plant.started
-    )
+    real_path = Path(real_git)
+    assert any(
+        _same_file(start.image, real_path)
+        or start.image.lower() == real_git.lower()
+        for start in plant.started
+    ), plant.started
 
 
 def _staged_repository(root) -> None:
