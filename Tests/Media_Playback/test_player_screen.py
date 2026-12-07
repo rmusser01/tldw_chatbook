@@ -11,7 +11,7 @@ import pytest
 from loguru import logger
 from textual.app import App, ComposeResult
 from textual.widgets import Button, Static
-from textual.worker import Worker, WorkerState
+from textual.worker import Worker, WorkerCancelled, WorkerState
 
 from tldw_chatbook.Media_Playback.player_pipeline import PlayerProbe, PlayerRun
 from tldw_chatbook.UI.Screens.video_player_screen import (
@@ -202,8 +202,20 @@ async def _wait(event: Event, *, timeout: float = 2.0) -> None:
 
 
 async def _finish_workers(app: _PlayerApp, pilot: Any) -> None:
-    await app.workers.wait_for_complete()
-    await pilot.pause()
+    async with asyncio.timeout(5.0):
+        while True:
+            workers = list(app.workers)
+            if not workers:
+                await pilot.pause()
+                workers = list(app.workers)
+                if not workers:
+                    break
+            for worker in workers:
+                try:
+                    await worker.wait()
+                except WorkerCancelled:
+                    pass
+            await pilot.pause()
     assert app.player.seen_workers
     assert WorkerState.ERROR not in app.player.worker_states
     assert all(
@@ -1247,7 +1259,7 @@ async def test_a_player_failing_under_a_quit_prompt_closes_once_uncovered(
             await _stay(pilot, prompt, worker)
             await _until_true(
                 pilot,
-                lambda: player not in app.screen_stack,
+                lambda: player not in app.screen_stack and bool(results),
                 "the failed player to close once it is on top again",
             )
             assert results == [None]
@@ -1302,7 +1314,7 @@ async def test_a_time_boxed_player_under_a_quit_prompt_closes_once_uncovered(
             await _stay(pilot, prompt, worker)
             await _until_true(
                 pilot,
-                lambda: player not in app.screen_stack,
+                lambda: player not in app.screen_stack and bool(results),
                 "the time box to close the player once it is on top again",
             )
             assert results == [None]

@@ -14,6 +14,8 @@ from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 from Tests.Chat.console_controller_factory import bind_app
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def controller_for(gateway, *, persistence=None):
     store = ConsoleChatStore(persistence=persistence)
@@ -334,7 +336,6 @@ async def process_failure_session(monkeypatch, failure="provider"):
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_process_helper_closes_private_pipes_after_cleanup_error(monkeypatch):
     with pytest.raises(RuntimeError, match="fixture cleanup failure"):
         async with process_failure_session(monkeypatch) as h:

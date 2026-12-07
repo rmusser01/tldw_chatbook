@@ -491,18 +491,23 @@ class ConsoleVoiceProcess:
                 self._audio_lease is not None and self._audio_lease.revoked
             ):
                 raise VoiceProcessError("stale")
+            env = child_environment()
             self._spawn_dispatched.set()
-            return self._popen(
-                [sys.executable, "-m", "tldw_chatbook.Audio.voice_process_entry"],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                close_fds=True,
-                start_new_session=os.name == "posix",
-                cwd=identity.root,
-                env=child_environment(),
-                bufsize=0,
-            )
+            try:
+                return self._popen(
+                    [sys.executable, "-m", "tldw_chatbook.Audio.voice_process_entry"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    close_fds=True,
+                    start_new_session=os.name == "posix",
+                    cwd=identity.root,
+                    env=env,
+                    bufsize=0,
+                )
+            except OSError:
+                self._spawn_dispatched.clear()
+                raise
 
         self.process = await asyncio.to_thread(launch)
         self.tree = await asyncio.to_thread(self._tree_factory, self.process.pid)
