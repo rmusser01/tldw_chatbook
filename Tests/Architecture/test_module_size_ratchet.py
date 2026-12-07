@@ -693,7 +693,8 @@ _BUDGETS: dict[str, int] = {
     # pack load starts after the editor shows: +3 (17,062 -> 17,065).
     # 2026-11-29, TASK-41049 (same rule): the screen answers the backup check:
     # +13 (17,065 -> 17,078).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17078,
+    # 2026-12-07, PR #3913 / TASK-44325 (full Personas dictionary paging): +113 -> 17,191.
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17191,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -1309,7 +1310,8 @@ _BUDGETS: dict[str, int] = {
     # export counts and batched research note keyword queries).
     # 2026-12-07, PR #3890 (RAG keyword search snippet projection): +10 -> 22,992.
     # 2026-12-08, PR #3829 / TASK-42130 (schema v91 replacement lineage trigger): +7 -> 22,999.
-    "tldw_chatbook/DB/ChaChaNotes_DB.py": 22999,
+    # 2026-12-08, PR #3913 / TASK-44325 (dictionary paging query): +3 -> 23,002.
+    "tldw_chatbook/DB/ChaChaNotes_DB.py": 23002,
     # TASK-39147: the rebased report reader and workflow migrations cross 4000.
     # 2026-11-12, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
