@@ -2535,6 +2535,45 @@ async def test_focus_mode_collapses_open_rails_and_restores_on_exit():
 
 
 @pytest.mark.asyncio
+async def test_focus_mode_moves_focus_off_rail_handle_button_and_nav_bar():
+    """PR #4030 re-review I3: entering Focus Mode from #console-context-rail-open or nav bar moves focus to composer."""
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    app.focus_mode = False
+    host = ConsoleHarness(app)
+    async with host.run_test(size=(120, 40)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-context-rail-open")
+        await _wait_for_console_quiet(pilot, console)
+        console._set_console_rail_preference(left_open=False, right_open=False)
+        await pilot.pause(0.05)
+
+        handle_btn = console.query_one("#console-context-rail-open")
+        handle_btn.focus()
+        await pilot.pause(0.02)
+        assert host.focused is handle_btn
+
+        app.focus_mode = True
+        console._apply_focus_chrome()
+        await pilot.pause(0.05)
+        assert getattr(host.focused, "id", None) == "console-native-composer"
+
+        app.focus_mode = False
+        console._apply_focus_chrome()
+        await pilot.pause(0.05)
+
+        nav_btn = console.query_one("#nav-console")
+        nav_btn.focus()
+        await pilot.pause(0.02)
+        assert host.focused is nav_btn
+
+        app.focus_mode = True
+        console._apply_focus_chrome()
+        await pilot.pause(0.05)
+        assert getattr(host.focused, "id", None) == "console-native-composer"
+
+
+@pytest.mark.asyncio
 async def test_focus_mode_esc_exits_only_when_composer_empty_and_idle():
     """PR #4030 review C1: Esc in Focus Mode calls composer.draft_text() and requires idle empty composer."""
     app = _build_test_app()
@@ -2611,8 +2650,12 @@ async def test_console_header_displays_named_workspace_and_folder_authority_post
             ),
             "workspace folder binding availability snapshot",
         )
-        await _sync_console_control_bar_now(console)
-        await pilot.pause(0.05)
+        await _wait_until(
+            pilot,
+            lambda: "Local file tools: Private scratch + 1 folder"
+            in _widget_text(console.query_one("#workbench-header-subtitle")),
+            "workbench header subtitle to refresh automatically from folder snapshot",
+        )
         subtitle = _widget_text(console.query_one("#workbench-header-subtitle"))
         assert "Workspace: Alpha" in subtitle
         assert "Local file tools: Private scratch + 1 folder" in subtitle

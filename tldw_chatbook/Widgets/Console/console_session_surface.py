@@ -77,8 +77,9 @@ CONSOLE_FLEET_COACHMARK_DISMISS_WIDTH = 3
 #: TASK-28028 / TASK-45500.12: symmetric overflow hints flanking the tab strip.
 #: Both sides display counted overflow + highest hidden attention marker (e.g.
 #: ``◂ ◆ +3`` / ``+3 ◆ ▸``, or double-digit ASCII ``< [!] +10`` / ``+10 [!] >``
-#: = 9 cells). Both stay reserved in layout via ``visibility`` so toggling never
-#: shifts the tab strip.
+#: = 9 cells). Both collapse out of layout (``display = False``) when the strip
+#: does not overflow, and stay displayed via ``visibility`` while overflowing so
+#: scrolling across left/right overflow boundaries never shifts the tab strip.
 CONSOLE_TAB_OVERFLOW_HINT_WIDTH = 9
 CONSOLE_TAB_OVERFLOW_RIGHT_WIDTH = CONSOLE_TAB_OVERFLOW_HINT_WIDTH
 CONSOLE_TAB_OVERFLOW_LEFT_ID = "console-tab-overflow-left"
@@ -462,12 +463,12 @@ class ConsoleSessionSurface(Vertical):
         hint.styles.max_height = 1
         hint.styles.text_wrap = "nowrap"
         hint.styles.text_overflow = "clip"
-        # Qodo PR #2327 review: hide with VISIBILITY, not display:none —
-        # a display:none cell leaves the horizontal layout, so re-showing
-        # a hint resized/shifted the 1fr strip (one cell of tab jitter at
-        # each threshold crossing). visibility:hidden keeps the cell's
-        # box in layout at all times, so hint toggles can never move the
-        # strip; the cost is permanently reserved edge cells.
+        # Collapsed out of layout while the strip does not overflow so short
+        # tab strips have zero left indentation and full width. Once the strip
+        # overflows, both hints stay displayed and hide per-side with
+        # visibility:hidden so scrolling across left/right overflow boundaries
+        # never shifts the 1fr strip (Qodo PR #2327 anti-jitter).
+        hint.display = False
         hint.styles.visibility = "hidden"
         return hint
 
@@ -489,6 +490,7 @@ class ConsoleSessionSurface(Vertical):
             return
         hidden_right = round(strip.max_scroll_x - strip.scroll_x) > 0
         hidden_left = round(strip.scroll_x) > 0
+        overflowing = hidden_left or hidden_right
         viewport = strip.content_region
         hidden_left_count = 0
         hidden_left_markers: set[ConsoleRunMarker] = set()
@@ -560,8 +562,20 @@ class ConsoleSessionSurface(Vertical):
         if str(right.content) != right_label:
             right.update(right_label, layout=False)
 
-        left.styles.visibility = "visible" if hidden_left else "hidden"
-        right.styles.visibility = "visible" if hidden_right else "hidden"
+        if not overflowing:
+            if left.display:
+                left.display = False
+            if right.display:
+                right.display = False
+            left.styles.visibility = "hidden"
+            right.styles.visibility = "hidden"
+        else:
+            if not left.display:
+                left.display = True
+            if not right.display:
+                right.display = True
+            left.styles.visibility = "visible" if hidden_left else "hidden"
+            right.styles.visibility = "visible" if hidden_right else "hidden"
 
     def _build_fleet_coachmark(self) -> Horizontal:
         """Build the (initially hidden) one-time parallel-agents coach-mark.

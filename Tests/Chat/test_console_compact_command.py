@@ -442,3 +442,67 @@ def test_slash_compact_now_forwards_args_through_action_dispatcher() -> None:
     assert (parse.kind, parse.name, parse.args) == (KIND_COMMAND, "compact", "--now")
     asyncio.run(ChatScreen._console_command_run_action(_DispatchScreen(), parse))
     assert received == ["--now"]
+
+
+def test_compact_refuses_when_chat_switches_during_preview_load() -> None:
+    """Switching chats mid-_load_compact_preview posts no stale blocked copy and skips compacting."""
+    from tldw_chatbook.UI.Console_Modules.compact_command import run_compact_command
+
+    pushed: list[object] = []
+    warnings: list[str] = []
+
+    class _SwitchingController(_Controller):
+        def __init__(self) -> None:
+            super().__init__((True, "should not run"))
+            self.store = type(
+                "Store",
+                (),
+                {
+                    "active_session_id": "session-1",
+                    "active_path_message_ids": staticmethod(lambda _sid: ["m1"]),
+                    "get_message": staticmethod(
+                        lambda mid: type(
+                            "Msg",
+                            (),
+                            {"id": mid, "role": "user", "persisted_message_id": f"db-{mid}"},
+                        )()
+                    ),
+                },
+            )()
+
+        async def preview_summarize(self, message_id: str, *, from_here: bool):
+            # Simulate user switching to another chat while preview is loading.
+            self.store.active_session_id = "session-2"
+            return type(
+                "Blocked",
+                (),
+                {"accepted": False, "visible_copy": "Stale blocked copy."},
+            )()
+
+    class _InteractiveScreen(_Screen):
+        def __init__(self, controller: _SwitchingController) -> None:
+            super().__init__(controller)
+
+            async def _push_wait(modal):
+                pushed.append(modal)
+                return ""
+
+            self.app_instance = type(
+                "App",
+                (),
+                {
+                    "push_screen_wait": staticmethod(_push_wait),
+                    "notify": staticmethod(lambda msg, **_kw: warnings.append(msg)),
+                },
+            )()
+
+    controller = _SwitchingController()
+    screen = _InteractiveScreen(controller)
+    assert (
+        asyncio.run(run_compact_command(screen, origin=CommandOrigin(screen, "session-1")))
+        is False
+    )
+    assert pushed == []
+    assert controller.calls == []
+    assert screen.rows == []
+    assert warnings and "switched Console chats" in warnings[0]
