@@ -1552,7 +1552,8 @@ jobs:
       # on the 12-05 nightly's timestamps (57 + 109 + 122), 256 s on 12-06's.
       # Projection, job minutes: 12-05 nightly (run 47503804672) 17.9 + 4.8 =
       # 22.7; 12-06 nightly (run 47632646877) 20.3 + 4.3 = 24.6; worst
-      # 25.1 (the 12-06 base with the larger move) of 35.
+      # 25.1 (the 12-06 base with the larger move) of 35. Measured 23.5 of
+      # 35 on a nightly-mode run of this layout (run 47692304665, 12-06).
       - name: Run the sandboxed Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'sandboxed' }}
         run: |
@@ -1644,10 +1645,8 @@ jobs:
       # 12-06; read from the step's pytest progress timestamps), and two of
       # the file's slowest functions to the traced profile (82.7 s serially at
       # load 11, x1.30 / x1.18 for the file's 1611 / 1463 s in CI, so 107.5 /
-      # 97.6 s). Projection for the profile, job minutes: 12-05 nightly (run
-      # 47503804672) 32.6 - (288 + 107.5) / 60 = 26.0; 12-06 nightly (run
-      # 47632646877) 29.8 - (256 + 97.6) / 60 = 23.9. Worst 26.0 of 35, 9 min
-      # under the cap. A measured nightly after this lands replaces it.
+      # 97.6 s). Projected 23.9-26.0 job minutes; measured 18.9 of 35 on a
+      # nightly-mode run of this layout (run 47692304665, 12-06).
       - name: Run the restore Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'restore' }}
         run: |
@@ -1689,9 +1688,11 @@ jobs:
       # profile then projects to about 21.8 + 2.2-3.0 = 24.0-24.8 of 35 min.
       # TASK-33621.245 (round 33): two more of the traced actions file's
       # functions (82.7 s serially at load 11; 107.5 s at the 12-05 nightly's
-      # x1.30, 97.6 s at 12-06's x1.18) run here. Measured profile times were
-      # 23.7 (run 47503804672, 12-05) and 19.0 (run 47632646877, 12-06), so
-      # 25.5 and 20.6 of 35 with them; worst 25.5.
+      # x1.30, 97.6 s at 12-06's x1.18) run here. The profile took 23.7 (run
+      # 47503804672, 12-05) and 19.0 (run 47632646877, 12-06) before them,
+      # projecting 25.5 and 20.6 of 35. With them, a nightly-mode run of this
+      # layout (run 47692304665, 12-06) took 26.7: the tightest profile, 8.3
+      # min under the cap.
       - name: Run the traced Console P0 regression tests
         if: ${{ !cancelled() && matrix.profile == 'traced' }}
         run: |

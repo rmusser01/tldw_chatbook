@@ -36,7 +36,9 @@ def record(label,value):
  records.append({'label':label,'value':value})
  try:_write(Path.home()/'first-note-state.json.log',records)
  except OSError:pass
-async def until(predicate,seconds=30):
+# TASK-45331: 30 s timed out once on CI (run 47692304665, job 146220933083, -n 4). 60 s
+# keeps one stalled wait's own TimeoutError inside _run's 180 s and pytest's 300 s.
+async def until(predicate,seconds=60):
  async with asyncio.timeout(seconds):
   while not predicate():await asyncio.sleep(.05)
 async def main():
