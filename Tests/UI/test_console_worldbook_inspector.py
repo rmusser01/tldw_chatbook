@@ -174,9 +174,11 @@ async def test_sync_native_console_chat_ui_refreshes_world_books_on_scope_change
     async with ConsoleHarness(app).run_test(size=(180, 48)) as pilot:
         screen = pilot.app.screen_stack[-1]
         await _wait_for_selector(screen, pilot, "#console-native-composer")
+        await pilot.app.workers.wait_for_complete()
         _active_native_session(screen).persisted_conversation_id = "conv-wb"
 
         await screen._sync_native_console_chat_ui()
+        await pilot.app.workers.wait_for_complete()
 
         rows = screen._retrieval._console_world_book_inspector_rows()
         assert any("Alpha" in row.text for row in rows)

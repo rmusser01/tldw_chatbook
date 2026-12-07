@@ -143,6 +143,9 @@ class PersonasLoreTryItWidget(Vertical):
             if ready
             else "Select a lore book first."
         )
+        if not ready:
+            self.set_unsaved_warning(False)
+            self.set_book_disabled_warning(False)
         if hint:
             self.query_one("#personas-lore-tryit-status", Static).update(hint)
         self.refresh_world_info_config_banner()

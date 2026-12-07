@@ -1913,3 +1913,69 @@ async def test_a_saved_lore_draft_lets_an_import_land_and_a_save_in_flight_holds
         )
         await settle(pilot)
         assert "Imported world book" in import_env.lore_books()
+
+
+async def test_persona_json_import_preserves_policy_rules_and_lands(
+    import_env, mock_app_instance, monkeypatch, tmp_path
+):
+    """Persona JSON import creates via character_persona_scope_service with
+    validated policy_rules and lands with the single-arg imported toast."""
+    from unittest.mock import AsyncMock, Mock
+
+    persona_path = tmp_path / "ops_persona.json"
+    persona_path.write_text(
+        json.dumps(
+            {
+                "name": "Ops Analyst",
+                "mode": "session_scoped",
+                "system_prompt": "Stay concise.",
+                "personality_traits": "calm",
+                "policy_rules": [
+                    {
+                        "rule_kind": "mcp_tool",
+                        "rule_name": "search_notes",
+                        "allowed": True,
+                        "require_confirmation": True,
+                        "max_calls_per_turn": 2,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    created_record = {
+        "id": "p-imported",
+        "name": "Ops Analyst",
+        "mode": "session_scoped",
+        "system_prompt": "Stay concise.",
+        "is_active": True,
+        "version": 1,
+    }
+    scope = Mock()
+    scope.create_persona_profile = AsyncMock(return_value=dict(created_record))
+    scope.list_persona_profiles = AsyncMock(
+        return_value={"items": [dict(created_record)], "total": 1}
+    )
+    scope.get_persona_profile = AsyncMock(return_value=dict(created_record))
+    mock_app_instance.character_persona_scope_service = scope
+    fake_file_picker(monkeypatch, persona_path)
+
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=import_env.db
+    ) as pilot:
+        screen = pilot.app.screen
+        notices = _record_notices(monkeypatch, screen)
+        await _press_import(pilot)
+        await wait_until(
+            pilot,
+            lambda: scope.create_persona_profile.await_count == 1
+            and _import_idle(screen),
+            what="the persona JSON import done",
+        )
+        req = scope.create_persona_profile.await_args.args[0]
+        assert req.name == "Ops Analyst"
+        assert req.policy_rules is not None
+        assert len(req.policy_rules) == 1
+        assert req.policy_rules[0].rule_name == "search_notes"
+        assert req.policy_rules[0].max_calls_per_turn == 2
+        assert any("Ops Analyst" in n for n in notices), notices

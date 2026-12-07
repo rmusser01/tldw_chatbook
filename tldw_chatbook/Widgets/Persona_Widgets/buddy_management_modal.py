@@ -377,7 +377,6 @@ class BuddyManagementModal(
                 )
 
     def on_mount(self) -> None:
-        super().on_mount()
         self._sync_persona_controls()
         self._sync_character_control()
         self.query_one("#buddy-enabled").focus()
@@ -509,7 +508,6 @@ class BuddyManagementModal(
                 self._sync_character_control()
 
     def on_unmount(self) -> None:
-        super().on_unmount()
         self.staged_review = None
 
     def _target(self) -> BuddyTargetChoice | None:
