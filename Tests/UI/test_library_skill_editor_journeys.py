@@ -240,6 +240,7 @@ async def test_skill_edit_save_and_discard_keyboard_journey(
         assert not (tmp_path / "help").exists()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_skill_save_preserves_edits_made_while_write_is_running(
     tmp_path, monkeypatch

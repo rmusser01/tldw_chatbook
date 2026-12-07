@@ -25,6 +25,8 @@ from Tests.UI.test_library_shell import (
     _wait_for_library_shell,
     _wait_for_selector,
 )
+
+pytestmark = pytest.mark.bootstrap_profile
 from tldw_chatbook.Library.collections_capture_models import (
     CapabilityState,
     CapturePageRequest,
@@ -761,7 +763,7 @@ async def test_live_local_capture_commit_failure_retry_modes_archive_delete_and_
     extraction_release = threading.Event()
     attempts = 0
 
-    def extractor(_url: str):
+    def extractor(_url: str, **_kwargs):
         nonlocal attempts
         attempts += 1
         if attempts == 1:

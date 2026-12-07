@@ -28,6 +28,8 @@ from tldw_chatbook.UI.Screens.library_screen import (
     LIBRARY_ROW_BROWSE_NOTES,
     LibraryScreen,
 )
+
+pytestmark = pytest.mark.bootstrap_profile
 from tldw_chatbook.Library.library_export_scope import ExportScope
 from tldw_chatbook.Library.library_conversation_reader_state import (
     ConversationFindMatch,

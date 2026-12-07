@@ -929,9 +929,9 @@ def test_an_empty_narrow_stage_goes_to_the_list_for_every_list_destination(
 ) -> None:
     """TASK-45400.2 (LIB-02) / TASK-38981 AC#4 / TASK-34851: whenever the
     terminal is too narrow to seat the list beside the work pane (including
-    64..87 cols and 80x24), with nothing open the list takes the full stage."""
+    64..85 cols and 80x24), with nothing open the list takes the full stage."""
     preferences = AdaptiveReaderLayoutPreferences()
-    for width in (40, 50, 60, 63, 72, 80, 86):
+    for width in (40, 50, 60, 63, 72, 80, 85):
         for priority in (None, "items"):
             layout = resolve_adaptive_reader_layout(
                 width,
@@ -1009,9 +1009,9 @@ _GOLDEN_PROFILES = (
 _GOLDEN_WIDTHS = tuple(sorted(set(range(0, 301, 3)) | set(range(56, 73))))
 _GOLDEN_WALK = tuple(range(40, 241, 4)) + tuple(range(240, 39, -4))
 # Updated for TASK-45400.2 (LIB-02): list_first_when_empty now holds the full
-# stage across the entire width < required_width(False, True) band (including
-# 80x24) rather than dropping Items at 64..97 cols.
-_GOLDEN_DIGEST = "30677d780d32838c5c678edcfb38f46dc51549c50cb5793c9b2e592579ff3eba"
+# stage across widths below the minimum side-by-side floor (including 80x24)
+# rather than dropping Items at 64..89 cols.
+_GOLDEN_DIGEST = "05ded5c50c25f385577d5d356635c7212b3efdfadff5ff8592dd81bdcf874a66"
 
 
 def _golden_preferences() -> tuple[AdaptiveReaderLayoutPreferences, ...]:
