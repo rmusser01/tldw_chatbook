@@ -9,6 +9,8 @@ import pytest
 from textual.containers import VerticalScroll
 from textual.widgets import Button, Static
 
+pytestmark = pytest.mark.bootstrap_profile
+
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_library_shell import (
     LIBRARY_TEST_SIZE,
@@ -216,6 +218,9 @@ async def test_media_row_focus_moves_to_items_grip_when_resize_hides_items() -> 
         screen = await _open_media_list(host, pilot)
         await _wait_for_compact_class(screen, pilot, compact=False)
         row = screen.query_one("#library-media-row-0", Button)
+        row.press()
+        await _wait_for_selector(screen, pilot, "#library-media-reader-find")
+        row = screen.query_one("#library-media-row-0", Button)
         row.focus()
         await pilot.pause()
         assert screen.focused is row
@@ -256,6 +261,9 @@ async def test_media_resize_focus_restore_yields_to_newer_user_focus(
     async with host.run_test(size=WIDE_SIZE) as pilot:
         screen = await _open_media_list(host, pilot)
         await _wait_for_compact_class(screen, pilot, compact=False)
+        row = screen.query_one("#library-media-row-0", Button)
+        row.press()
+        await _wait_for_selector(screen, pilot, "#library-media-reader-find")
         row = screen.query_one("#library-media-row-0", Button)
         row.focus()
         await pilot.pause()

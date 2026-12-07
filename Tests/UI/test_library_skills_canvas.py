@@ -26,6 +26,8 @@ from unittest.mock import AsyncMock
 import pytest
 from textual import events
 
+pytestmark = pytest.mark.bootstrap_profile
+
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp, app_css_text
@@ -1703,15 +1705,17 @@ async def test_library_skills_retry_recovers_transient_list_failure():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("width", "items_open", "items_width"),
-    # ADR-086 / TASK-32200 restored five-cell grips. Items gets automatic
-    # priority when both grips, the 32-cell list and 48-cell reader fit.
-    [(89, False, 0), (90, True, 32)],
+    ("width", "items_open", "items_width", "reader_width_positive"),
+    # ADR-086 / TASK-32200 restored five-cell grips. At 89 cols (< 90), LIB-02
+    # hands the empty stage to Items (79 cols, reader_width=0); at 90 cols both
+    # grips (10), the 32-cell list, and the 48-cell reader fit side-by-side.
+    [(89, True, 79, False), (90, True, 32, True)],
 )
 async def test_library_skills_items_priority_floor_moves_with_the_grip_width(
     width: int,
     items_open: bool,
     items_width: int,
+    reader_width_positive: bool,
     monkeypatch: pytest.MonkeyPatch,
 ):
     app = _build_test_app()
@@ -1746,7 +1750,11 @@ async def test_library_skills_items_priority_floor_moves_with_the_grip_width(
                 return False
             candidate = found.first()
             return bool(
-                candidate.effective_layout.reader_width
+                (
+                    candidate.effective_layout.reader_width > 0
+                    if reader_width_positive
+                    else candidate.effective_layout.reader_width == 0
+                )
                 and candidate.items.region.width == items_width
             )
 
@@ -1761,7 +1769,10 @@ async def test_library_skills_items_priority_floor_moves_with_the_grip_width(
         assert shell.effective_layout.items_open is items_open
         assert shell.effective_layout.items_width == items_width
         assert shell.items.region.width == items_width
-        assert shell.effective_layout.reader_width >= 48
+        if reader_width_positive:
+            assert shell.effective_layout.reader_width >= 48
+        else:
+            assert shell.effective_layout.reader_width == 0
 
 
 @pytest.mark.bootstrap_profile
@@ -2096,13 +2107,13 @@ async def test_opening_skill_editor_does_not_break_tab_bar_click_activation(tmp_
         # Keyboard activation (an entirely separate, mouse-capture-oblivious
         # dispatch path) was never at risk, but is asserted for completeness.
         host.seen_routes.clear()
-        nav_button_2 = screen.query_one("#nav-artifacts", Button)
+        nav_button_2 = screen.query_one("#nav-personas", Button)
         nav_button_2.focus()
         await pilot.pause()
         await pilot.press("enter")
         await pilot.pause()
         await pilot.pause()
-        assert "artifacts" in host.seen_routes
+        assert "personas" in host.seen_routes
 
 
 # ---------------------------------------------------------------------------
