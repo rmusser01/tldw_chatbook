@@ -5875,7 +5875,10 @@ class ChatScreen(BaseAppScreen):
         if self._dismiss_console_conversation_action_menus():
             return
         if self._console_terminal_open:  # TASK-33622.5 / TASK-45500.3
-            focused = getattr(self.app, "focused", None)
+            try:
+                focused = self.app.focused
+            except Exception:
+                focused = None
             if (
                 getattr(focused, "id", None) == "console-terminal-viewport"
                 and getattr(focused, "input_focused", False) is False

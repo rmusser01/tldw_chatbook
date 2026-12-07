@@ -359,12 +359,12 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
         event.stop()
         if not self._reply_text:
             return
-        copy_fn = getattr(self.app, "copy_to_clipboard", None)
-        if callable(copy_fn):
-            copy_fn(self._reply_text)
-            self._set_status("Copied reply to clipboard.")
-        else:
+        try:
+            self.app.copy_to_clipboard(self._reply_text)
+        except AttributeError:
             self._set_status("Clipboard copy unavailable.")
+        else:
+            self._set_status("Copied reply to clipboard.")
 
     @on(Button.Pressed, _STOP)
     def _stop(self, event: Button.Pressed) -> None:
