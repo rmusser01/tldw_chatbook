@@ -249,7 +249,8 @@ _BUDGETS: dict[str, int] = {
     # hold_console_tool_cost_load, the public accessors the Console's tool-cost
     # load asks instead of reading four app flags by name (app string-lookup
     # census, which freezes private names).
-    "tldw_chatbook/app.py": 5769,
+    # TASK-21509 moves Research composition out of app.py: 5,769 -> 5,725.
+    "tldw_chatbook/app.py": 5725,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     "tldw_chatbook/app_startup.py": 176,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
@@ -1184,7 +1185,8 @@ _BUDGETS: dict[str, int] = {
     # the precedent already in the package.
     # 2026-12-06 (dec02-batch-1): 16678 -> 16686 (+8 lines for scoped quiz
     # list params and conditional profile catalog 304 handling).
-    "tldw_chatbook/tldw_api/client.py": 16686,
+    # TASK-21509: shared chat message append and list_quizzes move to mixins: 16686 -> 16648.
+    "tldw_chatbook/tldw_api/client.py": 16648,
     # Added 2026-09-21 (task-32901), each at its exact measured size as of
     # `origin/dev` 9e33252708 — see the module docstring's second pass.
     # 2026-12-08, PR #4039 (bde492dccb, parked citation query key + failure
