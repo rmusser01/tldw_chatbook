@@ -298,7 +298,11 @@ class SkillTrustBootstrapModal(SafeModalDismissMixin, ModalScreen[str | None]):
     @on(Input.Submitted, "#skill-trust-bootstrap-input")
     def _advance_to_confirm(self, event: Input.Submitted) -> None:
         event.stop()
-        self.query_one("#skill-trust-bootstrap-confirm-input", Input).focus()
+        confirm = self.query_one("#skill-trust-bootstrap-confirm-input", Input)
+        if event.value.strip() and not confirm.value:
+            confirm.focus()
+            return
+        self._submit()
 
     @on(Input.Submitted, "#skill-trust-bootstrap-confirm-input")
     def _submit_input(self, event: Input.Submitted) -> None:

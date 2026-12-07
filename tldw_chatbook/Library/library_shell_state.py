@@ -258,6 +258,35 @@ def library_selection_count_line(count: int, action_label: str) -> str:
     return f"0 selected — {action_label} unavailable"
 
 
+_LIBRARY_ASCII_GLYPHS: dict[str, str] = {
+    "○": "o",
+    "●": "*",
+    "✓": "+",
+    "✗": "x",
+    "☑": "[x]",
+    "☐": "[ ]",
+    "‹": "<",
+    "▸": ">",
+    "▾": "v",
+    "⇄": "<->",
+    "–": "-",
+}
+
+
+def _resolve_library_glyph(glyph: str) -> str:
+    """Resolve Unicode glyph to ASCII when TLDW_ASCII_GLYPHS/ASCII_GLYPHS is set (domain-safe)."""
+    import os
+
+    flag = (
+        os.environ.get("TLDW_ASCII_GLYPHS")
+        or os.environ.get("ASCII_GLYPHS")
+        or ""
+    ).strip().lower()
+    if flag in {"1", "true", "yes", "on"}:
+        return _LIBRARY_ASCII_GLYPHS.get(glyph, glyph)
+    return glyph
+
+
 def library_disabled_action_label(
     label: str, disabled: bool, *, align: bool = False
 ) -> str:
@@ -279,9 +308,7 @@ def library_disabled_action_label(
         above for why (task-32549).
     """
     if disabled:
-        from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
-
-        return f"{resolve_glyph(LIBRARY_DISABLED_ACTION_MARKER)} {label}"
+        return f"{_resolve_library_glyph(LIBRARY_DISABLED_ACTION_MARKER)} {label}"
     return f"{LIBRARY_ACTION_LABEL_PAD}{label}" if align else label
 
 

@@ -1034,7 +1034,7 @@ def test_preview_pane_reports_the_rows_analysis_state(
     state = _browse_state_with_analysis(analysed)
 
     assert expected in state.preview_lines, state.preview_lines
-    assert ("· analysed" in state.rows[0].secondary) is analysed
+    assert ("· analyzed" in state.rows[0].secondary) is analysed
 
 
 def test_preview_pane_follows_the_selection_not_the_first_row() -> None:

@@ -79,12 +79,11 @@ def _widget_id(value: str) -> str:
 
 
 def _reason_copy(reason: str | None) -> str:
-    """Convert bounded service reasons into plain-English UI copy (LIB-21)."""
-    from tldw_chatbook.UI.Library_Modules.library_safety_helpers import (
-        humanize_collections_error,
-    )
-
-    return humanize_collections_error(reason or "availability_unknown")
+    """Convert bounded availability reasons into plain UI copy without double punctuation."""
+    raw = (reason or "").strip()
+    if not raw:
+        return "availability unknown"
+    return raw.replace("_", " ")
 
 
 def _row_title(title: str, budget: int = 120) -> str:
@@ -512,7 +511,7 @@ class LibraryCollectionsItemsPane(Vertical):
         # because it is a verb (save this URL) and not a place.
         heading = (
             f"Collections ({state.exact_total})"
-            if state.exact_total is not None
+            if state.exact_total
             else "Collections"
         )
         yield Static(
