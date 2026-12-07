@@ -256,7 +256,8 @@ async def test_lib22_and_lib28_landing_starter_dedupe_wrap_ultrawide_and_rail_su
     async with _StarterHost().run_test(size=(48, 24)) as pilot:
         await pilot.pause()
         app = pilot.app
-        assert app.query_one("#library-hub-actions").display is False
+        assert app.query_one("#library-hub-actions").display is True
+        assert len(app.query("#library-hub-explore-all")) == 0
         assert app.query_one("#library-hub-steps").has_class("is-narrow")
 
     wide_state = LibraryLandingCanvasState(

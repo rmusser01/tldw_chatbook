@@ -2115,7 +2115,13 @@ class LibraryFileNotesWorkspace(Vertical):
                 Static("", id="file-notes-delete-confirm-copy", classes="hidden", markup=False),
                 Horizontal(
                     Static("", id="file-notes-delete-spacer"),
-                    Button("Cancel", id="file-notes-delete-cancel", classes="hidden", compact=True),
+                    Button(
+                        "Cancel",
+                        id="file-notes-delete-cancel",
+                        classes="hidden",
+                        compact=True,
+                        disabled=True,
+                    ),
                     Button("Delete", id="file-notes-delete", compact=True),
                     classes="file-notes-toolbar",
                 ),
@@ -4135,6 +4141,7 @@ class LibraryFileNotesWorkspace(Vertical):
         self._reload_confirmation = confirmation
         if self._active and self.is_mounted:
             self._work_mode = "edit"
+            self._set_delete_confirmation("")
             self._sync_work_mode()
             self.query_one("#file-notes-reload-confirm-copy", Static).update(
                 self._reload_confirmation_copy()
@@ -9727,6 +9734,7 @@ class LibraryFileNotesWorkspace(Vertical):
             # A fresh tombstone is restorable; no refusal is pending for it.
             self._restore_refusal_path = ""
             self._work_mode = "edit"
+            self._set_delete_confirmation("")
             self._sync_work_mode()
             self._clear_open_document(keep_restore_path=True)
             self.query_one("#file-notes-path", Input).value = deleted_path

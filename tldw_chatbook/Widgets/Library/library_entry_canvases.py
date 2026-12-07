@@ -281,9 +281,7 @@ class LibraryLandingCanvas(_RetainedSyncCallback, Vertical):
         )
         if get_started:
             yield from self._compose_get_started_steps()
-            actions_row = Horizontal(id="library-hub-actions", classes="ds-toolbar")
-            actions_row.display = bool(self.state.show_explore)
-            with actions_row:
+            with Horizontal(id="library-hub-actions", classes="ds-toolbar"):
                 yield self._action_button(
                     "Import…",
                     "Add files, links, and transcripts to your Library.",
