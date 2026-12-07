@@ -280,15 +280,14 @@ class LibraryCollectionsController:
     ) -> AdaptiveReaderEffectiveLayout:
         """Resolve the Collections reader layout for ``width`` shell cells."""
         capture_controller = self._library_collections_capture_controller
+        if priority is None and self._library_collections_filters_open and previous is not None and previous.items_open:
+            priority = "items"
         return resolve_adaptive_reader_layout(
             width,
             self._library_collections_reader_preferences,
             LIBRARY_COLLECTIONS_READER_PROFILE,
             previous=previous,
             priority=priority,
-            # task-32217 (critique #9 row 14): "Select a capture to read it
-            # here." is not a document -- the reader keeps its floor until a
-            # capture is genuinely picked.
             reader_has_item=(
                 capture_controller is not None
                 and capture_controller.state.selected_identity is not None

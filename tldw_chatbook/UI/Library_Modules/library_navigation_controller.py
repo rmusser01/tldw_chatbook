@@ -249,33 +249,31 @@ class LibraryNavigationController:
     def land_entry_focus_after_resume(self) -> None:
         """Land a Library that resumed with nothing focused inside Library.
 
-        Review r11s (Probe B): a modal (F1, Ctrl+P) closing over a Library
-        with nothing focused left focus to Textual's ``AUTO_FOCUS = "*"``,
-        the nav bar's first tab, where a blind Enter leaves Library, and the
-        list-entry expiry never took it back. The screen suppresses that
-        auto-focus (Settings' TASK-33007.11 shape); this lands the route
-        where arriving on it would, and ``_land_content_focus_if_unfocused``
-        covers what that leaves on None.
+        Suppresses Textual's ``AUTO_FOCUS = "*"`` nav-bar landing (r11s Probe B)
+        and routes focus to the active route entry; active Skills work-pane
+        workflows (import/editor/trust) delegate to ``restore_workflow_focus``.
         """
         screen = self.screen
         row = screen._library_selected_row_id
         files = screen._file_notes_active()
         region = "" if files else screen._library_notes_focus_region()
         if files:
-            # Review r11n I-1: Folder files' own landing (its remembered
-            # control, else Search, else Choose folder), never the toggle.
             self._land_files_authority()
         elif region == "import":
-            # Review R0 M-7: the progress region, never Cancel import.
             self._land_route_entry("#note-import-body")
         elif region and region != "navigator":
             screen._restore_library_notes_focus_identity(
                 screen._capture_library_notes_focus_identity()
             )
+        elif row == LIBRARY_ROW_BROWSE_SKILLS and (
+            getattr(screen, "_library_skills_import_open", False)
+            or getattr(getattr(screen, "_skills_state", None), "view", "list") != "list"
+        ):
+            for pane in screen.query("#library-skill-work-pane"):
+                screen.call_after_refresh(pane.restore_workflow_focus)
+            return
         elif row in _LIST_ENTRY_ROWS:
             screen._arm_library_list_entry_focus()
-            # Review r11n I-2: rows that arrive after the arm's window end it
-            # with nothing landed; r11n4 N4-1: the re-check is this row's only.
             screen.set_timer(
                 _RECHECK_AFTER_ARM_SECONDS,
                 partial(self._land_content_focus_if_unfocused, row),

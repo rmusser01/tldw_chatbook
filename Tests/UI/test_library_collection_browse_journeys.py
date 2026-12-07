@@ -20,6 +20,8 @@ from tldw_chatbook.Library.collections_capture_models import (
     SavedCaptureSearch,
 )
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 async def _show_pane(screen, host, pilot, name):
     shell = screen.query_one("#library-collections-reader-shell")

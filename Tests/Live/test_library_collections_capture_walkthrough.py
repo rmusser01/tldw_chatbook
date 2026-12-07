@@ -25,6 +25,8 @@ from Tests.UI.test_library_shell import (
     _wait_for_library_shell,
     _wait_for_selector,
 )
+
+pytestmark = pytest.mark.bootstrap_profile
 from tldw_chatbook.Library.collections_capture_models import (
     CapabilityState,
     CapturePageRequest,
