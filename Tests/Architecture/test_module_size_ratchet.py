@@ -1916,7 +1916,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-02, TASK-37655 (owner rule: a fix over a size ratchet raises the
     # row with a dated comment): dev 88af9f9379's 5,851 + 3 = 5,854. The remote
     # preflight mirror folds Unicode normalization like the worker.
-    "tldw_chatbook/Agents/local_tool_provider.py": 5558,
+    # 2026-12-01, TASK-43781 (same owner rule: raise the row with a dated
+    # comment): origin/dev b6af34c6f1 measured 5,558; +18 = 5,576. The provider
+    # forwards one optional Kanban service and applies its [tools] gate; the
+    # specs live in Agents/kanban_tool_specs.py.
+    "tldw_chatbook/Agents/local_tool_provider.py": 5576,
     # 2026-11-02, TASK-37655 (owner rule: a fix over a size ratchet raises the
     # row with a dated comment): dev 88af9f9379's bundle measures 5,705 (its row says
     # 5,706); this branch's fold changes -- the bundled fold_path_part, git

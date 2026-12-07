@@ -109,6 +109,8 @@ class CardInspector(VerticalScroll):
 def _card_text(card: CardView) -> str:
     priority = f" [{card.priority}]" if card.priority else ""
     lines = [f"{card.display_id}{priority}", card.title]
+    if card.assigned_persona_name:
+        lines.append(f"@{card.assigned_persona_name}")
     if card.due_date:
         lines.append(f"Due: {card.due_date}")
     return "\n".join(lines)
@@ -119,6 +121,10 @@ def _inspector_text(card: CardView) -> str:
         f"{card.display_id} - {card.title}",
         f"Column: {card.status}",
     ]
+    if card.assigned_persona_name:
+        lines.append(f"Assignee: {card.assigned_persona_name}")
+    if card.assigned_workspace_name:
+        lines.append(f"Workspace: {card.assigned_workspace_name}")
     if card.priority:
         lines.append(f"Priority: {card.priority}")
     if card.due_date:

@@ -2581,6 +2581,25 @@ silently.
 `[tools]` (default on). The switch is also in Settings ▸ Tools & MCP: Servers ▸ built-in
 source ▸ Tool gates ▸ **Character cards (character_\*)**.
 
+### Kanban board tools (kanban_\*)
+
+Off by default. When on, a Console agent with Full agent tools enabled can
+read your local Kanban board and work on its cards:
+
+- `kanban_list_boards`, `kanban_list_cards`, `kanban_get_card` — read boards,
+  a board's columns and cards, and one card.
+- `kanban_move_card`, `kanban_update_card`, `kanban_add_comment` — move a card
+  to another column, change its title, description, priority or metadata, and
+  add a comment.
+
+Every change asks for your approval first, the same as any other local tool,
+and the board refreshes to show it. They are not available in a temporary
+chat: a temporary chat refuses every local tool, reads included.
+
+**Turning them on.** Set `kanban_tools_enabled = true` under `[tools]`, or use
+Settings ▸ Tools & MCP: Servers ▸ built-in source ▸ Tool gates ▸ **Kanban
+board (kanban_\*)**. It applies on the next agent run; no restart needed.
+
 ### Chat creation tools (fork_chat / new_chat)
 
 A Console agent can propose a fresh chat with `new_chat`, or copy the

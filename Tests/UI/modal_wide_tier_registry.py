@@ -68,6 +68,10 @@ MODAL_WIDE_TIER_SKIPPED: dict[str, str] = {
     "PasswordDialog": "inventory #72: single-input dialog, scaling adds nothing",
     "PluginAuthorityDialog": "masked passphrase input, inherits compact PasswordDialog geometry",
     "NewCardModal": "single-title input, compact confirmation without a content browser",
+    "EditCardModal": (
+        "TASK-43782: full-width ds-panel form (ResponseRulesModal's geometry), "
+        "already wider than the 85% tier"
+    ),
     "ConsoleCodeReviewModal": "95% of the viewport already, wider than the 85% tier",
     "PluginReviewModal": "shared plugin-review-shell is already 90% of the viewport",
     "PluginStatusModal": "shared plugin-review-shell is already 90% of the viewport",

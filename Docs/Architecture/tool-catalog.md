@@ -124,7 +124,13 @@ The Console run-start helper may install a kept MCP composition into a fresh pro
 
 ## Config keys
 
-`[tools]`: `read_file_enabled`, `list_directory_enabled`, `write_file_enabled`, `create_note_enabled`, `update_note_enabled`, `glob_files_enabled`, `grep_files_enabled`, `expand_document_enabled` (all default **false**), `web_deep_search_enabled` (double opt-in), `ask_user_enabled` (default on). Every gate is read through `coerce_bool_setting` — a quoted `"false"` in TOML is truthy and must not fail a gate open.
+`[tools]`: `read_file_enabled`, `list_directory_enabled`, `write_file_enabled`, `create_note_enabled`, `update_note_enabled`, `glob_files_enabled`, `grep_files_enabled`, `expand_document_enabled` (all default **false**), `web_deep_search_enabled` (double opt-in), `ask_user_enabled` (default on), `character_tools_enabled` (default on), `kanban_tools_enabled` (opt-in; see below). Every gate is read through `coerce_bool_setting` — a quoted `"false"` in TOML is truthy and must not fail a gate open. Every gate has a row in Settings ▸ Tools & MCP ▸ Tool gates: `Agents/builtin_tool_gate.py::all_tool_gates` is the only gate surface, and a gate added without a matching row in `gate_effect_scopes()` and `_gate_key_pairs()` fails loudly rather than shipping unlabeled.
+
+## Kanban tools (TASK-43781)
+
+The `kanban_*` tools let a Console agent work on the local Kanban board: `kanban_list_boards`, `kanban_list_cards` (returns a board's lists and cards, so `target_list_id` is discoverable), `kanban_get_card`, and the mutating `kanban_move_card`, `kanban_update_card`, `kanban_add_comment`. Their specs live in `Agents/kanban_tool_specs.py`; `Tools/kanban_tool_service.py` is a lazy sync facade over `LocalKanbanService`, returning JSON text per call. They are Console-only and, like every local tool, are offered only with Full agent tools on. Each change asks through the `local:__local__` mutates floor, and the store's own `kanban.*.local` policy still applies underneath.
+
+Temporary (never-saved) chats get none of them: the registry refuses every local tool in a temporary session, reads included (`Chat/console_ephemeral.py::tool_blocked_reason`; the `local` source is not one it audits). That predates these tools, as does the fact that the bridge still adds local tool names to a temporary chat's allow-list, so the model is offered tools that can only be refused. This is the ADR-237 integration seam — a client writing through `LocalKanbanService`, with no change to the board to surface the result.
 
 ## Boundaries
 
