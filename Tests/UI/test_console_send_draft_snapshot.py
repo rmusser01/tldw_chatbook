@@ -906,6 +906,7 @@ async def test_console_fresh_profile_first_send_resolves_real_session_not_sentin
         # re-derives the provider selection, which creates and activates a
         # blank chat, so a store nulled before it had an active chat again
         # at Enter (TASK-45537).
+        assert console._console_visible_draft_session_id == owning_session_id
         store.active_session_id = None
         _press_enter_synchronously(console)
         await until(lambda: scheduled)
@@ -922,7 +923,9 @@ async def test_console_fresh_profile_first_send_resolves_real_session_not_sentin
                 not in (None, owning_session_id)
             )
         )
+        assert len(scheduled) == 1
         assert await scheduled[0]() is False
+        assert console._console_pending_send is None
         # Pinned: nothing goes out, under the "" id or any other; the
         # refusal is not silent; the text stays in its chat.
         await pilot.pause(0.3)
