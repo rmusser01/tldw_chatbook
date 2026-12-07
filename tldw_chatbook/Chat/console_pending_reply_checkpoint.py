@@ -356,16 +356,24 @@ def _retry_rebuild_rows(
 
 
 def refuse_pending_branch(
-    controller: Any, session_id: str, taken: Any, error: ValueError
+    controller: Any,
+    session_id: str,
+    taken: Any,
+    error: ValueError,
+    *,
+    note_ids: tuple[str, ...] = (),
 ) -> Any:
     """Refuse a Regenerate or Edit & resend the store's branch guard stopped.
 
-    Restores the original attempts the action took, then refuses with the
+    Restores the original attempts the action took and drops any skipped-skill
+    system notes appended before the refused sibling, then refuses with the
     reason (another window's reply, or this window's pending one).
     """
     from .console_dispatch_repository import pending_dispatch_branch_refusal
-    from .console_action_capture import restore_original_attempts
+    from .console_action_capture import _drop_notes, restore_original_attempts
 
+    if note_ids:
+        _drop_notes(controller, session_id, note_ids)
     restore_original_attempts(controller, taken)
     return pending_dispatch_branch_refusal(controller, session_id, error)
 

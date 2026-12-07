@@ -14201,75 +14201,76 @@ class ConsoleChatController:
                 if self.store.dispatch_recovery_held_elsewhere(session_id)
                 else "That response recovery action is unavailable.",
             )
+        settled = False
         try:
-            if self._recovery_has_live_postcommit_continuation(session_id, claimed):
-                preparation_id = claimed.preparation_id
-                if preparation_id is None:  # pragma: no cover - authenticated above
-                    raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
-                prerequisite_result = await self.resume_durable_postcommit(
-                    preparation_id,
-                    continue_to_provider=False,
-                )
-                fingerprint = self.store.durable_acceptance_fingerprint_for(
-                    preparation_id
-                )
-                effects = (
-                    self.store.durable_postcommit_effects_for(
+            try:
+                if self._recovery_has_live_postcommit_continuation(session_id, claimed):
+                    preparation_id = claimed.preparation_id
+                    if preparation_id is None:  # pragma: no cover - authenticated above
+                        raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
+                    prerequisite_result = await self.resume_durable_postcommit(
                         preparation_id,
-                        fingerprint=fingerprint,
+                        continue_to_provider=False,
                     )
-                    if fingerprint is not None
-                    else None
+                    fingerprint = self.store.durable_acceptance_fingerprint_for(
+                        preparation_id
+                    )
+                    effects = (
+                        self.store.durable_postcommit_effects_for(
+                            preparation_id,
+                            fingerprint=fingerprint,
+                        )
+                        if fingerprint is not None
+                        else None
+                    )
+                    if (
+                        effects is None
+                        or "preparation_publication" not in effects.completed
+                    ):
+                        return ConsoleSubmitResult(
+                            False,
+                            False,
+                            prerequisite_result.visible_copy
+                            or "Accepted turn is retained for recovery.",
+                        )
+                    reclaimed = self.store.claim_dispatch_recovery_action(
+                        session_id,
+                        ConsoleDispatchRecoveryActionId.DISCARD,
+                    )
+                    if (
+                        reclaimed is None
+                        or reclaimed.assistant_message_id != claimed.assistant_message_id
+                        or reclaimed.preparation_id != claimed.preparation_id
+                    ):
+                        raise _DispatchRecoveryRefusal(
+                            "Committed turn continuation changed."
+                        )
+                    claimed = reclaimed
+            except _DispatchRecoveryRefusal as exc:
+                return ConsoleSubmitResult(False, False, str(exc))
+            if not self.store.settle_dispatch_recovery(
+                session_id,
+                assistant_message_id=claimed.assistant_message_id,
+                terminal_state="discarded",
+                content=CONSOLE_DISPATCH_DISCARDED_COPY,
+            ):
+                visible_copy = "Response recovery changed. Reload and try again."
+                self._set_run_state(
+                    ConsoleRunState(ConsoleRunStatus.BLOCKED, visible_copy),
+                    session_id=session_id,
                 )
-                if (
-                    effects is None
-                    or "preparation_publication" not in effects.completed
-                ):
-                    return ConsoleSubmitResult(
-                        False,
-                        False,
-                        prerequisite_result.visible_copy
-                        or "Accepted turn is retained for recovery.",
-                    )
-                reclaimed = self.store.claim_dispatch_recovery_action(
+                return ConsoleSubmitResult(
+                    False,
+                    False,
+                    visible_copy,
+                )
+            settled = True
+        finally:
+            if not settled:
+                self.store.release_dispatch_recovery_action(
                     session_id,
-                    ConsoleDispatchRecoveryActionId.DISCARD,
+                    claimed.assistant_message_id,
                 )
-                if (
-                    reclaimed is None
-                    or reclaimed.assistant_message_id != claimed.assistant_message_id
-                    or reclaimed.preparation_id != claimed.preparation_id
-                ):
-                    raise _DispatchRecoveryRefusal(
-                        "Committed turn continuation changed."
-                    )
-                claimed = reclaimed
-        except _DispatchRecoveryRefusal as exc:
-            self.store.release_dispatch_recovery_action(
-                session_id,
-                claimed.assistant_message_id,
-            )
-            return ConsoleSubmitResult(False, False, str(exc))
-        if not self.store.settle_dispatch_recovery(
-            session_id,
-            assistant_message_id=claimed.assistant_message_id,
-            terminal_state="discarded",
-            content=CONSOLE_DISPATCH_DISCARDED_COPY,
-        ):
-            self.store.release_dispatch_recovery_action(
-                session_id,
-                claimed.assistant_message_id,
-            )
-            visible_copy = "Response recovery changed. Reload and try again."
-            self._set_run_state(
-                ConsoleRunState(ConsoleRunStatus.BLOCKED, visible_copy),
-                session_id=session_id,
-            )
-            return ConsoleSubmitResult(
-                False,
-                False,
-                visible_copy,
-            )
         result = ConsoleSubmitResult(
             True,
             False,
@@ -18955,7 +18956,7 @@ class ConsoleChatController:
         except ValueError as exc:  # TASK-33621.195: another window's reply
             from .console_pending_reply_checkpoint import refuse_pending_branch
 
-            return refuse_pending_branch(self, session_id, taken, exc)
+            return refuse_pending_branch(self, session_id, taken, exc, note_ids=notes)
         existing_message_ids = {
             row.id for row in self.store.all_messages_for_session(session_id)
         }
@@ -20116,7 +20117,7 @@ class ConsoleChatController:
         except ValueError as exc:  # TASK-33621.195: another window's reply
             from .console_pending_reply_checkpoint import refuse_pending_branch
 
-            return refuse_pending_branch(self, session_id, taken, exc)
+            return refuse_pending_branch(self, session_id, taken, exc, note_ids=notes)
         synthetic_id = ancestors[-1].id
         provider_messages, trace_source = (
             [

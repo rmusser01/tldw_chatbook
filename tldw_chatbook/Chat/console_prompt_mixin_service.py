@@ -649,7 +649,9 @@ class ConsolePromptMixinService:
                 or self.store.persistence is not persistence
             ):
                 if pending_assistant is not None:
-                    await self._discard_refused_reply(assistant.id)
+                    await self._discard_refused_reply(
+                        assistant.id, persistence=persistence
+                    )
                 raise MixinSnapshotUnavailableError("mixin_attempt_owner_changed")
             if checkpoint is not None:
                 # Published in flight before anything can settle the reply, so a
@@ -659,7 +661,9 @@ class ConsolePromptMixinService:
                         session_id, checkpoint, in_flight=True
                     )
                 except RuntimeError:  # another owner holds the session: refuse
-                    await self._discard_refused_reply(assistant.id)
+                    await self._discard_refused_reply(
+                        assistant.id, persistence=persistence
+                    )
                     raise MixinSnapshotUnavailableError(
                         "mixin_attempt_owner_changed"
                     ) from None
@@ -689,7 +693,9 @@ class ConsolePromptMixinService:
 
             end_dispatch_lock_reservation(self.store, message_id)
 
-    async def _run_owned_save(self, callback: Callable[[], Any]) -> bool:
+    async def _run_owned_save(
+        self, callback: Callable[[], Any], *, persistence: Any | None = None
+    ) -> bool:
         """Run one native save to its end on its owner; return whether we were cancelled."""
         import asyncio
 
@@ -697,14 +703,14 @@ class ConsolePromptMixinService:
 
         from .console_prompt_mixins import MixinSnapshotUnavailableError
 
-        persistence = self.persistence
+        owner_persistence = self.persistence if persistence is None else persistence
 
         async def save_owned():
             # Memory databases have thread-local connections; keep the
             # receipt on the same owner as the native turn commit.
-            if getattr(persistence.db, "is_memory_db", False):
+            if getattr(owner_persistence.db, "is_memory_db", False):
                 return callback()
-            return await run_owned_db_call(persistence.db, callback)
+            return await run_owned_db_call(owner_persistence.db, callback)
 
         worker = asyncio.create_task(save_owned())
         cancelled = False
@@ -719,7 +725,9 @@ class ConsolePromptMixinService:
             raise MixinSnapshotUnavailableError("mixin_attempt_save_failed") from None
         return cancelled
 
-    async def _discard_refused_reply(self, message_id: str) -> None:
+    async def _discard_refused_reply(
+        self, message_id: str, *, persistence: Any | None = None
+    ) -> None:
         """Tombstone the reply row a refused turn saved (TASK-40313).
 
         The owner moved during the save, so nothing adopts the row; left
@@ -730,15 +738,21 @@ class ConsolePromptMixinService:
 
         from loguru import logger
 
-        repository = getattr(self.persistence, "console_dispatch_repository", None)
+        owner_persistence = self.persistence if persistence is None else persistence
+        repository = getattr(owner_persistence, "console_dispatch_repository", None)
         retire = getattr(repository, "retire_pending_reply_checkpoint", None)
         try:
             if callable(retire):
                 # TASK-33621.195: its never-dispatched owner goes first, or the
                 # tombstoned row would reopen as quarantined ownership.
-                await self._run_owned_save(partial(retire, message_id))
+                await self._run_owned_save(
+                    partial(retire, message_id), persistence=owner_persistence
+                )
             await self._run_owned_save(
-                partial(self.persistence.delete_message_subtree, message_id=message_id)
+                partial(
+                    owner_persistence.delete_message_subtree, message_id=message_id
+                ),
+                persistence=owner_persistence,
             )
         except Exception:  # noqa: BLE001 - best effort; the turn is refused anyway.
             logger.warning("Console refused reply row could not be discarded")

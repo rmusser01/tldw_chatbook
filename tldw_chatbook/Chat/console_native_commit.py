@@ -1446,6 +1446,11 @@ def _store_settle_accepted_durable_turn(
                             self._dispatch_recovery_queue_hydration_pending.add(
                                 session_id
                             )
+                from .console_dispatch_repository import (
+                    release_unowned_dispatch_locks,
+                )
+
+                release_unowned_dispatch_locks(self)
 
 
 def _store_settle_dispatch_recovery(

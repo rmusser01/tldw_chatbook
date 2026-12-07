@@ -5517,6 +5517,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             self._preparations_by_session.pop(session_id, None)
             if preparation is not None:
                 self._preparations_by_id.pop(preparation.preparation_id, None)
+        from .console_dispatch_repository import release_unowned_dispatch_locks
+
+        release_unowned_dispatch_locks(self)
 
     def snapshot_voice_promotion_origin(
         self,
@@ -11024,6 +11027,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
 
         self._dispatch_recoveries_by_session.update(preserved_ephemeral)
         self._dispatch_recovery_message_baselines.update(preserved_baselines)
+        from .console_dispatch_repository import release_unowned_dispatch_locks
+
+        release_unowned_dispatch_locks(self)
 
         if active_session_id in self._sessions:
             self._activate_session(active_session_id)
@@ -21270,6 +21276,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     self._dispatch_recoveries_by_session.pop(session_id, None)
                     self._dispatch_recovery_message_baselines.pop(session_id, None)
                     self._dispatch_recovery_queue_hydration_pending.discard(session_id)
+                from .console_dispatch_repository import release_dispatch_lock
+
+                release_dispatch_lock(self, message.persisted_message_id or message.id)
                 durability = self.ensure_provider_continuation_durable(
                     message_id=message.persisted_message_id or message.id,
                     message_version=result.committed_message_version,

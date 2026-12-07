@@ -495,7 +495,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-06, TASK-33621.235 (growth only, rebased onto TASK-43755):
     # 29130 -> 29141 (+11), exact. The plain path's catch-all keeps a recovery
     # Retry's card before provider entry.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29141,
+    # 2026-12-07, TASK-33621.195 (PR #3839 device-local pending-reply checkpoint,
+    # per-reply lock, and discard_dispatch_recovery finally release): +62 -> 29203.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29203,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -575,8 +577,9 @@ _BUDGETS: dict[str, int] = {
     # that predicate and its row rule; 22,350 + 31 = 22,381, exact.
     # 2026-12-08, TASK-33620.1.10 (PR #3739 rebased onto dev 4308b60ca6):
     # +27, a raw command anchors past unsaved System rows -> 22,408.
-    # 2026-12-08, PR #3839 (TASK-33621.195 device-local checkpoint): +45 -> 22,453.
-    "tldw_chatbook/Chat/console_chat_store.py": 22453,
+    # 2026-12-08, PR #3839 (TASK-33621.195 device-local checkpoint + dispatch
+    # lock release): +54 -> 22,462.
+    "tldw_chatbook/Chat/console_chat_store.py": 22462,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
