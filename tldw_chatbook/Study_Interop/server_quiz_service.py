@@ -129,10 +129,23 @@ class ServerQuizService:
     async def list_quizzes(
         self, *, q: Optional[str] = None, limit: int = 100, offset: int = 0
     ) -> Any:
-        self._enforce(self._quiz_action_id("list"))
-        response = await self._require_client().list_quizzes(
-            q=q, limit=limit, offset=offset
+        return await self._quiz_page(q=q, limit=limit, offset=offset)
+
+    async def list_scoped_quizzes(
+        self, *, workspace_id: str | None, q: str | None, limit: int, offset: int
+    ) -> Any:
+        """Select one workspace or the global quiz collection before pagination."""
+        return await self._quiz_page(
+            q=q,
+            limit=limit,
+            offset=offset,
+            workspace_id=workspace_id,
+            include_workspace_items=False,
         )
+
+    async def _quiz_page(self, **params: Any) -> Any:
+        self._enforce(self._quiz_action_id("list"))
+        response = await self._require_client().list_quizzes(**params)
         return _quiz_payload(response)
 
     async def get_quiz(self, quiz_id: str | int) -> Any:

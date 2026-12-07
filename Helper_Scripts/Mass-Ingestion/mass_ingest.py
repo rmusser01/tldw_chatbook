@@ -58,7 +58,7 @@ try:
         FileIngestionError,
     )
     from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
-    from tldw_chatbook.config import get_cli_setting
+    from tldw_chatbook.config import get_media_db_path
 except ImportError as e:
     print(f"Error importing tldw_chatbook modules: {e}")
     print(
@@ -280,20 +280,7 @@ def main():
             print("Aborted.")
             return 0
 
-    # Get database path
-    if args.db_path:
-        db_path = args.db_path
-    else:
-        # Read the single key directly: `get_cli_setting(section, default)` is
-        # not a supported shape -- it silently ignored config and returned the
-        # default, so this script never honoured a configured DB path.
-        db_path = Path(
-            get_cli_setting(
-                "database",
-                "media_db_path",
-                "~/.local/share/tldw_cli/tldw_cli_media_v2.db",
-            )
-        ).expanduser()
+    db_path = args.db_path or get_media_db_path()
 
     print(f"\nUsing database: {db_path}")
 
@@ -310,7 +297,7 @@ def main():
         chunk_options["method"] = args.chunk_method
     if args.chunk_size:
         chunk_options["size"] = args.chunk_size
-    if args.chunk_overlap:
+    if args.chunk_overlap is not None:
         chunk_options["overlap"] = args.chunk_overlap
 
     # Start ingestion

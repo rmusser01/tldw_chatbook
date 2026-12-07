@@ -1244,10 +1244,11 @@ class ChatbookImporter:
                     )
                 )
 
+            character_id_map: dict[str, int] = {}
             # Import each content type
             if ContentType.CHARACTER in content_selections:
                 # Import characters first as they may be dependencies
-                self._import_characters(
+                character_id_map = self._import_characters(
                     extract_dir,
                     manifest,
                     content_selections[ContentType.CHARACTER],
@@ -1264,6 +1265,7 @@ class ChatbookImporter:
                     conflict_resolution,
                     prefix_imported,
                     status,
+                    character_id_map=character_id_map,
                     idempotent_canvas_conversations=idempotent_canvas_conversations,
                 )
 
@@ -1385,6 +1387,7 @@ class ChatbookImporter:
         prefix_imported: bool,
         status: ImportStatus,
         *,
+        character_id_map: dict[str, int] | None = None,
         idempotent_canvas_conversations: frozenset[str] = frozenset(),
     ) -> None:
         """Import conversations."""
@@ -1413,6 +1416,7 @@ class ChatbookImporter:
                 prefix_imported,
                 status,
                 idempotent_canvas_conversations=idempotent_canvas_conversations,
+                character_id_map=character_id_map or {},
                 db=db,
             )
         finally:
@@ -1429,6 +1433,7 @@ class ChatbookImporter:
         *,
         idempotent_canvas_conversations: frozenset[str],
         db: CharactersRAGDB,
+        character_id_map: dict[str, int],
     ) -> None:
         """Import conversations through one caller-owned database handle."""
 
@@ -1560,7 +1565,17 @@ class ChatbookImporter:
                             )
 
                     # Create conversation
-                    character_id = conv_data.get("character_id")
+                    source_character = conv_data.get("character_id")
+                    character_id = (
+                        character_id_map.get(str(source_character))
+                        if source_character is not None
+                        else None
+                    )
+                    if source_character is not None and character_id is None:
+                        status.add_warning(
+                            f"Conversation {conv_id} imported without its character "
+                            "because the associated card was not imported."
+                        )
                     conv_dict = {
                         "id": str(uuid.uuid4()),
                         "title": conv_name,
@@ -2969,8 +2984,9 @@ class ChatbookImporter:
         conflict_resolution: ConflictResolution,
         prefix_imported: bool,
         status: ImportStatus,
-    ) -> None:
-        """Import characters."""
+    ) -> dict[str, int]:
+        """Return the destination ID for each selected or created archive character."""
+        resolved: dict[str, int] = {}
         logger.info(
             f"ChatbookImporter._import_characters: Starting import of {len(character_ids)} characters"
         )
@@ -2980,7 +2996,7 @@ class ChatbookImporter:
                 "ChatbookImporter._import_characters: ChaChaNotes database path not configured"
             )
             status.add_error("ChaChaNotes database path not configured")
-            return
+            return resolved
 
         db = own_database(CharactersRAGDB(
             db_path,
@@ -3059,6 +3075,7 @@ class ChatbookImporter:
                         logger.debug(
                             "ChatbookImporter._import_characters: Skipping character due to conflict resolution"
                         )
+                        resolved[str(char_id)] = int(existing["id"])
                         status.record_skipped(ContentType.CHARACTER)
                         continue
                     elif resolution == ConflictResolution.RENAME:
@@ -3078,7 +3095,7 @@ class ChatbookImporter:
                     "personality": char_data.get("personality", ""),
                     "scenario": char_data.get("scenario", ""),
                     "first_message": char_data.get("first_mes", ""),
-                    "example_messages": char_data.get("mes_example", ""),
+                    "message_example": char_data.get("mes_example", ""),
                     "creator_notes": char_data.get("creator_notes", ""),
                     "system_prompt": char_data.get("system_prompt", ""),
                     "post_history_instructions": char_data.get(
@@ -3125,6 +3142,7 @@ class ChatbookImporter:
                         card_data,
                         expected_version=int(existing["version"]),
                     )
+                    resolved[str(char_id)] = int(existing["id"])
                     status.record_success(ContentType.CHARACTER)
                     logger.debug(
                         "ChatbookImporter._import_characters: Replaced character {} in place",
@@ -3138,6 +3156,7 @@ class ChatbookImporter:
                 )
 
                 if new_char_id:
+                    resolved[str(char_id)] = new_char_id
                     status.record_success(ContentType.CHARACTER)
                     logger.debug(
                         f"ChatbookImporter._import_characters: Successfully imported character: {char_name}"
@@ -3156,6 +3175,8 @@ class ChatbookImporter:
                     "ChatbookImporter._import_characters: Error importing character {}",
                     char_id,
                 )
+
+        return resolved
 
     @content_call(_content_sources)
     def _import_prompts(

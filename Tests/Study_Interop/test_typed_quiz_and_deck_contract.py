@@ -26,6 +26,7 @@ async def quiz_api(monkeypatch):
     rows = [
         {"id": 7, "name": "Global", "total_questions": 1},
         {"id": 8, "name": "Scoped", "workspace_id": "w"},
+        {"id": 9, "name": "Other", "workspace_id": "other"},
     ]
     question = {
         "id": 21,
@@ -52,7 +53,9 @@ async def quiz_api(monkeypatch):
             rows.append(row)
             return row
         if path == "/api/v1/quizzes":
-            return {"items": rows, "count": len(rows)}
+            workspace_id = options["params"].get("workspace_id")
+            selected = [row for row in rows if row.get("workspace_id") == workspace_id]
+            return {"items": selected, "count": len(selected)}
         if path.endswith("/questions"):
             return {"items": [question], "count": 1}
         if path.endswith("/attempts") and method == "GET":
@@ -133,6 +136,85 @@ def test_quiz_backend_enum_uses_the_same_routing_as_its_value(mode):
     assert scope._resolve_backend(None) is QuizBackend.LOCAL
     with pytest.raises(ValueError, match="Invalid quiz backend"):
         scope._resolve_backend("typo")
+
+
+@pytest.mark.parametrize("size", [500, 5000])
+@pytest.mark.parametrize("workspace_id", [None, "w"])
+async def test_quiz_picker_requests_the_selected_page(monkeypatch, size, workspace_id):
+    client = TLDWAPIClient("http://127.0.0.1:9")
+    calls = []
+    rows = [
+        {"id": i, "name": f"Selected {i}", "workspace_id": "w" if i % 2 else None}
+        for i in range(size)
+    ]
+    matching = [row for row in rows if row["workspace_id"] == workspace_id]
+
+    async def request(method, path, *, params):
+        assert (method, path) == ("GET", "/api/v1/quizzes")
+        selected = [
+            row for row in rows if row["workspace_id"] == params.get("workspace_id")
+        ]
+        items = selected[params["offset"] : params["offset"] + params["limit"]]
+        calls.append((params, len(items)))
+        return {"items": items, "count": len(selected)}
+
+    monkeypatch.setattr(client, "_request", request)
+    scope = QuizScopeService(server_service=ServerQuizService(client))
+    try:
+        for offset in (0, 17, len(matching) - 3):
+            calls.clear()
+            result = await scope.list_quizzes(
+                mode="server",
+                scope_type="workspace" if workspace_id else "global",
+                workspace_id=workspace_id,
+                q="Selected",
+                limit=100,
+                offset=offset,
+            )
+            expected = matching[offset : offset + 100]
+            assert [row["backing_id"] for row in result] == [
+                str(row["id"]) for row in expected
+            ]
+            params = {
+                "q": "Selected",
+                "limit": 100,
+                "offset": offset,
+                "include_workspace_items": False,
+            }
+            if workspace_id:
+                params["workspace_id"] = workspace_id
+            assert calls == [(params, len(expected))]
+    finally:
+        await client.close()
+
+
+async def test_quiz_picker_rewinds_when_server_ignores_scope_filters(monkeypatch):
+    client = TLDWAPIClient("http://127.0.0.1:9")
+    rows = [
+        {"id": 1, "name": "WS A", "workspace_id": "w"},
+        {"id": 2, "name": "WS B", "workspace_id": "w"},
+        {"id": 3, "name": "Global 0", "workspace_id": None},
+        {"id": 4, "name": "Global 1", "workspace_id": None},
+    ]
+
+    async def request(method, path, *, params):
+        assert (method, path) == ("GET", "/api/v1/quizzes")
+        # Older server ignores workspace_id / include_workspace_items and slices mixed rows.
+        items = rows[params["offset"] : params["offset"] + params["limit"]]
+        return {"items": items, "count": len(rows)}
+
+    monkeypatch.setattr(client, "_request", request)
+    scope = QuizScopeService(server_service=ServerQuizService(client))
+    try:
+        result = await scope.list_quizzes(
+            mode="server",
+            scope_type="global",
+            limit=2,
+            offset=1,
+        )
+        assert [row["backing_id"] for row in result] == ["4"]
+    finally:
+        await client.close()
 
 
 @pytest.mark.parametrize("size", [500, 1000, 5000])
