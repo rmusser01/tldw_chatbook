@@ -480,6 +480,20 @@ class ConsoleModelPopover(
         margin: 0 1 0 0;
     }
 
+    #console-popover-keys {
+        layout: horizontal;
+        height: auto;
+    }
+
+    #console-popover-keys.-compact-keys {
+        layout: vertical;
+    }
+
+    .console-popover-keys-group {
+        width: auto;
+        height: auto;
+    }
+
     #console-popover-find-label,
     #console-popover-values-label {
         color: $text;
@@ -855,30 +869,40 @@ class ConsoleModelPopover(
             guard.display = False
             yield guard
             with Horizontal(id="console-popover-keys", classes="console-popover-strip"):
-                yield Button(
-                    # No rows until the first rebuild (on_mount's is a no-op).
-                    self._enter_label(None),
-                    id="console-popover-apply",
-                    variant="primary",
-                    compact=True,
-                )
-                yield Static("· Tab edit values ·", markup=False)
-                make_default = Button(
-                    "Ctrl+N default for new chats",
-                    id="console-popover-make-new-chat-default",
-                    compact=True,
-                )
-                after = Static("·", markup=False)
-                # Round 2 finding 5: Enter already sets the default here.
-                make_default.display = after.display = not self._enter_sets_default
-                yield make_default
-                yield after
-                yield Button(
-                    "Ctrl+O chat settings",
-                    id="console-popover-full-settings",
-                    compact=True,
-                )
-                yield Static("· Esc cancel", id="console-popover-esc-key", markup=False)
+                with Horizontal(
+                    id="console-popover-keys-primary",
+                    classes="console-popover-strip console-popover-keys-group",
+                ):
+                    yield Button(
+                        # No rows until the first rebuild (on_mount's is a no-op).
+                        self._enter_label(None),
+                        id="console-popover-apply",
+                        variant="primary",
+                        compact=True,
+                    )
+                    yield Static("· Tab edit values ·", markup=False)
+                with Horizontal(
+                    id="console-popover-keys-secondary",
+                    classes="console-popover-strip console-popover-keys-group",
+                ):
+                    make_default = Button(
+                        "Ctrl+N default for new chats",
+                        id="console-popover-make-new-chat-default",
+                        compact=True,
+                    )
+                    after = Static("·", markup=False)
+                    # Round 2 finding 5: Enter already sets the default here.
+                    make_default.display = after.display = not self._enter_sets_default
+                    yield make_default
+                    yield after
+                    yield Button(
+                        "Ctrl+O chat settings",
+                        id="console-popover-full-settings",
+                        compact=True,
+                    )
+                    yield Static(
+                        "· Esc cancel", id="console-popover-esc-key", markup=False
+                    )
             with Horizontal(
                 id="console-popover-defaults-row", classes="console-popover-strip"
             ):
@@ -924,6 +948,7 @@ class ConsoleModelPopover(
         # Text, not str: a str title is parsed as markup, and model ids and
         # endpoint display names may hold brackets ("foo[/]" raised).
         self.query_one("#console-model-popover").border_title = Text(self._title())
+        self._sync_compact_keys()
         if self._previous_pair is not None:
             self._previous = self._previous_pair(())
         self._rebuild_rows()
@@ -942,7 +967,19 @@ class ConsoleModelPopover(
 
     def on_resize(self, _event: events.Resize) -> None:
         """Repack NOT RUNNING for the new width; the rebuild re-checks the fill."""
+        self._sync_compact_keys()
         self.call_after_refresh(self._rebuild_rows)
+
+    def _sync_compact_keys(self) -> None:
+        """Wrap the footer key row onto two lines when a narrow viewport would clip Ctrl+O."""
+        if self._pick_only or not self.is_mounted:
+            return
+        try:
+            keys = self.query_one("#console-popover-keys")
+        except NoMatches:
+            return
+        # Single-row key strip spans ~116 cells plus 4 cells of modal border/padding.
+        keys.set_class(self.size.width < 120, "-compact-keys")
 
     def _sync_list_height(self) -> None:
         """Let the pair list fill the box only once its rows outgrow it.

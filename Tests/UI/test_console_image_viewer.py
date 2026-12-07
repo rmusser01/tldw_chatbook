@@ -34,6 +34,22 @@ async def test_clickable_box_posts_view_request_on_click():
     assert len(app.seen) == 1
 
 
+@pytest.mark.asyncio
+async def test_clickable_box_is_focusable_and_posts_on_enter_and_space():
+    """Keyboard users can focus the avatar box and open it with Enter or Space."""
+    app = _BoxApp()
+    async with app.run_test() as pilot:
+        box = app.query_one("#avatar-box", ClickableAvatarBox)
+        assert box.can_focus is True
+        box.focus()
+        await pilot.pause()
+        assert box.has_focus is True
+        await pilot.press("enter")
+        await pilot.press("space")
+        await pilot.pause()
+    assert len(app.seen) == 2
+
+
 class _ViewerApp(App):
     pass
 

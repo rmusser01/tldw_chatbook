@@ -343,3 +343,42 @@ async def test_step_three_wraps_onto_a_second_row_on_a_narrow_terminal():
             assert word in combined, (
                 f"{word!r} missing from wrapped rows {rendered_rows!r}"
             )
+
+
+@pytest.mark.asyncio
+async def test_detected_cta_and_notes_action_visible_at_80x24():
+    """TASK-45500.5 (F-07): at 80x24 the default-focused detected CTA and Notes
+    button both stay visible inside the setup card without falling below the fold."""
+    from textual.widgets import Button
+
+    from tldw_chatbook.Chat.console_onboarding_state import ConsoleDetectedServerAction
+    from tldw_chatbook.Widgets.Console.console_setup_modal import (
+        CONSOLE_SETUP_MODAL_DETECTED_ACTION_ID,
+        CONSOLE_SETUP_MODAL_NOTES_ACTION_ID,
+    )
+
+    class _DetectedSetupApp(SetupModalGeometryApp):
+        async def on_mount(self) -> None:
+            await super().on_mount()
+            modal = self.query_one("#console-setup-modal", ConsoleSetupModal)
+            modal.sync_detected_server_action(
+                ConsoleDetectedServerAction(
+                    label="Use detected vLLM (llama-3)",
+                    tooltip="Connect to local vLLM",
+                    provider_key="vllm",
+                    base_url="http://127.0.0.1:8000/v1",
+                    model_id="llama-3",
+                )
+            )
+            modal.focus_primary_action()
+
+    app = _DetectedSetupApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        card = app.query_one("#console-setup-modal-card")
+        detected = app.query_one(f"#{CONSOLE_SETUP_MODAL_DETECTED_ACTION_ID}", Button)
+        notes = app.query_one(f"#{CONSOLE_SETUP_MODAL_NOTES_ACTION_ID}", Button)
+        assert app.focused is detected
+        assert card.content_region.contains_region(notes.region), notes.region
+        assert card.content_region.contains_region(detected.region), detected.region

@@ -2145,7 +2145,9 @@ ConsoleConversationInspector .console-inspector-selection-row {
 
 ConsoleEditThinkingModal #console-edit-thinking-modal {
     width: 92;
+    max-width: 95%;
     height: 28;
+    max-height: 95%;
     border: tall $tldw-boundary;
     background: $panel;
     color: $text;
@@ -2161,7 +2163,7 @@ ConsoleEditThinkingModal #console-edit-thinking-context {
 ConsoleEditThinkingModal #console-edit-thinking-body {
     width: 100%;
     height: 1fr;
-    min-height: 8;
+    min-height: 5;
 }
 
 ConsoleEditThinkingModal #console-edit-thinking-error {
@@ -2998,7 +3000,7 @@ WorkspaceCreateModal #workspace-create-explainer {
 }
 
 WorkspaceCreateModal #workspace-create-error {
-    color: $error;
+    color: $text-error;
     height: auto;
 }
 

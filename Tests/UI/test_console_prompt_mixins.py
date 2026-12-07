@@ -1654,3 +1654,41 @@ async def test_browse_mixins_read_does_not_hold_navigation(runtime, departure):
             assert app.modal.query(ConsolePromptsBrowse)
             assert not app.modal.query("#console-mixins-add")
         assert app.modal._mixin_generation == generation
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(80, 24), (100, 30)], ids=["80x24", "100x30"])
+async def test_mixins_actions_fit_without_clipping_and_enter_searches(
+    runtime, size: tuple[int, int]
+):
+    """TASK-45500.5 (F-07 + F-33): Add/Search/Previous/Next fit and Enter searches."""
+    from textual.widgets import Input
+
+    _, scope, _, _, _, _ = runtime
+    await seed(scope)
+    app = WorkbenchHarness(runtime)
+    async with app.run_test(size=size) as pilot:
+        app.pilot = pilot
+        await ready(app)
+        shell = app.screen.query_one("#console-prompts-modal")
+        for selector in (
+            "#console-mixins-browse",
+            "#console-mixins-preview",
+            "#console-mixins-search",
+            "#console-mixins-add",
+            "#console-mixins-previous",
+            "#console-mixins-next",
+        ):
+            button = app.screen.query_one(selector, Button)
+            assert shell.content_region.contains_region(button.region), (
+                f"{selector} clipped at {size}: button={button.region!r}, "
+                f"shell={shell.content_region!r}"
+            )
+            assert app.screen.region.contains_region(button.region)
+
+        query = app.screen.query_one("#console-mixins-query", Input)
+        query.focus()
+        query.value = "Diagram"
+        await pilot.press("enter")
+        await ready(app)
+        assert app.screen.query_one("#console-mixins-query", Input).value == "Diagram"
