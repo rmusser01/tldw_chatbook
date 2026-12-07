@@ -834,8 +834,13 @@ async def test_console_fresh_profile_first_send_resolves_real_session_not_sentin
 ):
     """A send with no active chat at Enter never uses the "" sentinel.
 
-    Since 077e5bfa09 it is refused by name with its text kept in its chat
-    (TASK-43748); before, it was sent pinned to the composer's chat.
+    Enter's acknowledgement asks the Console for a sync, which gives the
+    store an active chat and shows it. A send whose chat check runs after
+    that is refused by name with its text kept in its chat (TASK-43748).
+    The test holds the send until that sync has shown the new chat
+    (TASK-45537): which ran first used to be left to the event loop, and a
+    send admitted first goes out to the composer's chat instead, as the
+    unbound-composer guard intends (`refuse_send_from_unbound_composer`).
     """
     app = _ready_openai_app(monkeypatch, "unused")
     host = ConsoleHarness(app)
@@ -855,11 +860,6 @@ async def test_console_fresh_profile_first_send_resolves_real_session_not_sentin
         store = console._ensure_console_chat_store()
         owning_session_id = console._console_visible_draft_session_id
         assert owning_session_id is not None
-        # Fresh-profile arrangement: no active session at the moment Enter
-        # is pressed (whatever the mount-time sync worker created so far is
-        # deliberately orphaned here -- the point is the STORE STATE at
-        # Enter, not how a real user would reach it).
-        store.active_session_id = None
 
         groups: list[str] = []
         real_run_worker = console.run_worker
@@ -886,6 +886,7 @@ async def test_console_fresh_profile_first_send_resolves_real_session_not_sentin
         monkeypatch.setattr(controller, "submit_draft", submit_once)
         monkeypatch.setattr(controller, "run_prompt_chain", run_chain)
         turn_ids = _record_launches(monkeypatch, console)
+        scheduled = _capture_scheduled_sends(monkeypatch)
         notices: list[tuple[str, str]] = []
         console.app_instance.notify = lambda message, **kwargs: notices.append(
             (str(message), kwargs.get("severity", ""))
@@ -897,22 +898,42 @@ async def test_console_fresh_profile_first_send_resolves_real_session_not_sentin
             lambda: not console.app_instance._full_agent_tools_check_pending(),
             timeout=60,
         )
+        # Fresh-profile arrangement: no active session at the moment Enter
+        # is pressed (whatever the mount-time sync worker created so far is
+        # deliberately orphaned here -- the point is the STORE STATE at
+        # Enter, not how a real user would reach it). Set last, with no
+        # await before Enter: `_ensure_console_chat_controller` above
+        # re-derives the provider selection, which creates and activates a
+        # blank chat, so a store nulled before it had an active chat again
+        # at Enter (TASK-45537).
+        store.active_session_id = None
         _press_enter_synchronously(console)
-        # TASK-43748 (round 31 review, A2): the send prepares off the UI pump
-        # now (077e5bfa09). During that await the Console's own sync gives
-        # the store an active chat and shows it, so the send is refused by
-        # name. Pinned: nothing goes out, under the "" id or any other; the
-        # refusal is not silent; the text stays in its chat. Which check sees
-        # the switch first decides the copy (the first in 7 of 7 probes).
-        await until(lambda: notices)
+        await until(lambda: scheduled)
+        # TASK-43748 (round 31 review, A2): the Console's own sync gives the
+        # store an active chat and shows it, so the send is refused by name.
+        # The send is held at its hand-off until that sync has shown the new
+        # chat (TASK-45537): left to the event loop, the sync landed before
+        # the send's chat check on Windows (7 of 7 probes) and after its
+        # admission in two Linux CI runs, where the send went out to the
+        # composer's chat and this wait for a notice timed out.
+        await until(
+            lambda: (
+                console._console_visible_draft_session_id
+                not in (None, owning_session_id)
+            )
+        )
+        assert await scheduled[0]() is False
+        # Pinned: nothing goes out, under the "" id or any other; the
+        # refusal is not silent; the text stays in its chat.
         await pilot.pause(0.3)
         assert submitted == [] and turn_ids == []
-        assert len(notices) == 1 and notices[0][1] == "warning", notices
-        assert notices[0][0] in (
-            "Console chat changed before send; the draft was kept in its "
-            "original chat.",
-            "Draft, chat or hooks changed; Send again.",
-        ), notices
+        assert notices == [
+            (
+                "Console chat changed before send; the draft was kept in its "
+                "original chat.",
+                "warning",
+            )
+        ]
         assert store.session_draft(owning_session_id) == "hello fresh"
         assert store.active_session_id not in (None, "", owning_session_id)
         # Admission never creates a screen-owned console-run worker.
