@@ -327,6 +327,10 @@ PROVIDER_STATUS_CATEGORIES = {
 }
 
 
+#: TASK-34100.5.2: the category of a successful reply the app could not read.
+UNREADABLE_REPLY_CATEGORY = "the app could not read the reply"
+
+
 def provider_error_category(exc: BaseException) -> str:
     """Name what one provider failure means, without any of its content.
 
@@ -342,6 +346,7 @@ def provider_error_category(exc: BaseException) -> str:
         ChatConfigurationError,
         ChatProviderError,
         ChatRateLimitError,
+        ChatUnreadableReplyError,
     )
 
     category = "unexpected provider error"
@@ -353,6 +358,9 @@ def provider_error_category(exc: BaseException) -> str:
         category = "bad request"
     elif isinstance(exc, ChatConfigurationError):
         category = "configuration error"
+    elif isinstance(exc, ChatUnreadableReplyError):
+        # TASK-34100.5.2: the provider answered; it is not "unavailable".
+        category = UNREADABLE_REPLY_CATEGORY
     elif isinstance(exc, ChatProviderError):
         # TASK-33621.5 AC#1: a status with its own meaning says it; a 504
         # read "provider unavailable" although the gateway timed out.

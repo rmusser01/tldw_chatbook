@@ -1897,7 +1897,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-26, TASK-42564: a ready preset alternate the fallback runtime's
     # refuse hook declines is skipped visibly, like an unready one (+3),
     # 4175 -> 4178 (round 27, on dev 9926834bc8).
-    "tldw_chatbook/Agents/agent_runtime.py": 4178,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.5.2 +6,
+    # 4178 -> 4184, exact measurement. The unreadable-reply class is terminal
+    # for retry, so the ADR-110/ADR-200 fallback predicate names it (dev's 502
+    # reached the chain once its retries ran out).
+    "tldw_chatbook/Agents/agent_runtime.py": 4184,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.
