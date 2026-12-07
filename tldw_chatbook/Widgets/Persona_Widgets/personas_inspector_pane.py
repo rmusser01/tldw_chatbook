@@ -120,98 +120,20 @@ class PersonasInspectorPane(VerticalScroll):
     # action buttons below it are always visible when the pane renders.
     # Rows are ListItems in a ListView (keyboard-first, Notes idiom).
     BUNDLED_CSS = """
-    /* Portrait box for the selected character. Sized like the editor's
-       thumbnail rather than the 80x40 transcript image box: this is a single
-       always-visible preview, and the rail is narrow. `height: auto` keeps the
-       box from reserving space for selections that have no portrait. No
-       horizontal padding: the mosaic renderable is baked at exactly
-       AVATAR_THUMB_COLS columns, and padding used to shrink the content box
-       below that, folding every line into a black continuation stripe
-       (task-3793). */
-    PersonasInspectorPane #personas-inspector-avatar-thumb {
-        height: auto;
-        max-width: 24;
-        max-height: 10;
-    }
-
-    PersonasInspectorPane .personas-inspector-avatar-fallback {
-        height: 10;
-    }
-
-    PersonasInspectorPane #personas-conversations-list {
-        height: auto;
-        max-height: 10;
-    }
-
-    PersonasInspectorPane #personas-conversations-snapshot {
-        height: auto;
-        color: $text-muted;
-    }
-
-    PersonasInspectorPane #personas-readiness-console {
-        width: 100%;
-        min-width: 0;
-        height: auto;
-        text-wrap: wrap;
-    }
-
-    PersonasInspectorPane .personas-conversation-row {
-        width: 100%;
-        min-width: 0;
-        height: 1;
-        min-height: 1;
-        padding: 0 1;
-        border: none;
-    }
-
-    PersonasInspectorPane .personas-conversation-row Static {
-        width: 100%;
-        height: 1;
-        text-wrap: nowrap;
-        text-overflow: ellipsis;
-    }
-
-    PersonasInspectorPane .personas-conversations-tail {
-        height: auto;
-        min-height: 2;
-    }
-
-    PersonasInspectorPane .personas-conversations-tail Static {
-        height: auto;
-        min-height: 2;
-        text-wrap: wrap;
-    }
-
-    PersonasInspectorPane #personas-inspector-actions, PersonasInspectorPane #personas-independent-buddy-actions {
-        height: auto;
-    }
-
-    PersonasInspectorPane #personas-inspector-actions Button, PersonasInspectorPane #personas-independent-buddy-actions Button {
-        width: 100%;
-        min-width: 0;
-        height: 1;
-        min-height: 1;
-        padding: 0 1;
-        border: none;
-    }
-
-    PersonasInspectorPane #personas-export-include-tts {
-        width: 100%;
-        height: auto;
-    }
-
-    /* F-041 / RP-33: a disabled checkbox must remain readable (AA-large)
-       instead of falling under 4.5:1 on $text-disabled. build_css resolves
-       $ds-text-disabled-readable to $text-muted in the consolidated sheet. */
-    PersonasInspectorPane #personas-export-include-tts:disabled {
-        opacity: 100%;
-        color: $ds-text-disabled-readable;
-    }
-
-    PersonasInspectorPane #personas-export-include-tts:disabled .toggle--button {
-        background: $surface;
-        color: $text;
-    }
+    PersonasInspectorPane #personas-inspector-avatar-thumb { height: auto; max-width: 24; max-height: 10; }
+    PersonasInspectorPane .personas-inspector-avatar-fallback { height: 10; }
+    PersonasInspectorPane #personas-conversations-list { height: auto; max-height: 10; }
+    PersonasInspectorPane #personas-conversations-snapshot { height: auto; color: $text-muted; }
+    PersonasInspectorPane #personas-readiness-console { width: 100%; min-width: 0; height: auto; text-wrap: wrap; }
+    PersonasInspectorPane .personas-conversation-row { width: 100%; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
+    PersonasInspectorPane .personas-conversation-row Static { width: 100%; height: 1; text-wrap: nowrap; text-overflow: ellipsis; }
+    PersonasInspectorPane .personas-conversations-tail { height: auto; min-height: 2; }
+    PersonasInspectorPane .personas-conversations-tail Static { height: auto; min-height: 2; text-wrap: wrap; }
+    PersonasInspectorPane #personas-inspector-actions, PersonasInspectorPane #personas-independent-buddy-actions { height: auto; }
+    PersonasInspectorPane #personas-inspector-actions Button, PersonasInspectorPane #personas-independent-buddy-actions Button { width: 100%; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
+    PersonasInspectorPane #personas-export-include-tts { width: 100%; height: auto; }
+    PersonasInspectorPane #personas-export-include-tts:disabled { opacity: 100%; color: $ds-text-disabled-readable; }
+    PersonasInspectorPane #personas-export-include-tts:disabled .toggle--button { background: $surface; color: $text; }
     """
 
     def __init__(self, **kwargs) -> None:

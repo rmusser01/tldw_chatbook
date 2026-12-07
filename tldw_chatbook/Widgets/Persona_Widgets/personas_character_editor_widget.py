@@ -92,305 +92,37 @@ class PersonasCharacterEditorWidget(Container):
     # Structure only: colors come from the app stylesheet ($ds-* tokens do not
     # resolve in bare-App harnesses, so BUNDLED_CSS must not reference them).
     BUNDLED_CSS = """
-    PersonasCharacterEditorWidget {
-        width: 100%;
-        height: 100%;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-body {
-        height: 1fr;
-    }
-
-    PersonasCharacterEditorWidget .ds-field-row {
-        height: auto;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-first-message {
-        height: 3;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-description {
-        height: 4;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-personality {
-        height: 3;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-system-prompt {
-        height: 3;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-advanced {
-        height: auto;
-        display: none;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-scenario,
-    PersonasCharacterEditorWidget #personas-char-editor-post-history,
-    PersonasCharacterEditorWidget #personas-char-editor-creator-notes {
-        height: 2;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-example-dialogue {
-        height: 2;
-    }
-
-    PersonasCharacterEditorWidget .personas-char-editor-field-hint {
-        height: auto;
-        color: $ds-text-muted;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-macro-warning {
-        height: auto;
-        color: $ds-status-warning-readable;
-        display: none;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-prompt-preview-body {
-        height: auto;
-        width: 100%;
-        text-wrap: wrap;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-greeting-status {
-        height: auto;
-        color: $ds-status-warning-readable;
-        display: none;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-greetings-table {
-        min-height: 4;
-        max-height: 8;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-greeting-edit {
-        height: 3;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-advanced-toggle {
-        width: auto;
-        min-width: 0;
-        height: 1;
-        min-height: 1;
-        padding: 0 1;
-        border: none;
-    }
-
-    /* The generation toolbar and preview are `height: auto` so their children
-       are inside the parent's clip region. A fixed-height container leaves the
-       buttons laid out below the clip: they compute a region, render, and are
-       simply not hittable by the mouse. */
-    PersonasCharacterEditorWidget #personas-char-editor-generate-toolbar {
-        height: auto;
-        width: 100%;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-concept-row {
-        height: auto;
-        width: 100%;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-concept {
-        width: 1fr;
-        min-width: 0;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-generate-preview {
-        height: auto;
-        width: 100%;
-        padding: 0 1;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-generate-preview-text {
-        height: auto;
-        width: 100%;
-        text-wrap: wrap;
-    }
-
-    PersonasCharacterEditorWidget .ds-field-label-row {
-        height: auto;
-        width: 100%;
-    }
-
-    PersonasCharacterEditorWidget .personas-generate-button {
-        width: auto;
-        min-width: 10;
-        height: 1;
-        min-height: 1;
-        padding: 0 1;
-        border: none;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-avatar-row {
-        height: auto;
-        min-height: 1;
-        padding: 0 1;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-avatar-status {
-        width: auto;
-        margin-right: 2;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-avatar-upload,
-    PersonasCharacterEditorWidget #personas-char-editor-avatar-remove,
-    PersonasCharacterEditorWidget #personas-char-editor-avatar-generate {
-        width: auto;
-        min-width: 0;
-        height: 1;
-        min-height: 1;
-        padding: 0 1;
-        border: none;
-    }
-
-    /* A compact editor thumbnail box - smaller than the 80x40 chat
-       transcript image box, since this is a single always-visible avatar
-       preview rather than a scrolling message history. No horizontal
-       padding: the mosaic renderable is baked at exactly AVATAR_THUMB_COLS
-       columns, and padding used to shrink the content box below that,
-       folding every line into a black continuation stripe (task-3793). */
-    PersonasCharacterEditorWidget #personas-char-editor-avatar-thumb {
-        height: auto;
-        max-width: 24;
-        max-height: 10;
-        display: none;
-    }
-
-    /* Import/export set buttons (Roleplay P3d-2 Task 4) - the "Expressions"
-       section header plus its two whole-set actions on one line. Task-563
-       AC1: at narrow terminal widths (120 cols: Import/Export overflow;
-       80 cols: Generate all overflows too) a plain Horizontal hard-clips
-       past its right edge with no way to reach the clipped buttons -
-       Textual has no flex-wrap for a horizontal layout. overflow-x: auto
-       makes the row horizontally scrollable instead (mouse wheel/shift-
-       wheel, or Tab, which auto-scrolls the focused button into view) -
-       the same idiom MainNavigationBar's .main-nav uses for its own
-       button row (UI/Navigation/main_navigation.py). The hidden scrollbar
-       keeps the row's height at 1 line rather than reserving a visible
-       scrollbar track. */
-    PersonasCharacterEditorWidget .personas-char-editor-expr-set-row {
-        height: auto;
-        min-height: 1;
-        overflow-x: auto;
-        scrollbar-size-horizontal: 0;
-    }
-
-    /* Static defaults to 1fr with no width set, which would otherwise let
-       this header claim the whole row and push every action button in it
-       (Style readout/pick, Generate all, Import/Export set) past the row's
-       right edge - permanently unreachable since Horizontal doesn't wrap. */
-    PersonasCharacterEditorWidget #personas-char-editor-expr-header {
-        width: auto;
-        min-width: 0;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-expr-import,
-    PersonasCharacterEditorWidget #personas-char-editor-expr-export,
-    PersonasCharacterEditorWidget #personas-char-editor-expr-generate-all,
-    PersonasCharacterEditorWidget #personas-char-editor-style-pick {
-        width: auto;
-        min-width: 0;
-        height: 1;
-        min-height: 1;
-        padding: 0 1;
-        margin-left: 1;
-        border: none;
-    }
-
-    /* Image-gen P3 Task 4: the current style-template readout, between the
-       "Expressions" header and its action buttons. */
-    PersonasCharacterEditorWidget #personas-char-editor-style-readout {
-        width: auto;
-        min-width: 0;
-        margin-left: 2;
-    }
-
-    /* Expression authoring slots (Roleplay P3d-1 Task 4) - one row per
-       state, structurally mirroring the avatar-row + avatar-thumb pair
-       above (label/hint/buttons on one line, the thumbnail box below). */
-    PersonasCharacterEditorWidget .personas-char-editor-expression-slot {
-        height: auto;
-        min-height: 1;
-    }
-
-    PersonasCharacterEditorWidget .personas-char-editor-expr-row {
-        height: auto;
-        min-height: 1;
-        padding: 0 1;
-    }
-
-    PersonasCharacterEditorWidget .personas-char-editor-expr-label {
-        width: auto;
-        margin-right: 1;
-    }
-
-    PersonasCharacterEditorWidget .personas-char-editor-expr-hint {
-        width: auto;
-        margin-right: 2;
-    }
-
-    PersonasCharacterEditorWidget .personas-char-editor-expr-upload,
-    PersonasCharacterEditorWidget .personas-char-editor-expr-clear,
-    PersonasCharacterEditorWidget .personas-char-editor-expr-generate {
-        width: auto;
-        min-width: 0;
-        height: 1;
-        min-height: 1;
-        padding: 0 1;
-        border: none;
-    }
-
-    /* Same box as #personas-char-editor-avatar-thumb above - Task 4 reuses
-       PersonasScreen._fit_avatar_cell_size/_build_avatar_pixels unchanged
-       for the expression thumbnails, so the box must match (padding-free
-       for the same fold-into-stripes reason, task-3793). */
-    PersonasCharacterEditorWidget .personas-char-editor-expr-thumb {
-        height: auto;
-        max-width: 24;
-        max-height: 10;
-        display: none;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-legacy-expressions,
-    PersonasCharacterEditorWidget #personas-char-editor-visual-identity-host {
-        width: 100%;
-        height: auto;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-visual-identity-host {
-        min-height: 16;
-    }
-
-    PersonasCharacterEditorWidget .ds-toolbar {
-        height: 1;
-        min-height: 1;
-    }
-
-    PersonasCharacterEditorWidget .ds-toolbar Button {
-        width: auto;
-        min-width: 0;
-        height: 1;
-        min-height: 1;
-        padding: 0 1;
-        border: none;
-        margin-right: 1;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-validation {
-        height: auto;
-        color: $ds-status-error-readable;
-    }
-
-    PersonasCharacterEditorWidget #personas-char-editor-validation.ds-text-warning {
-        color: $ds-status-warning-readable;
-    }
-
-    /* Live per-field validation (Roleplay P3b Task 4; RP-33): token-backed
-       error border resolved into widget_defaults_self.tcss by build_css.py. */
-    PersonasCharacterEditorWidget .is-invalid {
-        border: round $ds-status-error;
-    }
+    PersonasCharacterEditorWidget { width: 100%; height: 100%; }
+    PersonasCharacterEditorWidget #personas-char-editor-body { height: 1fr; }
+    PersonasCharacterEditorWidget .ds-field-row { height: auto; }
+    PersonasCharacterEditorWidget #personas-char-editor-first-message, PersonasCharacterEditorWidget #personas-char-editor-personality, PersonasCharacterEditorWidget #personas-char-editor-system-prompt, PersonasCharacterEditorWidget #personas-char-editor-greeting-edit { height: 3; }
+    PersonasCharacterEditorWidget #personas-char-editor-description { height: 4; }
+    PersonasCharacterEditorWidget #personas-char-editor-advanced { height: auto; display: none; }
+    PersonasCharacterEditorWidget #personas-char-editor-scenario, PersonasCharacterEditorWidget #personas-char-editor-post-history, PersonasCharacterEditorWidget #personas-char-editor-creator-notes, PersonasCharacterEditorWidget #personas-char-editor-example-dialogue { height: 2; }
+    PersonasCharacterEditorWidget .personas-char-editor-field-hint { height: auto; color: $ds-text-muted; }
+    PersonasCharacterEditorWidget #personas-char-editor-macro-warning, PersonasCharacterEditorWidget #personas-char-editor-greeting-status { height: auto; color: $ds-status-warning-readable; display: none; }
+    PersonasCharacterEditorWidget #personas-char-editor-prompt-preview-body, PersonasCharacterEditorWidget #personas-char-editor-generate-preview-text { height: auto; width: 100%; text-wrap: wrap; }
+    PersonasCharacterEditorWidget #personas-char-editor-greetings-table { min-height: 4; max-height: 8; }
+    PersonasCharacterEditorWidget #personas-char-editor-advanced-toggle, PersonasCharacterEditorWidget #personas-char-editor-avatar-upload, PersonasCharacterEditorWidget #personas-char-editor-avatar-remove, PersonasCharacterEditorWidget #personas-char-editor-avatar-generate, PersonasCharacterEditorWidget .personas-char-editor-expr-upload, PersonasCharacterEditorWidget .personas-char-editor-expr-clear, PersonasCharacterEditorWidget .personas-char-editor-expr-generate { width: auto; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
+    PersonasCharacterEditorWidget #personas-char-editor-generate-toolbar, PersonasCharacterEditorWidget #personas-char-editor-concept-row, PersonasCharacterEditorWidget .ds-field-label-row, PersonasCharacterEditorWidget #personas-char-editor-legacy-expressions, PersonasCharacterEditorWidget #personas-char-editor-visual-identity-host { height: auto; width: 100%; }
+    PersonasCharacterEditorWidget #personas-char-editor-concept { width: 1fr; min-width: 0; }
+    PersonasCharacterEditorWidget #personas-char-editor-generate-preview { height: auto; width: 100%; padding: 0 1; }
+    PersonasCharacterEditorWidget .personas-generate-button { width: auto; min-width: 10; height: 1; min-height: 1; padding: 0 1; border: none; }
+    PersonasCharacterEditorWidget #personas-char-editor-avatar-row, PersonasCharacterEditorWidget .personas-char-editor-expr-row { height: auto; min-height: 1; padding: 0 1; }
+    PersonasCharacterEditorWidget #personas-char-editor-avatar-status, PersonasCharacterEditorWidget .personas-char-editor-expr-hint { width: auto; margin-right: 2; }
+    PersonasCharacterEditorWidget #personas-char-editor-avatar-thumb, PersonasCharacterEditorWidget .personas-char-editor-expr-thumb { height: auto; max-width: 24; max-height: 10; display: none; }
+    PersonasCharacterEditorWidget .personas-char-editor-expr-set-row { height: auto; min-height: 1; overflow-x: auto; scrollbar-size-horizontal: 0; }
+    PersonasCharacterEditorWidget #personas-char-editor-expr-header { width: auto; min-width: 0; }
+    PersonasCharacterEditorWidget #personas-char-editor-expr-import, PersonasCharacterEditorWidget #personas-char-editor-expr-export, PersonasCharacterEditorWidget #personas-char-editor-expr-generate-all, PersonasCharacterEditorWidget #personas-char-editor-style-pick { width: auto; min-width: 0; height: 1; min-height: 1; padding: 0 1; margin-left: 1; border: none; }
+    PersonasCharacterEditorWidget #personas-char-editor-style-readout { width: auto; min-width: 0; margin-left: 2; }
+    PersonasCharacterEditorWidget .personas-char-editor-expression-slot { height: auto; min-height: 1; }
+    PersonasCharacterEditorWidget .personas-char-editor-expr-label { width: auto; margin-right: 1; }
+    PersonasCharacterEditorWidget #personas-char-editor-visual-identity-host { min-height: 16; }
+    PersonasCharacterEditorWidget .ds-toolbar { height: 1; min-height: 1; }
+    PersonasCharacterEditorWidget .ds-toolbar Button { width: auto; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; margin-right: 1; }
+    PersonasCharacterEditorWidget #personas-char-editor-validation { height: auto; color: $ds-status-error-readable; }
+    PersonasCharacterEditorWidget #personas-char-editor-validation.ds-text-warning { color: $ds-status-warning-readable; }
+    PersonasCharacterEditorWidget .is-invalid { border: round $ds-status-error; }
     """
 
     #: CSS class toggled on an offending error-level field's enclosing row

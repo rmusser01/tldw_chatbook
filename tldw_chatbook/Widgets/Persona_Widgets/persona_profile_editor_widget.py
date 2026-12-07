@@ -46,50 +46,14 @@ class PersonaProfileEditorWidget(Container):
     traits, mode, and enabled toggle."""
 
     BUNDLED_CSS = """
-    PersonaProfileEditorWidget {
-        width: 100%;
-        height: 100%;
-    }
-
-    PersonaProfileEditorWidget #personas-editor-body {
-        height: 1fr;
-    }
-
-    PersonaProfileEditorWidget .ds-toolbar {
-        height: 1;
-        min-height: 1;
-    }
-
-    PersonaProfileEditorWidget .ds-toolbar Button {
-        width: auto;
-        min-width: 0;
-        height: 1;
-        min-height: 1;
-        padding: 0 1;
-        border: none;
-        margin-right: 1;
-    }
-
-    PersonaProfileEditorWidget #personas-editor-local-fields-note,
-    PersonaProfileEditorWidget #personas-editor-policy-rules-server-note {
-        height: auto;
-        color: $ds-text-muted;
-    }
-
-    PersonaProfileEditorWidget #personas-editor-validation {
-        height: auto;
-        color: $ds-status-error-readable;
-    }
-
-    PersonaProfileEditorWidget #personas-editor-validation.ds-text-warning {
-        color: $ds-status-warning-readable;
-    }
-
-    /* Live per-field validation (Roleplay P3b Task 4; RP-33): token-backed
-       error border resolved into widget_defaults_self.tcss by build_css.py. */
-    PersonaProfileEditorWidget .is-invalid {
-        border: round $ds-status-error;
-    }
+    PersonaProfileEditorWidget { width: 100%; height: 100%; }
+    PersonaProfileEditorWidget #personas-editor-body { height: 1fr; }
+    PersonaProfileEditorWidget .ds-toolbar { height: 1; min-height: 1; }
+    PersonaProfileEditorWidget .ds-toolbar Button { width: auto; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; margin-right: 1; }
+    PersonaProfileEditorWidget #personas-editor-local-fields-note, PersonaProfileEditorWidget #personas-editor-policy-rules-server-note { height: auto; color: $ds-text-muted; }
+    PersonaProfileEditorWidget #personas-editor-validation { height: auto; color: $ds-status-error-readable; }
+    PersonaProfileEditorWidget #personas-editor-validation.ds-text-warning { color: $ds-status-warning-readable; }
+    PersonaProfileEditorWidget .is-invalid { border: round $ds-status-error; }
     """
 
     #: CSS class toggled on an offending error-level field's enclosing row

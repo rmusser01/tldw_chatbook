@@ -217,30 +217,17 @@ class PortraitRegionEditor(SafeModalDismissMixin, ModalScreen[bool]):
     ]
     BUNDLED_CSS = """
     PortraitRegionEditor { align: center middle; }
-    PortraitRegionEditor > .portrait-regions-dialog {
-        width: $ds-inspector-modal-width; max-width: $ds-width-full;
-        height: $ds-height-full; max-height: $ds-height-full;
-        padding: $ds-space-inset $ds-space-section;
-        background: $ds-surface-panel; border: tall $ds-action-focus;
-    }
-    PortraitRegionEditor .portrait-regions-body {
-        width: $ds-width-full;
-        height: $ds-height-fill;
-        background: $ds-surface-panel;
-    }
-    PortraitRegionEditor .region-toolbar { height: $ds-height-auto; width: $ds-width-full; }
-    PortraitRegionEditor .region-toolbar Select { width: $ds-width-fill; }
+    PortraitRegionEditor > .portrait-regions-dialog { width: $ds-inspector-modal-width; max-width: $ds-width-full; height: $ds-height-full; max-height: $ds-height-full; padding: $ds-space-inset $ds-space-section; background: $ds-surface-panel; border: tall $ds-action-focus; }
+    PortraitRegionEditor .portrait-regions-body { width: $ds-width-full; height: $ds-height-fill; background: $ds-surface-panel; }
+    PortraitRegionEditor .region-toolbar, PortraitRegionEditor #portrait-regions-detail, PortraitRegionEditor .region-fields, PortraitRegionEditor .dialog-buttons { height: $ds-height-auto; width: $ds-width-full; }
+    PortraitRegionEditor .region-toolbar #portrait-regions-role { width: $ds-width-fill; }
     PortraitRegionEditor .region-preset-button { width: $ds-width-auto; margin-left: $ds-space-inline; }
     PortraitRegionEditor .region-summary { height: $ds-height-auto; color: $ds-text-primary; }
     PortraitRegionEditor .region-copy { height: $ds-height-auto; color: $ds-text-muted; }
     PortraitRegionEditor #portrait-regions-source { height: $ds-portrait-review-lines; width: $ds-width-full; }
-    PortraitRegionEditor #portrait-regions-detail { height: $ds-height-auto; width: $ds-width-full; }
-    PortraitRegionEditor .region-fields { height: $ds-height-auto; width: $ds-width-full; }
     PortraitRegionEditor .region-field { width: $ds-width-fill; height: $ds-height-auto; }
     PortraitRegionEditor Input.portrait-region-input { width: $ds-width-full; }
-    PortraitRegionEditor .dialog-buttons { height: $ds-height-auto; width: $ds-width-full; }
-    PortraitRegionEditor.region-compact .region-fields,
-    PortraitRegionEditor.region-compact .region-toolbar { layout: vertical; }
+    PortraitRegionEditor.region-compact .region-fields, PortraitRegionEditor.region-compact .region-toolbar { layout: vertical; }
     """
 
     def __init__(
