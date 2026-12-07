@@ -25,6 +25,10 @@ import tldw_chatbook.Chatbooks.chatbook_creator as creator_module
 from tldw_chatbook.Chatbooks.chatbook_importer import ChatbookImporter
 
 
+# Creator and importer use the selected profile for their temporary roots.
+pytestmark = pytest.mark.bootstrap_profile
+
+
 class TestChatbookCreator:
     """Test ChatbookCreator functionality."""
 
@@ -1336,3 +1340,37 @@ def test_the_temp_dir_fallback_survives_a_symlinked_system_temp_root(
         for part in [creator.temp_dir, *creator.temp_dir.parents]
         if str(part).startswith(str(tmp_path))
     ), f"temp_dir still traverses a symlink: {creator.temp_dir}"
+
+
+def test_fallback_preserves_recovery_refusal_and_validates_created_leaf(
+    tmp_path, monkeypatch
+):
+    from contextlib import contextmanager
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.Utils.private_paths import PrivatePathError
+
+    @contextmanager
+    def refuse(paths):
+        raise RecoveryRequired("restore active")
+        yield
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr(creator_module, "content_operation", refuse)
+        patcher.setattr(
+            creator_module.tempfile,
+            "mkdtemp",
+            lambda **kw: pytest.fail("unexpected fallback"),
+        )
+        with pytest.raises(RecoveryRequired, match="restore active"):
+            ChatbookCreator({})
+
+    def unavailable():
+        raise OSError("profile unavailable")
+
+    leaf = tmp_path / "not-a-directory"
+    leaf.write_text("existing file")
+    monkeypatch.setattr(creator_module, "get_user_data_dir", unavailable)
+    monkeypatch.setattr(creator_module.tempfile, "mkdtemp", lambda **kw: str(leaf))
+    with pytest.raises(PrivatePathError):
+        ChatbookCreator({})
+    assert leaf.read_text() == "existing file"

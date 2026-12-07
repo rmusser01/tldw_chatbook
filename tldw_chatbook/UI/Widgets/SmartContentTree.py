@@ -78,6 +78,10 @@ class SmartContentTree(Container):
             Callable[[], Dict[ContentType, List[ContentNodeData]]]
         ] = None,
         lazy_load: bool = False,
+        load_page: Optional[
+            Callable[[int], Dict[ContentType, List[ContentNodeData]]]
+        ] = None,
+        page_size: int = 100,
         **kwargs,
     ):
         """
@@ -90,6 +94,9 @@ class SmartContentTree(Container):
         super().__init__(**kwargs)
         self.load_content_callback = load_content
         self.lazy_load = lazy_load
+        self._load_page = load_page
+        self._page_size = page_size
+        self._page = 0
 
         # State
         self.selected_content: Dict[ContentType, Set[str]] = {
@@ -98,8 +105,19 @@ class SmartContentTree(Container):
         self.category_filters: Dict[ContentType, bool] = {
             content_type: True for content_type in ContentType
         }
+        self._loaded_content: Dict[ContentType, List[ContentNodeData]] = {}
+        self._category_expanded: Dict[ContentType, bool] = {
+            ContentType.CONVERSATION: True,
+            ContentType.NOTE: True,
+            ContentType.CHARACTER: True,
+            ContentType.MEDIA: False,
+            ContentType.PROMPT: False,
+            ContentType.KEPT_BRIEFING: False,
+        }
+        self._category_nodes: Dict[ContentType, TreeNode] = {}
+        self._last_render_had_search: bool = False
         self.all_nodes: List[TreeNode] = []
-        self.content_nodes: Dict[str, TreeNode] = {}  # id -> node mapping
+        self.content_nodes: Dict[tuple[ContentType, str], TreeNode] = {}
         self.original_labels: Dict[TreeNode, str] = {}  # Store original labels
 
         # Debounce timer handle for search-as-you-type filter passes (B18).
@@ -180,6 +198,14 @@ class SmartContentTree(Container):
         with Container(classes="tree-container"):
             yield Tree("Content", id="content-tree")
 
+        if self._load_page is not None:
+            yield Button(
+                "Load more items",
+                id="content-load-more",
+                disabled=True,
+                classes="form-button",
+            )
+
         # Stats
         yield Static("0 items selected", id="tree-stats", classes="tree-stats")
 
@@ -188,7 +214,7 @@ class SmartContentTree(Container):
         # Load initial content off the UI thread (B18): the callback may hit
         # databases or the filesystem, so it runs in a thread worker and the
         # population hops back via call_from_thread.
-        if self.load_content_callback:
+        if self._load_page is not None or self.load_content_callback:
             self.run_worker(
                 self._load_content_worker,
                 exclusive=True,
@@ -196,22 +222,50 @@ class SmartContentTree(Container):
                 group="smart-content-tree-load",
             )
 
-    def _load_content_worker(self) -> None:
+    def _load_content_worker(self, page: int = 0) -> None:
         """Worker: run the load callback off the UI thread (B18)."""
         try:
-            content_data = self.load_content_callback()
+            content_data = self._load_page(page) if self._load_page is not None else self.load_content_callback()
         except Exception as e:
             logger.error(f"Error loading content: {e}")
-            self.app.call_from_thread(self._report_load_failure, e)
+            self.app.call_from_thread(self._report_load_failure, e, page)
             return
-        self.app.call_from_thread(self._populate_tree, content_data)
+        self.app.call_from_thread(self._accept_page, page, content_data)
 
-    def _report_load_failure(self, error: Exception) -> None:
+    def _accept_page(
+        self, page: int, content: Dict[ContentType, List[ContentNodeData]]
+    ) -> None:
+        if not self.is_mounted:
+            return
+        self._page = page
+        if self._load_page is not None:
+            button = self.query_one("#content-load-more", Button)
+            button.disabled = not any(
+                len(rows) >= self._page_size for rows in content.values()
+            )
+        if page:
+            for kind, rows in content.items():
+                existing = self._loaded_content.setdefault(kind, [])
+                seen_ids = {item.id for item in existing}
+                for row in rows:
+                    if row.id not in seen_ids:
+                        existing.append(row)
+                        seen_ids.add(row.id)
+            content = self._loaded_content
+        else:
+            content = {kind: list(rows) for kind, rows in content.items()}
+        self._populate_tree(content)
+
+    def _report_load_failure(self, error: Exception, page: int = 0) -> None:
         """Surface a load failure on the UI thread.
 
         The exception text renders literally (``markup=False``, TASK-1513):
         a ``[/b]`` in it must not raise ``MarkupError`` in the toast.
         """
+        if not self.is_mounted:
+            return
+        if page and self._load_page is not None:
+            self.query_one("#content-load-more", Button).disabled = False
         self.notify(
             f"Error loading content: {error}", severity="error", markup=False
         )
@@ -245,6 +299,18 @@ class SmartContentTree(Container):
 
     def _populate_tree(self, content_data: Dict[ContentType, List[ContentNodeData]]) -> None:
         """Populate the tree from loaded content data (runs on the UI thread)."""
+        self._loaded_content = content_data
+        for items in content_data.values():
+            for item in items:
+                if item.search_text is None:
+                    item.search_text = self._build_search_text(item)
+        self._apply_filters()
+
+    def _render_filtered_content(self) -> None:
+        """Rebuild the real keyboard-visible rows from the loaded page model."""
+        if self._category_nodes and not self._last_render_had_search:
+            for content_type, cat_node in self._category_nodes.items():
+                self._category_expanded[content_type] = cat_node.is_expanded
         tree = self.query_one("#content-tree", Tree)
         tree.clear()
         self.all_nodes.clear()
@@ -253,45 +319,64 @@ class SmartContentTree(Container):
 
         root = tree.root
 
-        # Create category nodes
+        # Create category nodes preserving user expand/collapse state
         category_nodes = {
-            ContentType.CONVERSATION: root.add("💬 Conversations", expand=True),
-            ContentType.NOTE: root.add("📝 Notes", expand=True),
-            ContentType.CHARACTER: root.add("👤 Characters", expand=True),
-            ContentType.MEDIA: root.add("🎬 Media", expand=False),
-            ContentType.PROMPT: root.add("💡 Prompts", expand=False),
-            ContentType.KEPT_BRIEFING: root.add("📰 Kept Briefings", expand=False),
+            ContentType.CONVERSATION: root.add(
+                "💬 Conversations", expand=self._category_expanded[ContentType.CONVERSATION]
+            ),
+            ContentType.NOTE: root.add(
+                "📝 Notes", expand=self._category_expanded[ContentType.NOTE]
+            ),
+            ContentType.CHARACTER: root.add(
+                "👤 Characters", expand=self._category_expanded[ContentType.CHARACTER]
+            ),
+            ContentType.MEDIA: root.add(
+                "🎬 Media", expand=self._category_expanded[ContentType.MEDIA]
+            ),
+            ContentType.PROMPT: root.add(
+                "💡 Prompts", expand=self._category_expanded[ContentType.PROMPT]
+            ),
+            ContentType.KEPT_BRIEFING: root.add(
+                "📰 Kept Briefings", expand=self._category_expanded[ContentType.KEPT_BRIEFING]
+            ),
         }
+        self._category_nodes = category_nodes
+        self._last_render_had_search = bool(self.search_query)
 
         # Add content nodes
-        for content_type, items in content_data.items():
+        for content_type, items in self._loaded_content.items():
+            if not self.category_filters.get(content_type, True):
+                continue
             parent_node = category_nodes.get(content_type)
             if not parent_node:
                 continue
 
             for item in items:
+                if self.search_query and self.search_query not in (
+                    item.search_text or ""
+                ):
+                    continue
                 label = item.title
                 if item.subtitle:
                     label += f" ({item.subtitle})"
-
-                # Precompute the searchable text once per node (B18).
-                if item.search_text is None:
-                    item.search_text = self._build_search_text(item)
 
                 node = parent_node.add(label)
                 node.data = item
 
                 # Store references
                 self.all_nodes.append(node)
-                self.content_nodes[item.id] = node
+                self.content_nodes[item.type, item.id] = node
                 self.original_labels[node] = label
 
                 # Restore selection state
                 if item.id in self.selected_content.get(item.type, set()):
                     self._mark_node_selected(node, True)
 
-        # Filters may have changed while the content worker was loading.
-        self._apply_filters()
+        tree.root.expand()
+        if self.search_query:
+            tree.root.expand_all()
+        self.filtered_count = len(self.all_nodes)
+        self._update_stats()
 
     async def on_tree_node_selected(self, event: Tree.NodeSelected) -> None:
         """Handle tree node selection."""
@@ -326,7 +411,16 @@ class SmartContentTree(Container):
         """Handle button presses."""
         button_id = event.button.id
 
-        if button_id == "apply-filter":
+        if button_id == "content-load-more" and self._load_page is not None:
+            event.button.disabled = True
+            next_page = self._page + 1
+            self.run_worker(
+                lambda page=next_page: self._load_content_worker(page),
+                thread=True,
+                exclusive=True,
+                group="smart-content-tree-load",
+            )
+        elif button_id == "apply-filter":
             self._apply_filters()
         elif button_id == "select-all":
             self._bulk_select(SelectionMode.ALL)
@@ -372,52 +466,13 @@ class SmartContentTree(Container):
         self._apply_filters()
 
     def _apply_filters(self) -> None:
-        """Apply search and category filters to the tree.
-
-        Reads the per-node precomputed ``search_text`` (B18) and only writes
-        ``node.display`` when visibility actually changes.
-        """
-        visible_count = 0
-        query = self.search_query
-
-        for node in self.all_nodes:
-            if not hasattr(node, "data") or not node.data:
-                continue
-
-            item = node.data
-            visible = self.category_filters.get(item.type, True)
-
-            # Check search query against the precomputed haystack.
-            if visible and query:
-                search_text = item.search_text
-                if search_text is None:
-                    # Node added outside _populate_tree: build once lazily.
-                    search_text = item.search_text = self._build_search_text(item)
-                if query not in search_text:
-                    visible = False
-
-            # Only touch display when visibility actually changes.
-            if getattr(node, "display", None) is not visible:
-                node.display = visible
-
-            if visible:
-                visible_count += 1
-
-                # Ensure parent is expanded if node is visible
-                if node.parent and hasattr(node.parent, "expand"):
-                    node.parent.expand()
-
-        self.filtered_count = visible_count
-        self._update_stats()
+        """Apply the settled filter to the rendered tree."""
+        self._render_filtered_content()
 
     def _bulk_select(self, mode: SelectionMode) -> None:
         """Perform bulk selection operation."""
         for node in self.all_nodes:
             if not hasattr(node, "data") or not node.data or not node.data.selectable:
-                continue
-
-            # Only operate on visible nodes
-            if not node.display:
                 continue
 
             item = node.data
@@ -472,13 +527,13 @@ class SmartContentTree(Container):
 
         # Apply new selections
         self.selected_content = {
-            content_type: set(items) for content_type, items in selections.items()
+            content_type: set(selections.get(content_type, ())) for content_type in ContentType
         }
 
         # Update visual state
         for content_type, item_ids in selections.items():
             for item_id in item_ids:
-                node = self.content_nodes.get(item_id)
+                node = self.content_nodes.get((content_type, item_id))
                 if node:
                     self._mark_node_selected(node, True)
 
