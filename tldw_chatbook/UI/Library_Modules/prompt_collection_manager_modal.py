@@ -181,7 +181,11 @@ class PromptCollectionManagerModal(
                     )
                 elif self._catalog.status == "empty":
                     yield Static(
-                        "No collections match this search.",
+                        (
+                            "No collections match this search."
+                            if self._catalog.query
+                            else "No collections yet."
+                        ),
                         id="prompt-collection-manager-empty",
                         markup=False,
                     )
@@ -266,15 +270,15 @@ class PromptCollectionManagerModal(
             )
             with Horizontal(classes="prompt-collection-manager-actions"):
                 yield Button(
+                    "Cancel",
+                    id="prompt-collection-manager-cancel",
+                    compact=True,
+                )
+                yield Button(
                     "Done",
                     id="prompt-collection-manager-done",
                     compact=True,
                     disabled=self._mutation_in_flight,
-                )
-                yield Button(
-                    "Cancel",
-                    id="prompt-collection-manager-cancel",
-                    compact=True,
                 )
 
     def on_mount(self) -> None:
@@ -607,6 +611,11 @@ class PromptCollectionManagerModal(
             return
         self._outcome = success
         self._retry_action = None
+        if action == "create":
+            self._name_draft = ""
+            for control in self.query("#prompt-collection-manager-new-name").results(Input):
+                control.value = ""
+                break
         self._refresh(
             focus_id=(
                 "prompt-collection-manager-new-name"

@@ -401,7 +401,7 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
         )
         lasting = self.snapshot.lasting_available
         keep = Button(
-            "Keep a folder synced" if lasting else "○ Keep a folder synced",
+            "Keep a folder synced",
             id="notes-add-keep-synced",
             classes="library-canvas-action",
             compact=True,

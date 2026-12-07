@@ -644,18 +644,18 @@ class LibrarySkillsTrustHeader(Vertical):
                 toolbar.add_class("h-auto")
                 with toolbar:
                     yield Button(
+                        "Cancel",
+                        id="library-skills-trust-reset-cancel",
+                        classes="library-canvas-action library-skills-trust-reset-cancel-btn",
+                        compact=True,
+                    )
+                    yield Button(
                         "Reset",
                         id="library-skills-trust-reset-confirm",
                         classes=(
                             "library-canvas-action library-media-action-danger "
                             "library-skills-trust-reset-confirm-btn"
                         ),
-                        compact=True,
-                    )
-                    yield Button(
-                        "Cancel",
-                        id="library-skills-trust-reset-cancel",
-                        classes="library-canvas-action library-skills-trust-reset-cancel-btn",
                         compact=True,
                     )
 
@@ -1845,14 +1845,6 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
             )
             reload_button.display = conflict
             yield reload_button
-            confirm_delete = Button(
-                "Delete",
-                id="library-skill-delete-confirm",
-                classes="library-canvas-action library-media-action-danger",
-                compact=True,
-            )
-            confirm_delete.display = delete_armed
-            yield confirm_delete
             confirm_cancel = Button(
                 "Cancel",
                 id="library-skill-delete-cancel",
@@ -1861,6 +1853,14 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
             )
             confirm_cancel.display = delete_armed
             yield confirm_cancel
+            confirm_delete = Button(
+                "Delete",
+                id="library-skill-delete-confirm",
+                classes="library-canvas-action library-media-action-danger",
+                compact=True,
+            )
+            confirm_delete.display = delete_armed
+            yield confirm_delete
             save = Button(
                 "Save skill" if self.is_create else "Save changes",
                 id="library-skill-save",
@@ -2025,20 +2025,20 @@ class LibrarySkillsListCanvas(PostRecomposeCallback, VerticalScroll):
                     confirm_bar.add_class("h-auto")
                     with confirm_bar:
                         yield Button(
-                            "Reset",
-                            id="library-skill-work-trust-reset-confirm",
-                            classes=(
-                                "library-canvas-action library-media-action-danger "
-                                "library-skills-trust-reset-confirm-btn"
-                            ),
-                            compact=True,
-                        )
-                        yield Button(
                             "Cancel",
                             id="library-skill-work-trust-reset-cancel",
                             classes=(
                                 "library-canvas-action "
                                 "library-skills-trust-reset-cancel-btn"
+                            ),
+                            compact=True,
+                        )
+                        yield Button(
+                            "Reset",
+                            id="library-skill-work-trust-reset-confirm",
+                            classes=(
+                                "library-canvas-action library-media-action-danger "
+                                "library-skills-trust-reset-confirm-btn"
                             ),
                             compact=True,
                         )

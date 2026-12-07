@@ -73,14 +73,14 @@ class SkillImportChoiceModal(SafeModalDismissMixin, ModalScreen[str | None]):
             yield OptionList(*self._candidates, id="skill-import-choice-list")
             with Horizontal(id="skill-import-choice-actions"):
                 yield Button(
-                    "Import skill",
-                    id="skill-import-choice-import",
-                    variant="primary",
+                    "Cancel",
+                    id="skill-import-choice-cancel",
                     classes="skill-import-choice-modal-button",
                 )
                 yield Button(
-                    "Cancel",
-                    id="skill-import-choice-cancel",
+                    "Import skill",
+                    id="skill-import-choice-import",
+                    variant="primary",
                     classes="skill-import-choice-modal-button",
                 )
 
@@ -91,6 +91,13 @@ class SkillImportChoiceModal(SafeModalDismissMixin, ModalScreen[str | None]):
         choices = self.query_one("#skill-import-choice-list", OptionList)
         choices.highlighted = 0
         choices.focus()
+
+    @on(OptionList.OptionSelected, "#skill-import-choice-list")
+    def option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        index = event.option_index
+        if 0 <= index < len(self._candidates):
+            self.dismiss_safe_once(self._candidates[index])
 
     @on(Button.Pressed, "#skill-import-choice-import")
     def import_selected(self, event: Button.Pressed) -> None:

@@ -8810,6 +8810,13 @@ class LibraryScreen(BaseAppScreen):
             event.stop()
             event.prevent_default()
             return
+        if event.key == "escape":
+            from ..Library_Modules.library_keyboard_focus import cancel_collections_hard_delete_on_escape
+
+            if cancel_collections_hard_delete_on_escape(self):
+                event.stop()
+                event.prevent_default()
+                return
         if isinstance(self.focused, (Input, TextArea)):
             return
         if (
@@ -15133,6 +15140,7 @@ class LibraryScreen(BaseAppScreen):
             Button(
                 "Import…",
                 variant="primary",
+                compact=True,
                 id="library-ingest-top-button",
                 tooltip="Add files, links, and transcripts to your Library.",
             )
@@ -25944,13 +25952,9 @@ class LibraryScreen(BaseAppScreen):
             )
 
         target = _current_console_target()
-        if target is None:
-            if callable(notify):
-                notify(
-                    "Open Console once, then retry Use in Console.",
-                    severity="warning",
-                )
-            return
+        target_session_id = (
+            target.target_session_id if target is not None else "__initial__"
+        )
         stage = getattr(self.app_instance, "stage_console_prompt_insert", None)
         push_screen = getattr(self.app_instance, "push_screen", None)
         if not callable(stage) or not callable(push_screen):
@@ -25990,7 +25994,7 @@ class LibraryScreen(BaseAppScreen):
                     apply_system=False,
                     apply_user=True,
                     destination="append_active",
-                    target_session_id=target.target_session_id,
+                    target_session_id=target_session_id,
                     composer_fingerprint=None,
                     system_fingerprint=None,
                 )
@@ -26001,10 +26005,12 @@ class LibraryScreen(BaseAppScreen):
             system_text=system_text,
             user_text=user_text,
             destination="append_active",
-            target_session_id=target.target_session_id,
+            target_session_id=target_session_id,
             composer_fingerprint=None,
             system_fingerprint=(
-                target.system_fingerprint if system_text is not None else None
+                target.system_fingerprint
+                if target is not None and system_text is not None
+                else None
             ),
         )
 
@@ -26013,11 +26019,10 @@ class LibraryScreen(BaseAppScreen):
         ) -> None:
             if self._prompts_state.mutation_in_flight or application is None:
                 return
-            live_target = _current_console_target()
-            if live_target != target:
+            if target is not None and _current_console_target() != target:
                 if callable(notify):
                     notify(
-                        "Open Console once, then retry Use in Console.",
+                        "Console chat changed while preparing insert. Please retry.",
                         severity="warning",
                     )
                 return

@@ -79,8 +79,12 @@ def _widget_id(value: str) -> str:
 
 
 def _reason_copy(reason: str | None) -> str:
-    """Convert bounded service reasons into compact visible UI copy."""
-    return (reason or "availability_unknown").replace("_", " ")
+    """Convert bounded service reasons into plain-English UI copy (LIB-21)."""
+    from tldw_chatbook.UI.Library_Modules.library_safety_helpers import (
+        humanize_collections_error,
+    )
+
+    return humanize_collections_error(reason or "availability_unknown")
 
 
 def _row_title(title: str, budget: int = 120) -> str:
@@ -144,6 +148,14 @@ class LibraryCollectionsNoteLinkButton(Button):
         self.link_id = link_id
 
 
+class LibraryCollectionsNotePickButton(Button):
+    """Quick-pick local note button populating the Linked Note ID input (LIB-21)."""
+
+    def __init__(self, *args: Any, note_id: str, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.note_id = note_id
+
+
 @dataclass(frozen=True)
 class CollectionsCaptureReaderPresentation:
     """Complete immutable render input for the three Collections panes."""
@@ -176,6 +188,7 @@ class CollectionsCaptureReaderPresentation:
     legacy_recovery_lines: tuple[str, ...] = ()
     action_status: str = ""
     action_content: str = ""
+    linkable_notes: tuple[tuple[str, str], ...] = ()
 
     def capability(self, action: str) -> tuple[bool, str]:
         """Return enabled state and a truthful reason for one action."""
@@ -457,25 +470,21 @@ def _capture_row_label(
     loaded: bool,
     loading: bool,
 ) -> Content:
-    """Build a query-free, two-line capture row label."""
+    """Build a query-free, two-line capture row label (LIB-21: title never displaced)."""
     title = _row_title(item.title or item.domain or "Untitled capture")
-    relationship = (
-        "Selected · loading  "
-        if selected and loading
-        else "Loaded in Reader  "
-        if loaded
-        else ""
-    )
     date = (item.published_at or item.created_at or item.updated_at)[:10]
-    markers = [item.status.title()]
+    markers: list[str] = []
+    if selected and loading:
+        markers.append("Selected · loading")
+    elif loaded:
+        markers.append("Loaded in Reader")
+    markers.append(item.status.title())
     if item.favorite:
         markers.append("Favorite")
     if item.processing_state in {"failed", "interrupted"}:
         markers.append(f"Extraction {item.processing_state}")
     secondary = " · ".join(part for part in (item.domain, date, *markers) if part)
-    return Content(
-        f"{'▸' if selected else ' '} {relationship}{title}\n    {secondary}"
-    )
+    return Content(f"{'▸' if selected else ' '} {title}\n    {secondary}")
 
 
 class LibraryCollectionsItemsPane(Vertical):
@@ -501,8 +510,13 @@ class LibraryCollectionsItemsPane(Vertical):
         # title and the feature appeared to have two names. One name
         # everywhere; "Quick Capture" survives only on the button below,
         # because it is a verb (save this URL) and not a place.
+        heading = (
+            f"Collections ({state.exact_total})"
+            if state.exact_total is not None
+            else "Collections"
+        )
         yield Static(
-            "Collections",
+            heading,
             id="library-collections-header",
             classes="destination-section",
             markup=False,
@@ -521,29 +535,38 @@ class LibraryCollectionsItemsPane(Vertical):
                 compact=True,
             )
         with Horizontal(classes="ds-toolbar", id="library-collections-sort-toolbar"):
+            from tldw_chatbook.UI.Library_Modules.library_safety_helpers import (
+                collections_sort_button_label,
+            )
+
             sort = state.requested_scope.sort if state.requested_scope else "saved_desc"
             yield Button(
-                f"Sort: {sort.replace('_', ' ')}",
+                collections_sort_button_label(sort),
                 id="library-collections-sort",
                 compact=True,
+                tooltip="Cycle capture sort order.",
             )
         if self.presentation.quick_capture_open:
             with Vertical(id="library-collections-quick-capture-form"):
+                yield Static("URL", classes="form-label", markup=False)
                 yield Input(
                     value=self.presentation.quick_capture_url,
                     placeholder="https://example.com/article",
                     id="library-collections-capture-url",
                 )
+                yield Static("Title (optional)", classes="form-label", markup=False)
                 yield Input(
                     value=self.presentation.quick_capture_title,
                     placeholder="Title (optional)",
                     id="library-collections-capture-title",
                 )
+                yield Static("Tags (optional)", classes="form-label", markup=False)
                 yield Input(
                     value=self.presentation.quick_capture_tags,
                     placeholder="Tags, comma separated (optional)",
                     id="library-collections-capture-tags",
                 )
+                yield Static("Note (optional)", classes="form-label", markup=False)
                 yield TextArea(
                     self.presentation.quick_capture_note,
                     id="library-collections-capture-note",
@@ -599,21 +622,25 @@ class LibraryCollectionsItemsPane(Vertical):
         values = _free_text_values(self.presentation)
         if self.presentation.filters_open:
             with Vertical(id="library-collections-filters-form"):
+                yield Static("Domain", classes="form-label", markup=False)
                 yield Input(
                     value=values["library-collections-filter-domain"][1],
                     placeholder="Domain",
                     id="library-collections-filter-domain",
                 )
+                yield Static("Tags", classes="form-label", markup=False)
                 yield Input(
                     value=values["library-collections-filter-tags"][1],
                     placeholder="Tags, comma separated",
                     id="library-collections-filter-tags",
                 )
+                yield Static("From date", classes="form-label", markup=False)
                 yield Input(
                     value=values["library-collections-filter-date-from"][1],
                     placeholder="From date (YYYY-MM-DD)",
                     id="library-collections-filter-date-from",
                 )
+                yield Static("To date", classes="form-label", markup=False)
                 yield Input(
                     value=values["library-collections-filter-date-to"][1],
                     placeholder="To date (YYYY-MM-DD)",
@@ -970,18 +997,25 @@ class LibraryCollectionsWorkPane(VerticalScroll):
         with LibraryCollectionsActionBar(
             classes="ds-toolbar", id="library-collections-primary-toolbar"
         ):
-            yield _action_button(
+            is_read = capture.status == "read"
+            mark_read_btn = _action_button(
                 self.presentation,
                 "update",
-                "Mark Read",
+                "✓ Read" if is_read else "Mark Read",
                 button_id="library-collections-mark-read",
             )
-            yield _action_button(
+            if is_read:
+                mark_read_btn.add_class("is-active")
+            yield mark_read_btn
+            fav_btn = _action_button(
                 self.presentation,
                 "update",
-                "Favorite",
+                "✓ Favorited" if capture.favorite else "Favorite",
                 button_id="library-collections-favorite",
             )
+            if capture.favorite:
+                fav_btn.add_class("is-active")
+            yield fav_btn
             yield _action_button(
                 self.presentation,
                 "archive",
@@ -1237,6 +1271,24 @@ class LibraryCollectionsWorkPane(VerticalScroll):
                 disabled=not linked_enabled,
                 link_id=link.link_id,
             )
+        yield Static(
+            "Link a note by ID (or pick a recent local note below)",
+            classes="form-label",
+            markup=False,
+        )
+        if self.presentation.linkable_notes and linked_enabled:
+            with Horizontal(
+                classes="ds-toolbar", id="library-collections-note-picks"
+            ):
+                for note_id, note_title in self.presentation.linkable_notes:
+                    yield LibraryCollectionsNotePickButton(
+                        Content(f"+ {note_title}"),
+                        note_id=note_id,
+                        id=f"library-collections-note-pick-{_widget_id(note_id)}",
+                        classes="library-collections-note-pick",
+                        compact=True,
+                        tooltip="Fill Linked Note ID with this local note.",
+                    )
         yield Input(
             placeholder="Note ID",
             id="library-collections-linked-note-id",
@@ -1250,6 +1302,17 @@ class LibraryCollectionsWorkPane(VerticalScroll):
             disabled=not linked_enabled,
             tooltip=linked_reason or "Link this capture to the Note.",
         )
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """Populate the Linked Note ID input when a quick-pick note is clicked (LIB-21)."""
+        if isinstance(event.button, LibraryCollectionsNotePickButton):
+            event.stop()
+            note_input = self.query_one("#library-collections-linked-note-id", Input)
+            note_input.value = event.button.note_id
+            try:
+                self.query_one("#library-collections-linked-note-save", Button).focus()
+            except Exception:
+                note_input.focus()
 
     def _compose_info(self) -> ComposeResult:
         """Render capture metadata and external-reference provenance."""

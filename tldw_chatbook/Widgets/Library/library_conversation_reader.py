@@ -358,7 +358,9 @@ class LibraryConversationReader(Vertical):
                 classes="library-canvas-action",
                 compact=True,
             )
-            link.display = self._workspace_link_offered()
+            # LIB-24: "Use as source" already links into the active workspace in
+            # one undoable step; hide the redundant duplicate button visually.
+            link.display = False
             yield link
             # (task-32107) The receipt for the membership "Use as source"
             # just wrote, and its inverse. Workspace membership decides what
@@ -383,7 +385,7 @@ class LibraryConversationReader(Vertical):
             undo.display = bool(receipt_workspace)
             yield undo
             retry = Button(
-                "Try again",
+                "Retry",
                 id="library-conversation-reader-retry",
                 classes="library-canvas-action",
                 compact=True,
@@ -604,9 +606,10 @@ class LibraryConversationReader(Vertical):
             name = str(self.loaded_metadata.get("title") or "").strip() or (
                 "this conversation"
             )
+            msg_word = "message" if state.message_total == 1 else "messages"
             return with_list_summary(
                 f"Loaded {name} · {len(state.messages)} of "
-                f"{state.message_total} messages · {suffix}."
+                f"{state.message_total} {msg_word} · {suffix}."
             )
         return with_list_summary("Select a conversation to read it here.")
 
@@ -740,7 +743,7 @@ class LibraryConversationReader(Vertical):
             button.disabled = not state.loaded_actions_eligible
         blocked_reason.update(self._blocked_reason_line())
         blocked_reason.display = bool(self._blocked_reason_line())
-        link.display = self._workspace_link_offered()
+        link.display = False
         receipt_workspace = self._workspace_link_receipt()
         receipt.update(
             f"✓ linked · {receipt_workspace} · this conversation can now "

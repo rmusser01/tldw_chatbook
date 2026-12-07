@@ -1136,7 +1136,7 @@ with stray left-edge border fragments), and padding 0 1 so the full
 #library-search-rag-panel {
     scrollbar-size: 1 1;
     scrollbar-background: $ds-surface-panel;
-    scrollbar-color: $ds-grid-line;
+    scrollbar-color: $ds-text-muted;
     scrollbar-color-hover: $ds-grid-line;
     scrollbar-color-active: $ds-action-focus;
 }
@@ -1571,6 +1571,13 @@ with stray left-edge border fragments), and padding 0 1 so the full
    product decision this wave does not own. */
 #library-landing-canvas {
     max-width: $ds-size-96;
+}
+
+#library-ingest-top-button {
+    width: $ds-width-full;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
 }
 
 /* LIB-16: migrated tokenized Landing hub chrome from retired
@@ -4101,7 +4108,7 @@ Input.library-media-speaker-input:focus {
 }
 
 .library-rag-scope-toggle:hover {
-    background: $ds-action-focus 20%;
+    background: $ds-hover-bg;
 }
 
 .library-rag-scope-toggle:disabled {
@@ -4359,7 +4366,7 @@ Button.library-rag-recovery-action:disabled:hover {
 }
 
 #library-rag-mode-toggle:hover {
-    background: $ds-action-focus 20%;
+    background: $ds-hover-bg;
 }
 
 #library-rag-searching-line {
@@ -4390,7 +4397,7 @@ Button.library-rag-recovery-action:disabled:hover {
 }
 
 .library-rag-history-row:hover {
-    background: $ds-action-focus 20%;
+    background: $ds-hover-bg;
 }
 
 .library-rag-history-empty {
@@ -4420,7 +4427,7 @@ Button.library-rag-recovery-action:disabled:hover {
 }
 
 .library-rag-history-clear:hover {
-    background: $ds-action-focus 20%;
+    background: $ds-hover-bg;
 }
 
 /* task-14824 (3): the canvas-level path field's persistent label -- same

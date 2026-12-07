@@ -20,6 +20,8 @@ from textual.widgets import (
 )
 from textual.widgets.selection_list import Selection
 
+from ...Widgets.modal_dismissal import SafeModalDismissMixin
+
 #: Length bounds enforced at submission (Qodo #2): generous for real use,
 #: small enough to keep manifests, headers, and the page sane.
 _SHARE_NAME_MAX = 200
@@ -34,10 +36,13 @@ def _option_title(record: dict[str, Any]) -> str:
     return f"{name}  (no exported bundle on disk)"
 
 
-class ArtifactShareDialog(ModalScreen[dict | None]):
+class ArtifactShareDialog(SafeModalDismissMixin, ModalScreen[dict | None]):
     """Choose artifacts and share options; dismisses with an options dict or None."""
 
-    BINDINGS: ClassVar = [Binding("escape", "cancel", "Cancel", show=False)]
+    BINDINGS: ClassVar = [
+        Binding("escape", "request_safe_cancel", "Cancel", show=False)
+    ]
+    SAFE_MODAL_CONTENT = "#artifact-share-dialog"
 
     # TASK-32813 pays for consolidation through generated-comment removal
     # and indexed subjects, retaining the existing boot performance limits.
@@ -45,12 +50,12 @@ class ArtifactShareDialog(ModalScreen[dict | None]):
     ArtifactShareDialog { align: center middle; background: $background 70%; }
     ArtifactShareDialog > VerticalScroll.artifact-share-dialog-verticalscroll {
         width: 76; max-width: 96%; height: auto; max-height: 90%;
-        background: $surface; border: solid $primary; padding: 1 2;
+        background: $ds-surface-panel; border: solid $ds-action-focus; padding: $ds-space-1 $ds-space-2;
     }
     ArtifactShareDialog Input.artifact-share-dialog-input, ArtifactShareDialog RadioSet, ArtifactShareDialog SelectionList {
-        margin-bottom: 1;
+        margin-bottom: $ds-space-1;
     }
-    ArtifactShareDialog #share-dialog-status { color: $warning; }
+    ArtifactShareDialog #share-dialog-status { color: $ds-status-warning-readable; }
     """
 
     def __init__(
@@ -64,7 +69,10 @@ class ArtifactShareDialog(ModalScreen[dict | None]):
         self._active_share_notice = active_share_notice
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll(classes="artifact-share-dialog-verticalscroll"):
+        with VerticalScroll(
+            id="artifact-share-dialog",
+            classes="artifact-share-dialog-verticalscroll",
+        ):
             yield Static("Share artifacts", markup=False)
             yield Static(
                 "Recipients browse a temporary web page and download only the "
@@ -136,8 +144,8 @@ class ArtifactShareDialog(ModalScreen[dict | None]):
             )
             yield Static("", markup=False, id="share-dialog-status")
             with Horizontal():
-                yield Button("Start sharing", id="share-start", variant="primary")
                 yield Button("Cancel", id="share-cancel")
+                yield Button("Start sharing", id="share-start", variant="primary")
 
     def on_mount(self) -> None:
         self._sync_auth_visibility(False)

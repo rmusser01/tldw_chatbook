@@ -173,7 +173,7 @@ class LibraryConversationRecovery:
                 self.receipt_versions = changed
                 self.receipt_archived = archived
             verb = "Archived" if archived else "Restored"
-            self.receipt_copy = f"{verb} {len(changed)} conversation(s)."
+            self.receipt_copy = f"{verb} {len(changed)} {'conversation' if len(changed) == 1 else 'conversations'}."
             if failures:
                 from ...Chat.conversation_archive_actions import archive_failure_copy
 

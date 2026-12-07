@@ -283,11 +283,11 @@ class LibraryCharacterRepairDialog(SafeModalDismissMixin, ModalScreen[None]):
     LibraryCharacterRepairDialog { align: center middle; }
     LibraryCharacterRepairDialog > Container {
         width: 76; max-width: 96%; height: auto; max-height: 90%;
-        border: thick $accent; background: $surface; padding: 1 2;
+        border: thick $ds-action-focus; background: $ds-surface-panel; padding: $ds-space-1 $ds-space-2;
     }
-    LibraryCharacterRepairDialog Select.library-character-repair-dialog-select { width: 100%; }
+    LibraryCharacterRepairDialog Select.library-character-repair-dialog-select { width: $ds-width-full; }
     LibraryCharacterRepairDialog Horizontal.library-character-repair-dialog-horizontal { height: auto; }
-    LibraryCharacterRepairDialog Button.library-character-repair-dialog-button { min-width: 12; margin-right: 1; }
+    LibraryCharacterRepairDialog Button.library-character-repair-dialog-button { min-width: $ds-size-12; margin-right: $ds-space-1; }
     """
 
     def __init__(

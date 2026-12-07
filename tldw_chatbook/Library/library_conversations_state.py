@@ -220,11 +220,12 @@ def _record_message_count(record: Mapping[str, Any]) -> int | None:
 def _secondary_text(message_count: int | None, age: str) -> str:
     if message_count is None:
         return "conversation"
+    word = "message" if message_count == 1 else "messages"
     if age:
         # task-32364 AC#2: every other Library list separates row facts with
         # "·"; Conversations was the one hyphen.
-        return f"{message_count} messages · {age}"
-    return f"{message_count} messages"
+        return f"{message_count} {word} · {age}"
+    return f"{message_count} {word}"
 
 
 def build_library_conversations_state(

@@ -132,6 +132,10 @@ def format_export_bytes(size_bytes: int) -> str:
     # _human_size`` already steps) and re-pin the critique-9 receipt string
     # in the SAME change; splitting them would let estimate and receipt
     # round differently, which is the drift this function exists to prevent.
+    if size_bytes >= 1024 * 1024 * 1024:
+        return f"{size_bytes / (1024 * 1024 * 1024):.2f} GB"
+    if size_bytes >= 1024 * 1024:
+        return f"{size_bytes / (1024 * 1024):.1f} MB"
     return f"{max(1, round(size_bytes / 1024))} KB"
 
 
@@ -531,12 +535,6 @@ def format_last_export_line(
     clean_path = str(path or "").strip()
     if not clean_path:
         return ""
-    if item_count is not None and size_bytes is not None:
-        item_word = "item" if item_count == 1 else "items"
-        return (
-            f"✓ exported · {item_count} {item_word} · "
-            f"{format_export_bytes(size_bytes)} · {clean_path}"
-        )
     current = time.time() if now is None else now
     elapsed = max(0.0, current - exported_at)
     if elapsed < _SECONDS_PER_MINUTE:
@@ -547,6 +545,12 @@ def format_last_export_line(
         relative = f"{int(elapsed // _SECONDS_PER_HOUR)}h ago"
     else:
         relative = f"{int(elapsed // _SECONDS_PER_DAY)}d ago"
+    if item_count is not None and size_bytes is not None:
+        item_word = "item" if item_count == 1 else "items"
+        return (
+            f"Last export: ✓ exported · {item_count} {item_word} · "
+            f"{format_export_bytes(size_bytes)} · {clean_path} · {relative}"
+        )
     return f"Last export: {clean_path} · {relative}"
 
 

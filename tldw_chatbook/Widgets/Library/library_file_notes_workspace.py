@@ -2038,8 +2038,10 @@ class LibraryFileNotesWorkspace(Vertical):
                 ),
                 self._git_panel_widget,
                 Static("Danger", classes="destination-section", markup=False),
+                Static("", id="file-notes-delete-confirm-copy", classes="hidden", markup=False),
                 Horizontal(
                     Static("", id="file-notes-delete-spacer"),
+                    Button("Cancel", id="file-notes-delete-cancel", classes="hidden", compact=True),
                     Button("Delete", id="file-notes-delete", compact=True),
                     classes="file-notes-toolbar",
                 ),
@@ -3847,18 +3849,14 @@ class LibraryFileNotesWorkspace(Vertical):
         self.call_later(self._sync_editor_action_layout)
 
     def _set_delete_confirmation(self, relative_path: str = "") -> None:
-        """Project one confirmation state into its copy and narrow layout."""
-        confirmed = bool(relative_path)
-        self._delete_confirmation_path = relative_path
-        delete = self.query_one("#file-notes-delete", Button)
-        delete.label = "Confirm delete" if confirmed else "Delete"
-        delete.set_class(confirmed, "-confirm-delete")
-        delete.refresh(layout=True)
-        toolbar = delete.parent
-        if toolbar is not None:
-            toolbar.set_class(confirmed, "-confirm-delete")
-            toolbar.refresh(layout=True)
-        self._schedule_editor_action_layout()
+        from tldw_chatbook.UI.Library_Modules.library_safety_helpers import sync_file_notes_delete_confirmation_ui
+        sync_file_notes_delete_confirmation_ui(self, relative_path)
+
+    @on(Button.Pressed, "#file-notes-delete-cancel")
+    def _cancel_delete_file(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._set_delete_confirmation("")
+        self._set_action_status("Delete cancelled.")
 
     @staticmethod
     def _reload_confirmation_copy() -> str:
