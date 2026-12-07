@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-30T05:40:00Z'
-updated_date: '2026-12-07T08:28:00Z'
+updated_date: '2026-12-07T17:15:00Z'
 labels:
   - library
   - focus
@@ -52,17 +52,18 @@ Found during TASK-43527 (2026-11-29), measured on dev 3fd4756b9f; paths are unde
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Branch `fix/library-media-page-result-keeps-outside-focus`, stacked on TASK-43527's branch (`fix/library-media-entry-focus-settles-on-filter`, pull request 3985), because this task file and the Media controller follow-up this guard sits in are not on dev yet. Six bases so far, and each section says which one its numbers are from:
+Branch `fix/library-media-page-result-keeps-outside-focus`, stacked on TASK-43527's branch (`fix/library-media-entry-focus-settles-on-filter`, pull request 3985), because this task file and the Media controller follow-up this guard sits in are not on dev yet. Seven bases so far, and each section says which one its numbers are from:
 - 2462f328db (dev bacc7da38f): where the change was built and probed, 2026-12-03.
 - ecc729f4e5 (dev 26fe383c42): pull request 3985's review-round head, 2026-12-04.
 - 2808cf7e4e (dev de9ca3f02b): pull request 3985 reworked after dev merged its own fix for TASK-43527's defect (TASK-43743, pull request 3990), 2026-12-05.
 - 09a6f71d79 (dev de9ca3f02b): pull request 3985 after its review pass 5, a fast-forward from 2808cf7e4e, 2026-12-05. Between the two bases the product files differ in one reworded comment of 3985's (five lines for five), so this branch's product code is the same on both; see "The replay onto 09a6f71d79".
 - 8174e6e23b (dev de9ca3f02b): the owner's TASK-43527 review commit on 09a6f71d79 (the re-arm in 3985's step also needs the screen attached; two test waits tightened), 2026-12-06. The owner rebased this branch onto it and added a review commit of their own (`c3e8b82049`, see "The owner's review commit").
 - 293a98e261 (dev 27776ffd51): pull request 3985 rebased onto dev after the merge queue evicted it, the owner's commit included, 2026-12-06. This branch was replayed onto it on 2026-12-07; see "The replay onto 293a98e261".
+- cccccca41f (dev 75bd08d2d1): pull request 3985 rebased onto a newer dev, plus the owner's commit that re-arms its late-page landing only in the list view (`view == "list"` in place of `view != "trash"`), 2026-12-07. This is the base of the code as pushed; see "The replay onto cccccca41f".
 
 Everything ran on Windows 10 (Python 3.12.10, Textual 8.2.8) under the private test profile. The one Linux result is a CI run of the previous head (see "Linux").
 
-**Status.** Criteria 1 and 2 are met on this branch. Criterion 3 is met on this branch together with TASK-45086's fix of the resident-Media race (draft pull request 4003, stacked on this branch), not on this branch alone. On 2026-12-04 the owner decided that criterion 3 waits for that fix and is not accepted on a matched comparison with the base; on 2026-12-05 the owner had the rounds run here on this branch with the fix applied, and it was ticked on those (see "With TASK-45086's fix"). So it holds once pull request 4003 merges. The rounds were repeated on 293a98e261 with the same result (see "The replay onto 293a98e261"). The task stays In Progress; whether it is Done is the owner's call.
+**Status.** Criteria 1 and 2 are met on this branch. Criterion 3 is met on this branch together with TASK-45086's fix of the resident-Media race (draft pull request 4003, stacked on this branch), not on this branch alone. On 2026-12-04 the owner decided that criterion 3 waits for that fix and is not accepted on a matched comparison with the base; on 2026-12-05 the owner had the rounds run here on this branch with the fix applied, and it was ticked on those (see "With TASK-45086's fix"). So it holds once pull request 4003 merges. The rounds were repeated on 293a98e261 and, one round each, on cccccca41f, with the same result (see the two replays). The task stays In Progress; whether it is Done is the owner's call.
 
 **What dev's own fix changed for this task (read on dev de9ca3f02b, then measured).** TASK-43743 keeps a Media list entry waiting while its first page loads: inside the 2 s window, and past its close for a bounded number of ticks (about 10 s) when nothing holds focus or only a pane grip does. It does not touch the Media controller's own first-row follow-up, and a key or a focus move still ends the entry. So the defect of this task is still on dev: with dev's three product files in place of this branch's, the four "user's move" nodes fail and the other five pass (1 run, the same result as on 2808cf7e4e).
 - The rebase conflicted in one place, the `LibraryScreen` size row. This branch's four `library_screen.py` hunks applied to dev's file unchanged.
@@ -76,7 +77,7 @@ Everything ran on Windows 10 (Python 3.12.10, Textual 8.2.8) under the private t
 - The whole file (52 nodes), serial, fix and base alternated, two runs a tree (CPU median 6 % in all four): 52 of 52 with the fix both times; on the base the four nodes red by design failed and the other 48 passed, both times. No run lost nodes to the profile error.
 - Not repeated on this base: the mutants, the load rounds, the resident-Media rounds and the covering runs. They ran on 2808cf7e4e, where this branch's product code is the same.
 
-**The owner's review commit (`c3e8b82049`, 2026-12-06; `fe1f99ee32` after the replay).** In `get_focusable_widget_at`, a pending list entry is now disarmed for the Media row as it already was for Notes, so a click during a Media entry's wait ends the entry before Textual moves focus. One line, 101 characters; the ruff gate passes with it. Measured on 293a98e261: with that line alone reverted, the rail-switch file passed 52 of 52 (one serial run), so no test there pins it.
+**The owner's review commit (`c3e8b82049`, 2026-12-06; `4e73bab901` after the replay onto cccccca41f).** In `get_focusable_widget_at`, a pending list entry is now disarmed for the Media row as it already was for Notes, so a click during a Media entry's wait ends the entry before Textual moves focus. One line, 101 characters; the ruff gate passes with it. Measured on 293a98e261: with that line alone reverted, the rail-switch file passed 52 of 52 (one serial run), so no test there pins it.
 
 **The replay onto 293a98e261 (2026-12-07).** The owner's head `c3e8b82049` (this branch's five commits rebased onto 8174e6e23b, plus the owner's review commit) was replayed with `git rebase --onto 293a98e261 8174e6e23b`: six commits, no textual conflict. Between de9ca3f02b and 27776ffd51 dev changed the Media controller's return-to-the-list receipts (`5f40a74499`, net zero lines) and the ChatScreen size row; the size rows of this branch's files did not move (11252; 33642 lines, 1317 methods). The machine was busier than in earlier rounds (other work running), so CPU medians below are higher; fix and base were alternated as before.
 - Red/green, the nine nodes plus 3985's two, serial, one run a tree: with the fix 11 of 11; on 293a98e261's product files the four "user's move" nodes fail and the other seven pass; on dev 27776ffd51's product files those four and 3985's two fail, the other five pass.
@@ -89,7 +90,16 @@ Everything ran on Windows 10 (Python 3.12.10, Textual 8.2.8) under the private t
   - Four processes, two rounds: with the race fix 315 passed and none failed on Library code; one process lost 37 nodes to `RecoveryRequired: raw_resources_not_retired` after 7 had passed (38 %, 41 %). Without it 351 of 352 (40 %, 42 %), the one failure `notes-press-resident-media-rows-and-page-held` on the Library grip.
   - The three resident-Media cases alone, four processes x 6, two rounds of 72: 144 of 144 with the race fix (37 %, 23 %); 139 of 144 without (44 %, 33 %), all five on the Library grip.
 - `ruff check tldw_chatbook --select F` clean; ruff gate `RATCHET OK` with the pinned 0.16.6; `./scripts/preflight.sh` 12 of 13 (the Mermaid check, as before). Not repeated on this base: the 18-file covering run and all of `Tests/Architecture`; nothing ran on Linux.
-- Pushing the replay is the owner's call: it rewrites the head the owner pushed, and pull request 4003 (head 7449fd6ff0, on `c3e8b82049`) would need its own replay after it.
+- Not pushed: before it was, pull request 3985 moved to cccccca41f.
+
+**The replay onto cccccca41f (2026-12-07).** The owner chose "Push the replay". Pull request 3985 had meanwhile been rebased onto dev 75bd08d2d1 (its six commits unchanged as patches) and gained the owner's commit `cccccca41f`, one line in 3985's own step after this task's guard: the late-page re-arm now needs `view == "list"`. The 37 dev commits between 27776ffd51 and 75bd08d2d1 change none of this branch's files. The scratch branch was replayed with `git rebase --onto cccccca41f 293a98e261`: seven commits, no textual conflict, size rows unchanged. CPU median 7 % for the serial runs, 13 to 21 % for the rounds.
+- Red/green, the eleven nodes, one run a tree: 11 of 11 with the fix; the four by design on cccccca41f's product files; those four and 3985's two key nodes on dev 75bd08d2d1's.
+- The seven mutants, one run each: each fails only its own node(s).
+- The whole file serial, one run a tree: 52 of 52 with the fix; on the base only the four by design.
+- Pins: 394 of 394.
+- Criterion 3, one round each, with and without pull request 4003's patch: first-row nodes at four processes 176 of 176 on both; the three resident-Media cases alone (four processes x 6) 72 of 72 with the race fix and 68 of 72 without, all four on the Library grip. No run lost nodes to the profile error.
+- Ruff gate `RATCHET OK`; `ruff --select F` clean. The first run straight after the rebase reported two F811 in `Chat/console_agent_bridge.py`, a file this branch does not touch; a second run and a `--no-cache` run were clean, and dev's copy is clean, so it was taken for a stale cache. Preflight 12 of 13 (Mermaid).
+- Pushed with a lease on the owner's head `c3e8b82049`. Pull request 4003 (head 7449fd6ff0, on `c3e8b82049`) needs its own replay after it.
 
 **Forced order on unchanged code (2462f328db).** A scratch probe (not committed) held `LibraryMediaBrowseController._search`, logged every `set_focus` with its caller, each disarm of the list entry and each call of the screen's input funnel, made one move during the hold and released the page. 62 runs, varying the press (code, real click, real Enter), the move, the start (fresh Library, a visit from Notes) and whether the 2 s entry window was left to close:
 - A real click on `#library-search-input` during the load ended on `#library-media-row-0` in 9 of 9 runs where the click hit the box. Tab ended there in 10 of 10 (it lands on `#library-ingest-top-button` from a fresh Library and on `#library-row-browse-conversations` from Notes), Shift+Tab in 6 of 6.
