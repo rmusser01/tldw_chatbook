@@ -887,7 +887,9 @@ _BUDGETS: dict[str, int] = {
     # 17,106 (+4, measured), the first-row auto-select skips a dialog on top.
     # 2026-12-12, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5 +126: each ChaChaNotes offload on the
     # Roleplay screen runs through run_finite_local_worker (rebased onto dev).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17256,
+    # 2026-12-06, TASK-45600..45608: Roleplay UX audit Wave 3 integration
+    # (RP-01/02/05/09/11/12/14/17/22/27/28/29/31/32/35): rebased onto dev.
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17950,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -2256,7 +2258,9 @@ _BUDGETS: dict[str, int] = {
     # (code review, Minor 4): a public console_local_marks_service wrapper
     # for the setup probe. 7229, exact.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/Chat/console_runtime.py": 7222,
+    # 2026-12-06, TASK-45600..45608: Roleplay dictionary/lore prompt transform
+    # wiring (RP-04): 7222 -> 7264 (+42).
+    "tldw_chatbook/Chat/console_runtime.py": 7264,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

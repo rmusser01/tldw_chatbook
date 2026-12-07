@@ -451,17 +451,20 @@ ROLEPLAY_IMPORT_TITLE = (
     "Import a card (PNG, WebP, JSON, Markdown), lore book, chat dictionary, "
     "Actor Pack or Buddy"
 )
-#: The default filter's formats: every Roleplay format but Markdown.
+#: The default filter's formats: every Roleplay format including Markdown cards/dictionaries.
 _ROLEPLAY_IMPORT_SUFFIXES = (
     ".png",
     ".webp",
     ".json",
+    ".md",
+    ".markdown",
     ".tldw-actor-pack",
     ".tldw-persona-vpack",
 )
 #: "Import as:" row words for the kinds a JSON or Markdown file can be.
 _IMPORT_AS_LABELS = {
     "character": "Character card",
+    "persona": "Persona",
     "lore": "Lore book",
     "dictionary": "Chat dictionary",
 }

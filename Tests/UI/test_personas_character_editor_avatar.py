@@ -68,15 +68,18 @@ async def test_thumbnail_mounts_and_text_fallback():
         ed = app.query_one(PersonasCharacterEditorWidget)
         ed.load_character({"name": "A", "image": b"x"})
         await pilot.pause()
-        # None -> text fallback present, no image widget
+        # None -> text fallback present, no image widget, thumb container collapsed
         ed.set_avatar_thumbnail(None)
         await pilot.pause()
+        thumb_box = ed.query_one("#personas-char-editor-avatar-thumb")
         assert len(ed.query("#personas-char-editor-avatar-thumb > *")) == 0
-        # A pixels renderable -> a widget is mounted in the avatar row
+        assert thumb_box.display is False
+        # A pixels renderable -> a widget is mounted and container becomes visible
         px = Pixels.from_image(Image.new("RGBA", (8, 8)))
         ed.set_avatar_thumbnail(px)
         await pilot.pause()
         assert len(ed.query("#personas-char-editor-avatar-thumb > *")) == 1
+        assert thumb_box.display is True
 
 
 @pytest.mark.asyncio

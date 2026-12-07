@@ -15,9 +15,11 @@ from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
+from textual.events import Resize
 from textual.widgets import Button, Input, Select, Static
 
 from ...Utils.input_validation import validate_text_input
+from ..glyph_fallback import resolve_glyph
 from .personas_pane_messages import (
     PreviewConfigureProviderRequested,
     PreviewGreetingSelected,
@@ -30,13 +32,17 @@ from .personas_pane_messages import (
 #: while keeping pathological pastes out of the provider request.
 PREVIEW_MESSAGE_MAX_CHARS = 4000
 
+#: Below this body width the preview action buttons wrap onto two compact rows
+#: so none of them overflow parent_right at 80x24 / 100x30 (RP-07).
+_PREVIEW_ACTIONS_WRAP_BELOW_COLS = 46
+
 #: The toggle's label states the payoff (task-2234) - what you get and that
 #: it costs nothing - rather than the feature name. The ▸/▾ glyph still
 #: tracks expand state.
 PREVIEW_TOGGLE_LABEL = "Try a test chat (nothing saved)"
 
 #: Neutral speaker labels used before and after a character is seeded.
-_DEFAULT_CHARACTER_LABEL = "character"
+_DEFAULT_CHARACTER_LABEL = "Character"
 _DEFAULT_USER_LABEL = "User"
 
 
@@ -79,7 +85,29 @@ class PersonasPreviewPane(Vertical):
         min-height: 2;
     }
 
+    PersonasPreviewPane #personas-preview-greeting-row {
+        height: auto;
+        min-height: 1;
+        align: left middle;
+    }
+
     PersonasPreviewPane .ds-toolbar {
+        height: auto;
+        min-height: 1;
+    }
+
+    PersonasPreviewPane #personas-preview-actions {
+        layout: horizontal;
+        height: auto;
+        min-height: 1;
+    }
+
+    PersonasPreviewPane #personas-preview-actions.personas-preview-actions-wrapped {
+        layout: vertical;
+    }
+
+    PersonasPreviewPane .personas-preview-action-group {
+        width: auto;
         height: 1;
         min-height: 1;
     }
@@ -109,14 +137,20 @@ class PersonasPreviewPane(Vertical):
         self._character_label = _DEFAULT_CHARACTER_LABEL
         self._user_label = _DEFAULT_USER_LABEL
 
+    @staticmethod
+    def _toggle_label(expanded: bool) -> str:
+        """Build the expand/collapse toggle label honoring ASCII glyph mode (RP-32)."""
+        glyph = resolve_glyph("▾" if expanded else "▸")
+        return f"{glyph} {PREVIEW_TOGGLE_LABEL}"
+
     def compose(self) -> ComposeResult:
         yield Button(
-            f"▸ {PREVIEW_TOGGLE_LABEL}",
+            self._toggle_label(False),
             id="personas-preview-toggle",
             tooltip="Test the selected character or persona in an ephemeral conversation; nothing is saved.",
             classes="console-action-subdued",
         )
-        with Vertical(id="personas-preview-body"):
+        with VerticalScroll(id="personas-preview-body"):
             # Provider/model readout: which provider will answer a test reply.
             # Kept at the top of the body so it is the first thing seen when
             # the preview expands.
@@ -127,7 +161,7 @@ class PersonasPreviewPane(Vertical):
             # BELOW the transcript so provider/error messages never render
             # above the chronological greeting -> User -> character history.
             yield Static("", id="personas-preview-status", markup=False)
-            with Horizontal(id="personas-preview-greeting-row", classes="ds-toolbar"):
+            with Horizontal(id="personas-preview-greeting-row", classes="h-auto"):
                 yield Static("Greeting:", classes="personas-preview-greeting-label")
                 yield Select(
                     # A single placeholder option: this Textual version's
@@ -141,48 +175,79 @@ class PersonasPreviewPane(Vertical):
                     prompt="Greeting",
                 )
             yield Input(placeholder="Test message...", id="personas-preview-input")
-            with Horizontal(classes="ds-toolbar"):
-                yield Button(
-                    "Test Reply",
-                    id="personas-preview-test-reply",
-                    classes="console-action-secondary",
-                )
-                yield Button(
-                    "Reset",
-                    id="personas-preview-reset",
-                    classes="console-action-subdued",
-                )
-                yield Button(
-                    # task-2232: the one secondary Console CTA, verbatim. The
-                    # handoff stages a draft (suggested prompt, no auto-send),
-                    # so it takes the pair's secondary label - same as the
-                    # inspector's. (It continues the preview chat, but by
-                    # staging, not by starting a live reply.)
-                    "Send to Console draft",
-                    id="personas-preview-open-console",
-                    classes="console-action-secondary",
-                    tooltip="Move this preview conversation into a Console session.",
-                )
-                yield Button(
-                    "Configure",
-                    id="personas-preview-configure",
-                    classes="console-action-subdued",
-                    tooltip="Open Settings > Providers & Models to change which "
-                    "provider answers character chats.",
-                )
+            with Horizontal(
+                id="personas-preview-actions", classes="ds-toolbar h-auto"
+            ):
+                with Horizontal(
+                    id="personas-preview-actions-primary",
+                    classes="personas-preview-action-group w-auto h-1",
+                ):
+                    yield Button(
+                        "Test Reply",
+                        id="personas-preview-test-reply",
+                        classes="console-action-secondary",
+                        compact=True,
+                    )
+                    yield Button(
+                        "Reset",
+                        id="personas-preview-reset",
+                        classes="console-action-subdued",
+                        compact=True,
+                    )
+                with Horizontal(
+                    id="personas-preview-actions-secondary",
+                    classes="personas-preview-action-group w-auto h-1",
+                ):
+                    yield Button(
+                        "To Console",
+                        id="personas-preview-open-console",
+                        classes="console-action-secondary",
+                        tooltip=(
+                            "Copy this preview (up to 6,000 chars) into a "
+                            "Console composer draft without clearing Preview."
+                        ),
+                        compact=True,
+                    )
+                    yield Button(
+                        "Settings",
+                        id="personas-preview-configure",
+                        classes="console-action-subdued",
+                        tooltip="Open Settings > Providers & Models to change which "
+                        "provider answers character chats.",
+                        compact=True,
+                    )
 
     def on_mount(self) -> None:
         self.query_one("#personas-preview-body").display = False
         self.query_one("#personas-preview-greeting-row").display = False
+        self._sync_action_bar_wrap()
+
+    def on_resize(self, event: Resize) -> None:
+        self._sync_action_bar_wrap()
+
+    def _sync_action_bar_wrap(self) -> None:
+        """Wrap preview actions onto two compact rows on narrow terminals (RP-07)."""
+        width = self.content_size.width
+        if width <= 0:
+            return
+        try:
+            bar = self.query_one("#personas-preview-actions", Horizontal)
+        except Exception:
+            return
+        bar.set_class(
+            width < _PREVIEW_ACTIONS_WRAP_BELOW_COLS,
+            "personas-preview-actions-wrapped",
+        )
 
     # ===== Public API =====
 
     def expand(self) -> None:
         """Show the collapsible body."""
         self.query_one("#personas-preview-body").display = True
-        self.query_one(
-            "#personas-preview-toggle", Button
-        ).label = f"▾ {PREVIEW_TOGGLE_LABEL}"
+        self.query_one("#personas-preview-toggle", Button).label = self._toggle_label(
+            True
+        )
+        self._sync_action_bar_wrap()
 
     async def seed_greeting(self, text: str) -> None:
         """Store the greeting and restart the transcript from it.
@@ -208,8 +273,10 @@ class PersonasPreviewPane(Vertical):
         """The greeting a Reset restores (transcript line 0), for state capture."""
         return self._greeting
 
-    def set_speakers(self, *, character: str | None = None) -> None:
-        """Set the character speaker label; empty/None keeps the current label.
+    def set_speakers(
+        self, *, character: str | None = None, user: str | None = None
+    ) -> None:
+        """Set the character and/or user speaker labels; empty/None keeps current.
 
         When the character label changes, already-rendered character lines are
         relabelled too (e.g. a rename mid-conversation), so the transcript never
@@ -217,10 +284,13 @@ class PersonasPreviewPane(Vertical):
 
         Args:
             character: Display name for character/greeting lines (e.g. the card name).
+            user: Display name for user lines (from ``[chat_defaults].user_display_name``).
         """
         old_character = self._character_label
         if character:
             self._character_label = character
+        if user:
+            self._user_label = user
         if character and character != old_character:
             self._relabel_character_lines(old_character, character)
 
@@ -269,7 +339,7 @@ class PersonasPreviewPane(Vertical):
         """Dropdown label: 'Greeting N (default): <~40-char preview>'."""
         preview = " ".join(str(text).split())
         if len(preview) > 40:
-            preview = preview[:39] + "…"
+            preview = preview[:39] + resolve_glyph("…")
         tag = " (default)" if index == 0 else ""
         base = f"Greeting {index + 1}{tag}"
         return f"{base}: {preview}" if preview else base
@@ -383,7 +453,8 @@ class PersonasPreviewPane(Vertical):
 
     # ===== Internals =====
 
-    _ACTION_SPAN = re.compile(r"\*([^*\n]+)\*")
+    # RP-25: match single-asterisk *action* spans without mangling **bold** Markdown.
+    _ACTION_SPAN = re.compile(r"(?<!\*)\*(?!\*)([^*\n]+?)(?<!\*)\*(?!\*)")
 
     def _styled_line(self, line: str) -> Text:
         """Render a transcript line literally, italicizing *action* spans.
@@ -453,10 +524,12 @@ class PersonasPreviewPane(Vertical):
         body = self.query_one("#personas-preview-body")
         body.display = not body.display
         # The toggle doubles as the section header, so it carries the
-        # expand/collapse state (F-039).
-        self.query_one("#personas-preview-toggle", Button).label = (
-            f"▾ {PREVIEW_TOGGLE_LABEL}" if body.display else f"▸ {PREVIEW_TOGGLE_LABEL}"
+        # expand/collapse state (F-039, RP-32).
+        self.query_one("#personas-preview-toggle", Button).label = self._toggle_label(
+            body.display
         )
+        if body.display:
+            self._sync_action_bar_wrap()
 
     def _submit_preview_message(self) -> None:
         """Shared Test Reply path: validate, clear, append, request a reply.

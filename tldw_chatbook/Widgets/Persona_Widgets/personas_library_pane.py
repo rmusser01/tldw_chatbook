@@ -885,15 +885,10 @@ class PersonasLibraryPane(Vertical):
         )
 
     def set_tag_active(self, active: bool) -> None:
-        """Say on the Tag button whether a tag narrows the list.
-
-        The button keeps the one label ``Tag``, so its fit never changes; the
-        tag itself (untrusted text) shows only in the literal border title
-        (frame slice B2a). Dev's button read ``Tag: <tag>``.
-        """
-        self.query_one("#personas-library-tag", Button).tooltip = (
-            _TAG_ON_TOOLTIP if active else _TAG_OFF_TOOLTIP
-        )
+        """Say on the Tag button whether a tag narrows the list (tooltip + class)."""
+        button = self.query_one("#personas-library-tag", Button)
+        button.tooltip = _TAG_ON_TOOLTIP if active else _TAG_OFF_TOOLTIP
+        button.set_class(bool(active), "roleplay-items-tag-active")
 
     @on(Input.Changed, "#personas-library-search")
     def _search_changed(self, event: Input.Changed) -> None:

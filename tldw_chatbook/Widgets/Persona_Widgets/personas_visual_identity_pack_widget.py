@@ -56,7 +56,7 @@ class PersonasVisualIdentityPackWidget(Vertical):
     PersonasVisualIdentityPackWidget #personas-visual-identity-count,
     PersonasVisualIdentityPackWidget #personas-visual-identity-key,
     PersonasVisualIdentityPackWidget #personas-visual-identity-dirty {
-        color: $text-muted;
+        color: $ds-text-muted;
     }
 
     PersonasVisualIdentityPackWidget #personas-visual-identity-filter {
@@ -82,7 +82,7 @@ class PersonasVisualIdentityPackWidget(Vertical):
         min-width: 0;
         margin-left: 1;
         padding: 1;
-        background: $surface;
+        background: $ds-surface-panel;
     }
 
     PersonasVisualIdentityPackWidget #personas-visual-identity-preview-image {
@@ -106,7 +106,7 @@ class PersonasVisualIdentityPackWidget(Vertical):
     }
 
     PersonasVisualIdentityPackWidget #personas-visual-identity-actions Button:focus {
-        outline: heavy $accent;
+        outline: heavy $ds-active-fg;
     }
 
     PersonasVisualIdentityPackWidget.-narrow #personas-visual-identity-preview-image {
@@ -227,7 +227,9 @@ class PersonasVisualIdentityPackWidget(Vertical):
         else:
             self._selected = None
             self._sync_selection_copy()
-            self._replace_preview("Unavailable")
+            self._replace_preview(
+                "No matching expressions" if needle else "No expressions in pack"
+            )
 
     def _select_index(self, index: int) -> None:
         if not (0 <= index < len(self._filtered)):
@@ -253,13 +255,67 @@ class PersonasVisualIdentityPackWidget(Vertical):
         self.query_one("#personas-visual-identity-key", Static).update(
             selected.expression_key if selected is not None else ""
         )
-        disabled = selected is None
-        for action in ("replace", "generate", "clear"):
-            self.query_one(f"#personas-visual-identity-{action}", Button).disabled = (
-                disabled or (self.actor_kind == "persona" and action == "generate")
-            )
-        self.query_one("#personas-visual-identity-generate-all", Button).disabled = (
-            self.actor_kind == "persona" or self.pack is None
+        self._sync_action_controls()
+
+    def _sync_action_controls(self) -> None:
+        busy = self._busy
+        selected_missing = self._selected is None
+        is_persona = self.actor_kind == "persona"
+
+        replace_btn = self.query_one("#personas-visual-identity-replace", Button)
+        replace_btn.disabled = busy is not None or selected_missing
+        replace_btn.tooltip = (
+            "Operation in progress."
+            if busy is not None
+            else ("Select an expression first." if selected_missing else None)
+        )
+
+        clear_btn = self.query_one("#personas-visual-identity-clear", Button)
+        clear_btn.disabled = busy is not None or selected_missing
+        clear_btn.tooltip = (
+            "Operation in progress."
+            if busy is not None
+            else ("Select an expression first." if selected_missing else None)
+        )
+
+        generate_btn = self.query_one("#personas-visual-identity-generate", Button)
+        generate_btn.disabled = busy is not None or selected_missing or is_persona
+        if is_persona:
+            generate_btn.tooltip = "Image generation is available for Characters only."
+        elif busy is not None:
+            generate_btn.tooltip = "Operation in progress."
+        elif selected_missing:
+            generate_btn.tooltip = "Select an expression first."
+        else:
+            generate_btn.tooltip = None
+
+        gen_all_btn = self.query_one("#personas-visual-identity-generate-all", Button)
+        gen_all_btn.disabled = busy is not None or self.pack is None or is_persona
+        if is_persona:
+            gen_all_btn.tooltip = "Image generation is available for Characters only."
+        elif busy is not None:
+            gen_all_btn.tooltip = "Operation in progress."
+        elif self.pack is None:
+            gen_all_btn.tooltip = "No visual pack loaded."
+        else:
+            gen_all_btn.tooltip = None
+
+        save_btn = self.query_one("#personas-visual-identity-save", Button)
+        save_btn.disabled = busy is not None or not self._staged
+        if busy is not None:
+            save_btn.tooltip = "Operation in progress."
+        elif not self._staged:
+            save_btn.tooltip = "Stage at least one change before saving."
+        else:
+            save_btn.tooltip = None
+
+        cancel_btn = self.query_one("#personas-visual-identity-cancel", Button)
+        cancel_btn.display = busy in {"preparing", "generating"} or (
+            busy is None and bool(self._staged)
+        )
+        cancel_btn.disabled = busy == "saving"
+        cancel_btn.tooltip = (
+            "Saving cannot be cancelled." if busy == "saving" else None
         )
 
     def _replace_preview(self, renderable: object) -> None:
@@ -307,10 +363,7 @@ class PersonasVisualIdentityPackWidget(Vertical):
         self.query_one("#personas-visual-identity-dirty", Static).update(
             f"{count} staged {suffix}"
         )
-        self.query_one("#personas-visual-identity-save", Button).disabled = False
-        cancel = self.query_one("#personas-visual-identity-cancel", Button)
-        cancel.disabled = False
-        cancel.display = True
+        self._sync_action_controls()
 
     def set_preparing(self, preparing: bool) -> None:
         """Expose cancellation while candidate/reference work is admitted."""
@@ -331,24 +384,7 @@ class PersonasVisualIdentityPackWidget(Vertical):
         self, busy: Literal["preparing", "generating", "saving"] | None
     ) -> None:
         self._busy = busy
-        selected_missing = self._selected is None
-        for action in ("replace", "generate", "clear"):
-            self.query_one(f"#personas-visual-identity-{action}", Button).disabled = (
-                busy is not None
-                or selected_missing
-                or (self.actor_kind == "persona" and action == "generate")
-            )
-        self.query_one("#personas-visual-identity-generate-all", Button).disabled = (
-            busy is not None or self.pack is None or self.actor_kind == "persona"
-        )
-        self.query_one("#personas-visual-identity-save", Button).disabled = (
-            busy is not None or not self._staged
-        )
-        cancel = self.query_one("#personas-visual-identity-cancel", Button)
-        cancel.display = busy in {"preparing", "generating"} or (
-            busy is None and bool(self._staged)
-        )
-        cancel.disabled = busy == "saving"
+        self._sync_action_controls()
         copy = {
             "preparing": "Preparing reactions…",
             "generating": "Generating reactions…",

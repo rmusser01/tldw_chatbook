@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import re
 
-from textual import on
+from textual import events, on
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.css.query import QueryError
+from textual.events import Resize
 from textual.widgets import Button, Checkbox, Input, ListItem, ListView, Static
 
 from ...Constants import PERSONAS_CONVERSATIONS_PAGE_SIZE
-from ..Console.console_image_viewer_modal import ClickableAvatarBox
+from ..Console.console_image_viewer_modal import (
+    AvatarViewRequested,
+    ClickableAvatarBox,
+)
+from ..glyph_fallback import resolve_glyph
 
 from .personas_messages import ActorPackExportRequested
 from .personas_pane_messages import (
@@ -35,6 +41,48 @@ _NO_SELECTION_DUPLICATE_TOOLTIP = "Select an item to duplicate."
 #: guidance instead of a wall of disabled controls and a false
 #: "Validation: OK". Doubles as the Console readiness line pre-selection.
 _NO_SELECTION_GUIDANCE = "Pick a character or persona to start chatting."
+_ATTACHMENT_GUIDANCE = "Attach via the Attachments tab or Console."
+
+_KIND_DISPLAY_LABELS: dict[str, str] = {
+    "character": "Character",
+    "persona": "Persona",
+    "dictionary": "Chat dictionary",
+    "lore": "Lore book",
+    "prompt": "Prompt",
+}
+
+
+def _format_kind_label(kind: str) -> str:
+    """Return a human-readable label for a selection entity kind."""
+    if not kind:
+        return "-"
+    return _KIND_DISPLAY_LABELS.get(kind, kind.replace("_", " ").capitalize())
+
+
+def _format_snapshot_timestamp(completed_at: str) -> str:
+    """Format an ISO-8601 keyword snapshot timestamp into compact readable copy."""
+    text = str(completed_at or "").strip()
+    if not text:
+        return ""
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    if moment.tzinfo is not None:
+        return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    return moment.strftime("%Y-%m-%d %H:%M")
+
+
+class _FocusableAvatarBox(ClickableAvatarBox):
+    """Keyboard-accessible avatar thumbnail box (Enter/Space opens viewer)."""
+
+    can_focus = True
+
+    def on_key(self, event: events.Key) -> None:
+        if event.key in ("enter", "space"):
+            event.stop()
+            event.prevent_default()
+            self.post_message(AvatarViewRequested())
 
 _ID_SAFE = re.compile(r"[^a-zA-Z0-9_-]")
 
@@ -86,9 +134,18 @@ class PersonasInspectorPane(VerticalScroll):
         max-height: 10;
     }
 
+    PersonasInspectorPane .personas-inspector-avatar-fallback {
+        height: 10;
+    }
+
     PersonasInspectorPane #personas-conversations-list {
         height: auto;
         max-height: 10;
+    }
+
+    PersonasInspectorPane #personas-conversations-snapshot {
+        height: auto;
+        color: $text-muted;
     }
 
     PersonasInspectorPane #personas-readiness-console {
@@ -143,16 +200,12 @@ class PersonasInspectorPane(VerticalScroll):
         height: auto;
     }
 
-    /* F-041: a disabled checkbox must still READ as a checkbox. Textual's
-       base *:disabled:can-focus rule dims it to 0.7 and the stock toggle
-       glyph box is panel-on-panel (a dark gap in the rail). Keep the label
-       dimmed per the ds disabled idiom, restore full opacity, and give the
-       glyph box a visible surface. ($text-disabled/$surface are the theme
-       variables the ds-text-disabled/ds-surface-raised tokens alias; widget
-       DEFAULT_CSS cannot see bundle-scoped ds-* names.) */
+    /* F-041 / RP-33: a disabled checkbox must remain readable (AA-large)
+       instead of falling under 4.5:1 on $text-disabled. build_css resolves
+       $ds-text-disabled-readable to $text-muted in the consolidated sheet. */
     PersonasInspectorPane #personas-export-include-tts:disabled {
         opacity: 100%;
-        color: $text-disabled;
+        color: $ds-text-disabled-readable;
     }
 
     PersonasInspectorPane #personas-export-include-tts:disabled .toggle--button {
@@ -192,6 +245,9 @@ class PersonasInspectorPane(VerticalScroll):
         self._actor_pack_revision: int | None = None
         self._actor_pack_eligible = False
         self._actor_pack_reason: str | None = None
+        self._conversation_snapshot_text = ""
+        self._avatar_natural_cols: int | None = None
+        self._attachment_count: int | None = None
 
     def set_card_actions_visible(self, visible: bool) -> None:
         """Retain whether card-level actions belong in the current center view.
@@ -226,43 +282,9 @@ class PersonasInspectorPane(VerticalScroll):
         # TASK-34400: the selected name is untrusted text; never parse markup.
         yield Static("Selected: none", id="personas-selected-name", markup=False)
         yield Static("Type: -", id="personas-selected-kind")
-        # Portrait of the selected character. A roleplay user identifies a
-        # character by its picture at least as much as by its name, and the
-        # inspector previously showed every attribute EXCEPT the portrait.
-        yield ClickableAvatarBox(id="personas-inspector-avatar-thumb")
-        # F-031: everything below the portrait is hidden until there is a
-        # selection - pre-selection the inspector is just the summary lines
-        # plus one plain guidance line (the readiness Static below), not a
-        # false "Validation: OK", dangling section headers, and dead buttons.
-        validation = Static(
-            "Validation: OK", id="personas-validation-summary", markup=False
-        )
-        validation.display = False
-        yield validation
-        # Read-only policy-rules summary (workspace-assistant-defaults
-        # Task 11): hidden until a persona is selected, same kind-gated
-        # rendering idiom as the conversations section below.
-        policy_summary = Static(
-            "Tool policy: no rules", id="personas-policy-rules-summary", markup=False
-        )
-        policy_summary.display = False
-        yield policy_summary
-        conversations_header = Static(
-            "Conversations",
-            id="personas-conversations-header",
-            classes="destination-section",
-        )
-        conversations_header.display = False
-        yield conversations_header
-        conversations_search = Input(
-            placeholder="Search this character's chats",
-            id="personas-conversations-search",
-        )
-        conversations_search.display = False
-        yield conversations_search
-        conversations_list = ListView(id="personas-conversations-list")
-        conversations_list.display = False
-        yield conversations_list
+        # RP-14: CTA-first priority — readiness and primary actions sit ABOVE
+        # the 10-line portrait and conversations list so Chat now / Send to
+        # Console draft stay above the fold at 120x40 and 80x24.
         readiness_header = Static(
             "Readiness",
             id="personas-readiness-header",
@@ -343,8 +365,54 @@ class PersonasInspectorPane(VerticalScroll):
                 classes="console-action-subdued personas-destructive",
                 tooltip=_NO_SELECTION_DELETE_TOOLTIP,
             )
+        # Portrait of the selected character (RP-12/RP-14: keyboard focusable
+        # and dynamically fitted to pane width below primary actions).
+        avatar_box = _FocusableAvatarBox(id="personas-inspector-avatar-thumb")
+        avatar_box.tooltip = "View full-size portrait (Enter/Space)"
+        yield avatar_box
+        # F-031: everything below the portrait is hidden until there is a
+        # selection - pre-selection the inspector is just the summary lines
+        # plus one plain guidance line, not a false "Validation: OK" or dead buttons.
+        validation = Static(
+            "Validation: OK", id="personas-validation-summary", markup=False
+        )
+        validation.display = False
+        yield validation
+        # Read-only policy-rules summary (workspace-assistant-defaults
+        # Task 11): hidden until a persona is selected, same kind-gated
+        # rendering idiom as the conversations section below.
+        policy_summary = Static(
+            "Tool policy: no rules", id="personas-policy-rules-summary", markup=False
+        )
+        policy_summary.display = False
+        yield policy_summary
+        conversations_header = Static(
+            "Conversations",
+            id="personas-conversations-header",
+            classes="destination-section",
+        )
+        conversations_header.display = False
+        yield conversations_header
+        conversations_snapshot = Static(
+            "",
+            id="personas-conversations-snapshot",
+            markup=False,
+        )
+        conversations_snapshot.display = False
+        yield conversations_snapshot
+        conversations_search = Input(
+            placeholder="Search this character's chats",
+            id="personas-conversations-search",
+        )
+        conversations_search.display = False
+        yield conversations_search
+        conversations_list = ListView(id="personas-conversations-list")
+        conversations_list.display = False
+        yield conversations_list
 
-        with Vertical(id="personas-independent-buddy-actions"):
+        buddy_actions = Vertical(id="personas-independent-buddy-actions")
+        buddy_actions.display = False
+        with buddy_actions:
             yield Button(
                 "Manage Buddy",
                 id="personas-buddy-use",
@@ -403,9 +471,15 @@ class PersonasInspectorPane(VerticalScroll):
         self._actor_pack_revision = None
         self._actor_pack_eligible = False
         self._actor_pack_reason = None
+        self._conversation_snapshot_text = ""
+        self._attachment_count = None
+        self.query_one("#personas-conversations-snapshot", Static).update("")
+        self.query_one("#personas-conversations-snapshot", Static).display = False
         self.query_one("#personas-export-include-tts", Checkbox).value = False
         self.query_one("#personas-selected-name", Static).update(f"Selected: {name}")
-        self.query_one("#personas-selected-kind", Static).update(f"Type: {kind}")
+        self.query_one("#personas-selected-kind", Static).update(
+            f"Type: {_format_kind_label(kind)}"
+        )
         self._apply_action_state()
 
     async def clear_selection(self) -> None:
@@ -424,6 +498,10 @@ class PersonasInspectorPane(VerticalScroll):
         self._actor_pack_revision = None
         self._actor_pack_eligible = False
         self._actor_pack_reason = None
+        self._conversation_snapshot_text = ""
+        self._attachment_count = None
+        self.query_one("#personas-conversations-snapshot", Static).update("")
+        self.query_one("#personas-conversations-snapshot", Static).display = False
         self.query_one("#personas-export-include-tts", Checkbox).value = False
         self.set_console_actions_enabled(False, reason="select an item")
         self.query_one("#personas-selected-name", Static).update("Selected: none")
@@ -442,6 +520,11 @@ class PersonasInspectorPane(VerticalScroll):
 
     def set_unsaved(self, is_unsaved: bool) -> None:
         self._is_unsaved = is_unsaved
+        self._apply_action_state()
+
+    def set_attachment_count(self, count: int | None) -> None:
+        """Record attached conversation count for dictionary/lore readiness."""
+        self._attachment_count = None if count is None else max(0, int(count))
         self._apply_action_state()
 
     def set_buddy_status(
@@ -533,10 +616,26 @@ class PersonasInspectorPane(VerticalScroll):
         self._provider_block_reason = provider_block_reason if enabled else None
         self._apply_action_state()
 
-    def show_validation(self, errors: tuple[str, ...]) -> None:
+    def show_validation(
+        self,
+        errors: tuple[str, ...],
+        *,
+        summary_text: str | None = None,
+        valid_count: int | None = None,
+        invalid_count: int | None = None,
+    ) -> None:
         summary = self.query_one("#personas-validation-summary", Static)
         if errors:
             summary.update("Validation errors:\n" + "\n".join(errors))
+        elif summary_text:
+            summary.update(f"Validation: {summary_text}")
+        elif valid_count is not None or invalid_count is not None:
+            valid = max(0, int(valid_count or 0))
+            invalid = max(0, int(invalid_count or 0))
+            if invalid:
+                summary.update(f"Validation: {valid} valid, {invalid} invalid")
+            else:
+                summary.update(f"Validation: {valid} valid")
         else:
             summary.update("Validation: OK")
 
@@ -566,8 +665,9 @@ class PersonasInspectorPane(VerticalScroll):
                 if rule.get("max_calls_per_turn") is not None:
                     extras.append(f"cap {rule['max_calls_per_turn']}")
                 suffix = f" ({', '.join(extras)})" if extras else ""
+                arrow = resolve_glyph("→")
                 lines.append(
-                    f"{rule.get('rule_kind')}: {rule.get('rule_name')} → {verb}{suffix}"
+                    f"{rule.get('rule_kind')}: {rule.get('rule_name')} {arrow} {verb}{suffix}"
                 )
             summary = "\n".join(lines)
         try:
@@ -968,6 +1068,11 @@ class PersonasInspectorPane(VerticalScroll):
         makes sure nothing pushed early is dropped.
         """
         self.call_after_refresh(self._apply_action_state)
+        self.call_after_refresh(self._sync_avatar_width)
+
+    def on_resize(self, event: Resize) -> None:
+        """Fit the portrait thumbnail box dynamically to the inspector width."""
+        self._sync_avatar_width()
 
     def _apply_action_state(self) -> None:
         selected = self._has_selection
@@ -1001,22 +1106,39 @@ class PersonasInspectorPane(VerticalScroll):
             "#personas-conversations-header", Static
         ).display = conversations_visible
         self.query_one(
+            "#personas-conversations-snapshot", Static
+        ).display = conversations_visible and bool(self._conversation_snapshot_text)
+        self.query_one(
             "#personas-conversations-list", ListView
         ).display = conversations_visible
         self.query_one(
             "#personas-conversations-search", Input
         ).display = conversations_visible
         readiness = self.query_one("#personas-readiness-console", Static)
-        # F-032: readiness speaks in intent (what to do next), not app
-        # topology ("Console blocked: ..."). The per-intent gating is
-        # unchanged - only the copy moved.
+        # F-032 / RP-27: readiness speaks in intent for the active kind.
         if not selected:
             readiness.update(_NO_SELECTION_GUIDANCE)
+        elif kind not in _CONSOLE_ACTION_APPLICABLE_KINDS:
+            if unsaved:
+                readiness.update("Save or discard your edits.")
+            elif self._attachment_count is not None:
+                if self._attachment_count == 0:
+                    readiness.update(f"Not attached yet. {_ATTACHMENT_GUIDANCE}")
+                else:
+                    noun = (
+                        "conversation"
+                        if self._attachment_count == 1
+                        else "conversations"
+                    )
+                    readiness.update(
+                        f"Attached to {self._attachment_count} {noun}. "
+                        f"{_ATTACHMENT_GUIDANCE}"
+                    )
+            else:
+                readiness.update(_ATTACHMENT_GUIDANCE)
         elif not self._console_actions_enabled:
             if unsaved:
                 readiness.update("Save or discard your edits to chat in Console.")
-            elif kind not in _CONSOLE_ACTION_APPLICABLE_KINDS:
-                readiness.update("Console chat is for characters and personas.")
             else:
                 reason = self._console_action_block_reason or "unavailable"
                 # task-2232: the gate closed blocks BOTH CTAs, so the copy
@@ -1146,19 +1268,45 @@ class PersonasInspectorPane(VerticalScroll):
         delete_button.disabled = not selected
         delete_button.tooltip = None if selected else _NO_SELECTION_DELETE_TOOLTIP
 
+        buddy_actions = self.query_one("#personas-independent-buddy-actions", Vertical)
+        buddy_visible = (
+            selected and kind in _CONSOLE_ACTION_APPLICABLE_KINDS
+        ) or (not selected and self._buddy_enabled)
+        buddy_actions.display = buddy_visible
         manage = self.query_one("#personas-buddy-use", Button)
-        manage.display = True
+        manage.display = buddy_visible
         manage.disabled = False
         manage.tooltip = "Manage independent Buddy artwork, Follow and Persona."
-        for button_id, enabled in (
-            ("personas-buddy-show", not self._buddy_enabled or not self._buddy_open),
-            ("personas-buddy-close", self._buddy_enabled and self._buddy_open),
-            ("personas-buddy-disable", self._buddy_enabled),
-        ):
+        show_enabled = not self._buddy_enabled or not self._buddy_open
+        close_enabled = self._buddy_enabled and self._buddy_open
+        disable_enabled = self._buddy_enabled
+        buddy_states = (
+            (
+                "personas-buddy-show",
+                show_enabled,
+                "Show the independent Buddy.",
+                "Buddy is already visible.",
+            ),
+            (
+                "personas-buddy-close",
+                close_enabled,
+                "Close the independent Buddy window.",
+                "Buddy is already closed."
+                if self._buddy_enabled
+                else "Buddy is already disabled.",
+            ),
+            (
+                "personas-buddy-disable",
+                disable_enabled,
+                "Disable the independent Buddy.",
+                "Buddy is already disabled.",
+            ),
+        )
+        for button_id, enabled, enabled_tip, disabled_tip in buddy_states:
             button = self.query_one(f"#{button_id}", Button)
-            button.display = True
+            button.display = buddy_visible
             button.disabled = not enabled
-            button.tooltip = "Controls the current independent Buddy."
+            button.tooltip = enabled_tip if enabled else disabled_tip
 
     @on(Button.Pressed, ".persona-buddy-action")
     def _buddy_action_pressed(self, event: Button.Pressed) -> None:
@@ -1194,6 +1342,28 @@ class PersonasInspectorPane(VerticalScroll):
             )
         )
 
+    def _avatar_fit_cols(self) -> int:
+        """Fit the portrait box width to the current pane width (RP-14)."""
+        inner = self.content_size.width
+        return min(_THUMB_BOX_COLS, inner) if inner > 0 else _THUMB_BOX_COLS
+
+    def _sync_avatar_width(self) -> None:
+        """Keep the portrait container and mounted thumbnail within pane width."""
+        try:
+            holder = self.query_one("#personas-inspector-avatar-thumb", Container)
+        except QueryError:
+            return
+        fit_cols = self._avatar_fit_cols()
+        # ds-runtime: dynamically fit portrait thumbnail to current pane inner width.
+        holder.styles.max_width = fit_cols
+        for child in holder.children:
+            if isinstance(child, Static):
+                natural = self._avatar_natural_cols or _THUMB_BOX_COLS
+                target = min(natural, fit_cols)
+                if target < natural:
+                    # ds-runtime: clamp portrait width to narrow pane without clipping.
+                    child.set_styles(width=target)
+
     def set_avatar_thumbnail(self, renderable: object | None) -> None:
         """Mount a prepared portrait renderable, or clear the box.
 
@@ -1212,8 +1382,12 @@ class PersonasInspectorPane(VerticalScroll):
         except Exception:
             return
         holder.remove_children()
+        self._avatar_natural_cols = None
         if renderable is None:
             return
+        fit_cols = self._avatar_fit_cols()
+        # ds-runtime: dynamically fit portrait thumbnail to current pane inner width.
+        holder.styles.max_width = fit_cols
         from textual.widget import Widget as _W
 
         if isinstance(renderable, _W):
@@ -1228,15 +1402,18 @@ class PersonasInspectorPane(VerticalScroll):
         thumb = Static(renderable)
         grid_size = explicit_cell_size(renderable)
         if grid_size is not None:
-            # ds-runtime: match the rendered image cell grid.
-            thumb.set_styles(width=grid_size[0], height=grid_size[1])
+            self._avatar_natural_cols = grid_size[0]
+            # ds-runtime: match the rendered image cell grid within pane width.
+            thumb.set_styles(width=min(grid_size[0], fit_cols), height=grid_size[1])
         else:
             # Per explicit_cell_size's documented contract, fall back to the
             # box dimensions when the grid can't be read (e.g. rich_pixels
             # Pixels, which is baked for the box anyway) - same fallback as
             # ChatScreen._build_character_avatar_widget.
-            thumb.add_class("w-24")
-            thumb.add_class("h-10")
+            self._avatar_natural_cols = _THUMB_BOX_COLS
+            thumb.add_class("personas-inspector-avatar-fallback")
+            # ds-runtime: fit fallback portrait box to current pane width.
+            thumb.set_styles(width=fit_cols)
         holder.mount(thumb)
 
     @on(ListView.Selected, "#personas-conversations-list")
@@ -1275,7 +1452,15 @@ class PersonasInspectorPane(VerticalScroll):
         raise ValueError("conversation row is not rendered")
 
     def set_conversation_snapshot(self, completed_at: str) -> None:
-        """Label Keyword results with the ready corpus's captured completion time."""
-        self.query_one("#personas-conversations-header", Static).update(
-            f"Keyword snapshot: {completed_at}"
+        """Label Keyword results on a dedicated sub-line without overwriting the header."""
+        formatted = _format_snapshot_timestamp(completed_at)
+        self._conversation_snapshot_text = (
+            f"Keyword snapshot: {formatted}" if formatted else ""
+        )
+        snapshot = self.query_one("#personas-conversations-snapshot", Static)
+        snapshot.update(self._conversation_snapshot_text)
+        snapshot.display = (
+            bool(self._conversation_snapshot_text)
+            and self._has_selection
+            and self._selected_kind == "character"
         )
