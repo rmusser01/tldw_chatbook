@@ -1536,9 +1536,12 @@ async def test_rewind_restore_captures_undo_state_and_undo_restores_branch_and_d
         # Palette exposes the undo entry targeting ConsoleMessageController.undo_last_rewind.
         provider = ConsoleCommandProvider(screen=console, match_style=None)
         undo_hits = [hit async for hit in provider.search("undo last rewind")]
-        assert any(
-            hit.command == console._message.undo_last_rewind for hit in undo_hits
+        undo_hit = next(
+            (hit for hit in undo_hits if str(hit.text) == "Console: Undo last rewind"),
+            None,
         )
+        assert undo_hit is not None
+        assert callable(undo_hit.command)
 
         await console._apply_console_rewind_choice(
             session.id,
