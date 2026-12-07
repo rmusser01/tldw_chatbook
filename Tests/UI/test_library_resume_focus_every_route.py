@@ -606,6 +606,28 @@ _ENTER_MOVES_TO = {
 _GROUPS = (0, 1, 2, 3)
 
 
+def _route_settled(screen) -> bool:
+    """The selected route has finished arriving: nothing left to land focus.
+
+    A route's arrival can still be landing after its row is selected: its
+    page load (a worker) restores focus when it ends -- Prompts its sort
+    control, Notes its filter -- and Media owes the rail press its first-row
+    landing (TASK-43528), which an empty page hands to the list entry, which
+    lands Import. Clearing focus before those ran let one land afterwards,
+    and ``_clear_focus`` failed closed (TASK-45086). So: no list entry
+    armed, no worker running, no canvas holding a follow-up for its
+    recompose.
+    """
+    if screen._library_pending_list_entry_focus:
+        return False
+    if any(not worker.is_finished for worker in screen.workers):
+        return False
+    return not any(
+        getattr(node, "has_pending_recompose_callback", False)
+        for node in screen.walk_children()
+    )
+
+
 def _declares(row: str, widget_id: str | None) -> bool:
     if not widget_id:
         return False
@@ -688,6 +710,11 @@ async def _walk_routes(tmp_path, monkeypatch, group: int) -> list[str]:
                         "the current Prompts page and its focus restore to settle",
                     )
                 # Let its queued native focus write run before clearing focus.
+                await _until(
+                    pilot,
+                    lambda: _route_settled(screen),
+                    lambda row=row: f"{row or '(hub)'}: its arrival to settle",
+                )
                 await pilot.pause()
                 screen._disarm_library_list_entry_focus()
                 await _clear_focus(screen, pilot)
