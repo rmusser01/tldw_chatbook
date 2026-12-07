@@ -161,3 +161,136 @@ def test_a_compaction_that_raises_is_logged_by_type_and_reported() -> None:
     (line,) = [text for text in logged if "/compact failed" in text]
     assert "exception_type=RuntimeError" in line
     assert "sk-secret-detail" not in line
+
+
+def test_interactive_compact_opens_preview_modal_and_cancel_skips_model_call() -> None:
+    from tldw_chatbook.Chat.console_context_compaction import ManualSummaryPreview
+    from tldw_chatbook.UI.Console_Modules.compact_command import run_compact_command
+    from tldw_chatbook.Widgets.Console.console_summarize_preview_modal import (
+        ConsoleSummarizePreviewModal,
+    )
+
+    preview = ManualSummaryPreview(
+        from_here=False,
+        turns_summarized=4,
+        turns_retained=2,
+        before_tokens=8_000,
+        after_tokens=1_500,
+        output_cap=1_000,
+    )
+    pushed: list[object] = []
+
+    class _InteractiveScreen(_Screen):
+        def __init__(self, controller: _Controller) -> None:
+            super().__init__(controller)
+
+            async def _push_wait(modal):
+                pushed.append(modal)
+                return None
+
+            self.app_instance = type("App", (), {"push_screen_wait": staticmethod(_push_wait)})()
+
+    screen = _InteractiveScreen(_Controller((True, "Conversation memory updated.")))
+
+    async def _preview(_session_id: str) -> ManualSummaryPreview:
+        return preview
+
+    result = asyncio.run(
+        run_compact_command(
+            screen,
+            origin=CommandOrigin(screen, "session-1"),
+            preview_compact=_preview,
+        )
+    )
+
+    assert result is False
+    assert len(pushed) == 1
+    assert isinstance(pushed[0], ConsoleSummarizePreviewModal)
+    assert screen.controller.calls == []
+    assert screen.rows == []
+
+
+def test_interactive_compact_confirm_forwards_focus_and_immediate_bypasses_modal() -> None:
+    from tldw_chatbook.Chat.console_context_compaction import ManualSummaryPreview
+    from tldw_chatbook.UI.Console_Modules.compact_command import run_compact_command
+
+    preview = ManualSummaryPreview(
+        from_here=False,
+        turns_summarized=3,
+        turns_retained=1,
+        before_tokens=5_000,
+        after_tokens=1_200,
+        output_cap=800,
+    )
+    pushed: list[object] = []
+
+    class _FocusController(_Controller):
+        def __init__(self) -> None:
+            super().__init__((True, "Conversation memory updated."))
+            self.focus_calls: list[tuple[str, str]] = []
+            self.store = type(
+                "Store",
+                (),
+                {
+                    "active_session_id": "session-1",
+                    "active_path_message_ids": staticmethod(lambda _sid: ["m1", "m2"]),
+                    "get_message": staticmethod(
+                        lambda mid: type(
+                            "Msg",
+                            (),
+                            {
+                                "id": mid,
+                                "role": "user",
+                                "persisted_message_id": f"db-{mid}",
+                            },
+                        )()
+                    ),
+                },
+            )()
+
+        async def preview_summarize(self, message_id: str, *, from_here: bool):
+            assert message_id == "m2"
+            assert from_here is False
+            return preview
+
+        async def summarize_up_to(self, message_id: str, *, focus: str = ""):
+            self.focus_calls.append((message_id, focus))
+            return type("Submit", (), {"accepted": True, "visible_copy": ""})()
+
+    class _InteractiveScreen(_Screen):
+        def __init__(self, controller: _FocusController, modal_reply: str | None) -> None:
+            super().__init__(controller)
+
+            async def _push_wait(modal):
+                pushed.append(modal)
+                return modal_reply
+
+            self.app_instance = type("App", (), {"push_screen_wait": staticmethod(_push_wait)})()
+
+    controller = _FocusController()
+    screen = _InteractiveScreen(controller, "API contracts")
+    assert (
+        asyncio.run(
+            run_compact_command(screen, origin=CommandOrigin(screen, "session-1"))
+        )
+        is True
+    )
+    assert len(pushed) == 1
+    assert controller.focus_calls == [("m2", "API contracts")]
+    assert controller.calls == []
+    assert screen.rows == [("Conversation memory updated.", "session-1")]
+
+    # --now bypasses the preview modal and runs compact_context_now directly.
+    pushed.clear()
+    assert (
+        asyncio.run(
+            run_compact_command(
+                screen,
+                origin=CommandOrigin(screen, "session-1"),
+                args="--now",
+            )
+        )
+        is True
+    )
+    assert pushed == []
+    assert controller.calls == ["session-1"]

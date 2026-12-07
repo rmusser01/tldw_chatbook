@@ -683,6 +683,7 @@ class ConsoleLeftRail(Vertical):
     def on_mount(self) -> None:
         """Allocate from the first complete mounted geometry snapshot."""
 
+        self._sync_terminal_button()
         self.sync_model_recovery(
             session_id=self._settings_session_id,
             failures=self._settings_persistence_failures,
@@ -693,6 +694,81 @@ class ConsoleLeftRail(Vertical):
         if self._open_agent_progress is not None:
             self._sync_progress_count()
             self._progress_timer = self.set_interval(0.5, self._sync_progress_count)
+
+    def _raw_cli_permitted(self) -> bool:
+        """Return whether Console Terminal (raw CLI) access is currently permitted."""
+
+        try:
+            screen = self.screen
+        except Exception:
+            return False
+        try:
+            owner = screen.app_instance
+        except AttributeError:
+            try:
+                owner = self.app
+            except Exception:
+                return False
+        if owner is None:
+            return False
+        try:
+            manager = owner.terminal_session_manager
+        except AttributeError:
+            manager = None
+        if manager is not None:
+            try:
+                return manager.permitted is True
+            except Exception:
+                return False
+        try:
+            config = owner.app_config
+        except AttributeError:
+            return False
+        console_cfg = config.get("console") if isinstance(config, Mapping) else None
+        return isinstance(console_cfg, Mapping) and console_cfg.get("raw_cli_permitted") is True
+
+    def _sync_terminal_button(self) -> None:
+        """Reflect whether Console Terminal access is unlocked or locked (F-18)."""
+
+        try:
+            button = self.query_one("#console-terminal-open", Button)
+        except (NoMatches, QueryError):
+            return
+        permitted = self._raw_cli_permitted()
+        label = "Terminal" if permitted else "Terminal (locked)"
+        if str(button.label) != label:
+            button.label = label
+        button.tooltip = (
+            "Open Console terminal"
+            if permitted
+            else "Terminal access is disabled — click to open Settings ▸ Privacy & Security"
+        )
+
+    def _has_active_character_at_compose(
+        self, character_state: ConsoleCharacterContextState
+    ) -> bool:
+        """Return whether the initial rail render has an active character/persona."""
+
+        if self._character_context_controller is not None and any(
+            group.is_current for group in character_state.groups
+        ):
+            return True
+        name = (self._character_avatar_name or "").strip()
+        return bool(name and name != "Roleplay character")
+
+    def _sync_character_reaction_button(self, *, has_character: bool) -> None:
+        """Enable or disable the Reaction picker action based on active actor scope."""
+
+        try:
+            button = self.query_one("#console-character-reaction-open", Button)
+        except (NoMatches, QueryError):
+            return
+        button.disabled = not has_character
+        button.tooltip = (
+            "Choose or clear a reaction"
+            if has_character
+            else "Choose a local Character or Persona first"
+        )
 
     @staticmethod
     def _default_recovery_copy(state: ConsoleDefaultDurabilityState) -> str:
@@ -1814,10 +1890,8 @@ class ConsoleLeftRail(Vertical):
             manual_label: The manual reaction's label, or None when automatic.
         """
 
-        name_copy = Text(
-            sanitize_character_display_label(name, max_characters=180)
-            or "No character in this chat"
-        )
+        sanitized_name = sanitize_character_display_label(name, max_characters=180)
+        name_copy = Text(sanitized_name or "No character in this chat")
         for selector, copy in (
             ("#console-character-name", name_copy),
             ("#console-character-reaction-state", _reaction_caption(manual_label)),
@@ -1831,6 +1905,7 @@ class ConsoleLeftRail(Vertical):
                 # displayed; its new copy needs no layout. The painter's
                 # first write of a session lands on its first send.
                 widget.update(copy, layout=widget.display)
+        self._sync_character_reaction_button(has_character=bool(sanitized_name))
 
     @staticmethod
     def character_avatar_spec_is_blank(spec: dict | None) -> bool:
@@ -2411,12 +2486,19 @@ class ConsoleLeftRail(Vertical):
         fleet_summary.styles.display = "block" if self._fleet_line else "none"
         yield fleet_summary
 
-        yield Button(
-            "Terminal",
+        terminal_permitted = self._raw_cli_permitted()
+        terminal_button = Button(
+            "Terminal" if terminal_permitted else "Terminal (locked)",
             id="console-terminal-open",
             classes="console-pinned-terminal-action",
             compact=True,
         )
+        terminal_button.tooltip = (
+            "Open Console terminal"
+            if terminal_permitted
+            else "Terminal access is disabled — click to open Settings ▸ Privacy & Security"
+        )
+        yield terminal_button
 
         with _ContextOuterBody(
             owner=self,
@@ -2566,13 +2648,21 @@ class ConsoleLeftRail(Vertical):
             )
             reaction_state.styles.text_wrap = "nowrap"
             reaction_state.styles.text_overflow = "ellipsis"
+            has_character = self._has_active_character_at_compose(character_state)
             reaction_button = Button(
                 "Reaction…",
                 id="console-character-reaction-open",
                 classes="console-workspace-action",
                 compact=True,
+                disabled=not has_character,
             )
-            reaction_button.tooltip = "Choose or clear a reaction"
+            reaction_button.tooltip = (
+                "Choose or clear a reaction"
+                if has_character
+                else "Choose a local Character or Persona first"
+            )
+            portrait_radio = PortraitRadio()
+            portrait_radio.display = has_character and self._show_character_avatar
             if self._character_context_controller is not None:
                 character_content: Widget = Vertical(
                     # Avatar painting is independent of the browser's data
@@ -2581,7 +2671,7 @@ class ConsoleLeftRail(Vertical):
                     character_identity,
                     avatar_frame,
                     character_name,
-                    PortraitRadio(),
+                    portrait_radio,
                     reaction_state,
                     reaction_button,
                     ConsoleCharacterContext(
@@ -2593,7 +2683,7 @@ class ConsoleLeftRail(Vertical):
                 character_content = Vertical(
                     avatar_frame,
                     character_name,
-                    PortraitRadio(),
+                    portrait_radio,
                     reaction_state,
                     reaction_button,
                     Static("No character chats yet", markup=False),
@@ -3044,6 +3134,7 @@ class ConsoleLeftRail(Vertical):
             section_open = bool(getattr(rail_state, f"{section_id}_open", True))
             self.apply_section_open(section_id, section_open)
         self._rail_state = rail_state
+        self._sync_terminal_button()
         self.request_allocation_reconcile()
 
     def apply_section_open(self, section_id: str, section_open: bool) -> None:

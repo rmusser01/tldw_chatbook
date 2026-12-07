@@ -45,6 +45,9 @@ from tldw_chatbook.Widgets.Console.console_style_picker_modal import (
     DETAIL_STATIC_ID,
     EMPTY_STORE_COPY,
     FILTER_INPUT_ID,
+    FOOTER_HINT_COPY,
+    HINT_STATIC_ID,
+    ROW_CLASS,
     ROW_ID_PREFIX,
     ConsoleStylePickerModal,
     format_style_preview,
@@ -676,3 +679,37 @@ async def test_style_picker_escape_leaves_draft_untouched():
 
         assert len(host.screen_stack) == baseline_depth
         assert composer.draft_text() == "/generate-image a red dragon"
+
+
+@pytest.mark.asyncio
+async def test_style_picker_footer_hint_and_scroll_visible_on_highlight(monkeypatch):
+    monkeypatch.setattr(
+        picker_module,
+        "get_all_templates",
+        lambda: BUILTIN_TEMPLATES,
+        raising=False,
+    )
+    app = ModalHarness()
+    scrolled: list[str] = []
+    orig_scroll = Button.scroll_visible
+
+    def track_scroll(self, *args, **kwargs):
+        if self.has_class(ROW_CLASS):
+            scrolled.append(self.id or "")
+        return orig_scroll(self, *args, **kwargs)
+
+    monkeypatch.setattr(Button, "scroll_visible", track_scroll)
+
+    async with app.run_test(size=(100, 20)) as pilot:
+        await app.push_screen(ConsoleStylePickerModal(), callback=app.capture)
+        await pilot.pause()
+
+        hint = app.screen.query_one(f"#{HINT_STATIC_ID}", Static)
+        assert str(hint.renderable) == FOOTER_HINT_COPY
+        scrolled.clear()
+
+        for _ in range(8):
+            await pilot.press("down")
+        await pilot.pause()
+
+    assert len(scrolled) >= 8

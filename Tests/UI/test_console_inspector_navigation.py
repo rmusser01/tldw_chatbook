@@ -576,6 +576,13 @@ async def test_n_and_p_are_rail_local_no_wrap_and_editable_input_keeps_printable
             description="focused Inspector outer body",
         )
         assert "underline" in str(collapse.styles.text_style)
+        env_toggle = rail.query_one("#console-inspector-section-environment-toggle")
+        await pilot.press("n")
+        await _wait_for_right_rail_condition(
+            pilot,
+            lambda: pilot.app.focused is env_toggle,
+            description="next navigation to Environment",
+        )
         await pilot.press("n")
         external_header = sources.parent.children[0]
         await _wait_for_right_rail_condition(
@@ -589,8 +596,14 @@ async def test_n_and_p_are_rail_local_no_wrap_and_editable_input_keeps_printable
         assert "underline" in str(external_header.styles.text_style)
 
         await pilot.press("p")
+        await _wait_for_right_rail_condition(
+            pilot,
+            lambda: pilot.app.focused is env_toggle,
+            description="previous navigation back to Environment",
+        )
+        await pilot.press("p")
         await pilot.pause()
-        assert pilot.app.focused is sources.viewport
+        assert pilot.app.focused is env_toggle
 
         editor = Input(id="inspector-editable")
         await sources.viewport.mount(editor)
@@ -607,7 +620,7 @@ async def test_n_and_p_are_rail_local_no_wrap_and_editable_input_keeps_printable
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "key,boundary_selector", (("p", "sources"), ("n", "live-work"))
+    "key,boundary_selector", (("p", "environment"), ("n", "live-work"))
 )
 async def test_no_wrap_navigation_consumes_bubbled_key_before_screen_barge_in(
     key: str,
@@ -615,19 +628,23 @@ async def test_no_wrap_navigation_consumes_bubbled_key_before_screen_barge_in(
 ):
     async with make_console_pilot(size=(160, 45)) as pilot:
         rail = await _open_inspector(pilot)
-        section = rail.query_one(
-            f"#console-bounded-section-{boundary_selector}", ConsoleBoundedSection
-        )
-        await _overflow(section)
+        if boundary_selector == "environment":
+            anchor = rail.query_one("#console-inspector-section-environment-toggle")
+        else:
+            section = rail.query_one(
+                f"#console-bounded-section-{boundary_selector}", ConsoleBoundedSection
+            )
+            await _overflow(section)
+            await _wait_for_right_rail_condition(
+                pilot,
+                lambda: section.viewport.can_focus,
+                description=f"overflowing {boundary_selector} no-wrap anchor",
+            )
+            anchor = section.viewport
+        anchor.focus()
         await _wait_for_right_rail_condition(
             pilot,
-            lambda: section.viewport.can_focus,
-            description=f"overflowing {boundary_selector} no-wrap anchor",
-        )
-        section.viewport.focus()
-        await _wait_for_right_rail_condition(
-            pilot,
-            lambda: pilot.app.focused is section.viewport,
+            lambda: pilot.app.focused is anchor,
             description=f"focused {boundary_selector} no-wrap anchor",
         )
 
@@ -639,11 +656,11 @@ async def test_no_wrap_navigation_consumes_bubbled_key_before_screen_barge_in(
             ),
         )
         bubbled_key = events.Key(key, key)
-        assert section.viewport.post_message(bubbled_key)
+        assert anchor.post_message(bubbled_key)
         await pilot.pause()
         await pilot.pause()
 
-        assert pilot.app.focused is section.viewport
+        assert pilot.app.focused is anchor
         assert barge_keys == []
         assert bubbled_key._stop_propagation is True
         assert bubbled_key._no_default_action is True
@@ -746,7 +763,8 @@ async def test_navigation_focuses_overflow_viewport_contains_header_and_preserve
         tray_display = tray.display
         section_display = sources.display
 
-        outer.focus()
+        env_toggle = rail.query_one("#console-inspector-section-environment-toggle")
+        env_toggle.focus()
         await pilot.press("n")
         header = sources.parent.children[0]
         await _wait_for_right_rail_condition(
@@ -797,11 +815,12 @@ async def test_navigation_header_stays_revealed_when_focus_lands_after_the_revea
             "#console-bounded-section-sources", ConsoleBoundedSection
         )
         header = sources.parent.children[0]
-        outer.focus()
+        env_toggle = rail.query_one("#console-inspector-section-environment-toggle")
+        env_toggle.focus()
         await _wait_for_right_rail_condition(
             pilot,
-            lambda: pilot.app.focused is outer,
-            description="focused Inspector outer body",
+            lambda: pilot.app.focused is env_toggle,
+            description="focused Environment toggle ahead of Sources",
         )
 
         original_call_after_refresh = rail.call_after_refresh
@@ -1299,6 +1318,7 @@ async def test_other_nonboundary_anchor_and_outer_body_previous_target():
             description="outer-anchor boundary targets",
         )
         project = rail.query_one("#console-project-instruction-status-button", Button)
+        env_toggle = rail.query_one("#console-inspector-section-environment-toggle")
         project.focus()
         await pilot.press("p")
         await pilot.pause()
@@ -1306,8 +1326,8 @@ async def test_other_nonboundary_anchor_and_outer_body_previous_target():
         await pilot.press("n")
         await _wait_for_right_rail_condition(
             pilot,
-            lambda: pilot.app.focused is sources.viewport,
-            description="non-boundary project row navigating forward",
+            lambda: pilot.app.focused is env_toggle,
+            description="non-boundary project row navigating forward to Environment",
         )
 
         outer = rail.query_one("#console-inspector-rail-body")
@@ -1386,16 +1406,17 @@ async def test_collapse_anchor_targets_first_or_last_without_wrapping():
             description="first and last overflowing Inspector boundaries",
         )
 
+        env_toggle = rail.query_one("#console-inspector-section-environment-toggle")
         collapse.focus()
         await pilot.press("n")
         await _wait_for_right_rail_condition(
             pilot,
-            lambda: pilot.app.focused is sources.viewport,
+            lambda: pilot.app.focused is env_toggle,
             description="collapse anchor navigating to first boundary",
         )
         await pilot.press("p")
         await pilot.pause()
-        assert pilot.app.focused is sources.viewport
+        assert pilot.app.focused is env_toggle
 
         collapse.focus()
         await pilot.press("p")
@@ -2366,3 +2387,72 @@ async def test_rail_focus_prepends_escape_hint(monkeypatch) -> None:
                 break
             await asyncio.sleep(0.05)
         assert not _has_hint(), "composer focus must drop the escape hint"
+
+
+@pytest.mark.asyncio
+async def test_n_and_p_visit_environment_backlog_tasks_and_agents_in_dom_order() -> None:
+    """F-14: _mounted_boundaries includes ConsoleInspectorSection widgets in DOM order."""
+    from tldw_chatbook.Chat.console_inspector_state import (
+        ConsoleInspectorSectionState,
+        InspectorSectionRow,
+    )
+    from tldw_chatbook.Widgets.Console.console_inspector_section import (
+        ConsoleInspectorSection,
+    )
+
+    async with make_console_pilot(size=(160, 45)) as pilot:
+        rail = await _open_inspector(pilot)
+        env = rail.query_one("#console-environment-section", ConsoleInspectorSection)
+        tasks = rail.query_one("#console-tasks-section", ConsoleInspectorSection)
+        fleet = rail.query_one("#console-agent-section-subagents", ConsoleInspectorSection)
+
+        env.sync_state(
+            ConsoleInspectorSectionState(
+                rows=(InspectorSectionRow("branch", "main"),),
+                summary="main",
+            )
+        )
+        env.styles.display = "block"
+        tasks.sync_state(
+            ConsoleInspectorSectionState(
+                rows=(InspectorSectionRow("t1", "Backlog item"),),
+                summary="1 task",
+            )
+        )
+        tasks.styles.display = "block"
+        fleet.sync_state(
+            ConsoleInspectorSectionState(
+                rows=(InspectorSectionRow("a1", "Worker 1"),),
+                summary="1 working",
+            )
+        )
+        fleet.styles.display = "block"
+        await pilot.pause()
+
+        boundary_ids = [section.section_id for section, _header in rail._mounted_boundaries()]
+        assert boundary_ids[:3] == ["environment", "tasks", "sources"]
+        assert "agent-fleet" in boundary_ids
+        assert boundary_ids.index("sources") < boundary_ids.index("agent-fleet")
+
+        collapse = rail.query_one("#console-inspector-rail-collapse", Button)
+        env_toggle = rail.query_one("#console-inspector-section-environment-toggle")
+        tasks_toggle = rail.query_one("#console-inspector-section-tasks-toggle")
+        collapse.focus()
+        await pilot.press("n")
+        await _wait_for_right_rail_condition(
+            pilot,
+            lambda: pilot.app.focused is env_toggle,
+            description="n from collapse visits Environment",
+        )
+        await pilot.press("n")
+        await _wait_for_right_rail_condition(
+            pilot,
+            lambda: pilot.app.focused is tasks_toggle,
+            description="n from Environment visits Backlog tasks",
+        )
+        await pilot.press("p")
+        await _wait_for_right_rail_condition(
+            pilot,
+            lambda: pilot.app.focused is env_toggle,
+            description="p from Backlog tasks returns to Environment",
+        )

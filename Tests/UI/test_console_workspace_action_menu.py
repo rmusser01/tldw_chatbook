@@ -141,7 +141,7 @@ async def test_tree_rows_paint_distinct_right_edge_affordances() -> None:
         assert workspace_zone == conversation_zone == (edge - 2, edge)
         workspace = tree.workspace_nodes["ws-alpha"]
         conversation = tree.conversation_nodes["conv-a0"]
-        assert tree.render_line(int(workspace._line)).text[edge - 1] == "@"
+        assert tree.render_line(int(workspace._line)).text[edge - 1] == "⋯"
         assert tree.render_line(int(conversation._line)).text[edge - 1] == "*"
 
         start, end = conversation_zone

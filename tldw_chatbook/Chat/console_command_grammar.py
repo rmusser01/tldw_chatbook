@@ -328,6 +328,11 @@ def default_console_registry() -> ConsoleCommandRegistry:
     )
     registry.register(
         ConsoleCommand(
+            name="rule", argument_hint="<problem>", handler_id="learn-response-rule"
+        )
+    )
+    registry.register(
+        ConsoleCommand(
             name="omfg", argument_hint="<problem>", handler_id="learn-response-rule"
         )
     )

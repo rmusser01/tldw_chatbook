@@ -158,7 +158,7 @@ async def test_workspace_and_chat_action_markers_share_the_right_edge() -> None:
 
         assert tree._menu_zones[workspace.data.key] == (edge - 2, edge)
         assert tree._menu_zones[conversation.data.key] == (edge - 4, edge)
-        assert tree.render_line(int(workspace._line)).text[edge - 1] == "@"
+        assert tree.render_line(int(workspace._line)).text[edge - 1] == "⋯"
         assert (
             "💬" in tree.render_line(int(conversation._line)).crop(edge - 4, edge).text
         )
@@ -445,7 +445,8 @@ async def test_selected_and_active_markers_are_independently_legible() -> None:
 
         assert "▌" not in neither_text
         assert "▌" in selected_only_text
-        assert "●" in active_only_text
+        assert "›" in active_only_text
+        assert "●" not in active_only_text
         assert selected_active.data.selected
         assert "›" not in selected_active_text
         assert "▌" in selected_active_text
@@ -471,16 +472,18 @@ async def test_truncation_tooltip_uses_cell_width_and_clears_after_growth() -> N
 
         tree.move_cursor(tree.workspace_nodes["short"])
         await pilot.pause()
-        assert tree.tooltip is None
+        assert isinstance(tree.tooltip, Text)
+        assert tree.tooltip.plain == f"{short} · Workspace actions (m)"
 
         tree.move_cursor(tree.workspace_nodes["long"])
         await pilot.pause()
         assert isinstance(tree.tooltip, Text)
-        assert tree.tooltip.plain == raw_long
+        assert tree.tooltip.plain == f"{raw_long} · Workspace actions (m)"
 
         tree.styles.width = 96
         await pilot.pause()
-        assert tree.tooltip is None
+        assert isinstance(tree.tooltip, Text)
+        assert tree.tooltip.plain == f"{raw_long} · Workspace actions (m)"
 
 
 @pytest.mark.asyncio
@@ -554,7 +557,9 @@ async def test_tooltip_boundary_matches_compositor_painted_viewport(
         ]
         assert "…" not in painted_row
         assert (str(tree.tooltip) if tree.tooltip is not None else None) == (
-            f"{exact_raw} · m: conversation actions" if nested else None
+            f"{exact_raw} · m: conversation actions"
+            if nested
+            else f"{exact_raw} · Workspace actions (m)"
         )
 
         if nested:
@@ -573,7 +578,9 @@ async def test_tooltip_boundary_matches_compositor_painted_viewport(
         assert "…" in painted_row
         assert isinstance(tree.tooltip, Text)
         assert tree.tooltip.plain == (
-            f"{over_raw} · m: conversation actions" if nested else over_raw
+            f"{over_raw} · m: conversation actions"
+            if nested
+            else f"{over_raw} · Workspace actions (m)"
         )
 
 
@@ -592,7 +599,8 @@ async def test_fitting_collapsed_workspace_disclosure_has_no_tooltip() -> None:
         await pilot.pause()
 
         assert "…" not in tree.render_line(0).text
-        assert tree.tooltip is None
+        assert isinstance(tree.tooltip, Text)
+        assert tree.tooltip.plain == "abcde · Workspace actions (m)"
 
 
 @pytest.mark.asyncio
@@ -633,7 +641,7 @@ async def test_hover_tooltip_clears_when_projection_reflows_hovered_line() -> No
         tree.hover_line = int(old._line)
         await pilot.pause()
         assert isinstance(tree.tooltip, Text)
-        assert tree.tooltip.plain == old_raw
+        assert tree.tooltip.plain == f"{old_raw} · Workspace actions (m)"
 
         tree.sync_projection(
             (_workspace("replacement", "Fits"),),
@@ -665,7 +673,7 @@ async def test_hover_clears_when_same_label_line_gets_a_different_stable_key() -
         tree.hover_line = old_line
         await pilot.pause()
         assert isinstance(tree.tooltip, Text)
-        assert tree.tooltip.plain == raw
+        assert tree.tooltip.plain == f"{raw} · Workspace actions (m)"
 
         tree.sync_projection(
             (
@@ -679,7 +687,8 @@ async def test_hover_clears_when_same_label_line_gets_a_different_stable_key() -
         replacement = tree.workspace_nodes["replacement"]
         assert int(replacement._line) == old_line
         assert tree.hover_line == -1
-        assert tree.tooltip is None
+        assert isinstance(tree.tooltip, Text)
+        assert tree.tooltip.plain == "Fits · Workspace actions (m)"
 
 
 @pytest.mark.asyncio
@@ -710,7 +719,7 @@ async def test_collapse_does_not_transfer_fitting_child_hover_to_long_row() -> N
 
         assert tree.workspace_nodes["replacement"].line == child_line
         assert tree.hover_line == -1
-        assert tree.tooltip is None
+        assert str(tree.tooltip) == "Parent · Workspace actions (m)"
 
 
 @pytest.mark.asyncio
@@ -732,7 +741,7 @@ async def test_local_scroll_clears_stationary_pointer_hover_ownership() -> None:
         await pilot.pause()
         assert tree.hover_line == hovered.line
         assert isinstance(tree.tooltip, Text)
-        assert tree.tooltip.plain == labels[0]
+        assert tree.tooltip.plain == f"{labels[0]} · Workspace actions (m)"
 
         tree.scroll_relative(y=3, animate=False)
         await pilot.pause()
@@ -741,7 +750,8 @@ async def test_local_scroll_clears_stationary_pointer_hover_ownership() -> None:
         pointer_line = int(tree.scroll_y) + hovered.line
         assert tree.get_node_at_line(pointer_line) is tree.workspace_nodes["w3"]
         assert tree.hover_line == -1
-        assert tree.tooltip is None
+        assert isinstance(tree.tooltip, Text)
+        assert tree.tooltip.plain == "Fits · Workspace actions (m)"
 
 
 @pytest.mark.asyncio
@@ -1514,7 +1524,7 @@ async def test_passive_keyed_sync_preserves_local_scroll_offset_and_active_marke
         await pilot.pause()
 
         assert tree.scroll_y == offset
-        assert tree.workspace_nodes["w"].label.plain.startswith("● ")
+        assert tree.workspace_nodes["w"].label.plain.startswith("› ")
 
 
 def test_true_deletion_uses_public_removal_and_drops_registration() -> None:
@@ -1554,7 +1564,7 @@ def test_cursor_and_hover_publish_full_raw_tooltip() -> None:
     tree.cursor_line = 0
     tree.watch_cursor_line(-1, 0)
     assert isinstance(tree.tooltip, Text)
-    assert tree.tooltip.plain == raw
+    assert tree.tooltip.plain == f"{raw} · Workspace actions (m)"
 
 
 def test_node_data_kinds_are_explicit() -> None:

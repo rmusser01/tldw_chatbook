@@ -277,19 +277,27 @@ async def test_conversation_settings_size_matrix_has_bounded_fluid_geometry(
             )
 
         connection = modal.query_one(f"#{MODEL_DISCOVER_BUTTON_ID}", Button)
-        # Cancel shows only with the recovery actions (TASK-33007
-        # capture finding 20); the Model view's footer leads with Use saved
-        # defaults (rewritten on purpose).
+        # TASK-45500.9 (F-24): compact Close stays visible in the footer so
+        # mouse users can always dismiss Chat settings.
+        close_btn = modal.query_one("#console-settings-cancel", Button)
         adopt = modal.query_one("#console-settings-use-saved-defaults", Button)
         save_default = modal.query_one("#console-settings-save-default", Button)
         save = modal.query_one("#console-settings-save", Button)
-        assert not modal.query_one("#console-settings-cancel", Button).display
+        assert close_btn.display
+        assert str(close_btn.label) == "Close"
+        rr_btn = modal.query_one("#console-settings-response-rules", Button)
+        assert rr_btn.disabled is True
+        assert rr_btn.tooltip and "unavailable" in rr_btn.tooltip.lower()
         assert str(connection.label) == MODEL_DISCOVER_BUTTON_LABEL
         assert str(save_default.label) == "Save as model default"
         assert str(save.label) == "Apply to this chat (Ctrl+Enter)"
         # A blocked chat has no model, so there is no model default to save.
         assert save_default.display is ready
-        footer_actions = (adopt, save_default, save) if ready else (adopt, save)
+        footer_actions = (
+            (close_btn, adopt, save_default, save)
+            if ready
+            else (close_btn, adopt, save)
+        )
         painted = "\n".join(
             strip.text for strip in app.screen._compositor.render_strips()
         )

@@ -33,6 +33,7 @@ def navigate_settings_category(
         or not isinstance(binding_id, str)
     ):
         screen._select_category(category, restore_focus=True)
+        screen.call_after_refresh(screen._focus_category, category)  # TASK-45500.12
         return
 
     screen._settings_selected_workspace_id = workspace_id

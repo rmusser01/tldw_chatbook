@@ -14897,13 +14897,13 @@ async def test_console_settings_task4_geometry_keeps_connection_and_footer_usabl
         assert actions.virtual_size.width <= actions.container_size.width
         assert actions.region.bottom <= frame.content_region.bottom
         assert actions.region.right <= frame.content_region.right
-        # Cancel shows only with the recovery actions (TASK-33007
-        # capture finding 20); the Model view names its actions and their keys.
-        assert not cancel.display
+        # TASK-45500.9 (F-24): compact Close stays visible for mouse dismissal.
+        assert cancel.display
+        assert str(cancel.label) == "Close"
         assert str(adopt.label) == "Use saved defaults"
         assert str(defaults.label) == "Save as model default"
         assert str(use.label) == "Apply to this chat (Ctrl+Enter)"
-        for button in (adopt, defaults, use):
+        for button in (cancel, adopt, defaults, use):
             assert button.region.width >= len(str(button.label))
 
 

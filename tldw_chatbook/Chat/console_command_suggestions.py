@@ -34,6 +34,7 @@ _SKILLS_ARG_MODE_PATTERN = re.compile(
 # `ConsoleCommand` carries no description field, so the built-ins get their
 # popup copy here; skill entries use the resolver snapshot descriptions.
 _COMMAND_DESCRIPTIONS: dict[str, str] = {
+    "rule": "Learn a local response rule from what was wrong with the last answer",
     "omfg": "Learn a local response rule from what was wrong with the last answer",
     "rules": "Review, test and manage Chat, Workspace or profile response rules",
     "workflow": "Review this chat’s phased workflows or prepare a new plan",

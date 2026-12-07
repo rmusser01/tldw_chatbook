@@ -36,14 +36,14 @@ def render_task_lines(
 
     Returns:
         ``(header, rows)`` where ``header`` is the one-line summary
-        (``Tasks · 3 of 7 done · Writing the migration``) and each row is a
+        (``Agent plan · 3 of 7 done · Writing the migration``) and each row is a
         ``(status, text)`` pair -- ``text`` already carries the glyph.
     """
     done = sum(1 for task in tasks if task.get("status") == "completed")
     active = next(
         (task for task in tasks if task.get("status") == "in_progress"), None
     )
-    parts = [f"Tasks · {done} of {len(tasks)} done"]
+    parts = [f"Agent plan · {done} of {len(tasks)} done"]
     if active is not None:
         parts.append(
             _sanitize_task_marker_label(

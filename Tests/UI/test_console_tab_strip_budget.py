@@ -166,11 +166,11 @@ async def test_many_tabs_scroll_and_keep_all_controls_reachable() -> None:
         await pilot.pause(0.2)
 
         strip = console.query_one("#console-native-tab-strip", HorizontalScroll)
-        # Seeded app starts with one session (tab + close + 2 controls = 4
-        # children); three New-tab activations take it to four sessions.
-        # Re-query the button each round: sync_sessions re-mounts the strip's
-        # children, so a held reference goes stale after the first press.
-        for expected in (6, 8, 10):
+        row = console.query_one(".console-session-tab-strip")
+        # Seeded app starts with one session (tab + close = 2 children inside
+        # the scroll strip; New tab & Temporary are pinned outside in the row).
+        # Three New-tab activations take it to four sessions (4, 6, 8).
+        for expected in (4, 6, 8):
             console.query_one("#console-new-chat-tab", Button).press()
             await pilot.pause(0.1)
             await _wait_for_strip_child_count(pilot, strip, expected)
@@ -190,13 +190,12 @@ async def test_many_tabs_scroll_and_keep_all_controls_reachable() -> None:
         assert active.region.x >= viewport.x
         assert active.region.right <= viewport.right
 
-        # Focusing the trailing controls scrolls them into the viewport --
-        # the keyboard/focus reachability path for the scrolled-out buttons.
+        # New tab and Temporary stay pinned outside the horizontal scroll,
+        # always visible inside the tab strip row without scrolling.
         temporary = console.query_one("#console-new-temporary-tab", Button)
-        temporary.focus()
-        await pilot.pause(0.2)
-        assert temporary.region.x >= viewport.x
-        assert temporary.region.right <= viewport.right
+        assert temporary.parent is not strip
+        assert temporary.region.x >= row.content_region.x
+        assert temporary.region.right <= row.content_region.right
 
         # Every close button rides immediately right of its own tab and
         # scrolls with it.

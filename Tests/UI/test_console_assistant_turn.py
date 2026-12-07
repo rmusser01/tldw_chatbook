@@ -1253,3 +1253,71 @@ async def test_reapplying_unchanged_activity_copy_updates_no_widget(monkeypatch)
             presentation=replace(slower, result_preview="second line"),
         )
         assert updated == [disclosure.preview]
+
+
+def test_raw_cli_elapsed_ticker_is_throttled_to_half_second() -> None:
+    from tldw_chatbook.Widgets.Console import console_assistant_turn as module
+
+    assert module._RAW_CLI_ELAPSED_TICK_SECONDS == 0.5
+
+
+@pytest.mark.asyncio
+async def test_replace_detail_widgets_preserves_tool_and_raw_cli_presentations() -> None:
+    from time import monotonic
+    from tldw_chatbook.Chat.console_chat_models import RawCliPresentation
+
+    tool = ConsoleActivityPresentation(
+        "tool",
+        "fs_read",
+        "running",
+        call_id="read-1",
+        arguments="{}",
+        started_at_monotonic=monotonic() - 1.5,
+    )
+    tool_disclosure = ConsoleActivityDisclosure(
+        "tool-preserve",
+        "fs_read",
+        "running",
+        expanded=True,
+        detail_available=True,
+        tool_presentation=tool,
+    )
+    raw_cli = RawCliPresentation(
+        invocation_id="inv-1",
+        caller="user",
+        command="pytest -q",
+        shell="/bin/bash",
+        cwd="/tmp",
+        lifecycle_state="running",
+        elapsed_seconds=1.2,
+        exit_code=None,
+        truncated=False,
+        cleanup_proven=None,
+        started_at_monotonic=monotonic() - 1.2,
+    )
+    cli_disclosure = ConsoleActivityDisclosure(
+        "cli-preserve",
+        "pytest -q",
+        "live",
+        expanded=True,
+        detail_available=True,
+        raw_cli_presentation=raw_cli,
+    )
+    app = ActivityHarness(tool_disclosure, cli_disclosure)
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await tool_disclosure.replace_detail_widgets([Static("tool detail")])
+        await cli_disclosure.replace_detail_widgets([Static("cli detail")])
+        await pilot.pause()
+
+        assert tool_disclosure.header.tool_presentation is tool
+        assert tool_disclosure.header.status_widget.has_class(
+            "console-activity-status-tool"
+        )
+        assert "Running ·" in tool_disclosure.header.status_widget.content.plain
+        assert tool_disclosure.header._raw_cli_elapsed_timer is not None
+
+        assert cli_disclosure.header.raw_cli_presentation is raw_cli
+        assert "Running ·" in cli_disclosure.header.status_widget.content.plain
+        assert cli_disclosure.header._raw_cli_elapsed_timer is not None

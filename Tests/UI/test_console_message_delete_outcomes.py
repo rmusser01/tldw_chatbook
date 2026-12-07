@@ -273,3 +273,39 @@ async def test_the_receipt_counts_what_the_delete_saved():
         assert "Deleted 5 messages" in painted
         assert "and 4 later messages" in painted
         assert "Deleted 3 messages" not in painted
+
+
+@pytest.mark.asyncio
+async def test_receipt_shows_esc_hint_and_inline_undo_error_on_exception():
+    from textual.widgets import Static
+
+    app = _build_test_app()
+    host = ConsoleHarness(app)
+
+    async def failing_undo() -> str:
+        raise RuntimeError("storage busy")
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        receipt = ConsoleMessageDeleteReceiptModal(count=2, undo=failing_undo)
+        await host.push_screen(receipt)
+        await _wait_until(pilot, lambda: bool(receipt.query("#console-delete-receipt")))
+
+        hint = str(receipt.query_one("#console-delete-receipt-hint", Static).render())
+        assert "Enter restores · Esc finalizes delete" in hint
+        error_before = receipt.query_one("#console-delete-receipt-error", Static)
+        assert error_before.display is False
+
+        receipt.query_one("#console-delete-receipt-undo", Button).press()
+        await _wait_until(
+            pilot,
+            lambda: bool(receipt.query("#console-delete-receipt-error"))
+            and receipt.query_one("#console-delete-receipt-error", Static).display,
+        )
+        error_after = receipt.query_one("#console-delete-receipt-error", Static)
+        assert error_after.has_class("console-library-activity-error")
+        error_text = str(error_after.render())
+        assert "Undo failed" in error_text
+        assert "RuntimeError: storage busy" in error_text
+        assert host.screen is receipt
