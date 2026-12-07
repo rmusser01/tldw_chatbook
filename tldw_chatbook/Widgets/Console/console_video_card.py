@@ -26,9 +26,9 @@ from tldw_chatbook.Chat.console_message_actions import ConsoleMessageAction
 from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
 from tldw_chatbook.Widgets.Console.console_video_preview import ConsoleVideoPreview
 
-#: Same inline frame color as the rest of native Console's bordered panels
-#: (duplicated locally, same rationale as console_generation_card.py).
-CARD_BORDER_COLOR = "#6f7782"
+#: Theme-aware border styling comes from `.console-generation-frame`
+#: (`$ds-console-frame` in `_console.tcss`) rather than a hardcoded hex color.
+CARD_BORDER_CLASS = "console-generation-frame"
 CARD_TITLE = "Video Generation"
 
 VideoCardStatus = Literal["ready", "expired", "recovered_missing", "recovered_deleted"]
@@ -145,12 +145,12 @@ def video_card_details_text(spec: ConsoleVideoCardSpec) -> str:
 def video_card_status_line(spec: ConsoleVideoCardSpec) -> str:
     """Return the one-line status header for the card's current state."""
     if spec.status == "ready":
-        return "▶ Ready — select for Play / Save a copy / ♻ Regenerate"
+        return "▶ Ready — use Play or Save a copy below; select message to Regenerate"
     if spec.status == "recovered_missing":
         return "Missing recovered media"
     if spec.status == "recovered_deleted":
         return "Deleted recovered media"
-    return "⏳ Expired — the ephemeral file is gone; ♻ Regenerate recreates it"
+    return "⏳ Expired — file unavailable; select message to Regenerate"
 
 
 class ConsoleVideoCard(Vertical):
@@ -174,11 +174,17 @@ class ConsoleVideoCard(Vertical):
         )
         self.spec = spec
         available = spec.status == "ready"
-        reason = (
-            ""
-            if available
-            else "The ephemeral video file is gone — regenerate to recreate it."
-        )
+        if available:
+            reason = ""
+        elif spec.status == "recovered_missing":
+            reason = "Recovered media file is missing."
+        elif spec.status == "recovered_deleted":
+            reason = "Recovered media file was deleted."
+        else:
+            reason = (
+                "The ephemeral video file is gone — select this message to "
+                "regenerate it."
+            )
         self.actions = (
             actions
             if actions is not None
@@ -190,7 +196,7 @@ class ConsoleVideoCard(Vertical):
             )
         )
         self.border_title = CARD_TITLE
-        self.add_class("console-generation-frame")
+        self.add_class(CARD_BORDER_CLASS)
 
     def compose(self) -> ComposeResult:
         if self.spec.status == "ready" and self.spec.file_path:
@@ -221,6 +227,7 @@ class ConsoleVideoCard(Vertical):
                 if self.spec.status == "ready"
                 else "console-video-card-status-expired"
             ),
+            markup=False,
         )
         yield Static(
             video_card_details_table(self.spec),

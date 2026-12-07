@@ -92,3 +92,24 @@ async def test_viewer_modal_click_dismisses():
         await pilot.pause()
         assert not isinstance(app.screen, ConsoleImageViewerModal)
     assert results == [None]
+
+
+@pytest.mark.asyncio
+async def test_viewer_modal_refits_image_on_terminal_resize():
+    """Resizing the terminal re-fits the rendered image to the new viewport."""
+    image = PILImage.new("RGB", (64, 64), (0, 119, 226))
+    app = _ViewerApp()
+    async with app.run_test(size=(120, 44)) as pilot:
+        app.push_screen(ConsoleImageViewerModal(image, title="Portrait"))
+        await pilot.pause()
+        modal = app.screen
+        assert isinstance(modal, ConsoleImageViewerModal)
+        wide_widget = modal.query_one("#console-image-viewer-image")
+        wide_height = wide_widget.region.height
+
+        await pilot.resize_terminal(60, 22)
+        await pilot.pause()
+        narrow_widget = modal.query_one("#console-image-viewer-image")
+        assert narrow_widget.region.height < wide_height
+        assert narrow_widget.region.height <= 22 - 6
+        assert narrow_widget.region.width <= 60 - 8

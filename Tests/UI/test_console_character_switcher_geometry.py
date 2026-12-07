@@ -285,3 +285,41 @@ async def test_unavailable_unicode_rows_keep_metadata_on_their_second_painted_li
             )
         frame = "\n".join(strip.text for strip in strips)
         assert "Cancel" in frame
+
+
+@pytest.mark.asyncio
+async def test_active_mode_hides_empty_detail_and_page_controls() -> None:
+    """F-32: empty detail & unused pager must be display=False in Active mode."""
+    from tldw_chatbook.Workspaces.conversation_browser_state import (
+        ConsoleConversationBrowserInputRow,
+    )
+
+    rows = (
+        ConsoleConversationBrowserInputRow(
+            row_key="conv-1",
+            conversation_id="conv-1",
+            native_session_id="sess-1",
+            title="Active chat",
+            scope_type="global",
+            workspace_id=None,
+            workspace_label="",
+        ),
+    )
+
+    class _ActiveApp(ConsolidatedCSSApp):
+        CSS_PATH: ClassVar[list[str]] = [str(path) for path in APP_STYLESHEETS]
+
+        async def on_mount(self) -> None:
+            await self.push_screen(
+                ConsoleSessionSwitcherModal(
+                    rows=rows,
+                    initial_mode=SwitcherMode.ACTIVE,
+                )
+            )
+
+    app = _ActiveApp()
+    async with app.run_test(size=(80, 30)) as pilot:
+        await pilot.pause()
+        screen = app.screen
+        assert not screen.query_one("#console-switcher-selected-detail").display
+        assert not screen.query_one("#console-switcher-page-controls").display

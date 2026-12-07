@@ -218,6 +218,13 @@ async def test_only_an_explicit_discard_throws_the_video_away(monkeypatch):
         choice.query_one("#video-capacity-discard", Button).press()
         await _until(
             pilot,
+            lambda: bool(app.screen.query("#confirm-button")),
+            "Discard confirmation dialog to open",
+            timeout=5.0,
+        )
+        app.screen.query_one("#confirm-button", Button).press()
+        await _until(
+            pilot,
             lambda: artifact.stream.closed,
             "Discard to release the staged video",
             timeout=5.0,

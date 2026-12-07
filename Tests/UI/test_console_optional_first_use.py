@@ -199,6 +199,10 @@ async def test_video_capacity_first_use_retires_original_artifact(request):
             }
             assert not stream.closed
             host.screen.query_one("#video-capacity-discard", Button).press()
+            async with asyncio.timeout(5):
+                while not host.screen.query("#confirm-button"):
+                    await pilot.pause()
+            host.screen.query_one("#confirm-button", Button).press()
             await worker.wait()
             await pilot.pause()
             assert host.screen is console

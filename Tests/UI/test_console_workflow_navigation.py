@@ -82,7 +82,7 @@ async def test_history_sqlite_error_is_retryable_with_escape_and_original_diagno
                 conn.commit()
             assert await pilot.click("#workflow-retry")
             await pilot.pause()
-            assert history.query_one("#workflow-saved").value == "saved"
+            assert history.selected_workflow_id == "saved"
             assert (
                 not history.query_one("#workflow-open").disabled
                 and not history.query_one("#workflow-retry").display
@@ -110,7 +110,7 @@ async def check_private_saved_record(
     import time
 
     from loguru import logger
-    from textual.widgets import Select
+    from textual.widgets import DataTable
 
     marker = "orange-orchard-private-sample"
     archived = "malformed-stopped-record"
@@ -159,7 +159,8 @@ async def check_private_saved_record(
             pilot,
             lambda: (
                 host.screen.query("#workflow-saved")
-                and host.screen.query_one("#workflow-saved", Select).value == archived
+                and isinstance(host.screen.query_one("#workflow-saved"), DataTable)
+                and host.screen.selected_workflow_id == archived
             ),
         )
         await click(pilot, "#workflow-open")
@@ -264,3 +265,87 @@ def test_workflow_diagnostic_omits_dynamic_input_location_context_and_chained_me
         and m.record["exception"] is None
         for m in messages
     )
+
+
+@pytest.mark.asyncio
+async def test_workflow_history_datatable_and_workflow_line_chat_title():
+    """F-30: Workflow History uses DataTable and #console-workflow-line shows chat title."""
+    from types import SimpleNamespace
+
+    from textual.app import App
+    from textual.widgets import DataTable
+
+    from tldw_chatbook.UI.Console_Modules.workflows import (
+        ConsoleWorkflowLine,
+        ConsoleWorkflowsController,
+    )
+    from tldw_chatbook.Widgets.Console.console_workflow_status import (
+        ConsoleWorkflowHistory,
+    )
+
+    rows = (
+        {
+            "id": "wf-1234567890abcdef",
+            "status": "awaiting_phase_review",
+            "progress_cursor": 2,
+            "updated_at": 1_765_000_000.0,
+        },
+    )
+
+    class _Service:
+        def list_history(self, _chat, *, offset=0):
+            del offset
+            return rows
+
+        async def call(self, op, *args, **kwargs):
+            return op(*args, **kwargs)
+
+    opened: list[tuple[str, str]] = []
+    history = ConsoleWorkflowHistory(
+        SimpleNamespace(service=_Service()),
+        "chat-uuid-9999",
+        lambda chat, wf_id: opened.append((chat, wf_id)),
+        lambda _chat: None,
+    )
+    host = App()
+    async with host.run_test(size=(100, 32)) as pilot:
+        await host.push_screen(history)
+        await pilot.pause()
+        table = history.query_one("#workflow-saved", DataTable)
+        assert table.row_count == 1
+        assert [str(c.label) for c in table.columns.values()] == [
+            "Status",
+            "Updated",
+            "Progress",
+            "Run",
+        ]
+        assert history.selected_workflow_id == "wf-1234567890abcdef"
+        await pilot.press("enter")
+        await pilot.pause()
+        assert opened == [("chat-uuid-9999", "wf-1234567890abcdef")]
+
+    line = ConsoleWorkflowLine()
+    sessions = (
+        SimpleNamespace(
+            id="s-1",
+            persisted_conversation_id="conv-uuid-1234",
+            title="Release checklist",
+        ),
+        SimpleNamespace(
+            id="s-2",
+            persisted_conversation_id="conv-uuid-5678",
+            title="Other chat",
+        ),
+    )
+    store = SimpleNamespace(sessions=lambda: sessions, active_session_id="s-2")
+    coordinator = SimpleNamespace(controller=SimpleNamespace(store=store))
+    screen = SimpleNamespace(
+        query=lambda sel: [line] if sel == "#console-workflow-line" else [],
+        query_one=lambda sel, *_args: line,
+    )
+    controller = ConsoleWorkflowsController(screen)
+    controller._coordinator = lambda: coordinator
+    controller._active_id = "conv-uuid-5678"
+    controller._show_line("conv-uuid-1234", "wf-1", "awaiting_phase_review")
+    assert "Release checklist" in str(line.label)
+    assert "conv-uuid-1234" not in str(line.label)

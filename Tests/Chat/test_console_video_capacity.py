@@ -124,7 +124,6 @@ async def test_store_failure_modal_has_exact_choices_without_capacity_claim() ->
         ("over_capacity", "video-capacity-keep", "keep"),
         ("store_failure", "video-capacity-keep", "keep"),
         ("over_capacity", "video-capacity-save", "save_external"),
-        ("store_failure", "video-capacity-discard", "discard"),
     ],
 )
 @pytest.mark.asyncio
@@ -142,6 +141,67 @@ async def test_modal_buttons_dismiss_with_typed_actions(
         await pilot.pause()
 
     assert results == [expected]
+
+
+@pytest.mark.asyncio
+async def test_discard_button_requires_explicit_confirmation_before_dismissing() -> None:
+    app = _ModalHost()
+    results: list[CapacityAction] = []
+    async with app.run_test(size=(120, 40)) as pilot:
+        modal = await _mount_modal(app, reason="store_failure", results=results)
+        await pilot.pause()
+        await pilot.click("#video-capacity-discard")
+        await pilot.pause()
+
+        assert results == []
+        assert isinstance(app.screen, CancelConfirmationDialog)
+        await pilot.click("#cancel-button")
+        await pilot.pause()
+        assert app.screen is modal
+        assert results == []
+
+        await pilot.click("#video-capacity-discard")
+        await pilot.pause()
+        assert isinstance(app.screen, CancelConfirmationDialog)
+        await pilot.click("#confirm-button")
+        await pilot.pause()
+
+    assert results == ["discard"]
+
+
+@pytest.mark.parametrize(
+    ("evicted_count", "expected_fragment", "expected_label"),
+    [
+        (0, "Evicts: 0 videos", "Keep here (remove 0 videos)"),
+        (1, "Evicts: 1 video", "Keep here (remove 1 video)"),
+        (3, "Evicts: 3 videos", "Keep here (remove 3 videos)"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_over_capacity_modal_displays_eviction_count_and_fits_compact_viewport(
+    evicted_count: int,
+    expected_fragment: str,
+    expected_label: str,
+) -> None:
+    app = _ModalHost()
+    results: list[CapacityAction] = []
+    async with app.run_test(size=(90, 14)) as pilot:
+        modal = ConsoleVideoCapacityModal(
+            reason="over_capacity",
+            size_bytes=3 * 1024 * 1024 + 512 * 1024,
+            max_bytes=2 * 1024 * 1024,
+            evicted_count=evicted_count,
+        )
+        await app.push_screen(modal, callback=results.append)
+        await pilot.pause()
+
+        summary = _static_text(modal.query_one("#video-capacity-summary", Static))
+        assert expected_fragment in summary
+        assert _button_label(modal.query_one("#video-capacity-keep", Button)) == (
+            expected_label
+        )
+        dialog = modal.query_one("#video-capacity-dialog")
+        assert 0 <= dialog.region.y < dialog.region.bottom <= modal.size.height
 
 
 @pytest.mark.parametrize(

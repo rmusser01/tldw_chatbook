@@ -143,9 +143,11 @@ class ConsoleWorkspaceSwitcherModal(
     SAFE_MODAL_CONTENT = "#console-workspace-switcher-modal"
     BINDINGS = [
         ("escape", "request_safe_cancel", "Cancel"),
-        # TASK-722: arrow ergonomics on top of Tab/Shift+Tab focus cycling.
-        ("down", "focus_next", "Next"),
-        ("up", "focus_previous", "Previous"),
+        # Row-wise vertical navigation; Left/Right or Tab step across row actions.
+        ("down", "focus_row_down", "Next row"),
+        ("up", "focus_row_up", "Previous row"),
+        ("left", "focus_row_left", "Previous action"),
+        ("right", "focus_row_right", "Next action"),
     ]
 
     # TASK-722: land focus on the first actionable workspace option so the
@@ -278,6 +280,68 @@ class ConsoleWorkspaceSwitcherModal(
                     "Cancel", id="console-workspace-switcher-cancel", compact=True
                 )
 
+    def _focus_rows(self) -> list[list[Button | Checkbox]]:
+        """Return visible focusable controls grouped by vertical row."""
+        rows: list[list[Button | Checkbox]] = []
+        show_archived = self.query("#console-workspace-show-archived")
+        if show_archived:
+            checkbox = show_archived.first(Checkbox)
+            if checkbox.display and not checkbox.disabled and checkbox.can_focus:
+                rows.append([checkbox])
+        for row in self.query(".console-workspace-switcher-row"):
+            if not row.display:
+                continue
+            controls: list[Button | Checkbox] = [
+                button
+                for button in row.query(Button)
+                if button.display and not button.disabled and button.can_focus
+            ]
+            if controls:
+                rows.append(controls)
+        cancel = self.query("#console-workspace-switcher-cancel")
+        if cancel:
+            cancel_btn = cancel.first(Button)
+            if cancel_btn.display and not cancel_btn.disabled and cancel_btn.can_focus:
+                rows.append([cancel_btn])
+        return rows
+
+    def _move_focus_row(self, delta: int) -> None:
+        rows = self._focus_rows()
+        if not rows:
+            return
+        focused = self.focused
+        current_index = next(
+            (idx for idx, controls in enumerate(rows) if focused in controls),
+            None,
+        )
+        if current_index is None:
+            target = rows[0][0] if delta > 0 else rows[-1][0]
+        else:
+            target = rows[(current_index + delta) % len(rows)][0]
+        target.focus()
+
+    def _move_focus_in_row(self, delta: int) -> None:
+        rows = self._focus_rows()
+        focused = self.focused
+        for controls in rows:
+            if focused in controls:
+                if len(controls) > 1:
+                    col = controls.index(focused)
+                    controls[(col + delta) % len(controls)].focus()
+                return
+
+    def action_focus_row_down(self) -> None:
+        self._move_focus_row(1)
+
+    def action_focus_row_up(self) -> None:
+        self._move_focus_row(-1)
+
+    def action_focus_row_right(self) -> None:
+        self._move_focus_in_row(1)
+
+    def action_focus_row_left(self) -> None:
+        self._move_focus_in_row(-1)
+
     @on(Checkbox.Changed, "#console-workspace-show-archived")
     def _toggle_archived(self, event: Checkbox.Changed) -> None:
         event.stop()
@@ -370,6 +434,9 @@ class ConsoleWorkspaceRenameModal(SafeModalDismissMixin, ModalScreen[str | None]
                 id="console-workspace-rename-input",
                 placeholder="Workspace name",
             )
+            error = Static("", id="console-workspace-rename-error", markup=False)
+            error.display = False
+            yield error
             with Horizontal(id="console-workspace-rename-actions"):
                 yield Button(
                     "Cancel", id="console-workspace-rename-cancel", compact=True
@@ -381,9 +448,24 @@ class ConsoleWorkspaceRenameModal(SafeModalDismissMixin, ModalScreen[str | None]
                 )
 
     def _submit(self) -> None:
-        value = self.query_one("#console-workspace-rename-input", Input).value.strip()
+        input_widget = self.query_one("#console-workspace-rename-input", Input)
+        value = input_widget.value.strip()
         if value:
             self.dismiss(value)
+            return
+        error = self.query_one("#console-workspace-rename-error", Static)
+        error.update("Workspace name cannot be blank.")
+        error.display = True
+        input_widget.focus()
+
+    @on(Input.Changed, "#console-workspace-rename-input")
+    def _input_changed(self, event: Input.Changed) -> None:
+        event.stop()
+        if self.query("#console-workspace-rename-error"):
+            error = self.query_one("#console-workspace-rename-error", Static)
+            if error.display:
+                error.update("")
+                error.display = False
 
     @on(Button.Pressed, "#console-workspace-rename-cancel")
     async def _cancel(self, event: Button.Pressed) -> None:

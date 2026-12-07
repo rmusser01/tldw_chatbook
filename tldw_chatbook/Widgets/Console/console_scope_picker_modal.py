@@ -108,6 +108,7 @@ DEFAULT_PAGE_SIZE = 20
 FILTER_DEBOUNCE_SECONDS = 0.2
 
 MODAL_ID = "console-scope-picker-modal"
+DISCLOSURE_STATIC_ID = "console-scope-picker-disclosure"
 TEXT_FILTER_ID = "console-scope-picker-text-filter"
 TAB_ALL_BTN_ID = "console-scope-picker-tab-all"
 TAB_MEDIA_BTN_ID = "console-scope-picker-tab-media"
@@ -165,6 +166,10 @@ TAG_SEARCH_WORKER_GROUP = "console-scope-picker-tag-search"
 
 EMPTY_ALL_COPY = "No matching items."
 EMPTY_SELECTED_COPY = "No items selected."
+CONVERSATIONS_EXCLUSION_COPY = (
+    "Narrowing to specific Media or Notes excludes past Conversations "
+    "from automatic Library retrieval."
+)
 
 _Key = tuple[str, str]
 
@@ -253,8 +258,14 @@ class ConsoleScopePickerModal(SafeModalDismissMixin, ModalScreen[None]):
     def compose(self) -> ComposeResult:
         with Vertical(id=MODAL_ID):
             yield Static(
-                f"Narrow RAG scope — {escape_markup(self._target_label)}",
+                f"Narrow Library scope — {escape_markup(self._target_label)}",
                 classes="console-modal-header",
+            )
+            yield Static(
+                CONVERSATIONS_EXCLUSION_COPY,
+                id=DISCLOSURE_STATIC_ID,
+                classes="console-scope-picker-disclosure",
+                markup=False,
             )
 
             with Horizontal(classes="console-scope-picker-tabs"):

@@ -960,7 +960,7 @@ class _GeometryOwnerApp(ConsolidatedCSSApp):
         self._screen_y = screen_y
         self.owner: Widget | None = None
 
-    CSS = "#owner { height: 10; }"
+    CSS = "#owner { height: 13; }"
 
     def compose(self) -> ComposeResult:
         from textual.containers import Vertical
@@ -991,10 +991,10 @@ async def test_touching_above_row_when_gap_does_not_fit():
     for the menu itself must ABDUT the selected row (touching placement)
     rather than pin to the box bottom and land on top of the highlight --
     the reachable corner on small terminals (box <= ~2x menu height)."""
-    # selection_top tracks the menu's grown height (6 actions -> 8 rows):
-    # the gap row still does not fit (needs top >= 9) but the menu itself
+    # selection_top tracks the menu's grown height (6 actions + 3 group headers -> 11 rows):
+    # the gap row still does not fit (needs top >= 12) but the menu itself
     # exactly does (top == height), which is this test's whole scenario.
-    app = _GeometryOwnerApp(selection_top=8, screen_y=10)
+    app = _GeometryOwnerApp(selection_top=11, screen_y=13)
     async with app.run_test(size=(80, 24)) as pilot:
         owner = app.query_one("#owner")
         await pilot.pause()  # owner lays out before the menu mounts
@@ -1003,11 +1003,11 @@ async def test_touching_above_row_when_gap_does_not_fit():
         await pilot.pause()
         await pilot.pause()  # measured clamp settles
         box = owner.region
-        assert menu.region.height == 8  # six base actions plus the border
-        # Menu occupies rows 0..6: no gap row, but the row at y7 (and its
+        assert menu.region.height == 11  # six base actions + 3 group headers + border
+        # Menu occupies rows 0..10: no gap row, but the row at y11 (and its
         # highlight strip) stays visible below the menu.
         assert menu.region.y == 0
-        assert menu.region.bottom == 8
+        assert menu.region.bottom == 11
         assert box.contains_region(menu.region)
 
 
@@ -1017,7 +1017,7 @@ async def test_selection_top_below_box_keeps_menu_contained():
     the owner box (stale pre-mount sample, programmatic mounting) must not
     pull the menu outside the box -- the effective row top clamps to the
     box bottom, keeping the containment invariant unconditional."""
-    app = _GeometryOwnerApp(selection_top=20, screen_y=10)
+    app = _GeometryOwnerApp(selection_top=20, screen_y=13)
     async with app.run_test(size=(80, 24)) as pilot:
         owner = app.query_one("#owner")
         await pilot.pause()  # owner lays out before the menu mounts
@@ -1026,7 +1026,7 @@ async def test_selection_top_below_box_keeps_menu_contained():
         await pilot.pause()
         await pilot.pause()  # measured clamp settles
         box = owner.region
-        assert menu.region.height == 8  # six base actions plus the border
+        assert menu.region.height == 11  # six base actions + 3 group headers + border
         assert box.contains_region(menu.region)
         assert menu.region.bottom <= box.bottom
 
@@ -1385,12 +1385,12 @@ async def test_compact_menu_fits_height_budget():
     async with app.run_test(size=(80, 40)) as pilot:
         del pilot
         menu = app.query_one(ConsoleSelectionMenu)
-        assert menu.region.height <= 12
+        assert menu.region.height <= 16
     app = _FeedbackMenuApp(feedback_available=False, run_active=True)
     async with app.run_test(size=(80, 40)) as pilot:
         del pilot
         menu = app.query_one(ConsoleSelectionMenu)
-        assert menu.region.height <= 8
+        assert menu.region.height <= 11
 
 
 class _AnsiFeedbackMenuApp(ConsolidatedCSSApp):
@@ -1428,7 +1428,7 @@ async def test_ansi_mode_disabled_buttons_stay_borderless_with_labels():
         del pilot
         assert app.native_ansi_color is True  # ANSI mode really pinned
         menu = app.query_one(ConsoleSelectionMenu)
-        assert menu.region.height <= 12  # one added note action, also in ANSI mode
+        assert menu.region.height <= 16  # grouped headers + compact actions in ANSI mode
         for selector, label in (
             ("#console-selection-request-changes", "Request changes"),
             ("#console-selection-lgm", "LGTM"),
@@ -1713,3 +1713,80 @@ async def test_create_note_button_posts_the_menu_message():
         await pilot.click("#console-selection-create-note")
         await pilot.pause()
     assert len(app.create_note_events) == 1
+
+
+@pytest.mark.asyncio
+async def test_selection_menu_groups_actions_clarifies_copy_labels_and_traps_tab():
+    """F-29: non-empty dim group dividers, distinct copy labels, and Tab/Shift+Tab trap."""
+
+    class _TabTrapApp(ConsolidatedCSSApp):
+        def __init__(self, *, feedback_available: bool) -> None:
+            super().__init__()
+            self._feedback_available = feedback_available
+
+        def compose(self) -> ComposeResult:
+            yield Button("Outside before", id="outside-before")
+            yield ConsoleSelectionMenu(
+                screen_x=4,
+                screen_y=4,
+                has_copy_all=True,
+                has_copy_all_messages=True,
+                has_select_full_message=True,
+                feedback_available=self._feedback_available,
+                run_active=False,
+            )
+            yield Button("Outside after", id="outside-after")
+
+    # Without feedback: Review group header must not be mounted.
+    app_no_review = _TabTrapApp(feedback_available=False)
+    async with app_no_review.run_test(size=(80, 40)):
+        menu = app_no_review.query_one(ConsoleSelectionMenu)
+        group_ids = [w.id for w in menu.query(".console-selection-group")]
+        assert group_ids == [
+            "console-selection-group-copy",
+            "console-selection-group-chat",
+            "console-selection-group-notes",
+        ]
+        assert (
+            str(menu.query_one("#console-selection-copy", Button).label)
+            == "Copy selection"
+        )
+        assert (
+            str(menu.query_one("#console-selection-copy-all", Button).label)
+            == "Copy response trace"
+        )
+        assert (
+            str(menu.query_one("#console-selection-copy-all-messages", Button).label)
+            == "Copy full chat"
+        )
+        assert (
+            str(menu.query_one("#console-selection-full-message", Button).label)
+            == "Select full message"
+        )
+
+    # With feedback: Review group mounts and Tab/Shift+Tab stays trapped inside enabled buttons.
+    app = _TabTrapApp(feedback_available=True)
+    async with app.run_test(size=(80, 40)) as pilot:
+        menu = app.query_one(ConsoleSelectionMenu)
+        group_ids = [w.id for w in menu.query(".console-selection-group")]
+        assert group_ids == [
+            "console-selection-group-copy",
+            "console-selection-group-chat",
+            "console-selection-group-notes",
+            "console-selection-group-review",
+        ]
+        enabled = [b for b in menu.query(Button) if b.display and not b.disabled]
+        assert app.focused is enabled[0]
+
+        visited_forward = [app.focused.id]
+        for _ in range(len(enabled) + 2):
+            await pilot.press("tab")
+            await pilot.pause()
+            assert app.focused in enabled, f"Tab leaked focus to {app.focused!r}"
+            visited_forward.append(app.focused.id)
+        assert visited_forward[len(enabled)] == enabled[0].id
+
+        for _ in range(len(enabled) + 2):
+            await pilot.press("shift+tab")
+            await pilot.pause()
+            assert app.focused in enabled, f"Shift+Tab leaked focus to {app.focused!r}"

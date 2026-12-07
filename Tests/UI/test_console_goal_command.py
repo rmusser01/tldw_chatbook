@@ -137,7 +137,7 @@ async def test_goal_completion_and_enter_open_review_then_persist_objective(
             "/GoAl   Fix `fixture.txt`\n  Keep the second line.  ",
             "Fix `fixture.txt`\n  Keep the second line.",
         ),
-        ("/goal", "Describe the result you want"),
+        ("/goal", ""),
     ],
 )
 async def test_goal_description_and_cancel_preserve_the_draft(
@@ -154,7 +154,10 @@ async def test_goal_description_and_cancel_preserve_the_draft(
             and bool(ui.host.screen.query("#goal-objective"))
         ),
     )
-    assert ui.host.screen.query_one("#goal-objective", TextArea).text == objective
+    objective_area = ui.host.screen.query_one("#goal-objective", TextArea)
+    assert objective_area.text == objective
+    if not objective:
+        assert objective_area.placeholder == "Describe the result you want"
     ui.host.screen.query_one("#goal-cancel", Button).press()
     await wait_until(ui.pilot, lambda: ui.host.screen is ui.console)
     assert ui.composer.draft_text() == draft

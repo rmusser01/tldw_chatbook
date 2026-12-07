@@ -791,3 +791,44 @@ async def test_endpoint_template_modal_dirty_cancel_confirms_before_discarding()
         await pilot.pause()
 
     assert results == [None]
+
+
+@pytest.mark.asyncio
+async def test_endpoint_template_modal_required_markers_hint_and_round_error_border():
+    """F-33/F-34: required fields carry '*', an untouched blank form shows a
+    calm hint explaining why Create is disabled, and the error banner uses a
+    full round border instead of a banned side-stripe border-left."""
+    assert "border: round $error;" in ConsoleEndpointTemplateModal.BUNDLED_CSS
+    assert "border-left:" not in ConsoleEndpointTemplateModal.BUNDLED_CSS
+
+    app = _TemplateModalHarness(app_config={})
+    async with app.run_test(size=(100, 40)) as pilot:
+        modal = ConsoleEndpointTemplateModal(
+            app_config=app.app_config,
+            providers_models={},
+        )
+        await app.push_screen(modal)
+        await pilot.pause()
+
+        labels = [
+            str(w.renderable) for w in modal.query(".console-endpoint-template-label")
+        ]
+        assert any("Display name" in lbl and "*" in lbl for lbl in labels)
+        assert any("Endpoint" in lbl and "*" in lbl for lbl in labels)
+
+        hint = modal.query_one("#endpoint-template-required-hint", Static)
+        error = modal.query_one("#endpoint-template-error", Static)
+        create = modal.query_one("#endpoint-template-create", Button)
+        assert create.disabled is True
+        assert error.display is False
+        assert hint.display is True
+        assert "Create" in str(hint.renderable)
+
+        await pilot.click("#endpoint-template-name")
+        await pilot.press(*"My Box")
+        await pilot.click("#endpoint-template-url")
+        await pilot.press(*"http://127.0.0.1:8080")
+        await pilot.pause()
+        assert create.disabled is False
+        assert hint.display is False
+        assert error.display is False

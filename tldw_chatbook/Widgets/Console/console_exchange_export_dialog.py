@@ -10,6 +10,7 @@ from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, RadioButton, RadioSet, Static
 
@@ -43,6 +44,13 @@ from tldw_chatbook.Widgets.status_line import set_status_line
 ExportDestination = Literal["clipboard", "file"]
 
 __all__ = ["ConsoleExchangeExportDialog"]
+
+
+def _default_export_directory() -> Path:
+    """Return a safe user export directory outside the working tree."""
+    home = Path.home()
+    downloads = home / "Downloads"
+    return downloads if downloads.is_dir() else home
 
 
 class ConsoleExchangeExportDialog(SafeModalDismissMixin, ModalScreen[None]):
@@ -86,11 +94,13 @@ class ConsoleExchangeExportDialog(SafeModalDismissMixin, ModalScreen[None]):
         *,
         expected_capture_revision: int,
         capture_revision_provider: Callable[[], int],
+        default_path: Path | str | None = None,
     ) -> None:
         super().__init__()
         self._capture = capture
         self._expected_capture_revision = expected_capture_revision
         self._capture_revision_provider = capture_revision_provider
+        self._default_path = str(default_path) if default_path is not None else None
         self._selected_profile = TraceExportProfile.REDACTED_DIAGNOSTIC
         self._destination: ExportDestination = "clipboard"
         self._projection: ExchangeExportProjection | None = None
@@ -147,8 +157,13 @@ class ConsoleExchangeExportDialog(SafeModalDismissMixin, ModalScreen[None]):
                         value=True,
                     )
                     yield RadioButton("File", id="exchange-export-destination-file")
+                default_file = (
+                    self._default_path
+                    if self._default_path is not None
+                    else str(_default_export_directory() / "exchange-export.json")
+                )
                 path = Input(
-                    value=str(Path.cwd() / "exchange-export.json"),
+                    value=default_file,
                     placeholder="Destination .json path",
                     id="exchange-export-path",
                 )
@@ -156,6 +171,13 @@ class ConsoleExchangeExportDialog(SafeModalDismissMixin, ModalScreen[None]):
                 yield path
             yield Static("Ready", id="exchange-export-status", markup=False)
             with Horizontal(id="exchange-export-actions"):
+                browse = Button(
+                    "Browse…",
+                    id="exchange-export-browse",
+                    classes="exchange-export-action",
+                )
+                browse.display = False
+                yield browse
                 yield Button(
                     "Cancel",
                     id="exchange-export-cancel",
@@ -202,13 +224,13 @@ class ConsoleExchangeExportDialog(SafeModalDismissMixin, ModalScreen[None]):
         if destination not in {"clipboard", "file"}:
             raise ValueError("unsupported export destination")
         self._destination = destination
-        self.query_one("#exchange-export-path", Input).display = destination == "file"
+        is_file = destination == "file"
+        self.query_one("#exchange-export-path", Input).display = is_file
+        self.query_one("#exchange-export-browse", Button).display = is_file
         self.query_one("#exchange-export-destination-clipboard", RadioButton).value = (
-            destination == "clipboard"
+            not is_file
         )
-        self.query_one("#exchange-export-destination-file", RadioButton).value = (
-            destination == "file"
-        )
+        self.query_one("#exchange-export-destination-file", RadioButton).value = is_file
 
     @on(RadioSet.Changed, "#exchange-export-profiles")
     async def _profile_changed(self, event: RadioSet.Changed) -> None:
@@ -233,6 +255,47 @@ class ConsoleExchangeExportDialog(SafeModalDismissMixin, ModalScreen[None]):
     async def _cancel(self, event: Button.Pressed) -> None:
         event.stop()
         await self.request_safe_cancel(source="button")
+
+    @on(Button.Pressed, "#exchange-export-browse")
+    def _browse(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.run_worker(
+            self._browse_flow(), group="exchange-export-browse", exclusive=True
+        )
+
+    async def _browse_flow(self) -> None:
+        from tldw_chatbook.Third_Party.textual_fspicker import Filters
+        from tldw_chatbook.Widgets.enhanced_file_picker import EnhancedFileSave
+
+        current = self.query_one("#exchange-export-path", Input).value.strip()
+        default_dir = _default_export_directory()
+        start_dir = default_dir
+        default_filename = "exchange-export.json"
+        if current:
+            candidate = Path(current).expanduser()
+            if candidate.parent.is_dir():
+                start_dir = candidate.parent
+            if candidate.name:
+                default_filename = candidate.name
+
+        picker = EnhancedFileSave(
+            location=start_dir,
+            title="Export Exchange call",
+            default_filename=default_filename,
+            filters=Filters(
+                ("Exchange files", lambda path: path.suffix.lower() == ".json"),
+                ("All Files", lambda _path: True),
+            ),
+            context="exchange_export",
+        )
+        selected = await self.app.push_screen_wait(picker)
+        if selected is not None:
+            if self._destination != "file":
+                await self.select_destination("file")
+            try:
+                self.query_one("#exchange-export-path", Input).value = str(selected)
+            except NoMatches:
+                return
 
     @on(Button.Pressed, "#exchange-export-submit")
     def _export(self, event: Button.Pressed) -> None:
@@ -356,6 +419,7 @@ class ConsoleExchangeExportDialog(SafeModalDismissMixin, ModalScreen[None]):
 
     def _set_controls_disabled(self, disabled: bool) -> None:
         self.query_one("#exchange-export-submit", Button).disabled = disabled
+        self.query_one("#exchange-export-browse", Button).disabled = disabled
         self.query_one("#exchange-export-cancel", Button).disabled = disabled
         self.query_one("#exchange-export-path", Input).disabled = disabled
         self.query_one("#exchange-export-profiles", RadioSet).disabled = disabled

@@ -119,9 +119,10 @@ async def save_conversation_markdown(screen: Any, target: Any) -> None:
         return
 
     title = str(getattr(target, "title", "") or "")
-    default_path = str(
-        Path.home() / "Downloads" / f"{markdown_filename_slug(title)}.md"
-    )
+    home = Path.home()
+    downloads = home / "Downloads"
+    export_dir = downloads if downloads.is_dir() else home
+    default_path = str(export_dir / f"{markdown_filename_slug(title)}.md")
 
     def _write(chosen: "str | None") -> None:
         if not chosen:
@@ -160,8 +161,8 @@ async def write_markdown_file(path_text: str, markdown: str) -> Path:
     return await asyncio.to_thread(_validate_and_write, path_text, markdown)
 
 
-def _validate_and_write(path_text: str, markdown: str) -> Path:
-    """The blocking half of :func:`write_markdown_file`; runs on a thread."""
+def _resolve_markdown_target(path_text: str) -> Path:
+    """Expand and validate a user-entered markdown destination path."""
     from tldw_chatbook.Utils.path_validation import validate_path_simple
 
     typed = Path(path_text)
@@ -187,7 +188,12 @@ def _validate_and_write(path_text: str, markdown: str) -> Path:
         ) from exc
 
     # Absolute, so the success message can say where a bare name landed.
-    target_path = validated.absolute()
+    return validated.absolute()
+
+
+def _validate_and_write(path_text: str, markdown: str) -> Path:
+    """The blocking half of :func:`write_markdown_file`; runs on a thread."""
+    target_path = _resolve_markdown_target(path_text)
     parent = target_path.parent
     with _one_writer_per_file(target_path):
         if parent.exists() and not parent.is_dir():
@@ -205,11 +211,35 @@ def _validate_and_write(path_text: str, markdown: str) -> Path:
     return target_path
 
 
+async def _confirm_markdown_overwrite(screen: Any, target_path: Path) -> bool:
+    """Ask before replacing an existing file on disk."""
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    dialog = ConfirmationDialog(
+        title="Overwrite existing file?",
+        message=(
+            f"{target_path.name} already exists in {target_path.parent}. "
+            "Replacing it cannot be undone."
+        ),
+        confirm_label="Overwrite",
+        cancel_label="Keep existing",
+    )
+    return bool(await screen.app.push_screen_wait(dialog))
+
+
 async def _write_and_report(screen: Any, path_text: str, markdown: str) -> None:
     """Write the export and tell the user how it went -- never raise."""
     # markup=False throughout: these messages carry the path exactly as the
     # user typed it, and "[...]" in a folder name must not be read as markup.
     try:
+        target_path = await asyncio.to_thread(_resolve_markdown_target, path_text)
+        if await asyncio.to_thread(target_path.exists):
+            if not await _confirm_markdown_overwrite(screen, target_path):
+                screen.app.notify(
+                    f"Save cancelled; kept existing {target_path.name}.",
+                    markup=False,
+                )
+                return
         saved = await write_markdown_file(path_text, markdown)
     except MarkdownSaveError as exc:
         screen.app.notify(str(exc), severity="error", markup=False)

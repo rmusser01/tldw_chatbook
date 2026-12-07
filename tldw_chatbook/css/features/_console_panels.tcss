@@ -865,7 +865,7 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 }
 
 .console-switcher-result-error {
-    border-left: solid $ds-status-error;
+    border: round $ds-status-error;
 }
 
 #console-character-identity {

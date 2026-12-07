@@ -799,3 +799,41 @@ async def test_closing_the_manager_does_not_cancel_a_retry_it_started() -> None:
         await pilot.pause()
 
     assert outcome == ["retry-failed"]
+
+
+@pytest.mark.asyncio
+async def test_poll_preserves_focused_button_and_renders_compact_shortcut_hint() -> None:
+    """F-32/F-33: background 0.2s poll must not steal keyboard focus from the
+    user's current widget, action controls stay compact 1-row, and the hidden
+    keyboard bindings are surfaced in an inline shortcut hint."""
+    facade = _QueueFacade()
+    app = App()
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        modal = await _open(app, pilot, facade)
+
+        hint = modal.query_one("#console-prompt-queue-shortcuts", Static)
+        assert "j/k move" in str(hint.renderable)
+        assert "e edit" in str(hint.renderable)
+        assert "u/d reorder" in str(hint.renderable)
+        assert "x remove" in str(hint.renderable)
+        for button in modal.query(".console-prompt-queue-actions Button"):
+            if _shown(button):
+                assert button.region.height == 1
+
+        close_btn = modal.query_one("#console-prompt-queue-close", Button)
+        close_btn.focus()
+        await pilot.pause()
+        assert app.focused is close_btn
+
+        # Multiple unchanged poll ticks must not steal focus.
+        await pilot.pause(0.5)
+        assert app.focused is close_btn
+
+        # Even a queue-changing poll tick must preserve focus on Close.
+        snap = facade.snapshot("pinned-session")
+        facade.registry.admit(
+            "pinned-session", text="third prompt", expected_revision=snap.revision
+        )
+        await pilot.pause(0.35)
+        assert app.focused is close_btn

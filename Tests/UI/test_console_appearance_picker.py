@@ -182,8 +182,59 @@ async def test_clear_resets_to_unset(request, _sandbox_emoji_sources) -> None:
 
         modal.query_one("#console-appearance-picker-clear").press()
         await pilot.pause()
+        # F-32: Clear stages the unset preview consistently instead of dismissing immediately.
+        assert harness.result == "not-dismissed"
+        assert await _current_appearance(modal) == ConsoleConversationAppearance()
+        assert modal.query_one("#console-appearance-picker-hex").value == ""
+        assert "no color" in str(
+            modal.query_one("#console-appearance-picker-preview").render()
+        )
+        assert not [
+            b for b in modal.query(EmojiButton) if b.has_class(EMOJI_SELECTED_CLASS)
+        ]
+        assert not [
+            b
+            for b in modal.query(".console-appearance-swatch")
+            if b.has_class(SWATCH_SELECTED_CLASS)
+        ]
+
+        modal.query_one("#console-appearance-picker-apply").press()
+        await pilot.pause()
         assert harness.result == ConsoleConversationAppearance()
         assert _sandbox_emoji_sources == []
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_swatch_and_emoji_press_preserve_focus(
+    request, _sandbox_emoji_sources
+) -> None:
+    """F-32: pressing an emoji or color swatch must not teleport focus to the filter."""
+    harness = PickerHarness(conversation_id="conv-1", conversation_title="Lab chat")
+    async with harness.run_test(size=(80, 34)) as pilot:
+        modal = harness.screen_stack[-1]
+        assert isinstance(modal, ConsoleAppearancePickerModal)
+        await pilot.pause()
+
+        first_emoji = modal.query(EmojiButton).first()
+        first_emoji.focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert harness.focused is first_emoji
+        assert modal._selected_icon == "🧪"
+
+        swatch = next(
+            b
+            for b in modal.query(".console-appearance-swatch")
+            if getattr(b, "hex_color", None) is not None
+        )
+        swatch.focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert harness.focused is swatch
+        assert modal._selected_color == swatch.hex_color
 
 
 @pytest.mark.asyncio

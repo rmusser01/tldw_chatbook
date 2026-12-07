@@ -148,16 +148,23 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         display: block;
     }
 
+    #console-prompt-queue-shortcuts {
+        height: 1;
+        color: $text-muted;
+    }
+
     .console-prompt-queue-actions {
-        height: 3;
+        height: 1;
         width: 100%;
         align-horizontal: left;
     }
 
     .console-prompt-queue-actions Button {
-        height: 3;
-        min-width: 8;
+        height: 1;
+        min-height: 1;
+        min-width: 6;
         padding: 0 1;
+        margin: 0 1 0 0;
     }
     """
 
@@ -188,6 +195,7 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         self._saving = False
         self._reviewed_context_epoch: int | None = None
         self._render_key: tuple[Any, ...] | None = None
+        self._rendered_entries_key: tuple[Any, ...] | None = None
 
     def compose(self) -> ComposeResult:
         with Vertical(id="console-prompt-queue-dialog"):
@@ -196,28 +204,49 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
             yield Static("", id="console-prompt-queue-manager-feedback")
             yield VerticalScroll(id="console-prompt-queue-manager-list")
             yield TextArea(id="console-prompt-queue-edit-input")
+            yield Static(
+                "j/k move · e edit · u/d reorder · x remove",
+                id="console-prompt-queue-shortcuts",
+                markup=False,
+            )
             # Item actions / queue actions / recovery (TASK-33621.19): an
             # action that does not apply to the current state is hidden; a
             # disabled one carries its reason as a tooltip.
             with Horizontal(classes="console-prompt-queue-actions"):
-                yield Button("Edit", id="console-prompt-queue-edit")
-                yield Button("Save", id="console-prompt-queue-save")
-                yield Button("Up", id="console-prompt-queue-up")
-                yield Button("Down", id="console-prompt-queue-down")
-                yield Button("Remove", id="console-prompt-queue-remove")
-                yield Button("Clear", id="console-prompt-queue-clear")
+                yield Button("Edit", id="console-prompt-queue-edit", compact=True)
+                yield Button("Save", id="console-prompt-queue-save", compact=True)
+                yield Button("Up", id="console-prompt-queue-up", compact=True)
+                yield Button("Down", id="console-prompt-queue-down", compact=True)
+                yield Button("Remove", id="console-prompt-queue-remove", compact=True)
+                yield Button("Clear", id="console-prompt-queue-clear", compact=True)
             with Horizontal(classes="console-prompt-queue-actions"):
-                yield Button("Pause", id="console-prompt-queue-toggle-pause")
-                yield Button("Resume next", id="console-prompt-queue-resume-next")
-                yield Button("Review", id="console-prompt-queue-review-context")
-                yield Button("Use current", id="console-prompt-queue-use-context")
-                yield Button("Close", id="console-prompt-queue-close")
+                yield Button(
+                    "Pause", id="console-prompt-queue-toggle-pause", compact=True
+                )
+                yield Button(
+                    "Resume next", id="console-prompt-queue-resume-next", compact=True
+                )
+                yield Button(
+                    "Review", id="console-prompt-queue-review-context", compact=True
+                )
+                yield Button(
+                    "Use current", id="console-prompt-queue-use-context", compact=True
+                )
+                yield Button("Close", id="console-prompt-queue-close", compact=True)
             with Horizontal(
                 id="console-prompt-queue-recovery-actions",
                 classes="console-prompt-queue-actions",
             ):
-                yield Button("Retry failed", id="console-prompt-queue-retry-failed")
-                yield Button("Retry stopped", id="console-prompt-queue-retry-stopped")
+                yield Button(
+                    "Retry failed",
+                    id="console-prompt-queue-retry-failed",
+                    compact=True,
+                )
+                yield Button(
+                    "Retry stopped",
+                    id="console-prompt-queue-retry-stopped",
+                    compact=True,
+                )
 
     def on_mount(self) -> None:
         self._apply_snapshot(self._snapshot, force=True)
@@ -227,7 +256,9 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         # Re-derive every tick: the retry target is transcript state that
         # never bumps the queue revision (TASK-33621.19); the render key
         # keeps an unchanged state a no-op.
-        self._apply_snapshot(self._queue_controller.snapshot(self.session_id))
+        self._apply_snapshot(
+            self._queue_controller.snapshot(self.session_id), from_poll=True
+        )
 
     def _recovery_turns(
         self, snapshot: PromptQueueSnapshot
@@ -252,7 +283,11 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         return failed, stopped
 
     def _apply_snapshot(
-        self, snapshot: PromptQueueSnapshot, *, force: bool = False
+        self,
+        snapshot: PromptQueueSnapshot,
+        *,
+        force: bool = False,
+        from_poll: bool = False,
     ) -> None:
         """Render a new body-free revision while preserving entry identity."""
 
@@ -267,6 +302,8 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         )
         if not force and key == self._render_key:
             return
+        prior_focused = self.focused
+        prior_focused_id = prior_focused.id if prior_focused is not None else None
         if self._render_key is not None and snapshot.revision != self._revision:
             self._reviewed_context_epoch = None
         self._render_key = key
@@ -397,32 +434,91 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
             if use_current.disabled
             else "Adopt the reviewed context and resume."
         )
-        listing.remove_children()
-        for entry in snapshot.entries:
-            row = Horizontal(
-                Button(
-                    # TASK-32802.4: the preview is literal text now, and
-                    # Button.label markup-parses on Textual 8 whatever the
-                    # widget's markup flag says, so the escape belongs here.
-                    # TASK-33621.19: people count from 1.
-                    f"{entry.position + 1}. {escape_markup(entry.preview)}",
-                    id=f"console-prompt-queue-entry-{entry.entry_id}",
-                    classes="console-prompt-queue-entry-select",
-                ),
-                Static(
-                    "Starting..."
-                    if entry.phase is PromptQueueEntryPhase.STARTING
-                    else "Waiting",
-                    classes="console-prompt-queue-entry-phase",
-                ),
-                classes="console-prompt-queue-entry-row",
+        entries_key = (snapshot.entries, self._selected_entry_id)
+        entries_rebuilt = force or entries_key != self._rendered_entries_key
+        if entries_rebuilt:
+            self._rendered_entries_key = entries_key
+            listing.remove_children()
+            for entry in snapshot.entries:
+                row = Horizontal(
+                    Button(
+                        # TASK-32802.4: the preview is literal text now, and
+                        # Button.label markup-parses on Textual 8 whatever the
+                        # widget's markup flag says, so the escape belongs here.
+                        # TASK-33621.19: people count from 1.
+                        f"{entry.position + 1}. {escape_markup(entry.preview)}",
+                        id=f"console-prompt-queue-entry-{entry.entry_id}",
+                        classes="console-prompt-queue-entry-select",
+                    ),
+                    Static(
+                        "Starting..."
+                        if entry.phase is PromptQueueEntryPhase.STARTING
+                        else "Waiting",
+                        classes="console-prompt-queue-entry-phase",
+                    ),
+                    classes="console-prompt-queue-entry-row",
+                )
+                row.set_class(
+                    entry.entry_id == self._selected_entry_id,
+                    "-selected",
+                )
+                listing.mount(row)
+        if not from_poll:
+            self.call_after_refresh(self._restore_selection_focus)
+        else:
+            self.call_after_refresh(
+                self._preserve_poll_focus,
+                prior_focused,
+                prior_focused_id,
+                entries_rebuilt,
             )
-            row.set_class(
-                entry.entry_id == self._selected_entry_id,
-                "-selected",
-            )
-            listing.mount(row)
-        self.call_after_refresh(self._restore_selection_focus)
+
+    def _widget_is_focusable(self, widget: Any) -> bool:
+        """Whether ``widget`` is mounted, visible, and enabled inside this modal."""
+        if widget is None or not getattr(widget, "is_mounted", False):
+            return False
+        if getattr(widget, "disabled", False):
+            return False
+        node = widget
+        while node is not None and node is not self:
+            if not getattr(node, "display", True):
+                return False
+            node = getattr(node, "parent", None)
+        return True
+
+    def _preserve_poll_focus(
+        self,
+        prior_focused: Any,
+        prior_focused_id: str | None,
+        entries_rebuilt: bool,
+    ) -> None:
+        """Keep the user's current keyboard focus across background poll updates."""
+        if self._editing_entry_id is not None and self._widget_is_focusable(
+            self.focused
+        ):
+            return
+        if not entries_rebuilt and self._widget_is_focusable(prior_focused):
+            return
+        if (
+            prior_focused_id
+            and not prior_focused_id.startswith("console-prompt-queue-entry-")
+            and self._widget_is_focusable(prior_focused)
+        ):
+            if self.focused is not prior_focused:
+                prior_focused.focus()
+            return
+        if prior_focused_id and prior_focused_id.startswith(
+            "console-prompt-queue-entry-"
+        ):
+            try:
+                candidate = self.query_one(f"#{prior_focused_id}", Button)
+            except NoMatches:
+                pass
+            else:
+                if self._widget_is_focusable(candidate):
+                    candidate.focus()
+                    return
+        self._restore_selection_focus()
 
     def _restore_selection_focus(self) -> None:
         if self._editing_entry_id is not None:

@@ -101,6 +101,7 @@ class AutoSpeakConsentModal(SafeModalDismissMixin, ModalScreen[bool]):
         Binding("escape", "request_safe_cancel", "Cancel", show=False)
     ]
     SAFE_MODAL_CONTENT = "#console-auto-speak-consent-modal"
+    AUTO_FOCUS = "#console-auto-speak-consent-confirm"
 
     def __init__(
         self,
@@ -161,7 +162,8 @@ class AutoSpeakConsentModal(SafeModalDismissMixin, ModalScreen[bool]):
             if self.provider_label is None:
                 yield Static(
                     "Replies will not be spoken: no TTS destination is "
-                    "available. Review Speech settings.",
+                    "available. Open Speech settings to configure a provider, "
+                    "or enable microphone-only Hands-free.",
                     id="console-auto-speak-consent-provider",
                     markup=False,
                 )
@@ -196,11 +198,47 @@ class AutoSpeakConsentModal(SafeModalDismissMixin, ModalScreen[bool]):
             yield Static(scope_copy, markup=False)
             with Horizontal(id="console-auto-speak-consent-actions"):
                 yield Button("Cancel", id="console-auto-speak-consent-cancel")
+                if self.hands_free and self.provider_label is None:
+                    yield Button(
+                        "Speech settings…",
+                        id="console-auto-speak-consent-settings",
+                    )
                 yield Button(
                     "Enable",
                     id="console-auto-speak-consent-confirm",
                     variant="primary",
                 )
+
+    def on_mount(self) -> None:
+        """Focus the most helpful starting action without shadowing SafeModalDismissMixin."""
+        if self.hands_free and self.provider_label is None:
+            settings_buttons = self.query("#console-auto-speak-consent-settings")
+            if settings_buttons:
+                settings_buttons.first(Button).focus()
+                return
+        confirm_buttons = self.query("#console-auto-speak-consent-confirm")
+        if confirm_buttons:
+            confirm_buttons.first(Button).focus()
+
+    @on(Button.Pressed, "#console-auto-speak-consent-settings")
+    def _open_speech_settings(self, event: Button.Pressed) -> None:
+        event.stop()
+        app = self.app
+        if not self.dismiss_safe_once(False):
+            return
+        from tldw_chatbook.Constants import TAB_SETTINGS
+        from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+
+        def _navigate() -> None:
+            try:
+                target = app.screen
+            except Exception:  # noqa: BLE001 - teardown safe
+                return
+            target.post_message(
+                NavigateToScreen(TAB_SETTINGS, screen_context={"category": "speech-tts"})
+            )
+
+        app.call_after_refresh(_navigate)
 
     @on(Button.Pressed, "#console-auto-speak-consent-cancel")
     async def _cancel(self, event: Button.Pressed) -> None:

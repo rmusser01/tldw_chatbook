@@ -16,6 +16,7 @@ from textual.widgets import Button, Input, Select, Static
 from ...Prompt_Management import (
     PROMPT_DRAFT_SHELF_CAPACITY,
 )
+from ..glyph_fallback import resolve_glyph
 from .console_prompts_state import PromptBrowseResult, PromptSource
 
 
@@ -95,9 +96,12 @@ class ConsolePromptsBrowse(Vertical):
         self._highlighted_index = -1
 
     def compose(self) -> ComposeResult:
+        sep = resolve_glyph("·")
+        dash = resolve_glyph("—")
+        ellipsis = resolve_glyph("…")
         yield Button(
             Text(
-                f"Mix-ins · {self._mixin_count} enabled"
+                f"Mix-ins {sep} {self._mixin_count} enabled"
                 if self._mixin_count is not None
                 else "Mix-ins"
             ),
@@ -118,10 +122,10 @@ class ConsolePromptsBrowse(Vertical):
         yield Static(
             (
                 (
-                    f"Model improvement unavailable — {self._improve_unavailable_reason} "
+                    f"Model improvement unavailable {dash} {self._improve_unavailable_reason} "
                     "Browse and structured Recipe editing remain available."
                     if self._manual_improve_available
-                    else f"Improve unavailable — {self._improve_unavailable_reason} "
+                    else f"Improve unavailable {dash} {self._improve_unavailable_reason} "
                     "Browse and manual editing remain available."
                 )
                 if self._improve_unavailable_reason
@@ -153,7 +157,7 @@ class ConsolePromptsBrowse(Vertical):
                 id="console-prompts-search",
             )
         yield Static(
-            "Loading Prompt Library…",
+            f"Loading Prompt Library{ellipsis}",
             id="console-prompts-browse-status",
             markup=False,
         )
@@ -219,7 +223,7 @@ class ConsolePromptsBrowse(Vertical):
             else f"{source.title()} Prompt Library"
         )
         self.show_status(
-            f"{action} {source_label}…",
+            f"{action} {source_label}{resolve_glyph('…')}",
             retry=False,
         )
 
@@ -236,6 +240,9 @@ class ConsolePromptsBrowse(Vertical):
         self._row_ids.clear()
         self._row_tokens.clear()
         self._highlighted_index = -1
+        sep = resolve_glyph("·")
+        dash = resolve_glyph("—")
+        arrows = f"{resolve_glyph('↑')}/{resolve_glyph('↓')}"
         for item in result.items:
             identifier = _identifier(item)
             token = _row_token(str(item.get("id") or identifier))
@@ -249,7 +256,7 @@ class ConsolePromptsBrowse(Vertical):
                 )
                 preview = str(item.get("preview") or "").strip()
                 metadata = (
-                    f"Draft Shelf · Updated {updated}" if updated else "Draft Shelf"
+                    f"Draft Shelf {sep} Updated {updated}" if updated else "Draft Shelf"
                 )
                 label.append(f"\n{preview}\n{metadata}" if preview else f"\n{metadata}")
             else:
@@ -257,22 +264,22 @@ class ConsolePromptsBrowse(Vertical):
                 source = str(item.get("backend") or result.source).title()
                 has_system = bool(item.get("has_system_prompt"))
                 has_user = bool(item.get("has_user_prompt"))
-                lanes = (
+                prompt_mode = (
                     "System + User"
                     if has_system and has_user
                     else "System"
                     if has_system
                     else "User"
                     if has_user
-                    else "No compiled lanes"
+                    else "No prompt content"
                 )
                 metadata = (
-                    f"{artifact_type} · {source}"
+                    f"{artifact_type} {sep} {source}"
                     if artifact_type == "Mixin"
-                    else f"{artifact_type} · {source} · {lanes}"
+                    else f"{artifact_type} {sep} {source} {sep} {prompt_mode}"
                 )
                 if updated:
-                    metadata += f" · Updated {updated}"
+                    metadata += f" {sep} Updated {updated}"
                 label.append(str(item.get("name") or "Untitled Prompt"), style="bold")
                 label.append(f"\n{metadata}")
             await rows.mount(
@@ -295,40 +302,40 @@ class ConsolePromptsBrowse(Vertical):
                     self.show_status(
                         f"{result.total_items} "
                         f"match{'es' if result.total_items != 1 else ''}. "
-                        "Use ↑/↓ then Enter, or select a row."
+                        f"Use {arrows} then Enter, or select a row."
                     )
             elif result.source == "draft_shelf":
                 if result.total_items >= PROMPT_DRAFT_SHELF_CAPACITY:
                     self.show_status(
-                        "Draft Shelf is full — "
+                        f"Draft Shelf is full {dash} "
                         f"{PROMPT_DRAFT_SHELF_CAPACITY} of "
                         f"{PROMPT_DRAFT_SHELF_CAPACITY} saved drafts. "
                         "Delete an entry before saving another."
                     )
                 else:
                     self.show_status(
-                        f"Draft Shelf · {result.total_items} of "
+                        f"Draft Shelf {sep} {result.total_items} of "
                         f"{PROMPT_DRAFT_SHELF_CAPACITY} saved "
                         f"draft{'s' if result.total_items != 1 else ''}. "
-                        "Use ↑/↓ then Enter, or select a row."
+                        f"Use {arrows} then Enter, or select a row."
                     )
             else:
                 self.show_status(
                     f"{result.total_items} item{'s' if result.total_items != 1 else ''} "
-                    f"in {result.source.title()} · Prompt, Recipe and Mix-in types are labeled below."
+                    f"in {result.source.title()} {sep} Prompt, Recipe and Mix-in types are labeled below."
                 )
         elif query.strip():
             self.show_status(
-                f'No matches for "{query.strip()}" — Change the query or switch source.'
+                f'No matches for "{query.strip()}" {dash} Change the query or switch source.'
             )
         else:
             if result.source == "draft_shelf":
                 self.show_status(
-                    "Draft Shelf is empty — save an unsent Console message from the composer menu."
+                    f"Draft Shelf is empty {dash} save an unsent Console message from the composer menu."
                 )
             else:
                 self.show_status(
-                    f"{result.source.title()} Prompt Library is empty — "
+                    f"{result.source.title()} Prompt Library is empty {dash} "
                     "Create or save a Prompt, then Retry."
                 )
         self.query_one("#console-prompts-page", Static).update(

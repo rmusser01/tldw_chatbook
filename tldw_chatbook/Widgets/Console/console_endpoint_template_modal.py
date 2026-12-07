@@ -68,6 +68,7 @@ PARAMS_TEXTAREA_ID = "endpoint-template-params"
 CREATE_BUTTON_ID = "endpoint-template-create"
 CANCEL_BUTTON_ID = "endpoint-template-cancel"
 ERROR_STATIC_ID = "endpoint-template-error"
+REQUIRED_HINT_ID = "endpoint-template-required-hint"
 
 BLANK_TEMPLATE_LABEL = "OpenAI-compatible (blank)"
 #: The three execution families a registry entry can run as (ADR-343);
@@ -301,7 +302,7 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
         background: $error 25%;
         color: $text-error;
         text-style: bold;
-        border-left: thick $error;
+        border: round $error;
         height: auto;
         min-height: 1;
         margin: 1 0;
@@ -310,7 +311,7 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
 
     ConsoleEndpointTemplateModal #endpoint-template-picker {
         height: auto;
-        max-height: 8;
+        max-height: 6;
         margin: 0 0 1 0;
     }
 
@@ -334,25 +335,30 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
     }
 
     ConsoleEndpointTemplateModal Input.console-endpoint-template-modal-input,
-    ConsoleEndpointTemplateModal Select.console-endpoint-template-modal-select,
-    ConsoleEndpointTemplateModal Button.console-endpoint-template-modal-button {
+    ConsoleEndpointTemplateModal Select.console-endpoint-template-modal-select {
         height: 3;
         min-height: 3;
     }
 
+    ConsoleEndpointTemplateModal Button.console-endpoint-template-modal-button {
+        height: 1;
+        min-height: 1;
+    }
+
     ConsoleEndpointTemplateModal #endpoint-template-params {
-        height: 5;
+        height: 3;
         min-height: 3;
     }
 
     ConsoleEndpointTemplateModal .console-endpoint-template-hint {
         color: $text-muted;
-        height: 1;
+        height: auto;
+        min-height: 1;
     }
 
     ConsoleEndpointTemplateModal .console-endpoint-template-actions {
         height: auto;
-        min-height: 3;
+        min-height: 1;
         align-horizontal: right;
     }
     """
@@ -512,7 +518,9 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
                 picker.highlighted = self._active_template_index
                 yield picker
                 with Horizontal(classes="console-settings-modal-row"):
-                    yield Static("Display name", classes="console-endpoint-template-label")
+                    yield Static(
+                        "Display name *", classes="console-endpoint-template-label"
+                    )
                     yield ConsoleSettingsInput(
                         # A registry-entry template pre-fills "<name> (copy)" so
                         # the duplicate starts from the source's display name.
@@ -532,7 +540,7 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
                     )
                 with Horizontal(classes="console-settings-modal-row"):
                     yield Static(
-                        MODEL_FIELD_LABELS["endpoint"],
+                        f"{MODEL_FIELD_LABELS['endpoint']} *",
                         classes="console-endpoint-template-label",
                     )
                     yield ConsoleSettingsInput(
@@ -560,6 +568,12 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
                     "(e.g. temperature = 0.2); empty = none.",
                     classes="console-endpoint-template-hint",
                 )
+                yield Static(
+                    "* Required: enter a Display name and Endpoint URL to enable Create.",
+                    id=REQUIRED_HINT_ID,
+                    classes="console-endpoint-template-hint",
+                    markup=False,
+                )
             error_banner = Static(
                 "",
                 id=ERROR_STATIC_ID,
@@ -572,12 +586,14 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
                 yield Button(
                     "Cancel",
                     id=CANCEL_BUTTON_ID,
+                    compact=True,
                     classes="console-endpoint-template-modal-button",
                 )
                 yield Button(
                     "Create",
                     id=CREATE_BUTTON_ID,
                     variant="primary",
+                    compact=True,
                     classes="console-endpoint-template-modal-button",
                 )
 
@@ -888,6 +904,11 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
         except (NoMatches, QueryError):
             return
         create.disabled = bool(errors) or self._create_in_flight
+        create.tooltip = (
+            "Fill Display name and Endpoint URL to enable Create."
+            if create.disabled and not self._create_in_flight
+            else None
+        )
 
     def _show_errors(self, errors: list[str]) -> None:
         """Render the inline error banner, hiding it when there is no error.
@@ -895,7 +916,8 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
         The banner also stays hidden while the form is untouched (H8): the
         prefilled/blank state at mount is not user error. ``_sync_validation``
         still gates Create from the first frame, so nothing invalid is
-        submittable while the banner is calm.
+        submittable while the banner is calm, and the required-fields hint
+        explains why Create is disabled until required fields are filled.
         """
         try:
             error = self.query_one(f"#{ERROR_STATIC_ID}", Static)
@@ -903,6 +925,11 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
             return
         error.update(" ".join(errors))
         error.display = bool(errors) and self._form_touched
+        try:
+            hint = self.query_one(f"#{REQUIRED_HINT_ID}", Static)
+        except (NoMatches, QueryError):
+            return
+        hint.display = bool(errors) and not self._form_touched
 
     def _mirror_entry_into_app_config(self, entry: CustomEndpointEntry) -> None:
         """Mirror the persisted entry into the shared in-memory app_config.

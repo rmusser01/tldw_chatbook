@@ -181,3 +181,11 @@ def test_tab_label_uses_ascii_markers_in_ascii_mode(ascii_mode):
     assert label.startswith("[~]")
     assert "[*]" in label
     assert not any(char in label for char in ("●", "◌"))
+
+
+def test_navigation_chrome_glyphs_fallback_in_ascii_mode(ascii_mode):
+    from tldw_chatbook.UI.Navigation.main_navigation import nav_button_label
+
+    assert resolve_glyph("▼") == "v"
+    assert resolve_glyph("⌃") == "^"
+    assert nav_button_label("home", "Home") == "^1 Home"

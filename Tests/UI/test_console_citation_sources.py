@@ -1926,3 +1926,22 @@ async def test_screen_and_transcript_do_not_cache_governed_payloads_or_chunk_bod
             isinstance(value, (CitationHydrationResult, GovernedCitationPayloads))
             for value in vars(app.transcript).values()
         )
+
+
+@pytest.mark.asyncio
+async def test_citation_sources_modal_focuses_list_on_mount_and_allows_detail_scroll_focus() -> (
+    None
+):
+    app, _screen, _repository, _message = _citation_harness()
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.click("#console-citation-sources-assistant-1")
+        await pilot.pause(0.1)
+
+        modal = app.screen
+        assert isinstance(modal, ConsoleCitationSourcesModal)
+        source_list = modal.query_one("#console-citation-source-list", ListView)
+        detail = modal.query_one("#console-citation-source-detail")
+        assert source_list.has_focus is True
+        assert detail.can_focus is True

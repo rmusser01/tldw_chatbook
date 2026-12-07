@@ -34,6 +34,7 @@ from inspect import iscoroutinefunction
 from typing import TYPE_CHECKING, Any, ClassVar
 from weakref import WeakSet
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -544,37 +545,62 @@ class ConsoleSelectionMenu(Vertical):
         # already in the DOM but invisible to the screen's dismissal gate.
         _LIVE_SELECTION_MENUS.add(self)
 
+    @staticmethod
+    def _group_header(label: str, group_id: str) -> Static:
+        """Build a compact dim section divider for one non-empty action group."""
+        return Static(
+            Text(f"─ {label}", style="dim"),
+            id=f"console-selection-group-{group_id}",
+            classes="console-selection-group",
+        )
+
     def compose(self) -> ComposeResult:
-        """Build selection actions in keyboard navigation order.
+        """Build grouped selection actions in keyboard navigation order.
 
         Yields:
-            Action buttons and the no-run hint when feedback is available.
+            Compact section dividers, action buttons, and the no-run hint when
+            feedback is available. A section header is yielded only when its
+            group contains at least one mounted action button.
         """
-        yield Button("Copy selection", id="console-selection-copy", variant="primary")
+        copy_buttons: list[Button] = [
+            Button("Copy selection", id="console-selection-copy", variant="primary")
+        ]
         if self._has_copy_all:
-            button = Button("Copy all", id="console-selection-copy-all")
+            button = Button("Copy response trace", id="console-selection-copy-all")
             button.tooltip = (
                 "Copy this response's thinking, tools, full results, and answer."
             )
-            yield button
+            copy_buttons.append(button)
         if self._has_copy_all_messages:
             button = Button(
-                "Copy all messages", id="console-selection-copy-all-messages"
+                "Copy full chat", id="console-selection-copy-all-messages"
             )
             button.tooltip = (
                 "Copy this chat's active branch, including every response trace."
             )
-            yield button
+            copy_buttons.append(button)
         if self._has_select_full_message:
             button = Button("Select full message", id="console-selection-full-message")
             button.tooltip = (
                 "Select the complete message body, including offscreen text."
             )
-            yield button
+            copy_buttons.append(button)
+        if copy_buttons:
+            yield self._group_header("Copy", "copy")
+            yield from copy_buttons
+
+        chat_buttons: list[Button] = []
         if self._has_add_to_chat:
-            yield Button("Add to chat", id="console-selection-add-to-chat")
-        yield Button("More Details", id="console-selection-more-details")
-        yield Button("Ask in Side Chat", id="console-selection-ask-side-chat")
+            chat_buttons.append(Button("Add to chat", id="console-selection-add-to-chat"))
+        chat_buttons.append(Button("More Details", id="console-selection-more-details"))
+        chat_buttons.append(
+            Button("Ask in Side Chat", id="console-selection-ask-side-chat")
+        )
+        if chat_buttons:
+            yield self._group_header("Chat", "chat")
+            yield from chat_buttons
+
+        note_buttons: list[Button] = []
         for label, button_id, help_text in (
             (
                 "Create Note",
@@ -591,7 +617,11 @@ class ConsoleSelectionMenu(Vertical):
                 label, id=button_id, disabled=bool(self._note_disabled_reason)
             )
             button.tooltip = self._note_disabled_reason or help_text
-            yield button
+            note_buttons.append(button)
+        if note_buttons:
+            yield self._group_header("Notes", "notes")
+            yield from note_buttons
+
         if self._feedback_available:
             gated = not self._run_active
             request = Button(
@@ -603,11 +633,15 @@ class ConsoleSelectionMenu(Vertical):
             if gated:
                 request.tooltip = _NO_RUN_HINT
                 lgm.tooltip = _NO_RUN_HINT
-            yield request
-            yield lgm
-            # Comment is never run-gated: it routes the same way but stays
-            # reachable without an active run (phase 3: routing only).
-            yield Button("Comment", id="console-selection-comment")
+            review_buttons = [
+                request,
+                lgm,
+                # Comment is never run-gated: it routes the same way but stays
+                # reachable without an active run (phase 3: routing only).
+                Button("Comment", id="console-selection-comment"),
+            ]
+            yield self._group_header("Review", "review")
+            yield from review_buttons
             if gated:
                 yield Static(_NO_RUN_HINT, id="console-selection-feedback-hint")
 
@@ -700,16 +734,20 @@ class ConsoleSelectionMenu(Vertical):
                 # Remeasure the full menu in the new space. Cache the bounds
                 # first so the resulting layout does not undo a needed cap.
                 self.remove_class(_SHRUNK_CLASS)
+                for header in self.query(".console-selection-group"):
+                    header.display = True
                 self.styles.max_height = None
                 self.call_after_refresh(self._clamp_within_owner)
                 return
         # Shrink guard (clamp-fix review): a box shorter than even the
         # compact menu cannot contain it at ANY offset -- trade the
-        # container border + hint line for three more usable rows, then
-        # re-measure in a fresh layout pass. If the actions still cannot
+        # container border + hint line + section headers for more usable rows,
+        # then re-measure in a fresh layout pass. If the actions still cannot
         # all fit, constrain the menu height and let it scroll.
         if region.height > bounds.height and not self.has_class(_SHRUNK_CLASS):
             self.add_class(_SHRUNK_CLASS)
+            for header in self.query(".console-selection-group"):
+                header.display = False
             self.call_after_refresh(self._clamp_within_owner)
             return
         if region.height > bounds.height:
@@ -755,7 +793,7 @@ class ConsoleSelectionMenu(Vertical):
 
     @guard_transcript_action
     def on_key(self, event: Key) -> None:
-        """Keyboard navigation: arrows cycle actions; Escape closes.
+        """Keyboard navigation: arrows and Tab/Shift+Tab cycle actions; Escape closes.
 
         Escape is handled here (not only via BINDINGS) because ancestor
         widgets -- ``ConsoleTranscript.on_key`` stops Escape for its
@@ -763,14 +801,15 @@ class ConsoleSelectionMenu(Vertical):
         would consult this menu's BINDINGS. The focused widget's
         ``on_key`` runs first in the bubble chain (a menu button or the
         menu itself), so handling the key here is what actually fires in
-        the real transcript context.
+        the real transcript context. Tab/Shift+Tab are trapped here so focus
+        never leaks behind the open menu.
         """
         if event.key == "escape":
             event.stop()
             event.prevent_default()
             self.action_dismiss()
             return
-        if event.key in ("up", "down"):
+        if event.key in ("up", "down", "tab", "shift+tab"):
             event.stop()
             event.prevent_default()
             # Skip disabled buttons (run-gated Request changes / LGTM):
@@ -781,7 +820,7 @@ class ConsoleSelectionMenu(Vertical):
                 return
             focused = next((b for b in buttons if b.has_focus), buttons[0])
             index = buttons.index(focused)
-            step = 1 if event.key == "down" else -1
+            step = 1 if event.key in ("down", "tab") else -1
             transcript_focus(self, buttons[(index + step) % len(buttons)])
 
     def _post(self, message: Message) -> None:

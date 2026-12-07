@@ -1009,3 +1009,48 @@ async def test_narrow_card_elides_a_long_path_but_tooltip_keeps_it_whole():
         assert row.tooltip == long_path, (
             "the FULL path must still be reachable via the row's tooltip"
         )
+
+
+@pytest.mark.asyncio
+async def test_diff_load_failure_notifies_and_expand_all_keeps_closed_chevron():
+    """F-32: diff failures surface a user-visible error and expand-all never
+    flips to expanded when zero files expanded."""
+    calls = {"n": 0}
+
+    def flaky_factory():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return _FakeProvider()
+        raise RuntimeError("shadow repo unavailable")
+
+    class _FlakyHost(_Host):
+        def compose(self) -> ComposeResult:
+            yield ConsoleTurnFileCard(
+                MARKER, "run-1", flaky_factory, id="card-under-test"
+            )
+
+    async with _FlakyHost().run_test(size=(120, 40)) as pilot:
+        card = await _settled_card(pilot)
+        rows = list(card.query(".console-turn-file-row"))
+        rows[0].focus()
+        await pilot.press("enter")
+        await pilot.pause(0.2)
+
+        notes = list(pilot.app._notifications._notifications.values())
+        assert any(
+            n.severity == "error" and "Could not load diff" in n.message for n in notes
+        ), f"expected diff load error notification, got {notes!r}"
+
+        toggle = card.query_one(".console-turn-file-toggle-all-btn", Button)
+        toggle.focus()
+        await pilot.press("enter")
+        await pilot.pause(0.2)
+
+        bodies = list(card.query(".console-turn-file-diff"))
+        assert not any(body.display for body in bodies)
+        assert toggle.label.plain.startswith("▸")
+        notes = list(pilot.app._notifications._notifications.values())
+        assert any(
+            n.severity == "error" and "Could not load diff for 2 files" in n.message
+            for n in notes
+        ), f"expected expand-all failure notification, got {notes!r}"

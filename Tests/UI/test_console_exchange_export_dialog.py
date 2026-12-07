@@ -278,3 +278,74 @@ async def test_escape_cancels_and_returns_to_previous_focus() -> None:
 
         assert app.screen is app.screen_stack[0]
         assert app.focused is background
+
+
+@pytest.mark.asyncio
+async def test_default_path_avoids_cwd_and_browse_populates_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_home = tmp_path / "home"
+    fake_downloads = fake_home / "Downloads"
+    fake_downloads.mkdir(parents=True)
+    fake_cwd = tmp_path / "repo"
+    fake_cwd.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    monkeypatch.chdir(fake_cwd)
+
+    app = _Harness()
+    async with app.run_test(size=(80, 24)) as pilot:
+        dialog = ConsoleExchangeExportDialog(
+            _capture(),
+            expected_capture_revision=1,
+            capture_revision_provider=lambda: 1,
+        )
+        await app.push_screen(dialog)
+        await pilot.pause()
+
+        path_input = dialog.query_one("#exchange-export-path", Input)
+        assert Path(path_input.value) == fake_downloads / "exchange-export.json"
+        assert Path(path_input.value).parent != fake_cwd
+
+        from textual.widgets import Button
+
+        browse = dialog.query_one("#exchange-export-browse", Button)
+        assert browse.display is False
+        await dialog.select_destination("file")
+        assert browse.display is True
+
+        picked = tmp_path / "picked.json"
+        pushed = []
+
+        async def fake_push_screen_wait(screen):
+            pushed.append(screen)
+            return picked
+
+        monkeypatch.setattr(app, "push_screen_wait", fake_push_screen_wait)
+        await dialog._browse_flow()
+        assert len(pushed) == 1
+        assert path_input.value == str(picked)
+
+    # Without Downloads, falls back to home (never cwd); explicit default_path honored.
+    fake_downloads.rmdir()
+    explicit = tmp_path / "custom.json"
+    app2 = _Harness()
+    async with app2.run_test(size=(80, 24)) as pilot:
+        d_home = ConsoleExchangeExportDialog(
+            _capture(),
+            expected_capture_revision=1,
+            capture_revision_provider=lambda: 1,
+        )
+        await app2.push_screen(d_home)
+        await pilot.pause()
+        assert Path(d_home.query_one("#exchange-export-path", Input).value) == (
+            fake_home / "exchange-export.json"
+        )
+        d_explicit = ConsoleExchangeExportDialog(
+            _capture(),
+            expected_capture_revision=1,
+            capture_revision_provider=lambda: 1,
+            default_path=explicit,
+        )
+        await app2.push_screen(d_explicit)
+        await pilot.pause()
+        assert Path(d_explicit.query_one("#exchange-export-path", Input).value) == explicit
