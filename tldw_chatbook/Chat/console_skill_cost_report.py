@@ -125,8 +125,6 @@ def schema_cost_weights(
     schemas: Sequence[ToolSchema], skill_names: Mapping[str, str]
 ) -> SchemaWeights | None:
     """Approximate relative schema contributions from one selected plan."""
-    if len(schemas) > _MAX_SKILLS:
-        return None
     if len({schema.name.casefold() for schema in schemas}) != len(schemas):
         return None
     weights = []
@@ -194,7 +192,7 @@ def record_skill_cost(
         accounting,
         native,
         budget,
-        tuple(skills),
+        tuple(skills[:_MAX_SKILLS]),
         tuple(name for item in conflicts if (name := _safe_name(item)))[:_MAX_SKILLS],
     )
     with _LOCK:
@@ -207,13 +205,16 @@ def record_skill_cost(
             )
         elif state.base_system_tokens is not None:
             # Keep the Context forecast's signed rendering adjustment while
-            # presenting the final prepared request's actual categories.
+            # presenting the final prepared request's actual categories, and
+            # clear the baseline once consumed so later turns cannot reuse it.
+            base_system_tokens = state.base_system_tokens
+            state.base_system_tokens = None
             sample = replace(
                 sample,
                 accounting=replace(
                     accounting,
                     system_prompt_delta_tokens=accounting.system_tokens
-                    - state.base_system_tokens,
+                    - base_system_tokens,
                 ),
             )
         state.cost = sample

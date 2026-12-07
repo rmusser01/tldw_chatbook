@@ -254,3 +254,51 @@ def test_plugin_status_distinguishes_disabled_and_unavailable_components():
     assert "Plugin inventory unavailable" in format_skill_cost_report(
         session(), {}, plugin_components=None
     )
+
+
+def test_schema_cost_weights_handles_more_than_64_total_tools():
+    chat = session()
+    scope = skill_report_scope(chat)
+    schemas = [
+        ToolSchema(f"mcp:tool_{i}", f"tool_{i}", "desc", {}) for i in range(70)
+    ] + [
+        ToolSchema("skill:review", "review", "skill desc", {}),
+        ToolSchema("skill:lint", "lint", "skill desc", {}),
+    ]
+    semantic = build_console_request(
+        [{"role": "user", "content": "help"}],
+        tools=schemas_to_openai_tools(schemas),
+    )
+    request = prepare_provider_request(
+        semantic,
+        wire_style="distinct_roles",
+        model="test-model",
+        capacity=resolve_request_capacity(context_window_tokens=None),
+        count_fn=lambda rows, _: sum(len(row.get("content", "")) + 1 for row in rows),
+    )
+    prepared_agent_skill_observer(
+        chat,
+        scope,
+        schemas,
+        {"skill:review": "review", "skill:lint": "lint"},
+        native=True,
+    )(request)
+    report = format_skill_cost_report(chat, {})
+    assert "review: ~" in report
+    assert "lint: ~" in report
+    assert "skill attribution unavailable" not in report
+
+
+def test_base_system_tokens_is_consumed_once_and_does_not_leak_to_next_turn():
+    chat = session()
+    scope = skill_report_scope(chat)
+    preflight = ConsoleRequestTokenAccounting(
+        100, 75, 0, 0, 0, 25, system_prompt_delta_tokens=30
+    )
+    first_final = ConsoleRequestTokenAccounting(120, 90, 0, 0, 0, 30)
+    second_final = ConsoleRequestTokenAccounting(80, 40, 0, 0, 0, 40)
+    record_skill_cost(chat, scope, preflight, native=False)
+    record_skill_cost(chat, scope, first_final, native=False, prepared=True)
+    assert skill_report_accounting(chat).system_prompt_delta_tokens == 45
+    record_skill_cost(chat, scope, second_final, native=False, prepared=True)
+    assert skill_report_accounting(chat).system_prompt_delta_tokens == 0
