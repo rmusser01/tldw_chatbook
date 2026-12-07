@@ -1573,6 +1573,7 @@ _READ_ONLY_WORKER_GROUPS = {
     "settings-tools-hub-test-tool",  # opens the form
     "settings-videogen-key-source",
     "settings-videogen-load",
+    "settings_audio_preview",
     "speech-tts-custom-id-rebuild-*",
     "web-search-probe",
     "workspace-readiness-poll",
