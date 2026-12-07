@@ -1,7 +1,7 @@
 {
   "_comment": "First-send warm-up payload census (the pre-import pass's last step, after the screen routes), counted from app + chat: an upper bound on what the warm-up adds. Written ONLY by scripts/update_boot_budget_snapshots.py (ADR-097).",
-  "warmup_added_modules": 203,
-  "warmup_added_loc": 138355,
+  "warmup_added_modules": 202,
+  "warmup_added_loc": 137644,
   "listed": [
     "tldw_chatbook.UI.Console_Modules.send_acknowledgement",
     "tldw_chatbook.UI.Console_Modules.sent_draft",
@@ -69,7 +69,6 @@
     "tldw_chatbook.Chat.conversation_archive_actions",
     "tldw_chatbook.Agents.canvas_tool_provider",
     "tldw_chatbook.Chat.console_agent_reply",
-    "tldw_chatbook.RAG_Search.scope_evidence",
     "tldw_chatbook.Chat.citation_key_first_use",
     "tldw_chatbook.Canvas.guide",
     "tldw_chatbook.Chat.console_stream_persistence",
@@ -183,20 +182,20 @@
   ],
   "entries": {
     "tldw_chatbook.UI.Console_Modules.send_acknowledgement": {
-      "loc": 1346,
+      "loc": 1437,
       "modules": [
         "tldw_chatbook.UI.Console_Modules.send_acknowledgement",
         "tldw_chatbook.UI.Console_Modules.sent_draft"
       ]
     },
     "tldw_chatbook.Chat.console_configuration_preparation": {
-      "loc": 2879,
+      "loc": 2910,
       "modules": [
         "tldw_chatbook.Chat.console_configuration_preparation"
       ]
     },
     "tldw_chatbook.Chat.console_settings_persistence": {
-      "loc": 788,
+      "loc": 792,
       "modules": [
         "tldw_chatbook.Chat.console_settings_persistence"
       ]
@@ -226,7 +225,7 @@
       ]
     },
     "tldw_chatbook.Chat.console_send_diagnostics": {
-      "loc": 451,
+      "loc": 450,
       "modules": [
         "tldw_chatbook.Chat.console_send_diagnostics"
       ]
@@ -250,27 +249,27 @@
       ]
     },
     "tldw_chatbook.Agents.hook_permissions": {
-      "loc": 3066,
+      "loc": 3149,
       "modules": [
         "tldw_chatbook.Agents.hook_permissions",
         "tldw_chatbook.Agents.run_hooks"
       ]
     },
     "tldw_chatbook.Agents.automatic_work_runtime": {
-      "loc": 459,
+      "loc": 511,
       "modules": [
         "tldw_chatbook.Agents.automatic_work_budget",
         "tldw_chatbook.Agents.automatic_work_runtime"
       ]
     },
     "tldw_chatbook.Chat.console_references": {
-      "loc": 538,
+      "loc": 537,
       "modules": [
         "tldw_chatbook.Chat.console_references"
       ]
     },
     "tldw_chatbook.Agents.hooks_v2.lifecycle": {
-      "loc": 4289,
+      "loc": 4296,
       "modules": [
         "tldw_chatbook.Agents.hooks_v2",
         "tldw_chatbook.Agents.hooks_v2.budgets",
@@ -304,13 +303,13 @@
       ]
     },
     "tldw_chatbook.Chat.console_predispatch_block": {
-      "loc": 185,
+      "loc": 290,
       "modules": [
         "tldw_chatbook.Chat.console_predispatch_block"
       ]
     },
     "tldw_chatbook.Chat.console_native_commit": {
-      "loc": 1563,
+      "loc": 1564,
       "modules": [
         "tldw_chatbook.Chat.console_native_commit"
       ]
@@ -322,7 +321,7 @@
       ]
     },
     "tldw_chatbook.DB.console_prompt_mixins": {
-      "loc": 536,
+      "loc": 611,
       "modules": [
         "tldw_chatbook.DB.console_prompt_mixins"
       ]
@@ -353,7 +352,7 @@
       ]
     },
     "tldw_chatbook.Chat.response_rules.builder": {
-      "loc": 1940,
+      "loc": 1905,
       "modules": [
         "tldw_chatbook.Chat.response_rules.builder",
         "tldw_chatbook.Chat.response_rules.evaluator",
@@ -379,7 +378,7 @@
       ]
     },
     "tldw_chatbook.Agents.local_tool_provider": {
-      "loc": 11895,
+      "loc": 11969,
       "modules": [
         "tldw_chatbook.Agents.local_tool_provider",
         "tldw_chatbook.Tools.local_tool_impls",
@@ -416,13 +415,13 @@
       ]
     },
     "tldw_chatbook.Tools.character_tool_service": {
-      "loc": 647,
+      "loc": 640,
       "modules": [
         "tldw_chatbook.Tools.character_tool_service"
       ]
     },
     "tldw_chatbook.Tools.git_tool_impls": {
-      "loc": 1636,
+      "loc": 1649,
       "modules": [
         "tldw_chatbook.Tools.git_tool_impls"
       ]
@@ -459,18 +458,12 @@
       ]
     },
     "tldw_chatbook.Chat.console_agent_reply": {
-      "loc": 3850,
+      "loc": 3945,
       "modules": [
         "tldw_chatbook.Agents.execution_capacity",
         "tldw_chatbook.Agents.ordinary_tree",
         "tldw_chatbook.Chat.console_agent_reply",
         "tldw_chatbook.Chat.console_ordinary_tree"
-      ]
-    },
-    "tldw_chatbook.RAG_Search.scope_evidence": {
-      "loc": 1395,
-      "modules": [
-        "tldw_chatbook.RAG_Search.scope_evidence"
       ]
     },
     "tldw_chatbook.Chat.citation_key_first_use": {
@@ -546,7 +539,7 @@
       ]
     },
     "tldw_chatbook.Chat.console_voice_input": {
-      "loc": 2832,
+      "loc": 2838,
       "modules": [
         "tldw_chatbook.Chat.console_voice_input",
         "tldw_chatbook.Utils.local_stt_providers"
@@ -610,7 +603,7 @@
       ]
     },
     "tldw_chatbook.Chat.refused_stream": {
-      "loc": 269,
+      "loc": 282,
       "modules": [
         "tldw_chatbook.Chat.refused_stream"
       ]
@@ -628,7 +621,7 @@
       ]
     },
     "tldw_chatbook.Chat.console_streaming_request": {
-      "loc": 901,
+      "loc": 905,
       "modules": [
         "tldw_chatbook.Chat.console_streaming_request"
       ]
@@ -672,7 +665,7 @@
       ]
     },
     "tldw_chatbook.Agents.fleet_message_tools": {
-      "loc": 247,
+      "loc": 272,
       "modules": [
         "tldw_chatbook.Agents.fleet_message_tools"
       ]
@@ -685,7 +678,7 @@
       ]
     },
     "tldw_chatbook.Chat.console_agent_preparation": {
-      "loc": 18499,
+      "loc": 18461,
       "modules": [
         "tldw_chatbook.Agents.agent_stream",
         "tldw_chatbook.Agents.plain_chat_tool_surface",
@@ -723,7 +716,7 @@
       ]
     },
     "tldw_chatbook.Personal_Context.proposal_service": {
-      "loc": 11257,
+      "loc": 11265,
       "modules": [
         "tldw_chatbook.Personal_Context",
         "tldw_chatbook.Personal_Context.context_service",
@@ -744,20 +737,25 @@
       ]
     },
     "tldw_chatbook.Chat.console_personal_context": {
-      "loc": 403,
+      "loc": 398,
       "modules": [
         "tldw_chatbook.Chat.console_personal_context"
       ]
     },
     "tldw_chatbook.Personal_Context.recovery": {
-      "loc": 4910,
+      "loc": 848,
+      "modules": [
+        "tldw_chatbook.Personal_Context.recovery"
+      ]
+    },
+    "tldw_chatbook.DB.recovery_operations": {
+      "loc": 4074,
       "modules": [
         "tldw_chatbook.DB.recovery_core_schema",
         "tldw_chatbook.DB.recovery_goal_schema",
         "tldw_chatbook.DB.recovery_operations",
         "tldw_chatbook.DB.recovery_review_boundary_schema",
-        "tldw_chatbook.DB.recovery_workflow_schema",
-        "tldw_chatbook.Personal_Context.recovery"
+        "tldw_chatbook.DB.recovery_workflow_schema"
       ]
     },
     "tldw_chatbook.UI.Console_Modules.view_workers": {
@@ -860,7 +858,7 @@
       ]
     },
     "tldw_chatbook.RAG_Search.simplified.active_config": {
-      "loc": 2210,
+      "loc": 2219,
       "modules": [
         "tldw_chatbook.Backup_Recovery.rag_definition_participant",
         "tldw_chatbook.RAG_Search.config_metadata",
@@ -872,7 +870,7 @@
       ]
     },
     "tldw_chatbook.Tools.remote_binding_status": {
-      "loc": 11124,
+      "loc": 11141,
       "modules": [
         "tldw_chatbook.Tools.build_remote_worker_bundle",
         "tldw_chatbook.Tools.remote_binding_locator",
@@ -884,7 +882,7 @@
       ]
     },
     "tldw_chatbook.Agents.legacy_hook_ownership": {
-      "loc": 1124,
+      "loc": 1170,
       "modules": [
         "tldw_chatbook.Agents.legacy_hook_ownership",
         "tldw_chatbook.Workspaces.worktree_activity"

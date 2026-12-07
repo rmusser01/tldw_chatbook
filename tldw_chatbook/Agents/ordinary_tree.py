@@ -466,10 +466,18 @@ class OrdinaryTurn:
             raise RuntimeError("ordinary Library catalog widened")
         service = getattr_static(provider, "_service", None)
         if not self.footprint.opaque:
-            from tldw_chatbook.Agents import library_tool_provider
+            from tldw_chatbook.Agents import (
+                library_rag_tool_provider,
+                library_tool_provider,
+            )
             from tldw_chatbook.Library import local_library_tool_service
 
-            if (
+            rag_no_service = (
+                type(provider) is library_rag_tool_provider.LibraryRagToolProvider
+                and getattr_static(provider, "_rag_service", None) is None
+                and not self.library_services
+            )
+            if not rag_no_service and (
                 not library_tool_provider.is_native_library_provider(provider)
                 or type(service)
                 is not local_library_tool_service._NATIVE_ORDINARY_LIBRARY_CLASS
@@ -486,6 +494,12 @@ class OrdinaryTurn:
         if (
             name not in names
             or getattr_static(provider, "_service", None) is not service
+            or (
+                not self.footprint.opaque
+                and service is None
+                and not self.library_services
+                and getattr_static(provider, "_rag_service", None) is not None
+            )
         ):
             raise RuntimeError("ordinary Library dispatch source changed")
         if not self.footprint.opaque and any(
