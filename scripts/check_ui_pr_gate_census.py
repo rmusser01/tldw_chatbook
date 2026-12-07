@@ -1753,6 +1753,8 @@ MINIMUM_FILES = 3503
 # TASK-48668 (2026-12-24): late Workflows panel updates during removal (nine
 # cases, about 1 s each); 3503 + 1.
 MINIMUM_FILES = 3504
+# TASK-21511 adds the Research Runs SQLite publication test; 3504 + 1.
+MINIMUM_FILES = 3505
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

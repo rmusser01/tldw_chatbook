@@ -59,9 +59,7 @@ tldw_chatbook/UI/MCP_Modules/mcp_workbench.py::on_mcp_rail_scope_changed	1
 tldw_chatbook/UI/MCP_Modules/mcp_workbench.py::select_tool_policy_profile	1
 tldw_chatbook/UI/Persona_Modules/persona_save_completion.py::finish_profile_save	2
 tldw_chatbook/UI/Research_Workspace_Modules/add_source_modal.py::_search_catalog	4
-tldw_chatbook/UI/Research_Workspace_Modules/chat_region.py::_read	5	REVIEWED TASK-1602.16.5: Mounted region and current workspace guard the fixed history controls.
 tldw_chatbook/UI/Research_Workspace_Modules/studio_editor.py::_generate	8	REVIEWED TASK-1602.16.5: Mounted editor and request revision checked before publishing into fixed fields.
-tldw_chatbook/UI/Research_Workspace_Modules/studio_region.py::_read	7	REVIEWED TASK-1602.16.5: Mounted pane, owner and request revision checked before publishing a page.
 tldw_chatbook/UI/STTS_Window.py::_import_from_conversation_worker	1
 tldw_chatbook/UI/STTS_Window.py::_import_from_notes_worker	1
 tldw_chatbook/UI/Screens/backup_restore_screen.py::_list_ready	4

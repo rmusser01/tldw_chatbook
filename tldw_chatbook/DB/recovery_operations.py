@@ -113,6 +113,23 @@ _WORKSPACES_ARCHIVE_V9_TO_V10_SQL = (
 )
 
 
+def _with_output_columns(
+    schema: tuple[str, ...], alters: tuple[str, ...]
+) -> tuple[str, ...]:
+    """Record ALTER-added columns where SQLite does: before the table constraint."""
+    constraint = ",\n                    FOREIGN KEY(workspace_id)"
+    columns = "".join(
+        ", " + sql.removeprefix("ALTER TABLE workspace_memberships ADD COLUMN ")
+        for sql in alters
+    )
+    return tuple(
+        sql.replace(constraint, columns + constraint, 1)
+        if sql.startswith("CREATE TABLE workspace_memberships (")
+        else sql
+        for sql in schema
+    )
+
+
 @cache
 def _workspace_catalog():
     """Read sync migration files only when the workspace recovery owner is needed."""
@@ -126,13 +143,18 @@ def _workspace_catalog():
         (13, 14, migrations.research_studio_migration()),
         (14, 15, migrations.research_studio_files_migration()),
         (15, 16, WORKSPACE_MIGRATION),
+        (16, 17, migrations.output_metadata_migration()),
+        (17, 18, migrations.copy_receipts_migration()),
     )
     schemas = _WORKSPACES_BASE_SCHEMA
     for _, version, statements in steps[1:]:
         # Each migration ends with its schema_version write, outside the catalog.
-        ddl = tuple(
-            sorted(schemas[0][1] + statements[:-1], key=_installed_schema_order)
-        )
+        if version == 17:
+            ddl = _with_output_columns(schemas[0][1], statements[:-1])
+        else:
+            ddl = tuple(
+                sorted(schemas[0][1] + statements[:-1], key=_installed_schema_order)
+            )
         schemas = ((version, ddl), *schemas)
     return schemas, steps
 

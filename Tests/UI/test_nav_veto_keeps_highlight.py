@@ -423,3 +423,91 @@ async def test_the_flush_is_told_the_destination_it_refuses(monkeypatch):
 
     assert seen == ["Console"], seen
     assert bar.restored == ["library"]
+
+
+async def test_a_dialog_that_closes_does_not_keep_a_stuck_flush_waiting():
+    """The limit pauses for a question the flush asked, not for one closing."""
+    from types import SimpleNamespace
+
+    from textual.screen import ModalScreen
+
+    from tldw_chatbook.Widgets.confirmation_dialog import await_flush
+
+    page, dialog, question = object(), ModalScreen(), ModalScreen()
+    retained = []
+
+    def show(*stack):
+        app.screen_stack, app.screen = list(stack), stack[-1]
+
+    app = SimpleNamespace()
+    show(page, dialog)
+    flush = asyncio.get_running_loop().create_future()
+    waiting = asyncio.create_task(await_flush(app, flush, 0.05, retained.append))
+    await asyncio.sleep(0)
+    show(page)
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(waiting, 5)
+    assert not flush.cancelled()
+
+    waiting = asyncio.create_task(await_flush(app, flush, 0.05, retained.append))
+    await asyncio.sleep(0)
+    show(page, object())  # another page, not a question
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(waiting, 5)
+
+    show(page)
+    waiting = asyncio.create_task(await_flush(app, flush, 0.05, retained.append))
+    await asyncio.sleep(0)
+    show(page, question)
+    await asyncio.sleep(0.3)
+    assert not waiting.done()
+    show(page)
+    flush.set_result(True)
+    assert await waiting is True
+
+
+async def test_a_question_answered_inside_the_limit_still_gets_time_to_save():
+    from types import SimpleNamespace
+
+    from textual.screen import ModalScreen
+
+    from tldw_chatbook.Widgets.confirmation_dialog import await_flush
+
+    page, question = object(), ModalScreen()
+    app = SimpleNamespace(screen=page, screen_stack=[page])
+    flush = asyncio.get_running_loop().create_future()
+    waiting = asyncio.create_task(await_flush(app, flush, 2.0, lambda task: None))
+    await asyncio.sleep(0)
+    app.screen_stack, app.screen = [page, question], question
+    await asyncio.sleep(1.6)
+    app.screen_stack, app.screen = [page], page
+    await asyncio.sleep(0.8)
+    assert not waiting.done()
+    flush.set_result(True)
+    assert await waiting is True
+
+
+async def test_a_question_asked_as_the_flush_starts_keeps_the_wait_open():
+    """``App.run_async`` starts tasks eagerly; ``run_test`` does not."""
+    from types import SimpleNamespace
+
+    from textual.screen import ModalScreen
+
+    from tldw_chatbook.Widgets.confirmation_dialog import await_flush
+
+    loop = asyncio.get_running_loop()
+    loop.set_task_factory(asyncio.eager_task_factory)
+    page, question, answer = object(), ModalScreen(), loop.create_future()
+    app = SimpleNamespace(screen=page, screen_stack=[page])
+    retained = []
+
+    async def flush():
+        app.screen_stack, app.screen = [page, question], question
+        return await answer
+
+    waiting = loop.create_task(await_flush(app, flush(), 0.05, retained.append))
+    await asyncio.sleep(0.3)
+    assert not waiting.done()
+    answer.set_result(True)
+    assert await waiting is True
+    assert len(retained) == 1

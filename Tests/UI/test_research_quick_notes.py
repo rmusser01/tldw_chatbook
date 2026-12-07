@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +21,9 @@ from tldw_chatbook.Research_Workspace import (
     WorkspaceDataSource,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDBError
+from tldw_chatbook.UI.Research_Workspace_Modules.quick_note_modals import (
+    ResearchNoteSwitchRecoveryModal,
+)
 from tldw_chatbook.Workspaces.registry_service import WorkspaceRegistryServiceError
 
 
@@ -99,7 +103,7 @@ async def test_studio_mounts_compose_once_quick_notes_parity_controls() -> None:
         assert section.query_one(
             "#research-quick-note-capture-message", Button
         ).disabled
-        assert "grounded Chat" in str(
+        assert "Grounded Chat" in str(
             section.query_one("#research-quick-note-capture-message", Button).tooltip
         )
 
@@ -379,7 +383,7 @@ async def test_dirty_authority_switch_is_blocked_then_retries_exact_captured_own
         screen.query_one("#research-data-source-server", Button).press()
         for _ in range(30):
             await pilot.pause(0.02)
-            if app.screen.id == "research-note-switch-recovery-modal" and len(
+            if isinstance(app.screen, ResearchNoteSwitchRecoveryModal) and len(
                 app.screen.query("#research-note-switch-cancel")
             ):
                 break
@@ -396,7 +400,7 @@ async def test_dirty_authority_switch_is_blocked_then_retries_exact_captured_own
         screen.query_one("#research-data-source-server", Button).press()
         for _ in range(30):
             await pilot.pause(0.02)
-            if app.screen.id == "research-note-switch-recovery-modal" and len(
+            if isinstance(app.screen, ResearchNoteSwitchRecoveryModal) and len(
                 app.screen.query("#research-note-switch-retry")
             ):
                 break
@@ -648,7 +652,7 @@ async def test_navigation_flush_retries_exact_original_ref_even_if_editor_ref_ch
         flush = asyncio.create_task(screen.flush_pending_work())
         for _ in range(30):
             await pilot.pause(0.02)
-            if app.screen.id == "research-note-switch-recovery-modal":
+            if isinstance(app.screen, ResearchNoteSwitchRecoveryModal):
                 break
 
         section.editor_ref = SERVER_REF
@@ -696,10 +700,10 @@ async def test_catalog_fallback_cancel_preserves_dirty_editor_and_selected_works
         apply_state = asyncio.create_task(screen._apply_catalog_state(state))
         for _ in range(30):
             await pilot.pause(0.02)
-            if app.screen.id == "research-note-switch-recovery-modal":
+            if isinstance(app.screen, ResearchNoteSwitchRecoveryModal):
                 break
 
-        assert app.screen.id == "research-note-switch-recovery-modal"
+        assert isinstance(app.screen, ResearchNoteSwitchRecoveryModal)
         app.screen.query_one("#research-note-switch-cancel", Button).press()
         await apply_state
 
@@ -860,13 +864,13 @@ async def test_saved_workspace_message_capture_uses_scoped_native_history(tmp_pa
             await screen.workers.wait_for_complete()
             section = screen.query_one(ResearchQuickNotesSection)
             section.sync_note(port.row)
-            picker = screen.query_one("#research-chat-message", Select)
-            button = section.query_one("#research-quick-note-capture-message", Button)
+            picker = screen.query_one("#research-saved-message", Select)
+            button = screen.query_one("#research-saved-message-link", Button)
             assert button.disabled
             assert "other" not in picker._legal_values
             from textual.widgets import Static
-            preview=screen.query_one("#research-chat-preview", Static)
-            picker.value="reply"
+            preview = screen.query_one("#research-saved-message-preview", Static)
+            picker.value = "reply"
             await pilot.pause()
             assert "calculator" in str(preview.content)
             assert "failure" in str(preview.content)
@@ -879,7 +883,181 @@ async def test_saved_workspace_message_capture_uses_scoped_native_history(tmp_pa
             await pilot.pause()
             assert section.capture_save_request()[1].message_ids == ("own",)
             assert section.is_dirty
-            section.sync_workspace(SERVER_REF)
-            assert button.disabled
+            # A full reference list refuses the link instead of dropping it silently.
+            section.set_message_provenance(tuple(f"m{n}" for n in range(20)))
+            button.press()
+            await pilot.pause()
+            assert "own" not in section.capture_save_request()[1].message_ids
+            assert "up to 20 messages" in str(
+                section.query_one("#research-quick-note-status", Static).content
+            )
+            screen._sync_saved_sections(SERVER_REF)
+            assert button.disabled and picker.disabled
     finally:
         db.close_connection()
+
+
+@pytest.mark.asyncio
+async def test_words_typed_during_a_save_stay_in_the_editor() -> None:
+    import asyncio
+
+    from tldw_chatbook.UI.Research_Workspace_Modules.quick_notes_section import (
+        ResearchQuickNotesSection,
+    )
+    from tldw_chatbook.UI.Screens.research_workspace_screen import (
+        ResearchWorkspaceScreen,
+    )
+
+    port = _MountedNotePort()
+    controller = ResearchWorkspaceController({WorkspaceDataSource.LOCAL: port})
+    screen = ResearchWorkspaceScreen(SimpleNamespace(), controller=controller)
+    app = _ResearchHarness(screen)
+    save, sent, reply = port.save_note, asyncio.Event(), asyncio.Event()
+
+    async def slow_save(ref, request):
+        result = await save(ref, request)
+        sent.set()
+        await reply.wait()
+        return result
+
+    port.save_note = slow_save
+    async with app.run_test(size=(160, 44)) as pilot:
+        for _ in range(60):
+            await pilot.pause(0.02)
+            if controller.visible_note_page is not None:
+                break
+        section = screen.query_one(ResearchQuickNotesSection)
+        section.sync_note(port.row)
+        body = section.query_one("#research-quick-note-body", TextArea)
+        body.text = "First words"
+        section.query_one("#research-quick-note-save", Button).press()
+        await asyncio.wait_for(sent.wait(), 30)
+        body.text = "First words and more"
+        reply.set()
+        for _ in range(60):
+            await pilot.pause(0.02)
+            if not screen._quick_note_lock.locked():
+                break
+        assert body.text == "First words and more"
+        assert section.is_dirty
+
+
+@pytest.mark.asyncio
+async def test_recovery_question_can_reopen_while_the_last_one_is_closing() -> None:
+    app = _StudioHarness()
+    async with app.run_test() as pilot:
+        await app.push_screen(ResearchNoteSwitchRecoveryModal())
+        await app.push_screen(ResearchNoteSwitchRecoveryModal())
+        await pilot.pause()
+        assert app.screen.query_one("#research-note-switch-retry", Button).region.height
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second", ["save", "leave", "double-press"])
+async def test_text_typed_during_a_slow_save_is_saved_next_without_a_conflict(second):
+    from tldw_chatbook.UI.Research_Workspace_Modules.quick_notes_section import (
+        ResearchQuickNotesSection,
+    )
+    from tldw_chatbook.UI.Screens.research_workspace_screen import (
+        ResearchWorkspaceScreen,
+    )
+
+    port = _MountedNotePort()
+    replies, saved = asyncio.Event(), []
+
+    async def save_note(ref, request):
+        if request.expected_version != port.row.version:
+            raise ResearchNoteConflictError(ref, request.note_id)
+        saved.append(request.content)
+        port.row = replace(
+            port.row,
+            version=port.row.version + 1,
+            title=request.title,
+            content=request.content,
+            tags=request.tags,
+        )
+        row = port.row
+        await replies.wait()
+        return row
+
+    port.save_note = save_note
+    controller = ResearchWorkspaceController({WorkspaceDataSource.LOCAL: port})
+    screen = ResearchWorkspaceScreen(SimpleNamespace(), controller=controller)
+    app = _ResearchHarness(screen)
+    async with app.run_test(size=(160, 44)) as pilot:
+        for _ in range(100):
+            await pilot.pause(0.02)
+            if controller.visible_note_page is not None:
+                break
+        section = screen.query_one(ResearchQuickNotesSection)
+        section.sync_note(port.row)
+        body = section.query_one("#research-quick-note-body", TextArea)
+        save = screen.query_one("#research-quick-note-save", Button)
+
+        body.text = "one"
+        save.press()
+        if second == "double-press":
+            save.press()
+            replies.set()
+            await pilot.pause(1)
+            assert saved == ["one"] and app.screen is screen
+            return
+        for _ in range(100):
+            await pilot.pause(0.02)
+            if saved:
+                break
+        body.text = "one two"
+        if second == "save":
+            save.press()
+        else:
+            leaving = asyncio.create_task(screen.flush_pending_work())
+        await pilot.pause(0.1)
+        replies.set()
+        for _ in range(100):
+            await pilot.pause(0.02)
+            if len(saved) == 2 and not section.is_dirty:
+                break
+
+        assert saved == ["one", "one two"]
+        assert not section.is_dirty and body.text == "one two"
+        assert app.screen is screen
+        if second == "leave":
+            assert await leaving is True
+
+
+@pytest.mark.asyncio
+async def test_a_refused_message_link_is_never_reported_as_linked(monkeypatch):
+    from tldw_chatbook.UI.Research_Workspace_Modules.quick_notes_section import (
+        ResearchQuickNotesSection,
+    )
+    from tldw_chatbook.UI.Research_Workspace_Modules.saved_messages_section import (
+        ResearchSavedMessagesSection,
+    )
+    from tldw_chatbook.UI.Screens.research_workspace_screen import (
+        ResearchWorkspaceScreen,
+    )
+
+    port = _MountedNotePort()
+    controller = ResearchWorkspaceController({WorkspaceDataSource.LOCAL: port})
+    screen = ResearchWorkspaceScreen(SimpleNamespace(), controller=controller)
+    app = _ResearchHarness(screen)
+    async with app.run_test(size=(160, 44)) as pilot:
+        for _ in range(100):
+            await pilot.pause(0.02)
+            if controller.visible_note_page is not None:
+                break
+        section = screen.query_one(ResearchQuickNotesSection)
+        section.sync_note(port.row)
+        section.set_message_provenance(tuple(f"message-{n}" for n in range(19)))
+        toasts = []
+        monkeypatch.setattr(app, "notify", lambda text, **_: toasts.append(str(text)))
+        for message_id in ("message-19", "message-20"):
+            screen.link_saved_message(
+                ResearchSavedMessagesSection.LinkRequested(LOCAL_REF, message_id)
+            )
+        assert [text for text in toasts if "linked to" in text] == [
+            "Message linked to the open Quick Note."
+        ]
+        _, request = section.capture_save_request()
+        assert len(request.message_ids) == 20
+        assert "message-20" not in request.message_ids

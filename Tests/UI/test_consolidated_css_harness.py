@@ -308,6 +308,7 @@ _SPLIT_SHEET_OWNERS = {
     # Loaded by the route table too, so no screen name exempts a harness.
     "screen_feature_home.tcss": (),
     "screen_feature_kanban.tcss": (),
+    # Route-loaded the same way: a styled Research harness pins APP_STYLESHEETS.
     "screen_feature_research.tcss": (),
 }
 

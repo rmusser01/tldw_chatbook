@@ -43,19 +43,24 @@ class ResearchNoteSwitchRecoveryModal(SafeModalDismissMixin, ModalScreen[str | N
     BINDINGS = [Binding("escape", "request_safe_cancel", "Cancel", show=False)]
     SAFE_MODAL_CONTENT = "#research-note-switch-dialog"
 
-    def __init__(self) -> None:
-        super().__init__(id="research-note-switch-recovery-modal")
+    def __init__(
+        self,
+        title: str = "Quick Note was not saved",
+        message: str = "The workspace or editor switch is paused. Retry the exact captured "
+        "owner, discard these editor changes, or cancel the switch.",
+        discard_label: str = "Discard editor changes",
+    ) -> None:
+        # No fixed ID: a quick failed retry reopens this while the last one is closing.
+        super().__init__()
+        self._copy = title, message, discard_label
 
     def compose(self) -> ComposeResult:
         with Vertical(id="research-note-switch-dialog"):
-            yield Static("Quick Note was not saved", classes="dialog-title")
-            yield Static(
-                "The workspace or editor switch is paused. Retry the exact captured "
-                "owner, discard these editor changes, or cancel the switch.",
-                markup=False,
-            )
+            title, message, discard_label = self._copy
+            yield Static(title, classes="dialog-title")
+            yield Static(message, markup=False)
             yield Button("Retry", id="research-note-switch-retry")
-            yield Button("Discard editor changes", id="research-note-switch-discard")
+            yield Button(discard_label, id="research-note-switch-discard")
             yield Button("Cancel", id="research-note-switch-cancel")
 
     @on(Button.Pressed)

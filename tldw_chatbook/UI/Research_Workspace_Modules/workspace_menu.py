@@ -11,12 +11,23 @@ from textual.containers import Horizontal
 from textual.message import Message
 from textual.widgets import Button, Select, Static
 
-from ...Research_Workspace import QualifiedWorkspaceRef, ResearchWorkspaceSummary
+from ...Research_Workspace.contracts import QualifiedWorkspaceRef
 from ..Navigation.main_navigation import NavigateToScreen
 
 
 class ResearchWorkspaceMenu(Horizontal):
-    """Switch named local workspaces without changing the active Console."""
+    """Select within the visible authority's catalog or open its manager."""
+
+    class WorkspaceChosen(Message):
+        def __init__(self, ref: QualifiedWorkspaceRef) -> None:
+            super().__init__()
+            self.ref = ref
+
+    class ActionsRequested(Message):
+        """Open the selected workspace's action menu."""
+
+    class HelpRequested(Message):
+        """Open the contextual Research help menu."""
 
     def compose(self) -> ComposeResult:
         yield Static(
@@ -24,41 +35,65 @@ class ResearchWorkspaceMenu(Horizontal):
             id="research-workspace-selection",
             markup=False,
         )
-        picker = Select(
+        yield Select(
             [],
             id="research-workspace-picker",
             prompt="Choose a workspace",
-            tooltip="Switch the local Research workspace",
-            classes="w-fill h-1",
+            tooltip="Switch the Research workspace",
             compact=True,
         )
-        picker.display = False
-        yield picker
+        yield Button(
+            "Actions",
+            id="research-workspace-actions",
+            tooltip="Workspace actions",
+            compact=True,
+        )
         yield Button(
             "Manage Workspaces...",
             id="research-manage-workspaces",
             tooltip="Open Settings workspace management.",
             compact=True,
         )
+        yield Button(
+            "Help",
+            id="research-workspace-help",
+            compact=True,
+            tooltip="Research Workspace Help",
+        )
 
-    def sync_choices(
-        self,
-        choices: tuple[ResearchWorkspaceSummary, ...] = (),
-        selected: QualifiedWorkspaceRef | None = None,
-    ) -> None:
-        """Keep the current name visible until the owner switch succeeds."""
-        picker = self.query_one(Select)
+    def on_mount(self) -> None:
+        self.sync_choices((), None)
+
+    def sync_choices(self, workspaces, ref: QualifiedWorkspaceRef | None) -> None:
+        picker = self.query_one("#research-workspace-picker", Select)
+        choices = [(Text(row.name), row.ref) for row in workspaces]
         with picker.prevent(Select.Changed):
-            picker.set_options((Text(row.name), row.ref) for row in choices)
-            if selected is not None:
-                picker.value = selected
+            picker.set_options(choices)
+            picker.value = (
+                ref if any(row.ref == ref for row in workspaces) else Select.NULL
+            )
         picker.display = len(choices) > 1
-        self.query_one("#research-workspace-selection").display = not picker.display
+        self.query_one(
+            "#research-workspace-selection", Static
+        ).display = not picker.display
+
+    @on(Select.Changed, "#research-workspace-picker")
+    def choose(self, event: Select.Changed) -> None:
+        if isinstance(event.value, QualifiedWorkspaceRef):
+            self.post_message(self.WorkspaceChosen(event.value))
 
     @on(Button.Pressed, "#research-manage-workspaces")
     def open_workspace_owner(self, event: Button.Pressed) -> None:
         event.stop()
         self.post_message(NavigateToScreen("settings", {"category": "workspaces"}))
+
+    @on(Button.Pressed, "#research-workspace-actions")
+    def open_actions(self) -> None:
+        self.post_message(self.ActionsRequested())
+
+    @on(Button.Pressed, "#research-workspace-help")
+    def open_help(self) -> None:
+        self.post_message(self.HelpRequested())
 
 
 ResearchPaneName = Literal["sources", "chat", "studio"]

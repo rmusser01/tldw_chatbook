@@ -351,7 +351,8 @@ def _plan_workspaces(reads, *, _identities=None):
         for row in canonical["workspace_memberships"]
     }
     for original in source["workspace_memberships"]:
-        row = dict(original)
+        # Legacy sources predate output provenance.
+        row = {**original, "metadata_json": None, "updated_at": None}
         identity, workspace = row["membership_id"], row["workspace_id"]
         try:
             _membership_from_row(row)

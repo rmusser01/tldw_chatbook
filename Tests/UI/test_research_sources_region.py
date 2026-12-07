@@ -35,7 +35,7 @@ class _SourcesHarness(App[None]):
 
 
 class _StyledSourcesHarness(ConsolidatedCSSApp):
-    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
+    CSS_PATH = list(APP_STYLESHEETS)
 
     def compose(self) -> ComposeResult:
         with Vertical(id="research-workspace-shell"):

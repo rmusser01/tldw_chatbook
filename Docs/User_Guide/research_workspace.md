@@ -1,7 +1,8 @@
 # Research Workspace
 
-Use Research to collect sources, take Quick Notes and save Studio outputs. It is a separate screen from the durable Research
-Runs operator.
+Research is Chatbook's workspace for collecting sources, asking grounded
+questions, and taking Quick Notes. It opens separately from the durable
+Research Runs operator.
 
 ## Open Research
 
@@ -21,9 +22,10 @@ Runs.
 
 ## Choose the data authority
 
-The pinned **Workspace data: Local | Server** selector chooses the complete
-owner used by the workspace catalog, sources, notes, and every mutation on this
-screen.
+The pinned **Workspace data: Local | Server** selector chooses the owner for
+the workspace catalog, sources, conversations, and notes. When that catalog
+contains multiple workspaces, use the workspace picker beside **Manage
+Workspaces**.
 
 - **Local** uses this installation's Local Library, Local Notes, and Local
   workspace memberships.
@@ -130,7 +132,7 @@ Desired source selection and effective retrieval readiness are different:
 - Hybrid is effective only when both FTS and vector paths are ready. Missing
   embeddings are labeled FTS-only, never Hybrid/vector ready.
 
-Use **Refresh** to re-read owner state. Failed receipt stages show a
+Use **⟳** (Refresh) to re-read owner state. Failed receipt stages show a
 stage-specific action such as **Retry Local/Server ingest**, **Retry workspace
 link**, or **Retry readiness**. A catalog success is never rolled back because
 association or readiness later fails.
@@ -195,10 +197,77 @@ for the same home, then enable **Settings → Overview → Research Quick Notes�
 Use the Notes sync control for titles and bodies and the Quick Notes control for
 workspace links, tags and message references. [Setup and recovery](../Development/Owned-workspace-sync.md#research-quick-notes)
 
-## Saved Studio outputs
+**Capture message** opens a new Quick Note from the current Grounded
+Chat selection, with the saved message and source references attached.
+
+## Grounded Chat
+
+Choose a saved **Conversation** or use **New**. **Older** appears when more
+conversations are available and loads the next page. The composer retains its
+draft when you leave the workspace and restores it when you return. If the draft
+cannot be saved, for example because another window changed it, choose **Retry**
+to keep yours, **Discard draft** to load the other one, or **Cancel** to stay. An
+empty composer shows the other window's draft. **Clear draft**
+empties the composer. **Stop** interrupts the active answer and saves any
+partial text the provider has already returned.
+
+- **Sources off** answers without retrieval.
+- **Grounded** requires at least one selected ready source and matching evidence.
+- **Auto retrieval** uses ready sources when available and reports **Retrieved**
+  or **Did not retrieve** with the saved answer.
+
+Open **Retrieval options** to select FTS, Vector, or Hybrid, set result and score
+limits, toggle reranking, and choose whether to record citations. If the
+selected sources support only FTS, the answer status shows the requested and
+effective retrieval modes.
+
+Set the provider and model for the active owner. The processing route appears
+in Chat status. Sending Local excerpts to a remote provider requires approval
+for the displayed provider, endpoint class, and source handling. Server
+retrieval, inference, and history remain with the selected server.
+
+Highlight a saved message to copy it, look up its citations, or open it in
+Quick Notes. Local Chat supports Edit, Delete, Undo, Branch, and Regenerate.
+Regenerate creates a new Local branch from the saved question. If a Server
+question was saved but its answer was interrupted, **Regenerate** answers it when
+you reopen the conversation. Server Chat
+supports editing saved questions and version-checked message deletion. When a
+Local speech provider resolves, **Read aloud** asks you to confirm its processing
+destination before it uses the selected message.
+
+### Saved workspace messages
+
+Open **Saved workspace messages** below the composer to read messages from
+every Local conversation in this workspace, including synced ones and those
+started in Console. The preview shows attachment names, recorded tool activity
+and cited passages. **Link to Quick Note** adds the message to the note you
+have open. Nothing here edits the conversation.
+
+## Studio outputs
+
+Choose a provider and model in Studio and select **Check processing route**.
+**More outputs…** shows the actions available for the selected workspace and
+sources. On Server, **Stop** asks Data Tables to cancel its generation job. If
+the Server confirms cancellation, start a new generation from **More outputs…**.
+
+## Copy and sharing
+
+Open the workspace **Actions** menu and choose **Copy to Server**, **Copy to
+Server and Share**, or **Copy to Local**. Copy can transfer supported text
+artifacts in both directions and Server notes into Local Notes. If an item is
+blocked, choose **Omit from this Copy**, then select **Review Copy choices** to
+see the updated preview before confirming.
+
+If this app version cannot read a saved Server output, Copy stops and says how
+many it would leave out. Reviewing and confirming the same Copy again retries the
+items that failed. It never overwrites an item you have edited at the destination.
+
+**Copy to Server and Share** opens Sharing after the Server finalizes the Copy.
+
+## Portable outputs
 
 In **Research → Workspace → Local**, choose a named workspace and select the
-sources to use. Open **Studio → New output**. Choose Summary, Report, Source
+sources to use. Open **Studio**, scroll to **Portable outputs** and choose **New output**. Choose Summary, Report, Source
 comparison, Flashcards or Quiz. Paste your text or choose **Generate draft**.
 
 Chatbook builds an extractive draft on this device from the first 20 selected,
@@ -343,9 +412,9 @@ files after successfully saving. PDF and PPTX files transfer as whole files.
 
 ## Current limitations
 
-- The Workspace Chat pane previews saved messages, filenames, recorded tool activity and cited passages. Use Chat for original attachments and new messages.
+- Use Chat for original attachments. **Saved workspace messages** previews filenames, recorded tool activity and cited passages.
 - Generator jobs, HTML presentations and separate Slides projects stay in the originating product. Studio file sync carries the saved workspace project.
-- Cross-authority Move/Copy is not implemented in this phase.
+- Copy of source Media and cross-authority Move remain unavailable.
 - Server web search availability appears beside the control.
 
 ## Related settings and screens

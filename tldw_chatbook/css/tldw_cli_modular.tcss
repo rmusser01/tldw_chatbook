@@ -18211,54 +18211,23 @@ VoiceCloningWindow #action-buttons .voice-cloning-action-btn {
 
 /* ===== MODULE: features/_research_workspace.tcss ===== */
 
-
-ResearchScreen #research-window.window {
-    layout: vertical;
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
+ResearchCitationDetail,
+ResearchChatMessageEditor {
+    align: center middle;
+    background: $background 70%;
 }
 
-#research-workspace-header .workbench-header {
-    width: $ds-width-full;
-    height: $ds-size-3;
-    min-height: $ds-size-3;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
+ResearchStudioOptions, ResearchStudioActions, ResearchStudioEdit, ResearchMoreOutputs {
+    align: center middle;
+    background: $background $ds-opacity-dim;
 }
 
-#research-mode-strip .research-mode-chip.is-active,
-#research-mode-strip .research-mode-chip.is-active:focus {
-    border: none;
-    background: $primary;
-    color: $text;
-    text-style: bold underline;
-    outline: none;
-}
-
-#research-authority-summary .research-data-source-button.is-active,
-#research-authority-summary .research-data-source-button.is-active:focus {
-    border: none;
-    outline: none;
-    background: $primary;
-    color: $text;
-    text-style: bold underline;
-}
-
-#research-pane-mode-strip .research-pane-mode-button.is-active {
-    border: none;
-    background: $primary-darken-1;
-    color: $text;
-    text-style: bold;
-}
-
-.research-studio-toolbar Button.-textual-compact,
-#research-studio-generate {
-    width: auto;
-    min-width: $ds-size-0;
-    height: $ds-control-height-compact;
-    min-height: $ds-control-height-compact;
-    padding: $ds-space-0 $ds-space-inline;
-    border: none;
+ResearchWorkspaceActions, ResearchCopyTargetDialog, ResearchCopyPreview,
+ResearchCopyProgress, ResearchCopyReceiptView, ResearchSharingDialog,
+ResearchWorkspaceName, ResearchWorkspacePicker, ResearchWorkspaceTemplates,
+ResearchWorkspaceSplit, ResearchWorkspaceSearchModal, ResearchHelpMenu, ResearchHelpDetail {
+    align: center middle;
+    background: $background $ds-opacity-dim;
 }
 
 ResearchPaneHandle {
@@ -18269,47 +18238,6 @@ ResearchPaneHandle {
     min-height: $ds-size-0;
     background: $surface-darken-1;
     align: center middle;
-}
-
-#research-workspace-grid.layout-medium #research-sources-pane,
-#research-workspace-grid.layout-medium #research-studio-pane {
-    width: $ds-fr-2;
-    min-width: $ds-size-32;
-    max-width: $ds-size-42;
-}
-
-#research-workspace-grid.layout-medium #research-chat-pane {
-    width: $ds-fr-4;
-    min-width: $ds-research-chat-pane-floor;
-}
-
-#research-workspace-grid.layout-narrow .research-workspace-pane {
-    width: $ds-width-full;
-    min-width: $ds-size-0;
-    max-width: $ds-width-full;
-}
-
-#research-workspace-shell.height-compact #research-destination-header {
-    height: $ds-size-2;
-    min-height: $ds-size-2;
-}
-
-#research-workspace-shell.height-compact #workbench-header-subtitle {
-    display: none;
-}
-
-#research-workspace-shell.height-compact #research-source-filter-summary {
-    display: none;
-}
-
-#research-workspace-shell.height-compact .research-workspace-pane {
-    padding: $ds-space-0;
-    border: none;
-}
-
-#research-workspace-shell.height-compact .research-workspace-pane:focus {
-    border: none;
-    outline: heavy $accent;
 }
 
 ResearchSourcesRegion {
@@ -18411,17 +18339,6 @@ ResearchQuickNotesSection Button:focus {
     background: $primary;
     color: $text;
     text-style: bold underline;
-}
-
-#research-quick-note-mode-row Button.is-active {
-    background: $primary-darken-1;
-    color: $text;
-    text-style: bold;
-}
-
-#research-workspace-shell.height-compact #research-quick-note-body,
-#research-workspace-shell.height-compact #research-quick-note-preview {
-    height: $ds-size-6;
 }
 
 ResearchAddSourceModal,

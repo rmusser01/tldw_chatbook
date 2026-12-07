@@ -93,7 +93,12 @@ class ResearchSourcesRegion(VerticalScroll):
             yield Button(
                 "Add Sources", id="research-source-add", variant="primary", compact=True
             )
-            yield Button("Refresh", id="research-source-refresh", compact=True)
+            yield Button(
+                "⟳",
+                id="research-source-refresh",
+                compact=True,
+                tooltip="Refresh sources",
+            )
         yield Static(
             "No workspace selected · choose Local or Server above",
             id="research-source-recovery",

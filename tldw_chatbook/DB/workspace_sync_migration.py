@@ -44,6 +44,22 @@ def research_studio_files_migration() -> tuple[str, ...]:
     )
 
 
+def output_metadata_migration() -> tuple[str, ...]:
+    """Read the provenance columns added to output memberships."""
+    return _migration(
+        Path(__file__).with_name("migrations")
+        / "workspaces_v16_to_v17_output_metadata.sql"
+    )
+
+
+def copy_receipts_migration() -> tuple[str, ...]:
+    """Read the payload-free cross-authority Copy receipt declarations."""
+    return _migration(
+        Path(__file__).with_name("migrations")
+        / "workspaces_v17_to_v18_copy_receipts.sql"
+    )
+
+
 def _migration(sql: Path) -> tuple[str, ...]:
     return tuple(
         part.strip().removesuffix(";")

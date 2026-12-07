@@ -294,7 +294,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-26, TASK-50873 (PR #4521 on dev a6228a2669): 5,776 -> 5,754, exact
     # measurement; three splash progress calls that nobody could see went, plus
     # RuntimeError guard on daemon call_later during shutdown.
-    "tldw_chatbook/app.py": 5754,
+    # 2026-12-24, TASK-21509 (PR #3771 with dev a594361877 merged in): Research
+    # composition stays out of app.py: dev 5,776 -> 5,694, exact measurement.
+    "tldw_chatbook/app.py": 5694,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     # 2026-12-17, TASK-47318: 176 -> 175, the DB-size timer is one call.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
@@ -1419,7 +1421,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-06 (dec02-batch-1): 16678 -> 16686 (+8 lines for scoped quiz
     # list params and conditional profile catalog 304 handling).
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
-    "tldw_chatbook/tldw_api/client.py": 16654,
+    # 2026-12-22, TASK-21509 (PR #3771 rebased onto dev ea7c6ad61f): chat message
+    # append and list_quizzes move to mixins: 16,654 -> 16,623, exact measurement.
+    "tldw_chatbook/tldw_api/client.py": 16623,
     # Added 2026-09-21 (task-32901), each at its exact measured size as of
     # `origin/dev` 9e33252708 — see the module docstring's second pass.
     # 2026-12-08, PR #4039 (bde492dccb, parked citation query key + failure
