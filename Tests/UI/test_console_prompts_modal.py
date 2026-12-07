@@ -3933,3 +3933,28 @@ def test_mixins_navigation_preserves_browse_parent_and_focus():
     assert entered.mode == "mixins"
     assert entered.go_back().mode == "browse"
     assert entered.go_back().focus_for("browse") == "console-prompts-mixins"
+
+
+@pytest.mark.asyncio
+async def test_browse_pagination_and_actions_do_not_clip_at_80x24() -> None:
+    """TASK-45500.5 (F-07): Browse pagination Previous/Next fit at 80x24."""
+    backend = _PromptBackend()
+    app = _StyledHarness(backend)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        shell = app.screen.query_one("#console-prompts-modal")
+        for selector in (
+            "#console-prompts-mixins",
+            "#console-prompts-improve",
+            "#console-prompts-previous",
+            "#console-prompts-next",
+            "#console-prompts-close",
+        ):
+            button = app.screen.query_one(selector, Button)
+            assert shell.content_region.contains_region(button.region), (
+                f"{selector} clipped at 80x24: button={button.region!r}, "
+                f"shell={shell.content_region!r}"
+            )
+            assert app.screen.region.contains_region(button.region)

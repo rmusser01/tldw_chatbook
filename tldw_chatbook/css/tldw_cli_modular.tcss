@@ -45,6 +45,8 @@ $ds-status-error-readable: $text-error;
 
 $ds-status-warning-readable: $text-warning;
 
+$ds-status-ready-readable: $text-success;
+
 $ds-text-placeholder: $text-muted;
 
 $ds-text-disabled-readable: $text-muted;
@@ -3752,6 +3754,12 @@ MCPSchemaForm Checkbox.-on > .toggle--button {
 }
 
 
+#chat-approval-card,
+ChatApprovalCard.ds-approval-card {
+  border: thick $ds-status-warning-readable;
+}
+
+
 #approval-batch-body,
 #approval-batch-actions {
   height: auto;
@@ -3825,8 +3833,13 @@ MCPSchemaForm Checkbox.-on > .toggle--button {
   width: $ds-size-14;
   min-width: $ds-size-14;
 }
-.approval-compact .approval-row-controls, .approval-compact #approval-batch-actions {
+.approval-stacked .approval-row-controls {
   layout: vertical;
+}
+.approval-stacked #approval-batch-actions {
+  layout: grid;
+  grid-size: $ds-size-2;
+  grid-columns: $ds-width-fill $ds-width-fill;
 }
 .approval-compact .approval-row-controls ApprovalActionButton {
   width: $ds-width-fill;
@@ -3881,6 +3894,10 @@ MCPSchemaForm Checkbox.-on > .toggle--button {
   max-height: $ds-size-4;
 }
 .approval-compact.approval-batch.approval-options-open #approval-batch-rows {
+  max-height: $ds-size-6;
+}
+
+.approval-compact.approval-stacked.approval-batch.approval-options-open #approval-batch-rows {
   max-height: $ds-size-2;
 }
 
@@ -6241,7 +6258,8 @@ PersonalContextReviewModal .personal-context-review-row Input.personal-context-r
 
 
 .console-dictation-unavailable {
-    text-opacity: 60%;
+    background: $ds-disabled-bg;
+    color: $ds-text-disabled-readable;
 }
 
 
@@ -6398,9 +6416,9 @@ PersonalContextReviewModal .personal-context-review-row Input.personal-context-r
 
 
 .console-status-text:focus {
-    background: $ds-focus-bg;
+    background: $background;
     color: $ds-focus-fg;
-    text-style: bold;
+    text-style: bold underline;
 
     outline: none;
 }
@@ -6499,6 +6517,39 @@ PersonalContextReviewModal .personal-context-review-row Input.personal-context-r
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
 }
 
+#console-workspace-conversation-search > .input--placeholder,
+#console-workspace-search > .input--placeholder,
+#console-workspace-files-filter > .input--placeholder {
+    color: $ds-text-placeholder;
+    text-style: none;
+}
+
+#console-workspace-conversation-search:focus,
+#console-workspace-search:focus,
+#console-workspace-files-filter:focus {
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
+}
+
+#console-workspace-conversation-search:focus > .input--placeholder,
+#console-workspace-search:focus > .input--placeholder,
+#console-workspace-files-filter:focus > .input--placeholder {
+    color: $ds-focus-fg;
+    text-style: $ds-text-emphasis;
+}
+
+#console-workspace-conversation-search:focus > .input--selection,
+#console-workspace-conversation-search:focus > .input--cursor,
+#console-workspace-search:focus > .input--selection,
+#console-workspace-search:focus > .input--cursor,
+#console-workspace-files-filter:focus > .input--selection,
+#console-workspace-files-filter:focus > .input--cursor {
+    background: transparent;
+    color: $ds-focus-fg;
+    text-style: reverse;
+}
+
 #console-workspace-conversation-search-clear {
     width: auto;
     min-width: $ds-size-7;
@@ -6540,7 +6591,7 @@ PersonalContextReviewModal .personal-context-review-row Input.personal-context-r
 }
 
 .console-workspace-conversation-row-finished-ok {
-    color: $ds-status-ready;
+    color: $ds-status-ready-readable;
 }
 
 .console-workspace-conversation-row-finished-failed {
@@ -6700,8 +6751,8 @@ ConsoleTerminalWorkspace#console-main-column > Button {
 }
 
 #console-terminal-danger {
-    background: $ds-status-error 20%;
-    color: $ds-status-error;
+    background: $ds-surface-raised;
+    color: $ds-status-error-readable;
     text-style: bold;
 }
 
@@ -6751,6 +6802,16 @@ ConsoleTerminalWorkspace#console-main-column > Button {
     padding: $ds-space-0;
     border: none;
     background: $ds-surface-panel;
+}
+
+.console-rail-handle:focus {
+    outline: none;
+}
+
+.console-rail-handle:focus > .console-rail-handle-button {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold underline;
 }
 
 .console-rail-handle-right {
@@ -6955,7 +7016,8 @@ Button.console-rail-focus-carrier:focus {
 #console-workspace-tree:focus {
 
     outline: none;
-    background: $ds-action-focus 12%;
+    background: $ds-action-focus 45%;
+    color: $ds-focus-fg;
 }
 
 #console-workspace-tree > .tree--cursor {
@@ -6990,7 +7052,7 @@ Button.console-rail-focus-carrier:focus {
     padding: $ds-space-0 $ds-space-1;
     border: none;
     background: $ds-surface-raised;
-    color: $ds-authority-local;
+    color: $ds-status-ready-readable;
     text-align: left;
     content-align: left middle;
 }
@@ -7356,7 +7418,12 @@ Button.console-rail-focus-carrier:focus {
     text-style: bold underline;
 }
 
-.console-session-tab-active:hover,
+.console-session-tab-active:hover {
+    background: $ds-hover-bg;
+    color: $ds-hover-fg;
+    text-style: bold underline;
+}
+
 .console-session-tab-active:hover:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;
@@ -7651,6 +7718,29 @@ ConsoleTurnFileCard.console-turn-file-card-selected .console-turn-file-header {
 .console-transcript-tool-diff {
     height: auto;
     padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-size-4;
+}
+
+.console-transcript-tool-diff DiffView > .diff-view--number-removed {
+    color: $ds-status-error-readable;
+    background: $ds-status-error 12%;
+}
+
+.console-transcript-tool-diff DiffView > .diff-view--number-added {
+    color: $ds-status-ready-readable;
+    background: $ds-status-ready 12%;
+}
+
+.console-transcript-tool-diff DiffView > .diff-view--number-unmodified {
+    color: $ds-text-muted;
+    background: $ds-surface-raised;
+}
+
+.console-transcript-tool-diff DiffView > .diff-view--annotation-removed {
+    color: $ds-status-error-readable;
+}
+
+.console-transcript-tool-diff DiffView > .diff-view--annotation-added {
+    color: $ds-status-ready-readable;
 }
 
 .console-transcript-message-system {
@@ -8747,6 +8837,36 @@ ConsoleSettingsModal .console-context-action-row {
 }
 
 
+ConsoleSettingsModal ConsoleSettingsInput > .input--placeholder {
+    color: $ds-text-placeholder;
+    text-style: none;
+}
+
+ConsoleSettingsModal ConsoleSettingsInput:focus {
+    height: $ds-control-height-compact;
+    min-height: $ds-control-height-compact;
+    border: none;
+    border-left: thick $ds-active-fg;
+    outline: none;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
+    text-style: bold;
+}
+
+ConsoleSettingsModal ConsoleSettingsInput:focus > .input--placeholder {
+    color: $ds-focus-fg;
+    text-style: $ds-text-emphasis;
+}
+
+ConsoleSettingsModal ConsoleSettingsInput:focus > .input--selection,
+ConsoleSettingsModal ConsoleSettingsInput:focus > .input--cursor {
+    background: transparent;
+    color: $ds-focus-fg;
+    text-style: reverse;
+}
+
+
 .console-settings-field-label {
     width: $ds-size-18;
 }
@@ -8863,7 +8983,7 @@ ConsoleSettingsModal.-conversation-settings-compact #console-settings-actions Bu
 }
 
 .console-settings-disabled-reason {
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     text-style: bold;
 }
 
@@ -8931,10 +9051,48 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 }
 
 #console-prompt-picker-filter:focus {
-    border: tall $ds-input-focus-accent;
+    border: tall $ds-active-fg;
     outline: none;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
+}
+
+#console-prompt-picker-filter > .input--placeholder,
+#console-system-prompt-name > .input--placeholder,
+#console-switcher-query > .input--placeholder,
+#console-character-search > .input--placeholder,
+#console-scope-picker-text-filter > .input--placeholder,
+#console-scope-picker-tag-search > .input--placeholder {
+    color: $ds-text-placeholder;
+    text-style: none;
+}
+
+#console-prompt-picker-filter:focus > .input--placeholder,
+#console-system-prompt-name:focus > .input--placeholder,
+#console-switcher-query:focus > .input--placeholder,
+#console-character-search:focus > .input--placeholder,
+#console-scope-picker-text-filter:focus > .input--placeholder,
+#console-scope-picker-tag-search:focus > .input--placeholder {
+    color: $ds-focus-fg;
+    text-style: $ds-text-emphasis;
+}
+
+#console-prompt-picker-filter:focus > .input--selection,
+#console-prompt-picker-filter:focus > .input--cursor,
+#console-system-prompt-name:focus > .input--selection,
+#console-system-prompt-name:focus > .input--cursor,
+#console-switcher-query:focus > .input--selection,
+#console-switcher-query:focus > .input--cursor,
+#console-character-search:focus > .input--selection,
+#console-character-search:focus > .input--cursor,
+#console-scope-picker-text-filter:focus > .input--selection,
+#console-scope-picker-text-filter:focus > .input--cursor,
+#console-scope-picker-tag-search:focus > .input--selection,
+#console-scope-picker-tag-search:focus > .input--cursor {
+    background: transparent;
+    color: $ds-focus-fg;
+    text-style: reverse;
 }
 
 #console-prompt-picker-results {
@@ -9311,6 +9469,9 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 
 #console-switcher-query:focus {
     border-left: thick $ds-active-fg;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
     text-style: bold;
 }
 
@@ -9363,6 +9524,13 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
     height: $ds-size-3;
     min-height: $ds-size-3;
     max-height: $ds-size-3;
+}
+
+#console-character-search:focus,
+#console-system-prompt-name:focus {
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 .console-character-group,
@@ -9460,11 +9628,11 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 }
 
 .console-agent-section-status-done {
-    color: $ds-status-ready;
+    color: $ds-status-ready-readable;
 }
 
 .console-agent-section-status-stuck {
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
 }
 
 .console-agent-section-status-error,
@@ -9621,7 +9789,7 @@ Button.console-inspector-action:disabled {
 }
 
 .console-inspector-section-row-done .console-inspector-section-row-primary {
-    color: $ds-status-ready;
+    color: $ds-status-ready-readable;
 }
 
 
@@ -9636,7 +9804,7 @@ Button.console-inspector-action:disabled {
 
 
 .console-inspector-section-row-stuck > .console-inspector-section-row-primary {
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
 }
 
 .console-inspector-section-row-cancelled > .console-inspector-section-row-primary {
@@ -9719,7 +9887,7 @@ Button.console-inspector-action:disabled {
     width: $ds-width-fill;
     min-width: $ds-size-0;
     height: $ds-size-1;
-    color: $ds-status-ready;
+    color: $ds-status-ready-readable;
     content-align: left middle;
     padding: $ds-space-0 $ds-space-1;
 }
@@ -9997,8 +10165,10 @@ ChatScreen.-focus #console-workbench-header {
     border: none;
     height: $ds-size-1;
     min-height: $ds-size-1;
-    background: $ds-surface-panel;
-    color: $ds-text-disabled;
+    background: $ds-disabled-bg;
+    color: $ds-text-disabled-readable;
+    opacity: 100%;
+    text-opacity: 100%;
     text-style: none;
 }
 
@@ -10006,8 +10176,10 @@ ChatScreen.-focus #console-workbench-header {
 .console-action-disabled:focus,
 .console-action-disabled:hover:focus {
     border: none;
-    background: $ds-surface-panel;
-    color: $ds-text-disabled;
+    background: $ds-disabled-bg;
+    color: $ds-text-disabled-readable;
+    opacity: 100%;
+    text-opacity: 100%;
     text-style: none;
     outline: none;
 }
@@ -10058,10 +10230,10 @@ ChatScreen.-focus #console-workbench-header {
     text-style: bold;
 }
 
-.console-staged-source-primary-ready { color: $ds-status-ready; }
-.console-staged-source-primary-warning { color: $ds-status-warning; }
-.console-staged-source-primary-listed { color: $ds-status-paused; }
-.console-staged-source-primary-blocked { color: $ds-status-blocked; }
+.console-staged-source-primary-ready { color: $ds-status-ready-readable; }
+.console-staged-source-primary-warning { color: $ds-status-warning-readable; }
+.console-staged-source-primary-listed { color: $ds-status-warning-readable; }
+.console-staged-source-primary-blocked { color: $ds-status-error-readable; }
 
 .console-staged-source-detail {
     width: $ds-width-full;
@@ -10110,14 +10282,14 @@ ChatScreen.-focus #console-workbench-header {
     color: $ds-text-muted;
 }
 
-.console-staged-source-status.ready { color: $ds-status-ready; }
+.console-staged-source-status.ready { color: $ds-status-ready-readable; }
 .console-staged-source-status.running { color: $ds-status-running; }
-.console-staged-source-status.blocked { color: $ds-status-blocked; }
+.console-staged-source-status.blocked { color: $ds-status-error-readable; }
 
 
-.console-inspector-row-ready { color: $ds-status-ready; }
+.console-inspector-row-ready { color: $ds-status-ready-readable; }
 .console-inspector-row-running { color: $ds-status-running; }
-.console-inspector-row-blocked { color: $ds-status-blocked; }
+.console-inspector-row-blocked { color: $ds-status-error-readable; }
 .console-inspector-row-muted { color: $ds-text-muted; }
 
 
@@ -10132,7 +10304,7 @@ ChatScreen.-focus #console-workbench-header {
 .console-library-activity-error {
     height: auto;
     min-height: $ds-size-1;
-    color: $ds-status-error;
+    color: $ds-status-error-readable;
 }
 
 .console-library-activity-action,
@@ -10232,7 +10404,7 @@ ChatScreen.-focus #console-workbench-header {
     width: $ds-width-fill;
     min-width: $ds-size-0;
     height: $ds-size-1;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     text-style: bold;
     text-overflow: ellipsis;
     text-wrap: nowrap;
@@ -10304,10 +10476,11 @@ ChatScreen.-focus #console-workbench-header {
 }
 
 #console-scope-picker-text-filter:focus {
-    border: tall $ds-input-focus-accent;
+    border: tall $ds-active-fg;
     outline: none;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 .console-scope-picker-tag-row {
@@ -10330,10 +10503,11 @@ ChatScreen.-focus #console-workbench-header {
 }
 
 #console-scope-picker-tag-search:focus {
-    border: tall $ds-input-focus-accent;
+    border: tall $ds-active-fg;
     outline: none;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 .console-scope-picker-tag-chip {
@@ -10639,7 +10813,7 @@ WorktreeRecoveryDialog {
 
 .conversation-attention-info { color: $ds-status-info; }
 
-.conversation-attention-ready { color: $ds-status-ready; }
+.conversation-attention-ready { color: $ds-status-ready-readable; }
 
     ConsoleConversationActionMenu .conversation-menu-summary {
         height: $ds-control-height-compact;
@@ -10654,7 +10828,7 @@ WorktreeRecoveryDialog {
     ConsoleWorkspaceTree .conversation-attention-running { color: $ds-status-running; }
     ConsoleWorkspaceTree .conversation-attention-paused { color: $ds-status-paused; }
     ConsoleWorkspaceTree .conversation-attention-info { color: $ds-status-info; }
-    ConsoleWorkspaceTree .conversation-attention-ready { color: $ds-status-ready; }
+    ConsoleWorkspaceTree .conversation-attention-ready { color: $ds-status-ready-readable; }
 
 
 ConsoleInspectorDetailPane { height: $ds-height-fill; min-height: $ds-size-0; }
@@ -10683,7 +10857,7 @@ ConsoleConversationInspector #console-inspector-tabs { margin-top: $ds-space-0; 
 ConsoleConversationInspector TabPane { padding: $ds-space-0; }
 ConsoleConversationInspector #console-inspector-next-send-pane { min-height: $ds-size-0; }
 ConsoleConversationInspector #console-inspector-next-send-header { color: $ds-text-muted; }
-ConsoleConversationInspector #console-inspector-next-send-warning { color: $ds-status-warning; }
+ConsoleConversationInspector #console-inspector-next-send-warning { color: $ds-status-warning-readable; }
 ConsoleConversationInspector #console-inspector-project-recovery { height: auto; max-height: $ds-inspector-recovery-max-height; }
 ConsoleConversationInspector #console-inspector-actions,
 ConsoleConversationInspector #console-inspector-next-send-actions { height: $ds-control-height-compact; margin: $ds-space-0; }
@@ -10870,10 +11044,32 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
 }
 
 #console-style-picker-filter:focus {
-    border: tall $ds-input-focus-accent;
+    border: tall $ds-active-fg;
     outline: none;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
+}
+
+#console-style-picker-filter > .input--placeholder,
+#console-prompts-search > .input--placeholder {
+    color: $ds-text-placeholder;
+    text-style: none;
+}
+
+#console-style-picker-filter:focus > .input--placeholder,
+#console-prompts-search:focus > .input--placeholder {
+    color: $ds-focus-fg;
+    text-style: $ds-text-emphasis;
+}
+
+#console-style-picker-filter:focus > .input--selection,
+#console-style-picker-filter:focus > .input--cursor,
+#console-prompts-search:focus > .input--selection,
+#console-prompts-search:focus > .input--cursor {
+    background: transparent;
+    color: $ds-focus-fg;
+    text-style: reverse;
 }
 
 #console-style-picker-results {
@@ -10980,9 +11176,14 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
 }
 
 .console-prompts-primary-action:disabled,
-#console-prompts-modal Button:disabled {
-    background: $surface-darken-1;
-    color: $ds-text-disabled;
+.console-prompts-primary-action:disabled:hover,
+#console-prompts-modal Button:disabled,
+#console-prompts-modal Button:disabled:hover {
+    background: $ds-disabled-bg;
+    color: $ds-text-disabled-readable;
+    opacity: 100%;
+    text-opacity: 100%;
+    text-style: none;
 }
 
 #console-prompts-browse-controls {
@@ -11007,13 +11208,16 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
     height: $ds-size-3;
     border: none;
     border-left: solid $ds-grid-line;
-    background: $surface-darken-1;
+    background: $ds-surface-raised;
 }
 
 #console-prompts-source:focus,
 #console-prompts-search:focus {
+    outline: none;
     border-left: thick $ds-active-fg;
     background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
     text-style: bold;
 }
 
@@ -11057,9 +11261,15 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
     content-align: left middle;
 }
 
-.console-prompts-result:hover,
+.console-prompts-result:hover {
+    background: $ds-hover-bg;
+    color: $ds-hover-fg;
+}
+
 .console-prompts-result:focus {
     background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold underline;
 }
 
 #console-prompts-pagination,
@@ -11112,7 +11322,7 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
     width: $ds-width-full;
     height: auto;
     min-height: $ds-size-2;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
 }
 
 #console-prompts-compat-system,
@@ -11194,10 +11404,12 @@ ConsolePromptMixinsView Static.console-mixins-copy { height: auto; }
 .console-mixin-row { height: auto; margin-bottom: $ds-space-stack; }
 .console-mixins-actions { height: auto; min-height: $ds-control-height-compact; }
 .console-mixins-actions Button.console-mixins-action { min-width: $ds-size-0; width: auto; height: $ds-control-height-compact; min-height: $ds-control-height-compact; }
+#console-prompts-modal Button.console-mixins-action:focus,
+.console-mixins-actions Button.console-mixins-action:focus { outline: none; background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 ConsolePromptMixinsView .section-title { text-align: left; margin: $ds-space-stack $ds-space-0 $ds-space-0 $ds-space-0; }
 .console-mixin-row Checkbox.console-mixin-toggle { height: $ds-control-height-compact; min-height: $ds-control-height-compact; border: none; padding: $ds-space-0; }
 #console-mixins-library { width: $ds-height-fill; }
-#console-mixins-status { color: $ds-status-warning; }
+#console-mixins-status { color: $ds-status-warning-readable; }
 ConsolePromptsModal.-narrow .console-mixins-actions { layout: grid; grid-size: 2; grid-columns: 1fr 1fr; grid-rows: auto; }
 ConsolePromptsModal.-narrow .console-mixins-actions Button.console-mixins-action { width: $ds-width-full; }
 

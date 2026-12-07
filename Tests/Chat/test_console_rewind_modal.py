@@ -384,3 +384,80 @@ async def test_empty_prompts_shows_placeholder_and_no_rows():
         assert len(modal.query(".console-rewind-row")) == 0
         empty = modal.query_one("#console-rewind-empty", Static)
         assert "No prior prompts" in _static_plain_text(empty)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(80, 24), (100, 30)])
+async def test_many_prompts_scroll_and_keep_actions_reachable_without_clipping(size):
+    """TASK-45500.7 (F-09): >6 prompts use VerticalScroll and fit 80x24 / 100x30."""
+    from textual.containers import VerticalScroll
+
+    rows = tuple(
+        _row(f"m{i}", f"#{10 - i}", f"Prompt number {10 - i}") for i in range(10)
+    )
+    app = _ModalHost()
+    async with app.run_test(size=size) as pilot:
+        modal = ConsoleRewindModal(prompts=rows, has_effective_memory=True)
+        app.push_screen(modal)
+        await pilot.pause()
+
+        prompts_box = modal.query_one("#console-rewind-prompts", VerticalScroll)
+        panel = modal.query_one("#console-rewind-modal")
+        assert panel.region.bottom <= app.screen.region.bottom
+        assert panel.region.right <= app.screen.region.right
+        assert prompts_box.max_scroll_y > 0
+
+        await pilot.click("#console-rewind-row-2")
+        await pilot.pause()
+
+        # Selecting a prompt focuses Restore to here and shows consequence copy.
+        restore = modal.query_one("#console-rewind-action-restore", Button)
+        assert app.focused is restore
+        copy = _static_plain_text(
+            modal.query_one("#console-rewind-action-restore-copy", Static)
+        )
+        assert "2 later turns" in copy
+        assert "files on disk unchanged" in copy
+        assert "composer" in copy
+        assert panel.region.bottom <= app.screen.region.bottom
+        assert restore.region.width > 0
+
+
+@pytest.mark.asyncio
+async def test_arrow_keys_navigate_prompt_rows_and_actions():
+    """TASK-45500.7 (F-09): Up/Down arrows traverse prompt rows and action buttons."""
+    rows = (
+        _row("m3", "#3", "third prompt"),
+        _row("m2", "#2", "second prompt"),
+        _row("m1", "#1", "first prompt"),
+    )
+    app = _ModalHost()
+    async with app.run_test(size=(100, 30)) as pilot:
+        modal = ConsoleRewindModal(prompts=rows)
+        app.push_screen(modal)
+        await pilot.pause()
+
+        row0 = modal.query_one("#console-rewind-row-0", Button)
+        row1 = modal.query_one("#console-rewind-row-1", Button)
+        row2 = modal.query_one("#console-rewind-row-2", Button)
+        row0.focus()
+        await pilot.pause()
+        await pilot.press("down")
+        await pilot.pause()
+        assert app.focused is row1
+        await pilot.press("down")
+        await pilot.pause()
+        assert app.focused is row2
+        await pilot.press("up")
+        await pilot.pause()
+        assert app.focused is row1
+
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.focused is modal.query_one("#console-rewind-action-restore", Button)
+        await pilot.press("down")
+        await pilot.pause()
+        assert app.focused is modal.query_one("#console-rewind-action-summarize", Button)
+        await pilot.press("up", "up")
+        await pilot.pause()
+        assert app.focused is row1

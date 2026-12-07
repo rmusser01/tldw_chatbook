@@ -21,7 +21,8 @@
    alone is not enough, since it is invisible to anyone who does not hover,
    and to the rendered terminal text a screen reader would read. */
 .console-dictation-unavailable {
-    text-opacity: 60%;
+    background: $ds-disabled-bg;
+    color: $ds-text-disabled-readable;
 }
 
 /* Console's runtime frame (_frame_console_region) is the single border
@@ -197,13 +198,14 @@
 /* Keyboard reachability: the strip's segment cursor (reverse video) is the
    in-line position cue; focusing the line itself gets a non-obscuring cue. */
 .console-status-text:focus {
-    background: $ds-focus-bg;
+    background: $background;
     color: $ds-focus-fg;
-    text-style: bold;
+    text-style: bold underline;
     /* TASK-383: the global `*:focus { outline: solid }` fallback OVERLAYS a box
        onto this height-1 row, replacing the label with border glyphs (the
-       "empty outlined box" defect). The high-contrast bg/fg + bold above
-       already give a non-obscuring focus cue, so suppress the outline. */
+       "empty outlined box" defect). TASK-45500.6: `$background` + `$ds-focus-fg`
+       + bold underline keeps even `[dim]` segments >=4.5:1 across all themes
+       without adding border columns that would shift click offsets. */
     outline: none;
 }
 
@@ -313,6 +315,39 @@
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
 }
 
+#console-workspace-conversation-search > .input--placeholder,
+#console-workspace-search > .input--placeholder,
+#console-workspace-files-filter > .input--placeholder {
+    color: $ds-text-placeholder;
+    text-style: none;
+}
+
+#console-workspace-conversation-search:focus,
+#console-workspace-search:focus,
+#console-workspace-files-filter:focus {
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
+}
+
+#console-workspace-conversation-search:focus > .input--placeholder,
+#console-workspace-search:focus > .input--placeholder,
+#console-workspace-files-filter:focus > .input--placeholder {
+    color: $ds-focus-fg;
+    text-style: $ds-text-emphasis;
+}
+
+#console-workspace-conversation-search:focus > .input--selection,
+#console-workspace-conversation-search:focus > .input--cursor,
+#console-workspace-search:focus > .input--selection,
+#console-workspace-search:focus > .input--cursor,
+#console-workspace-files-filter:focus > .input--selection,
+#console-workspace-files-filter:focus > .input--cursor {
+    background: transparent;
+    color: $ds-focus-fg;
+    text-style: reverse;
+}
+
 #console-workspace-conversation-search-clear {
     width: auto;
     min-width: $ds-size-7;
@@ -357,7 +392,7 @@
 }
 
 .console-workspace-conversation-row-finished-ok {
-    color: $ds-status-ready;
+    color: $ds-status-ready-readable;
 }
 
 .console-workspace-conversation-row-finished-failed {
@@ -539,8 +574,8 @@ ConsoleTerminalWorkspace#console-main-column > Button {
 }
 
 #console-terminal-danger {
-    background: $ds-status-error 20%;
-    color: $ds-status-error;
+    background: $ds-surface-raised;
+    color: $ds-status-error-readable;
     text-style: bold;
 }
 
@@ -595,6 +630,16 @@ ConsoleTerminalWorkspace#console-main-column > Button {
     padding: $ds-space-0;
     border: none;
     background: $ds-surface-panel;
+}
+
+.console-rail-handle:focus {
+    outline: none;
+}
+
+.console-rail-handle:focus > .console-rail-handle-button {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold underline;
 }
 
 .console-rail-handle-right {
@@ -847,12 +892,13 @@ Button.console-rail-focus-carrier:focus {
 }
 
 #console-workspace-tree:focus {
-    /* TASK-28226: this tree can be only two rows tall. The global four-sided
-       focus outline overpaints both rows after an action menu restores focus;
-       the focus-specific cursor below supplies the content-safe high-contrast
-       cue while this tint reinforces which compact region owns focus. */
+    /* TASK-28226 / TASK-45500.6: this tree can be only two rows tall. The global
+       four-sided focus outline overpaints both rows after an action menu restores
+       focus; match `.console-bounded-section-viewport:focus` (45%) so the focused
+       container is visibly distinct while keeping the cursor cue readable. */
     outline: none;
-    background: $ds-action-focus 12%;
+    background: $ds-action-focus 45%;
+    color: $ds-focus-fg;
 }
 
 #console-workspace-tree > .tree--cursor {
@@ -887,7 +933,7 @@ Button.console-rail-focus-carrier:focus {
     padding: $ds-space-0 $ds-space-1;
     border: none;
     background: $ds-surface-raised;
-    color: $ds-authority-local;
+    color: $ds-status-ready-readable;
     text-align: left;
     content-align: left middle;
 }
@@ -1284,7 +1330,12 @@ Button.console-rail-focus-carrier:focus {
     text-style: bold underline;
 }
 
-.console-session-tab-active:hover,
+.console-session-tab-active:hover {
+    background: $ds-hover-bg;
+    color: $ds-hover-fg;
+    text-style: bold underline;
+}
+
 .console-session-tab-active:hover:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;
@@ -1599,6 +1650,29 @@ ConsoleTurnFileCard.console-turn-file-card-selected .console-turn-file-header {
 .console-transcript-tool-diff {
     height: auto;
     padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-size-4;
+}
+
+.console-transcript-tool-diff DiffView > .diff-view--number-removed {
+    color: $ds-status-error-readable;
+    background: $ds-status-error 12%;
+}
+
+.console-transcript-tool-diff DiffView > .diff-view--number-added {
+    color: $ds-status-ready-readable;
+    background: $ds-status-ready 12%;
+}
+
+.console-transcript-tool-diff DiffView > .diff-view--number-unmodified {
+    color: $ds-text-muted;
+    background: $ds-surface-raised;
+}
+
+.console-transcript-tool-diff DiffView > .diff-view--annotation-removed {
+    color: $ds-status-error-readable;
+}
+
+.console-transcript-tool-diff DiffView > .diff-view--annotation-added {
+    color: $ds-status-ready-readable;
 }
 
 .console-transcript-message-system {

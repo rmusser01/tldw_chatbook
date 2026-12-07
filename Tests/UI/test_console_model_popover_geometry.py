@@ -71,3 +71,34 @@ async def test_switcher_is_140_columns_and_never_wider_than_the_screen(
         await pilot.pause()
         await pilot.pause()
         assert container.region.width == 140
+
+
+@pytest.mark.parametrize("size", [(80, 24), (100, 30)], ids=["80x24", "100x30"])
+@pytest.mark.asyncio
+async def test_switcher_action_buttons_fit_inside_80x24_and_100x30(
+    size: tuple[int, int],
+) -> None:
+    """TASK-45500.5 (F-07): Ctrl+O chat settings and peer buttons never clip."""
+    from textual.widgets import Button
+
+    app = PopoverGeometryHarness()
+    async with app.run_test(size=size) as pilot:
+        switcher = build_switcher(Recorder())
+        await app.push_screen(switcher)
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        box = switcher.query_one("#console-model-popover")
+        for selector in (
+            "#console-popover-apply",
+            "#console-popover-make-new-chat-default",
+            "#console-popover-full-settings",
+            "#console-popover-save-model-default",
+        ):
+            button = switcher.query_one(selector, Button)
+            assert box.content_region.contains_region(button.region), (
+                f"{selector} clipped at {size}: button={button.region!r}, "
+                f"box={box.content_region!r}"
+            )
+            assert app.screen.region.contains_region(button.region)

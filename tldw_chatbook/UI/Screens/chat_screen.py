@@ -883,27 +883,11 @@ CONSOLE_FOCUS_REGISTRY = WorkbenchFocusRegistry(
     )
 )
 
-#: TASK-24604: a pane whose COLLAPSED form is a different widget. F6 skips
-#: panes that are not displayed, and the right rail ships collapsed, so the
-#: Inspector pane silently dropped out of the cycle in its default state and
-#: the only route in was a mouse click on the handle.
-#:
-#: The handle is deliberately NOT added to ``pane_order``: it is already
-#: modelled as a between-panes widget in ``CONSOLE_FOCUS_PANE_FOR_WIDGET``
-#: (TASK-2154.11), and ``_console_workbench_focus_id_for_widget`` checks
-#: ``pane_order`` FIRST -- so making it a pane would make focus on the handle
-#: report the handle rather than its logical pane, changing F6's behaviour
-#: from inside the collapsed rail. Instead the pane stays one entry and
-#: gains a collapsed stand-in for both the visibility test and the focus
-#: target.
-#: Scoped to the RIGHT rail deliberately. The left rail has the same
-#: structural gap -- collapsed, it also drops out of the F6 cycle -- but it
-#: defaults OPEN, so it is not the shipping-state defect TASK-24604 is about,
-#: and `test_console_f6_cycles_visible_workbench_panes` encodes the current
-#: left-rail behaviour as a contract. Widening this map to the left rail
-#: changes which pane F6 lands on first and breaks that contract, which is a
-#: separate decision with its own task, not a side effect of this one.
+#: TASK-24604 / TASK-45500.2: collapsed rails keep their logical pane entry in
+#: ``pane_order`` and stand in via their visible handle so F6/Shift+F6 cycle
+#: symmetrically through both collapsed rails without mouse clicks.
 CONSOLE_PANE_COLLAPSED_STAND_IN = {
+    "console-left-rail": "console-context-rail-handle",
     "console-right-rail": "console-inspector-rail-handle",
 }
 #: TASK-32321: each rail's FIRST target is a content control, not the
@@ -5890,7 +5874,16 @@ class ChatScreen(BaseAppScreen):
             return
         if self._dismiss_console_conversation_action_menus():
             return
-        if self._console_terminal_open:  # TASK-33622.5: composer collapsed
+        if self._console_terminal_open:  # TASK-33622.5 / TASK-45500.3
+            focused = getattr(self.app, "focused", None)
+            if (
+                getattr(focused, "id", None) == "console-terminal-viewport"
+                and getattr(focused, "input_focused", False) is False
+            ):
+                ret = _console_widget_or_none(self, "#console-terminal-return")
+                if ret is not None:
+                    ret.focus()
+                    return
             self._focus_open_console_terminal()
             return
         self._focus_console_composer_if_needed(force=True)
@@ -19166,6 +19159,10 @@ class ChatScreen(BaseAppScreen):
             for message in store.messages_for_session(session_id)
             if message.role is ConsoleMessageRole.USER and message.id != held
         ]
+        active_path = [
+            mid for mid in store.active_path_message_ids(session_id) if mid != held
+        ]
+        path_index = {mid: idx for idx, mid in enumerate(active_path)}
         from ...Widgets.Console.console_rewind_modal import RewindPromptRow
 
         rows = [
@@ -19177,6 +19174,11 @@ class ChatScreen(BaseAppScreen):
                     max_length=self._CONSOLE_REWIND_PREVIEW_MAX_LENGTH,
                 )
                 or "(empty prompt)",
+                later_message_count=(
+                    len(active_path) - path_index[message.id] - 1
+                    if message.id in path_index
+                    else None
+                ),
             )
             for position, message in enumerate(user_messages, start=1)
         ]
@@ -20237,33 +20239,7 @@ class ChatScreen(BaseAppScreen):
     def _route_console_pending_approval_focus(
         self, *, notify_missing: bool = True
     ) -> bool:
-        """Focus the pending decision card, or notify none is pending.
-
-        task-32277: the single seam every approval-review entry point
-        routes through -- the inspector's Review approval button, the
-        Alt+A binding, and a tab-strip click on a session wearing the
-        NEEDS_APPROVAL (``◆``) marker. Moved out of
-        ``handle_console_inspector_review_approval`` verbatim so a third
-        (or fourth) caller cannot drift from it.
-
-        Qodo #5: that ``◆`` marker is worn for every interrupt-round kind,
-        including standalone chat creation, but this
-        knew only approvals and questions -- a pending skill-install or
-        skill-script confirm reached the "no approval" warning instead of
-        its own mounted card. The scan now walks every decision card in the
-        same kind precedence the copy uses (approval first, then question,
-        then the confirmations). Queued approvals still contribute to the
-        waiting copy and count, while focus reaches the card on screen.
-
-        Args:
-            notify_missing: Whether to warn when nothing is focusable. The
-                tab-strip caller passes ``False`` and falls back to normal
-                tab activation instead -- a stale marker must not turn a
-                tab press into an error toast.
-
-        Returns:
-            Whether a card was found and focused.
-        """
+        """Focus a pending decision card in the active or background tab, or notify."""
         # Registered approvals can be queued behind a visible confirmation.
         # Route to painted cards in priority order, independently of that count.
         for selector in CONSOLE_DECISION_CARD_SELECTORS:
@@ -20271,6 +20247,20 @@ class ChatScreen(BaseAppScreen):
             if card is not None:
                 self._focus_console_decision_card(card)
                 return True
+        controller = self._console_chat_controller
+        store = self._console_chat_store
+        if controller is not None and store is not None:
+            active_id = store.active_session_id
+            for session in store.sessions():
+                if session.id != active_id and controller.has_pending_approval_round(
+                    session.id
+                ):
+                    async def _switch_and_focus(target_id: str = session.id) -> None:
+                        await self._session._activate_native_console_session(target_id)
+                        self._route_console_pending_approval_focus(notify_missing=False)
+
+                    self.run_worker(_switch_and_focus, exclusive=False)
+                    return True
         if notify_missing:
             self.app_instance.notify(
                 CONSOLE_INSPECTOR_NO_APPROVAL_REASON, severity="warning"

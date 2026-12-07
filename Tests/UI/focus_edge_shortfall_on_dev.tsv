@@ -75,15 +75,11 @@ css/components/_widgets.tcss	ChatbooksWindowImproved .search-input:focus	border	
 css/components/_widgets.tcss	ChatbooksWindowImproved .search-input:focus	border-bottom	$ds-input-focus-accent
 css/core/_reset.tcss	*:focus	outline	$ds-focus-accent
 css/features/_chat.tcss	.rag-settings-panel:focus-within	border	$ds-focus-accent
-css/features/_console_prompts.tcss	#console-style-picker-filter:focus	border	$ds-input-focus-accent
 css/features/_console.tcss	.console-frame-solid.console-frame-left.console-edge-region-focused	border-left	$ds-focus-accent
 css/features/_console.tcss	.console-frame-solid.console-frame-right.console-edge-region-focused	border-right	$ds-focus-accent
 css/features/_console.tcss	.console-setup-modal-action:focus	border	$ds-focus-accent
 css/features/_console.tcss	.console-setup-modal-action:focus	outline-left	$ds-focus-accent
 css/features/_console.tcss	.console-setup-modal-action:focus	outline-right	$ds-focus-accent
-css/features/_console_panels.tcss	#console-prompt-picker-filter:focus	border	$ds-input-focus-accent
-css/features/_console_panels.tcss	#console-scope-picker-tag-search:focus	border	$ds-input-focus-accent
-css/features/_console_panels.tcss	#console-scope-picker-text-filter:focus	border	$ds-input-focus-accent
 css/features/_console_panels.tcss	#console-system-prompt-text:focus	border	$ds-input-focus-accent
 css/features/_lab.tcss	.lab-rail .lab-rail-row.is-active:focus	border-left	$accent
 css/features/_lab.tcss	.lab-rail .lab-rail-row.is-active:hover:focus	border-left	$accent

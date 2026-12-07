@@ -2377,57 +2377,39 @@ class ConsoleTranscriptActionButton(Button):
 
     @guard_transcript_action
     def on_key(self, event: Key) -> None:
-        if event.key == "enter":
-            self.action_activate_action()
-            event.stop()
-            event.prevent_default()
-            return
-        if event.key == "tab":
-            self.action_focus_next_action()
-            event.stop()
-            event.prevent_default()
-            return
-        if event.key == "shift+tab":
-            self.action_focus_previous_action()
-            event.stop()
-            event.prevent_default()
-            return
-        if event.key == "escape":
-            # TASK-33622.4: the cleared row takes this button with it, so park
-            # focus on the transcript first; the next Esc returns to typing.
+        handlers = {
+            "enter": self.action_activate_action,
+            "right": self.action_focus_next_action,
+            "left": self.action_focus_previous_action,
+        }
+        handler = handlers.get(event.key)
+        if handler is not None:
+            handler()
+        elif event.key == "escape":
+            # TASK-33622.4: park focus on transcript before clearing the row.
             transcript = self._parent_transcript()
             if transcript is not None:
                 transcript.focus(scroll_visible=False)
             self.action_clear_message_selection()
-            event.stop()
-            event.prevent_default()
+        else:
+            return
+        event.stop()
+        event.prevent_default()
 
     def action_activate_action(self) -> None:
-        """Activate the focused message action.
-
-        Presses the currently focused transcript action button.
-        """
+        """Press the currently focused transcript action button."""
         self.press()
 
     def action_focus_next_action(self) -> None:
-        """Move focus to the next visible action.
-
-        Advances focus within the selected-message action row.
-        """
+        """Advance focus within the selected-message action row."""
         self._focus_relative_action(1)
 
     def action_focus_previous_action(self) -> None:
-        """Move focus to the previous visible action.
-
-        Moves focus backward within the selected-message action row.
-        """
+        """Move focus backward within the selected-message action row."""
         self._focus_relative_action(-1)
 
     def action_clear_message_selection(self) -> None:
-        """Clear transcript selection from a focused action button.
-
-        Delegates to the parent transcript when the action row owns focus.
-        """
+        """Delegate clear-selection to the parent transcript."""
         transcript = self._parent_transcript()
         if transcript is not None:
             transcript.action_clear_selection()
@@ -2439,22 +2421,10 @@ class ConsoleTranscriptActionButton(Button):
         return parent if isinstance(parent, ConsoleTranscript) else None
 
     def _focus_relative_action(self, offset: int) -> None:
-        parent = self.parent
-        if parent is None:
-            return
-        action_buttons = [
-            child
-            for child in parent.children
-            if isinstance(child, ConsoleTranscriptActionButton) and not child.disabled
-        ]
-        if not action_buttons:
-            return
-        try:
-            current_index = action_buttons.index(self)
-        except ValueError:
-            return
-        transcript_focus(
-            self, action_buttons[(current_index + offset) % len(action_buttons)]
+        from .console_transcript_reveal import focus_relative_transcript_action
+
+        focus_relative_transcript_action(
+            self, ConsoleTranscriptActionButton, offset, transcript_focus
         )
 
 
@@ -2813,13 +2783,15 @@ class ConsoleTranscript(VerticalScroll):
     BINDINGS = [
         ("down,j", "select_next", "Next message"),
         ("up,k", "select_previous", "Previous message"),
-        ("enter", "confirm_selection", "Toggle message selection"),
+        ("enter", "confirm_selection", "Show message actions"),
         ("escape", "clear_selection", "Clear selection"),
         ("s", "enter_text_selection", "Select text"),
         ("c", "invoke_selected_action('copy')", "Copy"),
         ("e", "invoke_selected_action('edit')", "Edit"),
         ("f", "invoke_selected_action('fork')", "Fork"),
         ("r", "invoke_selected_action('regenerate')", "Regenerate/Retry/Resend"),
+        ("d", "invoke_selected_action('delete')", "Delete"),
+        ("m", "invoke_selected_action('more')", "More actions"),
         ("o", "invoke_selected_action('tool-output')", "Full output"),
         ("v", "invoke_selected_action('review-changes')", "Review changes"),
         ("n", "open_review_notes", "Notes"),
@@ -4676,7 +4648,13 @@ class ConsoleTranscript(VerticalScroll):
         """Reconcile mounted message rows from the current transcript state."""
         if not self._can_mutate_widget(self):
             return
-        restore = await self.dismiss_message_more_menu(restore_focus=False)
+        from .console_transcript_reveal import should_dismiss_more_menu_on_refresh
+
+        restore = (
+            await self.dismiss_message_more_menu(restore_focus=False)
+            if should_dismiss_more_menu_on_refresh(self)
+            else None
+        )
         async with self._refresh_lock:
             if not self._can_mutate_widget(self):
                 return
@@ -5185,8 +5163,18 @@ class ConsoleTranscript(VerticalScroll):
             self.reveal_message(message_id)
         self.selected_message_id = message_id
         if self.is_mounted:
+            from .console_transcript_reveal import scroll_selected_message_into_view
+
+            if not self._messages or self._messages[-1].id != message_id:
+                self.release_anchor()
             self.call_later(self.refresh_messages)
             self.call_later(self._notify_selection_changed)
+            self.call_after_refresh(
+                scroll_selected_message_into_view,
+                self,
+                message_id,
+                message_dom_token(message_id),
+            )
 
     def toggle_message_selection(self, message_id: str) -> None:
         """Toggle one message's contextual selection state.
@@ -5281,9 +5269,21 @@ class ConsoleTranscript(VerticalScroll):
         self._select_relative(-1)
 
     def action_confirm_selection(self) -> None:
-        """Select the first message or clear the current transcript selection."""
+        """Select the first message or focus/toggle the selected item's actions."""
         if self.selected_message_id is not None:
-            self.toggle_message_selection(self.selected_message_id)
+            from .console_transcript_reveal import focus_first_selected_action
+
+            mid = self.selected_message_id
+            if self._activity_can_expand(mid):
+                self.toggle_tool_output(mid)
+                return
+            tok = message_dom_token(mid)
+            if not focus_first_selected_action(self, mid, tok, transcript_focus):
+                self.call_after_refresh(
+                    transcript_callback(
+                        self, focus_first_selected_action, self, mid, tok, transcript_focus
+                    )
+                )
             return
         visible = self._visible_messages()
         if visible:
@@ -5299,24 +5299,11 @@ class ConsoleTranscript(VerticalScroll):
             self.call_later(self._paint_debug_dump, "after-clear-selection")
 
     def action_enter_text_selection(self) -> None:
-        """`s` binding: arm keyboard text-selection mode.
-
-        Thin wrapper over ``_enter_keyboard_selection`` -- Tasks 3/4 call
-        the latter directly (e.g. to re-arm after a motion lands on a new
-        row) without going through the binding.
-        """
+        """`s` binding: arm keyboard text-selection mode."""
         self._enter_keyboard_selection()
 
     def action_open_review_notes(self) -> None:
-        """`n` binding: request the notes modal for the selected message.
-
-        task-18515 review-note management, task 1: a plain BINDINGS entry
-        (no ``on_key`` branch -- the phase-5 probe proved printable-key
-        bindings already fire while the transcript holds focus, so a
-        speculative interception branch was reverted as unnecessary).
-        A selection with no notes toasts instead of posting a request the
-        (not-yet-built) modal has nothing to show for.
-        """
+        """`n` binding: request the notes modal for the selected message."""
         message_id = self.selected_message_id
         if message_id is not None and self._annotation_previews.get(message_id):
             self.post_message(ConsoleReviewNotesRequested(message_id))
@@ -5614,6 +5601,12 @@ class ConsoleTranscript(VerticalScroll):
                 return any(
                     self._press_selected_action_button(message_id, swap)
                     for swap in ("retry", "resend")
+                )
+            if action_id == "delete":
+                from .console_transcript_reveal import dispatch_overflow_delete_action
+
+                return dispatch_overflow_delete_action(
+                    self, message_id, message_dom_token(message_id)
                 )
             if action_id not in {"speak", "speak-stop"}:
                 return False

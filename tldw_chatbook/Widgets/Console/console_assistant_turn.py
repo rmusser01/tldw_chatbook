@@ -115,6 +115,7 @@ class ConsoleToolPreview(Static):
     """Literal output preview bounded by painted rows, including its omission hint."""
 
     def __init__(self, activity_id: str) -> None:
+        self._activity_id = activity_id
         self._output = ""
         # The (output, width) the shown lines were wrapped from.
         self._wrapped: tuple[str, int] | None = None
@@ -123,6 +124,19 @@ class ConsoleToolPreview(Static):
             id=f"console-tool-preview-{message_dom_token(activity_id)}",
             classes="console-tool-preview",
             markup=False,
+        )
+
+    def on_click(self, event: events.Click) -> None:
+        """Expand the parent tool disclosure when its preview is clicked."""
+        event.stop()
+        parent = self.parent
+        toggle = (
+            parent.detail_available
+            if isinstance(parent, ConsoleActivityDisclosure)
+            else True
+        )
+        self.post_message(
+            ConsoleActivityActivated(self._activity_id, toggle_requested=toggle)
         )
 
     def set_output(self, output: str) -> None:

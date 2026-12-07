@@ -22,12 +22,14 @@ from textual.widgets import (
 )
 
 from tldw_chatbook.Agents.goal_models import GoalRequest, GoalSnapshot
+from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 
-class ConsoleGoalSetupModal(ModalScreen[GoalSnapshot | None]):
+class ConsoleGoalSetupModal(SafeModalDismissMixin, ModalScreen[GoalSnapshot | None]):
     """Edit the purpose of an already resolved authority selection."""
 
-    BINDINGS = (("escape", "cancel", "Cancel"),)
+    SAFE_MODAL_CONTENT = ".goal-dialog-panel"
+    BINDINGS = (("escape", "request_safe_cancel", "Cancel"),)
 
     def __init__(
         self,
@@ -253,9 +255,10 @@ class ConsoleGoalSetupModal(ModalScreen[GoalSnapshot | None]):
                 self._refreshing_tools = False
                 self._update_controls()
 
-    def action_cancel(self) -> None:
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        del source
         if not self._busy:
-            self.dismiss(None)
+            self.dismiss_safe_once(None)
 
     async def confirm_quit(self) -> bool:
         """Refuse Ctrl+Q while the launch runs, as Escape does (TASK-38747).
@@ -272,8 +275,8 @@ class ConsoleGoalSetupModal(ModalScreen[GoalSnapshot | None]):
         return await refuse_quit_while_working(self, "The goal is still being set up.")
 
     @on(Button.Pressed, "#goal-cancel")
-    def cancel_pressed(self) -> None:
-        self.action_cancel()
+    async def cancel_pressed(self) -> None:
+        await self.request_safe_cancel(source="button")
 
     @on(Button.Pressed, "#goal-start")
     def start_pressed(self) -> None:
@@ -308,7 +311,7 @@ class ConsoleGoalSetupModal(ModalScreen[GoalSnapshot | None]):
         ):
             return
         result, self._launch_result = self._launch_result, None
-        self.dismiss(result)
+        self.dismiss_safe_once(result)
 
     def on_screen_resume(self) -> None:
         self.call_after_refresh(self._finish_launch)

@@ -36,7 +36,7 @@ class DeleteConfirmationDialog(ConfirmationDialog):
     DeleteConfirmationDialog > Container {
         width: 70;
         height: auto;
-        border: thick $error;
+        border: thick $text-error;
         background: $surface;
         padding: 1 2;
     }
@@ -46,7 +46,7 @@ class DeleteConfirmationDialog(ConfirmationDialog):
         margin-bottom: 1;
         width: 100%;
         text-align: center;
-        color: $error;
+        color: $text-error;
     }
     
     DeleteConfirmationDialog .dialog-message {
@@ -57,7 +57,7 @@ class DeleteConfirmationDialog(ConfirmationDialog):
     DeleteConfirmationDialog .warning-message {
         margin-bottom: 2;
         width: 100%;
-        color: $warning;
+        color: $text-warning;
         text-style: italic;
     }
     
@@ -80,11 +80,13 @@ class DeleteConfirmationDialog(ConfirmationDialog):
     }
     
     DeleteConfirmationDialog .confirm-button {
-        background: $error;
+        background: $error-darken-2;
+        color: auto 100%;
     }
-    
+
     DeleteConfirmationDialog .cancel-button {
-        background: $primary;
+        background: $primary-darken-2;
+        color: auto 100%;
     }
     """
 
@@ -159,13 +161,11 @@ class DeleteConfirmationDialog(ConfirmationDialog):
                     self.cancel_label,
                     id="cancel-button",
                     classes="cancel-button",
-                    variant="primary",
                 )
                 yield Button(
                     self.confirm_label,
                     id="confirm-button",
                     classes="confirm-button",
-                    variant="error",
                 )
 
 

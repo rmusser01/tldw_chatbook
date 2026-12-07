@@ -74,8 +74,13 @@ class FakeGateway:
         return self.resolution
 
     async def stream_chat(
-        self, resolution: FakeResolution, messages: list[dict[str, str]]
+        self,
+        resolution: FakeResolution,
+        messages: list[dict[str, str]],
+        *,
+        route: Any = None,
     ):
+        del route
         self.stream_calls += 1
         self.messages.append(messages)
         if self.error is not None and not self.error_after_chunks:
@@ -553,3 +558,38 @@ async def test_close_button_dismisses_without_result():
         await pilot.pause()
         assert app.screen is host
         assert app.results == [None]
+
+
+@pytest.mark.asyncio
+async def test_side_chat_copy_reply_ctrl_enter_and_scrollable_quote():
+    """TASK-45500.5 (F-07 + F-29): scrollable quote, Copy reply enabled once
+    reply arrives, and Ctrl+Enter submits in Ask mode."""
+    from textual.containers import VerticalScroll
+
+    gateway = FakeGateway(chunks=["Detailed ", "answer"])
+    modal = _modal(gateway, auto=False, quote="line1\nline2\nline3\nline4\nline5\nline6")
+
+    copied: list[str] = []
+    app = _SideChatApp()
+    app.copy_to_clipboard = copied.append  # type: ignore[method-assign]
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.push_screen(modal, callback=app.results.append)
+        await pilot.pause()
+
+        assert isinstance(
+            modal.query_one("#console-side-chat-quote-scroll"), VerticalScroll
+        )
+        copy_btn = modal.query_one("#console-side-chat-copy", Button)
+        assert copy_btn.disabled is True
+
+        prompt_area = modal.query_one("#console-side-chat-prompt", TextArea)
+        prompt_area.text = "Summarize this"
+        await pilot.press("ctrl+enter")
+        await _await_status(modal, "Complete.")
+
+        assert gateway.stream_calls == 1
+        assert copy_btn.disabled is False
+        await pilot.click("#console-side-chat-copy")
+        await pilot.pause()
+        assert copied == ["Detailed answer"]
+        assert _text(modal, "#console-side-chat-status") == "Copied reply to clipboard."
