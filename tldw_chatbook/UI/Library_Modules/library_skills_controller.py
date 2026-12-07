@@ -802,29 +802,15 @@ class LibrarySkillsController:
             and previous.priority_pane is None
         ):
             previous = None
-        items_priority_floor = (
-            2 * LIBRARY_SKILLS_READER_PROFILE.grip_width
-            + LIBRARY_SKILLS_READER_PROFILE.list_min_width
-            + LIBRARY_SKILLS_READER_PROFILE.work_min_width
-        )
-        has_work = (
-            self._library_skills_view != "list" or self._library_skills_import_open
-        )
-        if (
-            priority is None
-            and not has_work
-            and self._library_skills_reader_preferences.items_open
-        ):
+        p = LIBRARY_SKILLS_READER_PROFILE
+        items_priority_floor = 2 * p.grip_width + p.list_min_width + p.work_min_width
+        has_work = self._library_skills_view != "list" or self._library_skills_import_open
+        if priority is None and not has_work and self._library_skills_reader_preferences.items_open:
             if width >= items_priority_floor:
                 priority = "items"
         elif (
-            priority is None
-            and previous is not None
-            and previous.priority_pane == "items"
-            and (
-                width >= items_priority_floor
-                or not self._library_skills_reader_preferences.items_open
-            )
+            priority is None and previous is not None and previous.priority_pane == "items"
+            and (width >= items_priority_floor or not self._library_skills_reader_preferences.items_open)
         ):
             previous = dataclasses.replace(previous, priority_pane=None)
         layout = resolve_adaptive_reader_layout(
