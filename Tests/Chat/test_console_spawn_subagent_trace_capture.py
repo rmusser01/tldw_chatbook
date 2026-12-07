@@ -138,7 +138,10 @@ async def _spawn_turn(
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
     from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
     from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
-    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+    from tldw_chatbook.Chat.console_provider_gateway import (
+        ConsoleProviderGateway,
+        ConsoleProviderSelection,
+    )
     from tldw_chatbook.Chat.console_trace_provenance import ConsoleTraceCaptureMode
     from tldw_chatbook.Chat.console_trace_runtime import ConsoleTraceBoundaryFactory
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
@@ -421,6 +424,19 @@ async def _spawn_turn(
                 urllib3.connectionpool.HTTPConnectionPool, "_make_request", physical
             ),
         ):
+            if preset_fallback:
+                # The first send plans on an unverified 4096-token window (the
+                # metadata probe runs behind it), and the worker preset's
+                # spawn_subagent schema no longer fits beside the base prompt
+                # there; the catalog then discloses only find/load, and the
+                # scripted spawn is refused as undisclosed (704454a45e).
+                # Warm the probe so the send plans on the verified window.
+                await gateway.resolve_for_send(
+                    ConsoleProviderSelection(
+                        provider="custom-ep:spawntrace", explicit_model=MODEL
+                    )
+                )
+                await asyncio.gather(*set(gateway._context_window_refreshes))
             facts.result = await controller.submit_draft(DRAFT, session_id=session.id)
             # The child is a fleet child: wait until every run has settled.
             for _ in range(300):

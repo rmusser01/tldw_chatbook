@@ -380,8 +380,6 @@ async def test_both_coordinators_wait_for_one_runtime_audit(stores, monkeypatch)
 async def test_iteration_budget_has_typed_reason_and_never_becomes_manual(
     stores, monkeypatch
 ):
-    import json
-
     from tldw_chatbook.Agents.goal_models import GoalToolScope
 
     runs, persistence, registry, req = stores
@@ -406,8 +404,8 @@ async def test_iteration_budget_has_typed_reason_and_never_becomes_manual(
                                 "id": "find",
                                 "type": "function",
                                 "function": {
-                                    "name": "find_tools",
-                                    "arguments": json.dumps({"query": "none"}),
+                                    "name": "get_current_datetime",
+                                    "arguments": "{}",
                                 },
                             }
                         ],
@@ -659,8 +657,6 @@ async def test_last_accepted_iteration_can_finish_its_remaining_model_turn(
     stores, monkeypatch
 ):
     """The generation cap fences successors, not the admitted final increment."""
-    import json
-
     from tldw_chatbook.Agents.goal_models import GoalToolScope
 
     runs, persistence, registry, req = stores
@@ -689,8 +685,8 @@ async def test_last_accepted_iteration_can_finish_its_remaining_model_turn(
                         "id": "lookup",
                         "type": "function",
                         "function": {
-                            "name": "find_tools",
-                            "arguments": json.dumps({"query": "time"}),
+                            "name": "get_current_datetime",
+                            "arguments": "{}",
                         },
                     }
                 ],
