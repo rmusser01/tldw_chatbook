@@ -316,6 +316,10 @@ async def test_entry_opens_created_character_through_personas_console_action(
             monkeypatch.setattr(screen, "_provider_send_block_reason", lambda: None)
             original_selection = screen.state.selected_entity_id
             if archive_source:
+                from tldw_chatbook.Widgets.Persona_Widgets.roleplay_choice_modal import (
+                    RoleplayChoiceModal,
+                )
+
                 # Reach the native source from Characters, with no Persona selected.
                 assert screen.state.active_mode == "characters"
                 await pilot.click("#personas-library-import")
@@ -329,6 +333,12 @@ async def test_entry_opens_created_character_through_personas_console_action(
                     )
                     mock_app_instance.open_chat_with_handoff.assert_not_called()
                     return
+                for _ in range(100):
+                    await pilot.pause(0.02)
+                    if isinstance(app.screen, RoleplayChoiceModal):
+                        break
+                assert isinstance(app.screen, RoleplayChoiceModal)
+                await pilot.press("down", "enter")
             else:
                 screen.post_message(BuddyCharacterCreateRequested())
             for _ in range(100):

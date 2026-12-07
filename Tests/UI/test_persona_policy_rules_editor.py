@@ -355,26 +355,32 @@ class _FakePersonaService:
         return record
 
 
-def _workspace(workspace_id: str = "ws-1") -> SimpleNamespace:
-    return SimpleNamespace(workspace_id=workspace_id, name="Research")
+def _workspace(
+    workspace_id: str = "ws-1", assistant_defaults: Any = None
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        workspace_id=workspace_id,
+        name="Research",
+        assistant_defaults=assistant_defaults,
+    )
 
 
 def test_switcher_suffix_available_default_appends_label():
+    defaults = SimpleNamespace(
+        assistant_kind="persona",
+        assistant_id="p1",
+        persona_memory_mode="read_only",
+    )
     app = SimpleNamespace(
-        workspace_registry_service=_FakeRegistry(
-            {
-                "ws-1": SimpleNamespace(
-                    assistant_kind="persona",
-                    assistant_id="p1",
-                    persona_memory_mode="read_only",
-                )
-            }
-        ),
+        workspace_registry_service=_FakeRegistry({"ws-1": defaults}),
         local_character_persona_service=_FakePersonaService(
             {"p1": {"id": "p1", "name": "Ops persona", "deleted": False}}
         ),
     )
-    assert workspace_persona_label_suffix(app, _workspace()) == " · Ops persona"
+    assert (
+        workspace_persona_label_suffix(app, _workspace(assistant_defaults=defaults))
+        == " · Ops persona"
+    )
 
 
 def test_switcher_suffix_absent_without_default_or_missing_persona():
@@ -383,21 +389,23 @@ def test_switcher_suffix_absent_without_default_or_missing_persona():
         local_character_persona_service=_FakePersonaService({}),
     )
     assert workspace_persona_label_suffix(no_defaults, _workspace()) == ""
+    deleted_defaults = SimpleNamespace(
+        assistant_kind="persona",
+        assistant_id="p1",
+        persona_memory_mode="read_only",
+    )
     deleted_persona = SimpleNamespace(
-        workspace_registry_service=_FakeRegistry(
-            {
-                "ws-1": SimpleNamespace(
-                    assistant_kind="persona",
-                    assistant_id="p1",
-                    persona_memory_mode="read_only",
-                )
-            }
-        ),
+        workspace_registry_service=_FakeRegistry({"ws-1": deleted_defaults}),
         local_character_persona_service=_FakePersonaService(
             {"p1": {"id": "p1", "name": "Ghost", "deleted": True}}
         ),
     )
-    assert workspace_persona_label_suffix(deleted_persona, _workspace()) == ""
+    assert (
+        workspace_persona_label_suffix(
+            deleted_persona, _workspace(assistant_defaults=deleted_defaults)
+        )
+        == ""
+    )
 
 
 def test_switcher_suffix_degrades_silently_without_services():
