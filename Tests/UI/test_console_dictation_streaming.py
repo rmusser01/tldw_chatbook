@@ -1641,7 +1641,9 @@ async def test_unavailable_mic_is_visually_distinguishable_not_just_the_tooltip(
         assert "console-dictation-unavailable" in mic.classes
         # The resolved style, not merely the class being present: a class
         # with no matching rule is exactly the bug this locks in against.
-        assert unavailable_opacity < available_opacity
+        # TASK-45500.6: uses the Legible Disabled tokens ($ds-disabled-bg /
+        # $ds-text-disabled-readable) at full opacity instead of opacity stacking.
+        assert unavailable_opacity == available_opacity
         assert mic.get_visual_style() != available_style
         # Nothing else about the button changed -- still visible, still the
         # ordinary label, still real-clickable (see task-15-report.md for why

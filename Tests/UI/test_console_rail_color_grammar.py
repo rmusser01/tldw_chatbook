@@ -50,8 +50,8 @@ _EXPECTED_DECLARATIONS = {
     # blocked (Not ready) word takes this class (no rule of its own: boot CSS).
     ".conversation-attention-error": ("color", "$ds-status-error-readable"),
     ".console-agent-section-status-running": ("color", "$ds-status-running"),
-    ".console-agent-section-status-done": ("color", "$ds-status-ready"),
-    ".console-agent-section-status-stuck": ("color", "$ds-status-warning"),
+    ".console-agent-section-status-done": ("color", "$ds-status-ready-readable"),
+    ".console-agent-section-status-stuck": ("color", "$ds-status-warning-readable"),
     ".console-agent-section-status-error": ("color", "$ds-status-error-readable"),
     ".console-agent-section-status-cancelled": ("color", "$ds-status-error-readable"),
     ".console-workspace-conversation-row-running": ("color", "$ds-status-running"),
@@ -59,7 +59,10 @@ _EXPECTED_DECLARATIONS = {
         "color",
         "$ds-status-approval-required",
     ),
-    ".console-workspace-conversation-row-finished-ok": ("color", "$ds-status-ready"),
+    ".console-workspace-conversation-row-finished-ok": (
+        "color",
+        "$ds-status-ready-readable",
+    ),
     ".console-workspace-conversation-row-finished-failed": (
         "color",
         "$ds-status-error-readable",

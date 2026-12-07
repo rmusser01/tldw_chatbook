@@ -97,3 +97,39 @@ async def test_rapid_retyping_cancels_the_pending_timer_and_only_the_final_query
         rows = app.screen.query(RESULT_ROW_CLASS)
         assert len(rows) == 1
         assert "Character 12" in str(rows[0].renderable)
+
+
+@pytest.mark.asyncio
+async def test_character_picker_click_scroll_preview_and_clear_pending_refocus():
+    """TASK-45500.5 (F-07 + F-22): scrollable results, clickable rows, preview,
+    and returning focus to query when _clear_pending hides placement buttons."""
+    from textual.containers import VerticalScroll
+    from textual.widgets import Static
+
+    options = tuple(
+        ConsoleCharacterOption(
+            character_id=i,
+            name=f"Character {i}",
+            description=f"Bio for character {i}",
+        )
+        for i in range(25)
+    )
+    app = _Harness(options)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        results = app.screen.query_one("#console-character-picker-results")
+        assert isinstance(results, VerticalScroll)
+        preview = app.screen.query_one("#console-character-picker-preview", Static)
+        assert "Bio for character 0" in str(preview.renderable)
+
+        # Clicking a row stages the character and moves focus to Swap button.
+        await pilot.click("#console-character-picker-row-2")
+        await pilot.pause()
+        assert app.focused is app.screen.query_one("#console-character-placement-swap")
+        assert "Bio for character 2" in str(preview.renderable)
+
+        # Arrow navigation unstages pending and returns focus to query input.
+        await pilot.press("down")
+        await pilot.pause()
+        assert app.focused is app.screen.query_one(QUERY_INPUT_ID, Input)
+        assert "Bio for character 3" in str(preview.renderable)

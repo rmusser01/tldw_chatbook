@@ -16,8 +16,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal, Sequence
 
+from textual import events
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.timer import Timer
 from textual.widgets import Button, Input, Static
@@ -90,6 +91,20 @@ def filter_character_options(
     return tuple((primary + secondary)[:limit])
 
 
+class _ClickableCharacterRow(Static):
+    """Selectable result row that preserves ``Static`` identity while supporting clicks."""
+
+    def __init__(self, label: str, *, option_index: int, **kwargs: Any) -> None:
+        super().__init__(label, **kwargs)
+        self.option_index = option_index
+
+    def on_click(self, event: events.Click) -> None:
+        event.stop()
+        screen = self.screen
+        if isinstance(screen, ConsoleCharacterPickerModal):
+            screen._activate_row_index(self.option_index)
+
+
 class ConsoleCharacterPickerModal(
     SafeModalDismissMixin, ModalScreen["ConsoleCharacterChoice | None"]
 ):
@@ -102,8 +117,9 @@ class ConsoleCharacterPickerModal(
 
     #console-character-picker {
         width: 72;
-        height: auto;
-        max-height: 30;
+        max-width: 95%;
+        height: 26;
+        max-height: 90%;
         border: tall $tldw-boundary;
         background: $panel;
         color: $text;
@@ -111,8 +127,8 @@ class ConsoleCharacterPickerModal(
     }
 
     #console-character-picker-results {
-        height: auto;
-        max-height: 16;
+        height: 1fr;
+        min-height: 3;
         margin: 1 0 0 0;
     }
 
@@ -121,6 +137,14 @@ class ConsoleCharacterPickerModal(
         height: 1;
         min-height: 1;
         margin: 0;
+    }
+
+    #console-character-picker-preview {
+        height: 1;
+        margin: 1 0 0 0;
+        color: $text-muted;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
     }
 
     #console-character-picker-placement {
@@ -171,7 +195,13 @@ class ConsoleCharacterPickerModal(
                 placeholder="Search characters…",
                 id="console-character-picker-query",
             )
-            yield Vertical(id="console-character-picker-results")
+            yield VerticalScroll(id="console-character-picker-results")
+            yield Static(
+                "",
+                id="console-character-picker-preview",
+                classes="console-character-picker-hint",
+                markup=False,
+            )
             placement = Horizontal(id="console-character-picker-placement")
             placement.display = False
             with placement:
@@ -210,15 +240,45 @@ class ConsoleCharacterPickerModal(
             self.query_one("#console-character-picker-hint", Static).update(
                 "Enter picks a character, then choose where it lands."
             )
+            self.query_one("#console-character-picker-query", Input).focus()
         except Exception:
             pass
+
+    def _update_description_preview(self) -> None:
+        """Render a single-line description preview for the highlighted character."""
+        try:
+            preview = self.query_one("#console-character-picker-preview", Static)
+        except Exception:
+            return
+        if not self._results or not (0 <= self._selected_index < len(self._results)):
+            preview.update("")
+            return
+        option = self._results[self._selected_index]
+        raw_desc = " ".join((option.description or "").split())
+        if not raw_desc:
+            preview.update("No description.")
+            return
+        preview.update(
+            sanitize_character_display_label(
+                raw_desc,
+                max_characters=CHARACTER_PICKER_NAME_MAX_CHARACTERS,
+            )
+        )
+
+    def _activate_row_index(self, index: int) -> None:
+        """Highlight and stage the clicked result row."""
+        if not (0 <= index < len(self._results)):
+            return
+        self._selected_index = index
+        self._update_row_labels(scroll=False)
+        self._select(self._results[index])
 
     async def _refresh_results(self, query: str) -> None:
         """Recompute and remount the result rows for ``query``."""
         self._clear_pending()
         self._results = filter_character_options(self._options, query)
         self._selected_index = 0
-        results = self.query_one("#console-character-picker-results", Vertical)
+        results = self.query_one("#console-character-picker-results", VerticalScroll)
         await results.remove_children()
         if not self._results:
             await results.mount(
@@ -228,6 +288,7 @@ class ConsoleCharacterPickerModal(
                     markup=False,
                 )
             )
+            self._update_description_preview()
             return
         rows = []
         for index, option in enumerate(self._results):
@@ -242,14 +303,16 @@ class ConsoleCharacterPickerModal(
                 max_characters=CHARACTER_PICKER_NAME_MAX_CHARACTERS,
             )
             rows.append(
-                Static(
+                _ClickableCharacterRow(
                     f"{marker}{display_name}{current}",
+                    option_index=index,
                     id=f"console-character-picker-row-{option.character_id}",
                     classes="console-character-picker-result",
                     markup=False,
                 )
             )
         await results.mount(*rows)
+        self._update_description_preview()
 
     def _select(self, option: ConsoleCharacterOption) -> None:
         """Stage ``option`` and reveal the placement buttons."""
@@ -325,7 +388,8 @@ class ConsoleCharacterPickerModal(
             self._selected_index = (self._selected_index - 1) % len(self._results)
             await self._repaint_markers()
 
-    async def _repaint_markers(self) -> None:
+    def _update_row_labels(self, *, scroll: bool = True) -> None:
+        highlighted_row: Static | None = None
         for index, option in enumerate(self._results):
             marker = "> " if index == self._selected_index else "  "
             current = (
@@ -344,6 +408,14 @@ class ConsoleCharacterPickerModal(
             except Exception:
                 continue
             row.update(f"{marker}{display_name}{current}")
+            if index == self._selected_index:
+                highlighted_row = row
+        if scroll and highlighted_row is not None:
+            highlighted_row.scroll_visible(animate=False)
+        self._update_description_preview()
+
+    async def _repaint_markers(self) -> None:
+        self._update_row_labels(scroll=True)
 
     async def action_dismiss_picker(self) -> None:
         await self.request_safe_cancel(source="visible")

@@ -142,13 +142,43 @@ def _rich_style(style: SafeTerminalStyle) -> Style:
         )
 
 
-def _render_lines(lines: tuple[SafeTerminalLine, ...]) -> Text:
+def _render_lines(
+    lines: tuple[SafeTerminalLine, ...],
+    *,
+    cursor: tuple[int, int] | None = None,
+    cursor_style: Style | None = None,
+) -> Text:
     rendered = Text()
+    cursor_row = cursor[0] if cursor is not None and cursor_style is not None else -1
+    cursor_col = cursor[1] if cursor is not None and cursor_style is not None else -1
     for line_index, line in enumerate(lines):
         if line_index:
             rendered.append("\n")
+        if line_index != cursor_row or cursor_col < 0 or cursor_style is None:
+            for run in line.runs:
+                rendered.append(run.text, style=_rich_style(run.style))
+            continue
+        col = 0
+        cursor_applied = False
         for run in line.runs:
-            rendered.append(run.text, style=_rich_style(run.style))
+            base_style = _rich_style(run.style)
+            run_width = run.column_width
+            if cursor_applied or not (col <= cursor_col < col + run_width):
+                rendered.append(run.text, style=base_style)
+                col += run_width
+                continue
+            for cell in run.cells:
+                span = max(1, cell.width)
+                if not cursor_applied and col <= cursor_col < col + span:
+                    rendered.append(cell.text or " ", style=base_style + cursor_style)
+                    cursor_applied = True
+                else:
+                    rendered.append(cell.text, style=base_style)
+                col += cell.width
+        if not cursor_applied:
+            if cursor_col > col:
+                rendered.append(" " * (cursor_col - col))
+            rendered.append(" ", style=cursor_style)
     return rendered
 
 
@@ -235,6 +265,8 @@ class TerminalViewport(Static):
         """Enter keyboard-local history navigation."""
         self.input_focused = False
         self.status_text = ""
+        if self._snapshot is not None and self.history_offset == 0:
+            self._render_current()
         self._notify_workspace()
 
     def focus_input(self) -> None:
@@ -242,6 +274,8 @@ class TerminalViewport(Static):
         self.input_focused = True
         self.status_text = ""
         self.focus()
+        if self._snapshot is not None and self.history_offset == 0:
+            self._render_current()
         self._notify_workspace()
 
     def jump_live(self) -> None:
@@ -335,7 +369,14 @@ class TerminalViewport(Static):
             has_focus: The viewport's new focus state.
         """
         super().watch_has_focus(has_focus)
+        if self._snapshot is not None and self.history_offset == 0:
+            self._render_current()
         self._notify_workspace()
+
+    def on_click(self, event: Any) -> None:
+        """Return keyboard ownership to the viewport when clicked."""
+        event.stop()
+        self.focus_input()
 
     def on_mouse_scroll_up(self, event: Any) -> None:
         self.release_input()
@@ -370,14 +411,23 @@ class TerminalViewport(Static):
         if snapshot is None:
             self.update(Text())
             return
+        cursor: tuple[int, int] | None = None
+        cursor_style: Style | None = None
         if self.history_offset == 0 or snapshot.in_alternate:
             lines = snapshot.lines
+            if self.history_offset == 0 and snapshot.cursor_visible:
+                cursor = (snapshot.cursor_row - 1, snapshot.cursor_column - 1)
+                cursor_style = (
+                    Style(reverse=True)
+                    if self.has_focus and self.input_focused
+                    else Style(underline=True)
+                )
         else:
             retained = (*snapshot.scrollback, *snapshot.lines)
             end = max(0, len(retained) - self.history_offset)
             start = max(0, end - self.page_size)
             lines = tuple(retained[start:end])
-        self.update(_render_lines(lines))
+        self.update(_render_lines(lines, cursor=cursor, cursor_style=cursor_style))
 
     def _alternate_history_noop(self) -> bool:
         snapshot = self._snapshot
@@ -721,7 +771,7 @@ class ConsoleTerminalWorkspace(Static):
                 else "Focus terminal, then Enter to type"
             )
         elif viewport.input_focused:
-            status = "Ctrl+] Release input"
+            status = "Ctrl+] Release input · F6 next pane"
         else:
             status = (
                 "↑/↓ scroll · PgUp/PgDn page · Home oldest · End live · Enter focus"

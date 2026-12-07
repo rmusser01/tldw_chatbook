@@ -300,3 +300,112 @@ def test_collapsed_handle_arrows_survive_ascii_glyph_mode(monkeypatch) -> None:
     assert cell_len(
         _handle(label=CONSOLE_RAIL_INSPECTOR_LABEL, side="right")._display_label()
     ) == 9
+
+
+# --- TASK-45500.2 (F-04): focusability and full-area click hit target -------
+
+
+@pytest.mark.asyncio
+async def test_both_collapsed_handles_are_focusable_and_clickable_across_full_region() -> (
+    None
+):
+    """Both left and right handles expose can_focus=True and reopen on any click/Enter."""
+
+    class _ClickHarness(App[None]):
+        CSS_PATH = [str(path) for path in _APP_STYLESHEETS]
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.pressed: list[str] = []
+
+        def compose(self) -> ComposeResult:
+            with Horizontal(id="console-workspace-grid"):
+                yield _handle(
+                    label=CONSOLE_RAIL_CONTEXT_LABEL,
+                    badge="2 chats",
+                    side="left",
+                    id="console-context-rail-handle",
+                    button_id="console-context-rail-open",
+                    badge_id="console-context-rail-badge",
+                )
+                yield Static("main", id="console-main-column")
+                yield _handle(
+                    label=CONSOLE_RAIL_INSPECTOR_LABEL,
+                    badge="1 approval",
+                    side="right",
+                    id="console-inspector-rail-handle",
+                    button_id="console-inspector-rail-open",
+                    badge_id="console-inspector-rail-badge",
+                )
+
+        def on_button_pressed(self, event: Button.Pressed) -> None:
+            if event.button.id:
+                self.pressed.append(event.button.id)
+
+    app = _ClickHarness()
+    async with app.run_test(size=(120, 30)) as pilot:
+        await pilot.pause()
+        for handle_id, button_id in (
+            ("#console-context-rail-handle", "console-context-rail-open"),
+            ("#console-inspector-rail-handle", "console-inspector-rail-open"),
+        ):
+            handle = app.query_one(handle_id, ConsoleRailHandle)
+            assert handle.can_focus is True
+
+            # Click center of handle
+            app.pressed.clear()
+            cx = handle.region.x + handle.region.width // 2
+            cy = handle.region.y + handle.region.height // 2
+            await pilot.click(offset=(cx, cy))
+            await pilot.pause()
+            assert app.pressed == [button_id]
+
+            # Click outer corner / badge area outside inner button
+            app.pressed.clear()
+            await pilot.click(
+                offset=(handle.region.right - 1, handle.region.bottom - 1)
+            )
+            await pilot.pause()
+            assert app.pressed == [button_id]
+
+            # Keyboard activation when the handle itself holds focus
+            app.pressed.clear()
+            app.set_focus(handle)
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app.pressed == [button_id]
+
+            app.pressed.clear()
+            await pilot.press("space")
+            await pilot.pause()
+            assert app.pressed == [button_id]
+
+
+@pytest.mark.asyncio
+async def test_vertical_handle_side_column_click_reopens_rail() -> None:
+    """Clicking the outer side columns of a 3-cell vertical handle presses its button."""
+
+    class _VerticalClickHarness(_VerticalRailHandleHarness):
+        def __init__(self) -> None:
+            super().__init__()
+            self.pressed: list[str] = []
+
+        def on_button_pressed(self, event: Button.Pressed) -> None:
+            if event.button.id:
+                self.pressed.append(event.button.id)
+
+    app = _VerticalClickHarness()
+    async with app.run_test(size=(32, 20)) as pilot:
+        await pilot.pause()
+        for handle_id, button_id in (
+            ("#vertical-context-handle", "vertical-context-button"),
+            ("#vertical-inspector-handle", "vertical-inspector-button"),
+        ):
+            handle = app.query_one(handle_id, ConsoleRailHandle)
+            assert handle.can_focus is True
+            app.pressed.clear()
+            cy = handle.region.y + handle.region.height // 2
+            await pilot.click(offset=(handle.region.x, cy))
+            await pilot.pause()
+            assert app.pressed == [button_id]
