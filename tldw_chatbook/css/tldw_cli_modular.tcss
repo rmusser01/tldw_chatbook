@@ -11273,11 +11273,11 @@ Button.library-canvas-action.is-active {
 }
 
 Button.library-canvas-action.is-active:focus {
-    background: $tldw-focus-fill;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-    outline-left: heavy $ds-focus-fg;
-    outline-right: heavy $ds-focus-fg;
+    background: $ds-surface-panel;
+    color: $ds-active-fg;
+    text-style: bold underline reverse;
+    outline-left: heavy $ds-active-fg;
+    outline-right: heavy $ds-active-fg;
 }
 
 
