@@ -112,6 +112,36 @@ def confirm_highlight_delete(
     )
 
 
+def cancel_local_ingest_job_in_registry(
+    registry: Any,
+    payloads: Any,
+    top_up_fn: Callable[[], None] | None,
+    job_id: str,
+) -> bool:
+    """Cancel a local QUEUED or non-STT PARSING ingest job in ``registry`` (LIB-19)."""
+    from tldw_chatbook.Library.library_ingest_state import IngestJobState
+
+    if registry is None:
+        return False
+    job = registry.get_job(job_id)
+    if (
+        job is None
+        or job.origin != "local"
+        or job.state not in (IngestJobState.QUEUED, IngestJobState.PARSING)
+    ):
+        return False
+    if registry.mark_cancelled(job_id, reason="Cancelled by user.") is None:
+        return False
+    if isinstance(payloads, dict):
+        payloads.pop(job_id, None)
+    if callable(top_up_fn):
+        try:
+            top_up_fn()
+        except Exception:
+            pass
+    return True
+
+
 def cancel_non_stt_local_ingest_job(app: Any, job_id: str) -> bool:
     """Cancel a local QUEUED or non-STT PARSING ingest job safely (LIB-19)."""
     try:

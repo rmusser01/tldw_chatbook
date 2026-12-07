@@ -1901,6 +1901,11 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                             "library-canvas-action",
                         ),
                         (
+                            "History",
+                            "library-prompt-more-history",
+                            "library-canvas-action",
+                        ),
+                        (
                             "Delete",
                             "library-prompt-delete",
                             "library-canvas-action library-media-action-danger",
