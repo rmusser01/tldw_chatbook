@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from tldw_chatbook.STT.persistence import (
     load_transcription_provenance_document,
 )
+from tldw_chatbook.TTS.local_speech import generate_local_speech, speech_content_type
 from tldw_chatbook.Utils.egress import UrlProvenance
 
 # Sentinel for ``get_library_media_chunks``'s ``chunk_type`` filter: the
@@ -576,7 +577,6 @@ class LocalMediaReadingService:
                     "limit": limit,
                 }
 
-        results_per_page = limit if library_summary else max(limit + offset, limit)
         fts_match_query = filters.get("fts_match_query")
         fts_match_kwargs = (
             {"fts_match_query": fts_match_query} if fts_match_query is not None else {}
@@ -585,9 +585,9 @@ class LocalMediaReadingService:
         chunking_status_kwargs = (
             {"chunking_status": chunking_status} if chunking_status is not None else {}
         )
-        library_summary_kwargs = (
-            {"offset": offset, "library_summary": True} if library_summary else {}
-        )
+        page_kwargs = {"offset": offset} if offset or library_summary else {}
+        if library_summary:
+            page_kwargs["library_summary"] = True
         rows, total = db.search_media_db(
             search_query=query,
             search_fields=filters.get("fields"),
@@ -600,19 +600,17 @@ class LocalMediaReadingService:
             sort_by=filters.get("sort_by", "last_modified_desc"),
             media_ids_filter=media_ids_filter,
             page=1,
-            results_per_page=results_per_page,
+            results_per_page=limit,
             include_trash=bool(filters.get("include_trash", False)),
             include_deleted=bool(filters.get("include_deleted", False)),
             **fts_match_kwargs,
             **chunking_status_kwargs,
-            **library_summary_kwargs,
+            **page_kwargs,
         )
         items = (
             list(rows)
             if library_summary
-            else self._enrich_rows_with_read_it_later_state(
-                list(rows)[offset : offset + limit]
-            )
+            else self._enrich_rows_with_read_it_later_state(list(rows))
         )
         payload = {
             "items": items,
@@ -655,6 +653,10 @@ class LocalMediaReadingService:
     def list_library_media_types(self) -> list[str]:
         """Return every active local Media type in database order."""
         return list(self._require_db().get_distinct_media_types())
+
+    def research_source_metadata(self, media_ids: tuple[str, ...]) -> dict[str, dict[str, Any]]:
+        """Project a Research Sources page without loading full Reader detail."""
+        return self._require_db().research_source_metadata(media_ids)
 
     def get_media_detail(
         self,
@@ -3258,7 +3260,7 @@ class LocalMediaReadingService:
         if max_chars is not None:
             text = text[: int(max_chars)]
         normalized_format = str(response_format or "mp3").strip().lower()
-        generator = self.tts_audio_generator or self._default_tts_audio_generator
+        generator = self.tts_audio_generator or generate_local_speech
         generated = generator(
             text=text,
             model=model,
@@ -3274,7 +3276,7 @@ class LocalMediaReadingService:
         return {
             "item_id": self._coerce_media_id(item_id),
             "content": bytes(content),
-            "content_type": self._tts_content_type(normalized_format),
+            "content_type": speech_content_type(normalized_format),
             "content_disposition": f"attachment; filename={filename}",
             "filename": filename,
         }
@@ -5389,80 +5391,6 @@ class LocalMediaReadingService:
         if inspect.isawaitable(value):
             return await value
         return value
-
-    async def _default_tts_audio_generator(
-        self,
-        *,
-        text: str,
-        model: str,
-        voice: str,
-        response_format: str,
-        stream: bool,
-        speed: float | None,
-    ) -> bytes:
-        from tldw_chatbook.TTS import OpenAISpeechRequest, get_tts_service
-
-        app_config = {
-            "app_tts": {
-                "default_provider": self._tts_provider_for_model(model),
-                "default_voice": voice,
-                "default_model": model,
-                "default_format": response_format,
-                "default_speed": speed or 1.0,
-            }
-        }
-        service = await get_tts_service(app_config)
-        request = OpenAISpeechRequest(
-            model=model,
-            input=text,
-            voice=voice,
-            response_format=response_format,  # type: ignore[arg-type]
-            stream=stream,
-            speed=speed or 1.0,
-        )
-        chunks: list[bytes] = []
-        async for chunk in service.generate_audio_stream(
-            request, self._tts_internal_model_id(model)
-        ):
-            chunks.append(bytes(chunk))
-        return b"".join(chunks)
-
-    @staticmethod
-    def _tts_provider_for_model(model: str) -> str:
-        normalized = str(model or "").strip().lower()
-        if normalized in {"kokoro", "chatterbox", "alltalk", "higgs"}:
-            return normalized
-        if normalized.startswith("elevenlabs"):
-            return "elevenlabs"
-        return "openai"
-
-    @staticmethod
-    def _tts_internal_model_id(model: str) -> str:
-        normalized = str(model or "").strip().lower()
-        if normalized in {"tts-1", "tts-1-hd"}:
-            return f"openai_official_{normalized}"
-        if normalized == "kokoro":
-            return "local_kokoro_default_onnx"
-        if normalized == "chatterbox":
-            return "local_chatterbox_default"
-        if normalized == "alltalk":
-            return "alltalk_default"
-        if normalized == "higgs":
-            return "local_higgs_default"
-        if normalized.startswith("elevenlabs"):
-            return f"elevenlabs_{normalized}"
-        return normalized
-
-    @staticmethod
-    def _tts_content_type(response_format: str) -> str:
-        return {
-            "mp3": "audio/mpeg",
-            "opus": "audio/opus",
-            "aac": "audio/aac",
-            "flac": "audio/flac",
-            "wav": "audio/wav",
-            "pcm": "application/octet-stream",
-        }.get(response_format, "application/octet-stream")
 
     def _unique_media_ids(self, media_ids: Any) -> list[int]:
         seen: set[int] = set()

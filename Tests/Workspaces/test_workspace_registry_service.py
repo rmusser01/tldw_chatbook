@@ -602,6 +602,45 @@ def test_registry_rejects_archived_active_workspace_without_clearing_current(
     assert active.workspace_id == "ws-a"
 
 
+@pytest.mark.bootstrap_profile
+def test_console_handoff_revalidates_only_committed_unlink(
+    build_test_registry, tmp_path, monkeypatch
+):
+    from tldw_chatbook.UI.Console_Modules.workspace import _ConsoleRegistryDisplayReads
+    from tldw_chatbook.Workspaces.display_state import build_console_workspace_state
+
+    registry = build_test_registry(tmp_path)
+    registry.create_workspace(workspace_id="w", name="Work")
+    registry.set_active_workspace("w")
+    registry.link_membership("w", item_type="conversation", item_id="c1")
+    display = _ConsoleRegistryDisplayReads(registry)
+
+    def handoff():
+        state = build_console_workspace_state(
+            registry_service=display, current_conversation=None, conversations=()
+        )
+        return [row.item_id for row in state.handoff_rows]
+
+    assert handoff() == ["c1"]
+    generation = registry.mutation_generation
+    transaction = registry.db.transaction
+
+    @contextmanager
+    def interrupted(*args, **kwargs):
+        with transaction(*args, **kwargs) as conn:
+            yield conn
+            raise sqlite3.OperationalError("commit interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(registry.db, "transaction", interrupted)
+        with pytest.raises(WorkspaceRegistryServiceError):
+            registry.unlink_membership("w", item_type="conversation", item_id="c1")
+    assert registry.mutation_generation == generation
+    assert handoff() == ["c1"]
+    assert registry.unlink_membership("w", item_type="conversation", item_id="c1")
+    assert handoff() == []
+
+
 def test_link_membership_uses_unique_membership_lookup() -> None:
     source = inspect.getsource(LocalWorkspaceRegistryService.link_membership)
 
@@ -1486,3 +1525,29 @@ def test_default_repair_advances_only_real_archive_transition(
         assert registry.ensure_default_workspace().archive_revision == 1
     finally:
         registry.db.close()
+
+
+@pytest.mark.bootstrap_profile
+def test_activation_losing_to_archive_preserves_valid_selection(
+    build_test_registry, tmp_path, monkeypatch
+):
+    writer = build_test_registry(tmp_path)
+    activator = build_test_registry(tmp_path)
+    writer.ensure_default_workspace()
+    writer.create_workspace(workspace_id="current", name="Current")
+    writer.create_workspace(workspace_id="target", name="Target")
+    writer.set_active_workspace("current")
+    transaction = activator.db.transaction
+
+    @contextmanager
+    def archive_before_activation_transaction(*, immediate=False):
+        writer.archive_workspace("target")
+        with transaction(immediate=immediate) as conn:
+            yield conn
+
+    monkeypatch.setattr(activator.db, "transaction", archive_before_activation_transaction)
+    with pytest.raises(WorkspaceNotFound):
+        activator.set_active_workspace("target")
+    assert writer.get_active_workspace().workspace_id == "current"
+    target = writer.get_workspace("target")
+    assert target.archived and not target.active

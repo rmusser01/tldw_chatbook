@@ -2752,6 +2752,17 @@ class NotesScopeService:
             artifact_id,
         )
 
+    @property
+    def research_notes_memory_backed(self) -> bool:
+        """Whether this local Notes owner must read on its caller thread."""
+        template = getattr(self.local_notes_service, "unified_db_template", None)
+        return bool(getattr(template, "is_memory_db", False))
+
+    def research_note_rows(self, *, user_id: str, note_ids: tuple[str, ...]) -> dict[str, dict[str, Any]]:
+        """Read Local Research note detail and keywords under the normal policy."""
+        self._enforce_policy(self._note_action_id(ScopeType.LOCAL_NOTE, "detail"))
+        return self.local_notes_service.research_note_rows(self._require_user_id(user_id), note_ids)
+
     async def get_note_detail(
         self,
         *,

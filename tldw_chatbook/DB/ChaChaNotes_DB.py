@@ -12401,6 +12401,16 @@ DELETE FROM keywords
             "total": total,
         }
 
+    def count_active_conversations(self) -> int:
+        """Count conversations visible across all Library scopes and clients."""
+        where, params = self._conversation_search_filter(
+            None, scope_type=CONVERSATION_SCOPE_ALL
+        )
+        cursor = self.execute_query(
+            f"SELECT COUNT(*) FROM conversations WHERE {where}", tuple(params)
+        )
+        return int(cursor.fetchone()[0])
+
     def get_all_conversation_ids(self) -> List[str]:
         """Return every non-deleted conversation the Library lists (no page cap).
 
@@ -18737,6 +18747,23 @@ DELETE FROM keywords
         cursor = self.execute_query(query, (note_id,))
         row = cursor.fetchone()
         return dict(row) if row else None
+
+    def research_note_rows(self, note_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """Read active note content and owner keywords for one bounded membership batch."""
+        if len(note_ids) > 100:
+            raise ValueError("Research note batches contain at most 100 IDs")
+        if not note_ids:
+            return {}
+        with self.transaction() as cursor:
+            rows = cursor.execute(
+                """SELECT id, title, content, version, last_modified FROM notes
+                   WHERE deleted = 0 AND id IN (SELECT value FROM json_each(?))""",
+                (json.dumps(list(note_ids)),),
+            ).fetchall()
+            keywords = self._library_keywords_for_notes(
+                cursor, [row["id"] for row in rows]
+            )
+        return {row["id"]: {**dict(row), "keywords": keywords.get(row["id"], [])} for row in rows}
 
     def get_note_version_states(
         self, note_ids: Sequence[str]

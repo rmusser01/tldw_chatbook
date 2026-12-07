@@ -3190,16 +3190,14 @@ class MediaDatabase:
         resolved_sort_by = "last_modified_desc"
 
         if fts_search_active and (sort_by == "relevance" or not sort_by):
-            # FTS results are naturally sorted by relevance by SQLite.
-            # We can add secondary sort criteria.
-            # To explicitly use rank, it must be selected.
+            # SQLite FTS5 assigns lower BM25 ranks to stronger matches.
             if not library_summary and "fts.rank AS relevance_score" not in " ".join(
                 base_select_parts
             ):
                 base_select_parts.append("fts.rank AS relevance_score")
             relevance_column = "fts.rank" if library_summary else "relevance_score"
             order_by_clause_str = (
-                f"ORDER BY {relevance_column} DESC, m.last_modified DESC, m.id DESC"
+                f"ORDER BY {relevance_column} ASC, m.last_modified DESC, m.id DESC"
             )
             resolved_sort_by = "relevance"
         else:
@@ -7088,6 +7086,18 @@ class MediaDatabase:
             # Wrap unexpected errors in DatabaseError
             raise DatabaseError(f"Unexpected error during pagination: {e}") from e
 
+    @staticmethod
+    def _active_media_export_filter(media_type: Optional[str]) -> tuple[str, tuple]:
+        predicate = "deleted = 0 AND is_trash = 0"
+        if media_type is None:
+            return predicate, ()
+        return predicate + " AND type = ?", (media_type,)
+
+    def count_active_media(self, media_type: Optional[str] = None) -> int:
+        """Count the active, optionally type-filtered rows eligible for export."""
+        predicate, params = self._active_media_export_filter(media_type)
+        cursor = self.execute_query(f"SELECT COUNT(*) FROM Media WHERE {predicate}", params)
+        return int(cursor.fetchone()[0])
     def get_all_active_media_ids(self, media_type: Optional[str] = None) -> List[int]:
         """
         Fetches every active media item id (no page cap), optionally filtered by type.
@@ -7113,12 +7123,8 @@ class MediaDatabase:
         Raises:
             DatabaseError: If a database query fails.
         """
-        query = "SELECT id FROM Media WHERE deleted = 0 AND is_trash = 0"
-        params: List[Any] = []
-        if media_type is not None:
-            query += " AND type = ?"
-            params.append(media_type)
-        query += " ORDER BY id ASC"
+        predicate, params = self._active_media_export_filter(media_type)
+        query = f"SELECT id FROM Media WHERE {predicate} ORDER BY id ASC"
 
         try:
             cursor = self.execute_query(query, tuple(params))
@@ -8008,6 +8014,28 @@ class MediaDatabase:
     # ============================= End of Embedding-related Functions ===================================================
 
     # ============================= Chat UI Functions for Search ===================================================
+    def research_source_metadata(self, media_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """Read metadata and actual FTS index admission for one Research page."""
+        if len(media_ids) > 100:
+            raise ValueError("Research source pages contain at most 100 items")
+        if not media_ids:
+            return {}
+        # An unqualified external-content FTS read can return the Media row
+        # even when the index has no entry. FTS5's docsize table records the
+        # token counts for this schema's two indexed columns (title, content).
+        # Media writes store the UTF-8 content digest with the body. Comparing
+        # that metadata avoids materializing the transcript inside SQLite.
+        rows = self.execute_query(
+            """SELECT m.id, m.title, m.type, m.last_modified, m.version, m.is_trash,
+                      m.chunking_status, m.vector_processing,
+                      typeof(m.content) != 'null' AND m.content_hash != ? AS has_transcript,
+                      ds.id IS NOT NULL AND ds.sz != X'0000' AS fts_ready
+               FROM Media m LEFT JOIN media_fts_docsize ds ON ds.id = m.id
+               WHERE m.deleted = 0 AND m.id IN (SELECT value FROM json_each(?))""",
+            (hashlib.sha256(b"").hexdigest(), json.dumps(list(media_ids))),
+        )
+        return {str(row["id"]): dict(row) for row in rows}
+
     def fetch_content_prefixes_for_media_batch(
         self, media_ids: List[int], prefix_chars: int = 500
     ) -> Dict[int, str]:

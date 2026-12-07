@@ -940,6 +940,16 @@ class MediaReadingScopeService:
             )
         )
 
+    async def local_research_source_metadata(
+        self, *, media_ids: tuple[str, ...]
+    ) -> dict[str, dict[str, Any]]:
+        """Read a bounded page from the canonical Local Media owner."""
+        mode = MediaReadingBackend.LOCAL
+        self._enforce_policy(self._reading_action_id(mode, "detail"))
+        return await self._call_local_leaf(
+            mode, self._service_for_mode(mode), "research_source_metadata", media_ids
+        )
+
     async def get_media_detail(
         self,
         *,
