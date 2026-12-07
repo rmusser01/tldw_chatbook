@@ -1672,9 +1672,14 @@ ConsoleTaskPanel > #console-task-panel-header {
     height: 1;
     text-style: bold;
 }
-ConsoleTaskPanel > #console-task-panel-header:hover,
-ConsoleTaskPanel > #console-task-panel-header:focus {
+ConsoleTaskPanel > #console-task-panel-header:hover {
     background: $boost;
+}
+ConsoleTaskPanel > #console-task-panel-header:focus {
+    outline: none;
+    background: $block-cursor-blurred-background;
+    color: $text;
+    text-style: bold underline;
 }
 ConsoleTaskPanel > #console-task-panel-body {
     height: auto;

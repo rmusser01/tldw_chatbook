@@ -270,6 +270,8 @@ class ConsoleMessageController:
         resend_refused_echo: (
             Callable[[ConsoleChatMessage], Awaitable[str | None]] | None
         ) = None,
+        composer_draft_accessor: Callable[[], str | None] | None = None,
+        insert_prompt_text_into_composer: Callable[..., Any] | None = None,
     ) -> None:
         """Build the controller and bind everything its moved bodies need.
 
@@ -429,6 +431,9 @@ class ConsoleMessageController:
         self._open_canvas_block_fn = open_canvas_block
         self._prefill_canvas_repair_fn = prefill_canvas_repair
         self._resend_refused_echo_fn = resend_refused_echo
+        self._composer_draft_accessor = composer_draft_accessor
+        self._insert_prompt_text_into_composer_fn = insert_prompt_text_into_composer
+        self._last_rewind_undo_state: tuple[str, str | None, str] | None = None
 
         # This cluster's own state, moved verbatim from `ChatScreen.__init__`.
         # `ChatScreen` keeps proxy properties under the original attribute
@@ -3184,14 +3189,99 @@ class ConsoleMessageController:
             index: Position of ``message_id`` within ``active_path``.
         """
         store = self._ensure_console_chat_store()
+        previous_leaf_id = active_path[-1] if active_path else None
+        draft_accessor = getattr(self, "_composer_draft_accessor", None)
+        previous_draft = draft_accessor() if callable(draft_accessor) else None
+        if previous_draft is None:
+            composer_fn = getattr(self._screen, "_console_composer_or_none", None)
+            composer = composer_fn() if callable(composer_fn) else None
+            if composer is not None and callable(getattr(composer, "draft_text", None)):
+                previous_draft = composer.draft_text()
+        if previous_draft is None:
+            session = next(
+                (item for item in store.sessions() if item.id == session_id),
+                None,
+            )
+            previous_draft = session.draft if session is not None else ""
+        self._last_rewind_undo_state = (session_id, previous_leaf_id, previous_draft)
         if index > 0:
             store.set_active_leaf(session_id, active_path[index - 1])
+            self.app_instance.notify(
+                "Rewound to selected prompt — run 'Console: Undo last rewind' (Ctrl+P) to restore previous position.",
+                markup=False,
+            )
             return
         if not store.set_active_path_before(session_id, message_id):
             self.app_instance.notify(
                 "Rewound for this session, but the restart position could not be saved.",
                 severity="warning",
+                markup=False,
             )
+            return
+        self.app_instance.notify(
+            "Rewound to selected prompt — run 'Console: Undo last rewind' (Ctrl+P) to restore previous position.",
+            markup=False,
+        )
+
+    def undo_last_rewind(self) -> bool:
+        """Restore the active leaf and composer draft captured before the last rewind."""
+        state = getattr(self, "_last_rewind_undo_state", None)
+        if state is None:
+            self.app_instance.notify(
+                "No recent rewind to undo.",
+                severity="warning",
+                markup=False,
+            )
+            return False
+        session_id, previous_leaf_id, previous_draft = state
+        store = self._ensure_console_chat_store()
+        if store.active_session_id != session_id:
+            self.app_instance.notify(
+                "Switch back to the rewound tab to undo the last rewind.",
+                severity="warning",
+                markup=False,
+            )
+            return False
+        controller = self._ensure_console_chat_controller()
+        refusal = controller.send_refusal_copy(session_id)
+        if refusal:
+            self.app_instance.notify(refusal, severity="warning", markup=False)
+            return False
+        if previous_leaf_id is not None:
+            try:
+                store.set_active_leaf(session_id, previous_leaf_id)
+            except (KeyError, ValueError):
+                self._last_rewind_undo_state = None
+                self.app_instance.notify(
+                    "Previous rewind position no longer exists.",
+                    severity="warning",
+                    markup=False,
+                )
+                return False
+        insert_fn = getattr(self, "_insert_prompt_text_into_composer_fn", None)
+        if not callable(insert_fn):
+            insert_fn = getattr(
+                self._screen, "_insert_prompt_text_into_composer", None
+            )
+        if callable(insert_fn):
+            insert_fn(previous_draft, replace=True)
+        else:
+            try:
+                self._screen._insert_prompt_text_into_composer(
+                    previous_draft, replace=True
+                )
+            except AttributeError:
+                pass
+        self._last_rewind_undo_state = None
+        sync_coro = self._sync_native_console_chat_ui()
+        if inspect.isawaitable(sync_coro):
+            self.run_worker(
+                sync_coro,
+                exclusive=True,
+                group="console-rewind-undo-sync",
+            )
+        self.app_instance.notify("Rewind undone.", markup=False)
+        return True
 
     def _select_console_message_variant(
         self, message_id: str, *, direction: str

@@ -256,21 +256,26 @@ class ConsoleRewindModal(
         """Return clear consequence copy for Restore to here."""
         if selected.later_message_count is not None:
             count = max(0, selected.later_message_count)
+            if count == 0:
+                return (
+                    "Hides this prompt off-branch (files on disk unchanged) "
+                    "and replaces the composer draft."
+                )
             noun = "message" if count == 1 else "messages"
             return (
-                f"Hides {count} later {noun} off-branch (files on disk unchanged) "
-                "and loads this prompt into the composer."
+                f"Hides this prompt and {count} later {noun} off-branch "
+                "(files on disk unchanged) and replaces the composer draft."
             )
         later_turns = self._selected_index or 0
         if later_turns <= 0:
             return (
-                "Hides this turn and any reply off-branch (files on disk unchanged) "
-                "and loads this prompt into the composer."
+                "Hides this prompt and any reply off-branch (files on disk unchanged) "
+                "and replaces the composer draft."
             )
         noun = "turn" if later_turns == 1 else "turns"
         return (
-            f"Hides this turn and {later_turns} later {noun} off-branch "
-            "(files on disk unchanged) and loads this prompt into the composer."
+            f"Hides this prompt and {later_turns} later {noun} off-branch "
+            "(files on disk unchanged) and replaces the composer draft."
         )
 
     async def _show_actions(self) -> None:

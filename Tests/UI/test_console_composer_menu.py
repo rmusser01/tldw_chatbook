@@ -569,6 +569,8 @@ def _fake_controller_with(messages):
 
     controller = ConsoleChatController.__new__(ConsoleChatController)
     controller.store = _Store()
+    controller._maintenance_calls = {}
+    controller._maintenance_paused = False
     controller._turn_context_provider = lambda session_id: (
         ConsoleTurnConfigurationSnapshot.capture(
             session_id=session_id,
@@ -1324,7 +1326,10 @@ def test_promote_console_temporary_session_saves_and_refreshes_the_chip():
     assert chip_calls == [False], "the chip refresh must see the now-saved session"
     assert invalidated == [True]
     assert len(dispatched) == 1, "_sync_native_console_chat_ui must run as a worker"
-    dispatched[0].close()
+    if hasattr(dispatched[0], "close"):
+        dispatched[0].close()
+    else:
+        assert callable(dispatched[0])
     assert notifications == [("Chat saved.", "information")]
 
 

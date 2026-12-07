@@ -1042,5 +1042,59 @@ async def test_viewport_renders_visible_cursor_and_rearms_on_click() -> None:
 
         await pilot.click("#console-terminal-viewport")
         await pilot.pause()
+        assert viewport.history_offset == 0
         assert viewport.input_focused is True
         assert viewport.has_focus is True
+        assert any(
+            span.start == 8 and span.end == 9 and getattr(span.style, "reverse", False)
+            for span in viewport.renderable.spans
+        )
+
+
+def test_render_lines_skips_zero_width_cells_and_toggles_reverse_video_cursor() -> None:
+    """Zero-width cells never shift columns; focused cursor flips reverse-video cells."""
+    from rich.style import Style
+    from tldw_chatbook.Widgets.Console.console_terminal_workspace import _render_lines
+
+    line = SafeTerminalLine(
+        runs=(
+            SafeTerminalRun(
+                cells=(
+                    SafeTerminalCell("a", 1),
+                    SafeTerminalCell("", 0),
+                    SafeTerminalCell("b", 1),
+                    SafeTerminalCell("c", 1),
+                ),
+                style=SafeTerminalStyle(),
+            ),
+        )
+    )
+    rendered = _render_lines(
+        (line,),
+        cursor=(0, 1),
+        cursor_style=Style(reverse=True),
+    )
+    assert rendered.plain == "abc"
+    assert any(
+        span.start == 1 and span.end == 2 and getattr(span.style, "reverse", False)
+        for span in rendered.spans
+    )
+
+    reversed_line = SafeTerminalLine(
+        runs=(
+            SafeTerminalRun(
+                cells=(SafeTerminalCell("X", 1), SafeTerminalCell("Y", 1)),
+                style=SafeTerminalStyle(reverse=True),
+            ),
+        )
+    )
+    rendered_reversed = _render_lines(
+        (reversed_line,),
+        cursor=(0, 0),
+        cursor_style=Style(reverse=True),
+    )
+    assert rendered_reversed.plain == "XY"
+    cursor_spans = [
+        span for span in rendered_reversed.spans if span.start == 0 and span.end == 1
+    ]
+    assert cursor_spans and cursor_spans[-1].style.reverse is False
