@@ -40,6 +40,7 @@ import threading
 from unittest.mock import Mock
 
 import pytest
+from Tests.private_profile import private_profile_test
 from textual.app import App, ComposeResult
 from textual.widgets import TextArea
 
@@ -157,7 +158,8 @@ async def test_a_burst_of_keystrokes_runs_detection_once_after_it_settles():
 
 
 @pytest.mark.asyncio
-async def test_file_import_still_auto_detects_without_the_missing_switch(tmp_path):
+@private_profile_test
+async def test_file_import_still_auto_detects_without_the_missing_switch(request, tmp_path):
     """The three one-shot import paths (file/notes/conversation) are not on
     a keystroke path, so they keep running detection unconditionally --
     matching the removed switch's `value=True` default, with no dead query.
@@ -176,7 +178,7 @@ async def test_file_import_still_auto_detects_without_the_missing_switch(tmp_pat
 
         assert widget.detected_chapters == []
 
-        widget._handle_file_selection(str(book_path))
+        await widget._handle_file_selection(str(book_path))
         await pilot.pause()
         await app.workers.wait_for_complete()
 

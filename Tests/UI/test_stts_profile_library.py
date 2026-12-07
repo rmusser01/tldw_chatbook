@@ -22,6 +22,7 @@ from textual.widgets import Button, Checkbox, DataTable, Input, Select, Static, 
 from textual.worker import WorkerFailed
 
 from Tests.UI.background_signals import wait_for_background_signal
+from Tests.private_profile import private_profile_test
 from tldw_chatbook.TTS import (
     LoadedTTSProfile,
     ProfileRepositoryError,
@@ -68,6 +69,9 @@ from tldw_chatbook.UI.STTS_Window import (
     STTSWindow,
 )
 
+# Mounted Speech surfaces read settings from the selected private profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def test_audiobook_narrator_separator_preserves_voice_and_blend_ids() -> None:
     class _NarratorSelect:
@@ -109,7 +113,7 @@ def test_audiobook_narrator_separator_preserves_voice_and_blend_ids() -> None:
         fresh_widget,
         SimpleNamespace(select=fresh_narrator, value="_separator"),
     )
-    assert fresh_narrator.value in {Select.BLANK, None}
+    assert fresh_narrator.value is Select.NULL
 
 
 def _profile(index: int) -> TTSGenerationProfile:
@@ -1153,7 +1157,9 @@ async def test_voice_profiles_view_mounts_focused_library_without_hiding_other_v
 
 
 @pytest.mark.asyncio
+@private_profile_test
 async def test_audiobook_kokoro_blend_group_is_not_a_keyboard_select_option(
+    request,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
