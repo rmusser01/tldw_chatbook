@@ -1920,16 +1920,20 @@ class PersonasCharacterEditorWidget(Container):
         if event.row_key is not None and event.row_key.value is not None:
             new_index = int(event.row_key.value)
             prev_index = self._selected_greeting_index
-            if (
-                self._greeting_scratch_dirty
-                and prev_index is not None
-                and prev_index != new_index
-                and 0 <= prev_index < len(self._greetings)
-            ):
-                self._set_greeting_status(
-                    f"Uncommitted edit for greeting {prev_index + 1} — click "
-                    "Update or Add to save, or press Enter on another row to discard."
-                )
+            if self._greeting_scratch_dirty:
+                if prev_index == new_index:
+                    self._set_greeting_status("")
+                    return
+                if prev_index is not None and 0 <= prev_index < len(self._greetings):
+                    self._set_greeting_status(
+                        f"Uncommitted edit for greeting {prev_index + 1} — click "
+                        "Update or Add to save, or press Enter on another row to discard."
+                    )
+                else:
+                    self._set_greeting_status(
+                        "Uncommitted greeting draft — click Add to save, "
+                        "or press Enter on a row to discard."
+                    )
                 return
             self._selected_greeting_index = new_index
             self._load_greeting_into_edit(new_index)

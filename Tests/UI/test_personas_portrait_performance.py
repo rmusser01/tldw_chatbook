@@ -785,9 +785,18 @@ async def test_performance_editor_saved_expressions_order_tooltips_and_dirty_gua
     custom_input.value = "custom:wink"
     assert view.selected_source_expression() == "custom:wink"
 
-    # Reset back to idle before preparing.
-    source_select.value = "idle"
+    # Updating saved expressions while __custom__ is selected must not clobber custom input.
+    view.set_saved_expressions(["happy", "sad", "surprised"])
     await Pilot(app).pause()
+    assert source_select.value == "__custom__"
+    assert custom_input.display
+    assert custom_input.value == "custom:wink"
+
+    # Reset must clear prior character's saved expressions and return selector to idle.
+    view.reset()
+    await Pilot(app).pause()
+    assert view._saved_expressions == ()
+    assert source_select.value == "idle"
     assert not custom_input.display
     assert view.selected_source_expression() == "idle"
 

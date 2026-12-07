@@ -257,9 +257,10 @@ class RoleplayDraftNavigationDialog(SafeModalDismissMixin, ModalScreen[str | Non
     RoleplayDraftNavigationDialog Button.roleplay-draft-navigation-dialog-button { width: 100%; margin-top: 1; }
     """
 
-    def __init__(self, domains: tuple[str, ...]) -> None:
+    def __init__(self, domains: tuple[str, ...], *, can_save: bool = True) -> None:
         super().__init__()
         self.domains = domains
+        self.can_save = can_save
 
     def compose(self) -> ComposeResult:
         with Container(id="roleplay-draft-navigation-dialog"):
@@ -273,6 +274,12 @@ class RoleplayDraftNavigationDialog(SafeModalDismissMixin, ModalScreen[str | Non
                     "Save and continue",
                     id="roleplay-draft-save-continue",
                     classes="roleplay-draft-navigation-dialog-button",
+                    disabled=not self.can_save,
+                    tooltip=(
+                        None
+                        if self.can_save
+                        else "Apply or save subform edits in place, or choose Discard and continue."
+                    ),
                 )
                 yield Button(
                     "Discard and continue",

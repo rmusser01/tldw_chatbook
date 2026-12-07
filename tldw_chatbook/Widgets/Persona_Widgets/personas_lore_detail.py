@@ -488,8 +488,9 @@ class PersonasLoreDetailWidget(Vertical):
         self.query_one("#personas-lore-scan-depth", Input).value = str(
             record.get("scan_depth") or 3
         )
+        raw_budget = record.get("token_budget")
         self.query_one("#personas-lore-token-budget", Input).value = str(
-            record.get("token_budget") or 500
+            500 if raw_budget is None else raw_budget
         )
         self.query_one("#personas-lore-recursive", Switch).value = bool(
             record.get("recursive_scanning", False)

@@ -169,6 +169,8 @@ class PersonasDictionaryTryItWidget(Vertical):
             if ready
             else "Select a dictionary first."
         )
+        if not ready:
+            self.set_unsaved_warning(False)
         if hint:
             self.query_one("#personas-dict-tryit-status", Static).update(hint)
 

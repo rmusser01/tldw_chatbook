@@ -288,7 +288,6 @@ class PortraitCompositionReview(SafeModalDismissMixin, ModalScreen[None]):
                 yield Button("Close", id="portrait-pairs-close")
 
     def on_mount(self) -> None:
-        super().on_mount()
         self._sync_pan_controls()
         self.query_one("#portrait-pairs-canvas").focus()
         self.call_after_refresh(self._request_render)
@@ -394,7 +393,8 @@ class PortraitCompositionReview(SafeModalDismissMixin, ModalScreen[None]):
             for axis, value in zip(("x", "y"), self._pan, strict=True):
                 control = next(iter(self.query(f"#portrait-pairs-{axis}")), None)
                 if isinstance(control, Input):
-                    control.value = str(value)
+                    with control.prevent(Input.Changed):
+                        control.value = str(value)
         finally:
             self._loading = False
 
@@ -455,4 +455,3 @@ class PortraitCompositionReview(SafeModalDismissMixin, ModalScreen[None]):
     def on_unmount(self) -> None:
         self._retired = True
         self._raster = None
-        super().on_unmount()
