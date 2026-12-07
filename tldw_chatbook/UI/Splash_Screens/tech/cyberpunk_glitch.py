@@ -133,16 +133,4 @@ class CyberpunkGlitchEffect(BaseEffect):
             grid[y][x] = random.choice(self.glitch_chars)
             style_grid[y][x] = random.choice(self.neon_colors)
 
-        # Convert to string
-        lines = []
-        for y in range(self.height):
-            line = ""
-            for x in range(self.width):
-                char = grid[y][x]
-                style = style_grid[y][x]
-                if style:
-                    line += f"[{style}]{char}[/{style.split()[0]}]"
-                else:
-                    line += char
-            lines.append(line)
-        return "\n".join(lines)
+        return self._grid_to_string(grid, style_grid)
