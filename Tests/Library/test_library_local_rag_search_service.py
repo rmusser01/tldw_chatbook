@@ -1730,7 +1730,7 @@ async def test_real_keyword_prompt_receives_eligible_source_text(real_fts_app):
     )
 
     app, media_id, conversation_id = real_fts_app
-    service = LibraryLocalRagSearchService(app)
+    service = LibraryLocalRagSearchService.from_app(app)
     result = await service.search(
         "foo-bar", source_types=("media", "conversations"), mode="search", top_k=5
     )
@@ -1780,7 +1780,7 @@ async def test_keyword_media_avoids_saved_state_lookups_at_multiple_page_sizes(
     app = SimpleNamespace(
         media_reading_scope_service=MediaReadingScopeService(local, None)
     )
-    service = LibraryLocalRagSearchService(app)
+    service = LibraryLocalRagSearchService.from_app(app)
     try:
         for n in range(50):
             media_db.add_media_with_keywords(
