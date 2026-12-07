@@ -794,6 +794,14 @@ def _round_trip(
     return response
 
 
+def _child_running(child: subprocess.Popen) -> bool:
+    """True while ``child`` has not been reaped (treating OSError as still held)."""
+    try:
+        return child.poll() is None
+    except OSError:
+        return True
+
+
 def _settle(child: subprocess.Popen, *, orderly: bool) -> bool:
     """End and reap one shared helper within about three seconds.
 
@@ -801,6 +809,7 @@ def _settle(child: subprocess.Popen, *, orderly: bool) -> bool:
     child that is not stays owned by the caller, which asks again later.
     """
     primary: BaseException | None = None
+    orderly_deadline = time.monotonic() + 1.0
     try:
         if child.poll() is None and orderly:
             try:
@@ -808,7 +817,7 @@ def _settle(child: subprocess.Popen, *, orderly: bool) -> bool:
                     child,
                     encode_frame({"version": 1, "operation": "close"}),
                     "close",
-                    OperationDeadline(time.monotonic() + 1.0),
+                    OperationDeadline(orderly_deadline),
                 )
             except (
                 _HelperGone,
@@ -817,6 +826,8 @@ def _settle(child: subprocess.Popen, *, orderly: bool) -> bool:
                 HelperTimeoutError,
             ):
                 pass
+    except OSError:
+        pass
     except BaseException as exc:
         primary = exc
     finally:
@@ -828,8 +839,12 @@ def _settle(child: subprocess.Popen, *, orderly: bool) -> bool:
                         child.stdin.close()
                     except OSError:
                         pass
+                eof_wait = max(0.0, orderly_deadline - time.monotonic()) if orderly else 1.0
                 try:
-                    child.wait(timeout=1.0)
+                    if eof_wait > 0.0:
+                        child.wait(timeout=eof_wait)
+                    elif child.poll() is None:
+                        raise subprocess.TimeoutExpired(child.args, 0.0)
                 except subprocess.TimeoutExpired:
                     child.terminate()
                     try:
@@ -929,7 +944,7 @@ class SharedPrepareHelper:
             if self._lock.acquire(blocking=False):
                 try:
                     self._unreaped = [
-                        held for held in self._unreaped if held.poll() is None
+                        held for held in self._unreaped if _child_running(held)
                     ]
                 finally:
                     self._lock.release()
@@ -1028,7 +1043,7 @@ class SharedPrepareHelper:
             return child
         # A look only: a child that would not die is signalled again by
         # ``retire``, not on every connect's budget.
-        self._unreaped = [held for held in self._unreaped if held.poll() is None]
+        self._unreaped = [held for held in self._unreaped if _child_running(held)]
         if self._unreaped or now < self._not_before:
             return None
         return self._start(budget)

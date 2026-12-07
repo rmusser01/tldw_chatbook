@@ -52,7 +52,8 @@ def _descriptor_census() -> frozenset[int] | None:
             except OSError:
                 continue  # the listing's own descriptor, closed again by now
             held.add(int(name))
-        return frozenset(held)
+        if {0, 1} <= held:
+            return frozenset(held)
     return None
 
 

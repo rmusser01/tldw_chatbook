@@ -413,12 +413,14 @@ def test_a_real_helper_holds_only_its_pipes_between_requests(tmp_path):
                 Path(f"{target}{suffix}").touch()
             reply = child.ask(_frame(target, create=False, number=index + 1))
             assert reply["status"] == "ok"
-            time.sleep(0.2)  # past the helper's own look at its descriptors
-            assert sorted(os.listdir(f"/proc/{child.process.pid}/fd")) == [
-                "0",
-                "1",
-                "2",
-            ]
+            deadline = time.monotonic() + 2.0
+            fds = []
+            while time.monotonic() < deadline:
+                fds = sorted(os.listdir(f"/proc/{child.process.pid}/fd"))
+                if fds == ["0", "1", "2"]:
+                    break
+                time.sleep(0.05)
+            assert fds == ["0", "1", "2"]
         assert child.process.poll() is None
 
 
@@ -575,7 +577,8 @@ def test_a_helper_killed_while_idle_is_replaced_by_the_next_request(tmp_path, sh
     _ok(shared, tmp_path / "a")
     child = shared._child
     os.kill(child.pid, signal.SIGKILL)
-    time.sleep(0.5)  # not reaped here: the owner's next request does that
+    ready, _, _ = select.select([child.stdout], [], [], 5.0)
+    assert ready  # kernel closed stdout once the killed child exited; not reaped yet
 
     _ok(shared, tmp_path / "b")
 
@@ -1057,3 +1060,195 @@ def test_a_forked_child_cannot_use_the_helper_and_drops_its_pipes(tmp_path, shar
     assert child.poll() is None and not child.stdin.closed
     _ok(shared, tmp_path / "b")
     assert shared.pid == child.pid
+
+
+@posix_only
+def test_descriptor_census_ignores_empty_fd_dir_and_falls_back(monkeypatch):
+    """An empty/unmounted /proc/self/fd must not disable the leak check."""
+    from tldw_chatbook.DB import private_sqlite_helper as helper
+
+    def fake_listdir(root: str) -> list[str]:
+        if root == "/proc/self/fd":
+            return []
+        return ["0", "1", "2"]
+
+    monkeypatch.setattr(helper.os, "listdir", fake_listdir)
+    monkeypatch.setattr(helper.os, "fstat", lambda fd: object())
+    assert helper._descriptor_census() == frozenset({0, 1, 2})
+
+    # If neither candidate proves stdin/stdout are open, fail closed with None.
+    monkeypatch.setattr(helper.os, "listdir", lambda _root: [])
+    assert helper._descriptor_census() is None
+
+
+@posix_only
+def test_settle_handles_poll_oserror_and_shares_orderly_deadline(monkeypatch):
+    """OSError from child.poll returns False; orderly close shares one 1s budget."""
+
+    class _FailingPollChild:
+        stdin = None
+        stdout = None
+        args = ["helper"]
+
+        def poll(self):
+            raise OSError("waitpid failed")
+
+    assert process._settle(_FailingPollChild(), orderly=True) is False
+
+    class _TimedOutCloseChild:
+        stdin = None
+        stdout = None
+        args = ["helper"]
+
+        def __init__(self) -> None:
+            self.terminated = False
+            self.wait_timeouts: list[float | None] = []
+            self._rc: int | None = None
+
+        def poll(self):
+            return self._rc
+
+        def terminate(self):
+            self.terminated = True
+            self._rc = -signal.SIGTERM
+
+        def wait(self, timeout=None):
+            self.wait_timeouts.append(timeout)
+            if not self.terminated:
+                raise subprocess.TimeoutExpired(self.args, timeout)
+            return self._rc
+
+    child = _TimedOutCloseChild()
+    clock = [100.0]
+    monkeypatch.setattr(process.time, "monotonic", lambda: clock[0])
+
+    def slow_close(_child, _frame, _op, deadline):
+        # Simulate close consuming its entire 1.0 s orderly deadline.
+        clock[0] = deadline.expires_at + 0.01
+        raise process.HelperTimeoutError()
+
+    monkeypatch.setattr(process, "_round_trip", slow_close)
+    assert process._settle(child, orderly=True) is True
+    # Expired orderly close escalates straight to terminate() without a second 1s wait.
+    assert child.terminated is True
+    assert child.wait_timeouts == [1.0]
+
+
+@posix_only
+def test_prepared_fallback_shares_single_five_second_budget(tmp_path, shared, monkeypatch):
+    """Fallback HelperLease.start receives the anchored budget remaining after shared."""
+    seen_deadlines: list[float] = []
+
+    def slow_shared_fallback(request, *, deadline):
+        seen_deadlines.append(deadline.expires_at)
+        time.sleep(0.15)
+        return None
+
+    real_start = process.HelperLease.start
+
+    def recording_start(cls, request, *, operation, reservation, deadline):
+        seen_deadlines.append(deadline.expires_at)
+        return real_start(
+            request, operation=operation, reservation=reservation, deadline=deadline
+        )
+
+    monkeypatch.setattr(shared, "prepare", slow_shared_fallback)
+    monkeypatch.setattr(process.HelperLease, "start", classmethod(recording_start))
+
+    with process.HELPER_ADMISSION.reserve(
+        transient=1, retained=0, deadline=_deadline()
+    ) as owner:
+        before = time.monotonic()
+        lease = process.HelperLease.prepared(
+            _request(tmp_path / "db"), reservation=owner, deadline=_deadline(30.0)
+        )
+        assert type(lease) is process.HelperLease
+        lease.close()
+    assert len(seen_deadlines) == 2
+    # Both shared.prepare and fallback HelperLease.start share the exact anchored deadline
+    # bounded to <= 5.0 s from entry (never a fresh 5 s window for fallback).
+    assert seen_deadlines[0] == seen_deadlines[1]
+    assert seen_deadlines[0] - before <= 5.05
+
+
+@posix_only
+def test_base_exception_mid_round_trip_reaps_shared_helper(tmp_path, shared, monkeypatch):
+    """A KeyboardInterrupt mid-_round_trip reaps the child and leaves no leak."""
+    _ok(shared, tmp_path / "a")
+    child = shared._child
+    assert child is not None and child.poll() is None
+
+    def interrupt(*_args, **_kwargs):
+        raise KeyboardInterrupt("simulated interrupt")
+
+    monkeypatch.setattr(process, "_round_trip", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        shared.prepare(_request(tmp_path / "b"), deadline=_deadline())
+
+    assert shared.pid is None
+    assert child.poll() is not None
+    assert not shared._unreaped
+
+
+@posix_only
+def test_pause_arriving_while_queued_or_mid_round_trip_drops_shared_helper(
+    tmp_path, shared, monkeypatch
+):
+    """Pause during lock wait or mid-exchange falls back and drops the shared child."""
+    from tldw_chatbook.Backup_Recovery import storage_admission as storage
+
+    # Case 1: pause arrives while a caller is queued waiting for self._lock.
+    _ok(shared, tmp_path / "a")
+    first = shared._child
+    assert shared._lock.acquire(timeout=2.0)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(
+                shared.prepare, _request(tmp_path / "queued"), deadline=_deadline()
+            )
+            time.sleep(0.05)
+            monkeypatch.setattr(storage, "_pause", object())
+            shared._lock.release()
+            assert fut.result(timeout=5.0) is None
+    except BaseException:
+        if shared._lock.locked():
+            shared._lock.release()
+        raise
+    assert shared.pid is None and first.poll() is not None
+
+    # Case 2: pause arrives mid-_round_trip; reply returns, helper is dropped immediately.
+    monkeypatch.setattr(storage, "_pause", None)
+    _ok(shared, tmp_path / "b")
+    second = shared._child
+    real_round_trip = process._round_trip
+
+    def pause_mid_exchange(*args, **kwargs):
+        reply = real_round_trip(*args, **kwargs)
+        monkeypatch.setattr(storage, "_pause", object())
+        return reply
+
+    monkeypatch.setattr(process, "_round_trip", pause_mid_exchange)
+    reply = shared.prepare(_request(tmp_path / "mid"), deadline=_deadline())
+    assert reply is not None and reply["status"] == "ok"
+    assert shared.pid is None and second.poll() is not None
+
+
+@posix_only
+def test_oversized_request_near_max_body_bytes_preserves_healthy_helper(
+    tmp_path, shared
+):
+    """Adding SEQUENCE_FIELD past MAX_BODY_BYTES raises HelperProtocolError without dropping helper."""
+    from tldw_chatbook.DB import private_sqlite_protocol as proto
+
+    _ok(shared, tmp_path / "a")
+    pid = shared.pid
+    assert pid is not None
+
+    # Craft a request whose base JSON fits MAX_BODY_BYTES, or crosses it with SEQUENCE_FIELD.
+    oversized = _request(tmp_path / ("x" * proto.MAX_BODY_BYTES))
+    with pytest.raises(process.HelperProtocolError):
+        shared.prepare(oversized, deadline=_deadline())
+    # Existing healthy helper was never touched or dropped.
+    assert shared.pid == pid
+    _ok(shared, tmp_path / "b")
+    assert shared.pid == pid
