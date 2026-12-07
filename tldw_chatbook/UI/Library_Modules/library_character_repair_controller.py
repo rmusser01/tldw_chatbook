@@ -487,6 +487,15 @@ class LibraryCharacterRepairDialog(SafeModalDismissMixin, ModalScreen[None]):
             # settles; restore the required recovery anchor afterward.
             self.set_timer(0.01, refresh.focus)
 
+    async def confirm_quit(self) -> bool:
+        if not self._cancel_locked:
+            return True
+        from tldw_chatbook.Widgets.quit_while_working import refuse_quit_while_working
+
+        return await refuse_quit_while_working(
+            self, "Character repair is still running."
+        )
+
     async def _perform_safe_cancel(self, *, source: str) -> None:
         del source
         if self._cancel_locked:

@@ -192,7 +192,7 @@ class LibrarySkillsBuiltinController:
             notice += " It needs review before the assistant can use it."
         s._reset_library_skill_editor_state()
         s._refresh_library_skills_after_committed_mutation()
-        if isinstance(copy, Mapping) and copy.get("name"):
+        if isinstance(copy, Mapping) and copy.get("name") and callable(getattr(s, "_open_library_skill_editor_for_review", None)):
             await s._open_library_skill_editor_for_review(str(copy["name"]))
         s.app.notify(notice)
 
