@@ -832,6 +832,11 @@ high_contrast_yellow_black_theme = Theme(
         "input-selection-background": "#FFFFFF 30%",  # White with 30% alpha
         "text-error": "#ff6d6d",
         "block-cursor-blurred-background": "#dedede4c",
+        # TASK-45400.3 (LIB-03): opaque focus fill so focused inputs/buttons
+        # never double-composite translucent #dedede4c into mid-grey (#878784,
+        # 3.35:1 under #FFFF00). #4d4d4d clears 7.94:1 with #FFFF00 and >=1.62x
+        # shift from both #333333 surface and #1A1A1A panel.
+        "tldw-focus-fill": "#4d4d4d",
     },
 )
 

@@ -346,3 +346,72 @@ async def test_long_multiline_preview_keeps_delete_actions_visible_at_80_by_24()
         assert cancel.region.y + cancel.region.height <= 24
         assert confirm.region.y + confirm.region.height <= 24
         assert all(len(line) <= 48 for line in preview.splitlines())
+
+
+@pytest.mark.asyncio
+async def test_single_mixin_copy_names_the_saved_mixin() -> None:
+    app = ModalHarness()
+
+    async with app.run_test(size=(90, 30)) as pilot:
+        app.show(PromptDeleteRequest(items=(_item("Citation block", "mixin"),)))
+        await pilot.pause()
+        modal = app.screen
+        copy = str(modal.query_one("#prompt-delete-copy", Static).renderable)
+
+        assert "Delete Mix-in?" in str(
+            modal.query_one("#prompt-delete-title", Static).renderable
+        )
+        assert "Citation block" in copy
+        assert "saved Mix-in" in copy
+        assert "Undo" in copy
+
+
+@pytest.mark.asyncio
+async def test_bulk_copy_counts_mixins_and_mixed_artifact_types() -> None:
+    app = ModalHarness()
+
+    async with app.run_test(size=(90, 30)) as pilot:
+        app.show(
+            PromptDeleteRequest(
+                items=(
+                    _item("One", "prompt"),
+                    _item("Two", "recipe"),
+                    _item("Three", "mixin"),
+                    _item("Four", "mixin"),
+                ),
+                fingerprint="selection:mixed",
+                preview_limit=3,
+            )
+        )
+        await pilot.pause()
+        modal = app.screen
+        copy = str(modal.query_one("#prompt-delete-copy", Static).renderable)
+
+        assert "Delete 4 items?" in str(
+            modal.query_one("#prompt-delete-title", Static).renderable
+        )
+        assert "1 Prompt, 1 Recipe, and 2 Mix-ins" in copy
+        assert "Undo" in copy
+
+
+@pytest.mark.asyncio
+async def test_bulk_copy_counts_multiple_mixins_only() -> None:
+    app = ModalHarness()
+
+    async with app.run_test(size=(90, 30)) as pilot:
+        app.show(
+            PromptDeleteRequest(
+                items=(
+                    _item("Header snippet", "mixin"),
+                    _item("Footer snippet", "mixin"),
+                ),
+                fingerprint="selection:mixins",
+            )
+        )
+        await pilot.pause()
+        modal = app.screen
+        copy = str(modal.query_one("#prompt-delete-copy", Static).renderable)
+
+        assert "2 Mix-ins" in copy
+        assert "Prompt" not in copy.replace("Prompts list", "")
+        assert "Recipe" not in copy

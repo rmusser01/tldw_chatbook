@@ -1,0 +1,335 @@
+"""Regression tests for PR 1 Library UX audit P0 fixes (TASK-45400.1..7).
+
+Covers:
+- LIB-01 (TASK-45400.1): Mix-in delete confirmation modal & receipt formatting.
+- LIB-02 (TASK-45400.2): 80x24 empty adaptive reader shows Items list full-stage.
+- LIB-03 (TASK-45400.3): paper_light footer >=4.5:1, disabled Start Import >=3.0:1,
+  high_contrast_yellow_black focused inputs >=4.5:1, resting/focused placeholders.
+- LIB-04 (TASK-45400.4): F6 / Shift+F6 pane cycling across collapsed grips,
+  New prompt, and Landing.
+- LIB-05 (TASK-45400.5): Quit guard for active/queued local ingest jobs.
+- LIB-06 (TASK-45400.6): Export omits inert media quality knob and shows honest note.
+- LIB-07 (TASK-45400.7): Unified .is-active mode tabs and .is-selected Prompts/Skills
+  rows plus Legible Disabled / non-colour focus CSS rules.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from textual.app import App, ComposeResult
+from textual.color import Color
+from textual.containers import Horizontal
+from textual.theme import BUILTIN_THEMES
+from textual.widgets import Button, Input, Static
+
+from tldw_chatbook.Library.library_conversation_reader_state import (
+    ConversationReaderState,
+)
+from tldw_chatbook.Library.library_export_state import media_quality_helper_copy
+from tldw_chatbook.Library.library_prompts_state import (
+    PromptEditorState,
+    PromptListRow,
+    PromptsListState,
+)
+from tldw_chatbook.Library.library_skills_state import build_skill_editor_state
+from tldw_chatbook.Utils.adaptive_reader_state import (
+    AdaptiveReaderEffectiveLayout,
+    AdaptiveReaderLayoutPreferences,
+    AdaptiveReaderLayoutProfile,
+    resolve_adaptive_reader_layout,
+)
+from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+from tldw_chatbook.Widgets.Library.library_adaptive_reader_shell import (
+    LibraryAdaptiveReaderShell,
+    resolve_adaptive_workbench_focus_targets,
+)
+from tldw_chatbook.Widgets.Library.library_conversation_reader import (
+    LibraryConversationReader,
+)
+from tldw_chatbook.Widgets.Library.library_prompts_canvas import (
+    LibraryPromptsListCanvas,
+)
+from tldw_chatbook.Widgets.Library.library_skill_work_pane import (
+    LibrarySkillWorkPane,
+)
+from tldw_chatbook.Widgets.workbench_focus import (
+    WorkbenchPaneTarget,
+    focus_relative_workbench_pane,
+)
+from tldw_chatbook.css.Themes.themes import ALL_THEMES, _contrast_ratio, _ink, _parse
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+THEMES_BY_NAME = {theme.name: theme for theme in ALL_THEMES} | dict(BUILTIN_THEMES)
+
+
+def test_lib03_footer_and_high_contrast_focus_fill_clear_wcag_aa() -> None:
+    """LIB-03: AppFooterStatus on $panel and high_contrast_yellow_black focus fill."""
+    for name in (
+        "textual-dark",
+        "textual-light",
+        "paper_light",
+        "high_contrast_yellow_black",
+    ):
+        theme = THEMES_BY_NAME[name]
+        resolved = {**theme.to_color_system().generate(), **(theme.variables or {})}
+        panel = Color.parse(resolved["panel"])
+        surface = Color.parse(resolved["surface"])
+        footer_fg = _ink(resolved["text-muted"], panel)
+        assert _contrast_ratio(footer_fg, panel) >= 4.5, (name, footer_fg, panel)
+
+        placeholder_fg = _ink(resolved["text-muted"], surface)
+        assert _contrast_ratio(placeholder_fg, surface) >= 4.5, (
+            name,
+            placeholder_fg,
+            surface,
+        )
+
+        focus_fill = _parse(resolved["tldw-focus-fill"])
+        on_surface = surface + focus_fill
+        focus_fg = _ink(resolved["text"], on_surface)
+        assert _contrast_ratio(focus_fg, on_surface) >= 4.5, (
+            name,
+            focus_fg,
+            on_surface,
+        )
+
+    # High-contrast theme's focus fill must be opaque so nested inputs cannot
+    # double-composite it into a low-contrast mid-grey.
+    hc = THEMES_BY_NAME["high_contrast_yellow_black"]
+    hc_resolved = {**hc.to_color_system().generate(), **(hc.variables or {})}
+    hc_fill = _parse(hc_resolved["tldw-focus-fill"])
+    assert hc_fill.a == 1.0
+    assert _contrast_ratio(Color.parse("#FFFF00"), hc_fill) >= 7.0
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_lib03_paper_light_footer_renders_readable_cells_in_compositor() -> None:
+    """LIB-03: live rendered compositor cells for AppFooterStatus in paper_light."""
+    widgets_css = (REPO_ROOT / "tldw_chatbook/css/components/_widgets.tcss").read_text(
+        encoding="utf-8"
+    )
+    assert "background: $panel;" in widgets_css
+    assert "background: $panel;" in AppFooterStatus.BUNDLED_CSS
+
+    class _FooterApp(App[None]):
+        DEFAULT_CSS = AppFooterStatus.BUNDLED_CSS
+
+        def on_mount(self) -> None:
+            for theme in ALL_THEMES:
+                self.register_theme(theme)
+            self.theme = "paper_light"
+
+        def compose(self) -> ComposeResult:
+            yield Static("Body")
+            yield AppFooterStatus(show_token_count=False)
+
+    app = _FooterApp()
+    async with app.run_test(size=(100, 24)) as pilot:
+        await pilot.pause()
+        footer = app.query_one(AppFooterStatus)
+        y = footer.region.y
+        ratios: list[float] = []
+        for segment in app.screen._compositor.render_strips()[y]:
+            if any(ch.isalnum() for ch in segment.text) and segment.style:
+                fg = segment.style.color
+                bg = segment.style.bgcolor
+                if fg and bg and fg.triplet and bg.triplet:
+                    c_fg = Color(fg.triplet.red, fg.triplet.green, fg.triplet.blue)
+                    c_bg = Color(bg.triplet.red, bg.triplet.green, bg.triplet.blue)
+                    ratios.append(_contrast_ratio(c_fg, c_bg))
+        assert ratios, "Expected rendered alphanumeric footer cells"
+        assert min(ratios) >= 4.5, f"paper_light footer contrast dipped to {min(ratios):.2f}:1"
+
+
+@pytest.mark.asyncio
+async def test_lib04_f6_cycles_through_collapsed_grips_at_80x24() -> None:
+    """LIB-04: resolve_adaptive_workbench_focus_targets substitutes collapsed grips."""
+
+    class _ShellApp(App[None]):
+        def __init__(self) -> None:
+            super().__init__()
+            self.layout = resolve_adaptive_reader_layout(
+                80,
+                AdaptiveReaderLayoutPreferences(),
+                AdaptiveReaderLayoutProfile(
+                    work_min_width=46,
+                    list_grows=True,
+                    list_first_when_empty=True,
+                    list_stage_over_starved_work=True,
+                ),
+                reader_has_item=False,
+            )
+
+        def compose(self) -> ComposeResult:
+            rail = Horizontal(Button("Rail item", id="library-rail-item"), id="library-rail")
+            items = Horizontal(Input(id="library-media-filter"), id="library-canvas")
+            work = Horizontal(Static("Select an item"), id="library-media-viewer")
+            yield LibraryAdaptiveReaderShell(
+                rail,
+                items,
+                work,
+                self.layout,
+                id_prefix="library-browse",
+                library_label="Library",
+                items_label="Items",
+                id="test-adaptive-shell",
+            )
+
+    app = _ShellApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        shell = app.query_one("#test-adaptive-shell", LibraryAdaptiveReaderShell)
+        # LIB-02 check: at 80x24 with nothing open, rail is collapsed and Items owns the stage.
+        assert not shell.library.display
+        assert shell.items.display
+        assert shell.effective_layout.items_width == 70
+        assert shell.effective_layout.reader_width == 0
+
+        base = (
+            WorkbenchPaneTarget("library-rail", ("library-rail-item",)),
+            WorkbenchPaneTarget("library-canvas", ("library-media-filter",)),
+            WorkbenchPaneTarget("library-media-viewer", ("library-media-back",)),
+        )
+        targets = resolve_adaptive_workbench_focus_targets(app.screen, base)
+        assert targets[0].pane_id == "library-browse-library-grip"
+        assert targets[1].pane_id == "library-canvas"
+
+        # F6 moves between filter and collapsed library grip instead of sticking on one target.
+        app.query_one("#library-media-filter", Input).focus()
+        await pilot.pause()
+        first = focus_relative_workbench_pane(app.screen, targets, direction=1)
+        await pilot.pause()
+        assert first is shell.library_grip
+        second = focus_relative_workbench_pane(app.screen, targets, direction=1)
+        await pilot.pause()
+        assert second is app.query_one("#library-media-filter", Input)
+
+        # Now collapse items (reader open at 80x24): F6 includes items_grip too.
+        shell.sync_layout(
+            AdaptiveReaderEffectiveLayout(
+                library_open=False,
+                items_open=False,
+                library_width=0,
+                items_width=0,
+                reader_width=70,
+                priority_pane=None,
+            )
+        )
+        await pilot.pause()
+        targets_open = resolve_adaptive_workbench_focus_targets(app.screen, base)
+        assert targets_open[0].pane_id == "library-browse-library-grip"
+        assert targets_open[1].pane_id == "library-browse-items-grip"
+
+
+@pytest.mark.asyncio
+async def test_lib07_mode_tabs_and_selected_prompt_row_expose_unified_active_state() -> None:
+    """LIB-07: Conversations, Skills, and Prompts expose .is-active + non-colour cues."""
+
+    class _ModeTabHarness(App[None]):
+        def compose(self) -> ComposeResult:
+            yield LibraryConversationReader(
+                state=ConversationReaderState(mode="info")
+            )
+            yield LibrarySkillWorkPane(
+                reader_mode="trust",
+                mode="editor",
+                editor_state=build_skill_editor_state(
+                    {"name": "demo-skill", "description": "Demo", "body": "Body"}
+                ),
+            )
+            yield LibraryPromptsListCanvas(
+                state=PromptsListState(
+                    rows=(
+                        PromptListRow(
+                            prompt_id=7,
+                            name="Active Prompt",
+                            secondary="Summary",
+                            artifact_type="prompt",
+                        ),
+                    ),
+                    count=1,
+                    sort="newest",
+                ),
+                editor_state=PromptEditorState(
+                    prompt_id=7,
+                    name="Active Prompt",
+                    author="",
+                    details="Desc",
+                    system_prompt="Sys",
+                    user_prompt="User",
+                    keywords_csv="",
+                    version=1,
+                    created="",
+                    modified="",
+                    artifact_type="prompt",
+                ),
+                editor_mode="advanced",
+                mode="editor",
+                id="prompts-editor-probe",
+            )
+            yield LibraryPromptsListCanvas(
+                state=PromptsListState(
+                    rows=(
+                        PromptListRow(
+                            prompt_id=7,
+                            name="Active Prompt",
+                            secondary="Summary",
+                            artifact_type="prompt",
+                        ),
+                    ),
+                    count=1,
+                    sort="newest",
+                ),
+                editor_state=PromptEditorState(
+                    prompt_id=7,
+                    name="Active Prompt",
+                    author="",
+                    details="Desc",
+                    system_prompt="Sys",
+                    user_prompt="User",
+                    keywords_csv="",
+                    version=1,
+                    created="",
+                    modified="",
+                    artifact_type="prompt",
+                ),
+                mode="list",
+                id="prompts-list-probe",
+            )
+
+    app = _ModeTabHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        conv_read = app.query_one("#library-conversation-reader-read", Button)
+        conv_info = app.query_one("#library-conversation-reader-info", Button)
+        assert conv_info.has_class("is-active")
+        assert not conv_read.has_class("is-active")
+        assert str(conv_info.label).startswith("✓ ")
+        assert not str(conv_read.label).startswith("✓ ")
+
+        skill_trust = app.query_one("#library-skill-mode-trust", Button)
+        skill_overview = app.query_one("#library-skill-mode-overview", Button)
+        assert skill_trust.has_class("is-active")
+        assert not skill_overview.has_class("is-active")
+        assert str(skill_trust.label).startswith("✓ ")
+
+        prompt_adv = app.query_one("#library-prompt-mode-advanced", Button)
+        prompt_basic = app.query_one("#library-prompt-mode-basic", Button)
+        assert prompt_adv.has_class("is-active")
+        assert not prompt_basic.has_class("is-active")
+        assert str(prompt_adv.label).startswith("✓ ")
+
+        prompt_row = app.query_one("#library-prompt-row-7", Button)
+        assert prompt_row.has_class("is-selected")
+        assert str(prompt_row.label).startswith("› ")
+
+
+def test_lib06_export_media_quality_helper_never_promises_binary_files() -> None:
+    """LIB-06: media_quality_helper_copy honestly states text + keywords only."""
+    for quality in ("thumbnail", "compressed", "original", "unknown"):
+        note = media_quality_helper_copy(quality)
+        assert "text and keywords only" in note.lower()
+        assert "not included" in note.lower()

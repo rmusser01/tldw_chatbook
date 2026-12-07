@@ -256,21 +256,25 @@ class LibraryConversationReader(Vertical):
         """Compose stable controls and the initially available transcript."""
         yield Static("Conversation reader", classes="destination-section", markup=False)
         with Horizontal(classes="ds-toolbar library-conversation-reader-modes"):
+            is_read = self.state.mode == "read"
+            is_info = self.state.mode == "info"
             read = Button(
-                "Read",
+                "✓ Read" if is_read else "Read",
                 id="library-conversation-reader-read",
                 classes="library-canvas-action",
                 compact=True,
             )
-            read.set_class(self.state.mode == "read", "-selected")
+            read.set_class(is_read, "-selected")
+            read.set_class(is_read, "is-active")
             yield read
             info = Button(
-                "Info",
+                "✓ Info" if is_info else "Info",
                 id="library-conversation-reader-info",
                 classes="library-canvas-action",
                 compact=True,
             )
-            info.set_class(self.state.mode == "info", "-selected")
+            info.set_class(is_info, "-selected")
+            info.set_class(is_info, "is-active")
             yield info
         # (task-32056) The hand-off is header chrome, beside Read/Info,
         # where Media puts "Use in Console" -- it used to sit at the very
@@ -652,8 +656,14 @@ class LibraryConversationReader(Vertical):
             # assigned above, so the replacement compose will render this
             # arrival without a worker exception.
             return
-        read.set_class(state.mode == "read", "-selected")
-        info.set_class(state.mode == "info", "-selected")
+        is_read = state.mode == "read"
+        is_info = state.mode == "info"
+        read.label = "✓ Read" if is_read else "Read"
+        info.label = "✓ Info" if is_info else "Info"
+        read.set_class(is_read, "-selected")
+        read.set_class(is_read, "is-active")
+        info.set_class(is_info, "-selected")
+        info.set_class(is_info, "is-active")
         status.update(self._status_text())
         if find.value != state.find_query and not find.has_focus:
             find.value = state.find_query

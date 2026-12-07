@@ -531,12 +531,37 @@
    Button:disabled styling (same tier, widget wins); (0,2,1) specificity
    beats _buttons.tcss's `Button:disabled` (0,1,1) per property. */
 Button.library-canvas-action:disabled,
-Button.library-source-action:disabled {
+Button.library-source-action:disabled,
+#library-collections-work Button:disabled,
+#library-collections-canvas Button:disabled,
+#library-search-rag-panel Button:disabled,
+#library-artifacts-reader-shell Button:disabled,
+#library-conversation-reader Button:disabled,
+#library-skills-canvas Button:disabled,
+#library-skill-work-pane Button:disabled {
     opacity: 100%;
     text-opacity: 100%;
     text-style: none;
     color: $ds-text-muted;
     background: $surface-darken-1;
+}
+
+/* TASK-45400.7 (LIB-07): unified active mode-tab styling across Conversations,
+   Prompts, Skills, and Artifacts reader mode strips. */
+Button.library-canvas-action.is-active {
+    background: $ds-surface-panel;
+    color: $ds-active-fg;
+    text-style: bold underline;
+    border-left: thick $ds-active-fg;
+    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+}
+
+Button.library-canvas-action.is-active:focus {
+    background: $tldw-focus-fill;
+    color: $ds-focus-fg;
+    text-style: bold underline;
+    outline-left: heavy $ds-focus-fg;
+    outline-right: heavy $ds-focus-fg;
 }
 
 /* task-3302 (MI-05): keyboard focus on these compact 1-row buttons was
@@ -553,6 +578,52 @@ Button.library-source-action:disabled {
 Button.library-canvas-action:focus {
     outline-left: heavy $ds-focus-accent;
     outline-right: heavy $ds-focus-accent;
+}
+
+/* TASK-45400.7 (LIB-07): extend non-colour side-rail focus cues to Library
+   surfaces whose action buttons do not inherit .library-canvas-action, using
+   AA-pinned $ds-active-fg so edges clear 3:1 on all 70+ registered themes. */
+#library-collections-work Button:focus,
+#library-collections-canvas Button:focus,
+#library-search-rag-panel Button:focus,
+#library-artifacts-reader-shell Button:focus,
+#library-conversation-reader Button:focus,
+#library-skills-canvas Button:focus,
+#library-skill-work-pane Button:focus {
+    outline-left: heavy $ds-active-fg;
+    outline-right: heavy $ds-active-fg;
+}
+
+/* TASK-45400.3 (LIB-03): prevent double-compositing Textual's 5% $foreground
+   tint on focused Library Inputs (which dropped high_contrast_yellow_black
+   typed text to 3.35:1) and pin resting/focused placeholder contrast to AA
+   across all themes (matching Workflows' proven pattern). */
+LibraryScreen Input:focus {
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
+}
+
+LibraryScreen Input > .input--placeholder,
+LibraryScreen Input:disabled > .input--placeholder {
+    color: $ds-text-placeholder;
+    text-style: none;
+}
+
+LibraryScreen Input:focus > .input--placeholder {
+    color: $ds-focus-fg;
+    text-style: $ds-text-emphasis;
+}
+
+/* TASK-45400.3 (LIB-03): selected text and caret inside focused Library Inputs
+   reverse the field's AA ink instead of compositing translucent
+   $input-selection-background over the focus fill (which dropped
+   high_contrast_yellow_black to 3.58:1 and textual-light to 4.32:1). */
+LibraryScreen Input:focus > .input--selection,
+LibraryScreen Input:focus > .input--cursor {
+    background: transparent;
+    color: $ds-focus-fg;
+    text-style: reverse;
 }
 
 /* F-015/F-016: the rail search box takes the same field treatment as its

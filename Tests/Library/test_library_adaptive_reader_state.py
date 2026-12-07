@@ -780,19 +780,13 @@ def test_reader_has_item_rejects_a_non_boolean(bad_value) -> None:
         pytest.param(screen_constants.LIBRARY_NOTES_READER_PROFILE, id="notes"),
     ],
 )
-@pytest.mark.parametrize("width", [48, 56, 60, 63])
+@pytest.mark.parametrize("width", [48, 56, 60, 63, 72, 80, 86])
 def test_an_items_priority_below_the_floor_still_gives_an_empty_stage_to_the_list(
     profile, width: int
 ) -> None:
-    """task-32389: both profiles that opt into the rule, not just Notes.
-
-    The starved priority branch returns before task-32065's rescue, so an
-    ``items`` priority used to pin the list at its 32-cell floor and hand the
-    rest to a work pane with nothing in it. Media reaches that state in
-    production too (the Trash view resolves with ``priority="items"`` and no
-    item open), which is why the drop is claimed for both profiles rather
-    than scoped to Notes -- review finding F2.
-    """
+    """TASK-45400.2 (LIB-02) / task-32389: whenever the width cannot seat both
+    panes, an ``items`` priority with nothing open hands the whole stage to
+    the list instead of leaving a starved empty work pane (including 80x24)."""
     layout = resolve_adaptive_reader_layout(
         width,
         AdaptiveReaderLayoutPreferences(),
@@ -801,22 +795,13 @@ def test_an_items_priority_below_the_floor_still_gives_an_empty_stage_to_the_lis
         reader_has_item=False,
     )
 
-    preferences = AdaptiveReaderLayoutPreferences()
     assert layout.items_open is True
-    # The list takes its preferred width, or everything the grips leave when
-    # that is narrower -- never the 32-cell floor with the rest parked in an
-    # empty pane. What is left over is below the work pane's own minimum, so
-    # nothing usable is being held back.
-    assert layout.items_width == min(
-        preferences.items_width, width - 2 * profile.grip_width
-    ), layout
-    assert layout.reader_width < profile.work_min_width, (
-        f"{layout.reader_width} columns are still held by an empty work pane "
-        f"while the list is cut to {layout.items_width}."
-    )
+    assert layout.items_width == width - 2 * profile.grip_width, layout
+    assert layout.reader_width == 0, layout
     if width == 60:
-        # The width the critique ran at, pinned exactly (task-32389 AC#1).
         assert (layout.items_width, layout.reader_width) == (50, 0)
+    if width == 80:
+        assert (layout.items_width, layout.reader_width) == (70, 0)
 
 
 @pytest.mark.parametrize(
@@ -942,11 +927,11 @@ def test_file_notes_keeps_its_own_narrow_navigator_split() -> None:
 def test_an_empty_narrow_stage_goes_to_the_list_for_every_list_destination(
     profile,
 ) -> None:
-    """TASK-38981 AC#4 (Prompts) and TASK-34851 (Collections, Conversations,
-    Skills): below 64 columns with nothing open the list keeps the stage, as
-    Notes and Media already do, whether or not the list view asks for it."""
+    """TASK-45400.2 (LIB-02) / TASK-38981 AC#4 / TASK-34851: whenever the
+    terminal is too narrow to seat the list beside the work pane (including
+    64..87 cols and 80x24), with nothing open the list takes the full stage."""
     preferences = AdaptiveReaderLayoutPreferences()
-    for width in (40, 50, 60, 63):
+    for width in (40, 50, 60, 63, 72, 80, 86):
         for priority in (None, "items"):
             layout = resolve_adaptive_reader_layout(
                 width,
@@ -956,9 +941,31 @@ def test_an_empty_narrow_stage_goes_to_the_list_for_every_list_destination(
                 reader_has_item=False,
             )
             assert layout.items_open, (width, priority)
-            assert layout.items_width == min(
-                preferences.items_width, width - 10
-            ), (width, priority, layout)
+            assert layout.items_width == width - 10, (width, priority, layout)
+            assert layout.reader_width == 0, (width, priority, layout)
+
+
+@pytest.mark.parametrize("profile", _LIST_STAGE_PROFILES)
+def test_empty_reader_list_visibility_is_monotonic_across_40_to_120_columns(
+    profile,
+) -> None:
+    """TASK-45400.2 (LIB-02): list visibility with nothing open never inverts
+    across widths (no 64..97-col dead zone hiding Items at 80x24)."""
+    preferences = AdaptiveReaderLayoutPreferences()
+    for width in range(40, 121):
+        layout = resolve_adaptive_reader_layout(
+            width,
+            preferences,
+            profile,
+            reader_has_item=False,
+        )
+        assert layout.items_open is True, (width, layout)
+        assert layout.items_width >= min(profile.list_min_width, width - 10), (
+            width,
+            layout,
+        )
+        if width == 80:
+            assert (layout.items_width, layout.reader_width) == (70, 0)
 
 
 # ---------------------------------------------------------------------------
@@ -1001,7 +1008,10 @@ _GOLDEN_PROFILES = (
 )
 _GOLDEN_WIDTHS = tuple(sorted(set(range(0, 301, 3)) | set(range(56, 73))))
 _GOLDEN_WALK = tuple(range(40, 241, 4)) + tuple(range(240, 39, -4))
-_GOLDEN_DIGEST = "7234b56ac02aa1491b3e96fe02288ce0229ce5dd07dfe8ed68e80326d362bd85"
+# Updated for TASK-45400.2 (LIB-02): list_first_when_empty now holds the full
+# stage across the entire width < required_width(False, True) band (including
+# 80x24) rather than dropping Items at 64..97 cols.
+_GOLDEN_DIGEST = "30677d780d32838c5c678edcfb38f46dc51549c50cb5793c9b2e592579ff3eba"
 
 
 def _golden_preferences() -> tuple[AdaptiveReaderLayoutPreferences, ...]:

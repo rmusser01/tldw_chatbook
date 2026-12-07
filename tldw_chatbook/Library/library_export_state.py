@@ -67,15 +67,18 @@ MEDIA_QUALITY_OPTIONS = ("thumbnail", "compressed", "original")
 # the files. A lossy bundle is now something you ask for.
 DEFAULT_MEDIA_QUALITY = "original"
 
-# task-2859 item 3: the helper line used to be one FIXED sentence describing
-# "original" quality ("original copies full media files into the zip"),
-# shown verbatim no matter which option the cycle button actually had
-# selected -- so picking "thumbnail ▸" was captioned with a description of
-# "original". Each option now gets its own honest caption.
+# TASK-45400.6 (LIB-06): ``ChatbookCreator._collect_media`` exports stored text
+# and keywords only (original binary media files are never written to local
+# .zip bundles). Keep one honest helper caption instead of per-option prose
+# that promised previews, compression, or original binary files.
+MEDIA_EXPORT_TEXT_ONLY_COPY = (
+    "Media items export text and keywords only "
+    "(original media files are not included in local .zip bundles)."
+)
 _MEDIA_QUALITY_HELPER_COPY: dict[str, str] = {
-    "thumbnail": "keeps a small preview image instead of the full file",
-    "compressed": "shrinks media files before adding them to the zip",
-    "original": "copies full media files into the zip",
+    "thumbnail": MEDIA_EXPORT_TEXT_ONLY_COPY,
+    "compressed": MEDIA_EXPORT_TEXT_ONLY_COPY,
+    "original": MEDIA_EXPORT_TEXT_ONLY_COPY,
 }
 
 

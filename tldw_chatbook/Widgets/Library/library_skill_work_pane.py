@@ -180,17 +180,18 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
         toolbar = Horizontal(id="library-skill-mode-strip", classes="ds-toolbar")
         toolbar.add_class("h-auto")
         with toolbar:
-            for mode, label in (
-                ("overview", "Overview"),
-                ("edit", "Edit"),
-                ("trust", "Trust"),
-                ("files", "Files"),
+            for mode, label, active_label in (
+                ("overview", "Overview", "✓ Overview"),
+                ("edit", "Edit", "✓ Edit"),
+                ("trust", "Trust", "✓ Trust"),
+                ("files", "Files", "✓ Files"),
             ):
+                is_active = self.reader_mode == mode
                 classes = "library-canvas-action"
-                if self.reader_mode == mode:
-                    classes = f"{classes} -active"
+                if is_active:
+                    classes = f"{classes} -active is-active"
                 yield Button(
-                    label,
+                    active_label if is_active else label,
                     id=f"library-skill-mode-{mode}",
                     classes=classes,
                     compact=True,

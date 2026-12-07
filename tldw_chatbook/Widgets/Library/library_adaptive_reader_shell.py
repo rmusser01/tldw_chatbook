@@ -39,6 +39,8 @@ from tldw_chatbook.Widgets.adaptive_pane_shell import (
     PaneVisibilityChanged,
 )
 
+from tldw_chatbook.Widgets.workbench_focus import WorkbenchPaneTarget
+
 __all__ = [
     "LIBRARY_ADAPTIVE_READER_CLASSES",
     "LIBRARY_ADAPTIVE_READER_GRIP_CLASS",
@@ -49,6 +51,7 @@ __all__ = [
     "LibraryAdaptiveReaderShell",
     "LibraryPaneVisibilityChanged",
     "PaneToggleRequested",
+    "resolve_adaptive_workbench_focus_targets",
 ]
 
 LIBRARY_ARROW_UPPER_POSITION_RATIO = ARROW_UPPER_POSITION_RATIO
@@ -154,3 +157,45 @@ class LibraryAdaptiveReaderShell(AdaptivePaneShell):
             grip_classes=grip_classes,
             **kwargs,
         )
+
+
+def resolve_adaptive_workbench_focus_targets(
+    screen: Widget,
+    base_targets: tuple[WorkbenchPaneTarget, ...],
+) -> tuple[WorkbenchPaneTarget, ...]:
+    """Substitute collapsed-pane grips into an adaptive reader's F6 focus cycle.
+
+    TASK-45400.4 (LIB-04): mirrors ``LibraryArtifactsReaderShell.workbench_focus_targets``
+    for all shared Library adaptive readers so ``F6`` / ``Shift+F6`` never stalls
+    when the Library rail or Items pane is collapsed at narrow widths (80x24 /
+    100x30).
+    """
+    if len(base_targets) < 2:
+        return base_targets
+    items_pane_id = base_targets[1].pane_id
+    shell: LibraryAdaptiveReaderShell | None = None
+    try:
+        for candidate in screen.query(LibraryAdaptiveReaderShell):
+            if (
+                candidate.is_mounted
+                and candidate.display
+                and getattr(candidate.items, "id", None) == items_pane_id
+            ):
+                shell = candidate
+                break
+    except Exception:
+        return base_targets
+    if shell is None:
+        return base_targets
+
+    rail_target = base_targets[0]
+    if not shell.library.display and shell.library_grip.display and shell.library_grip.id:
+        rail_target = WorkbenchPaneTarget(
+            shell.library_grip.id, (shell.library_grip.id,)
+        )
+    items_target = base_targets[1]
+    if not shell.items.display and shell.items_grip.display and shell.items_grip.id:
+        items_target = WorkbenchPaneTarget(
+            shell.items_grip.id, (shell.items_grip.id,)
+        )
+    return (rail_target, items_target, *base_targets[2:])
