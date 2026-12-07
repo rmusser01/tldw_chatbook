@@ -74,3 +74,39 @@ async def test_picker_cancel_returns_none():
         await pilot.click("#conversation-attach-cancel")
         await pilot.pause()
     assert app.result is None
+
+
+@pytest.mark.asyncio
+async def test_picker_escape_enter_empty_state_and_dialog_buttons():
+    from textual.containers import Horizontal
+    from textual.widgets import Button, Static
+
+    # Empty state & Escape safe cancel
+    app_empty = _PickerHost([])
+    async with app_empty.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        picker = app_empty.screen
+        assert isinstance(picker.query_one("#conversation-attach-actions"), Horizontal)
+        assert picker.query_one("#conversation-attach-actions").has_class(
+            "dialog-buttons"
+        )
+        confirm = picker.query_one("#conversation-attach-confirm", Button)
+        assert confirm.has_class("console-action-primary")
+        assert confirm.disabled is True
+        assert "Select an item to attach." in str(confirm.tooltip or "")
+        assert picker.query_one("#conversation-attach-empty", Static).display is True
+        await pilot.press("escape")
+        await pilot.pause()
+    assert app_empty.result is None
+
+    # Enter on ListView attaches
+    app_enter = _PickerHost([{"conversation_id": "c1", "title": "Alpha"}])
+    async with app_enter.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        listing = app_enter.screen.query_one("#conversation-attach-list", ListView)
+        listing.index = 0
+        listing.focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+    assert app_enter.result == "c1"

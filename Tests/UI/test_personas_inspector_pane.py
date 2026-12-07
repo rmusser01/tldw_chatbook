@@ -317,16 +317,15 @@ async def test_independent_buddy_controls_do_not_require_persona_owner(source):
     app = InspectorApp()
     async with app.run_test(size=(80, 24)) as pilot:
         pane = app.query_one(PersonasInspectorPane)
-        if source:
-            pane.show_selection(
-                name="Unrelated",
-                kind="persona",
-                source=source,
-                entity_id="other",
-                revision=1,
-                active=False,
-                profile_current=False,
-            )
+        pane.show_selection(
+            name="Unrelated",
+            kind="persona" if source else "character",
+            source=source,
+            entity_id="other",
+            revision=1,
+            active=False,
+            profile_current=False,
+        )
         pane.set_buddy_status(source=None, persona_id=None, enabled=True, open=True)
         await pilot.pause()
         for selector in (
@@ -337,7 +336,42 @@ async def test_independent_buddy_controls_do_not_require_persona_owner(source):
             button = pane.query_one(selector, Button)
             assert not button.disabled
             assert all(node.display for node in button.ancestors_with_self)
-        assert pane.query_one("#personas-buddy-show", Button).disabled
+        show_btn = pane.query_one("#personas-buddy-show", Button)
+        assert show_btn.disabled
+        # F-037 / RP-22: accurate per-button disabled tooltip.
+        assert show_btn.tooltip == "Buddy is already visible."
+
+
+async def test_buddy_actions_hidden_pre_selection_and_in_books_with_f037_tooltips():
+    """RP-14 / RP-22: Buddy controls hide pre-selection and in Dictionaries/Lore."""
+    app = InspectorApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        pane = app.query_one(PersonasInspectorPane)
+        buddy_box = pane.query_one("#personas-independent-buddy-actions")
+        assert buddy_box.display is False
+
+        for kind in ("dictionary", "lore"):
+            pane.show_selection(name="Ref", kind=kind)
+            await pilot.pause()
+            assert buddy_box.display is False
+
+        pane.show_selection(name="Hero", kind="character")
+        pane.set_buddy_status(source=None, persona_id=None, enabled=True, open=False)
+        await pilot.pause()
+        assert buddy_box.display is True
+        assert pane.query_one("#personas-buddy-close", Button).disabled is True
+        assert (
+            pane.query_one("#personas-buddy-close", Button).tooltip
+            == "Buddy is already closed."
+        )
+
+        pane.set_buddy_status(source=None, persona_id=None, enabled=False, open=False)
+        await pilot.pause()
+        assert pane.query_one("#personas-buddy-disable", Button).disabled is True
+        assert (
+            pane.query_one("#personas-buddy-disable", Button).tooltip
+            == "Buddy is already disabled."
+        )
 
 
 async def test_persona_highlight_alone_emits_no_buddy_action():
@@ -666,9 +700,9 @@ async def test_disabled_tts_checkbox_stays_legible():
         variables = app.get_css_variables()
         # Full opacity (Textual's base disabled rule dims to 0.7)...
         assert checkbox.styles.opacity == 1.0
-        # ...with the label dimmed per the disabled idiom (the theme's
-        # text-disabled is "auto 38%": foreground at 38% alpha).
-        assert checkbox.styles.color.a == 0.38
+        # ...with the label using $ds-text-disabled-readable ($text-muted = 60% alpha)
+        # for WCAG AA-large legibility (RP-33).
+        assert checkbox.styles.color.a == 0.6
         # ...and the glyph box paints a real surface, not a dark gap.
         glyph_styles = checkbox.get_component_styles("toggle--button")
         assert glyph_styles.background == Color.parse(variables["surface"])
@@ -798,8 +832,11 @@ async def test_dictionary_selection_hides_console_and_export_actions():
         ):
             assert pilot.app.query_one(button_id, Button).display is False, button_id
         assert pilot.app.query_one("#personas-delete", Button).display is True
-        # F-032: the readiness line says what DOES apply, in intent language.
-        assert "Console chat is for characters and personas." in str(
+        # RP-27 / RP-34: humanized Type and honest attachment guidance.
+        assert str(
+            pilot.app.query_one("#personas-selected-kind", Static).renderable
+        ) == "Type: Chat dictionary"
+        assert "Attach via the Attachments tab or Console." in str(
             pilot.app.query_one("#personas-readiness-console", Static).renderable
         )
 
@@ -1396,6 +1433,8 @@ async def test_retry_tail_wraps_without_changing_conversation_row_ellipsis(
         list_view = app.query_one("#personas-conversations-list", ListView)
         tail = list_view.children[-1]
         tail_copy = tail.query_one(Static)
+        tail.scroll_visible(animate=False)
+        await pilot.pause()
         assert app.screen.region.contains_region(pane.region)
         assert tail.region.height >= 2
         assert tail_copy.region.height >= 2
@@ -1631,3 +1670,52 @@ async def test_avatar_thumbnail_falls_back_to_box_dims_for_non_text_renderable()
         static = thumb_box.query_one(Static)
         assert static.styles.width.value == AVATAR_THUMB_COLS
         assert static.styles.height.value == AVATAR_THUMB_LINES
+
+
+async def test_inspector_cta_first_priority_and_snapshot_preserves_header():
+    """RP-14 / RP-12: CTAs sit above avatar/conversations; snapshot preserves header; avatar is keyboard-accessible."""
+    from tldw_chatbook.Widgets.Console.console_image_viewer_modal import (
+        AvatarViewRequested,
+    )
+
+    avatar_requests: list[AvatarViewRequested] = []
+
+    class CaptureInspectorApp(InspectorApp):
+        def on_avatar_view_requested(self, message: AvatarViewRequested) -> None:
+            avatar_requests.append(message)
+
+    app = CaptureInspectorApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        pane = app.query_one(PersonasInspectorPane)
+        pane.show_selection(name="Detective Sam", kind="character")
+        pane.set_conversation_total(4)
+        pane.set_conversation_snapshot("2026-12-06T14:23:45+00:00")
+        pane.show_validation((), valid_count=3, invalid_count=1)
+        await pilot.pause()
+
+        assert (
+            str(pane.query_one("#personas-selected-kind", Static).renderable)
+            == "Type: Character"
+        )
+        assert (
+            str(pane.query_one("#personas-validation-summary", Static).renderable)
+            == "Validation: 3 valid, 1 invalid"
+        )
+        actions = pane.query_one("#personas-inspector-actions")
+        avatar = pane.query_one("#personas-inspector-avatar-thumb")
+        convs = pane.query_one("#personas-conversations-header", Static)
+        snapshot = pane.query_one("#personas-conversations-snapshot", Static)
+        assert actions.region.y < avatar.region.y < convs.region.y
+        assert str(convs.renderable) == "Conversations (4)"
+        assert snapshot.display is True
+        assert str(snapshot.renderable) == "Keyword snapshot: 2026-12-06 14:23 UTC"
+
+        assert avatar.can_focus is True
+        avatar.focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(avatar_requests) == 1
+        await pilot.press("space")
+        await pilot.pause()
+        assert len(avatar_requests) == 2

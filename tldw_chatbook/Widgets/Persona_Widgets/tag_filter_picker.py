@@ -18,10 +18,13 @@ from typing import Any
 
 from textual import on
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.timer import Timer
 from textual.widgets import Input, Label, ListItem, ListView, Static
+
+from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 #: Debounce for the search `Input` -- mirrors the console picker family's
 #: 0.2 s shape (`console_prompt_picker_modal.py`). A full refresh clears
@@ -30,7 +33,7 @@ from textual.widgets import Input, Label, ListItem, ListView, Static
 SEARCH_DEBOUNCE_SECONDS = 0.2
 
 
-class TagFilterPicker(ModalScreen[str | None]):
+class TagFilterPicker(SafeModalDismissMixin, ModalScreen[str | None]):
     """Pick one tag (or clear the filter) for the characters library.
 
     Dismisses with ``None`` when "All (clear filter)" is chosen, the tag
@@ -44,6 +47,8 @@ class TagFilterPicker(ModalScreen[str | None]):
     """
 
     CANCEL = object()  # distinct from None ("All") so cancel != clear-filter
+    BINDINGS = [Binding("escape", "request_safe_cancel", "Cancel", show=False)]
+    SAFE_MODAL_CONTENT = "#tag-filter-picker-box"
 
     def __init__(self, tags: list[str], current: str | None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -63,14 +68,21 @@ class TagFilterPicker(ModalScreen[str | None]):
         self._no_match = False
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="roleplay-items-tag-picker-box"):
+        with Vertical(
+            id="tag-filter-picker-box", classes="roleplay-items-tag-picker-box"
+        ):
             yield Label("Filter by tag", markup=False)
             yield Input(placeholder="Filter tags...", id="tag-filter-search")
             yield ListView(id="tag-filter-list", classes="roleplay-items-tag-picker-list")
-            yield Static("Enter to pick - Esc to cancel", classes="destination-purpose")
+            yield Static("Enter to pick — Esc to cancel", classes="destination-purpose")
 
     async def on_mount(self) -> None:
+        super().on_mount()
         await self._populate(self._tags, searching=False)
+
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        del source
+        self.dismiss_safe_once(self.CANCEL)
 
     async def _populate(self, tags: list[str], *, searching: bool) -> None:
         rows: list[str | None] = [None, *tags]
@@ -143,10 +155,7 @@ class TagFilterPicker(ModalScreen[str | None]):
             self.dismiss(self._row_tags[index])
 
     def on_key(self, event) -> None:
-        if event.key == "escape":
-            event.stop()
-            self.dismiss(self.CANCEL)
-        elif event.key in ("down", "up") and self.focused is self.query_one(
+        if event.key in ("down", "up") and self.focused is self.query_one(
             "#tag-filter-search", Input
         ):
             # The box keeps focus (and the typing); the arrows move the list.

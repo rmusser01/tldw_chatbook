@@ -47,7 +47,7 @@ def _assert_later_preview(editor, later_bytes):
     assert editor.current_avatar_bytes() == later_bytes
     assert str(
         editor.query_one("#personas-char-editor-avatar-status", Static).content
-    ) == ("Avatar: embedded")
+    ) == ("Avatar: staged (save to persist)")
     thumb = editor.query_one("#personas-char-editor-avatar-thumb > Static", Static)
     console = Console(record=True, force_terminal=True, color_system="truecolor")
     console.print(thumb.content)

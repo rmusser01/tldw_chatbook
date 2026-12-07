@@ -33,8 +33,6 @@ Widgets/Library/library_file_notes_git_panel.py::LibraryFileNotesGitPanel.DEFAUL
 Widgets/Library/library_file_notes_git_panel.py::LibraryFileNotesGitPanel.DEFAULT_CSS	#file-notes-git-push-review-technical > CollapsibleTitle:focus	outline	$accent
 Widgets/Library/library_file_notes_git_panel.py::PushDestinationAuthorizationDialog.DEFAULT_CSS	#file-notes-push-auth-body:focus	outline	$primary
 Widgets/Persona_Widgets/persona_buddy_widget.py::PersonaBuddyWidget.BUNDLED_CSS	PersonaBuddyWidget:focus	outline	$accent
-Widgets/Persona_Widgets/personas_persona_visual_pack_widget.py::PersonasPersonaVisualPackWidget.BUNDLED_CSS	PersonasPersonaVisualPackWidget #personas-persona-visual-actions Button:focus	outline	$accent
-Widgets/Persona_Widgets/personas_visual_identity_pack_widget.py::PersonasVisualIdentityPackWidget.BUNDLED_CSS	PersonasVisualIdentityPackWidget #personas-visual-identity-actions Button:focus	outline	$accent
 Widgets/emoji_picker.py::EmojiPickerScreen.BUNDLED_SCREEN_CSS	#search-input:focus	border	$primary
 css/components/_agentic_terminal.tcss	ConsoleSettingsModal Input:focus	border-left	$ds-input-focus-accent
 css/components/_agentic_terminal.tcss	ConsoleSettingsModal Select:focus	border-left	$ds-input-focus-accent
@@ -51,13 +49,9 @@ css/components/_dialogs.tcss	FileSystemPickerScreen Button:focus	outline-right	$
 css/components/_dialogs.tcss	MCPRecoveryReviewDialog #mcp-recovery-review-body:focus	border	$ds-focus-accent
 css/components/_forms.tcss	.form-input:focus	border	$ds-input-focus-border
 css/components/_forms.tcss	.form-input:focus	border-bottom	$ds-input-focus-accent
-css/components/_forms.tcss	.form-textarea:focus	border	$ds-input-focus-border
-css/components/_forms.tcss	.form-textarea:focus	border-bottom	$ds-input-focus-accent
 css/components/_forms.tcss	Input:focus	border	$ds-input-focus-border
 css/components/_forms.tcss	Input:focus	border-bottom	$ds-input-focus-accent
 css/components/_forms.tcss	Switch:focus	border	$ds-focus-accent
-css/components/_forms.tcss	TextArea:focus	border	$ds-input-focus-border
-css/components/_forms.tcss	TextArea:focus	border-bottom	$ds-input-focus-accent
 css/components/_forms.tcss	ToggleButton:focus	border	$ds-focus-accent
 css/components/_navigation.tcss	.nav-button.is-active:focus	border	$tldw-active-edge
 css/components/_profile_interview.tcss	#profile-interview-answer:focus	border-left	$accent

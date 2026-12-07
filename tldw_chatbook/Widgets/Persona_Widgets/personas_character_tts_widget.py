@@ -10,7 +10,7 @@ from textual import on
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal, Vertical
 from textual.content import Content
-from textual.widgets import Button, Select, Static
+from textual.widgets import Button, Label, Select, Static
 
 from tldw_chatbook.TTS import (
     LoadedTTSProfile,
@@ -138,7 +138,7 @@ class CharacterTTSPresentationState:
     @classmethod
     def disabled(
         cls,
-        status: str = "Save/reopen before assigning.",
+        status: str = "Save this character before assigning a voice.",
     ) -> "CharacterTTSPresentationState":
         """Return the bounded no-authority/unsaved presentation."""
 
@@ -196,6 +196,18 @@ class PersonasCharacterTTSWidget(Container):
         height: auto;
     }
 
+    PersonasCharacterTTSWidget .personas-character-tts-header {
+        width: 100%;
+        height: auto;
+    }
+
+    PersonasCharacterTTSWidget .personas-character-tts-caption {
+        width: auto;
+        height: auto;
+        margin-left: 2;
+        color: $ds-text-muted;
+    }
+
     PersonasCharacterTTSWidget .personas-character-tts-actions {
         width: 100%;
         height: auto;
@@ -246,7 +258,18 @@ class PersonasCharacterTTSWidget(Container):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="personas-character-tts-row"):
-            yield Static("Voice & Speech", classes="destination-section")
+            if self._control_context == "editor":
+                with Horizontal(
+                    classes="personas-character-tts-header personas-character-tts-row"
+                ):
+                    yield Label("Voice profile", classes="destination-section")
+                    yield Label(
+                        "Voice changes apply immediately.",
+                        classes="personas-character-tts-caption ds-text-muted",
+                        markup=False,
+                    )
+            else:
+                yield Static("Voice profile", classes="destination-section")
             yield Select(
                 [("Use global default", _GLOBAL_PROFILE_VALUE)],
                 value=_GLOBAL_PROFILE_VALUE,
@@ -268,21 +291,25 @@ class PersonasCharacterTTSWidget(Container):
                             "console-action-subdued personas-character-tts-preview"
                         ),
                         disabled=True,
+                        tooltip="Assign a voice profile to preview speech.",
                     )
                     yield Button(
                         "Create",
                         classes="console-action-subdued personas-character-tts-create",
                         disabled=True,
+                        tooltip="Save this character before creating a voice profile.",
                     )
                     yield Button(
                         "Edit",
                         classes="console-action-subdued personas-character-tts-edit",
                         disabled=True,
+                        tooltip="Assign a voice profile to edit it.",
                     )
                     yield Button(
                         "Remove",
                         classes="console-action-subdued personas-character-tts-remove",
                         disabled=True,
+                        tooltip="No voice profile assigned to remove.",
                     )
                     yield Button(
                         "Dismiss",
@@ -291,7 +318,7 @@ class PersonasCharacterTTSWidget(Container):
                             "personas-character-tts-dismiss-suggestion hidden"
                         ),
                         disabled=True,
-                        tooltip="Dismiss the saved Voice Profile suggestion.",
+                        tooltip="Dismiss the saved voice profile suggestion.",
                     )
                 with Vertical(classes="personas-character-tts-recovery-actions"):
                     yield Button(
@@ -366,6 +393,14 @@ class PersonasCharacterTTSWidget(Container):
         preview.set_class(not preview_visible, "hidden")
         preview.display = preview_visible
         preview.disabled = has_suggestion or not (state.controls_enabled and assigned)
+        if not preview.disabled:
+            preview.tooltip = None
+        elif has_suggestion:
+            preview.tooltip = "Choose or dismiss the suggested voice profile first."
+        elif not state.controls_enabled:
+            preview.tooltip = "Save this character before previewing a voice."
+        else:
+            preview.tooltip = "Assign a voice profile to preview speech."
         create = self.query_one(
             ".personas-character-tts-create",
             Button,
@@ -374,6 +409,16 @@ class PersonasCharacterTTSWidget(Container):
         create.set_class(not create_visible, "hidden")
         create.display = create_visible
         create.disabled = not (create_visible and state.controls_enabled)
+        if not create.disabled:
+            create.tooltip = None
+        elif has_suggestion:
+            create.tooltip = "Choose or dismiss the suggested voice profile first."
+        elif assigned:
+            create.tooltip = (
+                "Remove the current voice profile before creating a new one."
+            )
+        else:
+            create.tooltip = "Save this character before creating a voice profile."
         edit = self.query_one(".personas-character-tts-edit", Button)
         edit_visible = assigned and not has_suggestion
         edit.set_class(not edit_visible, "hidden")
@@ -385,6 +430,14 @@ class PersonasCharacterTTSWidget(Container):
         # as needing repair.
         edit.label = "Repair" if broken else "Edit"
         edit.disabled = has_suggestion or not (state.controls_enabled and assigned)
+        if not edit.disabled:
+            edit.tooltip = None
+        elif has_suggestion:
+            edit.tooltip = "Choose or dismiss the suggested voice profile first."
+        elif not state.controls_enabled:
+            edit.tooltip = "Save this character before editing a voice profile."
+        else:
+            edit.tooltip = "Assign a voice profile to edit it."
         remove = self.query_one(
             ".personas-character-tts-remove",
             Button,
@@ -393,6 +446,14 @@ class PersonasCharacterTTSWidget(Container):
         remove.set_class(not remove_visible, "hidden")
         remove.display = remove_visible
         remove.disabled = has_suggestion or not (state.controls_enabled and assigned)
+        if not remove.disabled:
+            remove.tooltip = None
+        elif has_suggestion:
+            remove.tooltip = "Choose or dismiss the suggested voice profile first."
+        elif not state.controls_enabled:
+            remove.tooltip = "Save this character before removing a voice profile."
+        else:
+            remove.tooltip = "No voice profile assigned to remove."
         dismiss = self.query_one(
             ".personas-character-tts-dismiss-suggestion",
             Button,
@@ -454,6 +515,23 @@ class PersonasCharacterTTSWidget(Container):
         )
         if option is None or not option.assignable:
             self._restore_selected_value()
+            if option is not None:
+                if option.dependency.display:
+                    reason = (
+                        f"Cannot assign {option.display_name}: "
+                        f"{option.dependency.display}. Repair its model dependency first."
+                    )
+                else:
+                    reason = (
+                        f"Cannot assign {option.display_name}: profile is unavailable. "
+                        "Repair or refresh the profile in Speech settings first."
+                    )
+            else:
+                reason = "Cannot assign the selected voice profile."
+            self.query_one(".personas-character-tts-status", Static).update(reason)
+            notifier = getattr(self.app, "notify", None)
+            if callable(notifier):
+                notifier(reason, severity="warning", markup=False)
             return
         self.post_message(CharacterTTSActionRequested("assign", profile_id))
 
@@ -558,7 +636,7 @@ def _character_tts_presentation_from_snapshot(
             )
             status = (
                 f"Suggested: {suggested.display_name}. Choose it from Voice "
-                "Profile to assign it to this character."
+                "profile to assign it to this character."
             )
         return CharacterTTSPresentationState(
             profiles=profiles,
@@ -618,7 +696,7 @@ def _character_tts_presentation_from_snapshot(
         )
         status = (
             f"{status} Suggested: {suggested.display_name}. Choose it from "
-            "Voice Profile to replace this character's assignment."
+            "Voice profile to replace this character's assignment."
         )
     return CharacterTTSPresentationState(
         profiles=profiles,

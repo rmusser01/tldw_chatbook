@@ -94,6 +94,12 @@ class PersonasCharacterWorldBooksWidget(Container):
         )
         with Vertical(id="personas-char-worldbooks-body"):
             yield Static(
+                "Snapshots copied into this character — editing the source book will not update them.",
+                id="personas-char-worldbooks-note",
+                markup=False,
+                classes="destination-purpose",
+            )
+            yield Static(
                 "No world books attached to this character yet.",
                 id="personas-char-worldbooks-empty",
                 markup=False,
@@ -109,14 +115,26 @@ class PersonasCharacterWorldBooksWidget(Container):
                     "Detach",
                     id="personas-char-worldbooks-detach",
                     classes="console-action-secondary",
+                    disabled=True,
+                    tooltip="Select a world book row to detach.",
                 )
 
     def on_mount(self) -> None:
         self.query_one("#personas-char-worldbooks-body").display = False
         self.query_one("#personas-char-worldbooks-table", DataTable).add_columns(
-            "world book", "entries"
+            "World book", "Entries"
         )
         self.load_world_books([])
+
+    def _sync_detach_button(self) -> None:
+        has_selection = self._selected_name() is not None
+        btn = self.query_one("#personas-char-worldbooks-detach", Button)
+        btn.disabled = not has_selection
+        btn.tooltip = (
+            "Detach the selected world book snapshot."
+            if has_selection
+            else "Select a world book row to detach."
+        )
 
     def _toggle_label(self) -> str:
         """Header line: disclosure arrow plus the live row count."""
@@ -165,6 +183,7 @@ class PersonasCharacterWorldBooksWidget(Container):
         self.query_one(
             "#personas-char-worldbooks-toggle", Button
         ).label = self._toggle_label()
+        self._sync_detach_button()
 
     def _selected_name(self) -> str | None:
         table = self.query_one("#personas-char-worldbooks-table", DataTable)
@@ -176,6 +195,12 @@ class PersonasCharacterWorldBooksWidget(Container):
             )
         except Exception:
             return None
+
+    @on(DataTable.RowHighlighted, "#personas-char-worldbooks-table")
+    @on(DataTable.RowSelected, "#personas-char-worldbooks-table")
+    def _row_changed(self, event: Message) -> None:
+        event.stop()
+        self._sync_detach_button()
 
     @on(Button.Pressed, "#personas-char-worldbooks-toggle")
     def _toggle_pressed(self, event: Button.Pressed) -> None:

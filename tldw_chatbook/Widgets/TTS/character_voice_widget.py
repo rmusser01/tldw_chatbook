@@ -269,10 +269,12 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
                 # Preview controls
                 with Horizontal(classes="form-row"):
                     yield Button(
-                        "🔊 Preview Voice",
+                        "Preview Voice (unavailable)",
                         id="preview-voice-btn",
-                        variant="success",
+                        variant="default",
                         classes="voice-preview-button",
+                        disabled=True,
+                        tooltip="Live audio preview is not available in this audiobook voice editor.",
                     )
                     yield Button(
                         "💾 Save Assignment",
@@ -289,9 +291,11 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
                             "Apply to All", id="apply-all-btn", variant="default"
                         )
                         yield Button(
-                            "Apply to Selected",
+                            "Apply to Selected (unavailable)",
                             id="apply-selected-btn",
                             variant="default",
+                            disabled=True,
+                            tooltip="Multi-row selection is not yet implemented; use Apply to All or save per character.",
                         )
 
                 # Voice assignment summary
@@ -640,8 +644,11 @@ class CharacterVoiceWidget(RecomposeCaptureGuard, Widget):
         )
 
     def _apply_voice_to_selected(self) -> None:
-        """Apply voice to selected characters (would need multi-select)"""
-        self.app.notify("Multi-select not yet implemented", severity="information")
+        """Report honestly that multi-row selection is not implemented."""
+        self.app.notify(
+            "Multi-row selection is not yet implemented; use Apply to All or save per character.",
+            severity="warning",
+        )
 
     def _update_assignment_summary(self) -> None:
         """Update the assignment summary display"""

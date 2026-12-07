@@ -30,6 +30,7 @@ class PersonaProfileCardWidget(Container):
 
     PersonaProfileCardWidget #personas-card-body {
         height: 1fr;
+        display: none;
     }
 
     PersonaProfileCardWidget .ds-field-row {
@@ -52,12 +53,21 @@ class PersonaProfileCardWidget(Container):
     }
     """
 
+    #: Human-readable labels for persisted ``PersonaMode`` enum values (RP-27/RP-34).
+    _MODE_LABELS: dict[str, str] = {
+        "session_scoped": "Session only",
+        "persistent_scoped": "Persistent across sessions",
+    }
+
     #: (label, value-Static id) pairs, each rendered as ONE Static with the
     #: label inline ("Name: Archivist"), matching the character card.
     _FIELD_ROWS: tuple[tuple[str, str], ...] = (
         ("Name", "personas-card-name"),
         ("Description", "personas-card-description"),
+        ("Personality traits", "personas-card-personality-traits"),
         ("System prompt", "personas-card-system-prompt"),
+        ("Mode", "personas-card-mode"),
+        ("Status", "personas-card-status"),
     )
 
     def __init__(self, **kwargs) -> None:
@@ -67,7 +77,13 @@ class PersonaProfileCardWidget(Container):
 
     def compose(self) -> ComposeResult:
         yield Static("Persona Profile", classes="destination-section")
-        with VerticalScroll(id="personas-card-body"):
+        yield Static(
+            "No persona loaded. Select one from the library.",
+            id="personas-card-empty",
+        )
+        body = VerticalScroll(id="personas-card-body")
+        body.display = False
+        with body:
             # markup=False: these Statics render profile content, which must
             # display literally (an unmatched [/tag] would raise MarkupError at
             # render time with markup enabled).
@@ -79,14 +95,31 @@ class PersonaProfileCardWidget(Container):
                 id="personas-card-edit",
                 disabled=True,
                 classes="console-action-secondary",
+                tooltip="Select a persona to edit.",
             )
 
     def show_persona(self, data: Dict[str, Any]) -> None:
-        self._persona_id = str(data.get("id", "")) or None
+        record = dict(data or {})
+        has_record = bool(record)
+        self._persona_id = str(record.get("id", "")) or None
+        raw_mode = str(record.get("mode") or "session_scoped")
+        mode_display = self._MODE_LABELS.get(raw_mode, raw_mode) if has_record else ""
+        status_display = (
+            ("Enabled" if bool(record.get("is_active", True)) else "Disabled")
+            if has_record
+            else ""
+        )
         values = {
-            "personas-card-name": str(data.get("name", "") or "Unnamed"),
-            "personas-card-description": str(data.get("description", "") or ""),
-            "personas-card-system-prompt": str(data.get("system_prompt", "") or ""),
+            "personas-card-name": str(record.get("name", "") or "Unnamed")
+            if has_record
+            else "",
+            "personas-card-description": str(record.get("description", "") or ""),
+            "personas-card-personality-traits": str(
+                record.get("personality_traits", "") or ""
+            ),
+            "personas-card-system-prompt": str(record.get("system_prompt", "") or ""),
+            "personas-card-mode": mode_display,
+            "personas-card-status": status_display,
         }
         for label, dom_id in self._FIELD_ROWS:
             widget = self.query_one(f"#{dom_id}", Static)
@@ -95,8 +128,18 @@ class PersonaProfileCardWidget(Container):
             # not information (same rule as the character card).
             widget.display = bool(value)
             widget.update(f"{label}: {value}" if value else f"{label}:")
-        self.query_one("#personas-card-edit", Button).disabled = (
-            self._persona_id is None
+        self.query_one("#personas-card-empty").display = not has_record
+        self.query_one("#personas-card-body").display = has_record
+        edit_button = self.query_one("#personas-card-edit", Button)
+        edit_button.disabled = self._persona_id is None
+        edit_button.tooltip = (
+            "Select a persona to edit."
+            if not has_record
+            else (
+                None
+                if self._persona_id is not None
+                else "This persona has no saved record to edit."
+            )
         )
 
     @on(Button.Pressed, "#personas-card-edit")

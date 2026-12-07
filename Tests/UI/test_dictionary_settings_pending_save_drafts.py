@@ -174,8 +174,8 @@ async def _later_input(pilot, detail, field):
     overlay = widget.query_one("SelectOverlay")
     overlay.action_cursor_down()
     overlay.action_select()
-    await _until(lambda: widget.value == "character_lore_first")
-    return None, lambda: widget.value, "character_lore_first"
+    await _until(lambda: widget.value == "list_order")
+    return None, lambda: widget.value, "list_order"
 
 
 async def _stay_through_guards(pilot, screen, current, expected):
@@ -299,7 +299,7 @@ async def test_pending_dictionary_save_retains_raw_child_input_and_next_save(
             "base later" if field == "description" else "base"
         )
         assert stored["strategy"] == (
-            "character_lore_first" if field == "strategy" else "sorted_evenly"
+            "list_order" if field == "strategy" else "sorted_evenly"
         )
         assert stored["enabled"] is (field != "enabled")
         assert stored["max_tokens"] == (2048 if field == "valid-budget" else 1000)

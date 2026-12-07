@@ -259,3 +259,57 @@ async def test_new_character_clears_greetings():
         assert ed.get_character_data()["alternate_greetings"] == []
         table = ed.query_one("#personas-char-editor-greetings-table", DataTable)
         assert table.row_count == 0
+
+
+async def test_greetings_buttons_disabled_at_bounds_and_uncommitted_edit_guard():
+    from textual.widgets import Static
+
+    app = _Host()
+    async with app.run_test(size=(120, 60)) as pilot:
+        ed = app.query_one(PersonasCharacterEditorWidget)
+        # With no greetings loaded, Update/Delete/Move up/Move down are disabled with tooltips.
+        ed.load_character({"name": "A", "alternate_greetings": []})
+        await pilot.pause()
+        for suffix in ("update", "delete", "move-up", "move-down"):
+            btn = ed.query_one(f"#personas-char-editor-greeting-{suffix}", Button)
+            assert btn.disabled is True
+            assert btn.tooltip
+
+        ed.load_character({"name": "A", "alternate_greetings": ["First", "Second"]})
+        await pilot.pause()
+
+        table = ed.query_one("#personas-char-editor-greetings-table", DataTable)
+        table.focus()
+        await pilot.pause()
+        table.move_cursor(row=0)
+        await pilot.pause()
+
+        # Row 0: Move up disabled ("Already at the top."), Move down enabled.
+        up_btn = ed.query_one("#personas-char-editor-greeting-move-up", Button)
+        down_btn = ed.query_one("#personas-char-editor-greeting-move-down", Button)
+        assert up_btn.disabled is True
+        assert up_btn.tooltip == "Already at the top."
+        assert down_btn.disabled is False
+
+        # Edit scratch box without clicking Update, then arrow to row 1:
+        # scratch edit must NOT be silently wiped and warning must appear.
+        edit_area = ed.query_one("#personas-char-editor-greeting-edit", TextArea)
+        edit_area.text = "First (uncommitted)"
+        await pilot.pause()
+        table.move_cursor(row=1)
+        await pilot.pause()
+        assert edit_area.text == "First (uncommitted)"
+        assert ed._selected_greeting_index == 0
+        status = ed.query_one("#personas-char-editor-greeting-status", Static)
+        assert status.display is True
+        assert "Uncommitted edit" in str(status.renderable)
+
+        # Pressing Enter (RowSelected) explicitly discards and loads row 1.
+        await pilot.press("enter")
+        await pilot.pause()
+        assert ed._selected_greeting_index == 1
+        assert edit_area.text == "Second"
+        assert status.display is False
+        assert down_btn.disabled is True
+        assert down_btn.tooltip == "Already at the bottom."
+        assert up_btn.disabled is False

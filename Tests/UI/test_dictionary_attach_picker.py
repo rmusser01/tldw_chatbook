@@ -82,8 +82,16 @@ async def test_picker_stale_selection_after_filter_is_not_returned():
         await pilot.pause(SEARCH_DEBOUNCE_SECONDS + 0.1)
         rows = picker.query_one("#dict-attach-list", ListView).children
         assert len(rows) == 1
-        # Confirm WITHOUT re-selecting: no stale index should carry over.
+        # Confirm WITHOUT re-selecting: Attach is disabled so no stale index can confirm.
+        from textual.widgets import Button
+
+        confirm = picker.query_one("#dict-attach-confirm", Button)
+        assert confirm.disabled is True
+        assert "Select an item to attach." in str(confirm.tooltip or "")
         await pilot.click("#dict-attach-confirm")
+        await pilot.pause()
+        assert app.result == "unset"
+        await pilot.press("escape")
         await pilot.pause()
     assert app.result is None
 

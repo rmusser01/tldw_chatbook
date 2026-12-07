@@ -6,6 +6,7 @@ from typing import Any, ClassVar
 
 from textual import on
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static, TextArea
@@ -40,12 +41,41 @@ class _BuddyDictationButton(Button):
         return self
 
 
+def _is_error_notice(text: str) -> bool:
+    """Return whether a reply notice describes an error or unavailable state."""
+    lowered = text.strip().lower()
+    if not lowered:
+        return False
+    if lowered.startswith(("loading ", "review your dictated", "a worktree decision")):
+        return False
+    return any(
+        token in lowered
+        for token in (
+            "could not",
+            "failed",
+            "error",
+            "unavailable",
+            "cannot",
+            "unable",
+            "denied",
+            "blocked",
+            "missing",
+            "invalid",
+            "cancelled",
+            "timed out",
+            "no voice",
+            "open console to",
+        )
+    )
+
+
 class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
     """Close only the projection and microphone, leaving accepted runtime work intact."""
 
     SAFE_MODAL_CONTENT = "#buddy-conversation"
-    BINDINGS: ClassVar[list[tuple[str, str, str]]] = [
-        ("escape", "request_safe_cancel", "Close")
+    BINDINGS: ClassVar[list[tuple[str, str, str] | Binding]] = [
+        ("escape", "request_safe_cancel", "Close"),
+        Binding("ctrl+enter", "send_reply", "Send", priority=True),
     ]
     #: Poll cadence while the bound session is executing a generation (task-10).
     _POLL_ACTIVE_SECONDS: ClassVar[float] = 0.2
@@ -60,7 +90,7 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
     BUNDLED_CSS = """
     BuddyConversationModal { align: center middle; }
     #buddy-conversation { width: 90; max-width: 96%; height: 90%; max-height: 52;
-        border: round $accent; background: $panel; padding: 0 1; }
+        border: round $ds-action-focus; background: $ds-surface-panel; padding: 0 1; }
     #buddy-conversation-title { height: 2; text-style: bold; }
     #buddy-activity, #buddy-reply-notice { height: auto; }
     #buddy-conversation-body { height: 1fr; min-height: 2; }
@@ -72,7 +102,8 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
     BuddyConversationModal.compact #buddy-conversation-title { height: 1; }
     #buddy-actions { height: 3; align-horizontal: right; }
     #buddy-actions Button.buddy-conversation-modal-button { min-width: 8; width: auto; margin-left: 1; }
-    #buddy-reply-notice { color: $text-muted; }
+    #buddy-reply-notice { color: $ds-text-muted; }
+    #buddy-reply-notice.-error { color: $ds-status-error-readable; }
     """
 
     def __init__(
@@ -177,6 +208,32 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
         """Timer entry point: a change-gated projection poll (task-10)."""
         self.refresh_projection(force=False)
 
+    def _assistant_speaker_name(self, session: Any) -> str:
+        """Resolve the bound session's Persona or Character display name."""
+        kind = getattr(session, "assistant_kind", None)
+        if kind == "character":
+            name = str(getattr(session, "character_name", None) or "").strip()
+            if name:
+                return name
+        elif kind == "persona":
+            name = str(getattr(session, "assistant_name", None) or "").strip()
+            if name:
+                return name
+            assistant_id = getattr(session, "assistant_id", None)
+            service = getattr(
+                self.coordinator.app, "local_character_persona_service", None
+            )
+            if assistant_id and service is not None:
+                try:
+                    record = service.get_persona_profile(assistant_id)
+                    if isinstance(record, dict) and not record.get("deleted"):
+                        resolved = str(record.get("name") or "").strip()
+                        if resolved:
+                            return resolved
+                except Exception:  # noqa: BLE001 - fall back to Assistant label
+                    pass
+        return "Assistant"
+
     def refresh_projection(self, *, force: bool = True) -> None:
         """Re-render the projection.
 
@@ -223,9 +280,13 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
         voice_control = (
             coordinator.voice_control(self) if self.allow_voice else ("idle", None)
         )
+        assistant_speaker = (
+            self._assistant_speaker_name(session) if available else "Assistant"
+        )
         gate_key = (
             available,
             fingerprint,
+            assistant_speaker,
             run_state.status.value if available else None,
             decision_key,
             self.binding in coordinator.submitting,
@@ -270,17 +331,32 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
             activity_widget = self.query_one("#buddy-activity", Static)
             if force or str(activity_widget.renderable) != activity:
                 activity_widget.update(activity)
-            self.query_one("#buddy-send", Button).disabled = (
-                busy or self.binding in coordinator.submitting
+            send_btn = self.query_one("#buddy-send", Button)
+            submitting = self.binding in coordinator.submitting
+            send_btn.disabled = busy or submitting
+            if not available:
+                send_btn.tooltip = "Conversation is unavailable."
+            elif submitting:
+                send_btn.tooltip = "Sending reply…"
+            elif busy:
+                send_btn.tooltip = (
+                    "Wait for the current response to finish before sending."
+                )
+            else:
+                send_btn.tooltip = "Send reply (Ctrl+Enter)"
+            open_btn = self.query_one("#buddy-open-console", Button)
+            can_open = coordinator.can_open_console(self.binding)
+            open_btn.disabled = not can_open
+            open_btn.tooltip = (
+                "This conversation cannot be opened in Console right now."
+                if not can_open
+                else None
             )
-            self.query_one(
-                "#buddy-open-console", Button
-            ).disabled = not coordinator.can_open_console(self.binding)
             self.query_one("#buddy-reply", TextArea).disabled = not available
             if available:
                 messages = controller.store.messages_for_session(session.id)[-60:]
                 transcript = "\n\n".join(
-                    f"{message.role.value.title()}: {message.content}"
+                    f"{assistant_speaker if message.role.value == 'assistant' else message.role.value.title()}: {message.content}"
                     for message in messages
                 )[-64000:]
                 if transcript != self._last_transcript:
@@ -353,6 +429,7 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
         if "worktree_merge" in payloads:
             notice = "A worktree decision needs review. Open Console to continue."
         notice_widget = self.query_one("#buddy-reply-notice", Static)
+        notice_widget.set_class(_is_error_notice(notice), "-error")
         if force or str(notice_widget.renderable) != notice:
             notice_widget.update(notice)
         draft = coordinator.drafts.get(self.binding, "")
@@ -367,6 +444,16 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
             mic.voice_control = ("idle", None) if busy else voice_control
             status, _ = mic.voice_control
             mic.disabled = busy or status == "transcribing"
+            if not available:
+                mic.tooltip = "Conversation is unavailable."
+            elif busy:
+                mic.tooltip = (
+                    "Wait for the current response to finish before dictating."
+                )
+            elif status == "transcribing":
+                mic.tooltip = "Transcribing recorded speech…"
+            else:
+                mic.tooltip = None
             label = {
                 "starting": "Cancel dictation",
                 "recording": "Finish dictation",
@@ -424,6 +511,17 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
         if not self._syncing_draft:
             self.coordinator.drafts[self.binding] = event.text_area.text
             self._last_draft = event.text_area.text
+
+    def action_send_reply(self) -> None:
+        """Send the current reply via keyboard shortcut (Ctrl+Enter)."""
+        if not self.is_mounted or not self._visible:
+            return
+        send_btn = self.query_one("#buddy-send", Button)
+        reply = self.query_one("#buddy-reply", TextArea)
+        if send_btn.disabled or reply.disabled:
+            return
+        self.coordinator.request_send(self.binding, reply.text)
+        self.refresh_projection()
 
     @on(Button.Pressed, "#buddy-send")
     def send_reply(self, event: Button.Pressed) -> None:

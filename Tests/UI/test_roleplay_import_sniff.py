@@ -570,3 +570,46 @@ def test_incomplete_binary_and_deep_json_still_refuse(tmp_path, suffix, prefix):
     path.write_bytes(prefix + b"x")
     result = sniff.sniff_import_file(path, max_bytes=CAP)
     assert (result.verdict, result.kinds) == ("not_roleplay", ())
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {
+            "id": "p-1",
+            "name": "Archivist",
+            "system_prompt": "Be concise.",
+            "mode": "balanced",
+            "is_active": True,
+            "policy_rules": [],
+        },
+        {
+            "name": "Reviewer",
+            "persona_mode": "analytical",
+            "system_prompt": "Check edge cases.",
+        },
+        {
+            "name": "Minimal Persona",
+            "system_prompt": "Answer briefly.",
+            "is_active": True,
+        },
+    ],
+    ids=["full-export", "persona-mode", "active-system-prompt"],
+)
+def test_exported_persona_json_decides_persona_kind(payload):
+    """RP-17: exported Persona JSON payloads round-trip cleanly as 'persona'."""
+    assert "persona" in sniff.TEXT_KINDS
+    result = sniff.classify(".json", json.dumps(payload).encode())
+    assert (result.verdict, result.kinds) == ("decided", ("persona",))
+
+
+def test_v1_card_with_system_prompt_and_is_active_still_decides_character():
+    """RP-17: a character card carrying first_mes is never misclassified as persona."""
+    payload = {
+        "name": "Captain",
+        "first_mes": "Welcome aboard.",
+        "system_prompt": "Stay in character.",
+        "is_active": True,
+    }
+    result = sniff.classify(".json", json.dumps(payload).encode())
+    assert (result.verdict, result.kinds) == ("decided", ("character",))

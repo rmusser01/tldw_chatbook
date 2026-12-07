@@ -26,9 +26,13 @@ from ...Chat.console_chat_models import (
     fold_greeting_into_system_prompt,
 )
 from ...Chat.console_provider_gateway import ConsoleProviderGateway
+from ...Chat.console_roleplay_identity import effective_user_display_name
 from ...Chat.console_session_settings import build_default_console_session_settings
 from ...Chat.provider_catalog import provider_display_name
 from ...Chat.provider_readiness import get_provider_readiness
+from ...Widgets.Persona_Widgets.persona_profile_editor_widget import (
+    PersonaProfileEditorWidget,
+)
 from ...Widgets.Persona_Widgets.personas_character_editor_widget import (
     PersonasCharacterEditorWidget,
 )
@@ -47,7 +51,7 @@ PREVIEW_HANDOFF_TRANSCRIPT_CHAR_LIMIT = 6000
 
 
 def build_preview_system_prompt(
-    record: Mapping[str, Any], *, greeting: str = ""
+    record: Mapping[str, Any], *, greeting: str = "", user_name: str = "User"
 ) -> str:
     """Build the preview's provider system prompt from a card/profile record.
 
@@ -74,6 +78,7 @@ def build_preview_system_prompt(
         record: Character card or persona profile record.
         greeting: The greeting currently seeding the preview transcript
             (already macro-resolved at seed time); "" when none.
+        user_name: Effective user display name from ``[chat_defaults]``.
 
     Returns:
         The system prompt text; falls back to "Stay in character." when the
@@ -94,7 +99,7 @@ def build_preview_system_prompt(
         scenario=str(record.get("scenario") or ""),
         message_example=str(record.get("message_example") or ""),
         post_history_instructions=str(record.get("post_history_instructions") or ""),
-        user_name="User",
+        user_name=user_name or "User",
     )
     folded = fold_greeting_into_system_prompt(prompt, greeting)
     return folded or "Stay in character."
@@ -129,6 +134,24 @@ class PersonasPreviewController:
         self.screen.workers.cancel_group(self.screen, "personas-preview")
         self.history.clear()
 
+    def _user_display_name(self) -> str:
+        """Return ``[chat_defaults].user_display_name`` or ``"User"`` (RP-25)."""
+        raw_config = getattr(self.screen.app_instance, "app_config", {}) or {}
+        chat_defaults = (
+            raw_config.get("chat_defaults", {})
+            if isinstance(raw_config, Mapping)
+            else {}
+        )
+        raw_name = (
+            chat_defaults.get("user_display_name")
+            if isinstance(chat_defaults, Mapping)
+            else None
+        )
+        try:
+            return effective_user_display_name(None, raw_name)
+        except Exception:
+            return "User"
+
     async def reset(self, greeting: str, *, seeded_for: str | None = None) -> None:
         """Clear preview state and reseed the preview transcript.
 
@@ -139,7 +162,9 @@ class PersonasPreviewController:
         self.invalidate()
         self.seeded_for = None
         try:
-            await self.screen.query_one(PersonasPreviewPane).seed_greeting(greeting)
+            pane = self.screen.query_one(PersonasPreviewPane)
+            pane.set_speakers(user=self._user_display_name())
+            await pane.seed_greeting(greeting)
         except QueryError:
             # Tolerate calls that race screen teardown.
             pass
@@ -178,7 +203,8 @@ class PersonasPreviewController:
             for g in (record.get("alternate_greetings") or [])
             if isinstance(g, str)
         ]
-        self._greetings = [replace_placeholders(g, name, "User") for g in raw]
+        user_name = self._user_display_name()
+        self._greetings = [replace_placeholders(g, name, user_name) for g in raw]
         if keep_index and self._greetings:
             self._current_greeting_index = min(
                 self._current_greeting_index, len(self._greetings) - 1
@@ -247,6 +273,7 @@ class PersonasPreviewController:
             pane = self.screen.query_one(PersonasPreviewPane)
         except QueryError:
             return
+        pane.set_speakers(user=self._user_display_name())
         await pane.seed_greeting(greeting)
         for message in history:
             role = message.get("role")
@@ -500,9 +527,29 @@ class PersonasPreviewController:
                     or {}
                 )
         elif screen.state.active_mode == "personas":
-            record = screen._profile_record(screen.state.selected_entity_id) or {}
+            if screen._edit_mode in ("edit", "create"):
+                try:
+                    record = (
+                        screen.query_one(PersonaProfileEditorWidget).collect() or {}
+                    )
+                except Exception:
+                    logger.bind(
+                        active_mode=screen.state.active_mode,
+                        edit_mode=screen._edit_mode,
+                        selection_kind=screen.state.selected_entity_kind,
+                        selection_id=str(screen.state.selected_entity_id or ""),
+                    ).opt(exception=True).warning(
+                        "Could not collect persona editor data for the preview."
+                    )
+                    record = (
+                        screen._profile_record(screen.state.selected_entity_id) or {}
+                    )
+            else:
+                record = screen._profile_record(screen.state.selected_entity_id) or {}
         return build_preview_system_prompt(
-            record, greeting=self._active_greeting_text()
+            record,
+            greeting=self._active_greeting_text(),
+            user_name=self._user_display_name(),
         )
 
     def _active_greeting_text(self) -> str:
@@ -766,14 +813,17 @@ class PersonasPreviewController:
                     f"{copy} Configure a provider in Settings: Providers & Models."
                 )
             return
+        raw_config = getattr(self.screen.app_instance, "app_config", {}) or {}
+        config = raw_config if isinstance(raw_config, Mapping) else {}
         if fallback_provider:
-            pane.set_status(f"Running via Console default: {fallback_provider}")
+            pane.set_status(
+                "Running via Console default: "
+                f"{self._provider_label(fallback_provider, config)}"
+            )
         else:
             pane.set_status("Running")
         # Repaint the readout with the provider/model that actually resolved,
         # so it reflects reality (incl. a fallback) rather than config intent.
-        raw_config = getattr(self.screen.app_instance, "app_config", {}) or {}
-        config = raw_config if isinstance(raw_config, Mapping) else {}
         resolved_readout = (
             f"Provider: {self._provider_label(resolution.provider, config)} / "
             f"{resolution.model or 'default model'}"
