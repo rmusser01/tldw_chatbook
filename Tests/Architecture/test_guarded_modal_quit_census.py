@@ -112,6 +112,18 @@ GUARDED_CLOSE_DECISIONS: dict[str, str] = {
     "ConsoleEditThinkingModal._perform_safe_cancel": CONFIRM_QUIT,
     "tldw_chatbook/Widgets/Console/console_system_prompt_modal.py:"
     "ConsoleSystemPromptModal._perform_safe_cancel": CONFIRM_QUIT,
+    "tldw_chatbook/Widgets/Console/console_feedback_comment_modal.py:"
+    "ConsoleFeedbackCommentModal._perform_safe_cancel": CONFIRM_QUIT,
+    "tldw_chatbook/Widgets/Console/console_endpoint_template_modal.py:"
+    "ConsoleEndpointTemplateModal._perform_safe_cancel": CONFIRM_QUIT,
+    "tldw_chatbook/Widgets/Console/prompt_variables_dialog.py:"
+    "PromptVariablesDialog._perform_safe_cancel": CONFIRM_QUIT,
+    "tldw_chatbook/Widgets/Console/console_generate_image_modal.py:"
+    "ConsoleGenerateImageModal._perform_safe_cancel": CONFIRM_QUIT,
+    "tldw_chatbook/Widgets/Console/console_rename_session_modal.py:"
+    "ConsoleRenameSessionModal._perform_safe_cancel": CONFIRM_QUIT,
+    "tldw_chatbook/Widgets/Console/console_terminal_session_modal.py:"
+    "ConsoleTerminalSessionModal._perform_safe_cancel": CONFIRM_QUIT,
     "tldw_chatbook/Widgets/Console/console_prompts_modal.py:"
     "ConsolePromptsModal._perform_safe_cancel": CONFIRM_QUIT,
     "tldw_chatbook/Widgets/Console/console_settings_unsaved.py:"

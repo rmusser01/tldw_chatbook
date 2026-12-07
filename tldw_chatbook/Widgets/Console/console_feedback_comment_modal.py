@@ -5,12 +5,14 @@ from __future__ import annotations
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches, QueryError
 from textual.widgets import Button, Input, Static
 from textual.screen import ModalScreen
 
 from tldw_chatbook.Widgets.Console.console_selection_menu import (
     ConsoleSelectionFeedbackRequested,
 )
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 _ACTION_HEADERS = {
@@ -132,6 +134,7 @@ class ConsoleFeedbackCommentModal(SafeModalDismissMixin, ModalScreen[str | None]
         super().__init__()
         self._action = action
         self._quote = quote
+        self._close_prompt = False
 
     def _is_comment_action(self) -> bool:
         return self._action == ConsoleSelectionFeedbackRequested.ACTION_COMMENT
@@ -175,6 +178,53 @@ class ConsoleFeedbackCommentModal(SafeModalDismissMixin, ModalScreen[str | None]
 
     def on_mount(self) -> None:
         self.query_one("#console-feedback-comment-input", Input).focus()
+
+    def _has_unsaved_edits(self) -> bool:
+        try:
+            return bool(
+                self.query_one("#console-feedback-comment-input", Input).value
+            )
+        except (NoMatches, QueryError):
+            return False
+
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        del source
+        if self._close_prompt:
+            return
+        if not self._has_unsaved_edits():
+            self.dismiss_safe_once(None)
+            return
+        self._close_prompt = True
+
+        def confirmed(choice: bool | None) -> None:
+            self._close_prompt = False
+            if choice and self.is_mounted:
+                self.call_after_refresh(self.dismiss_safe_once_when_on_top, None)
+
+        self.app.push_screen(
+            ConfirmationDialog(
+                title="Discard unsaved edits?",
+                message=(
+                    "Your feedback comment will be lost if you close without "
+                    "sending."
+                ),
+                confirm_label="Discard edits",
+                cancel_label="Keep editing",
+            ),
+            confirmed,
+        )
+
+    async def confirm_quit(self) -> bool:
+        """Honor the same unsaved-edits guard during the app's quit walk."""
+        if not self._has_unsaved_edits():
+            return True
+        from tldw_chatbook.Widgets.confirmation_dialog import (
+            confirm_quit_discarding_edits,
+        )
+
+        return await confirm_quit_discarding_edits(
+            self, "Quitting discards your unsaved feedback comment."
+        )
 
     @on(Input.Changed, "#console-feedback-comment-input")
     def _clear_error(self, event: Input.Changed) -> None:

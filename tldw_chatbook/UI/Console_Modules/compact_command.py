@@ -99,6 +99,10 @@ async def _load_compact_preview(
         return None, None, None
     if isinstance(result, ManualSummaryPreview):
         return result, anchor_id, None
+    if getattr(result, "accepted", None) is False and getattr(
+        result, "visible_copy", ""
+    ):
+        return None, None, str(result.visible_copy)
     return None, None, None
 
 
@@ -167,12 +171,13 @@ async def run_compact_command(
     anchor_message_id: str | None = None
     skip_preview = immediate or force or _has_immediate_flag(args)
     if not skip_preview:
-        host_app = getattr(screen, "app_instance", None)
+        host_app = None
+        try:
+            host_app = screen.app
+        except Exception:
+            host_app = None
         if host_app is None:
-            try:
-                host_app = screen.app
-            except Exception:
-                host_app = None
+            host_app = getattr(screen, "app_instance", None)
         try:
             push_screen_wait = host_app.push_screen_wait if host_app is not None else None
         except AttributeError:
@@ -203,11 +208,15 @@ async def run_compact_command(
     # Shielded like the settings button's run: leaving Console does not
     # abandon a summary call that is already billed.
     summarize_up_to = getattr(controller, "summarize_up_to", None)
-    use_focus_summarize = bool(
-        focus and anchor_message_id is not None and callable(summarize_up_to)
+    use_preview_summarize = bool(
+        anchor_message_id is not None and callable(summarize_up_to)
     )
-    if use_focus_summarize:
-        coro = summarize_up_to(anchor_message_id, focus=focus)
+    if use_preview_summarize:
+        coro = (
+            summarize_up_to(anchor_message_id, focus=focus)
+            if _accepts_focus_kwarg(summarize_up_to)
+            else summarize_up_to(anchor_message_id)
+        )
     elif focus and _accepts_focus_kwarg(controller.compact_context_now):
         coro = controller.compact_context_now(session_id, focus=focus)
     else:
@@ -215,8 +224,13 @@ async def run_compact_command(
     task = asyncio.ensure_future(coro)
     try:
         outcome = await asyncio.shield(task)
-        if use_focus_summarize:
+        if use_preview_summarize:
             compacted = bool(getattr(outcome, "accepted", False))
+            if compacted:
+                fleet_wake = getattr(controller, "_fleet_wake", None)
+                release = getattr(fleet_wake, "release_compaction_pause", None)
+                if callable(release):
+                    release(session_id)
             copy = (
                 "Conversation memory updated."
                 if compacted

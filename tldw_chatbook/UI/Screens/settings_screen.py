@@ -24365,7 +24365,7 @@ class SettingsScreen(BaseAppScreen):
             return
         self._clear_navigation_provider_context()
         self._select_category(category_value, restore_focus=True)
-        self.call_after_refresh(self._focus_category, category_value)  # TASK-45500.12
+        self.call_after_refresh(lambda v=category_value: self._focus_category(v) if self.active_category == v else None)  # TASK-45500.12
 
     def _route_to_provider_settings(self, context: Mapping[str, object]) -> None:
         """Providers & Models' share of ``apply_navigation_context``.

@@ -1604,11 +1604,7 @@ Button.console-inspector-action:disabled {
     padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-2;
 }
 
-ChatScreen.-focus #console-workbench-header,
-ChatScreen.-focus #console-left-rail,
-ChatScreen.-focus #console-right-rail,
-ChatScreen.-focus #console-context-rail-handle,
-ChatScreen.-focus #console-inspector-rail-handle {
+ChatScreen.-focus #console-workbench-header {
     display: none;
 }
 

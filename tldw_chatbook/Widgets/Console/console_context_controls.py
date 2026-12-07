@@ -684,7 +684,7 @@ def build_console_context_cost_state(
         context_part = f"{COMPACTION_PAUSE_FORECAST_COPY} · {context_part}"
         compact_part = f"Pauses to compact · {compact_part}"
         compaction_line += (
-            " Estimated next send pauses for compaction approval: "
+            " Next send pauses for compaction approval (estimated): "
             f"~{format_context_tokens(forecast.used_tokens)} of "
             f"{format_context_tokens(forecast.budget_tokens)} conversation tokens."
         )

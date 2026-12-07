@@ -1525,6 +1525,22 @@ def _show_console_fleet_coachmark(screen: "ChatScreen") -> None:
     )
 
 
+def _console_header_workspace_posture(workspace: Any) -> tuple[str, str]:
+    """Return ``(workspace_label, authority_label)`` without a full context build."""
+    if workspace is None:
+        return "", ""
+    label = str(workspace.console_workspace_label() or "").strip()
+    try:
+        active = workspace._console_registry_reads_view().get_active_workspace()
+    except Exception:
+        return label, "Authority: unavailable"
+    if active is None or str(active.workspace_id) == "workspace-default":
+        return label, "Local file tools: Private scratch"
+    bindings = (getattr(workspace, "_workspace_files_runtime_bindings_by_id", None) or {}).get(active.workspace_id, ())
+    ready = sum(str(getattr(b, "binding_kind", "")) in ("local-filesystem", "RuntimeBindingKind.LOCAL_FILESYSTEM") and str(getattr(b, "status", "")) in ("ready", "RuntimeBindingStatus.READY") for b in bindings)
+    return label, (f"Local file tools: Private scratch + {ready} {'folder' if ready == 1 else 'folders'}" if ready else "Local file tools: Private scratch")
+
+
 class ChatScreen(BaseAppScreen):
     """
     Chat screen with comprehensive state management.
@@ -5021,15 +5037,22 @@ class ChatScreen(BaseAppScreen):
         return isinstance(focused, Widget) and rail.inspector_active(focused)
 
     def _apply_focus_chrome(self) -> None:
-        """Mirror the app-level focus_mode flag onto this screen (task-18812).
-
-        Idempotent: sets/removes the ``-focus`` class that suppresses the
-        nav bar and workbench header (CSS: _agentic_terminal.tcss), and
-        refreshes the footer hints so the focus toggle's label tracks the
-        target state.
-        """
+        """Mirror app-level focus_mode onto chrome, rails, and footer (task-18812)."""
         focused = bool(getattr(self.app_instance, "focus_mode", False))
+        was_focused = self.has_class("-focus")
         self.set_class(focused, "-focus")
+        if self.is_mounted and (focused or was_focused):
+            try:
+                cur_id = getattr(self.app.focused, "id", None)
+            except ScreenStackError:
+                cur_id = None
+            in_rail = focused and (
+                self._console_rail_focus_active()
+                or cur_id in {"console-context-rail-handle", "console-inspector-rail-handle"}
+            )
+            self._sync_console_rail_visibility(self._current_console_rail_state())
+            if in_rail:
+                self._focus_console_composer_if_needed(force=True)
         self._register_console_footer_shortcuts()
 
     async def action_open_console_session_switcher(
@@ -5881,17 +5904,16 @@ class ChatScreen(BaseAppScreen):
             self._focus_open_console_terminal()
             return
         try:
-            focused = self.app.focused
-            focus_mode = bool(self.app_instance.focus_mode)
+            focused, focus_mode = self.app.focused, bool(self.app_instance.focus_mode)
         except Exception:
             focused, focus_mode = None, False
-        if (
-            focus_mode
-            and getattr(focused, "id", None) == "console-native-composer"
-            and not getattr(focused, "draft_text", "").strip()
-        ):
-            self.app_instance.action_toggle_focus_mode()
-            return
+        if focus_mode and getattr(focused, "id", None) == "console-native-composer":
+            draft_attr = getattr(focused, "draft_text", "")
+            draft = draft_attr() if callable(draft_attr) else str(draft_attr or "")
+            has_payload = callable(getattr(focused, "has_sendable_payload", None)) and bool(focused.has_sendable_payload())
+            if not draft.strip() and not has_payload and not self._console_run_active():
+                self.app_instance.action_toggle_focus_mode()
+                return
         self._focus_console_composer_if_needed(force=True)
 
     def action_new_console_tab(self) -> None:
@@ -5938,15 +5960,12 @@ class ChatScreen(BaseAppScreen):
             return
         self.run_worker(self._open_console_settings(), exclusive=False)
 
-    def action_compact_console_context(self) -> None:
+    def action_compact_console_context(self, args: str = "") -> None:
         """`/compact` and the palette entry: Compact now (TASK-33621.4)."""
-        from ..Console_Modules.compact_command import (
-            capture_compact_origin,
-            run_compact_command,
-        )
+        from ..Console_Modules.compact_command import capture_compact_origin, run_compact_command
 
         self.run_worker(
-            run_compact_command(self, origin=capture_compact_origin(self)),
+            run_compact_command(self, origin=capture_compact_origin(self), args=args),
             group="console-compact",
         )
 
@@ -12439,27 +12458,18 @@ class ChatScreen(BaseAppScreen):
         else:
             inspector.set_more_open(rail_state.inspector_more_open)
 
-        # TASK-2154.1: mirrors the compose-time rules -- below 84 both handles
-        # hide and the main minimum is waived. The default layout gives the
-        # transcript the full grid; budget-eligible explicit rails may remain
-        # visible and share it.
+        # TASK-2154.1 / TASK-45500.9: compose-time rules + Focus Mode rail collapse.
+        try:
+            focus_on = bool(self.app_instance.focus_mode)
+        except AttributeError:
+            focus_on = False
         targets = (
-            ("#console-left-rail", rail_state.left_open),
-            (
-                "#console-context-rail-handle",
-                not rail_state.left_open and not rail_state.single_pane,
-            ),
-            ("#console-right-rail", rail_state.right_open),
-            (
-                "#console-inspector-rail-handle",
-                not rail_state.right_open and not rail_state.single_pane,
-            ),
+            ("#console-left-rail", rail_state.left_open and not focus_on),
+            ("#console-context-rail-handle", not rail_state.left_open and not rail_state.single_pane and not focus_on),
+            ("#console-right-rail", rail_state.right_open and not focus_on),
+            ("#console-inspector-rail-handle", not rail_state.right_open and not rail_state.single_pane and not focus_on),
         )
-        # TASK-25888: track whether this sync moves PANE-level geometry --
-        # a rail or handle actually shown/hidden, or the main column minimum
-        # actually changing. Ground truth is read from the DOM rather than a
-        # shadow variable, so a sync that re-applies the current state never
-        # miscounts as a change.
+        # TASK-25888: track pane-level geometry changes from live DOM state.
         pane_changed = False
         for selector, visible in targets:
             try:
@@ -12472,9 +12482,7 @@ class ChatScreen(BaseAppScreen):
             widget.display = visible
             self._sync_console_rail_descendant_visibility(widget, visible)
 
-        main_min_width = (
-            0 if rail_state.single_pane or rail_state.compact_override else 56
-        )
+        main_min_width = 0 if rail_state.single_pane or rail_state.compact_override or focus_on else 56
         try:
             main_column = self.query_one("#console-main-column")
         except QueryError:
@@ -13725,30 +13733,23 @@ class ChatScreen(BaseAppScreen):
         active_session_id = store.active_session_id if store is not None else None
         image_edit_active = (
             active_session_id is not None
-            and self._image._h3_image_edit_registry().active(active_session_id)
-            is not None
+            and self._image._h3_image_edit_registry().active(active_session_id) is not None
         )
         can_stop = image_edit_active or bool(
-            getattr(
-                controller,
-                "is_stop_allowed",
-                getattr(run_state, "is_stop_allowed", False),
-            )
+            getattr(controller, "is_stop_allowed", getattr(run_state, "is_stop_allowed", False))
         )
         run_allows_send = (
             bool(getattr(run_state, "is_send_allowed", True))
-            or (
-                controller is not None
-                and controller._chat_start.is_prepared(
-                    controller.store.active_session_id or ""
-                )
-            )
+            or (controller is not None and controller._chat_start.is_prepared(controller.store.active_session_id or ""))
         ) and not image_edit_active
         can_send = (
             has_draft
             and not bool(self._console_setup_blocked_reason())
             and not self._console_attachment_blocked_reason()
             and run_allows_send
+        )
+        workspace_label, authority_label = _console_header_workspace_posture(
+            getattr(self, "_workspace", None)
         )
         return build_console_workbench_state(
             control_state=control_state,
@@ -13758,16 +13759,13 @@ class ChatScreen(BaseAppScreen):
             density=self._console_workbench_density(),
             run_active=self._console_run_active(),
             ephemeral=self._console_active_session_is_ephemeral(),
-            hook_attention=getattr(
-                getattr(self, "_console_hook_review_snapshot", None), "pending_count", 0
-            ),
-            # Single-pane widths keep Ready/Blocked: the word overruns the row.
-            readiness_word=""
-            if self.size.width < CONSOLE_SINGLE_PANE_COLUMNS
-            else build_console_readiness_presentation(readiness[1]).primary_label,
+            hook_attention=getattr(getattr(self, "_console_hook_review_snapshot", None), "pending_count", 0),
+            readiness_word="" if self.size.width < CONSOLE_SINGLE_PANE_COLUMNS else build_console_readiness_presentation(readiness[1]).primary_label,
             blocked_turn=blocked_turn_reason(controller),
             compaction_pause_expected=self._context_spend.compaction_pause_expected(),
             compaction_forecast_unavailable=self._context_spend.compaction_forecast_unavailable(),
+            workspace_label=workspace_label,
+            authority_label=authority_label,
         )
 
     def _console_provider_blocker_copy(

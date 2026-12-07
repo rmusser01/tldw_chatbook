@@ -273,7 +273,7 @@ async def test_template_modal_from_entry_preselects_same_family_starter(
 async def test_template_modal_builtin_template_provider_unchanged(request, tmp_path):
     """A built-in template_provider keeps the plain prefill behavior: no
     synthetic starter is inserted and the family default URL prefills."""
-    from textual.widgets import OptionList, Select
+    from textual.widgets import OptionList
 
     app = _TemplateModalHarness(app_config={})
     async with app.run_test(size=(100, 40)) as pilot:
@@ -756,3 +756,38 @@ async def test_endpoint_template_modal_scroll_body_and_single_mount_generation()
         assert error.region.height >= 1
         assert error.region.bottom <= actions.region.y
         assert actions.region.bottom <= modal_box.region.bottom
+
+
+@pytest.mark.asyncio
+async def test_endpoint_template_modal_dirty_cancel_confirms_before_discarding():
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    results: list[str | None] = []
+    app = _TemplateModalHarness(app_config={})
+    async with app.run_test(size=(90, 34)) as pilot:
+        modal = ConsoleEndpointTemplateModal(
+            app_config=app.app_config,
+            providers_models={},
+        )
+        await app.push_screen(modal, callback=results.append)
+        await pilot.pause()
+
+        modal.query_one("#endpoint-template-name", Input).value = "Local GPU"
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#cancel-button")
+        await pilot.pause()
+        assert app.screen is modal
+        assert results == []
+
+        await pilot.click("#endpoint-template-cancel")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+
+        await pilot.click("#confirm-button")
+        await pilot.pause()
+        await pilot.pause()
+
+    assert results == [None]

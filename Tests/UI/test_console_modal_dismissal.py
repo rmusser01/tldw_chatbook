@@ -1251,6 +1251,36 @@ CONSOLE_MODAL_LAUNCH_EDGES = (
         ("tldw_chatbook/Widgets/Console/console_system_prompt_modal.py",),
     ),
     _ModalLaunchEdge(
+        ConsoleFeedbackCommentModal,
+        (ConfirmationDialog,),
+        ("tldw_chatbook/Widgets/Console/console_feedback_comment_modal.py",),
+    ),
+    _ModalLaunchEdge(
+        ConsoleEndpointTemplateModal,
+        (ConfirmationDialog,),
+        ("tldw_chatbook/Widgets/Console/console_endpoint_template_modal.py",),
+    ),
+    _ModalLaunchEdge(
+        PromptVariablesDialog,
+        (ConfirmationDialog,),
+        ("tldw_chatbook/Widgets/Console/prompt_variables_dialog.py",),
+    ),
+    _ModalLaunchEdge(
+        ConsoleGenerateImageModal,
+        (ConfirmationDialog,),
+        ("tldw_chatbook/Widgets/Console/console_generate_image_modal.py",),
+    ),
+    _ModalLaunchEdge(
+        ConsoleRenameSessionModal,
+        (ConfirmationDialog,),
+        ("tldw_chatbook/Widgets/Console/console_rename_session_modal.py",),
+    ),
+    _ModalLaunchEdge(
+        ConsoleTerminalSessionModal,
+        (ConfirmationDialog,),
+        ("tldw_chatbook/Widgets/Console/console_terminal_session_modal.py",),
+    ),
+    _ModalLaunchEdge(
         ConsoleCodeReviewModal,
         (ConsoleSaveMarkdownModal,),
         ("tldw_chatbook/Widgets/Console/console_code_review_modal.py",),

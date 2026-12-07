@@ -515,56 +515,12 @@ class ResponseRulesModal(SafeModalDismissMixin, ModalScreen[None]):
         example_message_id: str | None = None,
     ) -> RuleLearningResult:
         assert self.session_id is not None
-        runtime = self.runtime
-        if (
-            runtime.state(self.session_id).phase != "idle"
-            or runtime.controller.run_state_for(self.session_id).is_stop_allowed
-        ):
-            return RuleLearningResult("inactive", None, None, {}, "active_run")
-        try:
-            source = runtime._source(self.session_id, message_id=example_message_id)
-            inputs = runtime._capture_input(source)
-        except (KeyError, ValueError, StopIteration):
-            return RuleLearningResult(
-                "inactive", None, None, {}, "no_eligible_response"
-            )
-        runtime._project(self.session_id, phase="testing", reason="")
-        try:
-            resolution = await runtime.controller.provider_gateway.resolve_for_send(
-                runtime.controller._provider_selection_for_session(self.session_id)
-            )
-            result = await runtime._owned(
-                self.session_id,
-                runtime.builder.validate_edit(
-                    source,
-                    candidate,
-                    candidate.title,
-                    inputs,
-                    None,
-                    resolution=resolution,
-                    current=lambda: runtime.acceptance_current(source),
-                    cases=None,
-                ),
-            )
-            if result.rule is not None and runtime.acceptance_current(source):
-                await runtime.run_db_call(
-                    self.store.save_draft,
-                    self.scope,
-                    source,
-                    result,
-                    complaint=candidate.title,
-                    current=lambda: runtime.acceptance_current(source),
-                    admission_lock=runtime._lock,
-                )
-            runtime._project(
-                self.session_id, phase="idle", learning=result, reason=result.reason
-            )
-            return result
-        except Exception:  # noqa: BLE001 -- preserve editor draft on helper failure
-            return RuleLearningResult("inactive", None, None, {}, "helper_unavailable")
-        finally:
-            if runtime.state(self.session_id).phase == "testing":
-                runtime._project(self.session_id, phase="idle")
+        return await self.runtime.test_new(
+            self.session_id,
+            self.scope,
+            candidate,
+            example_message_id=example_message_id,
+        )
 
     def _buttons(self) -> None:
         # Owned workers can finish while Textual removes the dialog's children.

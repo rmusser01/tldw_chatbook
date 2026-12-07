@@ -251,11 +251,11 @@ class ConsoleSendAuthoritySummary(Static):
     """One focus stop containing six fixed, single-line physical rows.
 
     At constrained rail heights (TASK-31663 AC#5) it drops to two: the
-    heading and the ``Run`` rollup. All six core Statics stay MOUNTED either
-    way -- ``sync_state`` patches them by id, and consumers query them by id --
-    so the compact form costs display, never structure. Optional posture rows
-    (Hooks, Library, Capture) mount when populated and fold into the summary
-    tooltip and contextual help.
+    heading and the ``Run`` rollup. All six core Statics and the three
+    optional posture Statics (Hooks, Library, Capture) stay MOUNTED in
+    canonical order -- ``sync_state`` and ``_apply_density`` only patch
+    their text and ``display`` style, never dynamically removing/mounting
+    rows -- so visibility toggles never race on DOM ids or child order.
     """
 
     def __init__(
@@ -296,7 +296,7 @@ class ConsoleSendAuthoritySummary(Static):
         )
 
     def compose(self) -> ComposeResult:
-        """Compose the heading, five fixed fact rows, and populated posture rows.
+        """Compose the heading, five fixed fact rows, and static posture rows.
 
         Returns:
             The child widgets for the summary.
@@ -315,10 +315,13 @@ class ConsoleSendAuthoritySummary(Static):
             yield self._row(
                 f"{label}: {value}", widget_id, hidden=self._fact_is_hidden(attribute)
             )
-        for label, attribute, widget_id in self._active_optional_facts():
+        for label, attribute, widget_id in _OPTIONAL_POSTURE_FACTS:
             value = getattr(self._projection, attribute)
+            copy = f"{label}: {value}" if value else ""
             yield self._row(
-                f"{label}: {value}", widget_id, hidden=self.compact
+                copy,
+                widget_id,
+                hidden=self._optional_fact_is_hidden(attribute),
             )
 
     @staticmethod
@@ -339,6 +342,11 @@ class ConsoleSendAuthoritySummary(Static):
         """Whether one fact gives up its line at the current density."""
 
         return self.compact and attribute not in _COMPACT_FACT_ATTRIBUTES
+
+    def _optional_fact_is_hidden(self, attribute: str) -> bool:
+        """Whether one optional posture row is hidden for the current state."""
+
+        return self.compact or not getattr(self._projection, attribute)
 
     def _heading_copy(self) -> str:
         """Return the heading for the current density.
@@ -397,12 +405,14 @@ class ConsoleSendAuthoritySummary(Static):
             except (NoMatches, QueryError):
                 continue
             row.styles.display = "none" if self._fact_is_hidden(attribute) else "block"
-        for _label, _attribute, widget_id in _OPTIONAL_POSTURE_FACTS:
+        for _label, attribute, widget_id in _OPTIONAL_POSTURE_FACTS:
             try:
                 row = self.query_one(f"#{widget_id}", Static)
             except (NoMatches, QueryError):
                 continue
-            row.styles.display = "none" if self.compact else "block"
+            row.styles.display = (
+                "none" if self._optional_fact_is_hidden(attribute) else "block"
+            )
         self._sync_compact_tooltip()
         self.recompute_tooltips()
 
@@ -423,43 +433,32 @@ class ConsoleSendAuthoritySummary(Static):
         previous: ConsoleSendAuthorityProjection,
         projection: ConsoleSendAuthorityProjection,
     ) -> bool:
-        """Patch or reconcile optional posture rows; return True if height changed."""
+        """Patch statically mounted optional posture rows; return True if height changed."""
 
-        active = self._active_optional_facts(projection)
-        desired_ids = tuple(widget_id for _label, _attr, widget_id in active)
-        mounted_rows: dict[str, Static] = {}
-        for _label, _attr, widget_id in _OPTIONAL_POSTURE_FACTS:
+        height_changed = False
+        for label, attribute, widget_id in _OPTIONAL_POSTURE_FACTS:
+            prev_value = getattr(previous, attribute)
+            value = getattr(projection, attribute)
+            was_populated = bool(prev_value)
+            is_populated = bool(value)
+            if was_populated != is_populated:
+                height_changed = True
             try:
-                mounted_rows[widget_id] = self.query_one(f"#{widget_id}", Static)
+                row = self.query_one(f"#{widget_id}", Static)
             except (NoMatches, QueryError):
                 continue
-        mounted_ids = tuple(
-            widget_id
-            for _label, _attr, widget_id in _OPTIONAL_POSTURE_FACTS
-            if widget_id in mounted_rows
-        )
-        if mounted_ids == desired_ids:
-            for label, attribute, widget_id in active:
-                value = getattr(projection, attribute)
-                if value != getattr(previous, attribute):
-                    mounted_rows[widget_id].update(
-                        Text(f"{label}: {value}"), layout=False
-                    )
-            return False
-        for widget_id, row in mounted_rows.items():
-            if widget_id not in desired_ids:
-                row.remove()
-        for label, attribute, widget_id in active:
-            value = getattr(projection, attribute)
-            existing = mounted_rows.get(widget_id)
-            if existing is not None:
-                if value != getattr(previous, attribute):
-                    existing.update(Text(f"{label}: {value}"), layout=False)
-                continue
-            self.mount(
-                self._row(f"{label}: {value}", widget_id, hidden=self.compact)
-            )
-        return True
+            if value != prev_value:
+                row.update(
+                    Text(f"{label}: {value}" if value else ""),
+                    layout=False,
+                )
+            desired_display = "none" if (self.compact or not is_populated) else "block"
+            if row.styles.display != desired_display:
+                row.styles.display = desired_display
+                height_changed = True
+            if not is_populated:
+                row.tooltip = None
+        return height_changed
 
     def sync_state(
         self,

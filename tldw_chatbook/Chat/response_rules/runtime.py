@@ -921,6 +921,74 @@ class ResponseRuleRuntime:
             if self.state(session_id).phase == "testing":
                 self._project(session_id, phase="idle")
 
+    async def test_new(
+        self,
+        session_id: str,
+        scope: RuleScope,
+        candidate: RuleCandidate,
+        *,
+        example_message_id: str | None = None,
+    ) -> RuleLearningResult:
+        """Test a brand-new rule candidate without activating it."""
+        if (
+            self._closed
+            or self.state(session_id).phase != "idle"
+            or self.controller.run_state_for(session_id).is_stop_allowed
+            or session_id in self._boundaries
+        ):
+            return RuleLearningResult("inactive", None, None, {}, "active_run")
+        try:
+            source = self._source(session_id, message_id=example_message_id)
+            inputs = self._capture_input(source)
+        except (KeyError, ValueError, StopIteration):
+            return RuleLearningResult(
+                "inactive", None, None, {}, "no_eligible_response"
+            )
+        self._project(session_id, phase="testing", reason="")
+        try:
+            resolution = await self.controller.provider_gateway.resolve_for_send(
+                self.controller._provider_selection_for_session(session_id)
+            )
+            result = await self._owned(
+                session_id,
+                self.builder.validate_edit(
+                    source,
+                    candidate,
+                    candidate.title,
+                    inputs,
+                    None,
+                    resolution=resolution,
+                    current=lambda: self.acceptance_current(source),
+                    cases=None,
+                ),
+            )
+            if not self.acceptance_current(source):
+                result = replace(result, state="stale", reason="source_changed")
+            elif result.rule is not None:
+                await self.run_db_call(
+                    self.store.save_draft,
+                    scope,
+                    source,
+                    result,
+                    complaint=candidate.title,
+                    current=lambda: self.acceptance_current(source),
+                    admission_lock=self._lock,
+                )
+            self._project(
+                session_id, phase="idle", learning=result, reason=result.reason
+            )
+            return result
+        except asyncio.CancelledError:
+            owner = asyncio.current_task()
+            if owner is not None and owner.cancelling():
+                raise
+            return RuleLearningResult(
+                "cancelled", None, None, {}, self.state(session_id).reason
+            )
+        finally:
+            if self.state(session_id).phase == "testing":
+                self._project(session_id, phase="idle")
+
 
 # Direct callback definitions for optional manual Preparing display selection.
 _PREPARING_STATE_READERS = tuple(
