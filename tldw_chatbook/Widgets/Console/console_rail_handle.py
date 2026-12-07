@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from textual import events
 from textual.app import ComposeResult
+from textual.css.query import NoMatches
+from textual.message_pump import active_message_pump
 from textual.widgets import Button, Static
 
 from tldw_chatbook.Chat.console_glyphs import (
@@ -23,6 +26,7 @@ from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
 class ConsoleRailHandle(DestinationRailHandle):
     """Rail handle carrying Console's tooltips and compact vocabulary."""
 
+    can_focus = True
     VERTICAL_WIDTH = 3
     VERTICAL_CONTENT_WIDTH = 1
 
@@ -109,6 +113,46 @@ class ConsoleRailHandle(DestinationRailHandle):
                 child.styles.max_height = "100%"
                 child.styles.line_pad = 0
             yield child
+
+    def _activate_open_button(self) -> bool:
+        """Press the inner open button so ``Button.Pressed`` bubbles cleanly.
+
+        Mirrors ``DestinationRailSectionHeader._on_click``: resetting
+        ``active_message_pump`` to the inner button ensures ``Message._sender``
+        is the button rather than this container, so ``MessagePump`` does not
+        stop propagation at the handle before the screen's handler sees it.
+        """
+        try:
+            button = self.query_one(f"#{self.button_id}", Button)
+        except NoMatches:
+            return False
+        if button.disabled:
+            return False
+        token = active_message_pump.set(button)
+        try:
+            button.press()
+        finally:
+            active_message_pump.reset(token)
+        return True
+
+    def _on_click(self, event: events.Click) -> None:
+        """Route clicks anywhere on the collapsed handle to its open button.
+
+        ``Button._on_click`` stops direct clicks on the button itself, so only
+        clicks hitting the handle's frame, side columns, badge, or remaining
+        container space reach here.
+        """
+        if self._activate_open_button():
+            event.stop()
+
+    async def _on_key(self, event: events.Key) -> None:
+        """Activate the reopen button when the focused handle receives Enter/Space."""
+        if self.has_focus and event.key in {"enter", "space"}:
+            if self._activate_open_button():
+                event.stop()
+                event.prevent_default()
+                return
+        await super()._on_key(event)
 
     def _display_label(self) -> str:
         """Return compact visible text while preserving full tooltips.

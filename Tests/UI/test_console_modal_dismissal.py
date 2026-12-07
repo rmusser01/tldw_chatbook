@@ -1193,15 +1193,11 @@ _ROOT_INVENTORY_ONLY_MODAL_TYPES = (
     ConsoleWorkflowSetup,
     ConsoleWorkflowStatus,
     ConsoleWorkflowHistory,
-)
-# TASK-33003.19 (re-measured after the rebase onto Phase 8's final head): the
-# Goals modals the root opens are plain ModalScreens (Esc -> close/cancel)
-# outside the safe-dismissal contract, so they are named without one.
-_ROOT_PLAIN_MODAL_TYPES = (
     ConsoleGoalHistory,
     ConsoleGoalSetupModal,
     ConsoleGoalStatus,
 )
+_ROOT_PLAIN_MODAL_TYPES: tuple[type[ModalScreen[Any]], ...] = ()
 CONSOLE_MODAL_LAUNCH_EDGES = (
     _ModalLaunchEdge(
         _CONSOLE_ROOT,
@@ -1233,6 +1229,21 @@ CONSOLE_MODAL_LAUNCH_EDGES = (
         ConsoleWorkflowStatus,
         (ConfirmationDialog,),
         ("tldw_chatbook/Widgets/Console/console_workflow_status.py",),
+    ),
+    _ModalLaunchEdge(
+        ConsoleGoalStatus,
+        (ConfirmationDialog,),
+        ("tldw_chatbook/Widgets/Console/console_goal_status.py",),
+    ),
+    _ModalLaunchEdge(
+        ConsoleEditMessageModal,
+        (ConfirmationDialog,),
+        ("tldw_chatbook/Widgets/Console/console_edit_message_modal.py",),
+    ),
+    _ModalLaunchEdge(
+        ConsoleEditThinkingModal,
+        (ConfirmationDialog,),
+        ("tldw_chatbook/Widgets/Console/console_edit_message_modal.py",),
     ),
     _ModalLaunchEdge(
         ConsoleCodeReviewModal,

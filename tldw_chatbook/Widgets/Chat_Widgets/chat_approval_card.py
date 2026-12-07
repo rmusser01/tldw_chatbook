@@ -136,7 +136,7 @@ _RAW_SHELL_SERVER_KEY = "local:__local__"
 _RAW_SHELL_TOOL_NAME = "shell_exec"
 _RAW_SHELL_DECISION_OPTIONS: list[tuple[str, str]] = [
     (_RAW_APPROVE_ONCE_LABEL, "approve_once"),
-    ("All shell · session", "approve_session"),
+    ("All shell: this chat", "approve_session"),
     (_DENY_LABEL, "deny"),
 ]
 _RAW_SHELL_COPY_LIMIT = 2048
@@ -323,27 +323,32 @@ def _coerce_timeout_total(timeout_seconds: float | None) -> int:
     return math.ceil(value) if value > 0 else 0
 
 
+_INDEFINITE_DEADLINE_COPY = "No auto-deny · timer paused"
+
+
 def format_approval_deadline(timeout_seconds: float | None) -> str:
-    """Return the countdown copy for an armed approval deadline.
+    """Return the countdown or indefinite-wait copy for an approval round.
 
     TASK-1844: `set_batch` accepted `timeout_seconds` and never read it,
     while its own docstring claimed the value was "surfaced on the card".
     The controller arms a 120s auto-deny, so a clock the user could not see
     was making the decision for them. TASK-32288: the card now re-renders
     this every second from a locally tracked deadline -- see
-    `ChatApprovalCard._render_deadline`.
+    `ChatApprovalCard._render_deadline`. When `timeout_seconds <= 0`
+    (ADR-314 indefinite wait), explicitly reassure the user that there is no
+    auto-deny and the tool timer is paused.
 
     Args:
         timeout_seconds: The round's approval timeout (or remaining
-            seconds, mid-countdown), or None/0 when no deadline is armed.
+            seconds, mid-countdown), or None/0 when waiting indefinitely.
 
     Returns:
-        "Auto-denies in M:SS", or "" when nothing is armed -- say nothing
-        rather than invent a number.
+        "Auto-denies in M:SS", or "No auto-deny · timer paused" when waiting
+        indefinitely.
     """
     total = _coerce_timeout_total(timeout_seconds)
     if total <= 0:
-        return ""
+        return _INDEFINITE_DEADLINE_COPY
     return f"Auto-denies in {total // 60}:{total % 60:02d}"
 
 
@@ -633,6 +638,10 @@ class ChatApprovalCard(Container):
         #: counts down its own copy instead. `None` while no deadline is
         #: armed.
         self._deadline_at: float | None = None
+        #: ADR-314 / TASK-45500.1: True while an active approval batch is
+        #: waiting indefinitely (timeout_seconds <= 0) so `#approval-deadline`
+        #: displays the paused-timer reassurance instead of hiding.
+        self._deadline_indefinite: bool = False
         #: TASK-32288: the interval driving `_tick_deadline`, or `None` when
         #: no deadline is armed / the card is hidden -- `_stop_deadline_
         #: timer` is the only place that clears it, so a batch clear or
@@ -713,7 +722,7 @@ class ChatApprovalCard(Container):
                 yield ApprovalActionButton(
                     "Allow all once",
                     id="approval-approve-all",
-                    tooltip="Set every pending tool call's decision to Approve once.",
+                    tooltip="Immediately allow every pending tool call once and resume the run.",
                 )
                 yield ApprovalActionButton(
                     "Apply",
@@ -724,7 +733,7 @@ class ChatApprovalCard(Container):
                 yield ApprovalActionButton(
                     "Deny all",
                     id="approval-deny-all",
-                    tooltip="Set every pending tool call's decision to Deny.",
+                    tooltip="Immediately deny every pending tool call and resume the run.",
                 )
 
     def _new_details_opener(
@@ -1079,13 +1088,13 @@ class ChatApprovalCard(Container):
         if self.has_class("approval-single") and self._batch_selects:
             labels = {
                 "approve_once": "Allow once",
-                "approve_session": "Until Chatbook exits",
+                "approve_session": "Allow until Chatbook exits",
                 "allow_matching": "Remember these inputs",
                 "always_allow": "Remember this tool",
-                "deny": "Deny",
+                "deny": "Deny call",
             }
             submit.label = Text(
-                "Apply " + labels.get(str(self._batch_selects[0].value), "decisions")
+                labels.get(str(self._batch_selects[0].value), "Apply decisions")
             )
         else:
             submit.label = "Apply decisions"
@@ -1293,6 +1302,7 @@ class ChatApprovalCard(Container):
             self._stop_deadline_timer()
             total = _coerce_timeout_total(timeout_seconds) if calls else 0
             self._deadline_at = time.monotonic() + total if total > 0 else None
+            self._deadline_indefinite = bool(calls) and not finishing and total <= 0
             self._render_deadline(deadline_static)
         self._render_summary_line()
         if not calls:
@@ -1371,7 +1381,7 @@ class ChatApprovalCard(Container):
             )
         )
         self.query_one("#approval-approve-all", Button).tooltip = (
-            "Allow every captured call once."
+            "Immediately allow every captured call once and resume the run."
             if self._bulk_once_available
             else "Open staged choices for individual review; nothing is submitted."
         )
@@ -1673,13 +1683,18 @@ class ChatApprovalCard(Container):
         """
         if self._deadline_at is None:
             self._stop_deadline_timer()
-            if self._last_deadline_text != "":
-                self._last_deadline_text = ""
-                label.update("")
-            label.display = False
+            text = _INDEFINITE_DEADLINE_COPY if self._deadline_indefinite else ""
+            if text != self._last_deadline_text:
+                self._last_deadline_text = text
+                label.update(text)
+            label.display = bool(text)
             return
         remaining = max(0.0, self._deadline_at - time.monotonic())
-        text = format_approval_deadline(remaining)
+        text = (
+            format_approval_deadline(remaining)
+            if _coerce_timeout_total(remaining) > 0
+            else ""
+        )
         # TASK-35028: the tick fires once a second but the M:SS copy only
         # moves once a second; #approval-deadline is height:auto, so an
         # unchanged tick costs a compare instead of a repaint + layout.
@@ -1812,7 +1827,7 @@ class ChatApprovalCard(Container):
         )
         mounts = []
         if openers:
-            mounts.append(row.mount(*openers, before=scope_static))
+            mounts.append(row.mount(*openers, before=withheld_scope))
 
         fast_approve = ApprovalActionButton(
             _APPROVE_ONCE_LABEL,
@@ -1853,9 +1868,10 @@ class ChatApprovalCard(Container):
                 *self._batch_fast_buttons
             )
         )
-        # task-32278: `mount` appends by default, which would leave the scope
-        # line ABOVE the controls it annotates on every reused row.
-        mounts.append(row.mount(replacement_controls, before=scope_static))
+        # task-32278 / TASK-45500.1: keep the exact initial reading order
+        # (header -> scope -> reason -> details -> openers -> controls ->
+        # withheld_scope -> deny-reason) on every reused single-row approval.
+        mounts.append(row.mount(replacement_controls, before=withheld_scope))
 
         self._batch_names = [str(entry.get("call_id", "") or entry.get("llm_name", ""))]
         self._batch_selects = [select]

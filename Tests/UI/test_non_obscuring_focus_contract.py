@@ -814,13 +814,17 @@ def test_console_session_tab_active_state_uses_selected_contract():
     ):
         for selector in (
             ".console-session-tab-active",
-            ".console-session-tab-active:hover",
             ".console-session-tab-active:hover:focus",
         ):
             active = css_block(text, selector)
             assert_readable_selected_state_contract(active)
             assert_no_dominant_selected_geometry(active)
             assert "$ds-action-focus" not in active
+        hovered = css_block(text, ".console-session-tab-active:hover")
+        assert "background: $ds-hover-bg;" in hovered
+        assert "color: $ds-hover-fg;" in hovered
+        assert "$ds-focus-bg" not in hovered
+        assert_no_dominant_selected_geometry(hovered)
 
 
 def test_console_composer_action_availability_states_are_visually_distinct():
@@ -868,8 +872,8 @@ def test_console_composer_action_availability_states_are_visually_distinct():
         assert "$error" not in subdued
 
         assert "border: none;" in disabled
-        assert "background: $ds-surface-panel;" in disabled
-        assert "color: $ds-text-disabled;" in disabled
+        assert "background: $ds-disabled-bg;" in disabled
+        assert "color: $ds-text-disabled-readable;" in disabled
         assert "text-style: none;" in disabled
         assert "text-style: bold underline;" not in disabled
         assert "$primary" not in disabled
@@ -884,8 +888,8 @@ def test_console_composer_action_availability_states_are_visually_distinct():
         ):
             disabled_interaction = css_block(text, selector)
             assert "border: none;" in disabled_interaction
-            assert "background: $ds-surface-panel;" in disabled_interaction
-            assert "color: $ds-text-disabled;" in disabled_interaction
+            assert "background: $ds-disabled-bg;" in disabled_interaction
+            assert "color: $ds-text-disabled-readable;" in disabled_interaction
             assert "text-style: none;" in disabled_interaction
             assert "text-style: bold underline;" not in disabled_interaction
             assert "$ds-focus-bg" not in disabled_interaction

@@ -32,7 +32,7 @@ The functions take the transcript and use only its window primitives, so
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .console_transcript_fill import pace, paceable
 
@@ -205,3 +205,114 @@ def recenter_window_on(
     # target. Suppressed until the placement lands.
     transcript._suppress_boundary_hydration = True
     return start
+
+
+def should_dismiss_more_menu_on_refresh(transcript: Any) -> bool:
+    """Return whether an open More menu must close on transcript refresh."""
+    from .console_message_more_menu import message_more_menus_on_screen
+
+    return bool(
+        transcript.is_attached
+        and any(
+            menu.owner is transcript
+            and (
+                menu.message_id != transcript.selected_message_id
+                or transcript._message_by_id(menu.message_id) is None
+            )
+            for menu in message_more_menus_on_screen(transcript.screen)
+        )
+    )
+
+
+def scroll_selected_message_into_view(
+    transcript: Any, message_id: str, dom_token: str
+) -> None:
+    """Scroll a selected message or activity row into view without re-anchoring."""
+    if (
+        not transcript.is_mounted
+        or transcript.selected_message_id != message_id
+        or transcript._reveal_scroll_target is not None
+        or transcript._suppress_boundary_hydration
+    ):
+        return
+    if not transcript._messages or transcript._messages[-1].id != message_id:
+        transcript.release_anchor()
+    for selector in (
+        f"#console-message-{dom_token}",
+        f"#console-activity-header-{dom_token}",
+        f"#console-activity-disclosure-{dom_token}",
+    ):
+        matches = transcript.query(selector)
+        if matches:
+            matches.first().scroll_visible(animate=False)
+            return
+
+
+def focus_first_selected_action(
+    transcript: Any, message_id: str, dom_token: str, focus_fn: Any
+) -> bool:
+    """Focus the first enabled action button on the selected message row."""
+    if not transcript.is_mounted or transcript.selected_message_id != message_id:
+        return False
+    for button in transcript.query(
+        f"#console-message-actions-{dom_token} ConsoleTranscriptActionButton"
+    ):
+        if not button.disabled:
+            focus_fn(transcript, button)
+            return True
+    return False
+
+
+def dispatch_overflow_delete_action(
+    transcript: Any, message_id: str, dom_token: str
+) -> bool:
+    """Trigger the overflow Delete action via the synthetic Button.Pressed seam."""
+    from textual.widgets import Button
+
+    message = transcript._message_by_id(message_id)
+    overflow = (
+        next(
+            (
+                item
+                for item in transcript._action_groups(message).overflow
+                if item.action_id == "delete"
+            ),
+            None,
+        )
+        if message is not None
+        else None
+    )
+    if overflow is None:
+        return False
+    if not overflow.enabled:
+        transcript.notify(
+            overflow.disabled_reason or "This action is unavailable.",
+            severity="warning",
+        )
+        return True
+    synth = Button("", id=f"console-message-action-delete-{dom_token}")
+    synth.console_action_id = "delete"
+    synth.console_message_id = message_id
+    transcript.post_message(Button.Pressed(synth).set_sender(transcript))
+    return True
+
+
+def focus_relative_transcript_action(
+    button: Any, button_cls: type[Any], offset: int, focus_fn: Any
+) -> None:
+    """Move focus left/right across enabled transcript action buttons."""
+    parent = button.parent
+    if parent is None:
+        return
+    buttons = [
+        child
+        for child in parent.children
+        if isinstance(child, button_cls) and not child.disabled
+    ]
+    if not buttons:
+        return
+    try:
+        idx = buttons.index(button)
+    except ValueError:
+        return
+    focus_fn(button, buttons[(idx + offset) % len(buttons)])

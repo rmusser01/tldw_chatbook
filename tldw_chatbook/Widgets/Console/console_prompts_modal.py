@@ -202,7 +202,7 @@ class ConsolePromptsModal(
     DEFAULT_CSS = """
     ConsolePromptsModal { align: center middle; }
     #console-prompts-modal {
-        width: 90%; max-width: 104; height: 90%; max-height: 44;
+        width: 90%; max-width: 104; height: 90%; max-height: 95%;
         min-width: 40; min-height: 18; border: tall $surface-lighten-1;
         background: $panel;
     }
@@ -218,6 +218,16 @@ class ConsolePromptsModal(
         border: round $warning; background: $warning 10%;
     }
     #console-prompts-dirty-guard.visible { display: block; }
+    #console-mixins-library-controls { width: 100%; height: auto; }
+    .console-mixins-bar { width: 100%; height: 1; min-height: 1; }
+    .console-mixins-bar > Input,
+    .console-mixins-bar > Select { width: 1fr; height: 1; min-height: 1; }
+    .console-mixins-bar > Button {
+        width: auto; min-width: 0; height: 1; min-height: 1; margin-left: 1;
+    }
+    #console-mixins-page {
+        width: 1fr; height: 1; content-align: center middle; color: $text-muted;
+    }
     """
 
     BINDINGS = [("escape", "request_safe_cancel", "Close")]
@@ -747,7 +757,27 @@ class ConsolePromptsModal(
 
     def _set_responsive(self, width: int, height: int) -> None:
         narrow = width < 96 or height < 30
+        short = height < 30
         self.set_class(narrow, "-narrow")
+        self.set_class(short, "-short")
+        if not self.is_mounted:
+            return
+        try:
+            header = self.query_one("#console-prompts-header")
+            header.styles.margin = (0, 0, 0, 0) if short else None
+        except NoMatches:
+            pass
+        try:
+            footer = self.query_one("#console-prompts-footer")
+            footer.styles.height = 2 if short else None
+            footer.styles.min_height = 2 if short else None
+            for button in footer.query(Button):
+                button.styles.height = 1 if short else None
+                button.styles.min_height = 1 if short else None
+        except NoMatches:
+            pass
+        for browse in self.query(ConsolePromptsBrowse):
+            browse.apply_compact_layout(short=short, keep_horizontal=width >= 60)
 
     def _restore_composer_focus(self) -> None:
         for screen in reversed(tuple(self.app.screen_stack)):
@@ -848,6 +878,10 @@ class ConsolePromptsModal(
         elif mode == "browse":
             browse = self._browse_widget()
             await body.mount(browse)
+            browse.apply_compact_layout(
+                short=self.app.size.height < 30,
+                keep_horizontal=self.app.size.width >= 60,
+            )
             await browse.show_result(self.browse_result, query=self.state.query)
         elif mode == "edit":
             if self._editor_state is not None:

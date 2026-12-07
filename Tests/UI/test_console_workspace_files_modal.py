@@ -124,7 +124,7 @@ async def test_modal_shows_pinned_read_only_identity_and_loads_its_only_binding(
 
         assert str(modal.query(".console-modal-header").first(Static).renderable) == "Workspace Files"
         assert str(modal.query_one("#console-workspace-files-pinned", Static).renderable) == "Inspector only · Console remains Workspace B"
-        assert str(modal.query_one("#console-workspace-files-contract", Static).renderable) == "Viewing Workspace A · Read-only access"
+        assert str(modal.query_one("#console-workspace-files-contract", Static).renderable) == "Preview only (editing disabled here) · Agent access shown per folder below"
         assert inspector.calls and inspector.calls[0][0] == "list"
 
 
@@ -1356,3 +1356,28 @@ async def test_attention_unchanged_snapshot_does_not_repaint_despite_new_generat
         assert modal.update_attention(busy, 2) is False
         assert len(calls) == 2
         assert modal._attention == quiet
+
+
+@pytest.mark.asyncio
+async def test_filter_input_stays_readable_at_80x24() -> None:
+    """TASK-45500.8 (F-10): at 80x24 (-short), the filter input switches to compact
+    borderless mode so its typed text is visible instead of squashed to a border line."""
+    modal = ConsoleWorkspaceFilesModal(
+        inspector=_Inspector([]),
+        inspected_workspace_id="ws-a",
+        inspected_workspace_name="Workspace A",
+        active_workspace_id="ws-a",
+        active_workspace_name="Workspace A",
+        bindings=(WorkspaceFilesBinding("binding-a", "Repo", _scope()),),
+    )
+    app = _Host()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.push_screen(modal)
+        await pilot.pause()
+        filter_input = modal.query_one("#console-workspace-files-filter", Input)
+        filter_input.value = "readme"
+        await pilot.pause()
+        assert filter_input.compact is True
+        assert filter_input.region.height == 1
+        rendered = filter_input.render_line(0).text
+        assert "readme" in rendered, rendered

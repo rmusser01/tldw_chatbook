@@ -4067,10 +4067,13 @@ async def test_armed_deadline_is_visible_on_the_mounted_card():
         assert _text(deadline) == "Auto-denies in 2:00"
         assert deadline.display, "the countdown is composed but not displayed"
 
-        # No deadline armed -> say nothing rather than invent a number.
+        # No deadline armed (ADR-314 indefinite wait) -> reassure user that
+        # auto-deny is off and the tool timer is paused.
         card.set_batch(_sample_calls(), timeout_seconds=0)
         await pilot.pause()
-        assert not app.query_one("#approval-deadline", Static).display
+        deadline = app.query_one("#approval-deadline", Static)
+        assert deadline.display
+        assert _text(deadline) == "No auto-deny · timer paused"
 
 
 @pytest.mark.asyncio
@@ -4121,11 +4124,11 @@ async def test_the_deadline_countdown_ticks_and_stops_on_clear_or_timeout():
         await pilot.pause()
         assert card._deadline_timer is None
 
-        # timeout_seconds=0/None: nothing shown, no timer armed.
+        # timeout_seconds=0/None: indefinite-wait reassurance shown, no timer armed.
         card.set_batch(_sample_calls(), timeout_seconds=0, round_id="round-b")
         await pilot.pause()
-        assert _text(deadline) == ""
-        assert not deadline.display
+        assert _text(deadline) == "No auto-deny · timer paused"
+        assert deadline.display
         assert card._deadline_timer is None
 
         # A NEW batch (different round) re-arms the countdown from scratch.

@@ -383,7 +383,7 @@ async def test_single_commit_names_selected_scope_and_escape_returns_to_opener()
         select.value = "approve_session"
         await pilot.pause()
         submit = card.query_one("#approval-submit", Button)
-        assert "Until Chatbook exits" in str(submit.label)
+        assert str(submit.label) == "Allow until Chatbook exits"
         _assert_painted(app, submit)
         await pilot.press("escape")
         assert app.focused is more

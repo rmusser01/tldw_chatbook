@@ -828,12 +828,10 @@ def resolve_console_rail_priority(
     )
 
 
-#: TASK-33625.3: below this width both rails yield while the Terminal owns
-#: the Console center. At 80x24 an Inspector the user had opened left the
-#: shell about 44x6 with clipped tabs and actions; a terminal needs the
-#: columns more than a reading rail does. Same boundary as the default
-#: Context collapse, so the "narrow" bands agree.
-CONSOLE_TERMINAL_RAIL_YIELD_COLUMNS = CONSOLE_RAIL_LEFT_COMPACT_COLLAPSE_COLUMNS
+#: TASK-33625.3 / TASK-45500.3: below this width both rails yield while the
+#: Terminal owns the Console center so 100x30 and 120x40 windows give the
+#: shell >= 80 columns instead of squeezing it beside a reading rail.
+CONSOLE_TERMINAL_RAIL_YIELD_COLUMNS = 130
 
 
 def yield_console_rails_to_terminal(

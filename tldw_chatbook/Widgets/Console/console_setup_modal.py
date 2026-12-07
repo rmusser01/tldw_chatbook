@@ -31,7 +31,7 @@ from textual.actions import SkipAction
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
-from textual.events import Key
+from textual.events import Key, Resize
 from textual.widgets import Button, Static
 
 from tldw_chatbook.Chat.console_onboarding_state import (
@@ -111,6 +111,7 @@ class ConsoleSetupModal(Vertical):
         #: FR-09 (TASK-2154.8): whether the typing-locked toast already fired
         #: for the current blocking episode; re-arms when the block lifts.
         self._typing_hint_shown = False
+        self._short_layout: bool | None = None
         # Hidden until a card-mode state is synced in.
         self.display = False
 
@@ -312,6 +313,58 @@ class ConsoleSetupModal(Vertical):
         action.label = self._action_label
         action.tooltip = self._action_tooltip
         action.display = blocking
+        if blocking:
+            self._sync_compact_layout()
+
+    def on_mount(self) -> None:
+        self._sync_compact_layout()
+        if self.is_blocking:
+            self.call_after_refresh(self._reveal_focused_action)
+
+    def on_resize(self, _event: Resize) -> None:
+        self._sync_compact_layout()
+        if self.is_blocking:
+            self.call_after_refresh(self._reveal_focused_action)
+
+    def _sync_compact_layout(self) -> None:
+        """Compact vertical padding and action buttons on short viewports (80x24)."""
+        if not self.is_mounted:
+            return
+        short = self.app.size.height < 28 or (
+            self.size.height > 0 and self.size.height < 26
+        )
+        if short == self._short_layout:
+            return
+        self._short_layout = short
+        self.set_class(short, "-short")
+        try:
+            card = self.query_one("#console-setup-modal-card", Vertical)
+            card.styles.padding = (0, 2) if short else None
+        except Exception:
+            pass
+        for selector in (
+            "#console-setup-modal-title",
+            "#console-setup-modal-subtitle",
+        ):
+            try:
+                self.query_one(selector, Static).styles.margin = (
+                    (0, 0, 0, 0) if short else None
+                )
+            except Exception:
+                continue
+        for button in self.query(".console-setup-modal-action"):
+            if isinstance(button, Button):
+                button.compact = short
+                button.styles.height = 1 if short else None
+                button.styles.min_height = 1 if short else None
+                button.styles.border = ("none", "transparent") if short else None
+
+    def _reveal_focused_action(self) -> None:
+        if not (self.is_mounted and self.is_blocking):
+            return
+        focused = self.screen.focused
+        if isinstance(focused, Button) and focused in self._displayed_actions():
+            focused.scroll_visible(animate=False)
 
     def sync_detected_server_action(
         self,
@@ -420,9 +473,12 @@ class ConsoleSetupModal(Vertical):
             else CONSOLE_SETUP_MODAL_DETECTED_ACTION_ID
         )
         try:
-            self.query_one(f"#{action_id}", Button).focus()
+            target = self.query_one(f"#{action_id}", Button)
         except Exception:
             return
+        target.focus()
+        target.scroll_visible(animate=False)
+        self.call_after_refresh(self._reveal_focused_action)
 
     def _displayed_actions(self) -> list[Button]:
         """The card's shown action buttons, in card order; none unless blocking."""
@@ -446,7 +502,9 @@ class ConsoleSetupModal(Vertical):
         index = (
             actions.index(focused) if focused in actions else (-1 if step > 0 else 0)
         )
-        actions[(index + step) % len(actions)].focus()
+        target = actions[(index + step) % len(actions)]
+        target.focus()
+        target.scroll_visible(animate=False)
 
     def on_key(self, event: Key) -> None:
         """Surface visible feedback when the user types while setup locks the composer.

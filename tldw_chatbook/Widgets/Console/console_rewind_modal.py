@@ -19,9 +19,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from tldw_chatbook.Utils.input_validation import escape_markup
-from textual import on
+from textual import events, on
 from textual.app import ComposeResult
-from textual.containers import Vertical
+from textual.containers import Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static
@@ -38,6 +38,7 @@ SELECTED_LABEL_ID = "console-rewind-selected-label"
 EMPTY_STATIC_ID = "console-rewind-empty"
 
 RESTORE_ACTION_ID = "console-rewind-action-restore"
+RESTORE_COPY_ID = "console-rewind-action-restore-copy"
 SUMMARIZE_ACTION_ID = "console-rewind-action-summarize"
 SUMMARIZE_FROM_ACTION_ID = "console-rewind-action-summarize-from"
 CANCEL_ACTION_ID = "console-rewind-action-cancel"
@@ -70,6 +71,7 @@ class RewindPromptRow:
     message_id: str
     index_label: str
     preview: str
+    later_message_count: int | None = None
 
 
 @dataclass(frozen=True)
@@ -102,8 +104,10 @@ class ConsoleRewindModal(
 
     #console-rewind-modal {
         width: 76;
+        max-width: 95%;
         height: auto;
-        max-height: 32;
+        max-height: 90%;
+        overflow-y: auto;
         border: tall $tldw-boundary;
         background: $panel;
         color: $text;
@@ -112,8 +116,12 @@ class ConsoleRewindModal(
 
     #console-rewind-prompts {
         height: auto;
-        max-height: 20;
+        max-height: 12;
         margin: 1 0 0 0;
+    }
+
+    #console-rewind-modal.console-rewind-has-actions #console-rewind-prompts {
+        max-height: 6;
     }
 
     .console-rewind-row {
@@ -135,13 +143,13 @@ class ConsoleRewindModal(
 
     .console-rewind-summary-copy {
         height: auto;
-        margin: 0 1 1 2;
+        margin: 0 1 0 2;
         color: $text-muted;
     }
 
     #console-rewind-summary-disabled {
         height: auto;
-        margin: 0 1 1 2;
+        margin: 0 1 0 2;
         color: $text-warning;
     }
     """
@@ -170,12 +178,13 @@ class ConsoleRewindModal(
         self._has_effective_memory = has_effective_memory
         self._summary_disabled_reason = summary_disabled_reason.strip()
         self._selected: RewindPromptRow | None = None
+        self._selected_index: int | None = None
 
     def compose(self) -> ComposeResult:
         """Build the prompt-row list and an empty actions container."""
         with Vertical(id=MODAL_ID):
             yield Static("Rewind", classes="console-modal-header")
-            with Vertical(id=PROMPTS_CONTAINER_ID):
+            with VerticalScroll(id=PROMPTS_CONTAINER_ID):
                 if not self._prompts:
                     yield Static(EMPTY_PROMPTS_COPY, id=EMPTY_STATIC_ID, markup=False)
                 for index, row in enumerate(self._prompts):
@@ -187,6 +196,46 @@ class ConsoleRewindModal(
                         compact=True,
                     )
             yield Vertical(id=ACTIONS_CONTAINER_ID)
+
+    def on_key(self, event: events.Key) -> None:
+        """Support Up/Down arrow navigation across prompt rows and actions."""
+        if event.key not in ("up", "down"):
+            return
+        rows = list(self.query(f".{ROW_CLASS}"))
+        focused = self.focused
+        if focused in rows:
+            idx = rows.index(focused)
+            next_idx = max(0, min(len(rows) - 1, idx + (-1 if event.key == "up" else 1)))
+            target = rows[next_idx]
+            target.focus()
+            target.scroll_visible(animate=False)
+            event.stop()
+            event.prevent_default()
+            return
+        action_buttons = [
+            button
+            for button in self.query(f"#{ACTIONS_CONTAINER_ID} Button")
+            if not button.disabled
+        ]
+        if focused in action_buttons:
+            idx = action_buttons.index(focused)
+            if event.key == "up" and idx == 0 and self._selected_index is not None:
+                if 0 <= self._selected_index < len(rows):
+                    rows[self._selected_index].focus()
+                    rows[self._selected_index].scroll_visible(animate=False)
+            else:
+                next_idx = max(
+                    0,
+                    min(
+                        len(action_buttons) - 1,
+                        idx + (-1 if event.key == "up" else 1),
+                    ),
+                )
+                target = action_buttons[next_idx]
+                target.focus()
+                target.scroll_visible(animate=False)
+            event.stop()
+            event.prevent_default()
 
     @on(Button.Pressed, f".{ROW_CLASS}")
     async def _row_pressed(self, event: Button.Pressed) -> None:
@@ -200,7 +249,29 @@ class ConsoleRewindModal(
         if index is None or not (0 <= index < len(self._prompts)):
             return
         self._selected = self._prompts[index]
+        self._selected_index = index
         await self._show_actions()
+
+    def _restore_consequence_copy(self, selected: RewindPromptRow) -> str:
+        """Return clear consequence copy for Restore to here."""
+        if selected.later_message_count is not None:
+            count = max(0, selected.later_message_count)
+            noun = "message" if count == 1 else "messages"
+            return (
+                f"Hides {count} later {noun} off-branch (files on disk unchanged) "
+                "and loads this prompt into the composer."
+            )
+        later_turns = self._selected_index or 0
+        if later_turns <= 0:
+            return (
+                "Hides this turn and any reply off-branch (files on disk unchanged) "
+                "and loads this prompt into the composer."
+            )
+        noun = "turn" if later_turns == 1 else "turns"
+        return (
+            f"Hides this turn and {later_turns} later {noun} off-branch "
+            "(files on disk unchanged) and loads this prompt into the composer."
+        )
 
     async def _show_actions(self) -> None:
         """(Re)render the action row for the currently selected prompt.
@@ -211,24 +282,35 @@ class ConsoleRewindModal(
         """
         try:
             actions = self.query_one(f"#{ACTIONS_CONTAINER_ID}", Vertical)
+            modal = self.query_one(f"#{MODAL_ID}", Vertical)
         except NoMatches:
             return
         await actions.remove_children()
         selected = self._selected
         if selected is None:
+            modal.remove_class("console-rewind-has-actions")
             return
+        modal.add_class("console-rewind-has-actions")
         summary_copy = SUMMARY_COST_COPY
         if self._has_effective_memory:
             summary_copy = f"{summary_copy}\n{SUMMARY_REPLACEMENT_COPY}"
+        restore_button = Button(
+            "Restore to here",
+            id=RESTORE_ACTION_ID,
+            variant="primary",
+            compact=True,
+        )
         summarize_up_to = Button(
             "Summarize up to here",
             id=SUMMARIZE_ACTION_ID,
             disabled=bool(self._summary_disabled_reason),
+            compact=True,
         )
         summarize_from = Button(
             "Summarize from here",
             id=SUMMARIZE_FROM_ACTION_ID,
             disabled=bool(self._summary_disabled_reason),
+            compact=True,
         )
         if self._summary_disabled_reason:
             summarize_up_to.tooltip = self._summary_disabled_reason
@@ -239,7 +321,13 @@ class ConsoleRewindModal(
                 id=SELECTED_LABEL_ID,
                 markup=False,
             ),
-            Button("Restore to here", id=RESTORE_ACTION_ID, variant="primary"),
+            restore_button,
+            Static(
+                self._restore_consequence_copy(selected),
+                id=RESTORE_COPY_ID,
+                classes="console-rewind-summary-copy",
+                markup=False,
+            ),
             summarize_up_to,
             Static(
                 summary_copy,
@@ -263,8 +351,12 @@ class ConsoleRewindModal(
                     markup=False,
                 )
             )
-        action_widgets.append(Button("Never mind", id=CANCEL_ACTION_ID))
+        action_widgets.append(
+            Button("Never mind", id=CANCEL_ACTION_ID, compact=True)
+        )
         await actions.mount_all(action_widgets)
+        restore_button.focus()
+        restore_button.scroll_visible(animate=False)
 
     @on(Button.Pressed, f"#{RESTORE_ACTION_ID}")
     def _restore_pressed(self, event: Button.Pressed) -> None:

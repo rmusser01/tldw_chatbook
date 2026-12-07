@@ -182,6 +182,40 @@ ConsoleSettingsModal .console-context-action-row {
     width: $ds-size-32;
 }
 
+/* TASK-45500.6: Chat settings fields follow the Workflows §2.8 input contrast
+   recipe: readable resting placeholder, $ds-active-fg focus edge (clears 3:1
+   where $ds-input-focus-accent fell to 2.19:1 on textual-dark), opaque
+   $tldw-focus-fill without Textual's focus tint, and reversed focus ink for
+   caret/selection so high_contrast_yellow_black never double-tints below AA. */
+ConsoleSettingsModal ConsoleSettingsInput > .input--placeholder {
+    color: $ds-text-placeholder;
+    text-style: none;
+}
+
+ConsoleSettingsModal ConsoleSettingsInput:focus {
+    height: $ds-control-height-compact;
+    min-height: $ds-control-height-compact;
+    border: none;
+    border-left: thick $ds-active-fg;
+    outline: none;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
+    text-style: bold;
+}
+
+ConsoleSettingsModal ConsoleSettingsInput:focus > .input--placeholder {
+    color: $ds-focus-fg;
+    text-style: $ds-text-emphasis;
+}
+
+ConsoleSettingsModal ConsoleSettingsInput:focus > .input--selection,
+ConsoleSettingsModal ConsoleSettingsInput:focus > .input--cursor {
+    background: transparent;
+    color: $ds-focus-fg;
+    text-style: reverse;
+}
+
 /* TASK-33006.1 (spec §6 row grammar): Label (18) | control | Source word |
    help line, each one row (a Static is as tall as its one line of text).
    Source and help read in $ds-text-muted, the readable token the theme
@@ -307,7 +341,7 @@ ConsoleSettingsModal.-conversation-settings-compact #console-settings-actions Bu
 }
 
 .console-settings-disabled-reason {
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     text-style: bold;
 }
 
@@ -377,10 +411,48 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 }
 
 #console-prompt-picker-filter:focus {
-    border: tall $ds-input-focus-accent;
+    border: tall $ds-active-fg;
     outline: none;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
+}
+
+#console-prompt-picker-filter > .input--placeholder,
+#console-system-prompt-name > .input--placeholder,
+#console-switcher-query > .input--placeholder,
+#console-character-search > .input--placeholder,
+#console-scope-picker-text-filter > .input--placeholder,
+#console-scope-picker-tag-search > .input--placeholder {
+    color: $ds-text-placeholder;
+    text-style: none;
+}
+
+#console-prompt-picker-filter:focus > .input--placeholder,
+#console-system-prompt-name:focus > .input--placeholder,
+#console-switcher-query:focus > .input--placeholder,
+#console-character-search:focus > .input--placeholder,
+#console-scope-picker-text-filter:focus > .input--placeholder,
+#console-scope-picker-tag-search:focus > .input--placeholder {
+    color: $ds-focus-fg;
+    text-style: $ds-text-emphasis;
+}
+
+#console-prompt-picker-filter:focus > .input--selection,
+#console-prompt-picker-filter:focus > .input--cursor,
+#console-system-prompt-name:focus > .input--selection,
+#console-system-prompt-name:focus > .input--cursor,
+#console-switcher-query:focus > .input--selection,
+#console-switcher-query:focus > .input--cursor,
+#console-character-search:focus > .input--selection,
+#console-character-search:focus > .input--cursor,
+#console-scope-picker-text-filter:focus > .input--selection,
+#console-scope-picker-text-filter:focus > .input--cursor,
+#console-scope-picker-tag-search:focus > .input--selection,
+#console-scope-picker-tag-search:focus > .input--cursor {
+    background: transparent;
+    color: $ds-focus-fg;
+    text-style: reverse;
 }
 
 #console-prompt-picker-results {
@@ -772,6 +844,9 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 
 #console-switcher-query:focus {
     border-left: thick $ds-active-fg;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
     text-style: bold;
 }
 
@@ -826,6 +901,13 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
     height: $ds-size-3;
     min-height: $ds-size-3;
     max-height: $ds-size-3;
+}
+
+#console-character-search:focus,
+#console-system-prompt-name:focus {
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 .console-character-group,
@@ -963,11 +1045,11 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 }
 
 .console-agent-section-status-done {
-    color: $ds-status-ready;
+    color: $ds-status-ready-readable;
 }
 
 .console-agent-section-status-stuck {
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
 }
 
 .console-agent-section-status-error,
@@ -1159,7 +1241,7 @@ Button.console-inspector-action:disabled {
 }
 
 .console-inspector-section-row-done .console-inspector-section-row-primary {
-    color: $ds-status-ready;
+    color: $ds-status-ready-readable;
 }
 
 /* TASK-31664 (a11y): this text must be READ (a failing-check name), so it
@@ -1180,7 +1262,7 @@ Button.console-inspector-action:disabled {
    tail button floated between two blank lines, "orphaned ~28 lines from its
    data"; flush under the last row makes its owner unambiguous. */
 .console-inspector-section-row-stuck > .console-inspector-section-row-primary {
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
 }
 
 .console-inspector-section-row-cancelled > .console-inspector-section-row-primary {
@@ -1269,7 +1351,7 @@ Button.console-inspector-action:disabled {
     width: $ds-width-fill;
     min-width: $ds-size-0;
     height: $ds-size-1;
-    color: $ds-status-ready;
+    color: $ds-status-ready-readable;
     content-align: left middle;
     padding: $ds-space-0 $ds-space-1;
 }
@@ -1557,8 +1639,10 @@ ChatScreen.-focus #console-workbench-header {
     border: none;
     height: $ds-size-1;
     min-height: $ds-size-1;
-    background: $ds-surface-panel;
-    color: $ds-text-disabled;
+    background: $ds-disabled-bg;
+    color: $ds-text-disabled-readable;
+    opacity: 100%;
+    text-opacity: 100%;
     text-style: none;
 }
 
@@ -1566,8 +1650,10 @@ ChatScreen.-focus #console-workbench-header {
 .console-action-disabled:focus,
 .console-action-disabled:hover:focus {
     border: none;
-    background: $ds-surface-panel;
-    color: $ds-text-disabled;
+    background: $ds-disabled-bg;
+    color: $ds-text-disabled-readable;
+    opacity: 100%;
+    text-opacity: 100%;
     text-style: none;
     outline: none;
 }
@@ -1618,10 +1704,10 @@ ChatScreen.-focus #console-workbench-header {
     text-style: bold;
 }
 
-.console-staged-source-primary-ready { color: $ds-status-ready; }
-.console-staged-source-primary-warning { color: $ds-status-warning; }
-.console-staged-source-primary-listed { color: $ds-status-paused; }  /* TASK-32330: muted tone for listed-not-sent rows */
-.console-staged-source-primary-blocked { color: $ds-status-blocked; }
+.console-staged-source-primary-ready { color: $ds-status-ready-readable; }
+.console-staged-source-primary-warning { color: $ds-status-warning-readable; }
+.console-staged-source-primary-listed { color: $ds-status-warning-readable; }  /* TASK-32330: readable warning tone for listed-not-sent rows */
+.console-staged-source-primary-blocked { color: $ds-status-error-readable; }
 
 .console-staged-source-detail {
     width: $ds-width-full;
@@ -1670,9 +1756,9 @@ ChatScreen.-focus #console-workbench-header {
     color: $ds-text-muted;
 }
 
-.console-staged-source-status.ready { color: $ds-status-ready; }
+.console-staged-source-status.ready { color: $ds-status-ready-readable; }
 .console-staged-source-status.running { color: $ds-status-running; }
-.console-staged-source-status.blocked { color: $ds-status-blocked; }
+.console-staged-source-status.blocked { color: $ds-status-error-readable; }
 
 /* TASK-24608: run-inspector rows carry the same status vocabulary the tray
    above uses, and until now NOTHING in the repo defined any of these -- the
@@ -1685,9 +1771,9 @@ ChatScreen.-focus #console-workbench-header {
    becoming the sole carrier. `muted` is the normalizer's fallback and stays
    at the default row colour deliberately: an unrecognised status must not
    borrow the authority of a measured one. */
-.console-inspector-row-ready { color: $ds-status-ready; }
+.console-inspector-row-ready { color: $ds-status-ready-readable; }
 .console-inspector-row-running { color: $ds-status-running; }
-.console-inspector-row-blocked { color: $ds-status-blocked; }
+.console-inspector-row-blocked { color: $ds-status-error-readable; }
 .console-inspector-row-muted { color: $ds-text-muted; }
 
 /* TASK-24700: the OUTER fold hint ("more sections below") had no rule at all
@@ -1710,7 +1796,7 @@ ChatScreen.-focus #console-workbench-header {
 .console-library-activity-error {
     height: auto;
     min-height: $ds-size-1;
-    color: $ds-status-error;
+    color: $ds-status-error-readable;
 }
 
 .console-library-activity-action,
@@ -1830,7 +1916,7 @@ ChatScreen.-focus #console-workbench-header {
     width: $ds-width-fill;
     min-width: $ds-size-0;
     height: $ds-size-1;
-    color: $ds-status-warning;
+    color: $ds-status-warning-readable;
     text-style: bold;
     text-overflow: ellipsis;
     text-wrap: nowrap;
@@ -1902,10 +1988,11 @@ ChatScreen.-focus #console-workbench-header {
 }
 
 #console-scope-picker-text-filter:focus {
-    border: tall $ds-input-focus-accent;
+    border: tall $ds-active-fg;
     outline: none;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 .console-scope-picker-tag-row {
@@ -1928,10 +2015,11 @@ ChatScreen.-focus #console-workbench-header {
 }
 
 #console-scope-picker-tag-search:focus {
-    border: tall $ds-input-focus-accent;
+    border: tall $ds-active-fg;
     outline: none;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 .console-scope-picker-tag-chip {
@@ -2242,7 +2330,7 @@ WorktreeRecoveryDialog {
 
 .conversation-attention-info { color: $ds-status-info; }
 
-.conversation-attention-ready { color: $ds-status-ready; }
+.conversation-attention-ready { color: $ds-status-ready-readable; }
 
     ConsoleConversationActionMenu .conversation-menu-summary {
         height: $ds-control-height-compact;
@@ -2257,7 +2345,7 @@ WorktreeRecoveryDialog {
     ConsoleWorkspaceTree .conversation-attention-running { color: $ds-status-running; }
     ConsoleWorkspaceTree .conversation-attention-paused { color: $ds-status-paused; }
     ConsoleWorkspaceTree .conversation-attention-info { color: $ds-status-info; }
-    ConsoleWorkspaceTree .conversation-attention-ready { color: $ds-status-ready; }
+    ConsoleWorkspaceTree .conversation-attention-ready { color: $ds-status-ready-readable; }
 
 /* Inspector requires 28 cells for section selection and 60 for readable detail.
    Below 90 cells the same widgets become list/detail with a Back control.
@@ -2290,7 +2378,7 @@ ConsoleConversationInspector #console-inspector-tabs { margin-top: $ds-space-0; 
 ConsoleConversationInspector TabPane { padding: $ds-space-0; }
 ConsoleConversationInspector #console-inspector-next-send-pane { min-height: $ds-size-0; }
 ConsoleConversationInspector #console-inspector-next-send-header { color: $ds-text-muted; }
-ConsoleConversationInspector #console-inspector-next-send-warning { color: $ds-status-warning; }
+ConsoleConversationInspector #console-inspector-next-send-warning { color: $ds-status-warning-readable; }
 ConsoleConversationInspector #console-inspector-project-recovery { height: auto; max-height: $ds-inspector-recovery-max-height; }
 ConsoleConversationInspector #console-inspector-actions,
 ConsoleConversationInspector #console-inspector-next-send-actions { height: $ds-control-height-compact; margin: $ds-space-0; }

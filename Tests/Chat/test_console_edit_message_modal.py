@@ -773,3 +773,118 @@ async def test_thinking_modal_oversized_save_blocked_inline():
         assert result == []
         error = modal.query_one("#console-edit-thinking-error", Static)
         assert "too large" in _static_plain_text(error).lower()
+
+
+# --- TASK-45500.5 (F-07 + F-21): 80x24 clamp, Ctrl+S save, dirty guard ---
+
+
+@pytest.mark.asyncio
+async def test_edit_message_modal_actions_fit_at_80x24():
+    app = _RealBundleModalHost()
+    async with app.run_test(size=(80, 24)) as pilot:
+        modal = ConsoleEditMessageModal(content="Body text", can_resend=True)
+        await app.push_screen(modal)
+        await pilot.pause()
+        await pilot.pause()
+
+        root = modal.query_one("#console-edit-message-modal")
+        assert app.screen.region.contains_region(root.region)
+        for selector in (
+            "#console-edit-message-cancel",
+            "#console-edit-message-save",
+            "#console-edit-message-resend",
+        ):
+            button = modal.query_one(selector, Button)
+            assert app.screen.region.contains_region(button.region), (
+                f"{selector} clipped at 80x24: {button.region!r}"
+            )
+            assert root.content_region.contains_region(button.region)
+
+
+@pytest.mark.asyncio
+async def test_edit_message_modal_ctrl_s_saves_from_textarea():
+    app = _ModalHost()
+    result: list[ConsoleEditResult | None] = []
+    async with app.run_test(size=(80, 24)) as pilot:
+        modal = ConsoleEditMessageModal(content="orig", can_resend=True)
+        await app.push_screen(modal, callback=result.append)
+        await pilot.pause()
+        editor = modal.query_one("#console-edit-message-body", TextArea)
+        editor.text = "saved via shortcut"
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+
+    assert result == [ConsoleEditResult(text="saved via shortcut", resend=False)]
+
+
+@pytest.mark.asyncio
+async def test_edit_message_modal_dirty_guard_confirms_discard():
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    app = _ModalHost()
+    result: list[ConsoleEditResult | None] = []
+    async with app.run_test(size=(80, 24)) as pilot:
+        modal = ConsoleEditMessageModal(content="orig")
+        await app.push_screen(modal, callback=result.append)
+        await pilot.pause()
+        editor = modal.query_one("#console-edit-message-body", TextArea)
+        editor.text = "unsaved draft"
+        await pilot.press("escape")
+        await pilot.pause()
+
+        assert isinstance(app.screen, ConfirmationDialog)
+        # Keep editing returns to the edit modal without discarding.
+        await pilot.click("#cancel-button")
+        await pilot.pause()
+        assert app.screen is modal
+        assert result == []
+
+        # Confirming discard dismisses with None.
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        await pilot.click("#confirm-button")
+        await pilot.pause()
+        await pilot.pause()
+
+    assert result == [None]
+
+
+@pytest.mark.asyncio
+async def test_edit_thinking_modal_ctrl_s_and_dirty_guard():
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    app = _ModalHost()
+    saved: list[ConsoleThinkingEditResult | None] = []
+    async with app.run_test(size=(80, 24)) as pilot:
+        modal = ConsoleEditThinkingModal(text="initial thought")
+        await app.push_screen(modal, callback=saved.append)
+        await pilot.pause()
+        editor = modal.query_one("#console-edit-thinking-body", TextArea)
+        editor.text = "refined thought"
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        await pilot.click("#cancel-button")
+        await pilot.pause()
+        assert app.screen is modal
+
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+
+    assert saved == [ConsoleThinkingEditResult(text="refined thought")]
+
+
+@pytest.mark.asyncio
+async def test_edit_resend_copy_clarifies_branch_and_new_model_reply():
+    app = _ModalHost()
+    async with app.run_test(size=(80, 24)) as pilot:
+        modal = ConsoleEditMessageModal(content="orig", can_resend=True)
+        await app.push_screen(modal)
+        await pilot.pause()
+        context = _static_plain_text(
+            modal.query_one("#console-edit-message-context", Static)
+        ).lower()
+        assert "new model reply" in context
+        assert "branch" in context

@@ -20,7 +20,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.css.query import NoMatches
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.events import Resize
+from textual.events import DescendantFocus, Resize
 from textual.geometry import Size
 from textual.message import Message
 from textual.screen import ModalScreen
@@ -324,6 +324,7 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
         self._filter_progress_pending: tuple[int, int, FilterProgress] | None = None
         self._filter_progress_scheduled = False
         self._pre_filter_tree_state: WorkspaceFilesViewState | None = None
+        self._pending_restored_focus_id: str | None = None
         self._tree_entries: dict[str, Any] = {}
         self._tree_more: dict[str, tuple[tuple[str, ...], DirectoryContinuation]] = {}
         self._directory_request_tokens: dict[tuple[str, ...], int] = {}
@@ -354,7 +355,7 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
                 markup=False,
             )
             yield Static(
-                f"Viewing {self.inspected_workspace_name} · Read-only access",
+                "Preview only (editing disabled here) · Agent access shown per folder below",
                 id="console-workspace-files-contract",
                 markup=False,
             )
@@ -367,9 +368,19 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
                         classes="console-workspace-files-binding",
                         compact=True,
                     )
-            yield Static("Keyword index: checking…", id="console-workspace-files-index-status", classes="h-auto", markup=False)
-            yield Button("Index settings", id="console-workspace-files-index-settings", compact=True,
-                         disabled=self._on_index_settings is None)
+            with Horizontal(id="console-workspace-files-index-row", classes="h-auto"):
+                yield Static(
+                    "Keyword index: checking…",
+                    id="console-workspace-files-index-status",
+                    classes="w-fill h-auto",
+                    markup=False,
+                )
+                yield Button(
+                    "Index settings",
+                    id="console-workspace-files-index-settings",
+                    compact=True,
+                    disabled=self._on_index_settings is None,
+                )
             with Horizontal(id="console-workspace-files-filter-row"):
                 yield Input(placeholder="Filter paths…", id="console-workspace-files-filter")
                 yield Button("Clear", id="console-workspace-files-filter-clear", compact=True)
@@ -389,6 +400,12 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
             with Horizontal(id="console-workspace-files-actions"):
                 yield Button("Back to Console", id="console-workspace-files-back", compact=True)
                 yield Button("Back to files", id="console-workspace-files-back-to-files", compact=True)
+                yield Button(
+                    "Exclude / Include (x)",
+                    id="console-workspace-files-toggle-exclusion",
+                    compact=True,
+                    disabled=True,
+                )
                 yield Button(
                     "Details",
                     id="console-workspace-files-details",
@@ -443,6 +460,7 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
         if self._workspace_files_closing or not self.is_mounted:
             return
         self._sync_binding_buttons()
+        self._sync_exclusion_button()
         self._request_index_status()
         self._sync_status()
         if self._state.selected_binding_id is not None:
@@ -474,6 +492,90 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
         self.set_class(fullscreen, "-fullscreen")
         self.set_class(short, "-short")
         self.set_class(compact and self._state.compact_stage == "viewer", "-viewer-stage")
+        if self.is_mounted:
+            try:
+                filter_input = self.query_one("#console-workspace-files-filter", Input)
+                filter_input.compact = short
+                filter_input.styles.height = 1 if short else None
+            except NoMatches:
+                pass
+            try:
+                index_row = self.query_one("#console-workspace-files-index-row", Horizontal)
+                index_row.styles.height = 1
+                index_row.styles.min_height = 1
+            except NoMatches:
+                pass
+            for compact_row_id in (
+                "#console-workspace-files-binding-row",
+                "#console-workspace-files-actions",
+            ):
+                try:
+                    compact_row = self.query_one(compact_row_id, Horizontal)
+                    compact_row.styles.height = 1
+                    compact_row.styles.min_height = 1
+                except NoMatches:
+                    pass
+            try:
+                toggle_btn = self.query_one("#console-workspace-files-toggle-exclusion", Button)
+                toggle_btn.display = not (compact and self._state.compact_stage == "viewer")
+            except NoMatches:
+                pass
+
+    def _sync_exclusion_button(self) -> None:
+        """Enable Exclude / Include (x) whenever an available binding path is selected."""
+        if not self.is_attached:
+            return
+        try:
+            button = self.query_one("#console-workspace-files-toggle-exclusion", Button)
+        except NoMatches:
+            return
+        binding = self._selected_binding()
+        can_toggle = bool(
+            self._state.selected_tree_parts
+            and binding is not None
+            and binding.scope is not None
+            and binding.available
+        )
+        button.disabled = not can_toggle
+
+    def on_descendant_focus(self, event: DescendantFocus) -> None:
+        """Keep selected_tree_parts aligned with keyboard focus across tree & filter rows."""
+        widget = event.widget
+        if not isinstance(widget, Button):
+            return
+        widget_id = widget.id or ""
+        if self._pending_restored_focus_id is not None:
+            if widget_id == self._pending_restored_focus_id:
+                self._pending_restored_focus_id = None
+                return
+            self._pending_restored_focus_id = None
+        if widget.has_class("console-workspace-files-entry"):
+            entry = self._tree_entries.get(widget_id)
+            if entry is not None:
+                if self._state.selected_tree_parts != entry.raw_parts:
+                    self._state = replace(self._state, selected_tree_parts=entry.raw_parts)
+                for row in self.query(".console-workspace-files-entry"):
+                    row_entry = self._tree_entries.get(row.id or "")
+                    row.set_class(
+                        row_entry is not None and row_entry.raw_parts == entry.raw_parts,
+                        "-selected",
+                    )
+                self._sync_exclusion_button()
+            return
+        if widget.has_class("console-workspace-files-file"):
+            result = self._state.filter_result
+            if result is None:
+                return
+            try:
+                index = int(widget_id.rsplit("-", 1)[-1])
+                file_ref = result.matches[index]
+            except (IndexError, ValueError):
+                return
+            if self._state.selected_tree_parts != file_ref.raw_parts:
+                self._state = replace(self._state, selected_tree_parts=file_ref.raw_parts)
+            for row in self.query(".console-workspace-files-file"):
+                row.set_class(row.id == widget_id, "-selected")
+            self._sync_exclusion_button()
 
     def _binding_for_id(self, binding_id: str | None) -> WorkspaceFilesBinding | None:
         return next((item for item in self._workspace_bindings if item.binding_id == binding_id), None)
@@ -794,35 +896,111 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
         await self._render_viewer()
         self._sync_status()
 
+    def _focused_tree_parts(self, tree: VerticalScroll) -> tuple[bool, tuple[str, ...] | None]:
+        """Capture whether focus sits inside the tree and which path it targets."""
+        focused = self.app.focused
+        if focused is None or (focused is not tree and tree not in focused.ancestors):
+            return False, None
+        focused_id = focused.id or ""
+        if focused_id in self._tree_entries:
+            return True, self._tree_entries[focused_id].raw_parts
+        if (
+            isinstance(focused, Button)
+            and focused.has_class("console-workspace-files-file")
+            and self._state.filter_result is not None
+        ):
+            try:
+                index = int(focused_id.rsplit("-", 1)[-1])
+                return True, self._state.filter_result.matches[index].raw_parts
+            except (IndexError, ValueError):
+                pass
+        return True, self._state.selected_tree_parts
+
+    def _restore_tree_focus(
+        self,
+        tree: VerticalScroll,
+        *,
+        had_tree_focus: bool,
+        target_parts: tuple[str, ...] | None,
+        rows_by_parts: dict[tuple[str, ...], Button],
+    ) -> None:
+        """Restore focus by path key after rebuilding the tree or filtered list."""
+        if not had_tree_focus or self._workspace_files_closing or not self.is_mounted:
+            return
+        selected_parts = self._state.selected_tree_parts
+        if selected_parts is None:
+            tree.focus()
+            return
+        row = rows_by_parts.get(selected_parts) or (
+            rows_by_parts.get(target_parts) if target_parts is not None else None
+        )
+        if row is not None and row.is_mounted:
+            self._pending_restored_focus_id = row.id
+            row.focus(scroll_visible=False)
+            row.scroll_visible(animate=False)
+        else:
+            self._pending_restored_focus_id = None
+            tree.focus()
+
     async def _render_tree(self) -> None:
         if self._workspace_files_closing or not self.is_mounted:
             return
         tree = self.query_one("#console-workspace-files-tree", VerticalScroll)
+        had_tree_focus, focused_parts = self._focused_tree_parts(tree)
         await tree.remove_children()
         if self._workspace_files_closing or not self.is_mounted:
             return
+        binding = self._selected_binding()
+        exclusions = binding.exclusions if binding is not None else ()
         result = self._state.filter_result
         if result is not None:
             if not result.matches:
                 await tree.mount(Static(result.status_copy or "No matching paths.", markup=False))
+                self._restore_tree_focus(
+                    tree,
+                    had_tree_focus=had_tree_focus,
+                    target_parts=focused_parts,
+                    rows_by_parts={},
+                )
+                self._sync_exclusion_button()
                 return
-            await tree.mount_all(
-                Button(Text(item.display_path), id=f"console-workspace-files-filter-result-{index}", classes="console-workspace-files-file", compact=True)
-                for index, item in enumerate(result.matches)
+            filter_rows: list[Button] = []
+            rows_by_parts: dict[tuple[str, ...], Button] = {}
+            for index, item in enumerate(result.matches):
+                label = item.display_path
+                if self._is_excluded("/".join(item.raw_parts), exclusions):
+                    label += " [excluded]"
+                row = Button(
+                    Text(label),
+                    id=f"console-workspace-files-filter-result-{index}",
+                    classes="console-workspace-files-file",
+                    compact=True,
+                )
+                row.set_class(item.raw_parts == self._state.selected_tree_parts, "-selected")
+                filter_rows.append(row)
+                rows_by_parts[item.raw_parts] = row
+            await tree.mount_all(filter_rows)
+            self._restore_tree_focus(
+                tree,
+                had_tree_focus=had_tree_focus,
+                target_parts=focused_parts,
+                rows_by_parts=rows_by_parts,
             )
+            self._sync_exclusion_button()
             return
         page = self._page_for(())
         if page is None:
             await tree.mount(Static("Loading folder…", markup=False))
+            self._sync_exclusion_button()
             return
         if not page.entries:
             await tree.mount(Static(self._state.status_copy, markup=False))
+            self._sync_exclusion_button()
             return
         rows: list[Button] = []
+        rows_by_parts = {}
         self._tree_entries = {}
         self._tree_more = {}
-        binding = self._selected_binding()
-        exclusions = binding.exclusions if binding is not None else ()
 
         def append_page(
             directory_parts: tuple[str, ...], current: DirectoryPage, depth: int
@@ -843,6 +1021,7 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
                 )
                 row.set_class(entry.raw_parts == self._state.selected_tree_parts, "-selected")
                 rows.append(row)
+                rows_by_parts[entry.raw_parts] = row
                 child_page = self._page_for(entry.raw_parts)
                 if entry.is_directory and expanded and child_page is not None:
                     append_page(entry.raw_parts, child_page, depth + 1)
@@ -864,6 +1043,13 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
 
         append_page((), page, 0)
         await tree.mount_all(rows)
+        self._restore_tree_focus(
+            tree,
+            had_tree_focus=had_tree_focus,
+            target_parts=focused_parts,
+            rows_by_parts=rows_by_parts,
+        )
+        self._sync_exclusion_button()
 
     async def _render_viewer(self) -> None:
         if self._workspace_files_closing or not self.is_mounted:
@@ -1089,6 +1275,7 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
             short=self._state.short,
         )
         self._sync_binding_buttons()
+        self._sync_exclusion_button()
         self._request_index_status()
         if binding.available:
             self._request_directory()
@@ -1166,6 +1353,7 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
                 await self._render_tree()
             return
         self._state = replace(self._state, selected_tree_parts=entry.raw_parts)
+        self._sync_exclusion_button()
         self._request_file(FileRef(entry.raw_parts, entry.display_name))
 
     @on(Button.Pressed, ".console-workspace-files-file")
@@ -1176,9 +1364,17 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
             return
         try:
             index = int((event.button.id or "").rsplit("-", 1)[-1])
-            self._request_file(result.matches[index])
+            file_ref = result.matches[index]
         except (IndexError, ValueError):
             return
+        self._state = replace(self._state, selected_tree_parts=file_ref.raw_parts)
+        self._sync_exclusion_button()
+        self._request_file(file_ref)
+
+    @on(Button.Pressed, "#console-workspace-files-toggle-exclusion")
+    async def _toggle_exclusion_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        await self.action_toggle_exclusion()
 
     @on(Button.Pressed, ".console-workspace-files-more")
     def _more_pressed(self, event: Button.Pressed) -> None:
