@@ -421,9 +421,25 @@ async def test_a_screen_suspend_and_resume_drops_a_waiting_submit(tmp_path, monk
         await _wait_for_condition(
             pilot, lambda: host.screen is other, timeout=5.0, message="tab not shown"
         )
+        # ``host.screen`` flips at once, but ScreenSuspend is a queued message:
+        # switching back (and releasing the check) before the screen has run
+        # its suspend handler lets the result land on a not-yet-suspended
+        # screen that looks active, which is no suspend/resume at all.
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._library_screen_suspended,
+            timeout=5.0,
+            message="suspend never delivered",
+        )
         host.switch_screen("library")
         await _wait_for_condition(
             pilot, lambda: host.screen is screen, timeout=5.0, message="tab not resumed"
+        )
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen._library_screen_suspended,
+            timeout=5.0,
+            message="resume never delivered",
         )
         gate.set()
         await _no_submit_for(pilot, submitted, 1.5, "imported after a suspend/resume")

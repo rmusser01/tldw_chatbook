@@ -13572,6 +13572,9 @@ async def test_library_media_durable_mutation_gates_and_refreshes_applied_scope(
                     and controller.freshness == ("stale" if refresh_fails else "fresh")
                     and len(service.search_calls) == initial_searches + 1
                     and len(service.type_calls) == initial_facets + 1
+                    # type_calls is recorded when the facet call STARTS; the
+                    # controller applies its result and clears loading later.
+                    and not controller.facet_loading
                     and (
                         not refresh_fails or bool(screen.query("#library-media-retry"))
                     )
