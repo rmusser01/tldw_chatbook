@@ -518,6 +518,7 @@ class WritingAssistantController:
         self._threads: dict[tuple[str, str | None], list[WritingChatTurn]] = {}
         self._generation = 0
         self._active_stream_key: tuple[str, str | None] | None = None
+        self._pending_turn: tuple[tuple[str, str | None], str, list[str]] | None = None
 
     @staticmethod
     def _thread_key(source: str, scene_id: str | None) -> tuple[str, str | None]:
@@ -546,12 +547,26 @@ class WritingAssistantController:
         )
 
     def get_thread(self, source: str, scene_id: str | None) -> list[WritingChatTurn]:
-        """Return a copy of the ephemeral thread for ``(source, scene_id)``."""
+        """Return a copy of the ephemeral thread for ``(source, scene_id)``.
+
+        Args:
+            source: Writing source key (``"local"`` or ``"server"``).
+            scene_id: Scene identifier, or ``None`` for the scene-less thread.
+
+        Returns:
+            Shallow copy of the committed :class:`WritingChatTurn` sequence for
+            the addressed thread.
+        """
         key = self._thread_key(source, scene_id)
         return list(self._threads.get(key, ()))
 
     def clear_thread(self, source: str, scene_id: str | None) -> None:
-        """Clear the ephemeral thread for ``(source, scene_id)``."""
+        """Clear the ephemeral thread for ``(source, scene_id)``.
+
+        Args:
+            source: Writing source key (``"local"`` or ``"server"``).
+            scene_id: Scene identifier, or ``None`` for the scene-less thread.
+        """
         key = self._thread_key(source, scene_id)
         self._threads.pop(key, None)
         if self._active_stream_key == key:
@@ -561,6 +576,7 @@ class WritingAssistantController:
         """Cancel any active streaming turn."""
         self._generation += 1
         self._active_stream_key = None
+        self._pending_turn = None
         self.backend.cancel()
 
     async def stream_turn(
@@ -592,6 +608,7 @@ class WritingAssistantController:
         self._active_stream_key = key
 
         chunks: list[str] = []
+        self._pending_turn = (key, clean_prompt, chunks)
         stream = self.backend.stream_reply(request)
         try:
             async for chunk in stream:
@@ -609,6 +626,7 @@ class WritingAssistantController:
                     pass
             if self._generation == run_id:
                 self._active_stream_key = None
+                self._pending_turn = None
 
         if self._generation != run_id:
             return
@@ -636,7 +654,15 @@ class WritingAssistantController:
             or str(context.project_title or "").strip()
             or "Untitled Scene"
         )
+        key = self._thread_key(source, context.scene_id)
         thread = self.get_thread(source, context.scene_id)
+        pending = self._pending_turn
+        if pending is not None and pending[0] == key:
+            _pending_key, pending_prompt, pending_chunks = pending
+            thread.append(WritingChatTurn(role="user", content=pending_prompt))
+            partial_reply = "".join(pending_chunks)
+            if partial_reply:
+                thread.append(WritingChatTurn(role="assistant", content=partial_reply))
 
         sections: list[str] = []
         header_lines: list[str] = [f"# {title}"]

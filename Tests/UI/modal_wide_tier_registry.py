@@ -164,6 +164,7 @@ MODAL_WIDE_TIER_SKIPPED_MODULES: dict[str, str] = {
     "UI/Wizards/FirstRunSetupWizard.py": "tiny wizard confirmation",
     "UI/Wizards/first_run_recovery_dialog.py": "recovery dialog (base width 72) -- follow-up wave",
     "UI/stts_profile_library.py": "STTS profile library modals (base caps 64-76) -- follow-up wave",
+    "Widgets/Writing/writing_modals.py": "Writing modals (base caps in screen_feature_writing.tcss) -- follow-up wave",
     "Widgets/workspace_create_modal.py": "workspace create form (base width 72) -- follow-up wave",
     "Widgets/workspace_persona_default.py": "assistant-defaults form (base width 68) -- follow-up wave",
 }

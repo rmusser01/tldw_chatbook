@@ -554,18 +554,22 @@ class SingleFlightSceneSaver:
     def __init__(self, controller: WritingController) -> None:
         self._controller = controller
         self._in_flight_task: asyncio.Task[dict[str, Any] | None] | None = None
-        self._active_scene_id: str | None = None
+        self._active_key: tuple[str, str] | None = None
         self._resave_needed: bool = False
         self._tracked_version: int | None = None
         self._content_provider: Callable[[], str] | None = None
 
-    def mark_dirty(self, scene_id: str) -> None:
-        """Schedule one trailing re-save if a save is currently running for ``scene_id``."""
-        if (
-            self._in_flight_task is not None
-            and not self._in_flight_task.done()
-            and self._active_scene_id == scene_id
-        ):
+    def mark_dirty(self, scene_id: str, *, source: str | None = None) -> None:
+        """Schedule one trailing re-save if a save is currently running for ``(source, scene_id)``."""
+        if self._in_flight_task is None or self._in_flight_task.done():
+            return
+        if self._active_key is None:
+            return
+        if source is not None:
+            matches = self._active_key == (source, scene_id)
+        else:
+            matches = self._active_key[1] == scene_id
+        if matches:
             self._resave_needed = True
 
     async def flush(
@@ -576,11 +580,27 @@ class SingleFlightSceneSaver:
         *,
         expected_version: int | None = None,
     ) -> dict[str, Any] | None:
-        """Save the latest scene content, coalescing edits arriving mid-flight."""
+        """Save the latest scene content, coalescing edits arriving mid-flight.
+
+        Args:
+            source: Writing backend source key (``"local"`` or ``"server"``).
+            scene_id: Target scene identifier to persist.
+            content_provider: Zero-argument callable returning the latest scene
+                Markdown text; invoked on the event loop immediately before each
+                save attempt (including coalesced trailing re-saves).
+            expected_version: Optional optimistic-concurrency version for the
+                first save attempt when starting a new in-flight loop.
+
+        Returns:
+            The latest saved scene record returned by ``save_scene``, or
+            ``None`` if no save attempt ran (for example, when the provider was
+            cleared before execution).
+        """
+        key = (source, scene_id)
         while (
             self._in_flight_task is not None
             and not self._in_flight_task.done()
-            and self._active_scene_id != scene_id
+            and self._active_key != key
         ):
             try:
                 await asyncio.shield(self._in_flight_task)
@@ -590,13 +610,13 @@ class SingleFlightSceneSaver:
         if (
             self._in_flight_task is not None
             and not self._in_flight_task.done()
-            and self._active_scene_id == scene_id
+            and self._active_key == key
         ):
             self._content_provider = content_provider
             self._resave_needed = True
             return await asyncio.shield(self._in_flight_task)
 
-        self._active_scene_id = scene_id
+        self._active_key = key
         self._resave_needed = False
         self._tracked_version = expected_version
         self._content_provider = content_provider
@@ -637,6 +657,6 @@ class SingleFlightSceneSaver:
             return last_saved
         finally:
             self._in_flight_task = None
-            self._active_scene_id = None
+            self._active_key = None
             self._resave_needed = False
             self._content_provider = None

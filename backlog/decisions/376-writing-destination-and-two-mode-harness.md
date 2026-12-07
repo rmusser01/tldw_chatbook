@@ -1,7 +1,8 @@
-# ADR-360: Top-level Writing destination (`f10`) and two-mode harness
+# ADR-376: Top-level Writing destination (`f10`) and two-mode harness
 
 Status: Accepted
 Date: 2026-12-04
+Renumbering-Provenance: Originally drafted as ADR-360; renumbered to ADR-376 under the 2026-10-25 oldest-Date ownership rule because ADR-360 belongs to 360-beautifulsoup4-core-dependency.md.
 Amends: [ADR-071](071-focus-mode-chrome-free-console.md) (screen-local `ctrl+shift+f` hook on `WritingScreen`)
 Related Spec: [Writing Harness Screen — Distractionless Two-Mode Authoring Design](../../Docs/superpowers/specs/2026-12-04-writing-harness-screen-design.md)
 Related Plan: [Writing Harness Screen Implementation Plan](../../Docs/superpowers/plans/2026-12-04-writing-harness-screen.md)

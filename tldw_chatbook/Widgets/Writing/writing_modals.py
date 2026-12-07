@@ -252,18 +252,41 @@ class WritingMetadataModal(SafeModalDismissMixin, ModalScreen[dict[str, Any] | N
         Binding("escape", "request_safe_cancel", "Cancel", show=False),
     ]
 
+    _PROJECT_STATUS_CHOICES: tuple[str, ...] = (
+        "draft",
+        "outlining",
+        "writing",
+        "revising",
+        "complete",
+        "archived",
+    )
+    _ITEM_STATUS_CHOICES: tuple[str, ...] = (
+        "outline",
+        "draft",
+        "revising",
+        "final",
+    )
+
     def __init__(
         self,
         entity_kind: str,
         title: str,
         synopsis: str | None = None,
         status: str | None = None,
+        *,
+        source: str = "local",
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self.add_class("writing-modal")
         self.entity_kind = str(entity_kind or "scene").strip().lower()
+        self._source = str(source or "local").strip().lower() or "local"
         self._supports_status = self.entity_kind != "manuscript"
+        self._allowed_statuses: tuple[str, ...] = (
+            self._PROJECT_STATUS_CHOICES
+            if self.entity_kind == "project"
+            else self._ITEM_STATUS_CHOICES
+        )
         self._initial_title = str(title or "")
         self._initial_synopsis = str(synopsis or "")
         self._initial_status = str(status or "draft") if self._supports_status else ""
@@ -297,7 +320,7 @@ class WritingMetadataModal(SafeModalDismissMixin, ModalScreen[dict[str, Any] | N
                     )
                     yield Input(
                         value=self._initial_status,
-                        placeholder="draft / in_progress / revised / final",
+                        placeholder=" / ".join(self._allowed_statuses),
                         id="writing-metadata-status",
                     )
                 yield Static("", id="writing-metadata-error", markup=False)
@@ -366,11 +389,22 @@ class WritingMetadataModal(SafeModalDismissMixin, ModalScreen[dict[str, Any] | N
             "synopsis": synopsis_area.text.strip(),
         }
         if self._supports_status:
+            status_input: Input | None = None
             try:
-                status_value = self.query_one("#writing-metadata-status", Input).value
+                status_input = self.query_one("#writing-metadata-status", Input)
+                status_value = status_input.value
             except NoMatches:
                 status_value = self._initial_status
-            payload["status"] = status_value.strip() or "draft"
+            clean_status = status_value.strip().lower() or "draft"
+            if self._source == "server" and clean_status not in self._allowed_statuses:
+                allowed_list = ", ".join(self._allowed_statuses)
+                self._show_error(
+                    f"Unsupported server status {clean_status!r}. Allowed: {allowed_list}."
+                )
+                if status_input is not None:
+                    status_input.focus()
+                return
+            payload["status"] = clean_status
 
         self._show_error("")
         self.dismiss_safe_once(payload)
