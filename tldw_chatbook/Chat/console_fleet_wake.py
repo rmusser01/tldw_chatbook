@@ -1412,6 +1412,7 @@ class ConsoleFleetWakeCoordinator:
         self, watcher, authorization, returned, conversation_id, session_id, slot_token
     ):
         if watcher is not None:
+            watcher.cancel()  # Already cancelled by _deliver; a no-op then.
             await asyncio.gather(watcher, return_exceptions=True)
         try:
             if authorization is not None:
