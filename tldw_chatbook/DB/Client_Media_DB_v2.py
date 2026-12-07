@@ -2828,19 +2828,16 @@ class MediaDatabase:
             if library_summary
             else broad_select_parts
         )
-        excerpt_params = []
-        if rag_evidence and fts_match_query:
+        excerpt_params: list[Any] = []
+        rag_evidence_active = bool(
+            rag_evidence and not library_summary and isinstance(fts_match_query, str) and fts_match_query.strip()
+        )
+        if rag_evidence_active:
             # Keep an author/title-only hit browsable without citing an unrelated
             # paragraph. The FTS snippet is centered on a body match, even late
-            # in a long document. Empty highlights leave untrusted text plain.
-            base_select_parts = [
-                "m.id",
-                "m.title",
-                "m.type",
-                "(SELECT substr(snippet(media_fts, 1, '', '', ' … ', 36), 1, 600) "
-                "FROM media_fts WHERE rowid = m.id AND media_fts MATCH ?) AS matched_excerpt",
-            ]
-            excerpt_params = [f"content : ({fts_match_query})"]
+            # in a long document, and computed only on the bounded page below.
+            base_select_parts = ["m.id", "m.title", "m.type"]
+            excerpt_params = [f"content : ({fts_match_query.strip()})"]
         # No DISTINCT needed here: every JOIN this builder can emit is 1:1
         # (the single possible join is `media_fts fts ON fts.rowid = m.id`;
         # media_fts is external-content FTS5 with content_rowid='id', so its
@@ -3278,6 +3275,14 @@ class MediaDatabase:
             f"{final_select_stmt} {base_from} {join_clause} {where_clause} "
             f"{order_by_clause_str} LIMIT ? OFFSET ?"
         )
+        if rag_evidence_active:
+            # Evaluate FTS5 snippet() only on the winning page rows, mirroring ChaChaNotes_DB.
+            results_sql = (
+                "SELECT hits.*, "
+                "(SELECT substr(snippet(media_fts, 1, '', '', ' … ', 36), 1, 600) "
+                "FROM media_fts WHERE rowid = hits.id AND media_fts MATCH ?) "
+                f"AS matched_excerpt FROM ({results_sql}) AS hits"
+            )
         try:
             with self.transaction() as connection:
                 count_row = connection.execute(count_sql, tuple(params)).fetchone()

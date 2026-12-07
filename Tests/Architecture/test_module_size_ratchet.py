@@ -1292,7 +1292,8 @@ _BUDGETS: dict[str, int] = {
     # 93a831b28e): 22,898 -> 22,955, dev's exact measurement.
     # 2026-12-06, dec02-batch-2: 22,955 -> 22,982 (+27 lines for scalar
     # export counts and batched research note keyword queries).
-    "tldw_chatbook/DB/ChaChaNotes_DB.py": 22982,
+    # 2026-12-07, PR #3890 (RAG keyword search snippet projection): +10 -> 22,992.
+    "tldw_chatbook/DB/ChaChaNotes_DB.py": 22992,
     # TASK-39147: the rebased report reader and workflow migrations cross 4000.
     # 2026-11-12, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
@@ -1508,7 +1509,8 @@ _BUDGETS: dict[str, int] = {
     # dev's 9,534 plus TASK-39118's +22.
     # 2026-11-06, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
-    "tldw_chatbook/DB/Client_Media_DB_v2.py": 9586,
+    # 2026-12-07, PR #3890 (RAG keyword bounded page excerpt subquery): +19 -> 9,605.
+    "tldw_chatbook/DB/Client_Media_DB_v2.py": 9605,
     # TASK-37270: bounded template reads moved to local_reasoning_metadata.
     # 2026-10-29, TASK-33622.6 (owner decision: raise with a dated comment):
     # 8747 -> 8763 (+16). The flat Conversations lane filters its rows and
@@ -1672,7 +1674,8 @@ _BUDGETS: dict[str, int] = {
     # run_owned_db_call so the worker handle retires: 7012 + 6 = 7018.
     "tldw_chatbook/UI/Console_Modules/session.py": 6980,
     "tldw_chatbook/DB/Subscriptions_DB.py": 6996,
-    "tldw_chatbook/Media/local_media_reading_service.py": 6839,
+    # 2026-12-07, PR #3890 (RAG keyword evidence plumbing): +10 -> 6,849.
+    "tldw_chatbook/Media/local_media_reading_service.py": 6849,
     # 2026-10-31: re-measured after rebasing onto dev 198eca8b93 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 6686 -> 6701.
     # 2026-10-31: re-measured after rebasing onto dev 4d6764b132 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 6751 -> 6766.
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.

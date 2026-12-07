@@ -1571,13 +1571,14 @@ class LibraryRagResultRow:
         # from -- and `snippet` -- the escaped Console-handoff/evidence-bundle
         # value -- are derived from the exact same processed text, just with
         # escaping applied (or not) as the very last step for each.
-        snippet_collapsed = _sanitize_display_text(
+        snippet_sanitized = _sanitize_display_text(
             values.get("snippet") or values.get("text") or values.get("content"),
-            "No snippet available.",
+            "",
             max_length=LIBRARY_RAG_SNIPPET_MAX_LENGTH,
             preserve_newlines=True,
             escape=False,
         )
+        snippet_collapsed = snippet_sanitized or "No snippet available."
         snippet_plain = _unescape_and_rescrub(snippet_collapsed)
         snippet = escape_markup(snippet_plain)
         citations = tuple(
@@ -1591,6 +1592,12 @@ class LibraryRagResultRow:
         for key in LIBRARY_RAG_PROVENANCE_KEYS:
             if key in values and key not in provenance:
                 provenance[key] = values[key]
+        if (
+            not snippet_sanitized
+            and str(provenance.get("evidence_status") or "").strip().lower()
+            == "available"
+        ):
+            provenance["evidence_status"] = "missing"
         result_id = _result_id(source_id, chunk_id, title)
         # Score-kind resolution reads the ORIGINAL `provenance_value` and
         # engine `metadata` blocks, not the sanitized `provenance` copy

@@ -430,11 +430,17 @@ def build_library_rag_evidence_bundle(
             _result_value(result, "snippet"),
             max_length=LIBRARY_RAG_PAYLOAD_SNIPPET_MAX_LENGTH,
         )
-        if (
+        raw_evidence_status = (
+            str(_result_or_provenance_value(result, "evidence_status") or "")
+            .strip()
+            .lower()
+        )
+        downgraded_empty_evidence = (
             status == "available"
             and not snippet
-            and _result_or_provenance_value(result, "evidence_status") == "available"
-        ):
+            and raw_evidence_status == "available"
+        )
+        if downgraded_empty_evidence:
             status = "missing"
         target_id = _library_rag_target_id(
             source_authority=source_authority,
@@ -460,6 +466,8 @@ def build_library_rag_evidence_bundle(
             "active_context_eligible": active_context_eligible,
             "eligibility_reason": eligibility_reason,
         }
+        if downgraded_empty_evidence:
+            metadata["evidence_status"] = status
         references.append(
             EvidenceReference(
                 evidence_id=f"S{index}",

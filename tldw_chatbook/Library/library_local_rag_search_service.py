@@ -1787,7 +1787,8 @@ def _note_row(item: Mapping[str, Any]) -> dict[str, Any]:
 
 def _media_row(item: Mapping[str, Any]) -> dict[str, Any]:
     media_type = item.get("media_type") or "media"
-    excerpt = item.get("matched_excerpt") or ""
+    raw_excerpt = item.get("matched_excerpt")
+    excerpt = raw_excerpt.strip() if isinstance(raw_excerpt, str) else ""
     return {
         "source_id": str(item.get("source_id") or item.get("id") or ""),
         "chunk_id": "",
@@ -1799,7 +1800,8 @@ def _media_row(item: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _conversation_row(item: Mapping[str, Any]) -> dict[str, Any]:
-    excerpt = item.get("matched_excerpt") or ""
+    raw_excerpt = item.get("matched_excerpt")
+    excerpt = raw_excerpt.strip() if isinstance(raw_excerpt, str) else ""
     try:
         message_count = int(item.get("message_count") or 0)
     except (TypeError, ValueError):
