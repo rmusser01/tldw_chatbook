@@ -25,7 +25,7 @@ from tldw_chatbook.config import coerce_bool_setting, get_cli_setting
 from tldw_chatbook.runtime_policy.types import RuntimeSourceState
 from tldw_chatbook.Utils.filesystem_identity import DirectoryChain
 
-from .activation import action_guard, guarded, server_branch_guard
+from .activation import action_guard, guarded, server_branch_guard, tool_guarded, tool_io
 from .execution_log import (
     KILL_SWITCH_DENIED_DECISION,
     POLICY_DENIED_DECISION,
@@ -2682,7 +2682,7 @@ class UnifiedMCPControlPlaneService:
                 "MCP bridge audit start failed (exception_type={})", type(exc).__name__
             )
 
-    @guarded
+    @tool_guarded
     @producer_call
     async def execute_hub_tool_result(
         self,
@@ -2713,7 +2713,7 @@ class UnifiedMCPControlPlaneService:
             _typed_result=True,
         )
 
-    @guarded
+    @tool_guarded
     @producer_call
     async def execute_hub_tool(
         self,
@@ -2792,11 +2792,10 @@ class UnifiedMCPControlPlaneService:
                 if _typed_result and callable(typed_call)
                 else self.local_service.execute_external_tool
             )
-            coro = external_call(profile_id, normalized_tool_name, normalized_arguments)
+            call_args = (profile_id, normalized_tool_name, normalized_arguments)
         elif normalized_key.startswith("builtin:"):
-            coro = self.local_service.execute_tool(
-                normalized_tool_name, normalized_arguments
-            )
+            external_call = self.local_service.execute_tool
+            call_args = (normalized_tool_name, normalized_arguments)
         else:
             # task-2539: typed, not a bare `ValueError` -- see
             # `MCPServerSourceDisplayOnlyError`'s own docstring for why.
@@ -2805,18 +2804,18 @@ class UnifiedMCPControlPlaneService:
         timeout = (
             timeout_seconds
             if timeout_seconds is not None
-            else self._tool_call_timeout()
+            else await tool_io(self._tool_call_timeout)
         )
         started = time.monotonic()
         observation = current_dispatch()
         try:
             with observe_dispatch(observation):
                 async with asyncio.timeout(timeout):
-                    result = await coro
+                    result = await external_call(*call_args)
         except asyncio.TimeoutError:
             duration_ms = int((time.monotonic() - started) * 1000)
             message = f"Timed out after {timeout:.0f}s"
-            self._record_tool_execution(
+            await tool_io(self._record_tool_execution,
                 normalized_key,
                 normalized_tool_name,
                 ok=False,
@@ -2839,7 +2838,8 @@ class UnifiedMCPControlPlaneService:
         except asyncio.CancelledError:
             if initiator == "test":
                 duration_ms = int((time.monotonic() - started) * 1000)
-                self._record_tool_execution(
+                await tool_io(
+                    self._record_tool_execution,
                     normalized_key,
                     normalized_tool_name,
                     ok=False,
@@ -2886,7 +2886,7 @@ class UnifiedMCPControlPlaneService:
             # reference the unrelated `runtime_policy` engine's
             # `PolicyDeniedError`. "governance_denied" mirrors this
             # exception's own name (`MCPGovernanceDenied`) instead.
-            self._record_tool_execution(
+            await tool_io(self._record_tool_execution,
                 normalized_key,
                 normalized_tool_name,
                 ok=False,
@@ -2919,7 +2919,7 @@ class UnifiedMCPControlPlaneService:
                 )
             except (TypeError, ValueError):
                 status_code = None
-            self._record_tool_execution(
+            await tool_io(self._record_tool_execution,
                 normalized_key,
                 normalized_tool_name,
                 ok=False,
@@ -2944,7 +2944,7 @@ class UnifiedMCPControlPlaneService:
         failed = isinstance(result, MCPToolResult) and (
             result.is_error or result.transport_error is not None
         )
-        self._record_tool_execution(
+        await tool_io(self._record_tool_execution,
             normalized_key,
             normalized_tool_name,
             ok=not failed,
@@ -2971,7 +2971,7 @@ class UnifiedMCPControlPlaneService:
         )
         return result
 
-    @guarded
+    @tool_guarded
     @producer_call
     async def test_hub_tool(
         self,
@@ -3024,7 +3024,7 @@ class UnifiedMCPControlPlaneService:
             arguments,
             initiator="test",
             decision=decision,
-            timeout_seconds=self._lifecycle_timeout(),
+            timeout_seconds=await tool_io(self._lifecycle_timeout),
             registered_argument_names=registered_argument_names,
         )
 
@@ -5074,7 +5074,7 @@ class UnifiedMCPControlPlaneService:
             # share one type the same way they already share one message.
             raise RawToolCallRefusedError(_RAW_TOOL_CALL_REFUSED_MESSAGE)
 
-    @guarded
+    @tool_guarded
     @producer_call
     async def execute_advanced_tool(
         self, tool_name: str, arguments: dict[str, Any] | None = None
@@ -5151,7 +5151,7 @@ class UnifiedMCPControlPlaneService:
         normalized_tool_name = str(tool_name or "").strip()
         normalized_arguments = dict(arguments or {})
         try:
-            state = self.gate_tool_test_by_key(BUILTIN_SERVER_KEY, normalized_tool_name)
+            state = await tool_io(self.gate_tool_test_by_key, BUILTIN_SERVER_KEY, normalized_tool_name)
         except Exception as exc:
             logger.warning(
                 "MCP advanced tool.execute gate check failed for {}; failing closed: {}",
@@ -5224,7 +5224,8 @@ class UnifiedMCPControlPlaneService:
             # already the honest distinction; the DECISION column now makes
             # it too. A genuine Off is "Blocked (Off)"; a gate that raised
             # resolved nothing, so nobody -- user or policy -- decided.
-            self.record_tool_decision(
+            await tool_io(
+                self.record_tool_decision,
                 BUILTIN_SERVER_KEY,
                 normalized_tool_name,
                 decision=(
@@ -5246,7 +5247,7 @@ class UnifiedMCPControlPlaneService:
             normalized_arguments,
             initiator="test",
             decision="allowed" if state.state == "allow" else "approved",
-            timeout_seconds=self._lifecycle_timeout(),
+            timeout_seconds=await tool_io(self._lifecycle_timeout),
         )
 
     # ---- Chat bridge seam (Phase 5) -------------------------------------

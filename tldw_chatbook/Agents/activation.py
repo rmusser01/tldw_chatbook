@@ -141,6 +141,13 @@ def sources_changed(captured: tuple, service: object = None) -> bool:
         service: The service the capture observed when this task holds no
             admission (as for ``captured_sources``).
     """
+    # A hook's transport task checks its original sources while the native
+    # worker holds their leases. Only the issuing task may compare that set.
+    mcp = sys.modules.get("tldw_chatbook.MCP.activation")
+    if service is None and _guard.context.get() is None and mcp is not None:
+        observed = mcp.tool_worker_sources(_guard)
+        if observed is not None:
+            return set(observed) != set(captured)
     return set(_guard.captured_sources(service)) != set(captured)
 
 
