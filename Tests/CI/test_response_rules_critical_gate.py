@@ -18,12 +18,13 @@ SELECTION = {
         # node runs with its whole file in dreams-tracking instead.
         "Tests/Chat/test_console_voice_pair_persistence.py::test_voice_promotion_response_rule_residue_refuses_without_mutation",
         "Tests/DB/test_private_sqlite_inventory.py::test_response_rule_import_dispatch_is_exact_and_validated",
-    ],
-    "restore": [
         "Tests/Backup_Recovery/test_response_rules_restore.py::test_every_accepted_v80_catalog_migrates_to_its_exact_current_variant",
         "Tests/Backup_Recovery/test_response_rules_restore.py::test_restricted_import_preparation_disables_only_qualified_selected_payload",
         "Tests/Backup_Recovery/test_response_rules_restore.py::test_restricted_historical_restore_migrates_only_disposable_copy[76]",
     ],
+    # TASK-33621.245 (round 33): the three restore nodes run in the sandboxed
+    # profile now (listed above); the restore step carries no response-rule target.
+    "restore": [],
     "admission-sensitive": [
         "Tests/Chat/test_response_rules_trace_admission.py",
         "Tests/Chat/test_response_rules_goal_intersection.py",
@@ -48,11 +49,8 @@ SELECTION = {
 INHERITED = {
     "Run the restore Console P0 regression tests": [
         "pytest",
-        # TASK-34100.16.1 (round-24 port): the registered-root file, on no
-        # lane before, rides this profile's headroom.
-        "Tests/Backup_Recovery/test_registered_root_removed.py",
-        # TASK-42560 (round 27): the traced actions file (bootstrap_profile),
-        # last, after the sandboxed targets, on the same headroom.
+        # TASK-42560 (round 27) / TASK-33621.245 (round 33): the traced actions
+        # file (bootstrap_profile), now the sole target in the restore profile.
         "Tests/Chat/test_console_trace_action_calls.py",
         # TASK-43740: its functions the traced profile runs.
         "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_an_action_is_traced_and_so_is_the_next_message",
@@ -62,8 +60,9 @@ INHERITED = {
         "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_keeps_the_next_messages_captured",
         "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_refused_unless_every_earlier_call_failed",
         "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_proved_by_every_call_its_turn_sent_before_it",
-        # TASK-42656 (round 30 review): the default-config send file, last.
-        "Tests/Chat/test_console_default_send_capture.py",
+        # TASK-33621.245 (round 33): two more functions for the traced profile.
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_an_action_after_a_skipped_failed_reply_in_other_shapes",
+        "--deselect=Tests/Chat/test_console_trace_action_calls.py::test_a_retry_of_a_failed_turn_is_traced_and_so_are_the_next_messages",
         "--timeout=180",
         "--tb=short",
     ],
@@ -83,6 +82,8 @@ INHERITED = {
         "Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_keeps_the_next_messages_captured",
         "Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_refused_unless_every_earlier_call_failed",
         "Tests/Chat/test_console_trace_action_calls.py::test_a_recovered_retry_is_proved_by_every_call_its_turn_sent_before_it",
+        "Tests/Chat/test_console_trace_action_calls.py::test_an_action_after_a_skipped_failed_reply_in_other_shapes",
+        "Tests/Chat/test_console_trace_action_calls.py::test_a_retry_of_a_failed_turn_is_traced_and_so_are_the_next_messages",
         # Round 30 review: the prompt mix-in retry file, whole, last.
         "Tests/Chat/test_console_prompt_mixin_retry.py",
         "--timeout=180",
@@ -118,9 +119,15 @@ INHERITED = {
         "Tests/Chat/test_console_trace_chained_replacement.py",
         # TASK-42656 (round 30 review): the async MCP snapshot file, sandboxed.
         "Tests/Chat/test_console_async_mcp_snapshot.py",
+        # TASK-33621.245 (round 33): from the restore profile; the response-rules
+        # restore nodes are the step's added targets above.
+        "Tests/Backup_Recovery/test_registered_root_removed.py",
         # TASK-43750 (round 31): Tests/DB is bootstrap_profile by the conftest's
         # directory rule, so its targets follow the sandboxed ones.
         "Tests/DB/test_chachanotes_v74_auxiliary_failure_reason.py",
+        # TASK-33621.245 (round 33): the default-config send file, from the
+        # restore profile (bootstrap_profile, so after the sandboxed targets).
+        "Tests/Chat/test_console_default_send_capture.py",
         # TASK-33621.6 / .70 (round 29): the mounted trace-recovery file,
         # bootstrap_profile and last, after the sandboxed targets. Its mix-in and
         # durable node sets run with their whole files in dreams-boundary

@@ -48,6 +48,10 @@ DISPATCH_RECOVERY_TARGETS = (
     "Tests/Chat/test_console_dispatch_recovery.py",
     "Tests/Chat/test_console_dispatch_recovery_relaunch.py",
     "Tests/Chat/test_console_dispatch_recovery_fix_round1.py",
+    # TASK-45318 (round 33).
+    "Tests/Chat/test_console_dispatch_recovery_fix_round2.py",
+    "Tests/Chat/test_console_dispatch_recovery_fix_round3.py",
+    "Tests/Chat/test_console_dispatch_recovery_fix_round4.py",
 )
 FAST_LANE_TARGETS = (
     "Tests/CI",
@@ -532,7 +536,7 @@ DREAMS_TRACKING_TARGET = "Tests/Dreams/test_track_service.py"
 DREAMS_TRACKING_RIDERS = (
     # TASK-34100.16.1 (round-24 port): Backup_Recovery files it extends that
     # ran on no lane (its registered-root file runs in console-p0-gate's
-    # restore profile). Sandboxed and reading config in-process, so before
+    # sandboxed profile). Sandboxed and reading config in-process, so before
     # Tool_Packs; and before the Workspaces riders, because the create-handler
     # and reconcile files each leave a storage lease a backup's local pause
     # cannot drain, which fails the finite-retirement file's drain checks when
@@ -605,6 +609,14 @@ DREAMS_TRACKING_RIDERS = (
     # TASK-42468: bootstrap_profile, so after Tool_Packs (nothing sandboxed
     # may follow it).
     "Tests/Backup_Recovery/test_character_presentation_cadence.py",
+    # TASK-33621.245 / TASK-45304 (round 33): four bootstrap_profile files that
+    # ran on no PR lane (the Console trace skip file, the hook handoff and
+    # change-review ownership files, and the worktree activity file with one
+    # marked node), so after Tool_Packs.
+    "Tests/Chat/test_console_trace_compacted_and_deleted_skips.py",
+    "Tests/Chat/test_native_legacy_hook_handoff.py",
+    "Tests/Workspaces/test_native_change_review_ownership.py",
+    "Tests/Workspaces/test_worktree_activity.py",
 )
 #: TASK-42191's C7 nodes, the only bootstrap_profile tests in Tests/Tool_Packs.
 TOOL_PACKS_BOOTSTRAP_NODES = (
@@ -1057,6 +1069,9 @@ BACKUP_BINDING_SUITE_TARGETS = (
     "Tests/Backup_Recovery/test_first_replacement_binding.py",
     "Tests/Backup_Recovery/test_first_user_data_binding.py",
     "Tests/Backup_Recovery/test_legacy_chat_context_roundtrip.py",
+    # TASK-45318 (round 33): child-process backup files, on no lane before.
+    "Tests/Backup_Recovery/test_first_note_backup.py",
+    "Tests/ProductionApp/test_backup_restore_composition.py",
 )
 #: Deselected from the owner-suite step. TASK-41116 re-admitted every node
 #: once red there; these two (green, about 2.5 and 5 min each) run in
@@ -1922,15 +1937,16 @@ def test_managed_native_hook_events_report_requires_both_suites_executed(
 @pytest.mark.parametrize(
     ("results", "accepted"),
     [
-        ((("a", ""), ("b", ""), ("c", "")), True),
+        ((("a", ""), ("b", ""), ("c", ""), ("d", ""), ("e", ""), ("f", "")), True),
         ((), False),
         ((("a", ""), ("b", "")), False),
-        ((("a", ""), ("b", ""), ("c", "<skipped/>")), False),
-        ((("a", "<failure/>"), ("b", ""), ("c", "")), False),
-        ((("a", ""), ("b", "<error/>"), ("c", "")), False),
+        ((("a", ""), ("b", ""), ("c", ""), ("d", ""), ("e", "")), False),
+        ((("a", ""), ("b", ""), ("c", "<skipped/>"), ("d", ""), ("e", ""), ("f", "")), False),
+        ((("a", "<failure/>"), ("b", ""), ("c", ""), ("d", ""), ("e", ""), ("f", "")), False),
+        ((("a", ""), ("b", "<error/>"), ("c", ""), ("d", ""), ("e", ""), ("f", "")), False),
     ],
 )
-def test_dispatch_recovery_report_requires_all_three_files_executed(
+def test_dispatch_recovery_report_requires_all_six_files_executed(
     tmp_path, monkeypatch, results, accepted
 ) -> None:
     """TASK-33621.236: a file that did not run, or a skipped case, fails the job."""
@@ -1942,6 +1958,9 @@ def test_dispatch_recovery_report_requires_all_three_files_executed(
         "a": "test_console_dispatch_recovery",
         "b": "test_console_dispatch_recovery_relaunch",
         "c": "test_console_dispatch_recovery_fix_round1",
+        "d": "test_console_dispatch_recovery_fix_round2",
+        "e": "test_console_dispatch_recovery_fix_round3",
+        "f": "test_console_dispatch_recovery_fix_round4",
     }
     cases = "".join(
         f'<testcase classname="Tests.Chat.{modules[suite]}" name="case-{index}">'
