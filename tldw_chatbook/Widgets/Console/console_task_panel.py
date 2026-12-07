@@ -100,9 +100,14 @@ class ConsoleTaskPanel(Vertical):
         height: 1;
         text-style: bold;
     }
-    ConsoleTaskPanel > #console-task-panel-header:hover,
-    ConsoleTaskPanel > #console-task-panel-header:focus {
+    ConsoleTaskPanel > #console-task-panel-header:hover {
         background: $boost;
+    }
+    ConsoleTaskPanel > #console-task-panel-header:focus {
+        outline: none;
+        background: $ds-focus-bg;
+        color: $ds-focus-fg;
+        text-style: bold underline;
     }
     ConsoleTaskPanel > #console-task-panel-body {
         height: auto;
