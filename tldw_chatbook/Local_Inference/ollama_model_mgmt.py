@@ -10,6 +10,7 @@
 # Ollama Management API Calls
 #######################################################################################################################
 import logging
+from contextlib import closing
 import json as json_parser
 import time
 from typing import Optional, Callable, Tuple, Any, Dict
@@ -80,6 +81,7 @@ def _ollama_request(
     base_url: str,
     endpoint: str,
     stream_log_callback: Optional[Callable[[str], None]] = None,
+    require_terminal_success: bool = False,
     **kwargs: Any,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """Make one Ollama API request with metadata-only failure diagnostics."""
@@ -117,58 +119,60 @@ def _ollama_request(
                 **kwargs,
             )
             if stream_log_callback:
-                last_line_json: Optional[Dict[str, Any]] = None
-                stream_error = False
-                if response.status_code >= 400:
-                    stream_log_callback(
-                        f"Ollama operation failed (status={response.status_code}).\n"
-                    )
-                    return _request_failure(
-                        method,
-                        endpoint,
-                        "http_error",
-                        status_code=response.status_code,
-                    )
-                for line_bytes in response.iter_lines():
-                    if line_bytes:
-                        try:
-                            json_line = json_parser.loads(line_bytes.decode("utf-8"))
-                            if isinstance(json_line, dict):
-                                last_line_json = json_line
-                                stream_error = stream_error or "error" in json_line
-                        except (UnicodeDecodeError, json_parser.JSONDecodeError):
+                with closing(response):
+                    last_line_json: Optional[Dict[str, Any]] = None
+                    if response.status_code >= 400:
+                        stream_log_callback(
+                            f"Ollama operation failed (status={response.status_code}).\n"
+                        )
+                        return _request_failure(
+                            method,
+                            endpoint,
+                            "http_error",
+                            status_code=response.status_code,
+                        )
+                    for line_bytes in response.iter_lines():
+                        if not line_bytes:
                             continue
+                        try:
+                            record = json_parser.loads(line_bytes)
+                        except (UnicodeDecodeError, json_parser.JSONDecodeError):
+                            return _request_failure(method, endpoint, "invalid_stream")
+                        if not isinstance(record, dict):
+                            return _request_failure(method, endpoint, "invalid_stream")
+                        last_line_json = record
+                        if "error" in record:
+                            _, error = _request_failure(method, endpoint, "stream_error")
+                            return record, error
                         stream_log_callback("Ollama operation progress received.\n")
-                response.raise_for_status()
-                if stream_error:
-                    _, error = _request_failure(
-                        method,
-                        endpoint,
-                        "stream_error",
+                    response.raise_for_status()
+                    if require_terminal_success and (
+                        last_line_json is None
+                        or last_line_json.get("status") != "success"
+                    ):
+                        return _request_failure(method, endpoint, "incomplete_stream")
+
+                    duration = time.time() - start_time
+                    log_histogram(
+                        "ollama_api_request_duration",
+                        duration,
+                        labels={
+                            "method": safe_method,
+                            "endpoint": safe_endpoint,
+                            "streaming": "true",
+                            "status": "success",
+                        },
                     )
-                    return last_line_json, error
+                    log_counter(
+                        "ollama_api_request_success",
+                        labels={
+                            "method": safe_method,
+                            "endpoint": safe_endpoint,
+                            "streaming": "true",
+                        },
+                    )
 
-                duration = time.time() - start_time
-                log_histogram(
-                    "ollama_api_request_duration",
-                    duration,
-                    labels={
-                        "method": safe_method,
-                        "endpoint": safe_endpoint,
-                        "streaming": "true",
-                        "status": "success",
-                    },
-                )
-                log_counter(
-                    "ollama_api_request_success",
-                    labels={
-                        "method": safe_method,
-                        "endpoint": safe_endpoint,
-                        "streaming": "true",
-                    },
-                )
-
-                return last_line_json, None
+                    return last_line_json, None
             else:
                 response.raise_for_status()
 
@@ -328,6 +332,7 @@ def ollama_pull_model(
         base_url,
         "/api/pull",
         stream_log_callback=stream_log_callback,
+        require_terminal_success=True,
         json=payload,
     )
 
@@ -351,6 +356,7 @@ def ollama_create_model(
         base_url,
         "/api/create",
         stream_log_callback=stream_log_callback,
+        require_terminal_success=True,
         json=payload,
     )
 
@@ -367,6 +373,7 @@ def ollama_push_model(
         base_url,
         "/api/push",
         stream_log_callback=stream_log_callback,
+        require_terminal_success=True,
         json=payload,
     )
 

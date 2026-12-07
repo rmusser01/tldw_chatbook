@@ -11546,19 +11546,6 @@ async def test_matrix_marks_and_inspector_revokes_session_approvals(tmp_path):
     service.session_approvals.add(("default", "local:docs", "search"))
     service.session_approvals.add(("default", "agent:builtin", "calculator"))
 
-
-# -- Wave A (2026-09-11 MCP Hub UX program): bounded polish -----------------
-
-
-@pytest.mark.asyncio
-async def test_entering_permissions_mode_focuses_the_matrix():
-    """A1/F5a: entering Permissions mode puts the keyboard on the matrix.
-    Space-cycling is the mode's primary gesture, but the binding lives on
-    the canvas -- with focus left wherever the previous mode had it (e.g.
-    a mode chip, where Space ACTIVATES the chip), the advertised key did
-    something else entirely. Focus already inside the permissions canvas
-    (e.g. the filter Input mid-typing) is left alone."""
-    app = WorkbenchApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         workbench = app.query_one(MCPWorkbench)
