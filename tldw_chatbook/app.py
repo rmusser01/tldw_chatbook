@@ -2865,14 +2865,10 @@ class TldwCli(
         return getattr(self, "_initial_tab_value", TAB_CHAT)
 
     def _set_focus_mode(self, enabled: bool) -> None:
-        """Set focus mode and apply it to the Console if it is on screen.
+        """Set focus mode and apply it to the Console if on screen (task-18812 / ADR-071).
 
-        task-18812 / ADR-071. Duck-types the content screen (it may or may
-        not be the Console — do NOT import ChatScreen here; the screen
-        registry keeps app.py free of screen imports for circular-import
-        reasons). Enabling while elsewhere navigates to the Console first;
-        the screen's mount-time ``_apply_focus_chrome`` read then applies
-        the chrome. Disabling only clears the flag.
+        Duck-types the content screen (never import ChatScreen here). Enabling
+        while elsewhere navigates to Console; disabling only clears the flag.
         """
         self.focus_mode = enabled
         content_screen = self._navigation_outgoing_screen()
@@ -2883,10 +2879,8 @@ class TldwCli(
             self.post_message(NavigateToScreen(TAB_CHAT))
 
     def action_toggle_focus_mode(self) -> None:
-        """Ctrl+Shift+F: delegate to screen-local focus toggle if supported (ADR-360), else toggle Console focus mode (ADR-071)."""
-        get_screen = getattr(self, "_navigation_outgoing_screen", None)
-        content_screen = get_screen() if callable(get_screen) else None
-        local_toggle = getattr(content_screen, "handle_focus_toggle", None)
+        """Ctrl+Shift+F: screen-local focus toggle if supported (ADR-376), else Console focus mode (ADR-071)."""
+        local_toggle = getattr(self._navigation_outgoing_screen(), "handle_focus_toggle", None)
         if callable(local_toggle) and local_toggle():
             return
         self._set_focus_mode(not self.focus_mode)

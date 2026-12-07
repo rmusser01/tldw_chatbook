@@ -1289,3 +1289,68 @@ async def test_list_modals_action_buttons_visible_and_clickable_at_80x24() -> No
         await pilot.pause()
         assert isinstance(results[-1], dict)
         assert results[-1]["id"] == "sc-del-1"
+
+
+@pytest.mark.asyncio
+async def test_metadata_modal_validates_server_statuses_by_entity_kind() -> None:
+    from tldw_chatbook.Widgets.Writing.writing_modals import WritingMetadataModal
+
+    class _ModalApp(App[None]):
+        CSS_PATH = [str(p) for p in APP_STYLESHEETS]
+
+        def compose(self) -> ComposeResult:
+            yield Static("base")
+
+    app = _ModalApp()
+    results: list[object] = []
+    async with app.run_test(size=(100, 35)) as pilot:
+        app.push_screen(
+            WritingMetadataModal(
+                "project",
+                "Novel",
+                synopsis="Pitch",
+                status="draft",
+                source="server",
+            ),
+            callback=results.append,
+        )
+        await pilot.pause()
+        status_input = app.screen.query_one("#writing-metadata-status", Input)
+        assert "outlining" in status_input.placeholder
+        assert "in_progress" not in status_input.placeholder
+
+        # "final" is rejected for server projects
+        status_input.value = "final"
+        await pilot.click("#writing-metadata-save")
+        await pilot.pause()
+        assert results == []
+        err_text = str(app.screen.query_one("#writing-metadata-error", Static).render())
+        assert "Unsupported server status" in err_text
+
+        # Accepted server project status succeeds
+        status_input.value = "revising"
+        await pilot.click("#writing-metadata-save")
+        await pilot.pause()
+        assert results == [{"title": "Novel", "synopsis": "Pitch", "status": "revising"}]
+
+        # Scene rejects "in_progress" in server mode and accepts "final"
+        app.push_screen(
+            WritingMetadataModal(
+                "scene",
+                "Opening",
+                synopsis="",
+                status="draft",
+                source="server",
+            ),
+            callback=results.append,
+        )
+        await pilot.pause()
+        sc_status = app.screen.query_one("#writing-metadata-status", Input)
+        sc_status.value = "in_progress"
+        await pilot.click("#writing-metadata-save")
+        await pilot.pause()
+        assert len(results) == 1
+        sc_status.value = "final"
+        await pilot.click("#writing-metadata-save")
+        await pilot.pause()
+        assert results[-1] == {"title": "Opening", "synopsis": "", "status": "final"}

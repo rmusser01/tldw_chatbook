@@ -4,7 +4,7 @@
 
 ```text
 ADR required: yes
-ADR path: backlog/decisions/360-writing-destination-and-two-mode-harness.md
+ADR path: backlog/decisions/376-writing-destination-and-two-mode-harness.md
 Reason: Promotes `writing` to a top-level shell destination (`f10`) in lockstep with `SHELL_DESTINATION_ORDER`/`SHELL_DESTINATION_SHORTCUTS` (ADR-299/152) and amends ADR-071 so `ctrl+shift+f` toggles Writing Quiet ↔ Workbench locally when `WritingScreen` is active.
 ```
 
@@ -19,7 +19,7 @@ Reason: Promotes `writing` to a top-level shell destination (`f10`) in lockstep 
 ## Global Constraints
 
 - Promote `writing` to a top-level destination in `SHELL_DESTINATION_ORDER` and `SHELL_DESTINATION_SHORTCUTS` in lockstep with hotkey `f10` (`ADR-299` / `ADR-152`).
-- Create `backlog/decisions/360-writing-destination-and-two-mode-harness.md` BEFORE implementing code (`AGENTS.md`).
+- Create `backlog/decisions/376-writing-destination-and-two-mode-harness.md` BEFORE implementing code (`AGENTS.md`).
 - Never block the Textual event loop with SQLite (`TASK-21125`); retire `FakeWritingScopeService` in favor of real temporary `LocalWritingService` + `WritingScopeService` (`TASK-21295`).
 - `WritingProseEditor` MUST subclass `DetachSafeTextArea` (`TASK-34789`), initialize Markdown highlighting best-effort (catching `LanguageDoesNotExist`), unbind/pass-through `f6` and `f7`, and guard programmatic loads with `_hydrating_buffer`.
 - Strict `ADR-299` compliance: never shadow `ctrl+q`, `ctrl+p`, `f1`, `f6`, or `SHELL_DESTINATION_SHORTCUTS`; never bind forbidden terminal keys (`ctrl+c/v/x/d/z/a/r/w`) or collide with `TextArea` (`ctrl+e/k/u/y`); `ctrl+s` flushes autosave only when the prose editor holds focus; footer hints stay 1:1 with active working bindings; quit guards go through `await_quit_prompt`.
@@ -32,7 +32,7 @@ Reason: Promotes `writing` to a top-level shell destination (`f10`) in lockstep 
 ## File Map
 
 - **Create:**
-  - `backlog/decisions/360-writing-destination-and-two-mode-harness.md` — ADR for `f10` Writing destination + ADR-071 amendment.
+  - `backlog/decisions/376-writing-destination-and-two-mode-harness.md` — ADR for `f10` Writing destination + ADR-071 amendment.
   - `tldw_chatbook/UI/Writing_Modules/writing_session_state.py` — Pure session state holder (`WritingMode`, `ProseMeasure`, `WritingSessionState`).
   - `tldw_chatbook/UI/Writing_Modules/writing_assistant_controller.py` — `WritingAssistantBackend` protocol, `GatewayWritingAssistantBackend`, bounded 16,000-char context assembly, per-scene ephemeral thread store, `ChatHandoffPayload` builder.
   - `tldw_chatbook/Widgets/Writing/writing_prose_editor.py` — `WritingProseEditor(DetachSafeTextArea)`.
@@ -64,10 +64,10 @@ Reason: Promotes `writing` to a top-level shell destination (`f10`) in lockstep 
 
 ---
 
-### Task 1: ADR-360, Top-Level `writing` Destination (`f10`), and Local `ctrl+shift+f` Hook
+### Task 1: ADR-376, Top-Level `writing` Destination (`f10`), and Local `ctrl+shift+f` Hook
 
 **Files:**
-- Create: `backlog/decisions/360-writing-destination-and-two-mode-harness.md`
+- Create: `backlog/decisions/376-writing-destination-and-two-mode-harness.md`
 - Modify: `tldw_chatbook/UI/Navigation/shell_destinations.py:60-78,175-260`
 - Modify: `tldw_chatbook/app.py:2863-2872`
 - Test: `Tests/UI/test_master_shell_navigation.py`, `Tests/UI/test_screen_navigation.py`
@@ -76,9 +76,9 @@ Reason: Promotes `writing` to a top-level shell destination (`f10`) in lockstep 
 - Consumes: `SHELL_DESTINATION_ORDER`, `SHELL_DESTINATION_SHORTCUTS`, `TldwCli.action_toggle_focus_mode`.
 - Produces: Top-level destination id `"writing"` mapped to `"f10"` (`primary_route="writing"`); duck-typed screen hook `handle_focus_toggle() -> bool` consulted by `TldwCli.action_toggle_focus_mode()`.
 
-- [ ] **Step 1: Write ADR-360 (`backlog/decisions/360-writing-destination-and-two-mode-harness.md`)**
+- [ ] **Step 1: Write ADR-376 (`backlog/decisions/376-writing-destination-and-two-mode-harness.md`)**
 
-Create `backlog/decisions/360-writing-destination-and-two-mode-harness.md` recording:
+Create `backlog/decisions/376-writing-destination-and-two-mode-harness.md` recording:
 1. Promoting `writing` out of `library.legacy_routes` into `SHELL_DESTINATION_ORDER` + `SHELL_DESTINATION_SHORTCUTS["writing"] = "f10"` in lockstep (ADR-299/152 F-row walk).
 2. Two CSS-switched modes (`-writing-quiet` / `-writing-workbench`) on one mounted `WritingScreen` (preserving editor cursor/undo/scroll, mirroring ADR-071) and retiring `WritingWindow` hosting (`TASK-34908`).
 3. Amending ADR-071 so `TldwCli.action_toggle_focus_mode` (`ctrl+shift+f`) checks a duck-typed `handle_focus_toggle()` hook on the active screen first: `WritingScreen` handles it locally by toggling Quiet ↔ Workbench without setting `app.focus_mode` or navigating to Console; all other screens keep ADR-071 unchanged.
@@ -152,7 +152,7 @@ In `tldw_chatbook/UI/Navigation/shell_destinations.py`:
 In `tldw_chatbook/app.py` (`action_toggle_focus_mode`):
 ```python
     def action_toggle_focus_mode(self) -> None:
-        """Ctrl+Shift+F: delegate to screen-local focus toggle if supported (ADR-360), else toggle Console focus mode (ADR-071)."""
+        """Ctrl+Shift+F: delegate to screen-local focus toggle if supported (ADR-376), else toggle Console focus mode (ADR-071)."""
         content_screen = self._navigation_outgoing_screen()
         local_toggle = getattr(content_screen, "handle_focus_toggle", None)
         if callable(local_toggle) and local_toggle():
@@ -168,12 +168,12 @@ If any existing contract assertion enumerates exact destination IDs or shortcut 
 - [ ] **Step 6: Commit Task 1**
 
 ```bash
-git add backlog/decisions/360-writing-destination-and-two-mode-harness.md \
+git add backlog/decisions/376-writing-destination-and-two-mode-harness.md \
         tldw_chatbook/UI/Navigation/shell_destinations.py \
         tldw_chatbook/app.py \
         Tests/UI/test_master_shell_navigation.py \
         Tests/UI/test_screen_navigation.py
-git commit -m "feat(writing): promote writing to f10 destination and add ADR-360"
+git commit -m "feat(writing): promote writing to f10 destination and add ADR-376"
 ```
 
 ---

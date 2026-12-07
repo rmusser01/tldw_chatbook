@@ -4,7 +4,7 @@
 **Status:** Draft (Pending Spec Review)  
 **Scope:** Spec 1 of the Writing Harness series — two-mode writing surface (`Quiet` ↔ `Workbench`), leader-key command system, `WritingScopeService` controller repair (`TASK-21295`), and minimal streaming agent sidepanel.  
 **Related ADRs:** [ADR-043](../../../backlog/decisions/043-console-rail-compact-collapse-yields-to-explicit-toggle.md), [ADR-071](../../../backlog/decisions/071-focus-mode-chrome-free-console.md), [ADR-150](../../../backlog/decisions/150-design-token-system-and-design-language.md) / `backlog/docs/design-language.md`, [ADR-152](../../../backlog/decisions/152-roleplay-mode-keys-single-letters-nav-layer-reserved.md), [ADR-299](../../../backlog/decisions/299-tui-keybinding-and-footer-hint-conventions.md)  
-**New ADR Required:** Yes — `backlog/decisions/360-writing-destination-and-two-mode-harness.md` (exact next free number assigned before implementation; required because promoting `writing` to a top-level shell destination mutates `SHELL_DESTINATION_ORDER` / `SHELL_DESTINATION_SHORTCUTS` and amends ADR-071 for screen-local `ctrl+shift+f` behavior on `WritingScreen`).  
+**New ADR Required:** Yes — `backlog/decisions/376-writing-destination-and-two-mode-harness.md` (exact next free number assigned before implementation; required because promoting `writing` to a top-level shell destination mutates `SHELL_DESTINATION_ORDER` / `SHELL_DESTINATION_SHORTCUTS` and amends ADR-071 for screen-local `ctrl+shift+f` behavior on `WritingScreen`).  
 **Related Tasks:** `TASK-21295` (broken `WritingController` wiring), `TASK-21125` (off-loop Writing SQLite), `TASK-34908` (retire `Window`-in-`Screen` double generation).
 
 ---

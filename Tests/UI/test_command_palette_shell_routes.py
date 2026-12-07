@@ -57,7 +57,7 @@ def test_command_palette_has_one_entry_per_shell_destination(request):
 
     # One labeled palette command per destination; nothing else.
     assert command_tab_ids == TabNavigationProvider.navigation_tab_ids()
-    # Plugins, Kanban, and Writing (ADR-360) append destinations after ADR-240 retired MCP.
+    # Plugins, Kanban, and Writing (ADR-376) append destinations after ADR-240 retired MCP.
     assert len(command_tab_ids) == len(SHELL_DESTINATION_ORDER) == 16
 
     # Legacy route ids are aliases, not separate labeled commands.

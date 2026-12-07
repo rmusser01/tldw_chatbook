@@ -1977,3 +1977,78 @@ async def test_switching_to_direct_manuscript_scene_clears_active_chapter_id(
         assert screen._active_manuscript_id is None
         assert screen._active_chapter_id == ch_unassigned["id"]
         assert screen.session_state.chapter_title == "Orphan Chapter"
+
+
+@pytest.mark.asyncio
+async def test_trashing_active_dirty_scene_flushes_edits_before_delete(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    proj = local_service.create_project(title="Trash Flush Novel")
+    ms = local_service.create_manuscript(proj["id"], title="Book I")
+    ch = local_service.create_chapter(proj["id"], title="Ch 1", manuscript_id=ms["id"])
+    sc = local_service.create_scene(
+        ch["id"],
+        title="Scene 1",
+        content_markdown="Original saved prose.",
+    )
+
+    app = _WritingTestApp(scope, assistant_backend=_FakeAssistantBackend(chunks=("ok",)))
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        assert screen.session_state.scene_id == sc["id"]
+
+        # Edit scene without waiting for autosave debounce
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+        editor.text = "Unsaved edits that must survive trash restore."
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+
+        await screen._execute_delete_entity(
+            {
+                "kind": "scene",
+                "id": sc["id"],
+                "source": "local",
+                "version": sc["version"],
+            }
+        )
+        await _settle(pilot, screen)
+
+        # Restore from trash and confirm the flushed edits were preserved
+        local_service.restore_trash("scene", sc["id"])
+        restored = local_service.get_scene(sc["id"])
+        assert restored is not None
+        assert restored["content_markdown"] == "Unsaved edits that must survive trash restore."
+
+
+@pytest.mark.asyncio
+async def test_single_flight_saver_isolates_same_scene_id_across_sources() -> None:
+    import asyncio
+    from tldw_chatbook.UI.Writing_Modules.writing_controller import SingleFlightSceneSaver
+
+    gate = asyncio.Event()
+    calls: list[tuple[str, str, str]] = []
+
+    class _StubController:
+        async def save_scene(self, source, scene_id, content, *, expected_version=None):
+            calls.append((source, scene_id, content))
+            if source == "local":
+                await gate.wait()
+            return {"id": scene_id, "version": (expected_version or 0) + 1}
+
+    saver = SingleFlightSceneSaver(_StubController())  # type: ignore[arg-type]
+    local_task = asyncio.create_task(
+        saver.flush("local", "shared-id", lambda: "local prose", expected_version=1)
+    )
+    await asyncio.sleep(0)
+    server_task = asyncio.create_task(
+        saver.flush("server", "shared-id", lambda: "server prose", expected_version=1)
+    )
+    await asyncio.sleep(0)
+    gate.set()
+    await asyncio.gather(local_task, server_task)
+    assert calls == [
+        ("local", "shared-id", "local prose"),
+        ("server", "shared-id", "server prose"),
+    ]

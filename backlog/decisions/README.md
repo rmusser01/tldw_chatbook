@@ -249,7 +249,7 @@ Do not reuse numbers.
 | [ADR-358: Bug report evidence and sharing](358-bug-report-evidence-and-sharing.md) | Accepted for implementation planning | Copy one bounded, user-reviewed Markdown report from retained logs and governed Console evidence, with diagnostic facts by default and redacted tool content only by opt-in. |
 
 | [ADR-359](359-isolated-self-hosted-ci-runners.md) | Accepted; host qualified | Separate disposable local CI test/control pools, repository-scoped registration and hosted rollback. |
-| [ADR-360](360-writing-destination-and-two-mode-harness.md) | Accepted | Promote `writing` to a top-level shell destination (`f10`) in lockstep with `SHELL_DESTINATION_ORDER`/`SHELL_DESTINATION_SHORTCUTS`, use two CSS-switched modes on one mounted `WritingScreen`, and amend ADR-071 with a duck-typed screen-local `handle_focus_toggle()` hook for `ctrl+shift+f`. |
+| [ADR-376](376-writing-destination-and-two-mode-harness.md) | Accepted | Promote `writing` to a top-level shell destination (`f10`) in lockstep with `SHELL_DESTINATION_ORDER`/`SHELL_DESTINATION_SHORTCUTS`, use two CSS-switched modes on one mounted `WritingScreen`, and amend ADR-071 with a duck-typed screen-local `handle_focus_toggle()` hook for `ctrl+shift+f`. |
 
 ### Console approval resync references
 
@@ -264,7 +264,7 @@ Do not reuse numbers.
 | --- | --- | --- |
 | [ADR-225](225-app-scoped-sqlite-retirement.md) — App-scoped SQLite retirement | Accepted | Retire settled app-owned native connections after their producers, preserving borrowers. |
 | [ADR-226](226-lazy-textual-strip-cache-allocation.md) — Lazy Textual Strip caches | Accepted | Defer each native FIFO allocation until first use. |
-| [ADR-360](360-beautifulsoup4-core-dependency.md) — BeautifulSoup dependency | Accepted | Declare the installed dependency directly. |
+| [ADR-376](360-beautifulsoup4-core-dependency.md) — BeautifulSoup dependency | Accepted | Declare the installed dependency directly. |
 | [ADR-361](361-owner-free-textual-background-color-cache.md) — Textual background colors | Accepted | Use color keys and detached per-owner results. |
 | [ADR-362](362-owner-local-textual-box-model-results.md) — Textual BoxModel results | Accepted | Reuse equal results on each native widget owner. |
 | [ADR-363](363-console-render-pass-backdrop-tints.md) — Console backdrop tint reuse | Accepted | Reuse color pairs within one live render pass. |

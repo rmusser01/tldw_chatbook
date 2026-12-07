@@ -656,3 +656,24 @@ async def test_empty_prompt_is_noop_and_clear_cancels_active_stream() -> None:
     assert seen == ["One "]
     assert backend.cancelled is True
     assert ctrl.get_thread("local", "s1") == []
+
+
+@pytest.mark.asyncio
+async def test_console_handoff_includes_active_streaming_exchange() -> None:
+    backend = _FakeBackend(["Partial ", "ending."])
+    ctrl = WritingAssistantController(backend)
+    ctx = _sample_context()
+
+    handoff_mid_stream = None
+    async for chunk in ctrl.stream_turn(ctx, "Tighten this paragraph"):
+        if chunk == "Partial ":
+            handoff_mid_stream = ctrl.build_console_handoff_payload(ctx)
+            ctrl.cancel()
+
+    assert handoff_mid_stream is not None
+    assert "**User:** Tighten this paragraph" in handoff_mid_stream.body
+    assert "**Assistant:** Partial " in handoff_mid_stream.body
+
+    # After cancellation, pending turn is cleared and excluded from subsequent handoffs.
+    after_cancel = ctrl.build_console_handoff_payload(ctx)
+    assert "Tighten this paragraph" not in after_cancel.body

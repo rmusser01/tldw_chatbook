@@ -73,6 +73,44 @@ class WritingCommandProvider(Provider):
                 yield Hit(score, matcher.highlight(label), callback, help=help_text)
 
 
+def _owner_writing_scope_service(owner: Any) -> Any:
+    if owner is None:
+        return None
+    try:
+        return owner.writing_scope_service
+    except AttributeError:
+        return None
+
+
+def _owner_app_config(owner: Any) -> Any:
+    if owner is None:
+        return {}
+    try:
+        return owner.app_config or {}
+    except AttributeError:
+        return {}
+
+
+def _owner_copy_to_clipboard(owner: Any) -> Any:
+    if owner is None:
+        return None
+    try:
+        fn = owner.copy_to_clipboard
+    except AttributeError:
+        return None
+    return fn if callable(fn) else None
+
+
+def _owner_open_chat_with_handoff(owner: Any) -> Any:
+    if owner is None:
+        return None
+    try:
+        fn = owner.open_chat_with_handoff
+    except AttributeError:
+        return None
+    return fn if callable(fn) else None
+
+
 class WritingScreen(BaseAppScreen):
     """Top-level Writing destination hosting Quiet/Workbench prose editing."""
 
@@ -117,7 +155,7 @@ class WritingScreen(BaseAppScreen):
         resolved_scope = (
             writing_scope_service
             if writing_scope_service is not None
-            else getattr(app_instance, "writing_scope_service", None)
+            else _owner_writing_scope_service(app_instance)
         )
         self._scope_service = resolved_scope
         self._controller = WritingController(resolved_scope)
@@ -129,9 +167,7 @@ class WritingScreen(BaseAppScreen):
         if assistant_backend is None:
             self._owned_gateway_backend: "GatewayWritingAssistantBackend | None" = (
                 GatewayWritingAssistantBackend(
-                    config_provider=lambda: (
-                        getattr(self.app_instance, "app_config", None) or {}
-                    )
+                    config_provider=lambda: _owner_app_config(self.app_instance)
                 )
             )
             backend: "WritingAssistantBackend" = self._owned_gateway_backend
@@ -144,6 +180,9 @@ class WritingScreen(BaseAppScreen):
         self._autosave_timer: Timer | None = None
         self._load_seq: int = 0
         self._edit_seq: int = 0
+        self._in_flight_captured_edit_seq: int = 0
+        self._last_persisted_edit_seq: int = 0
+        self._background_tasks: set[asyncio.Task[Any]] = set()
         self._agent_stream_seq: int = 0
         self._agent_stream_active: bool = False
         self._initial_load_done: bool = False
@@ -219,15 +258,17 @@ class WritingScreen(BaseAppScreen):
                 loop = asyncio.get_running_loop()
             except RuntimeError:
                 return
-            loop.create_task(self._owned_gateway_backend.aclose())
+            task = loop.create_task(self._owned_gateway_backend.aclose())
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
 
     def _ensure_scope_service(self) -> None:
         if self._scope_service is not None:
             return
-        scope = getattr(self.app_instance, "writing_scope_service", None)
+        scope = _owner_writing_scope_service(self.app_instance)
         if scope is None:
             try:
-                scope = getattr(self.app, "writing_scope_service", None)
+                scope = _owner_writing_scope_service(self.app)
             except Exception:
                 scope = None
         if scope is not None:
@@ -288,7 +329,7 @@ class WritingScreen(BaseAppScreen):
             self._refresh_footer_and_status()
 
     def handle_focus_toggle(self) -> bool:
-        """Handle ``ctrl+shift+f`` locally by toggling Quiet ↔ Workbench (ADR-360)."""
+        """Handle ``ctrl+shift+f`` locally by toggling Quiet ↔ Workbench (ADR-376)."""
         self._toggle_workbench_mode()
         return True
 
@@ -757,6 +798,8 @@ class WritingScreen(BaseAppScreen):
 
     def _apply_loaded_scene(self, scene: Mapping[str, Any]) -> None:
         self._edit_seq += 1
+        self._in_flight_captured_edit_seq = self._edit_seq
+        self._last_persisted_edit_seq = self._edit_seq
         scene_id = str(scene.get("id") or "")
         content = str(scene.get("content_markdown") or "")
         self.session_state.scene_id = scene_id
@@ -788,6 +831,8 @@ class WritingScreen(BaseAppScreen):
 
     def _clear_active_scene(self) -> None:
         self._edit_seq += 1
+        self._in_flight_captured_edit_seq = self._edit_seq
+        self._last_persisted_edit_seq = self._edit_seq
         self.session_state.scene_id = None
         self.session_state.scene_title = ""
         self.session_state.chapter_title = ""
@@ -846,11 +891,8 @@ class WritingScreen(BaseAppScreen):
         self.session_state.save_status = "saving"
         self._update_status_strip()
 
-        captured_seq: int | None = None
-
         def _read_prose() -> str:
-            nonlocal captured_seq
-            captured_seq = self._edit_seq
+            self._in_flight_captured_edit_seq = self._edit_seq
             return self._editor_widget().text
 
         try:
@@ -873,6 +915,9 @@ class WritingScreen(BaseAppScreen):
 
         if saved is not None:
             self.session_state.expected_version = saved.get("version")
+            self._last_persisted_edit_seq = max(
+                self._last_persisted_edit_seq, self._in_flight_captured_edit_seq
+            )
 
         try:
             self.session_state.word_count = self._count_words(
@@ -881,7 +926,7 @@ class WritingScreen(BaseAppScreen):
         except NoMatches:
             pass
 
-        if captured_seq is not None and self._edit_seq == captured_seq:
+        if self._edit_seq <= self._last_persisted_edit_seq:
             self.session_state.dirty = False
             self.session_state.save_status = "saved"
             self._status_notice = None
@@ -932,7 +977,10 @@ class WritingScreen(BaseAppScreen):
         self.session_state.dirty = True
         self.session_state.save_status = "unsaved"
         self._status_notice = None
-        self._saver.mark_dirty(self.session_state.scene_id)
+        self._saver.mark_dirty(
+            self.session_state.scene_id,
+            source=self.session_state.source,
+        )
         self._schedule_autosave_timer()
         self._update_status_strip()
 
@@ -1493,6 +1541,7 @@ class WritingScreen(BaseAppScreen):
                 str(record.get("title") or ""),
                 synopsis=record.get("synopsis"),
                 status=record.get("status"),
+                source=source,
             ),
             callback=lambda payload: self._on_metadata_submitted(
                 source, kind, entity_id, record.get("version"), payload
@@ -1636,11 +1685,10 @@ class WritingScreen(BaseAppScreen):
         entity_id = str(node.get("id") or "")
         source = str(node.get("source") or self.session_state.source)
         deleting_active_target = self._is_active_delete_target(kind, entity_id)
-        if not deleting_active_target:
-            if self.session_state.dirty and not await self._flush_current_scene():
-                self._restore_focus("outline")
-                return
-        else:
+        if self.session_state.dirty and not await self._flush_current_scene():
+            self._restore_focus("outline")
+            return
+        if deleting_active_target:
             self._cancel_autosave_timer()
         expected_version = node.get("version")
         if (
@@ -1804,26 +1852,22 @@ class WritingScreen(BaseAppScreen):
         clean_prompt = str(event.prompt or "").strip()
         if not clean_prompt:
             return
-        had_active_stream = (
-            self._agent_stream_active or self._has_running_agent_worker()
-        )
         self._cancel_active_assistant_stream()
         stream_seq = self._agent_stream_seq
         stream_source = self.session_state.source
         stream_scene_id = self.session_state.scene_id
-        if had_active_stream:
-            try:
-                from tldw_chatbook.UI.Writing_Modules.writing_assistant_controller import (
-                    WritingChatTurn,
-                )
+        try:
+            from tldw_chatbook.UI.Writing_Modules.writing_assistant_controller import (
+                WritingChatTurn,
+            )
 
-                panel = self._agent_widget()
-                committed = self._assistant.get_thread(stream_source, stream_scene_id)
-                panel.render_thread(
-                    [*committed, WritingChatTurn(role="user", content=clean_prompt)]
-                )
-            except NoMatches:
-                pass
+            panel = self._agent_widget()
+            committed = self._assistant.get_thread(stream_source, stream_scene_id)
+            panel.render_thread(
+                [*committed, WritingChatTurn(role="user", content=clean_prompt)]
+            )
+        except NoMatches:
+            pass
         self._agent_stream_active = True
         self.run_worker(
             self._stream_assistant_reply(
@@ -1890,8 +1934,8 @@ class WritingScreen(BaseAppScreen):
         event.stop()
         if not event.text:
             return
-        copy_fn = getattr(self.app, "copy_to_clipboard", None) or getattr(
-            self.app_instance, "copy_to_clipboard", None
+        copy_fn = _owner_copy_to_clipboard(self.app) or _owner_copy_to_clipboard(
+            self.app_instance
         )
         if callable(copy_fn):
             copy_fn(event.text)
@@ -1903,9 +1947,9 @@ class WritingScreen(BaseAppScreen):
         payload = self._assistant.build_console_handoff_payload(
             self._build_assistant_context()
         )
-        handoff_fn = getattr(self.app, "open_chat_with_handoff", None) or getattr(
-            self.app_instance, "open_chat_with_handoff", None
-        )
+        handoff_fn = _owner_open_chat_with_handoff(
+            self.app
+        ) or _owner_open_chat_with_handoff(self.app_instance)
         if callable(handoff_fn):
             handoff_fn(payload, action_label="Open in Console")
 

@@ -120,7 +120,7 @@ GUARDED_CLOSE_DECISIONS: dict[str, str] = {
     # also refuses.
     "tldw_chatbook/Widgets/Console/response_rules_modal.py:"
     "ResponseRulesModal._perform_safe_cancel": CONFIRM_QUIT,
-    # ADR-360: WritingMetadataModal guards unsaved metadata edits on Escape
+    # ADR-376: WritingMetadataModal guards unsaved metadata edits on Escape
     # and through confirm_quit_discarding_edits.
     "tldw_chatbook/Widgets/Writing/writing_modals.py:"
     "WritingMetadataModal._perform_safe_cancel": CONFIRM_QUIT,

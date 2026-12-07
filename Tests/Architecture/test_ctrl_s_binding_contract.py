@@ -36,6 +36,8 @@ LIBRARY_SCREEN = ROOT / "UI" / "Screens" / "library_screen.py"
 
 #: The one Library binding (ruling: one binding, one action, one gate).
 LIBRARY_EDITOR_SAVE = ("UI/Screens/library_screen.py", "library_editor_save")
+#: ADR-299/376: Writing prose editor's focus-scoped autosave flush.
+WRITING_EDITOR_SAVE = ("Widgets/Writing/writing_prose_editor.py", "request_save")
 
 #: Ctrl+S bindings outside Library, each owned by TASK-34000.43 (conform the
 #: rest of the app to the amended ADR-299). Shrink it; never grow it.
@@ -180,7 +182,10 @@ def _class_bindings(source: str, class_name: str) -> list[ast.AST]:
 def test_every_ctrl_s_binding_is_the_library_editor_save_or_allowlisted() -> None:
     rows = _tree_bindings()
     unexpected = [
-        row for row in rows if (row[0], row[1]) not in ALLOWLIST | {LIBRARY_EDITOR_SAVE}
+        row
+        for row in rows
+        if (row[0], row[1])
+        not in ALLOWLIST | {LIBRARY_EDITOR_SAVE, WRITING_EDITOR_SAVE}
     ]
     assert not unexpected, (
         "a new ctrl+s binding: ADR-299 (refinement 2026-10-03) binds ctrl+s only "
@@ -188,6 +193,7 @@ def test_every_ctrl_s_binding_is_the_library_editor_save_or_allowlisted() -> Non
     )
     seen = {(path, action) for path, action, _line in rows}
     assert LIBRARY_EDITOR_SAVE in seen, rows
+    assert WRITING_EDITOR_SAVE in seen, rows
     # A stale allowlist row means .43 fixed a site; drop the row with it.
     assert ALLOWLIST <= seen, sorted(ALLOWLIST - seen)
 
