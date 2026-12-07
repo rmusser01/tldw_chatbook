@@ -720,3 +720,51 @@ async def test_a_raw_command_after_a_failed_arrival_read_is_held_until_a_reread(
         assert "/emergency-stop clear" in chat._raw_cli._emergency_stop_refusal()
     assert read_emergency_stop(persisted_stop).active
 
+
+def test_still_held_with_unknown_path_bumps_serial_and_surfaces_unavailable_copy(
+    monkeypatch, tmp_path
+) -> None:
+    """PR #3739 review: clearing an unknown-path hold bumps _view_serial so a
+    stale in-flight arrival read cannot re-hold Send, and an unreachable folder
+    updates the refusal copy to STATE_UNAVAILABLE_COPY."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook import emergency_stop
+    from tldw_chatbook.UI.Console_Modules import emergency_stop_hold
+
+    synced = []
+    workers = []
+    screen = SimpleNamespace(
+        _console_emergency_stop_path=None,
+        _console_emergency_stop_copy=emergency_stop_hold.HELD_COPY,
+        _console_emergency_stop_serial=1,
+        is_mounted=True,
+        _sync_console_control_bar=lambda: synced.append(True),
+        run_worker=lambda coro, **_kw: (workers.append(coro), coro.close()),
+    )
+    stale_serial = emergency_stop_hold._view_serial(screen)
+
+    # 1. Stop cleared externally while path is still None -> lifts hold & bumps serial.
+    monkeypatch.setattr(
+        emergency_stop,
+        "current_emergency_stop",
+        lambda: emergency_stop.EmergencyStopState(active=False),
+    )
+    assert emergency_stop_hold.still_held(screen) is False
+    assert screen._console_emergency_stop_copy == ""
+    assert synced == [True]
+    assert emergency_stop_hold._view_serial(screen) > stale_serial
+
+    # 2. If the folder becomes unreadable while held with path=None, raw_cli_refusal
+    #    returns STATE_UNAVAILABLE_COPY instead of stale HELD_COPY.
+    screen._console_emergency_stop_copy = emergency_stop_hold.HELD_COPY
+    monkeypatch.setattr(
+        emergency_stop,
+        "current_emergency_stop",
+        lambda: emergency_stop.EmergencyStopState(
+            active=True, reason=emergency_stop.STATE_UNAVAILABLE_REASON
+        ),
+    )
+    refusal = emergency_stop_hold.raw_cli_refusal(screen)
+    assert refusal == emergency_stop.STATE_UNAVAILABLE_COPY
+

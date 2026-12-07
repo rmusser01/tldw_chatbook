@@ -158,19 +158,26 @@ def still_held(screen: Any) -> bool:
     stop that another app instance cleared on the same profile would keep
     Send refused until the next arrival. A send the cached view would refuse
     reads the file first (one small read, only while the view says held); a
-    cleared file lifts the hold everywhere and lets the send through.
+    cleared file lifts the hold everywhere and lets the send through. On the
+    rare cold-start / failed-arrival path where ``_console_emergency_stop_path``
+    is still ``None``, this falls back synchronously to the shared fail-safe
+    reader and schedules an off-loop re-read to cache the path.
     """
     if not held(screen):
         return False
     path = getattr(screen, "_console_emergency_stop_path", None)
     if path is None:
         state = emergency_stop.current_emergency_stop()
-        _reread(screen)
         if not state.active:
+            _note_newer_view(screen)
+            _reread(screen)
             screen._console_emergency_stop_copy = ""
             if screen.is_mounted:
                 screen._sync_console_control_bar()
             return False
+        _reread(screen)
+        if state.reason == emergency_stop.STATE_UNAVAILABLE_REASON:
+            screen._console_emergency_stop_copy = emergency_stop.held_copy(state)
         return True
     state = read_emergency_stop(path)  # Never raises: an unreadable file holds.
     note_state(screen, path, state)

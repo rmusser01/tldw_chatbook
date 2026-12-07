@@ -74,7 +74,9 @@ def save_costs(costs: Mapping[str, int], path: Path | None = None) -> None:
     target = path or tool_cost_path()
     merged = load_costs(target)
     for key, value in costs.items():
-        merged[key] = max(int(value), merged.pop(key, -1))
+        clamped = max(0, int(value))
+        previous = merged.pop(key, 0)
+        merged[key] = max(previous, clamped)
     rows = [[key, value] for key, value in list(merged.items())[-LIMIT:]]
     payload = json.dumps({"version": 1, "costs": rows})
     atomic_write_text(target, payload, private=True, privacy_safe_log=True)

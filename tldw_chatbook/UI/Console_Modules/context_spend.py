@@ -247,7 +247,8 @@ def _forecast_history_images(messages: Sequence[Any], memory: Any) -> int:
             (
                 index + 1
                 for index, message in enumerate(messages)
-                if message.persisted_message_id == record.boundary_message_id
+                if record.boundary_message_id
+                and message.persisted_message_id == record.boundary_message_id
             ),
             0,
         )
@@ -858,7 +859,9 @@ class ConsoleContextSpendController:
         """Keep ``cost`` for ``key`` (LRU-bounded) and save it off the loop."""
         costs = self._console_tool_costs_disk
         if costs is None:
-            self._console_tool_costs_pending[key] = cost
+            self._console_tool_costs_pending[key] = max(
+                cost, self._console_tool_costs_pending.get(key, -1)
+            )
             return
         from ...console_tool_costs import LIMIT
 
@@ -888,10 +891,13 @@ class ConsoleContextSpendController:
 
         def landed(done: Any) -> None:
             self._console_tool_costs_busy = False
-            try:
-                result = done.result()
-            except Exception:  # noqa: BLE001 - fail open: nothing stored
+            if done.cancelled():
                 result = {}
+            else:
+                try:
+                    result = done.result()
+                except Exception:  # noqa: BLE001 - fail open: nothing stored
+                    result = {}
             if kind == "load":
                 from ...console_tool_costs import LIMIT
 
@@ -905,8 +911,13 @@ class ConsoleContextSpendController:
                     loaded.pop(next(iter(loaded)))
                 self._console_tool_costs_pending.clear()
                 self._console_tool_costs_disk = loaded
-                with contextlib.suppress(Exception):
-                    self._refresh_settings_summary()
+                if getattr(self._screen, "is_mounted", False):
+                    with contextlib.suppress(Exception):
+                        self._refresh_settings_summary()
+                    sync_bar = getattr(self._screen, "_sync_console_control_bar", None)
+                    if callable(sync_bar):
+                        with contextlib.suppress(Exception):
+                            sync_bar()
             if self._console_tool_costs_dirty:
                 self._console_tool_costs_dirty = False
                 self._console_tool_costs_io("save")
