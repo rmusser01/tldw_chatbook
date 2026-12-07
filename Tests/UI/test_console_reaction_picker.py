@@ -271,7 +271,7 @@ async def test_pending_filter_is_flushed_before_navigation_and_enter(
     options = _samira_options()
     app = PickerHarness(options)
 
-    async with app.run_test(size=(80, 24)) as pilot:
+    async with app.run_test(size=(120, 36)) as pilot:
         await pilot.pause(PREVIEW_SETTLE_SECONDS)
         app.screen.query_one(f"#{FILTER_INPUT_ID}", Input).value = "custom:re"
         await pilot.press(*keys)
@@ -433,7 +433,8 @@ async def test_narrow_keyboard_keeps_highlight_visible_and_count_synced() -> Non
             )
             == "21 / 31 reactions"
         )
-        assert app.previews == [options[0], options[20]]
+        # F-35: narrow mode hides the preview pane, so no preview is scheduled.
+        assert app.previews == []
 
         await pilot.press("enter")
         await pilot.pause()
@@ -514,7 +515,7 @@ async def test_rapid_filter_changes_render_only_the_settled_query(
     options = _samira_options()
     app = PickerHarness(options)
 
-    async with app.run_test(size=(80, 24)) as pilot:
+    async with app.run_test(size=(120, 36)) as pilot:
         await pilot.pause(PREVIEW_SETTLE_SECONDS)
         filter_input = app.screen.query_one(f"#{FILTER_INPUT_ID}", Input)
         for query in ("c", "cu", "cus", "custom", "custom:", "custom:re"):
@@ -555,7 +556,7 @@ async def test_pending_filter_is_cancelled_when_modal_is_dismissed(
     options = _samira_options()
     app = PickerHarness(options)
 
-    async with app.run_test(size=(80, 24)) as pilot:
+    async with app.run_test(size=(120, 36)) as pilot:
         await pilot.pause(PREVIEW_SETTLE_SECONDS)
         app.screen.query_one(f"#{FILTER_INPUT_ID}", Input).value = "custom:re"
         await pilot.press("escape")
@@ -572,7 +573,7 @@ async def test_rapid_highlights_emit_latest_preview_only_and_none_after_dismiss(
     options = _samira_options()
     app = PickerHarness(options)
 
-    async with app.run_test(size=(80, 24)) as pilot:
+    async with app.run_test(size=(120, 36)) as pilot:
         await pilot.pause(PREVIEW_SETTLE_SECONDS)
         assert app.previews == [options[0]]
 
@@ -591,6 +592,24 @@ async def test_rapid_highlights_emit_latest_preview_only_and_none_after_dismiss(
         await pilot.pause(PREVIEW_SETTLE_SECONDS)
 
     assert app.previews == [options[0], options[30]]
+
+
+@pytest.mark.asyncio
+async def test_narrow_mode_skips_preview_until_resized_wide() -> None:
+    options = _samira_options()
+    app = PickerHarness(options)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause(PREVIEW_SETTLE_SECONDS)
+        assert app.previews == []
+
+        await pilot.press("down")
+        await pilot.pause(PREVIEW_SETTLE_SECONDS)
+        assert app.previews == []
+
+        await pilot.resize_terminal(120, 36)
+        await pilot.pause(PREVIEW_SETTLE_SECONDS)
+        assert app.previews == [options[1]]
 
 
 @pytest.mark.asyncio

@@ -2725,7 +2725,7 @@ async def test_console_media_card_actions_fit_reference_terminals(size, media_ki
                 "<",
                 ">",
                 "Keep",
-                "View",
+                "View: Pixels",
                 "Save",
             )
         assert transcript.max_scroll_x == 0
@@ -2765,7 +2765,7 @@ async def test_console_hidden_generation_card_keeps_view_reachable_at_80_columns
         card = app.query_one(f"#console-generation-card-{message.id}")
         buttons = list(card.query(".console-media-card-action"))
         assert [button.console_action_id for button in buttons] == ["toggle-image-view"]
-        assert [button.label.plain for button in buttons] == ["View"]
+        assert [button.label.plain for button in buttons] == ["Show preview"]
         assert not card.query(f"#console-generation-card-image-{message.id}")
         assert not card.query(f"#console-generation-card-details-{message.id}")
         assert transcript.max_scroll_x == 0
@@ -3236,7 +3236,7 @@ async def test_save_as_modal_harness_preserves_empty_destination_list():
         await _wait_for_selector(app.screen, pilot, "#console-save-as-modal")
         text = _visible_text(app.screen)
 
-    assert "No Save as destinations are wired for selected messages yet." in text
+    assert "No Save as destinations are available for selected messages yet." in text
     assert "Chatbook" not in text
     assert "Note" not in text
 
@@ -3244,7 +3244,7 @@ async def test_save_as_modal_harness_preserves_empty_destination_list():
 @pytest.mark.asyncio
 async def test_save_as_modal_empty_state_names_the_temporary_chat_when_ephemeral():
     """F3 (task-9 review): in a temporary chat every destination is
-    unavailable, so the generic "not wired" copy always fires -- it reads
+    unavailable, so the generic unavailable copy always fires -- it reads
     as a bug/unfinished-feature message rather than the actual rule. Must
     say WHY (the chat is temporary) -- and the generic copy must still be
     the one shown otherwise (the control)."""
@@ -3267,7 +3267,7 @@ async def test_save_as_modal_empty_state_names_the_temporary_chat_when_ephemeral
         await _wait_for_selector(app.screen, pilot, "#console-save-as-modal")
         text = _visible_text(app.screen)
 
-    assert "No Save as destinations are wired for selected messages yet." not in text
+    assert "No Save as destinations are available for selected messages yet." not in text
     assert "temporary" in text.lower()
 
     # Control: the generic copy still shows for a non-ephemeral empty list.
@@ -3276,7 +3276,7 @@ async def test_save_as_modal_empty_state_names_the_temporary_chat_when_ephemeral
         await _wait_for_selector(normal_app.screen, pilot, "#console-save-as-modal")
         normal_text = _visible_text(normal_app.screen)
 
-    assert "No Save as destinations are wired for selected messages yet." in normal_text
+    assert "No Save as destinations are available for selected messages yet." in normal_text
 
 
 @pytest.mark.asyncio

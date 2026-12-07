@@ -90,7 +90,7 @@ class ConsoleRagSettingsModal(
 ):
     """Edit the Library search query and optionally run the search now."""
 
-    DEFAULT_CSS = """
+    BUNDLED_CSS = """
     ConsoleRagSettingsModal {
         align: center middle;
     }

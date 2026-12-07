@@ -18,6 +18,7 @@ from textual.screen import ModalScreen
 from textual.timer import Timer
 from textual.widgets import Button, Input, Static
 
+from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 FILTER_INPUT_ID = "console-reaction-picker-filter"
@@ -253,7 +254,7 @@ class ConsoleReactionPickerModal(SafeModalDismissMixin, ModalScreen[None]):
         with Vertical(id="console-reaction-picker-modal"):
             yield Static("Choose reaction", classes="console-modal-header")
             yield Input(
-                placeholder="Filter reactions…",
+                placeholder=f"Filter reactions{resolve_glyph('…')}",
                 id=FILTER_INPUT_ID,
             )
             yield Static(
@@ -275,7 +276,7 @@ class ConsoleReactionPickerModal(SafeModalDismissMixin, ModalScreen[None]):
                         markup=False,
                     )
                     yield Static(
-                        "Loading preview…",
+                        f"Loading preview{resolve_glyph('…')}",
                         id="console-reaction-picker-preview-image",
                         markup=False,
                     )
@@ -307,8 +308,21 @@ class ConsoleReactionPickerModal(SafeModalDismissMixin, ModalScreen[None]):
     def on_resize(self, event: Any) -> None:
         self._set_responsive(event.size.width, event.size.height)
 
+    def _is_preview_hidden(self) -> bool:
+        return self.has_class("-narrow")
+
     def _set_responsive(self, width: int, height: int) -> None:
-        self.set_class(width <= 80 or height <= 24, "-narrow")
+        was_narrow = self.has_class("-narrow")
+        is_narrow = width <= 80 or height <= 24
+        self.set_class(is_narrow, "-narrow")
+        if is_narrow:
+            self._cancel_preview_debounce()
+            self._last_preview_key = None
+        elif was_narrow and self.is_mounted:
+            option = self._highlighted_option()
+            self._sync_preview_metadata(option)
+            if option is not None:
+                self._schedule_preview_request(option)
 
     def _focus_filter(self) -> None:
         try:
@@ -466,7 +480,7 @@ class ConsoleReactionPickerModal(SafeModalDismissMixin, ModalScreen[None]):
 
     def _row_label(self, index: int, option: ReactionOption) -> str:
         marker = "> " if index == self._highlighted_index else "  "
-        animation = " · animated" if option.is_animated else ""
+        animation = f" {resolve_glyph('·')} animated" if option.is_animated else ""
         return f"{marker}{escape_markup(option.display_label)}{animation}"
 
     def _move_highlight(self, delta: int) -> None:
@@ -498,7 +512,7 @@ class ConsoleReactionPickerModal(SafeModalDismissMixin, ModalScreen[None]):
             )
         option = self._highlighted_option()
         self._sync_preview_metadata(option)
-        if option is None:
+        if option is None or self._is_preview_hidden():
             self._cancel_preview_debounce()
         else:
             self._schedule_preview_request(option)
@@ -548,10 +562,12 @@ class ConsoleReactionPickerModal(SafeModalDismissMixin, ModalScreen[None]):
             return
         label.update(option.display_label)
         motion = "Animated" if option.is_animated else "Static"
-        meta.update(f"{option.expression_key}\n{motion} · {option.content_type}")
+        meta.update(
+            f"{option.expression_key}\n{motion} {resolve_glyph('·')} {option.content_type}"
+        )
         try:
             self.query_one("#console-reaction-picker-preview-image", Static).update(
-                "Loading preview…"
+                f"Loading preview{resolve_glyph('…')}"
             )
         except (NoMatches, QueryError):
             pass
@@ -591,6 +607,8 @@ class ConsoleReactionPickerModal(SafeModalDismissMixin, ModalScreen[None]):
 
     def _schedule_preview_request(self, option: ReactionOption) -> None:
         self._cancel_preview_debounce()
+        if self._is_preview_hidden():
+            return
         if option.expression_key == self._last_preview_key:
             return
         key = option.expression_key
@@ -611,6 +629,7 @@ class ConsoleReactionPickerModal(SafeModalDismissMixin, ModalScreen[None]):
     def _emit_settled_preview(self, *, key: str, token: int) -> None:
         if (
             not self.is_mounted
+            or self._is_preview_hidden()
             or token != self._preview_generation
             or key != self._pending_preview_key
         ):

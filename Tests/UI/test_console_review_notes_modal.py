@@ -431,3 +431,15 @@ async def test_close_button_dismisses_with_no_changes() -> None:
         await pilot.pause()
 
     assert app.results == [False]
+
+
+async def test_empty_notes_renders_empty_state_copy() -> None:
+    app = _ReviewNotesModalApp()
+    modal = _modal([])
+
+    async with app.run_test(size=(100, 40)) as pilot:
+        await app.push_screen(modal, callback=app.results.append)
+        await pilot.pause()
+
+        empty = modal.query_one("#console-review-notes-empty", Static)
+        assert "No review notes" in str(empty.render())

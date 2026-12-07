@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 from functools import partial
 from uuid import uuid4
 
@@ -12,7 +13,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Select, Static
+from textual.widgets import Button, DataTable, Input, Select, Static
 
 from tldw_chatbook.Agents.workflow_models import (
     WorkflowExecutionRecovery,
@@ -37,6 +38,46 @@ def status_label(state: str) -> str:
     }.get(state, state.replace("_", " ").capitalize())
 
 
+def _row_value(row, key: str, default=None):
+    try:
+        keys = row.keys()
+    except AttributeError:
+        return getattr(row, key, default)
+    if key in keys:
+        return row[key]
+    return default
+
+
+def _format_workflow_timestamp(value) -> str:
+    if not isinstance(value, (int, float)) or value <= 0:
+        return "—"
+    try:
+        return datetime.fromtimestamp(value).astimezone().strftime("%Y-%m-%d %H:%M")
+    except (OSError, OverflowError, ValueError):
+        return "—"
+
+
+def _short_workflow_id(value: str) -> str:
+    text = str(value or "").strip()
+    if len(text) <= 12:
+        return text or "—"
+    return f"{text[:8]}…"
+
+
+def _format_workflow_progress(row) -> str:
+    cursor = _row_value(row, "progress_cursor")
+    if isinstance(cursor, int) and cursor > 0:
+        return f"Step {cursor}"
+    if isinstance(cursor, str) and cursor.strip():
+        return cursor.strip()[:14]
+    status = str(_row_value(row, "status", "") or "")
+    if status == "completed":
+        return "Done"
+    if status in {"stopped", "closed", "removed"}:
+        return "Ended"
+    return "—"
+
+
 class ConsoleWorkflowHistory(SafeModalDismissMixin, ModalScreen[None]):
     SAFE_MODAL_CONTENT = "#workflow-history"
     BINDINGS = (("escape", "request_safe_cancel", "Close"),)
@@ -50,12 +91,25 @@ class ConsoleWorkflowHistory(SafeModalDismissMixin, ModalScreen[None]):
         self.open_workflow = open_workflow
         self.new_workflow = new_workflow
         self._page_offset = 0
+        self._row_ids: list[str] = []
+        self._selected_workflow_id: str | None = None
+
+    @property
+    def selected_workflow_id(self) -> str | None:
+        return self._selected_workflow_id
 
     def compose(self) -> ComposeResult:
         with Vertical(id="workflow-history", classes="workflow-dialog"):
             yield Static("Workflow history", classes="workflow-title")
             yield Static("", id="workflow-page", markup=False)
-            yield Select([], prompt="Choose a saved workflow", id="workflow-saved")
+            table = DataTable(
+                id="workflow-saved",
+                cursor_type="row",
+                zebra_stripes=True,
+            )
+            # ds-runtime: Bound the 50-row history table so pagination and action buttons stay on screen.
+            table.styles.max_height = 12
+            yield table
             with Horizontal(classes="workflow-actions"):
                 yield Button(
                     "Previous",
@@ -84,7 +138,19 @@ class ConsoleWorkflowHistory(SafeModalDismissMixin, ModalScreen[None]):
                     classes="workflow-action",
                 )
 
+    def _ensure_table_columns(self, table: DataTable) -> None:
+        if table.columns:
+            return
+        for heading, width in (
+            ("Status", 24),
+            ("Updated", 17),
+            ("Progress", 14),
+            ("Run", 12),
+        ):
+            table.add_column(heading, width=width)
+
     def on_mount(self):
+        self._ensure_table_columns(self.query_one("#workflow-saved", DataTable))
         self.query_one("#workflow-retry").display = False
         self.run_worker(self._load)
 
@@ -109,7 +175,10 @@ class ConsoleWorkflowHistory(SafeModalDismissMixin, ModalScreen[None]):
                     and self.query("#workflow-page")
                     and page == self._page_offset
                 ):
-                    self.query_one("#workflow-saved", Select).set_options([])
+                    table = self.query_one("#workflow-saved", DataTable)
+                    table.clear()
+                    self._row_ids = []
+                    self._selected_workflow_id = None
                     self.query_one("#workflow-open", Button).disabled = True
                     self.query_one("#workflow-next", Button).disabled = True
                     self.query_one("#workflow-prev", Button).disabled = page == 0
@@ -126,25 +195,58 @@ class ConsoleWorkflowHistory(SafeModalDismissMixin, ModalScreen[None]):
             ):
                 return
             self.query_one("#workflow-retry").display = False
-            select = self.query_one("#workflow-saved", Select)
-            select.set_options(
-                [
-                    (Text(f"{status_label(row['status'])} · {row['id']}"), row["id"])
-                    for row in rows
-                ]
-            )
-            if rows:
-                select.value = rows[0]["id"]
-            self.query_one("#workflow-open", Button).disabled = not rows
+            table = self.query_one("#workflow-saved", DataTable)
+            self._ensure_table_columns(table)
+            table.clear()
+            self._row_ids = []
+            for row in rows:
+                workflow_id = str(_row_value(row, "id", "") or "")
+                if not workflow_id:
+                    continue
+                self._row_ids.append(workflow_id)
+                table.add_row(
+                    Text(status_label(str(_row_value(row, "status", "") or ""))),
+                    Text(_format_workflow_timestamp(_row_value(row, "updated_at"))),
+                    Text(_format_workflow_progress(row)),
+                    Text(_short_workflow_id(workflow_id)),
+                    key=workflow_id,
+                )
+            self._selected_workflow_id = self._row_ids[0] if self._row_ids else None
+            table.display = bool(self._row_ids)
+            if self._row_ids:
+                table.focus()
+            self.query_one("#workflow-open", Button).disabled = not self._row_ids
             self.query_one("#workflow-prev", Button).disabled = page == 0
             self.query_one("#workflow-next", Button).disabled = len(rows) < 50
             self.query_one("#workflow-page").update(
-                f"Page {page // 50 + 1} · {len(rows)} saved"
-                if rows
+                f"Page {page // 50 + 1} · {len(self._row_ids)} saved"
+                if self._row_ids
                 else "No workflows on this page."
             )
         except NoMatches:
             return
+
+    def _current_workflow_id(self, table: DataTable) -> str | None:
+        if self._selected_workflow_id:
+            return self._selected_workflow_id
+        if not self._row_ids or table.row_count <= 0:
+            return None
+        index = max(0, min(table.cursor_row, len(self._row_ids) - 1))
+        return self._row_ids[index]
+
+    @on(DataTable.RowHighlighted, "#workflow-saved")
+    def _row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.row_key and event.row_key.value is not None:
+            self._selected_workflow_id = str(event.row_key.value)
+
+    @on(DataTable.RowSelected, "#workflow-saved")
+    def _row_selected(self, event: DataTable.RowSelected) -> None:
+        event.stop()
+        if event.row_key and event.row_key.value is not None:
+            selected = str(event.row_key.value)
+            self._selected_workflow_id = selected
+            if self.dismiss_safe_once(None):
+                self.open_workflow(self.conversation_id, selected)
 
     async def on_button_pressed(self, event: Button.Pressed):
         try:
@@ -159,7 +261,8 @@ class ConsoleWorkflowHistory(SafeModalDismissMixin, ModalScreen[None]):
             elif control == "workflow-new" and self.dismiss_safe_once(None):
                 self.new_workflow(self.conversation_id)
             elif control == "workflow-open":
-                selected = self.query_one("#workflow-saved", Select).value
+                table = self.query_one("#workflow-saved", DataTable)
+                selected = self._current_workflow_id(table)
                 if isinstance(selected, str) and self.dismiss_safe_once(None):
                     self.open_workflow(self.conversation_id, selected)
         except NoMatches:
@@ -487,11 +590,13 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
         full, decision = self.snapshot, self.decision
         self.query_one("#workflow-title").update(full.request.objective)
         label = "Plan repair required" if repair_required else status_label(full.status)
-        heading = f"{label} · control revision {full.control_revision}"
+        heading = label
         if decision is not None:
-            heading = f"{label} · phase {decision.phase_id} · plan {decision.plan_revision} · control revision {decision.control_revision}"
+            heading = (
+                f"{label} · Phase {decision.phase_id} · Plan v{decision.plan_revision}"
+            )
         elif view.phase_id:
-            heading += f" · last attempt {view.phase_id}"
+            heading += f" · Last phase {view.phase_id}"
         self.query_one("#workflow-state").update(heading)
         info = [
             f"Folder  {full.request.binding.locator} ({full.request.binding.access})",
@@ -579,7 +684,7 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
             "Phase Change Review\n"
             + (
                 "\n".join(
-                    f"{w['phase_id']} · window {w['ordinal']} · {w['state']} · baseline {w['baseline']} · ending {w['ending']}"
+                    f"Phase {w['phase_id']} · capture {w['ordinal']} · {str(w['state']).replace('_', ' ')}"
                     for w in self.windows
                 )
                 or "No phase capture recorded."
@@ -699,7 +804,16 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
             self._visible_results = page
             self.checkpoint = None
             selector.set_options(
-                [(Text(f"{r.status} · {r.run_id}"), r.attempt_id) for r in page]
+                [
+                    (
+                        Text(
+                            f"{status_label(r.status)} · "
+                            f"{' '.join(str(r.summary or '').split())[:48] or f'Result {start + index + 1}'}"
+                        ),
+                        r.attempt_id,
+                    )
+                    for index, r in enumerate(page)
+                ]
             )
             selector.value = page[0].attempt_id if page else Select.NULL
         selector.display = bool(page)
@@ -778,17 +892,23 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
             if not result.checks:
                 lines.append("No checks recorded.")
             for record in evidence.verifiers:
-                lines.extend(
-                    [
-                        f"{record.verifier_id} · exit {record.exit_code} · {record.shell_path}",
-                        f"Invocation {record.invocation_id} · arguments {record.arguments_digest}",
-                        f"Verifier {record.verifier_sha256} · shell manifest {record.shell_manifest}",
-                        f"Inputs {record.input_manifest} · outputs {record.output_manifest}",
-                        f"Complete {record.complete} · cleanup {record.cleanup_proven} · fresh {record.fresh}",
-                        f"stdout\n{record.stdout}",
-                        f"stderr\n{record.stderr}",
-                    ]
+                outcome = (
+                    "Passed"
+                    if record.exit_code == 0
+                    else f"Failed (exit {record.exit_code})"
                 )
+                flags = [
+                    "complete output" if record.complete else "partial output",
+                    "clean exit" if record.cleanup_proven else "cleanup unverified",
+                    "fresh" if record.fresh else "cached",
+                ]
+                lines.append(
+                    f"Check {record.verifier_id} · {outcome} ({', '.join(flags)})"
+                )
+                if record.stdout:
+                    lines.append(f"Output:\n{record.stdout}")
+                if record.stderr:
+                    lines.append(f"Errors:\n{record.stderr}")
             lines.append(evidence.change_review_disclosure)
             if not evidence.change_window_refs:
                 lines.append("No captured window for this checkpoint.")
@@ -939,7 +1059,7 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                 )
             else:
                 return
-            receipt = await asyncio.shield(call)
+            await asyncio.shield(call)
             label = {
                 "approve": "Phase approval",
                 "accept": "Quality acceptance",
@@ -950,9 +1070,7 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                 "recovery": "Recovery review",
                 "remove": "Stored result removal",
             }[action]
-            self._action_notice = (
-                f"{label} received · revision {receipt.control_revision}."
-            )
+            self._action_notice = f"{label} applied."
         except WORKFLOW_VIEW_ERRORS as error:
             self._action_notice = workflow_view_error(action.capitalize(), error)
             if self._can_render:

@@ -110,3 +110,39 @@ def test_inspector_search_library_action_always_opens_search_modal() -> None:
     event.stop.assert_called_once_with()
     screen._open_console_library_search.assert_called_once_with()
     screen._run_console_library_rag_from_visible_action.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_library_search_modal_inherits_safe_modal_dismiss_and_restores_focus() -> (
+    None
+):
+    from textual.app import ComposeResult
+    from textual.widgets import Button
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp
+    from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
+
+    assert issubclass(ConsoleLibrarySearchModal, SafeModalDismissMixin)
+    assert SafeModalDismissMixin in ConsoleLibrarySearchModal.__bases__
+
+    class _Host(ConsolidatedCSSApp):
+        def compose(self) -> ComposeResult:
+            yield Button("Open Search", id="open-search")
+
+    app = _Host()
+    async with app.run_test(size=(100, 32)) as pilot:
+        opener = app.query_one("#open-search", Button)
+        opener.focus()
+        await pilot.pause()
+
+        results = []
+        await app.push_screen(
+            ConsoleLibrarySearchModal(query="notes"), callback=results.append
+        )
+        await pilot.pause()
+        assert isinstance(app.screen, ConsoleLibrarySearchModal)
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert results == [None]
+        assert app.focused is opener

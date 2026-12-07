@@ -51,6 +51,8 @@ ASCII_GLYPH_FALLBACKS: dict[str, str] = {
     "▸": ">",  # collapsed / active / collapse-right
     "◂": "<",  # collapse-left
     "▾": "v",  # expanded
+    "▼": "v",  # expanded / menu disclosure (heavy triangle)
+    "⌃": "^",  # ctrl-hotkey prefix in shell navigation tabs
     "▢": "+",  # unset conversation-appearance slot (task-31207)
     # RAG scope source types.
     "▦": "[M]",  # media

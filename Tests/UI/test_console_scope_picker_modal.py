@@ -222,7 +222,19 @@ async def test_title_names_the_target() -> None:
     async with app.run_test(size=(120, 70)) as pilot:
         await _open(app, pilot, target_label="workspace 'hunt X'")
         header = app.screen.query(".console-modal-header").first(Static)
-        assert "Narrow RAG scope — workspace 'hunt X'" == str(header.renderable)
+        assert "Narrow Library scope — workspace 'hunt X'" == str(header.renderable)
+
+
+@pytest.mark.asyncio
+async def test_scope_picker_discloses_conversation_exclusion() -> None:
+    app = ModalHarness()
+    async with app.run_test(size=(120, 70)) as pilot:
+        await _open(app, pilot)
+        disclosure = app.screen.query_one("#console-scope-picker-disclosure", Static)
+        text = str(disclosure.renderable)
+        assert "Media" in text and "Notes" in text
+        assert "Conversations" in text
+        assert "Library" in text
 
 
 @pytest.mark.asyncio

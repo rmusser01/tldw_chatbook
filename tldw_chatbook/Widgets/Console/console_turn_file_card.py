@@ -531,6 +531,9 @@ class ConsoleTurnFileCard(Vertical):
             try:
                 provider = self._provider_factory()
                 if provider is None:
+                    self._notify_feedback(
+                        f"Could not load diff for {entry.label}: provider unavailable."
+                    )
                     return
                 hunks = await self._read_hunks(provider, snapshot_row, entry)
                 self._hunk_cache[idx] = hunks
@@ -541,6 +544,7 @@ class ConsoleTurnFileCard(Vertical):
                 logger.opt(exception=True).warning(
                     "Turn file card diff load failed for {}", entry.label
                 )
+                self._notify_feedback(f"Could not load diff for {entry.label}.")
                 return
         body.display = True
         row.label = self._row_label_text(entry, expanded=True)
@@ -793,7 +797,12 @@ class ConsoleTurnFileCard(Vertical):
         """
         try:
             bodies = list(self.query(".console-turn-file-diff"))
-            if bodies and all(body.display for body in bodies):
+            open_chevron = resolve_glyph(_CHEVRON_OPEN)
+            showing_open = button.label.plain.startswith(open_chevron)
+            if bodies and (
+                all(body.display for body in bodies)
+                or (showing_open and any(body.display for body in bodies))
+            ):
                 self._collapse_all(button)
             else:
                 await self._expand_all(button)
@@ -801,6 +810,13 @@ class ConsoleTurnFileCard(Vertical):
             logger.opt(exception=True).warning(
                 "Turn file card expand/collapse-all failed."
             )
+
+    def _notify_feedback(self, message: str, *, severity: str = "error") -> None:
+        """Surface non-fatal card errors/warnings without letting notify crash."""
+        try:
+            self.notify(message, severity=severity, markup=False)
+        except Exception:
+            return
 
     async def _expand_all(self, button: Button) -> None:
         """Expand every row, loading any uncached diff SERIALIZED.
@@ -814,12 +830,13 @@ class ConsoleTurnFileCard(Vertical):
 
         Args:
             button: The header toggle button, updated to the "expanded"
-                state once every row has been processed.
+                state only when at least one row actually expanded.
         """
         rows = list(self.query(".console-turn-file-row"))
         bodies = list(self.query(".console-turn-file-diff"))
         provider: Any = None
         provider_attempted = False
+        failed_count = 0
         for idx, entry in enumerate(self._entries):
             if idx >= len(rows) or idx >= len(bodies):
                 continue
@@ -836,9 +853,11 @@ class ConsoleTurnFileCard(Vertical):
                         )
                         provider = None
                 if provider is None:
+                    failed_count += 1
                     continue
                 snapshot_row = self._row_for_entry.get(idx)
                 if snapshot_row is None:
+                    failed_count += 1
                     continue
                 try:
                     hunks = await self._read_hunks(provider, snapshot_row, entry)
@@ -851,11 +870,16 @@ class ConsoleTurnFileCard(Vertical):
                         "Turn file card expand-all diff load failed for {}",
                         entry.label,
                     )
+                    failed_count += 1
                     continue
             if not body.display:
                 body.display = True
                 row.label = self._row_label_text(entry, expanded=True)
-        self._update_toggle_all_button(button, expanded=True)
+        if failed_count:
+            noun = "file" if failed_count == 1 else "files"
+            self._notify_feedback(f"Could not load diff for {failed_count} {noun}.")
+        expanded_any = bool(bodies) and any(body.display for body in bodies)
+        self._update_toggle_all_button(button, expanded=expanded_any)
 
     def _collapse_all(self, button: Button) -> None:
         """Hide every row's diff body (display-managed, never unmounted).
@@ -1040,7 +1064,7 @@ class ConsoleTurnFileCard(Vertical):
             )
 
     async def action_cancel_note_input(self) -> None:
-        """Unmount the focused note input without saving.
+        """Unmount the focused note input without saving and restore focus.
 
         Called from ``on_key`` above once it has confirmed a note input
         is focused and the pressed key was escape.
@@ -1050,11 +1074,39 @@ class ConsoleTurnFileCard(Vertical):
             if focused is not None and focused.has_class(
                 "console-turn-file-note-input"
             ):
+                trigger = getattr(focused, "_trigger_button", None)
+                idx = getattr(focused, "entry_index", None)
+                hunk_idx = getattr(focused, "hunk_index", None)
                 await focused.remove()
+                self._restore_note_cancel_focus(trigger, idx, hunk_idx)
         except Exception:
             logger.opt(exception=True).warning(
                 "Turn file card note-input cancel failed."
             )
+
+    def _restore_note_cancel_focus(
+        self,
+        trigger: Any,
+        idx: int | None,
+        hunk_idx: int | None,
+    ) -> None:
+        """Return focus to the hunk's note button or owning file row."""
+        if isinstance(trigger, Button) and trigger.is_mounted:
+            trigger.focus()
+            return
+        if idx is not None and hunk_idx is not None:
+            for candidate in self.query(".console-turn-file-note-btn"):
+                if (
+                    getattr(candidate, "entry_index", None) == idx
+                    and getattr(candidate, "hunk_index", None) == hunk_idx
+                    and candidate.is_mounted
+                ):
+                    candidate.focus()
+                    return
+        if idx is not None:
+            rows = list(self.query(".console-turn-file-row"))
+            if 0 <= idx < len(rows) and rows[idx].is_mounted:
+                rows[idx].focus()
 
     async def _open_note_input(self, button: Button) -> None:
         """Mount an inline note ``Input`` under the pressed hunk's block.
@@ -1079,6 +1131,7 @@ class ConsoleTurnFileCard(Vertical):
             if existing_inputs:
                 # Already open -- focus it rather than mounting a second
                 # input for the same hunk.
+                existing_inputs[0]._trigger_button = button
                 existing_inputs[0].focus()
                 return
             note_input = Input(
@@ -1088,6 +1141,7 @@ class ConsoleTurnFileCard(Vertical):
             )
             note_input.entry_index = idx
             note_input.hunk_index = hunk_idx
+            note_input._trigger_button = button
             await notes_box.mount(note_input)
             note_input.focus()
         except Exception:
@@ -1124,6 +1178,15 @@ class ConsoleTurnFileCard(Vertical):
                 return
             text = _validate_note_text(note_input.value)
             if text is None:
+                if not (note_input.value or "").strip():
+                    self._notify_feedback(
+                        "Enter a note before saving.", severity="warning"
+                    )
+                else:
+                    self._notify_feedback(
+                        "Could not save note: remove unsafe markup or shorten it.",
+                        severity="warning",
+                    )
                 return
             entry = self._entries[idx]
             hunk = hunks[hunk_idx]
@@ -1142,9 +1205,15 @@ class ConsoleTurnFileCard(Vertical):
             snapshot_id = snapshot_row.get("id") if snapshot_row is not None else None
             provider = self._provider_factory()
             if provider is None:
+                self._notify_feedback(
+                    "Could not save note: change review provider unavailable."
+                )
                 return
             add_change_note = getattr(provider, "add_change_note", None)
             if not callable(add_change_note):
+                self._notify_feedback(
+                    "Could not save note: change review provider unavailable."
+                )
                 return
 
             def _write() -> int:
@@ -1186,6 +1255,9 @@ class ConsoleTurnFileCard(Vertical):
                 await notes_box.mount(self._build_note_row(note_record))
         except Exception:
             logger.opt(exception=True).warning("Turn file card note save failed.")
+            self._notify_feedback(
+                "Could not save note. Your draft is still in the input."
+            )
 
     async def _delete_note(self, button: Button) -> None:
         """Delete a pending note off-thread and remove its rendered row.
@@ -1231,6 +1303,7 @@ class ConsoleTurnFileCard(Vertical):
                 await note_row.remove()
         except Exception:
             logger.opt(exception=True).warning("Turn file card note delete failed.")
+            self._notify_feedback("Could not delete note.")
 
     @staticmethod
     def _build_note_row(note: dict) -> Horizontal:

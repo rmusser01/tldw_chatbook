@@ -465,5 +465,22 @@ def test_generation_card_widget_placeholder_for_byteless_variant():
 
 
 def test_generation_card_has_bordered_title():
+    import tldw_chatbook.Widgets.Console.console_generation_card as gen_card_mod
+
     card = ConsoleGenerationCard(_card_spec("gen-1"))
     assert card.border_title == "Image Generation"
+    assert card.has_class("console-generation-frame")
+    assert not hasattr(gen_card_mod, "CARD_BORDER_COLOR")
+
+
+def test_generation_card_toggle_label_is_state_explicit():
+    for mode, expected_label in (
+        ("pixels", "View: Pixels"),
+        ("graphics", "View: Graphics"),
+        ("hidden", "Show preview"),
+    ):
+        card = ConsoleGenerationCard(_card_spec("gen-1", mode=mode))
+        action = next(
+            a for a in card.actions if a.action_id == "toggle-image-view"
+        )
+        assert action.label == expected_label

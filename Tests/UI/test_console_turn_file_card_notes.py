@@ -232,6 +232,9 @@ async def test_escape_cancels_note_input_without_saving(notes_fixture):
         assert not body.query(".console-turn-file-note-input")
         assert not body.query(".console-turn-file-note")
         assert db.notes_for_run(run_id) == []
+        # Focus must return to the hunk's note trigger button, never None.
+        note_btn = body.query_one(".console-turn-file-note-btn", Button)
+        assert pilot.app.focused is note_btn
 
 
 @pytest.fixture
@@ -773,6 +776,10 @@ async def test_degrade_provider_add_change_note_raises_no_crash(notes_fixture):
         assert surviving.first().value == "this will fail to save"
         assert not body.query(".console-turn-file-note")
         assert db.notes_for_run(run_id) == []
+        notes = list(pilot.app._notifications._notifications.values())
+        assert any(
+            n.severity == "error" and "Could not save note" in n.message for n in notes
+        ), f"expected save failure notification, got {notes!r}"
 
 
 @pytest.mark.asyncio

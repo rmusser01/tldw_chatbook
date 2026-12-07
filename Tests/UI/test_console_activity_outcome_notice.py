@@ -11,6 +11,7 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.widgets import Button, Static
 
+from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from Tests.UI.test_console_native_chat_flow import (
     _build_test_app,
     _configure_native_ready_console,
@@ -51,7 +52,7 @@ def _presentation(*statuses: str) -> ConsoleActivityOutcomePresentation:
     )
 
 
-class _NoticeApp(App):
+class _NoticeApp(ConsolidatedCSSApp):
     def __init__(self) -> None:
         super().__init__()
         self.requests: list[tuple[ConsoleActivityOutcomePresentation, int]] = []
@@ -86,8 +87,15 @@ async def test_notice_is_hidden_until_literal_safe_presentation_is_shown():
         content = notice.query_one("#console-activity-outcome-copy", Static)
         assert isinstance(content.renderable, Text)
         assert "Agent [release] result" in content.renderable.plain
-        assert "FAILED" in content.renderable.plain
+        assert "Failed" in content.renderable.plain
+        assert "FAILED" not in content.renderable.plain
+        dismiss = notice.query_one("#console-activity-outcome-dismiss", Button)
+        assert dismiss.tooltip == "Dismiss notice"
         assert notice.query_one("#console-activity-outcome-mark-seen", Button).display
+
+        notice.show(_presentation("failed", "done"))
+        await pilot.pause()
+        assert "Failed · Done · Agent [release] result" == content.renderable.plain
 
 
 @pytest.mark.asyncio

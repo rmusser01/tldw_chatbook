@@ -1194,7 +1194,7 @@ Button.console-rail-focus-carrier:focus {
     min-height: $ds-size-1;
     margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
     padding: $ds-space-0 $ds-space-1;
-    border-left: solid $ds-status-warning;
+    border: round $ds-status-warning;
     background: $ds-surface-raised;
     color: $ds-text-primary;
 }

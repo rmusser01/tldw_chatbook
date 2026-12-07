@@ -13,13 +13,19 @@ from tldw_chatbook.Library.library_rag_state import (
     sanitize_console_library_rag_query,
 )
 
+from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
+
 from .console_rag_settings_modal import (
     ConsoleRagSettingsModal,
     console_rag_source_toggle_label,
 )
 
-class ConsoleLibrarySearchModal(ConsoleRagSettingsModal):
+
+class ConsoleLibrarySearchModal(ConsoleRagSettingsModal, SafeModalDismissMixin):
     """Search now without reading or changing standing Library policy."""
+
+    SAFE_MODAL_CONTENT = "#console-rag-settings"
+    BINDINGS = [("escape", "request_safe_cancel", "Cancel")]
 
     BUNDLED_CSS = """
     ConsoleLibrarySearchModal {

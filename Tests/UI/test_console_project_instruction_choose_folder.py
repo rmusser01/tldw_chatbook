@@ -348,7 +348,7 @@ async def test_inspector_names_a_saved_folder_before_its_preview_is_ready(
             "the Conversation Inspector",
         )
         inspector = app.screen
-        named = f"Binding: {_BINDING_LABEL} · Locator: match"
+        named = f"Binding: {_BINDING_LABEL} · Project files: verified"
         await _until(
             pilot,
             lambda: named in _panel_text(inspector),

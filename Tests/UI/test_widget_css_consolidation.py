@@ -1276,11 +1276,6 @@ _UNCONSOLIDATED_CSS_ALLOWLIST: frozenset[tuple[str, str, str]] = frozenset(
             "DEFAULT_CSS",
         ),
         (
-            "Widgets/Console/console_rag_settings_modal.py",
-            "ConsoleRagSettingsModal",
-            "DEFAULT_CSS",
-        ),
-        (
             "Widgets/Console/console_rename_session_modal.py",
             "ConsoleRenameSessionModal",
             "DEFAULT_CSS",

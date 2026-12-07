@@ -212,3 +212,50 @@ async def test_a_stalled_save_does_not_hold_up_a_save_to_another_file(
     assert free_target.read_text(encoding="utf-8") == "# Free export\n"
     assert stuck_target.read_text(encoding="utf-8") == stuck
     assert markdown_export._file_locks == {}
+
+
+@pytest.mark.asyncio
+async def test_interactive_save_confirms_before_overwriting_existing_file(
+    tmp_path,
+) -> None:
+    """F-31: interactive markdown export prompts with ConfirmationDialog before overwrite."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    target = tmp_path / "existing.md"
+    target.write_text("# Original\n", encoding="utf-8")
+
+    pushed: list[object] = []
+    notifications: list[tuple[str, dict]] = []
+    answer = False
+
+    async def fake_push_screen_wait(dialog):
+        pushed.append(dialog)
+        return answer
+
+    app = SimpleNamespace(
+        push_screen_wait=fake_push_screen_wait,
+        notify=lambda message, **kwargs: notifications.append((message, kwargs)),
+    )
+    screen = SimpleNamespace(app=app)
+
+    # Declining overwrite keeps the original file untouched.
+    await markdown_export._write_and_report(screen, str(target), "# Replaced\n")
+    assert len(pushed) == 1
+    assert isinstance(pushed[0], ConfirmationDialog)
+    assert target.read_text(encoding="utf-8") == "# Original\n"
+    assert any("kept existing" in msg.lower() for msg, _ in notifications)
+
+    # Confirming overwrite replaces the file.
+    answer = True
+    await markdown_export._write_and_report(screen, str(target), "# Replaced\n")
+    assert len(pushed) == 2
+    assert target.read_text(encoding="utf-8") == "# Replaced\n"
+    assert any("Saved existing.md" in msg for msg, _ in notifications)
+
+    # New file writes immediately without a confirmation dialog.
+    fresh = tmp_path / "brand-new.md"
+    await markdown_export._write_and_report(screen, str(fresh), "# Fresh\n")
+    assert len(pushed) == 2
+    assert fresh.read_text(encoding="utf-8") == "# Fresh\n"

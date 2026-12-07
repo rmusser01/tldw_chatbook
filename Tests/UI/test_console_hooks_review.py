@@ -555,3 +555,98 @@ async def test_unsupported_platform_notice_stays_for_approved_and_leaves_on_disa
         assert "unsupported_platform" not in _notice_text(modal)
         await pilot.press("escape")
         await pilot.pause()
+
+
+async def test_hook_rows_show_inline_metadata_and_waiting_labels(hook_file):
+    """F-27: inline event/blocking/matcher/command summary, v2 human details,
+    and explicit send-waiting button labels."""
+    import sys
+
+    import toml
+    from textual.widgets import Button, Static
+
+    raw = toml.loads(hook_file.read_text())
+    raw["hooks"] = {
+        "hook": [
+            {
+                "event": "PreToolUse",
+                "matcher": "fs_*",
+                "command": [sys.executable, "-c", "print('guard')"],
+                "timeout_s": 5,
+            }
+        ],
+        "handler": [
+            {
+                "id": "audit-v2",
+                "event": "PostToolUse",
+                "type": "command",
+                "effects": [],
+                "match": {"tool_id": ["fs_write"]},
+                "argv": [sys.executable, "-c", "pass"],
+                "timeout_seconds": 12,
+            }
+        ],
+    }
+    hook_file.write_text(toml.dumps(raw))
+
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+    async with host.run_test(size=(120, 40)) as pilot:
+        console = host.screen
+        modal = await _open_hooks_review(host, pilot)
+        assert str(modal.query_one("#console-hooks-allow-all", Button).label) == "Allow all"
+        assert (
+            str(modal.query_one("#console-hooks-settings", Button).label)
+            == "Manage in Settings"
+        )
+        metas = [str(w.render()) for w in modal.query(".hook-review-meta").results(Static)]
+        assert len(metas) == 2
+        assert any(
+            "PreToolUse" in m and "Fail-closed" in m and "fs_*" in m
+            for m in metas
+        ), metas
+        assert any(
+            "PostToolUse" in m and "Notify" in m and "tool_id=fs_write" in m
+            for m in metas
+        ), metas
+
+        # Expand v2 handler details and verify structured human-readable lines.
+        v2_index = next(
+            i for i, row in enumerate(modal.snapshot.rows)
+            if row.entry and row.entry.source == "handler"
+        )
+        await pilot.click(f"#hook-review-details-{v2_index}")
+        await pilot.pause()
+        detail = str(modal.query_one(".hook-review-detail", Static).render())
+        assert "Handler ID: audit-v2" in detail
+        assert "Event: PostToolUse" in detail
+        assert "Blocking: Notify" in detail
+        assert "Matcher: tool_id=fs_write" in detail
+        assert "Timeout: 12s" in detail
+        assert '"timeout_seconds"' not in detail
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert host.screen is console
+
+        # Re-open in waiting_for_send=True mode via draft send.
+        composer = console._console_composer_or_none()
+        composer.load_draft("waiting draft")
+        await pilot.pause()
+        send = _send_in_worker(console, "waiting draft")
+        async with asyncio.timeout(5):
+            while not isinstance(host.screen, ConsoleHooksReviewModal):
+                await pilot.pause(0.01)
+        waiting_modal = host.screen
+        await _wait_for_selector(waiting_modal, pilot, "#console-hooks-allow-all", timeout=5)
+        assert (
+            str(waiting_modal.query_one("#console-hooks-allow-all", Button).label)
+            == "Allow all & Send"
+        )
+        assert (
+            str(waiting_modal.query_one("#console-hooks-settings", Button).label)
+            == "Manage in Settings (keeps draft)"
+        )
+        await pilot.press("escape")
+        assert not await send.wait()

@@ -1,7 +1,7 @@
 ---
 id: TASK-45500
 title: 'Console UX audit 2026-12-06: burn down uncovered findings across 3 phased PRs'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-06 17:35'
 labels:
@@ -36,5 +36,14 @@ Phased delivery plan (strictly non-duplicative):
 <!-- AC:BEGIN -->
 - [x] #1 PR 1 completes and merges all 8 uncovered P0 subtasks (`TASK-45500.1`..`8`) with regression tests and green preflight.
 - [x] #2 PR 2 completes and merges all 5 uncovered P1 subtasks (`TASK-45500.9`..`13`) with regression tests and green preflight.
-- [ ] #3 PR 3 completes and merges all 4 uncovered P2/P3 subtasks (`TASK-45500.14`..`17`) with regression tests and green preflight.
+- [x] #3 PR 3 completes and merges all 4 uncovered P2/P3 subtasks (`TASK-45500.14`..`17`) with regression tests and green preflight.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+All 17 deduplicated Console UX audit subtasks (`TASK-45500.1`..`TASK-45500.17`) implemented and verified across 3 stacked, non-duplicative PRs:
+- PR 1 (`feat/console-ux-p0-fixes`, PR #4025): `TASK-45500.1`..`TASK-45500.8` (uncovered P0 findings).
+- PR 2 (`feat/console-ux-p1-fixes`, PR #4030): `TASK-45500.9`..`TASK-45500.13` (uncovered P1 findings).
+- PR 3 (`feat/console-ux-p2-p3-fixes`): `TASK-45500.14`..`TASK-45500.17` (uncovered P2/P3 findings).
+<!-- SECTION:NOTES:END -->
