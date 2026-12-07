@@ -1582,6 +1582,8 @@ MINIMUM_FILES = 3106
 MINIMUM_FILES = 3107
 # TASK-41773: register the seven Library fake tests at the tail; the floor is the measured entry count.
 MINIMUM_FILES = 3114
+# TASK-41037: append three RAG-only archive recovery restore scopes.
+MINIMUM_FILES = 3117
 
 
 def read_census(path: Path) -> list[str]:

@@ -2937,3 +2937,62 @@ async def test_queue_pending_capture_without_original_witness_refuses_before_dra
     assert not calls and not h.gateway.payloads
     assert h.store.session_draft(h.session.id) == "original unqueued draft"
     assert h.controller.prompt_queue_registry.snapshot(h.session.id) == before
+
+
+async def test_rag_only_no_index_native_library_provider_binds_and_guards_mutation():
+    """TASK-41037 review: non-opaque RAG-only turn admits native LibraryRagToolProvider(None)."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Agents.library_rag_tool_provider import (
+        LibraryRagToolProvider,
+        RAG_TOOL_NAME,
+    )
+    from tldw_chatbook.Agents.ordinary_tree import OrdinaryTurn
+    from tldw_chatbook.Chat.console_library_policy import (
+        ConsoleAssistantLibraryAccess,
+    )
+    from tldw_chatbook.Chat.console_ordinary_tree import _capture_library_maximum
+    from tldw_chatbook.Chat.console_runtime import _NativeLibraryProviderFactory
+
+    app = SimpleNamespace(library_rag_search_service=None)
+    runtime = SimpleNamespace(_app=app)
+    factory = _NativeLibraryProviderFactory(runtime)
+    runtime._library_provider_factory = factory
+    controller = SimpleNamespace(_library_provider_factory=factory)
+    configuration = SimpleNamespace(
+        library_policy_maximum=SimpleNamespace(
+            assistant_access=ConsoleAssistantLibraryAccess.ALLOWED,
+        ),
+        tool_configuration={"direct_library_tools": False},
+    )
+    tree = object.__new__(OrdinaryTurn)
+    tree.app = app
+    tree.runtime = runtime
+    tree.controller = controller
+    tree.configuration = configuration
+    tree.footprint = SimpleNamespace(opaque=False)
+    tree.catalog_permits = lambda _source, _name: True
+    tree.library_maximum = frozenset()
+    tree.library_factory = None
+    tree.library_services = {}
+    tree.library_providers = {}
+    tree.local_source_values = ()
+    tree.raw_projection = None
+    tree.check = lambda: None
+
+    opaque = _capture_library_maximum(tree)
+    assert opaque is False
+    assert tree.library_maximum == frozenset({RAG_TOOL_NAME})
+
+    provider = LibraryRagToolProvider(None)
+    tree.bind_library_provider(provider, (RAG_TOOL_NAME,))
+    tree.check_library_call(provider, RAG_TOOL_NAME)
+
+    # Mutating _rag_service after bind must still fail closed.
+    provider._rag_service = object()
+    with pytest.raises(RuntimeError, match="ordinary Library dispatch source changed"):
+        tree.check_library_call(provider, RAG_TOOL_NAME)
+
+    # A provider with a live service must still fail closed on a non-opaque tree.
+    with pytest.raises(RuntimeError, match="ordinary Library source outside bounded maximum"):
+        tree.bind_library_provider(LibraryRagToolProvider(object()), (RAG_TOOL_NAME,))

@@ -278,7 +278,10 @@ MAX_SINGLE_ROUTE_ADDED_LOC = 135_111
 #: anyio left the block (21 entries; the first project message imports them,
 #: about 0.2 s there) and the warm-up books about 44,300. Census: 203, pinned
 #: exactly.
-MAX_FIRST_SEND_WARMUP_ADDED_MODULES = 203
+#: 2026-12-07 (TASK-41037 / PR #3571): unlisted ``RAG_Search.scope_evidence``
+#: (closing the 2026-11-18 "Accept until #3571" ADR-097 row); census drops
+#: 203 -> 202, pinned exactly.
+MAX_FIRST_SEND_WARMUP_ADDED_MODULES = 202
 
 _CENSUS_SCRIPT = """
 import json

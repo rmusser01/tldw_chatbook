@@ -4378,3 +4378,7 @@ Tests/UI/test_review_set_walker.py::test_review_set_active_reflects_the_service
 Tests/UI/test_review_set_walker.py::test_review_footer_at_last_follows_the_loaded_item_not_the_cursor
 Tests/UI/test_review_set_walker.py::test_active_review_progress_exposes_the_live_index_and_total
 Tests/UI/test_review_set_walker.py::test_create_drops_the_reviewing_toast_the_banner_already_carries
+# TASK-41037: gate each mounted RAG-only restore scope without an index.
+Tests/UI/test_console_archive_recovery_flow.py::test_native_rag_only_lifecycle_matrix_without_index[True-False-chat_only]
+Tests/UI/test_console_archive_recovery_flow.py::test_native_rag_only_lifecycle_matrix_without_index[False-True-workspace_only]
+Tests/UI/test_console_archive_recovery_flow.py::test_native_rag_only_lifecycle_matrix_without_index[True-True-chat_and_workspace]
