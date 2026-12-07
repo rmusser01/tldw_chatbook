@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 #
 # 3rd-Party Imports
 from loguru import logger as loguru_logger
+from textual._context import active_app  # loaded already by textual.logging
 from textual.app import App
 from textual.css.query import QueryError
 from textual.logging import TextualHandler
@@ -835,6 +836,154 @@ def enable_crash_forensics():
         return None
 
 
+#: Set by ``mark_console_as_server``: this process serves, and an operator,
+#: not a TUI, watches its terminal (TASK-34100.44 code review item 4).
+_server_console = False
+
+
+def mark_console_as_server() -> None:
+    """Record that this process serves, so no TUI will draw on its terminal.
+
+    TASK-34100.44 code review item 4. Both ``--serve`` branches in
+    app_entry.py call it before the server starts. A server's operator
+    expects its errors on the console whatever thread raised them, so a
+    worker-thread record at ERROR or above prints there; lower levels keep
+    the no-TUI rule (the log when the file sink writes them). One-way: a
+    server process never starts a TUI.
+    """
+    global _server_console
+    _server_console = True
+
+
+class WorkerQuietTextualHandler(TextualHandler):
+    """The root console handler, minus the worker-thread terminal echo.
+
+    TASK-34100.44. Textual's ``TextualHandler.emit`` hands a record to the
+    active app's devtools log, and when the emitting context has no active
+    app it *prints* the record to ``sys.stderr``. A Textual thread worker
+    (its executor does not copy the context) and any raw thread never have
+    an active app, so their records always took the print branch. While the
+    TUI runs, two windows point ``sys.stderr`` at the terminal:
+    ``protect_file_descriptors()`` rebinds it to fd 2 around the
+    embedding-model load, and the ingest parse pool is built under
+    ``redirect_stderr(sys.__stderr__)``. A huggingface_hub WARNING raised in
+    the first window was drawn over the tab bar during a first Library
+    import. The same holds on the main thread for a coroutine or callback
+    that a worker hands to the UI loop with ``run_coroutine_threadsafe`` or
+    ``call_soon_threadsafe`` rather than ``app.call_from_thread``: it runs in
+    the worker's copied context, which has no active app either.
+
+    Such a record is dropped here, and only here: the private log file and
+    the Logs screen buffer are separate root handlers and still receive it.
+    It no longer reaches the ``textual console`` devtools log, which only
+    ever got it as a captured print. With an active app, a record still goes
+    to ``app.log``. ``_drop_terminal_echo`` holds the rule. While a TUI is
+    drawing (the registered app is still running), no record without an
+    active app prints. Outside that, the main thread prints as Textual always
+    did: before ``app.run()`` and after the TUI leaves the screen (capped at
+    WARNING under quiet startup, TASK-21147), and inside a loop no app owns,
+    such as ``tldw-cli --serve``'s server loop (review round r2). A
+    worker-thread record with no TUI prints in three cases, checked in this
+    order: under ``TLDW_VERBOSE_STARTUP=1``; at ERROR or above in a server
+    process (``mark_console_as_server``); and when no private file sink will
+    write it (none installed, its level or filters reject the record, or
+    storage maintenance holds it closed). Otherwise it goes to the log only,
+    the direction TASK-34100.13 took for pre-TUI notices.
+    """
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Hand ``record`` to Textual unless Textual would print it mid-TUI.
+
+        Args:
+            record: The record the root logger dispatched.
+        """
+        if active_app.get(None) is None and _drop_terminal_echo(record):
+            return
+        super().emit(record)
+
+
+def _drop_terminal_echo(record: logging.LogRecord) -> bool:
+    """Whether to drop the print of a record that has no active app.
+
+    Dropped wherever the print could land on a TUI that is drawing, that is,
+    while the registered app's message loop runs
+    (``Utils/app_shutdown.registered_app_is_running``; ``TldwCli.on_mount``
+    registers): on the main thread inside that app's loop, where a coroutine
+    or callback a worker hands over runs with no active app, and on any
+    worker or raw thread. Textual leaves application mode before it runs
+    ``on_unmount``, so the app's own unmount is not a TUI that is drawing.
+    With no TUI, a worker-thread record prints in three cases, in this
+    order: under ``TLDW_VERBOSE_STARTUP=1``; at ERROR or above in a server
+    process (``mark_console_as_server``); and when no private file sink will
+    write it (none installed, its level or filters reject the record, or
+    storage maintenance holds it closed), because the terminal is then its
+    only sink. Otherwise it goes to the log only. Elsewhere on the main
+    thread -- before ``app.run()``, after the TUI has left the screen, or
+    inside a loop no app owns, such as ``tldw-cli --serve``'s aiohttp server
+    loop -- Textual prints, as it always did.
+
+    Args:
+        record: The record the root logger dispatched.
+
+    Returns:
+        Whether to drop the record's terminal echo.
+    """
+    on_main_thread = threading.current_thread() is threading.main_thread()
+    if on_main_thread:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+    # Avoid acquiring Python's import lock inside logging.Handler.emit()
+    # (AB-BA deadlock with imports that log) and keep no new boot import
+    # (ADR-097): if app_shutdown has not been imported yet, no app is running.
+    app_shutdown_mod = sys.modules.get("tldw_chatbook.Utils.app_shutdown")
+    if app_shutdown_mod is not None:
+        tui_drawing, app_loop = app_shutdown_mod.running_app_state()
+    else:
+        tui_drawing, app_loop = False, None
+    if on_main_thread:
+        return tui_drawing and loop is app_loop
+    if tui_drawing:
+        return True
+    startup_mod = sys.modules.get("tldw_chatbook.Utils.startup_logging")
+    is_quiet = (
+        startup_mod.startup_stderr_is_quiet()
+        if startup_mod is not None
+        else not os.environ.get("TLDW_VERBOSE_STARTUP", "").strip()
+    )
+    if not is_quiet:
+        return False  # TLDW_VERBOSE_STARTUP=1 shows everything (TASK-21147)
+    if _server_console and record.levelno >= logging.ERROR:
+        return False  # a server's operator watches this terminal
+    return _private_file_sink_writes(record)
+
+
+def _private_file_sink_writes(record: logging.LogRecord) -> bool:
+    """Whether a private file sink on the root logger will write ``record``.
+
+    Level-aware: a sink set to ``[logging] file_log_level = "ERROR"`` does
+    not write a WARNING. A sink storage maintenance holds closed
+    (``_maintenance_closed``, Backup_Recovery/runtime_maintenance.py) writes
+    nothing and counts as absent.
+
+    Args:
+        record: The record the root logger dispatched.
+
+    Returns:
+        True when some installed sink admits the record.
+    """
+    for handler in tuple(logging.getLogger().handlers):
+        if (
+            isinstance(handler, PrivateRotatingFileHandler)
+            and not handler._maintenance_closed
+            and record.levelno >= handler.level
+            and (not handler.filters or handler.filter(record))
+        ):
+            return True
+    return False
+
+
 def configure_application_logging(app_instance):
     """Sets up all logging handlers, including Loguru integration."""
     global _loguru_forward_sink
@@ -948,7 +1097,8 @@ def configure_application_logging(app_instance):
         isinstance(h, TextualHandler) for h in root_logger.handlers
     )
     if not has_textual_handler:
-        textual_console_handler = TextualHandler()
+        # TASK-34100.44: never echoes a worker thread's record to the terminal.
+        textual_console_handler = WorkerQuietTextualHandler()
         # TASK-21147 (UAT G-7): pre-mount, TextualHandler falls back to
         # printing on stderr — the cold-start "wall of INFO" (DB migrations
         # etc.) a first-time user sees before the TUI takes over. Under the

@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import pytest
 
+from tldw_chatbook.Chat.console_trace_action_calls import AfterActionCall
 from tldw_chatbook.Chat.console_trace_final_values import (
     CompletedToolTurnWitness,
     RewrittenTailWitness,
@@ -273,6 +274,132 @@ def test_a_tail_may_hang_off_a_skipped_reply_only_after_the_last_kept_row(
         assert witness.anchor_message_id == skipped
     else:
         assert witness is None
+
+
+@pytest.mark.parametrize("where", ["before_user", "inside_history", "has_text"])
+def test_a_skipped_reply_is_admitted_only_directly_before_the_current_user(
+    branch, where
+):
+    """Owner decision 17 (TASK-33621.242): the current user may hang off an
+    unanswered reply over the last history row, which the request skips. A
+    skip anywhere else inside the history, or a reply that holds text, stays
+    refused."""
+
+    branch.remember(branch.a1)
+    skipped = branch.message(branch.a2_edit)
+    if where != "has_text":
+        branch.db.execute(
+            "UPDATE messages SET role = 'assistant', content = '' WHERE id = ?",
+            (skipped,),
+        )
+    else:
+        branch.db.execute(
+            "UPDATE messages SET role = 'assistant' WHERE id = ?", (skipped,)
+        )
+    if where == "inside_history":
+        after = branch.message(skipped)  # a row follows the skip, then the user
+        user = branch.message(after)
+        rows = (branch.q2_edit, branch.a2_edit, after, user)
+    else:
+        user = branch.message(skipped)
+        rows = (branch.q2_edit, branch.a2_edit, user)
+
+    witness = branch.build([_system_row()], [branch.saved(m) for m in rows], user)
+
+    if where == "before_user":
+        assert witness is not None
+        assert witness.skipped_reply_id == skipped
+        assert witness.after_call_id is None and len(witness.history) == 2
+    else:
+        assert witness is None
+
+
+@pytest.mark.parametrize("by", ["located_user", "after_action_chain_break"])
+def test_a_skipped_reply_is_not_admitted_for_an_action_call_or_a_broken_after_action_chain(
+    branch, by
+):
+    """The skip fallback (decision 17) is for the plain send alone: a call that
+    locates its user (an action's call) or a send after an action's run whose
+    chain broke keeps its own proof and is refused, not retried over a skip."""
+
+    branch.remember(branch.q1)  # the history's anchor is the memory boundary
+    skipped = branch.message(branch.a1)
+    branch.db.execute(
+        "UPDATE messages SET role = 'assistant', content = '' WHERE id = ?",
+        (skipped,),
+    )
+    user = branch.message(skipped)
+    incoming = [branch.saved(branch.a1), branch.saved(user)]
+    kwargs = {}
+    if by == "located_user":
+        kwargs["user_index"] = 1
+    else:
+        kwargs.update(
+            after_action=AfterActionCall(
+                latest_call_id=str(uuid4()),
+                origin_call_id=str(uuid4()),
+                turn_id=branch.q1,
+                pin_revision_id=branch.revisions[branch.q1].revision_id,
+                user_sequence=0,
+                response_revision_id=branch.revisions[branch.a1].revision_id,
+            ),
+            segment_id=str(uuid4()),
+            removed_start=1,
+        )
+
+    witness = build_rewritten_tail_witness(
+        branch.db.cursor(),
+        branch,
+        owner_id=OWNER,
+        retained=(_system_row(),),
+        incoming=tuple(incoming),
+        current_turn_id=user,
+        **kwargs,
+    )
+
+    assert witness is None
+
+
+@pytest.mark.parametrize("rows", [0, 2])
+def test_an_action_runs_witness_carries_exactly_one_restored_row_over_a_skip(
+    branch, rows
+):
+    """After an action's run, a skipped reply hangs off its one restored row;
+    no row and two rows are `rewritten_tail_shape`."""
+
+    revision = branch.revisions[branch.q3].revision_id
+    history = tuple(branch.saved(m) for m in (branch.q1, branch.a1)[:rows])
+    with pytest.raises(ValueError, match="rewritten_tail_shape"):
+        RewrittenTailWitness(
+            history,
+            revision,
+            after_call_id=str(uuid4()),
+            skipped_reply_id=branch.a2_edit,
+        )
+    one = RewrittenTailWitness(
+        (branch.saved(branch.a1),),
+        revision,
+        after_call_id=str(uuid4()),
+        skipped_reply_id=branch.a2_edit,
+    )
+    assert one.skipped_reply_id == branch.a2_edit
+
+
+def test_a_skipped_reply_over_no_history_row_is_a_malformed_witness(branch):
+    """The dataclass keeps the skip off the oldest row: no history, or an
+    unanswered anchor already, is `rewritten_tail_shape`."""
+
+    revision = branch.revisions[branch.q3].revision_id
+    with pytest.raises(ValueError, match="rewritten_tail_shape"):
+        RewrittenTailWitness((), revision, skipped_reply_id=branch.a1)
+    with pytest.raises(ValueError, match="rewritten_tail_shape"):
+        RewrittenTailWitness(
+            (branch.saved(branch.q2_edit),),
+            revision,
+            anchor_message_id=branch.a1,
+            unanswered_anchor=True,
+            skipped_reply_id=branch.a2_edit,
+        )
 
 
 def test_a_memory_anchor_may_follow_retained_saved_rows(branch):

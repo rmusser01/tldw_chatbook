@@ -19,7 +19,7 @@ from Tests.Subscriptions.test_watchlist_content_kind_producer import (
     _stored_items,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
 def test_default_selectors_strip_noise_but_not_cookie_recipes():
@@ -568,8 +568,10 @@ def test_disposition_count_keys_are_bound_to_the_real_constants():
             monitoring_engine.REASON_EXTRACTION_SETTINGS_CHANGED,
         ),
         (monitoring_engine.DISPOSITION_ERROR, None),
+        (monitoring_engine.DISPOSITION_ERROR, monitoring_engine._BS4_INSTALL_HINT),
         (monitoring_engine.DISPOSITION_SKIPPED_IN_FLIGHT, None),
     }
+    assert mapping[(monitoring_engine.DISPOSITION_ERROR, monitoring_engine._BS4_INSTALL_HINT)] == "error"
     assert mapping[(monitoring_engine.DISPOSITION_ERROR, None)] == "error"
     assert mapping[(monitoring_engine.DISPOSITION_SKIPPED_IN_FLIGHT, None)] == "skipped"
     assert mapping[(monitoring_engine.DISPOSITION_CHANGED, None)] == "changed"
@@ -1388,54 +1390,17 @@ async def test_run_row_surfaces_dispositions_for_the_runs_pane(monkeypatch):
     assert "0 re-baselined" in detail_text
 
 
-def test_every_default_threshold_site_agrees_on_zero():
-    """The default must not depend on which path created the source.
-
-    Four sites can each impose a default; this pins all of them. The two
-    source-text assertions are drift tripwires, honestly labelled: they pin
-    the literal in the file, not behaviour, because one site is an orphan
-    screen and the other is the DDL.
-
-    Note: the class carrying the ``change_threshold`` default is
-    ``SiteConfig`` (its ``__init__`` does ``config.get("change_threshold",
-    0.0)``), not ``SiteConfigManager`` (which takes a ``db_path``, not a
-    config dict) -- that class name is what the file actually defines at
-    this line, verified by reading it before writing this assertion.
-    """
-    from pathlib import Path
-
+def test_every_default_threshold_site_agrees_on_zero(tmp_path):
+    """Both the typed default and the native SQLite column default are zero."""
+    from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
     from tldw_chatbook.Subscriptions.site_config_manager import SiteConfig
 
     assert SiteConfig("example.com").change_threshold == 0.0
-
-    root = Path(__file__).resolve().parents[2] / "tldw_chatbook"
-
-    # Drift tripwire (source text, not behaviour): the DDL default is the
-    # column's fallback whenever a row is inserted without an explicit
-    # change_threshold, so its literal must stay in lockstep with the
-    # in-code defaults pinned above.
-    ddl = (root / "DB" / "Subscriptions_DB.py").read_text()
-    assert "change_threshold FLOAT DEFAULT 0.0" in ddl
-
-    # Drift tripwire (source text, not behaviour): SiteConfigSettings is an
-    # orphan screen -- nothing imports it -- so there is no behavioural path
-    # to assert against; this only pins the literal shown in its Input.
-    orphan = (root / "UI" / "SiteConfigSettings.py").read_text()
-    assert 'Input(value="0.0", id="change-threshold", type="number")' in orphan
-
-    # Drift tripwire (source text, not behaviour): the engine reads
-    # change_threshold with no default at all (see the comment at its call
-    # site), so the old `, 0.1)` fallback must not have crept back in.
-    #
-    # DO NOT "strengthen" this grep (whole-branch review, Minor 9). It matches
-    # one exact spelling and a reintroduction in another shape -- `or 0.1`, a
-    # module constant, a `setdefault` -- slips straight past it. That is
-    # deliberate, because the grep is not what catches a reintroduction:
-    # `test_the_engines_own_fallback_threshold_is_zero` above drives `check_url`
-    # with the `change_threshold` key ABSENT, so ANY non-zero fallback in ANY
-    # spelling makes that ~0.1% edit fall under the threshold and turns it RED
-    # (and `test_null_threshold_does_not_typeerror` covers the explicit-NULL
-    # shape the same way). Broadening this pattern buys nothing behavioural and
-    # costs a false failure the first time an unrelated 0.1 appears in the file.
-    engine = (root / "Subscriptions" / "monitoring_engine.py").read_text()
-    assert 'subscription.get("change_threshold", 0.1)' not in engine
+    db = SubscriptionsDB(tmp_path / "subscriptions.db")
+    try:
+        with db.transaction() as connection:
+            columns = connection.execute("PRAGMA table_info(subscriptions)").fetchall()
+        default = next(column[4] for column in columns if column[1] == "change_threshold")
+        assert float(default) == 0.0
+    finally:
+        db.close()

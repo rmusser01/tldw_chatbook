@@ -10,7 +10,6 @@ from .research_source_catalog import catalog_entries
 
 
 LOCAL_SUPPORTED_WEBSEARCH_ENGINES = {
-    "baidu",
     "bing",
     "brave",
     "duckduckgo",

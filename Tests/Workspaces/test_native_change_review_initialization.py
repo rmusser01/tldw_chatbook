@@ -770,8 +770,8 @@ def test_source_replacement_while_readiness_waits_for_publication_lock(
 
 
 _RESTART_COPY = (
-    "Change history waits for an app restart: an earlier cleanup could not "
-    "be proven, so its workspace stays held. This turn continues without it."
+    "Change history waits for an app restart: its workspace stays held "
+    "until then. This turn continues without it."
 )
 
 
@@ -888,7 +888,7 @@ def test_retained_cleanups_hold_later_roots_until_restart_and_say_so(
 
 _BUSY_COPY = "Workspace activity is busy; retry after it finishes."
 _HELD_COPY = (
-    "Workspace activity is held by a cleanup that could not be proven; "
+    "Workspace activity is held until Chatbook restarts; "
     "restart Chatbook to clear it."
 )
 

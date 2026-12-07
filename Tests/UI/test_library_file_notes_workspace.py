@@ -4626,6 +4626,13 @@ async def test_database_source_return_restores_exact_duplicate_placement() -> No
             ),
             message="Both placements of the same note did not mount.",
         )
+        # Opening Notes temporarily owns entry focus while its rows mount.
+        # Switch sources only after an independent focus change can take effect.
+        await _wait_for_condition(
+            pilot,
+            lambda: not screen._library_pending_list_entry_focus,
+            message="Initial Database list focus did not settle.",
+        )
         first, second = [
             row for row in screen.query(".library-notes-row") if row.note_id == "n-1"
         ]

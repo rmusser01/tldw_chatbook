@@ -112,6 +112,9 @@ cloning, independent of the audio.cpp runtime.
   overrides it for that request only.
 - **Language**: *Auto* lets the model infer the language; picking the
   language (e.g. `es`) is slightly better when you know it.
+- **Voice profiles** support metadata editing and folder-based package export.
+  To import an exported profile, open its `profile.json` under Voice Cloning.
+  The reference clip travels with the package. Editing preserves the profile ID.
 - **Voice cloning**: cloning needs the reference clip *and its exact
   transcript*, so clone voices are managed as profiles in the Voice
   Cloning window (which asks for the transcript). A bare reference upload

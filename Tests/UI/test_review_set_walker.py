@@ -32,6 +32,27 @@ def _service(tmp_path) -> ReviewSetService:
     )
 
 
+def _active_review_set_snapshot(fake):
+    """``LibraryScreen._active_review_set_snapshot`` for a fake, without its cache.
+
+    TASK-32804.4 routed the review-set readers (progress, at-last, banner,
+    active check) through that ``(review_set, live_ids)`` snapshot. The fakes
+    carry this stand-in instead of binding the screen's method, which
+    ``_LIBRARY_UNBOUND_TEST_CALLS`` counts; the revision cache is pinned by
+    ``Tests/Library/test_review_set_snapshot_cache.py``. It reads the fake's
+    service and liveness seams at call time, so per-test overrides apply.
+    """
+    service = fake._review_set_service()
+    if service is None:
+        return None
+    review_set = service.get_active_review_set()
+    if review_set is None:
+        return None
+    return review_set, fake._review_set_live_ids(
+        item.backing_media_id for item in review_set.items
+    )
+
+
 def _walker_fake(
     service: ReviewSetService, *, live_ids=None, loaded=None
 ) -> SimpleNamespace:
@@ -73,6 +94,7 @@ def _walker_fake(
     fake._review_cursor_for_display = MethodType(
         LibraryScreen._review_cursor_for_display, fake
     )
+    fake._active_review_set_snapshot = lambda: _active_review_set_snapshot(fake)
     fake._select_calls = calls
     fake._notices = notices
     fake._syncs = syncs
@@ -413,6 +435,7 @@ def _entry_fake(service):
     fake._active_review_set_banner = MethodType(
         LibraryScreen._active_review_set_banner, fake
     )
+    fake._active_review_set_snapshot = lambda: _active_review_set_snapshot(fake)
     fake._opened = opened
     fake._notices = notices
     return fake

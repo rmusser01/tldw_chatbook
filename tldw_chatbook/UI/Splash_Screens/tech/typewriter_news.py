@@ -13,6 +13,8 @@ class TypewriterNewsEffect(BaseEffect):
 
     def __init__(self, parent, width=80, height=24, speed=0.05, **kwargs):
         super().__init__(parent, width=width, height=height, speed=speed)
+        self.width = width
+        self.height = height
         self.typed_chars = 0
         self.paper_lines = []
         self.cursor_blink = 0
@@ -39,18 +41,19 @@ class TypewriterNewsEffect(BaseEffect):
         """Update typewriter animation."""
         elapsed_time = time.time() - self.start_time
         # Type characters
-        self.typed_chars += elapsed_time * 30  # Characters per second
+        self.typed_chars = elapsed_time * 30  # Characters per second
 
         # Cursor blink
-        self.cursor_blink = (self.cursor_blink + elapsed_time * 3) % 1.0
+        self.cursor_blink = (elapsed_time * 3) % 1.0
 
         # Check for carriage return
         if int(self.typed_chars) > 0 and int(self.typed_chars) % 60 == 0:
             self.carriage_return_sound = True
         else:
             self.carriage_return_sound = False
+        return self.render()
 
-    def render(self):
+    def render(self) -> str:
         """Render typewriter news effect."""
         grid = [[" " for _ in range(self.width)] for _ in range(self.height)]
         style_grid = [[None for _ in range(self.width)] for _ in range(self.height)]

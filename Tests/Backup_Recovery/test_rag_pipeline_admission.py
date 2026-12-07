@@ -11,7 +11,6 @@ from Tests import network_guard
 network_guard.install()
 from tldw_chatbook import config
 from tldw_chatbook.RAG_Search import pipeline_loader as loader_module
-from tldw_chatbook.RAG_Search import pipeline_builder_simple as builder
 from tldw_chatbook.Backup_Recovery import storage_admission as storage
 from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired, default_bootstrap_root
 
@@ -23,14 +22,7 @@ payload = '[pipelines.example]\nname="Example"\ndescription="Test"\ntype="functi
 (defaults/'rag_pipelines.toml').write_text(payload)
 owner = loader_module.PipelineLoader(defaults)
 destination = config._get_effective_config_path().parent/'rag_pipelines.toml'
-if route == 'builder':
-    # Select private shipped-equivalent defaults without importing an engine.
-    builder.__file__ = str(root/'RAG_Search'/'pipeline_builder_simple.py')
-    (root/'Config_Files').mkdir()
-    (root/'Config_Files'/'rag_pipelines.toml').write_text(payload)
-    builder._TOML_PIPELINES = None
-    call = builder.load_pipelines_from_toml
-elif route == 'loader':
+if route == 'loader':
     call = owner.load_pipeline_config
 else:
     destination = root/'export.toml'
@@ -48,8 +40,7 @@ if mode == 'paused':
         except RecoveryRequired: pass
         else: raise AssertionError('paused pipeline writer admitted')
         assert (destination.read_bytes() if destination.exists() else None) == before
-        if route == 'builder': assert builder._TOML_PIPELINES is None
-        elif route == 'loader': assert owner.pipelines == {}
+        if route == 'loader': assert owner.pipelines == {}
     finally: pause.resume()
 else:
     entered, release = threading.Event(), threading.Event()
@@ -82,12 +73,10 @@ else:
     if route == 'export': assert results == [mode != 'failure']
     if mode == 'failure' and route != 'export':
         assert not destination.exists()
-        if route == 'builder': assert 'example' in builder._TOML_PIPELINES
-        else: assert 'example' in owner.pipelines
+        assert 'example' in owner.pipelines
     pause = storage._begin_local_pause()
     try: assert pause.drain(time.monotonic()+1)
     finally: pause.resume()
-if route == 'builder': builder._TOML_PIPELINES = None
 call()
 if route == 'export':
     assert loader_module.tomllib.loads(destination.read_text())['pipelines']['example']['name'] == 'Example'
@@ -96,7 +85,7 @@ print('retired and reopened')
 '''
 
 
-@pytest.mark.parametrize('route', ['loader', 'builder', 'export'])
+@pytest.mark.parametrize('route', ['loader', 'export'])
 @pytest.mark.parametrize('mode', ['paused', 'writer', 'failure'])
 def test_pipeline_write_admission(tmp_path, route, mode):
     _run(tmp_path, route, mode, script=_SCRIPT)

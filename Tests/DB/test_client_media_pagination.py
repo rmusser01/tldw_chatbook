@@ -480,3 +480,63 @@ def test_count_read_it_later_matches_list_and_filters():
         )
     finally:
         db.close()
+
+
+@pytest.mark.bootstrap_profile
+def test_full_search_pages_return_only_requested_rows_with_saved_flags(
+    media_db, monkeypatch
+):
+    from tldw_chatbook.Media.local_media_reading_service import LocalMediaReadingService
+
+    database, _path = media_db
+    ids = []
+    for index in range(330):
+        media_id, _, _ = database.add_media_with_keywords(
+            title=f"Article {index:03}", media_type="article", content=f"Body {index}"
+        )
+        ids.append(media_id)
+    database.add_media_with_keywords(title="Other", media_type="audio", content="Audio")
+    database.save_media_to_read_it_later(ids[250])
+    service = LocalMediaReadingService(database)
+    search = database.search_media_db
+    returned = []
+
+    def observe(**kwargs):
+        rows, total = search(**kwargs)
+        returned.append(len(rows))
+        return rows, total
+
+    monkeypatch.setattr(database, "search_media_db", observe)
+    for offset in (0, 250, 325):
+        page = service.search_media(
+            limit=25, offset=offset, sort_by="title_asc", media_types=["article"]
+        )
+        assert [row["id"] for row in page["items"]] == ids[offset : offset + 25]
+        assert page["total"] == 330
+        assert [row["id"] for row in page["items"] if row.get("is_read_it_later")] == (
+            [ids[250]] if offset == 250 else []
+        )
+    assert returned == [25, 25, 5]
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("summary", [False, True])
+def test_relevance_pages_put_the_strongest_fts_hit_first(media_db, summary):
+    database, _path = media_db
+    weak, _, _ = database.add_media_with_keywords(
+        title="Weak", media_type="article", content="needle " + "unrelated " * 60
+    )
+    strong, _, _ = database.add_media_with_keywords(
+        title="Strong", media_type="article", content="needle " * 30
+    )
+    for index in range(5):
+        database.add_media_with_keywords(
+            title=f"Filler {index}", media_type="article", content=f"Ordinary {index}"
+        )
+    for offset, expected in enumerate((strong, weak)):
+        rows, total = database.search_media_db(
+            "needle", sort_by="relevance", results_per_page=1,
+            offset=offset, library_summary=summary,
+        )
+        assert total == 2
+        assert [row["id"] for row in rows] == [expected]

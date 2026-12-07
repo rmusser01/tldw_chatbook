@@ -20,8 +20,18 @@ api.anthropic.com (captured 2026-08-18 with a real key, recorded verbatim in
   claude-sonnet-4-5 + temperature -> 200 <- must stay unchanged (AC #6)
   claude-haiku-4-5  + temperature + top_k -> 200 <- must stay unchanged (AC #6)
 
-Haiku 5.5 expectations follow the official migration guide, not the August probes:
-https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide
+Haiku 5.5 expectations first followed the official migration guide
+(https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide) and were
+verified live on 2026-11-28 (TASK-34100.2.6; evidence
+.worktrees/setup-wizard-ux-qa/evidence/g03v6-haiku-probe/):
+
+  claude-haiku-5-5 + temperature -> 400 "`temperature` is deprecated for this model."
+  claude-haiku-5-5 + top_p       -> 400 "`top_p` is deprecated for this model."
+  claude-haiku-5-5 + top_k       -> 400 "`top_k` is deprecated for this model."
+  claude-haiku-5-5 + budget      -> 400 '"thinking.type.enabled" is not supported ...'
+  claude-haiku-5-5 + adaptive thinking + output_config.effort -> 200
+
+It is the only Haiku 5 id GET /v1/models lists (claude-haiku-5 answers 404).
 
 The harness mirrors `Tests/Chat/test_anthropic_native_tools.py`: patch
 `requests.Session.post`, drive the real dispatcher through `chat_api_call`, and

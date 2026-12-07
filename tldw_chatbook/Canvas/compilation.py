@@ -133,9 +133,10 @@ class CanvasCompilation:
         except BaseException:
             self._slots.release()
             raise
-        # A cancelled shield waiter cannot retrieve a later worker failure.
-        # Consume it without logging; normal awaiters still receive the error.
+        # Waiter cancellation must leave the admitted worker running. Retrieve
+        # its exception even if the original waiter has already departed.
         future.add_done_callback(
             lambda completed: None if completed.cancelled() else completed.exception()
         )
-        return await asyncio.shield(future)
+        await asyncio.wait((future,))
+        return future.result()

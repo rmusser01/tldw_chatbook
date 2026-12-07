@@ -535,6 +535,7 @@ async def test_missing_server_configuration_shows_unavailable_state_without_loca
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_mounted_server_unavailable_state_updates_visible_status():
     scope = FakeWritingScopeService(server_available=False)
 
@@ -1026,6 +1027,7 @@ async def test_controller_reorder_move_and_search_are_source_specific():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_mounted_project_list_renders_and_selects_project():
     scope = FakeWritingScopeService()
 
@@ -1045,6 +1047,7 @@ async def test_mounted_project_list_renders_and_selects_project():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_mounted_outline_tree_renders_and_selects_nodes():
     async with _mounted_production_writing_window() as (app, window, _pilot):
         await window.load_project_structure("local-project")

@@ -526,10 +526,11 @@ async def test_real_console_native_dispatch_waits_for_exact_confirmation(
                 )
                 editor._chat_controller_accessor = lambda: controller
                 editor._capture_configuration = configuration
+                editor._capture_configuration_async = None
                 editor._edit_refusal = lambda _: ""
                 snapshot = controller.prompt_queue_registry.snapshot(source.id)
                 entry_id = snapshot.entries[0].entry_id
-                edited = editor.edit_waiting(
+                edited = await editor.edit_waiting(
                     source.id,
                     entry_id,
                     text="Queued recovery",

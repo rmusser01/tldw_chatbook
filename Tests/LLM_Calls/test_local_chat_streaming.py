@@ -249,3 +249,83 @@ def test_json_response_closes_on_consumer_stop_or_decode_error(monkeypatch, malf
     assert response._content_consumed
     assert releases == [True]
     assert len(posted) == 1
+
+
+@pytest.mark.parametrize("endpoint,expected", [
+    ("localhost:9031", "http://localhost:9031/v1/chat/completions"),
+    ("http://localhost:9032/mounted/v1/models", "http://localhost:9032/mounted/v1/chat/completions"),
+    ("http://localhost:9033/mounted/v1/chat/completions", "http://localhost:9033/mounted/v1/chat/completions"),
+])
+def test_local_dispatch_posts_to_contract_and_can_close_unread(monkeypatch, endpoint, expected):
+    from unittest.mock import Mock
+    from tldw_chatbook.Chat.Chat_Functions import chat_api_call
+    from tldw_chatbook.LLM_Calls.provider_sessions import close_all_for_current_thread
+    close_all_for_current_thread()
+    response, posted = _wire_response(monkeypatch, "")
+    response.close = Mock(wraps=response.close)
+    try:
+        stream = chat_api_call(api_endpoint="vllm", model="fixture", streaming=True,
+                               messages_payload=[{"role": "user", "content": "test"}], api_base_url=endpoint)
+        assert [url for url, _ in posted] == [expected]
+        stream.close()
+        stream.close()
+        response.close.assert_called_once_with()
+        assert list(stream) == []
+    finally:
+        close_all_for_current_thread()
+
+
+@pytest.mark.asyncio
+async def test_gateway_stop_while_post_returns_closes_local_response_before_first_read(monkeypatch):
+    from unittest.mock import Mock
+    from tldw_chatbook.Chat.Chat_Functions import chat_api_call
+    from tldw_chatbook.LLM_Calls.provider_sessions import close_all_for_current_thread
+
+    response, _ = _wire_response(monkeypatch, "")
+    response.iter_lines = Mock(side_effect=AssertionError("cancelled stream read"))
+    ready, release, closed = threading.Event(), threading.Event(), threading.Event()
+    response.close = Mock(side_effect=closed.set)
+    def pause_at_return(**kwargs):
+        close_all_for_current_thread()
+        value = chat_api_call(**kwargs)
+        ready.set()
+        release.wait(3)
+        return value
+
+    gateway = ConsoleProviderGateway(chat_api_call_fn=pause_at_return)
+    resolution = ConsoleProviderResolution(provider="vllm", execution_key="vllm", readiness_key="vllm",
+        model="fixture", base_url="http://localhost:9034/v1", ready=True)
+    stream = gateway.stream_chat(resolution, [{"role": "user", "content": "test"}])
+    pending = asyncio.create_task(anext(stream))
+    try:
+        assert await asyncio.to_thread(ready.wait, 3)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        release.set()
+        assert await asyncio.to_thread(closed.wait, 2)
+        response.iter_lines.assert_not_called()
+        response.close.assert_called_once_with()
+    finally:
+        release.set()
+        await stream.aclose()
+
+
+def test_local_response_lines_releases_pooled_response_on_early_break_without_close(
+    monkeypatch,
+):
+    import gc
+    from unittest.mock import Mock
+
+    response, _ = _wire_response(
+        monkeypatch,
+        'data: {"choices":[{"delta":{"content":"hello"}}]}\n\ndata: [DONE]\n\n',
+    )
+    response.close = Mock(wraps=response.close)
+    stream = _local_stream()
+    for line in stream:
+        if "hello" in line:
+            break
+    del stream
+    gc.collect()
+    response.close.assert_called_once_with()

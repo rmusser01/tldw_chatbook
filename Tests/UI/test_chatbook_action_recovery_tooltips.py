@@ -45,6 +45,7 @@ async def test_chatbook_template_use_action_explains_selection_requirement():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_chatbook_export_toolbar_actions_explain_selected_pack_requirement(
     monkeypatch, tmp_path
 ):
@@ -83,8 +84,8 @@ async def test_chatbook_export_toolbar_actions_explain_selected_pack_requirement
             window,
             {
                 "delete-selected": "Select an exported Chatbook before deleting it.",
-                "re-export": "Select an exported Chatbook before re-exporting it.",
-                "share-selected": "Select an exported Chatbook before sharing it.",
+                "re-export": "Re-export is unavailable.",
+                "share-selected": "Sharing is unavailable.",
                 "open-location": "Select an exported Chatbook before opening its folder.",
             },
         )
@@ -104,14 +105,23 @@ async def test_chatbook_export_toolbar_actions_explain_selected_pack_requirement
             window,
             {
                 "delete-selected": "Delete the selected exported Chatbook.",
-                "re-export": "Re-export the selected Chatbook.",
-                "share-selected": "Share the selected Chatbook.",
+                "re-export": "Re-export is unavailable.",
+                "share-selected": "Sharing is unavailable.",
                 "open-location": "Open the selected Chatbook location.",
             },
         )
 
+        assert window.query_one("#share-selected", Button).disabled
+        assert window.query_one("#re-export", Button).disabled
+        assert not window.query_one("#open-location", Button).disabled
+        assert not window.query_one("#delete-selected", Button).disabled
+        before = app.notify.call_count
+        await pilot.press("e", "s")
+        assert app.notify.call_count == before
+
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_chatbook_delete_selected_opens_confirmation_with_delete_labels(tmp_path):
     class ManagementApp:
         def __init__(self):
@@ -146,6 +156,7 @@ async def test_chatbook_delete_selected_opens_confirmation_with_delete_labels(tm
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_chatbook_server_job_actions_explain_job_state(monkeypatch):
     async def no_refresh(self):
         return None

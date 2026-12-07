@@ -148,7 +148,10 @@ def _service(store, *, local_type=LocalMCPControlService):
 
 
 async def _worker_entered(probe, task):
-    deadline = time.monotonic() + 4
+    # The probe traces every call (sys.setprofile), so under load the worker's
+    # first read can take many seconds to arrive; 4 s missed it by <10 ms in
+    # five different nodes (r31 review 2). The bound only guards a hang.
+    deadline = time.monotonic() + 30
     while not probe.entered.is_set() and not task.done():
         assert time.monotonic() < deadline, "catalog did not reach its real store read"
         await asyncio.sleep(0.01)

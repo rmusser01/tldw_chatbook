@@ -6243,6 +6243,17 @@ class ConsoleChatController:
         """Attempt atomic text-only admission behind queue-owned work."""
 
         runtime = self._hooks_v2_runtime
+        if runtime is not None and runtime.tools_check_is_pending():  # TASK-45330
+            from tldw_chatbook.Agents.full_agent_tools_upgrade import FullAgentToolsCheckPending
+
+            try:  # TASK-43755: name the refusal; the queue keeps its entries.
+                await runtime.hold_for_tools_check()
+            except FullAgentToolsCheckPending as error:
+                return PromptQueueMutationResult(
+                    QueueMutationStatus.INVALID,
+                    self.prompt_queue_registry.snapshot(session_id),
+                    detail=str(error),
+                )
         scope = (
             runtime._first_send_source_scope_async()
             if runtime is not None
@@ -9323,6 +9334,13 @@ class ConsoleChatController:
         from .console_send_diagnostics import send_diagnostic_scope
 
         runtime = self._hooks_v2_runtime
+        if runtime is not None and runtime.tools_check_is_pending():  # TASK-45330
+            from tldw_chatbook.Agents.full_agent_tools_upgrade import FullAgentToolsCheckPending
+
+            try:  # TASK-43755: wake and mobile routes show the named copy.
+                await runtime.hold_for_tools_check()
+            except FullAgentToolsCheckPending as error:
+                return ConsoleSubmitResult(False, False, str(error))
         scope = (
             runtime._first_send_source_scope_async()
             if runtime is not None
@@ -26658,6 +26676,17 @@ class ConsoleChatController:
             visible_copy = console_failure_copy(exc, "Provider stream failed")
             visible_copy += image_refusal_hint(
                 exc, lambda: self._session_history_carries_images(owner_id)
+            )
+            # A recovery Retry that failed before provider entry sent nothing:
+            # its card stays (TASK-33621.235).
+            from .console_retry_capture import keep_unsent_recovery_card
+
+            keep_unsent_recovery_card(
+                self,
+                before_provider_dispatch,
+                owner_id,
+                assistant_message_id,
+                visible_copy,
             )
             self.store.record_trajectory_timing(
                 assistant_message_id, model_status="failed"

@@ -2723,6 +2723,13 @@ class PromptsDatabase:
         return self._keywords.soft_delete_keyword(keyword_text)
 
     # --- Read Methods ---
+    def count_active_prompts(self) -> int:
+        """Count active local Prompts and Recipes eligible for export."""
+        row = self.get_connection().execute(
+            "SELECT COUNT(*) FROM Prompts WHERE deleted = 0"
+        ).fetchone()
+        return int(row[0])
+
     def get_all_active_prompt_ids(self) -> List[int]:
         """Return every active local Prompt/Recipe row ID in stable order.
 

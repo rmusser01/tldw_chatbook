@@ -529,3 +529,204 @@ async def test_cancel_event_wakes_backoff_wait():
     result = await asyncio.wait_for(task, timeout=0.2)
 
     assert result.cancelled is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["read", "handler", "backoff"])
+async def test_parent_cancellation_drains_work_and_watcher_before_return(phase):
+    started = asyncio.Event()
+    children = []
+    events = []
+
+    class Watcher(asyncio.Event):
+        async def wait(self):
+            children.append(asyncio.current_task())
+            return await super().wait()
+
+    async def block():
+        children.append(asyncio.current_task())
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            events.append("child settled")
+
+    class Transport:
+        async def stream(self, cursor):
+            try:
+                if phase == "read":
+                    await block()
+                elif phase == "backoff":
+                    raise ConnectionError("disconnected")
+                yield _event("one")
+            finally:
+                events.append("iterator closed")
+
+    async def handler(event):
+        await block()
+        return True
+
+    async def backoff(attempt):
+        await block()
+
+    observer = EventObserver(
+        store=EventCursorStore(), transport=Transport(), backoff=backoff
+    )
+    parent = asyncio.create_task(
+        observer.run(
+            source_authority="server",
+            server_profile_id="server-a",
+            stream_name="notifications",
+            stream_instance_id="workspace-1",
+            handler=handler,
+            max_reconnects=1 if phase == "backoff" else 0,
+            cancel_event=Watcher(),
+        )
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        parent.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await parent
+        assert all(child.done() for child in children)
+        assert "child settled" in events and "iterator closed" in events
+        if phase != "backoff":
+            assert events.index("child settled") < events.index("iterator closed")
+    finally:
+        for child in children:
+            child.cancel()
+        await asyncio.gather(*children, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["read", "handler"])
+@pytest.mark.parametrize("eager", [False, True])
+async def test_pre_set_cancellation_closes_unstarted_coroutine(phase, eager):
+    import inspect
+
+    cancel = asyncio.Event()
+    coroutines = []
+
+    def cancelled_coroutine():
+        async def work():
+            pytest.fail("an operation created after cancellation must never run")
+
+        cancel.set()
+        coroutines.append(work())
+        return coroutines[-1]
+
+    class Transport:
+        def stream(self, cursor):
+            return self
+
+        def __aiter__(self):
+            return self
+
+        def __anext__(self):
+            return cancelled_coroutine()
+
+    loop = asyncio.get_running_loop()
+    previous_factory = loop.get_task_factory()
+    if eager:
+        if not hasattr(asyncio, "eager_task_factory"):
+            pytest.skip("The eager task factory requires Python 3.12")
+        loop.set_task_factory(asyncio.eager_task_factory)
+    try:
+        transport = Transport() if phase == "read" else FakeTransport([[_event("one")]])
+        result = await EventObserver(store=EventCursorStore(), transport=transport).run(
+            source_authority="server",
+            server_profile_id="server-a",
+            stream_name="notifications",
+            stream_instance_id="workspace-1",
+            handler=lambda event: cancelled_coroutine(),
+            cancel_event=cancel,
+        )
+        assert result.cancelled
+        assert len(coroutines) == 1
+        assert inspect.getcoroutinestate(coroutines[0]) == inspect.CORO_CLOSED
+    finally:
+        loop.set_task_factory(previous_factory)
+        for coroutine in coroutines:
+            coroutine.close()
+
+
+@pytest.mark.asyncio
+async def test_worker_cancellation_waits_for_cooperative_stream_close():
+    cancel = asyncio.Event()
+    started = asyncio.Event()
+    closing = asyncio.Event()
+    release = asyncio.Event()
+    closed = asyncio.Event()
+
+    class Transport:
+        async def stream(self, cursor):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+                yield _event("never")
+            finally:
+                closing.set()
+                await release.wait()
+                closed.set()
+
+    parent = asyncio.create_task(
+        EventObserver(store=EventCursorStore(), transport=Transport()).run(
+            source_authority="server",
+            server_profile_id="server-a",
+            stream_name="notifications",
+            stream_instance_id="workspace-1",
+            handler=lambda event: True,
+            cancel_event=cancel,
+        )
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        cancel.set()
+        await asyncio.wait_for(closing.wait(), timeout=2)
+        parent.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await parent
+        assert closed.is_set()
+    finally:
+        release.set()
+
+
+@pytest.mark.asyncio
+async def test_handler_returning_a_running_task_after_cancellation_is_drained():
+    cancel = asyncio.Event()
+    started = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def work():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            closed.set()
+
+    child = asyncio.create_task(work())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+
+        def handler(event):
+            cancel.set()
+            return child
+
+        result = await EventObserver(
+            store=EventCursorStore(), transport=FakeTransport([[_event("one")]])
+        ).run(
+            source_authority="server",
+            server_profile_id="server-a",
+            stream_name="notifications",
+            stream_instance_id="workspace-1",
+            handler=handler,
+            cancel_event=cancel,
+        )
+        assert result.cancelled and child.cancelled() and closed.is_set()
+    finally:
+        child.cancel()
+        await asyncio.gather(child, return_exceptions=True)

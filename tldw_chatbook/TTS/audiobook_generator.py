@@ -8,7 +8,7 @@ import wave
 from collections.abc import Awaitable, Callable, Iterator
 from io import BytesIO
 from typing import List, Dict, Any, Optional, Tuple, Literal
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 import tempfile
@@ -88,6 +88,7 @@ class AudioBookRequest(BaseModel):
     model: str = "tts-1"
     output_format: Literal["m4b", "mp3", "wav", "opus", "aac", "flac", "pcm"] = "mp3"
     chapter_detection: bool = True
+    reviewed_chapters: Optional[tuple[Chapter, ...]] = None
     multi_voice: bool = False
     character_voices: Optional[Dict[str, str]] = Field(default_factory=dict)
     voice_settings: Optional[Dict[str, Any]] = Field(default_factory=dict)
@@ -100,6 +101,14 @@ class AudioBookRequest(BaseModel):
     enable_ssml: bool = False
     normalize_audio: bool = True
     target_db: float = -20.0
+
+    def chapters_for_generation(self) -> list[Chapter]:
+        """Return the reviewed sequence or resolve chapters from the current source."""
+        if self.chapter_detection:
+            if self.reviewed_chapters:
+                return [replace(chapter) for chapter in self.reviewed_chapters]
+            return ChapterDetector.detect_chapters(self.content)
+        return [Chapter(1, self.title, self.content, 0, len(self.content.split("\n")))]
 
 
 class AudioBookProgress(BaseModel):
@@ -472,23 +481,12 @@ class AudioBookGenerator:
 
     async def _render_book(self, request, progress_callback, output_path: Path) -> None:
         """Synthesize and assemble the book inside its private staging directory."""
-        if request.chapter_detection:
-            chapters = ChapterDetector.detect_chapters(request.content)
-        else:
-            chapters = [
-                Chapter(
-                    1,
-                    request.title,
-                    request.content,
-                    0,
-                    len(request.content.splitlines()),
-                )
-            ]
+        chapters = request.chapters_for_generation()
 
         characters = []
         if request.multi_voice:
             for index, name in enumerate(
-                CharacterDetector.detect_characters(request.content)
+                CharacterDetector.detect_characters("\n".join(chapter.content for chapter in chapters))
             ):
                 voice = (request.character_voices or {}).get(
                     name
@@ -496,7 +494,8 @@ class AudioBookGenerator:
                 characters.append(Character(name=name, voice=voice))
         self.progress.total_characters = len(characters)
         self.progress.total_chapters = len(chapters)
-        self.progress.estimated_duration = len(request.content.split()) * 60 / 150
+        total_words = sum(len(chapter.content.split()) for chapter in chapters)
+        self.progress.estimated_duration = total_words * 60 / 150
         self.progress.estimated_completion = datetime.now() + timedelta(
             seconds=self.progress.estimated_duration
         )

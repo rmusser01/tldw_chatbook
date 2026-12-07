@@ -87,7 +87,8 @@ _CHECK = r"""
    assert controller.draft.composition and controller.draft.frames()==record.frames
    before=controller.draft.frames()
    retry=personas.run_worker(controller.handle(CharacterPerformanceRequested('regenerate',component='small')))
-   await ready(lambda:isinstance(app.screen,ConfirmationDialog))
+   # The dialog is the screen before its button mounts (TASK-45332).
+   await ready(lambda:isinstance(app.screen,ConfirmationDialog) and any(b.is_mounted for b in app.screen.query('#confirm-button')))
    button=app.screen.query_one('#confirm-button',Button)
    button.scroll_visible(immediate=True);button.focus();await pilot.pause()
    assert app.focused is button

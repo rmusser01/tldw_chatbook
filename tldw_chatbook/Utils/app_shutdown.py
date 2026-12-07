@@ -70,6 +70,8 @@ __all__ = [
     "install_termination_handlers",
     "owns_process_exit",
     "register_running_app",
+    "registered_app_is_running",
+    "running_app_loop",
     "termination_requested",
     "unregister_running_app",
 ]
@@ -432,6 +434,27 @@ def register_running_app(app: Any) -> None:
 def unregister_running_app(app: Any) -> None:
     """Drop the app registration (no-op if a different app is registered)."""
     _STATE.clear_app(app)
+
+
+def running_app_loop() -> asyncio.AbstractEventLoop | None:
+    """Return the event loop of the registered app, or None."""
+    return _STATE.app_and_loop()[1]
+
+
+def running_app_state() -> tuple[bool, asyncio.AbstractEventLoop | None]:
+    """Return ``(is_running, loop)`` atomically for the root console handler."""
+    app, loop = _STATE.app_and_loop()
+    if app is None or loop is None or loop.is_closed():
+        return False, None
+    try:
+        return bool(app.is_running), loop  # Textual's MessagePump property
+    except Exception:  # noqa: BLE001 - a logging path must never raise
+        return False, None
+
+
+def registered_app_is_running() -> bool:
+    """Whether the registered app's message loop is still running."""
+    return running_app_state()[0]
 
 
 def _request_app_exit(app: Any) -> None:

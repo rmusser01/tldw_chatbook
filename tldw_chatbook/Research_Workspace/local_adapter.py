@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
+from threading import Event
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from typing import Any
@@ -318,43 +320,68 @@ class LocalResearchWorkspaceAdapter:
                 has_more=page.offset + len(memberships) < total,
             )
 
-        # ponytail: the registry has no cross-database FTS join; scan finite
-        # membership pages only until this requested result window is known.
-        wanted = page.offset + page.limit + 1
-        matches: list[ResearchQuickNote] = []
-        membership_offset = 0
-        owner_total = 0
-        reached_end = False
-        while len(matches) < wanted and membership_offset <= 10_000:
-            memberships, owner_total = await asyncio.to_thread(
-                self._service.list_workspace_note_memberships,
-                ref.workspace_id,
-                limit=100,
-                offset=membership_offset,
+        cancelled = Event()
+        if getattr(notes, "research_notes_memory_backed", False) or getattr(
+            getattr(self._service, "db", None), "is_memory_db", False
+        ):
+            return self._filtered_note_page(notes, ref, page, cancelled)
+        try:
+            from tldw_chatbook.Backup_Recovery.participants import (
+                run_finite_local_worker,
             )
-            loaded = await asyncio.gather(
-                *(
-                    self._load_local_note(notes, ref, item.item_id)
-                    for item in memberships
+
+            return await asyncio.to_thread(
+                run_finite_local_worker,
+                self._filtered_note_page,
+                notes,
+                ref,
+                page,
+                cancelled,
+            )
+        finally:
+            cancelled.set()
+
+    def _filtered_note_page(
+        self,
+        notes: Any,
+        ref: QualifiedWorkspaceRef,
+        page: ResearchNotePageRequest,
+        cancelled: Event,
+    ) -> ResearchNotePage:
+        """Search both local owners in bounded batches, retaining only the requested window."""
+        selected = []
+        matches = 0
+        with closing(self._service.iter_workspace_note_ids(ref.workspace_id)) as pages:
+            for note_ids in pages:
+                if cancelled.is_set():
+                    break
+                rows = notes.research_note_rows(
+                    user_id=self._notes_user_id, note_ids=note_ids
                 )
-            )
-            matches.extend(
-                note
-                for note in loaded
-                if note is not None and self._note_matches(note, page.query)
-            )
-            membership_offset += len(memberships)
-            reached_end = membership_offset >= owner_total
-            if reached_end or not memberships:
-                break
-        selected = tuple(matches[page.offset : page.offset + page.limit])
-        exact_total = len(matches) if reached_end else None
+                for note_id in note_ids:
+                    row = rows.get(note_id)
+                    if row is None:
+                        continue
+                    note = self._note_from_row(ref, row)
+                    if not self._note_matches(note, page.query):
+                        continue
+                    if matches >= page.offset + page.limit:
+                        return BoundedPageResult(
+                            items=tuple(selected),
+                            limit=page.limit,
+                            offset=page.offset,
+                            total=None,
+                            has_more=True,
+                        )
+                    if matches >= page.offset:
+                        selected.append(note)
+                    matches += 1
         return BoundedPageResult(
-            items=selected,
+            items=tuple(selected),
             limit=page.limit,
             offset=page.offset,
-            total=exact_total,
-            has_more=len(matches) > page.offset + len(selected) or not reached_end,
+            total=matches,
+            has_more=False,
         )
 
     async def get_note(
@@ -850,13 +877,8 @@ class LocalResearchWorkspaceAdapter:
             self._service.get_workspace_scope, ref.workspace_id
         )
         if desired_scope is None:
-            owner_memberships = await asyncio.to_thread(
-                self._service.list_workspace_memberships, ref.workspace_id
-            )
-            exact_desired_ids = tuple(
-                membership.item_id
-                for membership in owner_memberships
-                if membership.item_type == "media" and membership.role == "source"
+            exact_desired_ids = await asyncio.to_thread(
+                self._service.list_workspace_media_source_ids, ref.workspace_id
             )
         else:
             exact_desired_ids = tuple(
@@ -865,24 +887,18 @@ class LocalResearchWorkspaceAdapter:
                 if item.source_type == "media"
             )
         desired_ids = set(exact_desired_ids)
-        details = await asyncio.gather(
-            *(
-                media_scope.get_media_detail(
-                    mode=MediaReadingBackend.LOCAL,
-                    media_id=membership.item_id,
-                )
-                for membership in memberships
-            )
+        details = await media_scope.local_research_source_metadata(
+            media_ids=tuple(item.item_id for item in memberships)
         )
         rows = tuple(
             self._source_summary(
                 ref,
                 membership,
-                detail,
+                details.get(membership.item_id, {"status": "missing"}),
                 selected=(membership.item_id in desired_ids),
                 position=page_offset + index,
             )
-            for index, (membership, detail) in enumerate(zip(memberships, details))
+            for index, membership in enumerate(memberships)
         )
         return ResearchSourcePage(
             items=rows,
@@ -1106,41 +1122,26 @@ class LocalResearchWorkspaceAdapter:
         if len(set(normalized_ids)) != len(normalized_ids):
             raise ValueError("source_ids must be unique")
         if normalized_ids:
-            memberships = await asyncio.gather(
-                *(
-                    asyncio.to_thread(
-                        self._service.get_workspace_source_membership,
-                        ref.workspace_id,
-                        source_id,
-                    )
-                    for source_id in normalized_ids
-                )
+            by_id = await asyncio.to_thread(
+                self._service.get_workspace_source_memberships, ref.workspace_id, normalized_ids
             )
-            if any(membership is None for membership in memberships):
+            if len(by_id) != len(normalized_ids):
                 raise ValueError("source_ids contains an unattached source")
-            rows = tuple(
-                (membership.membership_id, membership.item_id)
-                for membership in memberships
-                if membership is not None
-            )
+            memberships = tuple(by_id[source_id] for source_id in normalized_ids)
         else:
-            page = await self.list_sources(ref, limit=100, offset=0)
-            rows = tuple((row.source_id, row.catalog_item_id) for row in page.items)
-        readiness: list[SourceReadiness] = []
-        for source_id, catalog_item_id in rows:
-            detail = await self._require_media_scope().get_media_detail(
-                mode=MediaReadingBackend.LOCAL,
-                media_id=catalog_item_id,
+            memberships, _ = await asyncio.to_thread(
+                self._service.list_workspace_source_memberships, ref.workspace_id, limit=100, offset=0
             )
-            readiness.append(
-                normalize_local_readiness(
-                    ref=ref,
-                    source_id=source_id,
-                    catalog_item_id=catalog_item_id,
-                    detail=detail,
-                )
+        details = await self._require_media_scope().local_research_source_metadata(
+            media_ids=tuple(item.item_id for item in memberships)
+        )
+        return tuple(
+            normalize_local_readiness(
+                ref=ref, source_id=item.membership_id, catalog_item_id=item.item_id,
+                detail=details.get(item.item_id, {"status": "missing"}),
             )
-        return tuple(readiness)
+            for item in memberships
+        )
 
     async def set_selected_scope(
         self,
@@ -1156,21 +1157,6 @@ class LocalResearchWorkspaceAdapter:
         desired = tuple(self._canonical_media_id(item) for item in source_ids)
         if len(desired) != len(set(desired)):
             raise ValueError("source_ids must be a unique bounded list")
-        membership_groups = await asyncio.gather(
-            *(
-                asyncio.to_thread(self._service.get_item_memberships, "media", item_id)
-                for item_id in desired
-            )
-        )
-        if any(
-            not any(
-                membership.workspace_id == ref.workspace_id
-                and membership.role == "source"
-                for membership in memberships
-            )
-            for memberships in membership_groups
-        ):
-            raise ValueError("source_ids must use attached canonical Media ids")
         await asyncio.to_thread(
             self._service.set_workspace_scope,
             ref.workspace_id,
@@ -1179,22 +1165,9 @@ class LocalResearchWorkspaceAdapter:
                 updated_at=self._now_factory(),
                 empty_is_scoped=True,
             ),
+            require_attached_media=True,
         )
-        stored_scope = await asyncio.to_thread(
-            self._service.get_workspace_scope, ref.workspace_id
-        )
-        stored_ids = (
-            ()
-            if stored_scope is None
-            else tuple(
-                item.source_id
-                for item in stored_scope.items
-                if item.source_type == "media"
-            )
-        )
-        if stored_ids != desired or stored_scope is None:
-            raise ValueError("Local source selection reconciliation did not match")
-        return SourceSelectionResult(ref=ref, desired_source_ids=stored_ids)
+        return SourceSelectionResult(ref=ref, desired_source_ids=desired)
 
     async def reorder_sources(
         self,

@@ -34,9 +34,11 @@ from tldw_chatbook.LLM_Calls.hosted_chat import (
     HostedChatTurn,
     HostedHTTPTransportConfig,
     ReasoningDisposition,
+    is_unreadable_stream_failure,
     normalize_hosted_chat_base_url,
     normalize_hosted_chat_response,
     owned_json_post,
+    unreadable_reply_error,
 )
 from tldw_chatbook.config import (
     ProviderSettingsError,
@@ -147,6 +149,13 @@ class ZAIStream(Iterator[dict[str, Any]]):
                 )
             _record_terminal_usage(self._stream)
             raise
+        except Exception as exc:
+            # TASK-34100.5.2: a streamed reply the parser refused is the shared
+            # unreadable-reply error, not a raw protocol error the Console
+            # would call a retried 502; a failed read stays as raised.
+            if not is_unreadable_stream_failure(exc):
+                raise
+            raise unreadable_reply_error("zai", "Z.ai") from None
         for choice in event.get("choices", ()):
             if isinstance(choice, dict) and isinstance(choice.get("delta"), dict):
                 delta = choice["delta"]
@@ -377,11 +386,8 @@ def normalize_zai_response(response: object) -> HostedChatTurn:
     except ChatProviderError:
         raise
     except HostedChatProtocolError:
-        raise ChatProviderError(
-            provider="zai",
-            message="Z.ai returned a malformed successful response.",
-            status_code=502,
-        ) from None
+        # TASK-34100.5.2: Z.ai answered; the app could not read it.
+        raise unreadable_reply_error("zai", "Z.ai") from None
 
 
 @_provider_recovery.unqualified
@@ -450,6 +456,7 @@ def chat_with_zai(
             route="chat/completions",
             payload=payload,
             streaming=cast(bool, payload["stream"]),
+            refused_body_protocol_error=True,  # TASK-34100.5.2
         )
         if payload["stream"]:
             return ZAIStream(
@@ -463,11 +470,8 @@ def chat_with_zai(
     except ChatProviderError:
         raise
     except HostedChatProtocolError:
-        raise ChatProviderError(
-            provider="zai",
-            message="Z.ai returned a malformed successful response.",
-            status_code=502,
-        ) from None
+        # TASK-34100.5.2: Z.ai answered; the app could not read it.
+        raise unreadable_reply_error("zai", "Z.ai") from None
     return _turn_response(
         turn,
         resolution=resolution,

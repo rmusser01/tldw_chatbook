@@ -36,7 +36,8 @@ def record(label,value):
  records.append({'label':label,'value':value})
  try:_write(Path.home()/'first-note-state.json.log',records)
  except OSError:pass
-async def until(predicate,seconds=30):
+# 60 s keeps one stalled wait's own TimeoutError inside _run's 180 s and pytest's 300 s.
+async def until(predicate,seconds=60):
  async with asyncio.timeout(seconds):
   while not predicate():await asyncio.sleep(.05)
 async def main():
@@ -62,12 +63,23 @@ async def main():
    button=app.screen.query_one('#library-notes-create-blank',Button)
    button.scroll_visible(animate=False);await pilot.pause()
    record('blank_note_request_started',True)
-   button.focus();await pilot.press('enter')
+   # TASK-45331: the notes canvas recomposes from background work, so a
+   # focus()-then-Enter could land on a removed button and open nothing (CI
+   # runs 47692304665 and 47790030458 timed out at 30 and 60 s). A click
+   # resolves the button when it lands; a lost or refused press fails here.
+   await pilot.click('#library-notes-create-blank')
+   notes=app.screen._notes_state
+   try:await until(lambda:notes.create_counter>0)
+   except TimeoutError:raise AssertionError(('blank note press started no create',{'fenced':app.screen._library_notes_mutation_fenced(),'running':notes.create_running})) from None
    record('blank_note_request_finished',True)
-   await until(lambda:bool(app.screen.query('#library-note-title')))
+   try:await until(lambda:bool(app.screen.query('#library-note-title')))
+   except TimeoutError:raise AssertionError(('a started create opened no editor',{'screen':type(app.screen).__name__,'running':notes.create_running,'status':notes.create_status,'fenced':getattr(app.screen,'_library_notes_mutation_fenced',lambda:None)()})) from None
    record('note_editor_ready',True)
    app.screen.query_one('#library-note-title',Input).focus()
-   await pilot.press('home','ctrl+k',*'First note live backup','tab',*'First note native value.','escape')
+   await pilot.press('home','ctrl+k',*'First note live backup')
+   # Keywords sits between title and body on the Tab ring (#2702): focus the body itself.
+   app.screen.query_one('#library-note-body').focus()
+   await pilot.press(*'First note native value.','escape')
    await until(lambda:not app.screen.query('#library-note-body'))
    # A real user can spend longer than the Home cache TTL in setup.
    # Exercise that same refresh deterministically before leaving Library.

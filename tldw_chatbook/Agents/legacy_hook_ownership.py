@@ -336,6 +336,9 @@ class _EventCustody:
             with self._lock:
                 self.failed_write = not required_write_ok
                 self.host_returned = True
+            if not required_write_ok and self.claim is not None:
+                # Its own claim never settles: held until restart (TASK-42605).
+                self.claim.settle(durable=False)
         self.reconcile()
 
     def reconcile(self):

@@ -1155,6 +1155,7 @@ class ConsoleRuntime:
         app: Any,
         *,
         canvas_enabled_reader: Callable[[], bool] | None = None,
+        tools_check_pending: Callable[[], bool] | None = None,
     ) -> None:
         """Bind the holder to one app object.
 
@@ -1181,6 +1182,7 @@ class ConsoleRuntime:
         self._first_send_wakeup = None
         self._first_send_loop = None
         self._app = app
+        self._tools_check_pending = tools_check_pending  # TASK-43755, from the app
         self._library_provider_factory = _NativeLibraryProviderFactory(self)
         self._canvas_profile_snapshot = getattr(app, "_canvas_profile_snapshot", None)
         # -- setters, for the screen handles that now READ THROUGH here ----
@@ -2330,7 +2332,9 @@ class ConsoleRuntime:
         fleet_wake = getattr(value, "fleet_wake", None)
         bind_wake_submitter = getattr(fleet_wake, "bind_runtime_submitter", None)
         if callable(bind_wake_submitter):
-            bind_wake_submitter(self._submit_fleet_wake)
+            bind_wake_submitter(
+                self._submit_fleet_wake, self.hold_automatic_work_for_tools_check
+            )
 
     def _retire_response_rules(self) -> None:
         service = self._response_rules
@@ -3280,9 +3284,51 @@ class ConsoleRuntime:
                 self._first_send_sources -= 1
             self._wake_first_send()
 
+    def tools_check_is_pending(self) -> bool:
+        """Whether the one-time tools check can still write config."""
+        pending = self._tools_check_pending
+        return pending is not None and pending()
+
+    async def hold_automatic_work_for_tools_check(self) -> None:
+        """Hold automatic work (goal, workflow, chat start) for the check.
+
+        Raises:
+            AutomaticWorkRefused: ``tools_check_pending``, before the work
+                captures or starts anything, so its state is kept.
+        """
+        if not self.tools_check_is_pending():  # TASK-45330: nothing to hold for
+            return
+        from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
+        from tldw_chatbook.Agents.full_agent_tools_upgrade import (
+            FullAgentToolsCheckPending,
+        )
+
+        try:
+            await self.hold_for_tools_check()
+        except FullAgentToolsCheckPending:
+            raise AutomaticWorkRefused("tools_check_pending") from None
+
+    async def hold_for_tools_check(self, *, copy: str | None = None) -> None:
+        """Wait for the one-time tools check (TASK-43755).
+
+        Raises:
+            FullAgentToolsCheckPending: the check outlasted the hold. A route
+                that can show a refusal calls this first and shows ``str(error)``.
+        """
+        if not self.tools_check_is_pending():  # TASK-45330: keep the module cold
+            return
+        from tldw_chatbook.Agents import full_agent_tools_upgrade as upgrade
+
+        await upgrade.hold_send_until_checked(
+            self._tools_check_pending, copy=copy or upgrade.CHECK_PENDING_COPY
+        )
+
     @contextlib.asynccontextmanager
     async def _first_send_source_scope_async(self):
         """Wait only before acquiring the original capture's metadata scope."""
+        # Backstop: a route that already held returns at once (the gate only
+        # goes pending -> in-flight -> done), so keeping it costs nothing.
+        await self.hold_for_tools_check()  # TASK-43755
         while True:
             with self._execution_capacity_lock:
                 if not self._first_send_publishing:
@@ -5446,6 +5492,7 @@ class ConsoleRuntime:
         controller = self._chat_controller
         if controller is None:
             raise RuntimeError("Console controller is unavailable for goal custody.")
+        await self.hold_automatic_work_for_tools_check()  # TASK-43755
         from .console_configuration_preparation import publish_cold_skill_trust
 
         # The capture below is synchronous, as a launch wake's is (TASK-41903).

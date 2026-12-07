@@ -284,8 +284,8 @@ async def test_spawn_refused_by_a_retained_cleanups_claim_names_the_restart(
     assert len(spawn_payloads) == 2, "the spawning turn did not carry on"
     seen = str(spawn_payloads[1])
     restart = (
-        "spawn_subagent is unavailable: workspace activity is held by a cleanup "
-        "that could not be proven; only restarting Chatbook clears it. Continue "
+        "spawn_subagent is unavailable: workspace activity is held until "
+        "Chatbook restarts; only restarting Chatbook clears it. Continue "
         "without it."
     )
     busy = "spawn_subagent is unavailable while other workspace activity is running"
@@ -345,7 +345,7 @@ async def test_a_refused_child_launch_names_the_tool_the_model_called(
     assert handle is None and len(finished) == 1
     name = "send_to_agent" if resumed else "spawn_subagent"
     expected = (
-        f"{name} is unavailable: workspace activity is held by a cleanup"
+        f"{name} is unavailable: workspace activity is held until Chatbook restarts"
         if held
         else f"{name} is unavailable while other workspace activity is running"
     )

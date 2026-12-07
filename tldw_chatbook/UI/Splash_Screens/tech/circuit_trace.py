@@ -124,13 +124,13 @@ class CircuitTraceEffect(BaseEffect):
             if trace["type"] == "horizontal":
                 for i in range(drawn_length + 1):
                     x = x1 + i if x2 > x1 else x1 - i
-                    if 0 <= x < self.width:
+                    if 0 <= y1 < self.height and 0 <= x < self.width:
                         grid[y1][x] = "═"
                         style_grid[y1][x] = "yellow"
             else:  # vertical
                 for i in range(drawn_length + 1):
                     y = y1 + i if y2 > y1 else y1 - i
-                    if 0 <= y < self.height:
+                    if 0 <= x1 < self.width and 0 <= y < self.height:
                         grid[y][x1] = "║"
                         style_grid[y][x1] = "yellow"
 

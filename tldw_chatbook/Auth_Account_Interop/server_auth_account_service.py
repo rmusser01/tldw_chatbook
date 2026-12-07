@@ -237,11 +237,10 @@ class ServerAuthAccountService:
         self, *, if_none_match: str | None = None
     ) -> dict[str, Any]:
         self._enforce("auth.profile.list.server")
-        return self._dump(
-            await self._require_client().get_user_profile_catalog(
-                if_none_match=if_none_match
-            )
-        )
+        catalog = await self._require_client().get_user_profile_catalog(if_none_match=if_none_match)
+        if catalog is None and if_none_match is not None:
+            return {"not_modified": True}
+        return self._dump(catalog)
 
     async def get_current_user_profile(
         self,

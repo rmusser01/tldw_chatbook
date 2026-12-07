@@ -21,7 +21,12 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 
-from tldw_chatbook.LLM_Calls.hosted_chat import HostedChatStream, HostedChatTurn
+from tldw_chatbook.LLM_Calls.hosted_chat import (
+    HostedChatStream,
+    HostedChatTurn,
+    is_unreadable_stream_failure,
+    unreadable_reply_error,
+)
 
 _DONE_SENTINEL = "data: [DONE]\n\n"
 
@@ -30,11 +35,24 @@ _record_terminal_usage = None  # deferred-import cache (issue #365, ADR-097 boot
 
 
 class LegacyLineStream(Iterator[str]):
-    """Re-serialize engine stream events as legacy raw SSE lines."""
+    """Re-serialize engine stream events as legacy raw SSE lines.
 
-    def __init__(self, stream: HostedChatStream) -> None:
+    With ``provider`` and ``label``, a streamed reply the parser refuses
+    leaves as the shared unreadable-reply error rather than a raw protocol
+    error the Console gateway would report as a retried 502
+    (TASK-34100.5.2); a failed read stays as raised.
+    """
+
+    def __init__(
+        self,
+        stream: HostedChatStream,
+        *,
+        provider: str | None = None,
+        label: str | None = None,
+    ) -> None:
         self._stream = stream
         self._sentinel_sent = False
+        self._unreadable = (provider, label or provider) if provider else None
 
     def __iter__(self) -> LegacyLineStream:
         return self
@@ -59,6 +77,10 @@ class LegacyLineStream(Iterator[str]):
                 )
             _record_terminal_usage(self._stream)
             return _DONE_SENTINEL
+        except Exception as exc:
+            if self._unreadable is None or not is_unreadable_stream_failure(exc):
+                raise
+            raise unreadable_reply_error(*self._unreadable) from None
         return f"data: {json.dumps(event)}\n"
 
     @property

@@ -696,6 +696,10 @@ def _check_task_call(authorization, *, registry, call) -> None:
     if type(authorization) is not WorkflowTaskAuthorization:
         _refuse("private_custody_required")
     authorization.check()
+    _check_task_tool(authorization, registry, call)
+
+
+def _check_task_tool(authorization, registry, call):
     if registry is not authorization.registry or not authorization.permits_name(
         call.name
     ):
@@ -878,6 +882,14 @@ def check_task_provider(provider, tool_id: str, args: dict) -> None:
             ):
                 _refuse("planning_custody_required")
             return
+    call = _task_provider_call(authorization, provider, tool_id, args)
+    if type(authorization) is WorkflowPlanningAuthorization:
+        _check_planning_call(authorization, call, authorization.registry)
+    else:
+        check_task_call(authorization, registry=authorization.registry, call=call)
+
+
+def _task_provider_call(authorization, provider, tool_id, args):
     entries = authorization.registry._ensure_catalog_cache().entries
     entry = next((e for e in entries if e.id == tool_id or e.name == tool_id), None)
     if entry is None or authorization.registry.resolve_owner_for_name(entry.name) != (
@@ -885,8 +897,32 @@ def check_task_provider(provider, tool_id: str, args: dict) -> None:
         provider,
     ):
         _refuse("provider_changed")
-    call = ToolCall(entry.name, args)
-    if type(authorization) is WorkflowPlanningAuthorization:
-        _check_planning_call(authorization, call, authorization.registry)
-    else:
-        check_task_call(authorization, registry=authorization.registry, call=call)
+    return ToolCall(entry.name, args)
+
+
+async def check_mcp_task_provider(provider, tool_id: str, args: dict):
+    """Read the accepted task on its DB worker; check the live tool registry on its loop."""
+    from .automatic_work_budget import AutomaticWorkRefused
+    from .automatic_work_runtime import _run_mcp_ledger_check
+
+    authorization = current_task_authorization()
+    if type(authorization) is not WorkflowTaskAuthorization:
+        check_task_provider(provider, tool_id, args)
+        return
+    _task_provider_call(authorization, provider, tool_id, args)
+
+    def require_current():
+        if authorization.phase._retired:
+            _refuse("phase_retired")
+        require_workflow_runtime(authorization.phase)
+        call = _task_provider_call(authorization, provider, tool_id, args)
+        _check_task_tool(authorization, authorization.registry, call)
+
+    try:
+        await _run_mcp_ledger_check(authorization.phase._ledger, authorization.check)
+        require_current()
+        return require_current
+    except AutomaticWorkRefused:
+        raise
+    except Exception:
+        _refuse("scope_unavailable")

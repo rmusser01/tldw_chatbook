@@ -195,6 +195,8 @@ def config_manifest(doc):
     doc['owners'][0]['owner_id'] = 'config'
     doc['files'][0].update(owner_id='config', logical_id='profile:profile:config', relative_path='config.toml')
     doc['dependency_groups'][0]['members'] = ['profile:profile:config']
+    # A real config file sits under a synthetic root; a plain root would map onto the config path itself.
+    doc['directories'][0]['synthetic'] = True
 archive = sealed(Path.home(), mutate=config_manifest, data=b'[general]\nusers_name="original"\n')
 parent = Path.home() / 'chosen-destinations'
 parent.mkdir(mode=0o700)
@@ -215,7 +217,9 @@ async def main():
             while not screen.query_one('#backup-restore-form').display:
                 await asyncio.sleep(.03)
         for index, slot in enumerate(screen._inspection_summary['destination_slots']):
-            screen.query_one(f'#backup-root-{index}', Input).value = str(parent / ('data' if slot['kind'] == 'data_root' else 'config'))
+            # Each slot is a profile base; config/ and data/ are made beneath it.
+            assert slot['kind'] == 'profile_base', slot
+            screen.query_one(f'#backup-root-{index}', Input).value = str(parent / 'profile')
         screen.query_one('#backup-profile-name-0', Input).value = 'Recovered UI profile'
         review = screen.query_one('#backup-review-restore', Button)
         review.focus()
@@ -244,8 +248,8 @@ async def main():
                 await asyncio.sleep(.03)
         assert 'Restoration validated' in str(screen.query_one('#backup-status', Static).render())
         config_path, data_path = ProfileCatalog(service.control_root).resolve(state['result']['profile_id'])
-        assert config_path == parent / 'config' / 'config.toml'
-        assert data_path == parent / 'data'
+        assert config_path == parent / 'profile' / 'config' / 'config.toml', str(config_path)
+        assert data_path == parent / 'profile' / 'data', str(data_path)
         import tomllib
         assert tomllib.loads(config_path.read_text())['general']['users_name'] == 'Recovered UI profile'
         assert not state['result'].get('opened', False)

@@ -37,6 +37,7 @@ from tldw_chatbook.LLM_Calls.hosted_chat import (
 from tldw_chatbook.LLM_Calls.hosted_chat_streaming import (
     HostedSSEIncompleteError,
     HostedSSEReadError,
+    HostedSSETransportError,
     OwnedSSEStream,
     SSERecord,
 )
@@ -687,7 +688,7 @@ def _records_then(records: list[SSERecord], failure: Exception | None):
             [SSERecord(event=None, data="[DONE]")], None, True, id="done-only"
         ),
         pytest.param(
-            [], HostedSSEReadError("Hosted SSE response read failed."), False,
+            [], HostedSSETransportError("Hosted SSE response read failed."), False,
             id="read-failure",
         ),
         pytest.param([], OSError("connection reset"), False, id="transport-error"),

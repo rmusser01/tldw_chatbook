@@ -9,8 +9,10 @@ Handles the creation and packaging of chatbooks from database content.
 """
 
 from tldw_chatbook.Backup_Recovery.local_content_lifetime import call as content_call
+from tldw_chatbook.Backup_Recovery.local_content_lifetime import operation as content_operation
 from tldw_chatbook.Backup_Recovery.local_content_lifetime import own_database
 
+import base64
 import hashlib
 import html
 import json
@@ -99,8 +101,6 @@ def _coerce_media_timestamp(value: Any) -> Optional[datetime]:
 
 def _content_sources(values):
     owner = values["self"]
-    if "db_paths" in values:
-        return (get_user_data_dir() / "temp" / "chatbooks",)
     return (
         *owner.db_paths.values(),
         owner.temp_dir,
@@ -191,7 +191,7 @@ _COLLECTED_CONTENT_TYPES = frozenset(
 class ChatbookCreator:
     """Service for creating chatbooks from database content."""
 
-    @content_call(_content_sources)
+    @content_call(lambda values: ())
     def __init__(self, db_paths: Dict[str, str]):
         """
         Initialize the chatbook creator.
@@ -201,43 +201,29 @@ class ChatbookCreator:
         """
         logger.info(f"ChatbookCreator.__init__: Initializing with db_paths={db_paths}")
         self.db_paths = db_paths
-        configured_temp_dir: Optional[Path] = None
         try:
             configured_temp_dir = get_user_data_dir() / "temp" / "chatbooks"
             logger.info(
                 "ChatbookCreator.__init__: Creating temp directory at "
                 f"{configured_temp_dir}"
             )
-            self.temp_dir = secure_private_directory(
-                configured_temp_dir,
-                create=True,
-                application_owned=True,
-            ).lexical_path
+            with content_operation((configured_temp_dir,)):
+                self.temp_dir = secure_private_directory(
+                    configured_temp_dir,
+                    create=True,
+                    application_owned=True,
+                ).lexical_path
         except OSError as exc:
-            # `.resolve()`, not the raw mkdtemp path: on macOS the system
-            # temp root is /var/folders/..., and /var is a symlink to
-            # /private/var. `secure_private_directory` refuses to traverse a
-            # symlinked component (by design -- that is the guard against a
-            # swapped path mid-walk) and `lexical_path` normalises without
-            # resolving, so the raw path raises
-            # `PrivatePathError: link_or_non_regular`. That error subclasses
-            # OSError and is raised *inside* this handler, so it escaped the
-            # constructor instead of falling back: on macOS, every export
-            # that reached this branch died here. Matches the same
-            # `Path(tempfile.gettempdir()).resolve(...)` treatment in
-            # Web_Scraping/cookie_scraping/cookie_cloner.py.
-            fallback_root = Path(
-                tempfile.mkdtemp(prefix="tldw_chatbook-chatbooks-")
-            ).resolve()
-            logger.warning(
-                f"ChatbookCreator.__init__: Failed to create configured temp directory "
-                f"{configured_temp_dir}: {exc}. Falling back to {fallback_root}"
-            )
-            self.temp_dir = secure_private_directory(
-                fallback_root,
-                create=False,
-                application_owned=True,
-            ).lexical_path
+            # The system temp root may be aliased (e.g. /var on macOS).
+            # Resolve its parent while retaining the created leaf for validation.
+            with content_operation((Path(tempfile.gettempdir()).resolve(),)):
+                created = Path(tempfile.mkdtemp(prefix="tldw_chatbook-chatbooks-"))
+                fallback_root = created.parent.resolve() / created.name
+                with content_operation((fallback_root,)):
+                    self.temp_dir = secure_private_directory(
+                        fallback_root, create=False, application_owned=True
+                    ).lexical_path
+            logger.warning(f"Configured Chatbook temporary directory unavailable ({type(exc).__name__}); using private temporary storage.")
         self.missing_dependencies: Set[int] = set()
         self.auto_included_characters: Set[int] = set()
         self._selected_characters: Set[str] = (
@@ -1609,42 +1595,58 @@ class ChatbookCreator:
                 if not char:
                     continue
 
-                # Create character data
-                char_data = {
-                    "id": char["id"],
-                    "name": char["name"],
-                    "description": char.get("description", ""),
-                    "personality": char.get("personality", ""),
-                    "created_at": utc_now_iso(),  # Characters don't have timestamps in DB
-                    "updated_at": utc_now_iso(),
-                    "avatar_path": char.get("avatar_path"),
-                    "card": char,  # The full character card data
-                }
-
-                # Write character file (remove 'card' field which may have non-serializable objects)
-                char_file = chars_dir / f"character_{char_id}.json"
-                char_data_for_json = {k: v for k, v in char_data.items() if k != "card"}
-                with open(char_file, "w", encoding="utf-8") as f:
-                    json.dump(char_data_for_json, f, indent=2, ensure_ascii=False)
-
-                # Add to content
-                content.characters.append(char_data)
-
-                # Add to manifest
-                manifest.content_items.append(
-                    ContentItem(
-                        id=char_id,
-                        type=ContentType.CHARACTER,
-                        title=char["name"],
-                        description=char.get("description"),
-                        created_at=datetime.fromisoformat(char_data["created_at"]),
-                        updated_at=datetime.fromisoformat(char_data["updated_at"]),
-                        file_path=f"content/characters/character_{char_id}.json",
-                    )
-                )
+                self._write_character_record(char, chars_dir, manifest, content)
 
             except Exception as e:
                 logger.error(f"Error collecting character {char_id}: {e}")
+
+    @staticmethod
+    def _write_character_record(
+        character: dict,
+        directory: Path,
+        manifest: ChatbookManifest,
+        content: ChatbookContent,
+        *,
+        auto_included: bool = False,
+    ) -> None:
+        """Write one portable character in the same form for both selection routes."""
+        from ..Character_Chat.character_card_formats import portable_v2_card_data
+
+        character_id = str(character["id"])
+        timestamp = datetime.fromisoformat(utc_now_iso())
+        record = {
+            "id": character["id"],
+            "name": character["name"],
+            "description": character.get("description", ""),
+            "personality": character.get("personality", ""),
+            "created_at": timestamp.isoformat(),
+            "updated_at": timestamp.isoformat(),
+            "spec": "chara_card_v2",
+            "spec_version": "2.0",
+            "data": portable_v2_card_data(character),
+        }
+        if (
+            isinstance(portrait := character.get("image"), (bytes, bytearray, memoryview))
+            and portrait
+        ):
+            record["image"] = base64.b64encode(portrait).decode("ascii")
+            record["image_encoding"] = "base64"
+        filename = f"character_{character_id}.json"
+        with (directory / filename).open("w", encoding="utf-8") as output:
+            json.dump(record, output, indent=2, ensure_ascii=False)
+        content.characters.append(record)
+        manifest.content_items.append(
+            ContentItem(
+                id=character_id,
+                type=ContentType.CHARACTER,
+                title=character["name"],
+                description=character.get("description"),
+                created_at=timestamp,
+                updated_at=timestamp,
+                file_path=f"content/characters/{filename}",
+                metadata={"auto_included": True} if auto_included else {},
+            )
+        )
 
     @content_call(_content_sources)
     def _collect_media(
@@ -2118,43 +2120,10 @@ class ChatbookCreator:
                     logger.error(f"Character {character_id} not found in database")
                     return
 
-                # Create character data
-                char_data = {
-                    "id": char["id"],
-                    "name": char["name"],
-                    "description": char.get("description", ""),
-                    "personality": char.get("personality", ""),
-                    "created_at": utc_now_iso(),  # Characters don't have timestamps in DB
-                    "updated_at": utc_now_iso(),
-                    "avatar_path": char.get("avatar_path"),
-                    "card": char,  # The full character card data
-                }
-
-                # Create characters directory if it doesn't exist
                 chars_dir = work_dir / "content" / "characters"
                 chars_dir.mkdir(parents=True, exist_ok=True)
-
-                # Write character file (remove 'card' field which may have non-serializable objects)
-                char_file = chars_dir / f"character_{character_id}.json"
-                char_data_for_json = {k: v for k, v in char_data.items() if k != "card"}
-                with open(char_file, "w", encoding="utf-8") as f:
-                    json.dump(char_data_for_json, f, indent=2, ensure_ascii=False)
-
-                # Add to content
-                content.characters.append(char_data)
-
-                # Add to manifest
-                manifest.content_items.append(
-                    ContentItem(
-                        id=str(character_id),
-                        type=ContentType.CHARACTER,
-                        title=char["name"],
-                        description=char.get("description"),
-                        created_at=datetime.fromisoformat(char_data["created_at"]),
-                        updated_at=datetime.fromisoformat(char_data["updated_at"]),
-                        file_path=f"content/characters/character_{character_id}.json",
-                        metadata={"auto_included": True},
-                    )
+                self._write_character_record(
+                    char, chars_dir, manifest, content, auto_included=True
                 )
 
                 # Track auto-included character

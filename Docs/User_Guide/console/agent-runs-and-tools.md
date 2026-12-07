@@ -122,7 +122,14 @@ step after it fails (refreshing the app's settings, or recording that the
 check ran); the next launch or server start finishes the check without
 changing the file again.
 
-The Chatbook app runs the check in the background once it is open.
+The Chatbook app runs the check in the background once it is open. A
+Console message you send while the check is still running waits for it,
+usually well under a second, then goes out with the tools the check chose.
+If the check has not finished after 20 seconds, the message is not sent and
+the Console says "Agent tools are still being set up. Your draft was kept;
+send again in a moment." Saving an edit to a waiting queued prompt waits the
+same way; if the check outlasts it, the edit stays open with "Agent tools are
+still being set up. Your edit was kept; save again in a moment."
 `tldw-serve` runs it as it starts, before it accepts connections, so a
 profile you use only from the mobile companion is checked before its next
 phone send. A new profile first used from the phone is recorded before any
@@ -353,13 +360,19 @@ after the release. When you quit, the app does not wait for such a tool, and
 everything else still shuts down normally.
 
 On macOS and Linux, a message whose send needs that held workspace is refused
-with *Workspace activity is held by a cleanup that could not be proven; restart
-Chatbook to clear it.* An agent's sub-agents, skill installs and scripts, and
+with *Workspace activity is held until Chatbook restarts; restart Chatbook to
+clear it.* An agent's sub-agents, skill installs and scripts, and
 code reviews need the whole workspace, so any such held reservation refuses
 them the same way. Change Review work outside an agent turn holds the workspace
 activity of every chat, so then every message is refused until you restart.
 This can also happen with no held tool slot listed, when Chatbook could not
 confirm another cleanup.
+The same message appears when a required save failed (a prepared turn, a
+run hook's native commit, or a Change Review snapshot write): that work can never
+be confirmed saved, so its workspace stays held. A Change Review snapshot that
+needs a workspace held this way is skipped with the same explanation instead of
+waiting. Only work that is still running keeps the *busy; retry after it
+finishes* message.
 
 Change Review never runs a Git filter program while it prepares a folder or
 records a turn's changes. (Undo restores files with Git's normal checkout.) If
@@ -841,6 +854,22 @@ stdout. Typical uses: a `PreToolUse` guard that denies risky tool calls, a
 notification script that reacts to an approval waiting or a run finishing,
 or a `UserPromptSubmit` hook that injects extra context into a turn.
 
+**Windows: run hooks do not run.** Chatbook starts a hook only where it can
+prove afterwards that the hook's processes are gone, and that proof needs
+POSIX process groups, which Windows does not have. On Windows an approved,
+enabled hook is therefore refused before it starts, with the reason
+`unsupported_platform`:
+
+- A `PreToolUse` hook makes every tool call fail with
+  `hook: run hooks cannot run on this platform (unsupported_platform); failing closed`.
+- Hooks for the other events are skipped.
+- The hook review (the Hooks icon, and the review before a Send) shows
+  *Run hooks cannot run on this platform (unsupported_platform)* above its
+  usual message while any `[[hooks.hook]]` hook is enabled.
+- Each refusal is logged as a `run-hooks` warning naming `unsupported_platform`.
+
+To use tools on Windows, disable your `PreToolUse` hooks.
+
 Open the **Hooks icon beside Settings** on Console to inspect saved commands
 and current permissions. Its count includes enabled definitions needing review
 and errors needing attention. **Needs review** lists outstanding items; **All
@@ -994,9 +1023,10 @@ context itself, not a decision, so it is never treated as one.
   directly; no shell string is ever parsed, so the hook line itself has no
   injection surface.
 - **Per-hook timeout with process-group kill.** `timeout_s` (default 10 s)
-  bounds each hook; on timeout its process group is killed (`taskkill /T`
-  on Windows). A descendant that deliberately detaches from that group may
-  survive, but cannot hold the hook worker open through inherited pipes.
+  bounds each hook; on timeout its process group is killed. A descendant
+  that deliberately detaches from that group may survive, but cannot hold
+  the hook worker open through inherited pipes. (Hooks do not run on
+  Windows; see above.)
 - **Truncated payloads.** Prompts, tool results, and hook
   stdout/stderr/reasons are all capped by one shared budget (4,000 chars)
   before the child process or the logs see them. Tool args are the
@@ -1157,9 +1187,10 @@ Enabling prepares each bound folder in a bounded background queue; chat and
 file tools never wait for it. Settings counts the folders that are preparing,
 ready or failed, and offers **Retry failed preparation** when any failed. A
 full queue also marks a folder failed, so it can be retried. A folder whose
-earlier cleanup could not be proven instead waits for an app restart, which a
-retry does not clear. A turn that starts while a folder is not ready continues
-normally, and its transcript gets a "⚠ change review skipped …" warning that
+workspace is held until restart (an unproven cleanup or a failed save)
+instead waits for an app restart, which a retry does not clear. A turn that
+starts while a folder is not ready continues normally, and its transcript gets
+a "⚠ change review skipped …" warning that
 names the folder by its binding id, not its path, and gives the reason. The
 warning is only a note: it is not a snapshot, so it cannot be reviewed,
 reverted, retained or cleaned up.

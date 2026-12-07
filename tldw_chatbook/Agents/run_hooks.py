@@ -190,6 +190,36 @@ class HookLaunchRefused(Exception):
         self.skip = skip
 
 
+#: TASK-43190 (owner decision 2026-11-29): an attached hook is refused before
+#: launch where native process groups are missing (Windows). The code matches
+#: the v2 command executor's refusal of the same platform (ADR-163).
+UNSUPPORTED_PLATFORM = "unsupported_platform"
+UNSUPPORTED_PLATFORM_REASON = (
+    "run hooks cannot run on this platform (unsupported_platform); failing closed"
+)
+UNSUPPORTED_PLATFORM_NOTICE = (
+    "Run hooks cannot run on this platform (unsupported_platform). An enabled "
+    "PreToolUse hook refuses every tool call; other hooks are skipped."
+)
+
+
+class HookPlatformUnsupported(RuntimeError):
+    """Native custody cannot prove a hook's cleanup here, so it never starts.
+
+    A ``RuntimeError`` so any caller that treats a raising hook as failed
+    keeps doing so; ``_run_hook`` only names the reason.
+    """
+
+    code = UNSUPPORTED_PLATFORM
+
+
+def native_hook_launch_supported() -> bool:
+    """Whether attached (app) hooks may launch: native process groups exist."""
+    from tldw_chatbook.Utils.platform_files import supports_native_process_groups
+
+    return supports_native_process_groups()
+
+
 @dataclass(frozen=True)
 class V2InvalidAdmission:
     """Bounded metadata for a rejected v2 batch entry, never its raw body.
@@ -719,13 +749,15 @@ def _kill_process_group(pid: int) -> None:
     """Kill the original group even after its leader has been reaped."""
     try:
         if sys.platform == "win32":
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-                timeout=1,
+            # The system's own taskkill.exe by absolute path: a bare name is
+            # looked up in the app's current directory before the system
+            # directory (TASK-43170). A missing program is an OSError, a
+            # failed kill like any other; nothing falls back to the name.
+            from tldw_chatbook.Utils.windows_system_programs import (
+                taskkill_process_tree,
             )
+
+            taskkill_process_tree(pid, timeout=1)
         else:
             # start_new_session makes the pid the group id. getpgid(pid)
             # cannot recover it once a short-lived leader has exited.
@@ -766,11 +798,9 @@ async def _capture_hook(
                     "Hook authority unavailable at launch."
                 ) from None
             if native is not None:
-                from tldw_chatbook.Utils.platform_files import supports_native_process_groups
-
                 native.event.source.check()
-                if not supports_native_process_groups():
-                    raise RuntimeError("native hook group proof unavailable")
+                if not native_hook_launch_supported():
+                    raise HookPlatformUnsupported("native hook group proof unavailable")
                 native.process_attempted()
             try:
                 transport, _ = await asyncio.get_running_loop().subprocess_exec(
@@ -912,6 +942,19 @@ def _run_hook(
             return spec, (
                 _Decision(denied=True, reason=refusal.reason)
                 if spec.event in BLOCKING_EVENTS and not refusal.skip
+                else None
+            )
+        except HookPlatformUnsupported:
+            # Same outcome as a raising hook (PreToolUse denies, the rest are
+            # skipped, UserPromptSubmit fails open); only the reason is named.
+            logger.warning(
+                "run-hooks: {} refused before launch: {} (no native process groups)",
+                identity,
+                UNSUPPORTED_PLATFORM,
+            )
+            return spec, (
+                _Decision(denied=True, reason=UNSUPPORTED_PLATFORM_REASON)
+                if spec.event == "PreToolUse"
                 else None
             )
         except Exception as exc:  # noqa: BLE001 - process owner cleans up first

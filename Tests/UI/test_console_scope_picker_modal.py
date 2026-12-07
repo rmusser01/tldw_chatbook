@@ -52,8 +52,8 @@ from tldw_chatbook.Widgets.Console.console_scope_picker_modal import (
 from Tests.UI.consolidated_css import APP_STYLESHEETS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-AGENTIC_TERMINAL = (
-    REPO_ROOT / "tldw_chatbook" / "css" / "components" / "_agentic_terminal.tcss"
+CONSOLE_PANELS = (
+    REPO_ROOT / "tldw_chatbook" / "css" / "features" / "_console_panels.tcss"
 )
 BUNDLED_STYLESHEET = REPO_ROOT / "tldw_chatbook" / "css" / "tldw_cli_modular.tcss"
 
@@ -700,14 +700,15 @@ async def test_pagination_respects_universe_size_not_raw_total() -> None:
 
 def test_scope_picker_css_pinned_in_source_and_bundle() -> None:
     """The scope-picker ids/classes must be styled in BOTH the module source
-    (``_agentic_terminal.tcss``) and the generated bundle
+    (``_console_panels.tcss``) and the generated bundle
     (``tldw_cli_modular.tcss``) -- proves ``build_css.py`` was re-run after
     the source edit (dual-file CSS-parity discipline used by the sibling
     prompt-picker test)."""
-    agentic_terminal = AGENTIC_TERMINAL.read_text(encoding="utf-8")
+    modal_source = REPO_ROOT / "tldw_chatbook/css/components/_agentic_terminal.tcss"
+    console_panels = modal_source.read_text(encoding="utf-8") + CONSOLE_PANELS.read_text(encoding="utf-8")
     bundled_stylesheet = BUNDLED_STYLESHEET.read_text(encoding="utf-8")
 
-    for text in (agentic_terminal, bundled_stylesheet):
+    for text in (console_panels, bundled_stylesheet):
         for selector in (
             "ConsoleScopePickerModal {",
             f"#{LIST_CONTAINER_ID} {{",
@@ -718,3 +719,31 @@ def test_scope_picker_css_pinned_in_source_and_bundle() -> None:
             ".console-scope-picker-tag-chip-active {",
         ):
             assert selector in text, f"missing CSS for {selector!r}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", ["recent", SORT_TITLE, SORT_TYPE])
+async def test_second_mixed_page_contains_every_remaining_selectable_source(order):
+    app = ModalHarness()
+    async with app.run_test(size=(120, 55)) as pilot:
+        await _open(
+            app,
+            pilot,
+            media=[_media(str(i), f"Article {i:02}") for i in range(11)],
+            notes=[_note(str(i), f"Note {i:02}") for i in range(11)],
+        )
+        screen = app.screen
+        screen.query_one(f"#{SORT_SELECT_ID}", Select).value = order
+        await _settle(pilot)
+        expected = {(kind, str(i)) for kind in ("media", "note") for i in range(11)}
+        first = {(kind, item.source_id) for kind, item in screen._page_items}
+        assert len(first) == 20
+        await pilot.click(f"#{PAGE_NEXT_ID}")
+        await _settle(pilot)
+        second = {(kind, item.source_id) for kind, item in screen._page_items}
+        assert first.isdisjoint(second) and first | second == expected
+        assert screen.query_one(f"#{PAGE_NEXT_ID}", Button).disabled
+        rows = list(screen.query(Checkbox))
+        rows[0].value = True
+        await _settle(pilot)
+        assert set(screen._selected) & second

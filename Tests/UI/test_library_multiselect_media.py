@@ -122,6 +122,9 @@ def _media_fake(
     fake = SimpleNamespace(
         # task-31273: an explicit row open cancels a pending auto-resume.
         _cancel_pending_review_set_resume=lambda: None,
+        # TASK-34000.22: a row open and a scope change first ask whether a
+        # Media authoring form holds unsaved text; "" = no form is open.
+        _library_media_editor_dirty=lambda: "",
         _media_state=SimpleNamespace(
             select_mode=select_mode,
             row_selection=RowSelection("media"),
@@ -2264,6 +2267,9 @@ def test_single_delete_arm_supersedes_stale_receipt():
         # this arm keeps testing the receipt supersede and nothing else.
         _sync_library_media_viewer_or_recompose=lambda: repaints.append("viewer"),
         refresh=lambda **k: repaints.append("screen"),
+        # TASK-34000.22: arming refuses while a Media authoring form holds
+        # unsaved text; "" = no form is open.
+        _library_media_editor_dirty=lambda: "",
     )
 
     LibraryMediaController.handle_library_media_delete(

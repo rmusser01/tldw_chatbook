@@ -118,23 +118,23 @@ async def test_import_opml_rejects_server():
 
 @pytest.mark.asyncio
 async def test_export_opml_nests_watchlist_structure_for_local():
-    """TASK-3604 plan task 4: the local export assembles watchlists with
-    member rows and unassigned rows, and the serializer nests them."""
+    """Local OPML export delegates directly to the local watchlists service."""
     scope_service, local_service, _ = make_scope_service()
-    local_service.list_watchlists = AsyncMock(return_value=[{"id": 9, "name": "Tech"}])
-    local_service.list_watchlist_source_rows = AsyncMock(
-        return_value=[{"name": "AI", "url": "http://a.com", "source_type": "rss"}]
+    sample_opml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<opml version="2.0"><body>'
+        '<outline text="Tech" title="Tech">'
+        '<outline text="AI" title="AI" type="rss" xmlUrl="http://a.com" />'
+        "</outline>"
+        '<outline text="Loose" title="Loose" type="rss" xmlUrl="http://b.com" />'
+        "</body></opml>"
     )
-    local_service.list_unassigned_source_rows = AsyncMock(
-        return_value=[{"name": "Loose", "url": "http://b.com", "source_type": "rss"}]
-    )
+    local_service.export_opml = AsyncMock(return_value=sample_opml)
 
     result = await scope_service.export_opml(runtime_backend=WatchlistBackend.LOCAL)
 
-    local_service.list_watchlist_source_rows.assert_awaited_once_with(watchlist_id=9)
-    assert "<opml" in result
-    assert "http://a.com" in result and "http://b.com" in result
-    # The member feed is nested UNDER the folder; the loose one is not.
+    local_service.export_opml.assert_awaited_once_with()
+    assert result == sample_opml
     items = WatchlistOpmlService().parse(result)
     by_url = {item["url"]: item for item in items}
     assert by_url["http://a.com"]["folder"] == "Tech"

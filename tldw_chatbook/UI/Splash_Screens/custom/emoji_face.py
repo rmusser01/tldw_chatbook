@@ -128,30 +128,30 @@ class EmojiFaceEffect(BaseEffect):
                         grid[sy][sx] = sc
 
         # Convert grid to string with styling
-        lines = []
+        styles = []
         for y, row in enumerate(grid):
-            line = ""
-            for x, char in enumerate(row):
+            row_styles = []
+            for char in row:
                 if char in "●":
-                    line += f"[bold white]{char}[/bold white]"
+                    row_styles.append("bold white")
                 elif char in "▄▀█▌▐":
                     if self.transformation_progress < 1.0:
-                        line += f"[yellow]{char}[/yellow]"
+                        row_styles.append("yellow")
                     else:
-                        line += f"[bold yellow]{char}[/bold yellow]"
+                        row_styles.append("bold yellow")
                 elif char in "╱╲":
-                    line += f"[bold red]{char}[/bold red]"
+                    row_styles.append("bold red")
                 elif char in "✦✧★":
-                    line += f"[bold cyan blink]{char}[/bold cyan blink]"
+                    row_styles.append("bold cyan blink")
                 elif y == 2 and char != " ":  # Title
-                    line += f"[bold white]{char}[/bold white]"
+                    row_styles.append("bold white")
                 elif y == 4 and char != " ":  # Subtitle
                     if self.transformation_progress < 1.0:
-                        line += f"[dim cyan]{char}[/dim cyan]"
+                        row_styles.append("dim cyan")
                     else:
-                        line += f"[bold green]{char}[/bold green]"
+                        row_styles.append("bold green")
                 else:
-                    line += char
-            lines.append(line)
+                    row_styles.append(None)
+            styles.append(row_styles)
 
-        return "\n".join(lines)
+        return self._grid_to_string(grid, styles)

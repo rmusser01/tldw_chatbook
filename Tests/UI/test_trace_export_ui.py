@@ -451,7 +451,7 @@ async def test_import_validation_runs_off_event_loop_and_shows_progress(
             return trace
 
         source._pick_trace_file = pick
-        task = asyncio.create_task(source.action_open_trace())
+        task = asyncio.create_task(source._open_trace())
         for _ in range(100):
             if started.is_set():
                 break

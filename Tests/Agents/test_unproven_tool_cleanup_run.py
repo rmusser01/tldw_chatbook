@@ -254,11 +254,25 @@ def test_hold_on_a_joined_thread_keeps_custody_instead_of_unwinding():
 def test_host_return_is_visible_only_with_its_decided_durability():
     """Disposal must never read a returned host whose durability is undecided."""
     import threading
+    from unittest.mock import create_autospec
 
     from tldw_chatbook.Agents.ordinary_tree import OrdinaryTurn, _Member
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+    from tldw_chatbook.Workspaces.worktree_activity import (
+        WorktreeActivity,
+        WorktreeFootprint,
+    )
 
-    owner = object()
-    member = _Member(settlement=None, run_id="run-1", row_started=True)
+    # ``host_returned`` settles a never-durable member's real claim and wakes
+    # the runtime (TASK-42605, TASK-40716).
+    activity = WorktreeActivity()
+    footprint = WorktreeFootprint(opaque=True)
+    owner = RuntimeCapacity().begin_execution(
+        origin=WorkOrigin.MANUAL, conversation_id="c"
+    )
+    settlement = activity.try_acquire(owner=owner, footprint=footprint)
+    assert activity.restart_refusal(footprint) is None
+    member = _Member(settlement=settlement, run_id="run-1", row_started=True)
     member.terminal = ("done", None, None)
     member.steps = {0: "{}"}
     seen = []
@@ -277,9 +291,12 @@ def test_host_return_is_visible_only_with_its_decided_durability():
     turn.members = {owner: member}
     turn.source = SimpleNamespace(activate=activate, databases=[_Database()])
     turn._retire_scratch = lambda: None
+    turn.runtime = create_autospec(ConsoleRuntime, instance=True)
     turn.host_returned(owner)
     turn.host_returned(owner)  # a second return is ignored
     assert seen == [(False, False)]
+    assert activity.restart_refusal(footprint) is not None
+    turn.runtime._wake_first_send.assert_called_once_with()
     assert member.host_returned and member.durable is False
 
 

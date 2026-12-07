@@ -65,6 +65,11 @@ class _PoisonMediaDB:
             "get_all_active_media_ids must not be called for a media-out-of-scope export"
         )
 
+    def count_active_media(self, media_type=None):
+        raise AssertionError(
+            "count_active_media must not be called for a media-out-of-scope export"
+        )
+
 
 class _PoisonChaChaNotesDB:
     """A ChaChaNotes source that fails the test if touched -- for scope isolation checks."""
@@ -74,9 +79,19 @@ class _PoisonChaChaNotesDB:
             "get_all_conversation_ids must not be called for a conversations-out-of-scope export"
         )
 
+    def count_active_conversations(self):
+        raise AssertionError(
+            "count_active_conversations must not be called for a conversations-out-of-scope export"
+        )
+
     def get_all_note_ids(self):
         raise AssertionError(
             "get_all_note_ids must not be called for a notes-out-of-scope export"
+        )
+
+    def count_notes(self):
+        raise AssertionError(
+            "count_notes must not be called for a notes-out-of-scope export"
         )
 
 
@@ -86,6 +101,11 @@ class _PoisonPromptsDB:
     def get_all_active_prompt_ids(self):
         raise AssertionError(
             "get_all_active_prompt_ids must not be called for a Prompt-out-of-scope export"
+        )
+
+    def count_active_prompts(self):
+        raise AssertionError(
+            "count_active_prompts must not be called for a Prompt-out-of-scope export"
         )
 
 
@@ -620,3 +640,38 @@ def test_preview_of_an_empty_scope_reports_zero_not_none(media_db):
     assert preview.item_count == 0
     assert preview.approx_bytes == 0
     assert preview.titles == ()
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("size", [3, 305])
+def test_count_preview_uses_one_scalar_per_source_at_any_size(
+    media_db, chachanotes_db, prompts_db, monkeypatch, size
+):
+    for index in range(size):
+        media_db.add_media_with_keywords(
+            title=f"Media {index}", media_type="article", content=f"Body {index}"
+        )
+        chachanotes_db.add_conversation({"title": f"Conversation {index}"})
+        chachanotes_db.add_note(title=f"Note {index}", content="Body")
+        prompts_db.add_prompt(name=f"Prompt {index}", author=None, details=None)
+
+    statements = []
+    for database, names in (
+        (media_db, ("get_all_active_media_ids",)),
+        (chachanotes_db, ("get_all_conversation_ids", "get_all_note_ids")),
+        (prompts_db, ("get_all_active_prompt_ids",)),
+    ):
+        database.get_connection().set_trace_callback(statements.append)
+        for name in names:
+            monkeypatch.setattr(database, name, lambda *args: pytest.fail("enumerated IDs"))
+    try:
+        counts = count_export_scope(
+            ExportScope(kind="everything"), media_db, chachanotes_db, prompts_db
+        )
+    finally:
+        for database in (media_db, chachanotes_db, prompts_db):
+            database.get_connection().set_trace_callback(None)
+    assert counts == dict.fromkeys(("media", "conversations", "notes", "prompts"), size)
+    reads = [sql for sql in statements if sql.lstrip().upper().startswith("SELECT")]
+    assert len(reads) == 4
+    assert all("COUNT(" in sql.upper() for sql in reads)

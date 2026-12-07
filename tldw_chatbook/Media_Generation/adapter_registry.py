@@ -13,12 +13,13 @@ form -- unifying it is a recorded follow-up, not a silent average).
 from __future__ import annotations
 
 import importlib
-import json
 from contextlib import contextmanager
 from collections.abc import Iterator
 from typing import Any
 
 from loguru import logger
+
+from . import config_machinery
 
 
 class MediaAdapterRegistry:
@@ -41,7 +42,7 @@ class MediaAdapterRegistry:
             if "default_backend" in config_override:
                 default_backend = str(config_override.get("default_backend") or "").strip() or None
             if "enabled_backends" in config_override:
-                enabled_backends = self._parse_list(config_override.get("enabled_backends"))
+                enabled_backends = config_machinery.parse_list(config_override.get("enabled_backends"))
         self._default_backend = default_backend
         self._enabled_backends = enabled_backends
         self._adapters: dict[str, Any] = {}
@@ -175,20 +176,3 @@ class MediaAdapterRegistry:
                     type(exc).__name__,
                 )
             return None
-
-    @staticmethod
-    def _parse_list(value: Any) -> list[str]:
-        if value is None:
-            return []
-        if isinstance(value, list):
-            return [str(item).strip() for item in value if str(item).strip()]
-        raw = str(value).strip()
-        if not raw:
-            return []
-        try:
-            parsed = json.loads(raw)
-        except Exception:
-            parsed = None
-        if isinstance(parsed, list):
-            return [str(item).strip() for item in parsed if str(item).strip()]
-        return [item.strip() for item in raw.split(",") if item.strip()]

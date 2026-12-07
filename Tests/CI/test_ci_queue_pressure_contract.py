@@ -40,6 +40,19 @@ NATIVE_HOOK_EVENT_TARGETS = (
     "Tests/Chat/test_native_plugin_hook_preparation.py",
     "Tests/Chat/test_native_v2_mcp_events.py",
 )
+# TASK-33621.236: the Console dispatch-recovery files, whole (a new test in
+# one runs with no lane edit; the four nodes that ran in admission-sensitive 2
+# moved here, and ``Tests/CI/test_derived_artifacts_workflow.py`` fails a node
+# that runs twice).
+DISPATCH_RECOVERY_TARGETS = (
+    "Tests/Chat/test_console_dispatch_recovery.py",
+    "Tests/Chat/test_console_dispatch_recovery_relaunch.py",
+    "Tests/Chat/test_console_dispatch_recovery_fix_round1.py",
+    # TASK-45318 (round 33).
+    "Tests/Chat/test_console_dispatch_recovery_fix_round2.py",
+    "Tests/Chat/test_console_dispatch_recovery_fix_round3.py",
+    "Tests/Chat/test_console_dispatch_recovery_fix_round4.py",
+)
 FAST_LANE_TARGETS = (
     "Tests/CI",
     "Tests/test_smoke.py",
@@ -523,7 +536,7 @@ DREAMS_TRACKING_TARGET = "Tests/Dreams/test_track_service.py"
 DREAMS_TRACKING_RIDERS = (
     # TASK-34100.16.1 (round-24 port): Backup_Recovery files it extends that
     # ran on no lane (its registered-root file runs in console-p0-gate's
-    # restore profile). Sandboxed and reading config in-process, so before
+    # sandboxed profile). Sandboxed and reading config in-process, so before
     # Tool_Packs; and before the Workspaces riders, because the create-handler
     # and reconcile files each leave a storage lease a backup's local pause
     # cannot drain, which fails the finite-retirement file's drain checks when
@@ -596,6 +609,14 @@ DREAMS_TRACKING_RIDERS = (
     # TASK-42468: bootstrap_profile, so after Tool_Packs (nothing sandboxed
     # may follow it).
     "Tests/Backup_Recovery/test_character_presentation_cadence.py",
+    # TASK-33621.245 / TASK-45304 (round 33): four bootstrap_profile files that
+    # ran on no PR lane (the Console trace skip file, the hook handoff and
+    # change-review ownership files, and the worktree activity file with one
+    # marked node), so after Tool_Packs.
+    "Tests/Chat/test_console_trace_compacted_and_deleted_skips.py",
+    "Tests/Chat/test_native_legacy_hook_handoff.py",
+    "Tests/Workspaces/test_native_change_review_ownership.py",
+    "Tests/Workspaces/test_worktree_activity.py",
 )
 #: TASK-42191's C7 nodes, the only bootstrap_profile tests in Tests/Tool_Packs.
 TOOL_PACKS_BOOTSTRAP_NODES = (
@@ -1048,6 +1069,9 @@ BACKUP_BINDING_SUITE_TARGETS = (
     "Tests/Backup_Recovery/test_first_replacement_binding.py",
     "Tests/Backup_Recovery/test_first_user_data_binding.py",
     "Tests/Backup_Recovery/test_legacy_chat_context_roundtrip.py",
+    # TASK-45318 (round 33): child-process backup files, on no lane before.
+    "Tests/Backup_Recovery/test_first_note_backup.py",
+    "Tests/ProductionApp/test_backup_restore_composition.py",
 )
 #: Deselected from the owner-suite step. TASK-41116 re-admitted every node
 #: once red there; these two (green, about 2.5 and 5 min each) run in
@@ -1226,12 +1250,7 @@ ADMISSION_2_TARGETS = (
     "Tests/UI/test_console_session_settings.py::test_console_settings_default_recovery_adds_no_unsaved_endpoint_reason",
     # TASK-33666: Stop on a silent provider releases the run thread (whole file).
     "Tests/Chat/test_console_stop_silent_provider.py",
-    # TASK-33667: a second open of an open chat reuses its session, from the
-    # sidebar and while the launch wake loads its tree.
-    "Tests/Chat/test_console_dispatch_recovery_relaunch.py::test_opening_an_open_chat_again_reuses_its_session_so_the_recovery_settles",
-    "Tests/Chat/test_console_dispatch_recovery_relaunch.py::test_two_overlapping_opens_of_a_chat_make_one_session",
-    "Tests/Chat/test_console_dispatch_recovery_relaunch.py::test_missing_policy_repair_survives_restart_and_reuses_accepted_rows",
-    "Tests/Chat/test_console_dispatch_recovery_fix_round1.py::test_missing_policy_recovery_preserves_frozen_authority",
+    # TASK-33667's relaunch nodes run whole in plugins-recovery-ui (TASK-33621.236).
     "Tests/Chat/test_console_durable_turn_acceptance.py::test_missing_policy_repair_rolls_back_with_a_late_turn_failure",
     "Tests/Chat/test_automatic_launch_recovery.py::test_chat_opened_while_the_wake_loads_its_tree_is_not_opened_twice",
     # TASK-33641.4: an enabled recurring reminder shows its next run, and the
@@ -1798,6 +1817,21 @@ def _assert_plugin_recovery_ui(workflow: dict) -> None:
     assert native_report["shell"] == "python"
     assert "if" not in native_report
     assert "native-hook-events.xml" in native_report["run"]
+    dispatch = _named_step(job, "Run the Console dispatch recovery suites")
+    assert "if" not in dispatch
+    assert tuple(shlex.split(dispatch["run"].replace("\\\n", " "), comments=True)) == (
+        "pytest",
+        *DISPATCH_RECOVERY_TARGETS,
+        "--timeout=300",
+        "--tb=short",
+        "--junitxml=dispatch-recovery.xml",
+    )
+    dispatch_report = _named_step(
+        job, "Require the Console dispatch recovery suites to execute"
+    )
+    assert dispatch_report["shell"] == "python"
+    assert "if" not in dispatch_report
+    assert "dispatch-recovery.xml" in dispatch_report["run"]
     for target in NATIVE_HOOK_EVENT_TARGETS:
         # Their native_console fixture calls require_managed_runtime(): Darwin only.
         source = (PROJECT_ROOT / target).read_text(encoding="utf-8")
@@ -1898,6 +1932,50 @@ def test_managed_native_hook_events_report_requires_both_suites_executed(
     else:
         with pytest.raises(AssertionError):
             exec(compile(source, "native-hook-events-report", "exec"), {})
+
+
+@pytest.mark.parametrize(
+    ("results", "accepted"),
+    [
+        ((("a", ""), ("b", ""), ("c", ""), ("d", ""), ("e", ""), ("f", "")), True),
+        ((), False),
+        ((("a", ""), ("b", "")), False),
+        ((("a", ""), ("b", ""), ("c", ""), ("d", ""), ("e", "")), False),
+        ((("a", ""), ("b", ""), ("c", "<skipped/>"), ("d", ""), ("e", ""), ("f", "")), False),
+        ((("a", "<failure/>"), ("b", ""), ("c", ""), ("d", ""), ("e", ""), ("f", "")), False),
+        ((("a", ""), ("b", "<error/>"), ("c", ""), ("d", ""), ("e", ""), ("f", "")), False),
+    ],
+)
+def test_dispatch_recovery_report_requires_all_six_files_executed(
+    tmp_path, monkeypatch, results, accepted
+) -> None:
+    """TASK-33621.236: a file that did not run, or a skipped case, fails the job."""
+    job = _workflow("derived-artifacts.yml")["jobs"]["plugins-recovery-ui"]
+    source = _named_step(
+        job, "Require the Console dispatch recovery suites to execute"
+    )["run"]
+    modules = {
+        "a": "test_console_dispatch_recovery",
+        "b": "test_console_dispatch_recovery_relaunch",
+        "c": "test_console_dispatch_recovery_fix_round1",
+        "d": "test_console_dispatch_recovery_fix_round2",
+        "e": "test_console_dispatch_recovery_fix_round3",
+        "f": "test_console_dispatch_recovery_fix_round4",
+    }
+    cases = "".join(
+        f'<testcase classname="Tests.Chat.{modules[suite]}" name="case-{index}">'
+        f"{result}</testcase>"
+        for index, (suite, result) in enumerate(results)
+    )
+    (tmp_path / "dispatch-recovery.xml").write_text(
+        f"<testsuite>{cases}</testsuite>", encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+    if accepted:
+        exec(compile(source, "dispatch-recovery-report", "exec"), {})
+    else:
+        with pytest.raises(AssertionError):
+            exec(compile(source, "dispatch-recovery-report", "exec"), {})
 
 
 @pytest.mark.parametrize(

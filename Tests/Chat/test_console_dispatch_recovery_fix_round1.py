@@ -119,6 +119,12 @@ def _assert_original_owner_rolled_back(db, store, controller) -> None:
     assert controller.run_state_for(session_id).status is ConsoleRunStatus.BLOCKED
 
 
+# TASK-33621.244: hook admission and resolve_runtime_turn_configuration_snapshot
+# read guarded config, where the per-test sandbox raises
+# RecoveryRequired("raw_source_selection_changed") (TASK-42650). Remove once
+# these tests supply hook_permissions_accessor + turn_context_provider, or the
+# sandbox stops raising for the redirect.
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_restored_source_owner_refuses_fresh_submit_before_echo_or_acceptance(
     tmp_path: Path,
@@ -209,6 +215,8 @@ def test_repository_rejects_every_existing_conversation_owner(
     )
 
 
+# TASK-33621.244: see removal condition on the first bootstrap_profile mark above.
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_healthy_durable_owner_is_not_recovery_before_checkpoint_transition(
     tmp_path: Path,
@@ -259,6 +267,8 @@ async def test_healthy_durable_owner_is_not_recovery_before_checkpoint_transitio
     assert observed == [(None, False, True, False)]
 
 
+# TASK-33621.244: see removal condition on the first bootstrap_profile mark above.
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["success", "failure"])
 async def test_original_send_terminal_settlement_failure_restores_blocked_owner(
@@ -283,6 +293,8 @@ async def test_original_send_terminal_settlement_failure_restores_blocked_owner(
     _assert_original_owner_rolled_back(db, store, controller)
 
 
+# TASK-33621.244: see removal condition on the first bootstrap_profile mark above.
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_original_send_cancel_settlement_failure_restores_blocked_owner(
     tmp_path: Path,
@@ -308,6 +320,8 @@ async def test_original_send_cancel_settlement_failure_restores_blocked_owner(
     _assert_original_owner_rolled_back(db, store, controller)
 
 
+# TASK-33621.244: see removal condition on the first bootstrap_profile mark above.
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_queued_settlement_failure_hydrates_exact_fence_before_return(
     tmp_path: Path,
@@ -377,6 +391,7 @@ async def test_queued_settlement_failure_hydrates_exact_fence_before_return(
     assert controller.run_state_for("session-1").status is ConsoleRunStatus.BLOCKED
 
 
+# TASK-33621.244: see removal condition on the first bootstrap_profile mark above.
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile
 async def test_automatic_accepted_restart_retry_requeries_durable_evidence(

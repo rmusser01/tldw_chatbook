@@ -2257,8 +2257,18 @@ class TrajectoryScreen(ModalScreen[None]):
                 severity="information",
             )
 
-    async def action_open_trace(self) -> None:
-        """`o`: import a shared trajectory trace file as a read-only view.
+    def action_open_trace(self) -> None:
+        """`o`: run the import in a worker (TASK-43320).
+
+        ``push_screen_wait`` raises ``NoActiveWorker`` on the App's own pump,
+        where a Screen binding runs, so the picker flow lives in a worker.
+        """
+        # No group/exclusive: the picker is modal and ``_import_in_flight``
+        # already refuses a second import.
+        self.run_worker(self._open_trace())
+
+    async def _open_trace(self) -> None:
+        """Import a shared trajectory trace file as a read-only view.
 
         The picked file is loaded through the pure import seam (never the
         app DB) and pushed as a NEW ``TrajectoryScreen`` with no
@@ -2281,6 +2291,16 @@ class TrajectoryScreen(ModalScreen[None]):
                 # The error may quote the file (TASK-41604): never markup.
                 self.app.notify(
                     str(exc), title="Import failed", severity="error", markup=False
+                )
+            return
+        except Exception as exc:  # noqa: BLE001 - a worker error would end the app
+            logger.exception("Trace import failed unexpectedly")
+            if self._alive:
+                self.app.notify(
+                    f"Could not import the trace: {exc}",
+                    title="Import failed",
+                    severity="error",
+                    markup=False,
                 )
             return
         finally:

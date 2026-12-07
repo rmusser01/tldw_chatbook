@@ -212,9 +212,14 @@ async def main():
   assert consent_config['refresh_consent_recorded'] is True
   assert consent_config['auto_refresh_enabled'] is False
   if credentials:
-   # The ordinary startup retention pass creates Agent Runs storage. Complete
-   # that real pass before reviewing this longer credential journey; otherwise
-   # its timer can correctly invalidate review while omissions are acknowledged.
+   # Change-review retention no longer creates an absent Agent Runs store
+   # (TASK-34100.16.1), so create it here, before the Review, exactly as a
+   # profile that has run an agent has it; the pass then finds a runs DB.
+   from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+   runs_path=Path(app.chachanotes_db.db_path).parent/'agent_runs.db'
+   def create_runs_store():
+    AgentRunsDB(runs_path).close()
+   await asyncio.to_thread(create_runs_store)
    await app._perform_change_review_retention()
   original_config=selector.read_bytes()
   await pilot.press(SHELL_DESTINATION_SHORTCUTS['settings'])

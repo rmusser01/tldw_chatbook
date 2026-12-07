@@ -10,7 +10,7 @@ runners. The owner canceled the entire self-hosted CI effort and benchmark on
 | Event | Checks | Blocking result |
 | --- | --- | --- |
 | PR into dev, opt-in unset | Existing artifact preflight and broad PR regression census | Existing Derived artifacts context |
-| PR into dev, opt-in true | Preflight, CI contracts, core smoke, the PR's changed test files with a capped sample of their importers, and smoke nodes for changed Chat/UI/Widgets/Notes/CSS sources; never the full lanes. A change that used to force the full run is a `broad input` note | Same context, fail-closed |
+| PR into dev, opt-in true | Preflight, CI contracts, core smoke, the PR's changed test files with a capped sample of their importers, the UI-gate test files that import a changed application module (within 120 s of recorded time), and smoke nodes for changed Chat/UI/Widgets/Notes/CSS sources; never the full lanes. A change that used to force the full run is a `broad input` note | Same context, fail-closed |
 | PR into dev that changes UI source (`tldw_chatbook/UI/`, `Widgets/`, `css/`) or edits the `ui-fast-lane` job | The above plus the UI Fast Lane (all census shards) | Same context; the UI lane must pass |
 | Dev PR labelled `ci:full` | Existing broad census; no test command removed | Same context |
 | Protected dev push, opt-in true | Preflight, CI contracts and core smoke on the merged tree | Push result; does not rerun every PR matrix |
@@ -31,10 +31,39 @@ all transitive effects of a changed module. Most coverage is intentionally night
 ## Selection and failure behavior
 
 `scripts/ci/tier_policy.py` is the single selector; ADR-366 and its amendments
-hold the full rule. It compares the PR base SHA to the tested merge SHA with
-`git diff --no-renames --name-status -z`. A dev PR never selects the broad run
-(TASK-43230). It used to, and now records a `broad input: <reason>` note, when
-it changes:
+hold the full rule. It plans a pull request from what that pull request itself
+changes: the tested merge commit (`GITHUB_SHA`) compared with its first parent,
+the `dev` commit GitHub built the merge on, with
+`git diff --no-renames --name-status -z`. The UI lane's detection reads the same
+two commits. The preflight checkout (depth 2) already holds both, and the
+printed plan's `range` names them. A tested commit that is not a merge of two
+commits has no such range: like an empty one, it runs the smoke set and the UI
+lane, with a `broad input` note. Dev's behind-PR rule still applies to that UI
+lane: with `MERGE_QUEUE=on` and the PR head behind `dev`, it waits for the
+queue's rebase.
+
+The event's `pull_request.base.sha` is not used. GitHub does not move it when
+`dev` moves, so on a branch that has fallen behind, a diff from it also holds
+`dev`'s own commits. PR #3799 changes 4 files; marked ready for review 54
+commits behind, it was planned from 66 and ran the full CI for a test file only
+`dev` had changed (TASK-42809, which also has the measured frequency). Since
+TASK-43230 such a range would no longer run the full CI, but it would still note
+`dev`'s files as broad inputs, run their tests, and add the UI lane for `dev`'s
+UI changes. It can also leave out the PR's own tests: the light job runs at most
+`LIGHT_FILE_CAP` test files, and `dev`'s files compete for those places as if
+the PR had changed them. PR #3961
+changes 7 files; its stale range listed 458 paths and 101 targets, left out the
+PR's own pane-preference file and all 14 of its Library focus cases, and timed
+out after 40 minutes. Its first-parent range gives 21 targets
+(`Docs/Development/codebase-audit.md`, "CI smoke selection on an older branch").
+
+To compute a tested merge's plan locally, check that merge commit out and call
+`select_changes(changed_paths(tested_base(<merge sha>), <merge sha>), Path.cwd())`.
+A run from before TASK-42809 printed the plan of the recorded base instead, so
+its printed plan can differ.
+
+A dev PR never selects the broad run (TASK-43230). It used to, and now records a
+`broad input: <reason>` note, when it changes:
 
 - CI, build or pytest configuration: `.github/`, `scripts/ci/`, `packages/`,
   `pyproject.toml`, `requirements*.txt`, and `conftest.py` or `pytest.ini` at any
@@ -82,6 +111,24 @@ Everything else runs light:
   20 test files: its own changed files first, then the rest in turn. When no PR
   lane runs any dependent, the plan stays light and says so. The plan's reason
   names what was sampled, skipped or cut.
+- the UI-gate (census) test files that import a changed application module,
+  when the PR holds no UI source (TASK-45217). For each added or modified
+  `tldw_chatbook/**/*.py`, the census test files that import it or name its
+  dotted module are taken cheapest first, by the UI lane's recorded seconds in
+  `scripts/ui_lane_durations.json` plus 5 s for the file's own pytest process.
+  A file with an entry the recording has not timed is never added: the
+  lane's deal guesses 6 s for such an entry, and one untimed whole file took
+  about 340 s in a serial UI lane. They are dealt in turn
+  across the changed modules, and a file is added only while it fits what is
+  left of 120 s (`GATED_BUDGET_SECONDS`) and of the 20-file cap, after
+  everything above. A file listed in the census by node runs those nodes. With
+  UI source in the change the UI lane runs the whole census instead, and
+  without a readable recording nothing is added. The reason says how many ran,
+  and how many it left out because they are not yet timed (unless the deal
+  ended at the file cap).
+  It is a sample: a file dearer than the budget or not yet timed (the
+  recording is refreshed by hand), and a test that reaches the module only
+  through another application module, are left to the nightly.
 
 Docs and backlog changes run preflight and smoke only. The nightly and release
 runs are the broad gates.

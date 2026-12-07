@@ -1239,7 +1239,7 @@ async def test_connect_deeply_detaches_server_metadata_cache(
 async def test_request_cancellation_always_removes_pending_request() -> None:
     connection = _bare_connection()
 
-    async def send(_payload: dict[str, Any]) -> None:
+    async def send(_payload: dict[str, Any], **_kwargs) -> None:
         return None
 
     connection._send_message = send  # type: ignore[method-assign]
@@ -1455,7 +1455,12 @@ async def test_connection_close_reports_failures_and_finishes_cleanup(
     assert process.wait_calls == expected_waits
     assert process.kill_calls == expected_kills
     assert process.returncode == expected_returncode
-    assert connection._cleanup_complete is True
+    assert connection._cleanup_complete is (expected_returncode is not None)
+    if expected_returncode is None:
+        # A failed kill leaves the child owned until its exit is observable.
+        process.returncode = -9
+        await asyncio.wait_for(connection.close(), timeout=1)
+        assert connection._cleanup_complete is True
 
 
 @pytest.mark.asyncio

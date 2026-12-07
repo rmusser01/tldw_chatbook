@@ -192,12 +192,14 @@ class ContentSelectionStep(WizardStep):
 
         # Smart content tree
         self.content_tree = SmartContentTree(
-            load_content=self._load_content, classes="content-tree-container"
+            load_content=self._load_content, load_page=self._load_content, classes="content-tree-container"
         )
         yield self.content_tree
 
-    def _load_content(self) -> Dict[ContentType, List[ContentNodeData]]:
-        """Load available content from databases."""
+    def _load_content(self, page: int = 0) -> Dict[ContentType, List[ContentNodeData]]:
+        """Load one bounded page per supported source."""
+        page_size = 100
+        offset = page * page_size
         content_data = {
             ContentType.CONVERSATION: [],
             ContentType.NOTE: [],
@@ -233,7 +235,7 @@ class ContentSelectionStep(WizardStep):
 
                 if main_db:
                     # Conversations
-                    conversations = main_db.list_all_active_conversations(limit=100)
+                    conversations = main_db.list_all_active_conversations(limit=page_size, offset=offset)
                     logger.debug(
                         f"Found {len(conversations) if conversations else 0} conversations"
                     )
@@ -257,7 +259,7 @@ class ContentSelectionStep(WizardStep):
                         )
 
                     # Notes
-                    notes = main_db.list_notes(limit=100)
+                    notes = main_db.list_notes(limit=page_size, offset=offset)
                     logger.debug(f"Found {len(notes) if notes else 0} notes")
 
                     for note in notes:
@@ -276,7 +278,7 @@ class ContentSelectionStep(WizardStep):
                         )
 
                     # Characters
-                    characters = main_db.list_character_cards(limit=100)
+                    characters = main_db.list_character_cards(limit=page_size, offset=offset)
                     logger.debug(
                         f"Found {len(characters) if characters else 0} characters"
                     )
@@ -301,7 +303,7 @@ class ContentSelectionStep(WizardStep):
                     # independently selectable -- they ride along nested
                     # inside their parent briefing's export payload -- so
                     # the subtitle just reports how many come along.
-                    kept_briefings = main_db.list_kept_briefings(limit=200)
+                    kept_briefings = main_db.list_kept_briefings(limit=page_size, offset=offset)
                     logger.debug(
                         f"Found {len(kept_briefings) if kept_briefings else 0} kept briefings"
                     )
@@ -344,7 +346,7 @@ class ContentSelectionStep(WizardStep):
                     logger.debug(
                         f"Prompts DB found: {self.wizard.app_instance.prompts_db}"
                     )
-                    prompts = self.wizard.app_instance.prompts_db.get_all_prompts()
+                    prompts = self.wizard.app_instance.prompts_db.get_all_prompts(limit=page_size, offset=offset)
                     logger.debug(f"Found {len(prompts) if prompts else 0} prompts")
 
                     for prompt in prompts:
@@ -371,7 +373,7 @@ class ContentSelectionStep(WizardStep):
                     # Use get_paginated_media_list to get media items
                     media_items, total_pages, current_page, total_items = (
                         self.wizard.app_instance.media_db.get_paginated_media_list(
-                            page=1, results_per_page=100
+                            page=page + 1, results_per_page=page_size
                         )
                     )
                     logger.debug(
@@ -397,14 +399,7 @@ class ContentSelectionStep(WizardStep):
 
         except Exception as e:
             logger.error(f"Error loading content: {e}")
-            if (
-                hasattr(self, "wizard")
-                and self.wizard
-                and hasattr(self.wizard, "app_instance")
-            ):
-                self.wizard.app_instance.notify(
-                    f"Error loading content: {str(e)}", severity="error"
-                )
+            raise
 
         return content_data
 

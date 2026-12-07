@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import inspect
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -86,32 +85,47 @@ async def _await_with_cancel(
     if cancel_event is None:
         return await awaitable
     if cancel_event.is_set():
+        # A transport or handler can set the event while returning its awaitable.
+        # Submitting a fresh coroutine would start it under Textual's eager factory.
+        if isinstance(awaitable, asyncio.Future):
+            awaitable.cancel()
+            await asyncio.gather(awaitable, return_exceptions=True)
+        elif callable(close := getattr(awaitable, "close", None)):
+            close()
         raise _CancelledByEvent
 
     task = asyncio.ensure_future(awaitable)
-    cancel_task = asyncio.create_task(cancel_event.wait())
-    done, _ = await asyncio.wait(
-        {task, cancel_task}, return_when=asyncio.FIRST_COMPLETED
-    )
-    if task in done:
-        cancel_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await cancel_task
-        return task.result()
-
-    task.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await task
-    raise _CancelledByEvent
+    watcher = asyncio.create_task(cancel_event.wait())
+    try:
+        done, _ = await asyncio.wait(
+            {task, watcher}, return_when=asyncio.FIRST_COMPLETED
+        )
+        if task in done:
+            return task.result()
+        raise _CancelledByEvent
+    finally:
+        task.cancel()
+        watcher.cancel()
+        drained = asyncio.gather(task, watcher, return_exceptions=True)
+        cancelled = False
+        while not drained.done():
+            try:
+                await asyncio.shield(drained)
+            except asyncio.CancelledError:
+                # A Textual worker can be cancelled repeatedly during cooperative
+                # stream teardown; keep draining before letting iterator.aclose run.
+                cancelled = True
+        if cancelled:
+            raise asyncio.CancelledError
 
 
 async def _maybe_await_with_cancel(
     value: Any, cancel_event: asyncio.Event | None
 ) -> Any:
-    if cancel_event is not None and cancel_event.is_set():
-        raise _CancelledByEvent
     if inspect.isawaitable(value):
         return await _await_with_cancel(value, cancel_event)
+    if cancel_event is not None and cancel_event.is_set():
+        raise _CancelledByEvent
     return value
 
 

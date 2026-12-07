@@ -97,17 +97,18 @@ def _record_scope_empty(
 ) -> None:
     """Record that an EMPTY effective scope reached a leg's fail-closed guard.
 
-    Defense-in-depth (PR #734 review, id 3621197384): ``chat_rag_events.
-    get_rag_context_for_chat`` already short-circuits an EMPTY scope before
-    ever calling a pipeline, so this path is not expected to fire in normal
-    operation -- but every leg previously only checked
+    Defense-in-depth (PR #734 review, id 3621197384): no caller of
+    ``execute_pipeline`` passes an EMPTY scope today (the chat-sidebar entry
+    point that resolved one and short-circuited it was retired by
+    TASK-41048), so this path is not expected to fire -- but every leg
+    previously only checked
     ``scope.state == "scoped"``, so ``EffectiveScope(state="empty")``
     reaching a leg directly (a caller that forgot to short-circuit, or a
     hand-built/custom pipeline) fell through to an UNRESTRICTED search.
-    Each leg must instead refuse outright. Mirrors
-    ``chat_rag_events._record_scope_empty``'s diagnostics shape exactly, so
-    a caller inspecting ``diagnostics[SCOPE_DIAGNOSTICS_KEY]`` sees the same
-    shape regardless of which layer caught the EMPTY scope.
+    Each leg must instead refuse outright, and records one entry in the
+    same shape as every other ``SCOPE_DIAGNOSTICS_KEY`` writer, so a caller
+    inspecting ``diagnostics[SCOPE_DIAGNOSTICS_KEY]`` sees one shape
+    whichever leg caught the EMPTY scope.
 
     Appended (not assigned) to a list under ``SCOPE_DIAGNOSTICS_KEY`` --
     mirrors ``library_local_rag_search_service``'s convention (task-9
@@ -953,13 +954,6 @@ async def rerank_results_async(
     return await asyncio.to_thread(rerank_results, results, query, model, top_k)
 
 
-def filter_by_score(
-    results: List[SearchResult], min_score: float = 0.0
-) -> List[SearchResult]:
-    """Filter results by minimum score."""
-    return [r for r in results if r.score >= min_score]
-
-
 # ==============================================================================
 # Formatting Functions
 # ==============================================================================
@@ -1008,143 +1002,6 @@ def format_as_context(
 
 
 # ==============================================================================
-# Combination Functions
-# ==============================================================================
-
-
-async def parallel_search(
-    app: Any,
-    query: str,
-    sources: Dict[str, bool],
-    functions: List[Dict[str, Any]],
-    diagnostics: Optional[Dict[str, Any]] = None,
-    scope: Optional[EffectiveScope] = None,
-) -> List[SearchResult]:
-    """Execute multiple search functions in parallel.
-
-    Args:
-        app: App-like object forwarded to each leg.
-        query: Search query text.
-        sources: Enabled sources mapping.
-        functions: Leg configs (``{"function": ..., "config": {...}}``).
-        diagnostics: Optional pipeline diagnostics dict, forwarded to every
-            leg that records availability/exclusion/EMPTY-scope state.
-        scope: Optional resolved RAG retrieval scope (rag-scope narrowing,
-            task-4), forwarded unchanged to every leg so this helper
-            self-enforces identically to the ``_execute_parallel_step``
-            pipeline-builder path.
-    """
-    tasks = []
-    task_func_names = []
-
-    for func_config in functions:
-        func_name = func_config["function"]
-        config = func_config.get("config", {})
-
-        if func_name == "search_fts5":
-            # Run FTS5 searches for each enabled source
-            if sources.get("media"):
-                tasks.append(
-                    search_media_fts5(
-                        app, query, scope=scope, diagnostics=diagnostics, **config
-                    )
-                )
-                task_func_names.append("search_media_fts5")
-            if sources.get("conversations"):
-                tasks.append(
-                    search_conversations_fts5(
-                        app, query, scope=scope, diagnostics=diagnostics, **config
-                    )
-                )
-                task_func_names.append("search_conversations_fts5")
-            if sources.get("notes"):
-                tasks.append(
-                    search_notes_fts5(
-                        app, query, scope=scope, diagnostics=diagnostics, **config
-                    )
-                )
-                task_func_names.append("search_notes_fts5")
-        elif func_name == "search_semantic":
-            # Forward only kwargs the RAG service accepts (same fix as the
-            # pipeline builder's parallel/retrieve steps, tasks 256/250):
-            # splatting the raw config duplicated top_k inside the service
-            # call, and gather() below swallowed the resulting TypeError.
-            semantic_kwargs = {
-                key: config[key]
-                for key in ("score_threshold", "filter_metadata")
-                if key in config
-            }
-            tasks.append(
-                search_semantic(
-                    app,
-                    query,
-                    sources,
-                    limit=config.get("top_k", config.get("limit", 10)),
-                    diagnostics=diagnostics,
-                    scope=scope,
-                    **semantic_kwargs,
-                )
-            )
-            task_func_names.append("search_semantic")
-
-    # Execute all searches in parallel
-    results_lists = await asyncio.gather(*tasks, return_exceptions=True)
-
-    # Combine results
-    all_results = []
-    for func_name, results in zip(task_func_names, results_lists):
-        if isinstance(results, Exception):
-            logger.error(f"Search failed ({func_name}): {results}")
-            if func_name == "search_semantic":
-                # The vector leg died mid-search: record it so callers can
-                # say the results are keyword-only (task-250).
-                record_semantic_unavailable(diagnostics, SEMANTIC_REASON_SEARCH_ERROR)
-            continue
-        all_results.extend(results)
-
-    return all_results
-
-
-def weighted_merge(
-    results_lists: List[List[SearchResult]], weights: List[float]
-) -> List[SearchResult]:
-    """Merge multiple result lists with weighted scores."""
-    if len(results_lists) != len(weights):
-        raise ValueError("Number of result lists must match number of weights")
-
-    # Normalize weights
-    total_weight = sum(weights)
-    if total_weight == 0:
-        return []
-    weights = [w / total_weight for w in weights]
-
-    # Merge with weighted scores
-    merged = {}
-
-    for results, weight in zip(results_lists, weights):
-        for result in results:
-            key = f"{result.source}:{result.id}"
-
-            if key in merged:
-                # Update score with weighted average
-                merged[key].score += result.score * weight
-            else:
-                # New result with weighted score
-                result.score = result.score * weight
-                merged[key] = result
-            result.metadata = dict(result.metadata or {})
-            result.metadata.pop(FINAL_SCORE_KIND_KEY, None)
-            result.metadata.pop(SEMANTIC_SCORE_KIND_KEY, None)
-            result.metadata.pop("hybrid_fusion", None)
-
-    # Sort by final score
-    final_results = list(merged.values())
-    final_results.sort(key=lambda x: x.score, reverse=True)
-
-    return final_results
-
-
-# ==============================================================================
 # Function Registry
 # ==============================================================================
 
@@ -1153,14 +1010,11 @@ RETRIEVAL_FUNCTIONS = {
     "search_conversations_fts5": search_conversations_fts5,
     "search_notes_fts5": search_notes_fts5,
     "search_semantic": search_semantic,
-    "parallel_search": parallel_search,
 }
 
 PROCESSING_FUNCTIONS = {
     "deduplicate_results": deduplicate_results,
     "rerank_results": rerank_results,
-    "filter_by_score": filter_by_score,
-    "weighted_merge": weighted_merge,
 }
 
 FORMATTING_FUNCTIONS = {

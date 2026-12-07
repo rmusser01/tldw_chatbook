@@ -6,6 +6,8 @@ including the base class, common utilities, and registration system.
 """
 
 import time
+from itertools import groupby
+from operator import itemgetter
 from typing import List, Optional, Any, Dict
 from dataclasses import dataclass
 from rich.style import Style
@@ -57,41 +59,24 @@ class BaseEffect:
     def _grid_to_string(
         self, grid: List[List[str]], style_grid: List[List[Optional[str]]]
     ) -> str:
-        """Convert a grid and style grid to a styled string."""
+        """Encode literal grid cells with Textual markup around each style run."""
         lines = []
-        for y in range(len(grid)):
-            line_parts = []
-            current_style = None
-            current_text = ""
-
-            for x in range(len(grid[y])):
-                char = grid[y][x]
-                style = style_grid[y][x]
-
-                if style != current_style:
-                    if current_text:
-                        if current_style:
-                            line_parts.append(
-                                f"[{current_style}]{current_text}[/{current_style}]"
-                            )
-                        else:
-                            line_parts.append(current_text)
-                    current_text = char
-                    current_style = style
-                else:
-                    current_text += char
-
-            # Add the last part
-            if current_text:
-                if current_style:
-                    line_parts.append(
-                        f"[{current_style}]{current_text}[/{current_style}]"
-                    )
-                else:
-                    line_parts.append(current_text)
-
-            lines.append("".join(line_parts))
-
+        for row, styles in zip(grid, style_grid, strict=True):
+            parts = []
+            backslashes = ""
+            for style, cells in groupby(
+                zip(row, styles, strict=True), key=itemgetter(1)
+            ):
+                text = backslashes + "".join(char for char, _ in cells)
+                # A literal backslash immediately before a markup tag escapes the
+                # tag in Textual. Emit trailing backslashes with the next text run
+                # (or at end of line) so the frame keeps the original characters.
+                visible = text.rstrip("\\")
+                backslashes = text[len(visible) :]
+                if visible:
+                    escaped = visible.replace("[", ESCAPED_OPEN_BRACKET)
+                    parts.append(f"[{style}]{escaped}[/]" if style else escaped)
+            lines.append("".join(parts) + backslashes)
         return "\n".join(lines)
 
     def _add_centered_text(

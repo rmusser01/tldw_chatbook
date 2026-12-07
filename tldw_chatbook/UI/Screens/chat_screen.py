@@ -950,16 +950,16 @@ CONSOLE_TAB_REGIONS: tuple[tuple[str, ...], ...] = (
     ("console-transcript-region", "console-status-chips"),
     ("console-inspector-rail-handle", "console-right-rail"),
 )
-#: TASK-2154.11: widgets that live BETWEEN the four F6 panes in the shell --
-#: the control bar, the status chips, and each collapsed rail's handle -- map
-#: to their logical pane (the same pairing as CONSOLE_TAB_REGIONS) so F6 from
-#: one of them continues the pane cycle from that pane instead of restarting
-#: at the first pane ("focus not in a pane" -> visible[0]).
+#: TASK-2154.11: widgets BETWEEN the four F6 panes (control bar, status chips,
+#: collapsed rail handles, and -- TASK-44917 -- the transcript region's session
+#: tab strip) map to their logical pane, pairing as CONSOLE_TAB_REGIONS, so F6
+#: from one continues the cycle there instead of restarting at visible[0].
 CONSOLE_FOCUS_PANE_FOR_WIDGET = {
     "console-workbench-header": "console-native-composer",
     "console-control-bar": "console-native-composer",
     "console-attachment-block": "console-native-composer",
     "console-status-chips": "console-transcript-surface",
+    "console-transcript-region": "console-transcript-surface",
     "console-context-rail-handle": "console-left-rail",
     "console-inspector-rail-handle": "console-right-rail",
 }
@@ -9792,18 +9792,9 @@ class ChatScreen(BaseAppScreen):
     def _speak_status(self, text: str) -> None:
         """Speak a status/ack/error via TTS when spoken feedback is on and idle.
 
-        Posts `TTSRequestEvent(text)` iff `dictation.spoken_feedback` is
-        truthy (default `false`) AND the microphone is not open right now
-        (`_console_dictation_state == "idle"`). The state check is the hard
-        microphone/speaker mutual-exclusion rule (spec): speech overlapping a
-        live capture would be picked up by the recognizer and transcribed
-        straight into the user's own draft, so this must never fire
-        mid-capture regardless of the toggle.
-
-        "Capture started" is deliberately never routed through this method --
-        see `_request_console_dictation_start`'s unconditional
-        `TTSPlaybackEvent(stop)`, which handles the opposite direction
-        (silencing speech *before* a capture opens) instead.
+        Capture suppresses speech so the recognizer cannot transcribe the
+        acknowledgement into the user's draft. Beginning dictation also
+        fences the exact pending or audible speech before opening the mic.
 
         Args:
             text: The plain-text status, command acknowledgement, or error
@@ -9817,9 +9808,14 @@ class ChatScreen(BaseAppScreen):
             return
         from tldw_chatbook.Event_Handlers.TTS_Events.tts_events import (
             TTSRequestEvent,
+            begin_speech_intent,
         )
 
-        self.app_instance.post_message(TTSRequestEvent(text=text))
+        ticket = begin_speech_intent(self.app_instance)
+        session = self._console_hands_free
+        if session is not None and hasattr(session, "status_intent"):
+            session.status_intent = ticket
+        self.app_instance.post_message(TTSRequestEvent(text=text, audio_intent=ticket))
 
     @on(ConsoleDictationEvent)
     def _handle_console_dictation_event(self, message: ConsoleDictationEvent) -> None:
@@ -18357,19 +18353,49 @@ class ChatScreen(BaseAppScreen):
             return False
         if self._session.refuse_send_from_unbound_composer():  # TASK-33622.7
             return False
+        # TASK-43755: a raw-CLI capture enters the sync source scope, which
+        # cannot wait. It signals a pending check before any side effect; the
+        # press then holds (draft kept) and retries. Other routes never touch
+        # the runtime here (the controller holds them).
+        class _RawWaitsForCheck(Exception):
+            pass
+
+        def raw_scope():
+            runtime = self._console_runtime()
+            if getattr(runtime, "tools_check_is_pending", bool)():
+                raise _RawWaitsForCheck
+            return runtime._first_send_source_scope()
+
         try:
-            stash, composer, draft, raw_cli_handled = raw_cli_ui.prepare_visible_send(
-                stash,
-                self._console_composer_or_none,
-                self._raw_cli.start_user_command,
-                commit_captured=partial(
-                    _commit_captured_console_draft, self, session_id
-                ),
-                captured=pending_send_token is not None,
-                raw_capture_scope=lambda: (
-                    self._console_runtime()._first_send_source_scope()
-                ),
-            )
+            for _attempt in range(2):
+                try:
+                    stash, composer, draft, raw_cli_handled = (
+                        raw_cli_ui.prepare_visible_send(
+                            stash,
+                            self._console_composer_or_none,
+                            self._raw_cli.start_user_command,
+                            commit_captured=partial(
+                                _commit_captured_console_draft, self, session_id
+                            ),
+                            captured=pending_send_token is not None,
+                            raw_capture_scope=raw_scope,
+                        )
+                    )
+                    break
+                except _RawWaitsForCheck:
+                    from tldw_chatbook.Agents.full_agent_tools_upgrade import (
+                        FullAgentToolsCheckPending,
+                    )
+
+                    try:
+                        await self._console_runtime().hold_for_tools_check()
+                    except FullAgentToolsCheckPending as error:
+                        self.app_instance.notify(
+                            str(error), severity="warning", markup=False
+                        )
+                        return False
+            else:  # the check began again between the hold and the retry
+                return False
         except RuntimeError as error:
             if str(error) != "Console configuration is being saved; Send again.":
                 raise
@@ -19092,17 +19118,12 @@ class ChatScreen(BaseAppScreen):
         )
         return await worker.wait()
 
-    def _open_video_with_os(path: Path) -> None:
+    @staticmethod
+    def _open_video_with_os(path: Path):
         """Launch a video path with the platform default player."""
-        import subprocess
-        import sys
+        from ..Console_Modules.video import open_external_video
 
-        if sys.platform == "darwin":
-            subprocess.Popen(["open", str(path)])  # nosec B603
-        elif sys.platform.startswith("win"):
-            os.startfile(str(path))  # type: ignore[attr-defined]  # nosec B606
-        else:
-            subprocess.Popen(["xdg-open", str(path)])  # nosec B603
+        return open_external_video(path)
 
     async def _console_command_stream_video(self, parse: CommandParse) -> None:
         """Delegate the registry-bound stream command to its controller."""
@@ -20065,7 +20086,7 @@ class ChatScreen(BaseAppScreen):
         try:
             from tldw_chatbook.Workspaces.change_revert_ownership import capture_undo
 
-            undo = capture_undo(provider)
+            undo = await capture_undo(provider)
             plan = (
                 await undo.prepare(
                     lambda: prepare_console_turn_undo(provider, event.run_id),
@@ -22924,28 +22945,22 @@ class ChatScreen(BaseAppScreen):
         for timer in getattr(self, "_console_resume_handoff_timers", ()):
             timer.stop()
         self._console_resume_handoff_timers = []
-        self._message.invalidate_console_speech_context()
-        # TASK-32509 (UAT-found): skip the coordinator quiesce while ITS OWN
-        # consent modal is the screen that suspended us -- unmount tombstones
-        # the pending modal callback, so the user's Enable press would arrive
-        # dead and the consent would be silently discarded (switch snaps
-        # back OFF). A consent modal keeps the console semi-visible; the
-        # disposition gating still refuses speech for hidden turns.
-        # PR #2656 Qodo #1: guard on a PENDING modal result, not bare modal
-        # visibility -- after dismissal the async finish work runs with the
-        # callback consumed, and a suspend in that window must quiesce the
-        # coordinator or the hidden screen stays subscribed forever.
-        if not self._console_auto_speak.modal_result_pending:
+        confirmation = wiring.console_audio_confirmation_owner(self)
+        if confirmation != "message":
+            self._message.invalidate_console_speech_context()
+        # Keep pending consent and its requesting message alive across their own dialog.
+        if confirmation != "message" and not self._console_auto_speak.modal_result_pending:
             self._console_auto_speak.unmount()
         self._stop_console_transcript_sync_timer()
         self._fleet._stop_console_fleet_survivor_tick()
         self._context_spend._stop_console_cost_ttl_timer()
         self._console_draft_spend_refresh.stop()
-        self._hands_free.teardown()
+        if confirmation != "hands_free":
+            self._hands_free.teardown()
         # TASK-33626.1: a live capture survives Hands-free's own consent.
         keep_capture = self._console_auto_speak.hands_free_consent_pending
         self._console_suspend_flush_tasks = [
-            asyncio.ensure_future(self._realtime.teardown()),
+            *([] if confirmation == "realtime" else [asyncio.ensure_future(self._realtime.teardown())]),
             *([] if keep_capture else [asyncio.ensure_future(self._dictation.suspend())]),
         ]
         # Capture finding 7: the screen on top draws the app's notices, so a

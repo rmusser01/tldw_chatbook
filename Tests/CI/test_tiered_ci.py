@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import os
 import random
 import shlex
@@ -23,6 +24,13 @@ spec.loader.exec_module(policy)
 
 def workflow(name):
     return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+
+
+@pytest.fixture(autouse=True)
+def _no_job_summary(monkeypatch):
+    """`main()` appends to $GITHUB_STEP_SUMMARY, which under CI is the job's own
+    summary: a test that wants one sets its own file."""
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
 
 
 def test_explicit_sources_select_their_tests_and_unconditional_smoke():
@@ -89,7 +97,8 @@ def test_ci_build_schema_and_shared_test_inputs_are_noted_never_broad(path):
     ],
 )
 def test_other_changes_run_sanity_checks_only(path):
-    """TASK-42521: the nightly and release runs are the broad gates for these."""
+    """TASK-42521: the nightly and release runs are the broad gates for these.
+    TASK-45217: an application module may add UI-gate entries that import it."""
     plan = policy.select_changes([("M", path)], ROOT)
     assert not plan["full"]
     expected = set(policy.BASE_TESTS)
@@ -98,7 +107,14 @@ def test_other_changes_run_sanity_checks_only(path):
         # the Ctrl+S binding contract (the catch-all SUBSYSTEM_TESTS key);
         # a non-Python product file still runs the sanity set only.
         expected.add(policy.CTRL_S_BINDING_CONTRACT)
-    assert plan["targets"] == sorted(expected)
+    assert expected <= set(plan["targets"])
+    extra = set(plan["targets"]) - expected
+    if path.startswith("tldw_chatbook/") and path.endswith(".py"):
+        # TASK-45217: and the UI-gate (census) entries that import the module.
+        census = {t for t, ids in policy._lanes(ROOT)[0].items() if "ui-census" in ids}
+        assert extra <= census
+    else:
+        assert not extra
 
 
 def test_every_product_key_lists_the_ctrl_s_contract_and_the_catch_all_is_last():
@@ -600,6 +616,7 @@ def test_event_policy_never_lightens_release_or_manual(
     }.items():
         monkeypatch.setenv(key, value)
     monkeypatch.chdir(ROOT)
+    monkeypatch.setattr(policy, "tested_base", lambda head: "a" * 40)
     monkeypatch.setattr(
         policy,
         "changed_paths",
@@ -925,6 +942,382 @@ def test_shallow_checkout_fetches_only_the_missing_immutable_base(
     monkeypatch.chdir(shallow)
     assert policy.changed_paths(base, head) == [("M", "value.txt")]
     assert git("rev-parse", "--is-shallow-repository", cwd=shallow) == "true"
+
+
+def _git(repo, *args):
+    done = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+    if done.returncode:  # name git's own error when a setup step fails
+        raise AssertionError(f"git {' '.join(args)} failed: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+_PUSH_ONLY = "Tests/Backup_Recovery/test_inventory.py"
+
+
+def _tested_merge(tmp_path, pr_change, dev_change=None, drops_dev=False):
+    """A repository as the preflight job finds it for a pull request.
+
+    The branch leaves dev at `left`, the commit GitHub goes on recording as the
+    PR's base. With `dev_change`, dev then moves on, so the PR is behind; with
+    `drops_dev` the branch then merges dev in but keeps its own files, losing
+    what dev changed. The checkout is GitHub's test merge of the PR head into
+    dev's tip. A change maps a path to its new text, or to None to delete it.
+    One test file is run only by a push-to-dev job, as
+    `Tests/Backup_Recovery/test_inventory.py` is.
+
+    Returns the repository, then `left`, dev's tip, the PR head and the merge.
+    """
+    start = {
+        _PUSH_ONLY: "",
+        "Tests/Chat/test_own.py": "",
+        "tldw_chatbook/Chat/old.py": "",
+        "Docs/guide.md": "",
+    }
+    repo = _tree(tmp_path / "repo", start)
+    _lane_workflow(
+        repo, {"pr-fast-lane": ["pytest Tests/Chat"]}, f"pytest {_PUSH_ONLY}"
+    )
+
+    def commit(change, message):
+        for rel, text in change.items():
+            path = repo / rel
+            if text is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", message)
+        return _git(repo, "rev-parse", "HEAD")
+
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "ci@example.invalid")
+    _git(repo, "config", "user.name", "CI test")
+    left = commit({}, "where the branch leaves dev")
+    dev = commit(dev_change, "dev moves on") if dev_change else left
+    _git(repo, "checkout", "-q", "--detach", left)
+    head = commit(pr_change, "the pull request")
+    if drops_dev:
+        _git(repo, "merge", "-q", "-s", "ours", "-m", "Merge dev, keeping ours", dev)
+        head = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "--detach", dev)
+    _git(repo, "merge", "-q", "--no-ff", "-m", f"Merge {head} into {dev}", head)
+    return repo, left, dev, head, _git(repo, "rev-parse", "HEAD")
+
+
+def _run_policy(tmp_path, monkeypatch, capsys, *, event, kind, ref, sha, cwd, env=None):
+    """Run the policy as the preflight step does: its outputs and printed plan.
+    `env` sets variables after the merge-queue ones are cleared."""
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps(event))
+    output = tmp_path / "output"
+    for key, value in {
+        "GITHUB_EVENT_PATH": str(event_path),
+        "GITHUB_EVENT_NAME": kind,
+        "GITHUB_REF": ref,
+        "GITHUB_SHA": sha,
+        "GITHUB_OUTPUT": str(output),
+        "TIERED_ENABLED": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+    # Dev's behind-PR UI deferral (PR #3997) reads these; a developer shell
+    # that sets them must not reach the compare API from a test.
+    for key in ("MERGE_QUEUE", "GH_TOKEN", "GITHUB_REPOSITORY"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in (env or {}).items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.chdir(cwd)
+    capsys.readouterr()
+    policy.main()
+    outputs = {
+        k: json.loads(v)
+        for k, v in (line.split("=", 1) for line in output.read_text().splitlines())
+    }
+    printed = capsys.readouterr().out
+    # TASK-43230: a `::warning` line per broad input comes before the plan.
+    plan = "\n".join(line for line in printed.splitlines() if not line.startswith("::"))
+    return outputs, json.loads(plan)
+
+
+def _dev_pr(recorded_base, head):
+    """A pull_request event into dev, with the base and head GitHub records."""
+    return {
+        "event": {
+            "pull_request": {
+                "base": {"ref": "dev", "sha": recorded_base},
+                "head": {"sha": head},
+            }
+        },
+        "kind": "pull_request",
+        "ref": "refs/pull/1/merge",
+    }
+
+
+@pytest.mark.parametrize("behind", [False, True])
+def test_a_pull_request_is_planned_from_its_own_change_however_far_behind(
+    behind, tmp_path, monkeypatch, capsys
+):
+    """TASK-42809: PR #3799 changed 4 files and was planned from 66. The base
+    GitHub records for a PR does not follow dev, so a diff from it also held the
+    54 commits dev had gained, and a test file only dev had changed chose the
+    full run."""
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path,
+        {"Tests/Chat/test_own.py": "def test_own(): pass", "Docs/note.md": "new"},
+        {_PUSH_ONLY: "def test_devs_own(): pass"} if behind else None,
+    )
+    assert (dev != left) is behind
+
+    outputs, plan = _run_policy(
+        tmp_path, monkeypatch, capsys, **_dev_pr(left, head), sha=merge, cwd=repo
+    )
+
+    own = sorted([*policy.BASE_TESTS, "Tests/Chat/test_own.py"])
+    assert outputs == {"full": False, "light": True, "ui": False, "targets": own}
+    assert _PUSH_ONLY not in plan["reason"] and "broad input" not in plan["reason"]
+    assert plan["range"] == f"{dev}..{merge}"
+    # Control: the base GitHub records puts dev's own commit in the range too,
+    # and a file this PR never touched is then a broad input (TASK-43230: the
+    # full run before), with its warning on the PR.
+    recorded = policy.select_changes(policy.changed_paths(left, merge), repo)
+    assert not recorded["full"]
+    assert (
+        f"broad input: Test file only push or nightly jobs run: {_PUSH_ONLY};"
+        in recorded["reason"]
+    ) is behind
+
+
+def test_a_pull_request_behind_dev_gets_no_ui_lane_for_devs_ui_change(
+    tmp_path, monkeypatch, capsys
+):
+    """TASK-43230 x TASK-42809: the UI lane follows the PR's own range too. From
+    the base GitHub records, dev's UI change would add 42 UI shards to a PR
+    that touched no UI source."""
+    devs_ui = "tldw_chatbook/UI/devs_screen.py"
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path, {"Docs/note.md": "new"}, {devs_ui: "x = 1"}
+    )
+
+    outputs, plan = _run_policy(
+        tmp_path, monkeypatch, capsys, **_dev_pr(left, head), sha=merge, cwd=repo
+    )
+
+    assert outputs["ui"] is False and plan["ui_reason"] == "No UI source change"
+    monkeypatch.chdir(repo)
+    recorded = policy.changed_paths(left, merge)
+    assert policy.ui_lane(recorded, left, merge) == (True, f"UI source: {devs_ui}")
+
+
+@pytest.mark.parametrize(
+    "pr_change,reason",
+    [
+        (
+            {"scripts/ci/run_light.py": "changed"},
+            "CI, build or test configuration: scripts/ci/run_light.py",
+        ),
+        (
+            {"tldw_chatbook/Chat/old.py": None},
+            "Removed application file: tldw_chatbook/Chat/old.py",
+        ),
+        (
+            {_PUSH_ONLY: "def test_the_prs_own(): pass"},
+            f"Test file only push or nightly jobs run: {_PUSH_ONLY}",
+        ),
+    ],
+)
+def test_a_pull_request_that_changes_a_full_run_path_itself_still_notes_it(
+    pr_change, reason, tmp_path, monkeypatch, capsys
+):
+    """TASK-43230: a dev PR never runs broad; its own full-run path is a broad
+    input of its plan, behind dev or not."""
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path, pr_change, {"Docs/guide.md": "dev moved on"}
+    )
+
+    outputs, plan = _run_policy(
+        tmp_path, monkeypatch, capsys, **_dev_pr(left, head), sha=merge, cwd=repo
+    )
+
+    assert (outputs["full"], outputs["light"], outputs["ui"]) == (False, True, False)
+    assert set(policy.BASE_TESTS) <= set(outputs["targets"])
+    assert _PUSH_ONLY not in outputs["targets"]
+    _noted(plan, reason)
+    assert plan["range"] == f"{dev}..{merge}"
+
+
+def test_a_pull_request_that_drops_devs_change_to_a_full_run_path_notes_it(
+    tmp_path, monkeypatch, capsys
+):
+    """A branch that merges dev in can lose dev's lines. Against dev's tip that
+    is a change to the lost file. Against the base GitHub records it is no
+    change at all, so the recorded base would choose the light run."""
+    lost = "scripts/ci/run_light.py"
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path, {"Docs/note.md": "new"}, {lost: "dev's own"}, drops_dev=True
+    )
+    assert _git(repo, "merge-base", dev, head) == dev  # the branch is up to date
+
+    outputs, plan = _run_policy(
+        tmp_path, monkeypatch, capsys, **_dev_pr(left, head), sha=merge, cwd=repo
+    )
+
+    assert (outputs["full"], outputs["light"]) == (False, True)
+    _noted(plan, f"CI, build or test configuration: {lost}")
+    # Control: from the recorded base the lost file never changed.
+    recorded = policy.changed_paths(left, merge)
+    assert recorded == [("A", "Docs/note.md")]
+    assert not _held(policy.select_changes(recorded, repo))
+
+
+@pytest.mark.parametrize("parents", [0, 1, 3])
+def test_a_tested_commit_that_is_not_a_two_parent_merge_is_untrusted(
+    parents, tmp_path, monkeypatch, capsys
+):
+    """Only GitHub's test merge names the base it was built on. Anything else
+    has no trustworthy range, and a message quoting parent lines adds none.
+    TASK-43230: as for an empty range, the smoke set and the UI lane with a
+    broad input note, never the full run."""
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path, {"Docs/note.md": "new"}, {"Docs/guide.md": "dev moved on"}
+    )
+    named = [arg for parent in (dev, head, left)[:parents] for arg in ("-p", parent)]
+    # Two quoted lines: read as parents, they would make the root commit a merge.
+    message = f"not a test merge\n\nparent {left}\nparent {dev}\n"
+    tree = _git(repo, "rev-parse", f"{merge}^{{tree}}")
+    sha = _git(repo, "commit-tree", tree, *named, "-m", message)
+
+    outputs, plan = _run_policy(
+        tmp_path, monkeypatch, capsys, **_dev_pr(left, head), sha=sha, cwd=repo
+    )
+
+    assert policy.tested_base(sha) is None
+    assert outputs == {
+        "full": False,
+        "light": True,
+        "ui": True,
+        "targets": sorted(policy.BASE_TESTS),
+    }
+    untrusted = f"No trustworthy change range: {sha} is not a two-parent merge"
+    _noted(plan, untrusted)
+    assert plan["broad"] == [untrusted] and plan["ui_reason"] == untrusted
+    assert "range" not in plan
+    with pytest.raises(ValueError, match="immutable commit SHAs"):
+        policy.tested_base("HEAD")
+
+
+def test_an_untrusted_range_still_defers_the_ui_lane_while_queued_behind_dev(
+    tmp_path, monkeypatch, capsys
+):
+    """The UI lane an untrusted range adds is still subject to dev's
+    behind-PR deferral (PR #3997): with MERGE_QUEUE=on and the PR head behind
+    dev, the queue's rebase runs the lane instead. The smoke set and the note
+    stay."""
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path, {"Docs/note.md": "new"}, {"Docs/guide.md": "dev moved on"}
+    )
+    tree = _git(repo, "rev-parse", f"{merge}^{{tree}}")
+    sha = _git(repo, "commit-tree", tree, "-p", head, "-m", "not a test merge")
+    asked = []
+
+    def behind(repo_name, base_ref, head_sha, token):
+        asked.append((base_ref, head_sha))
+        return True, "PR head is 1 commit(s) behind dev"
+
+    monkeypatch.setattr(policy, "_pr_is_behind_base", behind)
+
+    outputs, plan = _run_policy(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        **_dev_pr(left, head),
+        sha=sha,
+        cwd=repo,
+        env={"MERGE_QUEUE": "on", "GH_TOKEN": "tok"},
+    )
+
+    untrusted = f"No trustworthy change range: {sha} is not a two-parent merge"
+    assert asked == [("dev", head)]
+    assert outputs["light"] is True and outputs["ui"] is False
+    assert outputs["targets"] == sorted(policy.BASE_TESTS)
+    assert plan["broad"] == [untrusted]
+    assert plan["ui_reason"].startswith("Deferred while MERGE_QUEUE=on")
+
+
+@pytest.mark.parametrize("depth,fetched", [(2, False), (1, True)])
+def test_the_own_change_is_found_in_a_shallow_checkout(
+    depth, fetched, tmp_path, monkeypatch
+):
+    """The preflight checkout has depth 2: the test merge and both its parents,
+    so the range needs no fetch. At depth 1 the commit object still names the
+    first parent, and that one commit is fetched. The base GitHub records lies
+    further back and is never needed."""
+    repo, left, dev, head, merge = _tested_merge(
+        tmp_path, {"Docs/note.md": "new"}, {"Docs/guide.md": "dev moved on"}
+    )
+    _git(repo, "checkout", "-q", "-B", "tested")
+    shallow = tmp_path / "shallow"
+    clone = ["clone", "-q", f"--depth={depth}", "--branch", "tested"]
+    _git(repo, *clone, repo.as_uri(), str(shallow))
+
+    def has(commit):
+        probe = ["git", "cat-file", "-e", f"{commit}^{{commit}}"]
+        return subprocess.run(probe, cwd=shallow, capture_output=True).returncode == 0
+
+    assert has(dev) is not fetched
+    if not fetched:
+        _git(shallow, "remote", "remove", "origin")  # any fetch would now fail
+    monkeypatch.chdir(shallow)
+
+    assert policy.tested_base(merge) == dev
+    assert policy.changed_paths(dev, merge) == [("A", "Docs/note.md")]
+    assert has(dev) and not has(left)
+    assert has(head) is not fetched  # at depth 1 only the first parent is added
+    assert _git(shallow, "rev-parse", "--is-shallow-repository") == "true"
+
+
+def test_the_preflight_checkout_already_holds_the_test_merges_parents():
+    """Depth 2 is the test merge and both its parents (0 is all history), so the
+    range needs no fetch in the job that computes it."""
+    steps = workflow("derived-artifacts.yml")["jobs"]["preflight"]["steps"]
+    uses = [str(step.get("uses", "")) for step in steps]
+    checkout = next(
+        i for i, use in enumerate(uses) if use.startswith("actions/checkout@")
+    )
+    depth = steps[checkout].get("with", {}).get("fetch-depth", 1)
+    assert depth == 0 or depth >= 2
+    assert checkout < next(
+        i for i, step in enumerate(steps) if step.get("id") == "tier"
+    )
+
+
+def test_a_dev_push_computes_no_change_range(tmp_path, monkeypatch, capsys):
+    """The merged tree gets the smoke set, whatever the event's `before` says."""
+
+    def never(*_):
+        raise AssertionError("a dev push must not compute a change range")
+
+    monkeypatch.setattr(policy, "tested_base", never)
+    monkeypatch.setattr(policy, "changed_paths", never)
+
+    outputs, plan = _run_policy(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        event={"before": "a" * 40},
+        kind="push",
+        ref="refs/heads/dev",
+        sha="b" * 40,
+        cwd=tmp_path,
+    )
+
+    assert outputs == {
+        "full": False,
+        "light": True,
+        "ui": False,
+        "targets": policy.BASE_TESTS,
+    }
+    assert plan["reason"] == "Merged dev smoke"
+    assert "range" not in plan
 
 
 runner_spec = importlib.util.spec_from_file_location(
@@ -2605,6 +2998,7 @@ def test_main_writes_the_ui_output_for_a_light_dev_pr(path, ui, tmp_path, monkey
     }.items():
         monkeypatch.setenv(key, value)
     monkeypatch.chdir(ROOT)
+    monkeypatch.setattr(policy, "tested_base", lambda head: "a" * 40)
     monkeypatch.setattr(policy, "changed_paths", lambda *_: [("M", path)])
     policy.main()
     result = dict(line.split("=", 1) for line in output.read_text().splitlines())
@@ -2741,10 +3135,400 @@ def test_a_removed_application_module_runs_the_tests_that_import_it(tmp_path):
     plan = policy.select_changes([("D", "tldw_chatbook/Feature/lonely.py")], root)
     assert _sampled(plan) == {policy.CTRL_S_BINDING_CONTRACT}
     assert "nothing imports or names tldw_chatbook/Feature/lonely.py" in plan["reason"]
-    # A modified module is not searched this way: its tests are its own.
+    # A modified module is not searched this way: its tests are its own. Only
+    # its UI-gate importers run (TASK-45217, below), and this tree has no gate.
     assert _sampled(
         policy.select_changes([("M", "tldw_chatbook/Feature/gone.py")], root)
     ) == {policy.CTRL_S_BINDING_CONTRACT}
+
+
+# TASK-45217: a changed application module runs the UI-gate files that import it.
+
+_STUDY = "tldw_chatbook/Study_Interop/server_study_service.py"
+_STUDY_IMPORT = "from tldw_chatbook.Study_Interop.server_study_service import X\n"
+
+
+def _gate(root, seconds, files=None, recording=True):
+    """A UI gate for a synthetic tree: the census `seconds` names (entry ->
+    recorded seconds, None for an entry the lane has not timed), its lane job,
+    and the lane's recording. Each census file imports `_STUDY` unless `files`
+    gives its text."""
+    files = files or {}
+    for name in {entry.split("::", 1)[0] for entry in seconds} | set(files):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(files.get(name, _STUDY_IMPORT))
+    _lane_workflow(
+        root, {"ui-fast-lane": ["python scripts/check_ui_pr_gate_census.py --shard 1"]}
+    )
+    census = root / policy.UI_CENSUS
+    census.parent.mkdir(parents=True, exist_ok=True)
+    census.write_text("# header\n\n" + "".join(f"{entry}\n" for entry in seconds))
+    if recording:
+        rows = {e: {} if s is None else {"seconds": s} for e, s in seconds.items()}
+        (root / policy.UI_DURATIONS).write_text(json.dumps({"entries": rows}))
+    return root
+
+
+def _gated(plan, *changed):
+    """The files a plan runs beyond the smoke set, `changed` and the Ctrl+S
+    contract, which every product module's plan runs since TASK-34000.40.1:
+    for these tests, the UI-gate importers the rule added."""
+    return _sampled(plan, policy.CTRL_S_BINDING_CONTRACT, *changed)
+
+
+def _gate_note(ran, of):
+    return (
+        f"ran {ran} of {of} UI-gate files that import the changed application"
+        f" modules ({policy.GATED_BUDGET_SECONDS} s budget)"
+    )
+
+
+@pytest.mark.parametrize("status", ["M", "A"])
+def test_a_changed_application_module_runs_the_ui_gate_files_that_import_it(
+    tmp_path, status
+):
+    """PR 3878: the module changed, the UI lane was skipped (no UI source), and
+    the gated test that imports the module ran nowhere."""
+    files = {
+        "Tests/UI/test_from_module.py": _STUDY_IMPORT,
+        "Tests/UI/test_from_package.py": (
+            "def test_x():\n"
+            "    from tldw_chatbook.Study_Interop import (\n"
+            "        other,\n        server_study_service,\n    )\n"
+        ),
+        "Tests/UI/test_patch.py": (
+            'TARGET = "tldw_chatbook.Study_Interop.server_study_service.fetch"\n'
+        ),
+        # The package form with spaces around its dots, or split by a line
+        # join: Python reads both, so the text shortcut must not skip them.
+        "Tests/UI/test_spaced_dots.py": (
+            "from tldw_chatbook . Study_Interop import server_study_service\n"
+        ),
+        "Tests/UI/test_line_join.py": (
+            "from tldw_chatbook.Study_Interop \\\n    import server_study_service\n"
+        ),
+        # No readers: another module, a longer name, prose, and the same last
+        # name in another package.
+        "Tests/UI/test_other.py": "from tldw_chatbook.Study_Interop.local import X\n",
+        "Tests/UI/test_longer.py": (
+            "import tldw_chatbook.Study_Interop.server_study_service_extra\n"
+        ),
+        "Tests/UI/test_prose.py": "# server_study_service is mentioned only\n",
+        "Tests/UI/test_elsewhere.py": "from tldw_chatbook.Other import server_study_service\n",
+    }
+    root = _gate(_tree(tmp_path, []), {name: 1.0 for name in files}, files)
+    # An importer outside the gate is the module's own test, as before.
+    (root / "Tests/Study_Interop").mkdir()
+    (root / "Tests/Study_Interop/test_unit.py").write_text(_STUDY_IMPORT)
+    plan = policy.select_changes([(status, _STUDY)], root)
+    assert _gated(plan) == {
+        "Tests/UI/test_from_module.py",
+        "Tests/UI/test_from_package.py",
+        "Tests/UI/test_patch.py",
+        "Tests/UI/test_spaced_dots.py",
+        "Tests/UI/test_line_join.py",
+    }
+    assert plan["reason"] == (
+        f"Sanity checks; {_gate_note(5, 5)}; nightly and release runs are the broad gates"
+    )
+    assert not plan["broad"]
+
+
+@pytest.mark.parametrize(
+    "ui",
+    [
+        ("M", "tldw_chatbook/UI/Screens/study_screen.py"),
+        # UI source that is not a changed application module counts too.
+        ("M", "tldw_chatbook/css/components/_study.tcss"),
+        ("D", "tldw_chatbook/Widgets/study_card.py"),
+    ],
+)
+def test_ui_source_in_the_change_leaves_the_gate_files_to_the_ui_lane(tmp_path, ui):
+    """The UI lane runs the whole census then, so the light job repeats none."""
+    root = _gate(_tree(tmp_path, []), {"Tests/UI/test_contract.py": 1.0})
+    changes = [("M", _STUDY), ui]
+    assert policy.ui_lane(changes, "a" * 40, "b" * 40)[0]
+    plan = policy.select_changes(changes, root)
+    assert "Tests/UI/test_contract.py" not in plan["targets"]
+    assert "UI-gate" not in plan["reason"]
+
+
+def test_gate_importers_are_dealt_cheapest_first_in_turn_within_the_budget(tmp_path):
+    """Each changed module's next cheapest importer in turn, while it fits."""
+    twelfth = policy.GATED_BUDGET_SECONDS / 12
+
+    def recorded(twelfths):  # so that the file, with its process, costs that much
+        return twelfths * twelfth - policy.GATED_PROCESS_SECONDS
+
+    quiz = "tldw_chatbook/Study_Interop/quiz.py"
+    quiz_import = "from tldw_chatbook.Study_Interop.quiz import Y\n"
+    files = {
+        "Tests/UI/test_a_dear.py": _STUDY_IMPORT,  # sorts first, costs most
+        "Tests/UI/test_b_mid.py": _STUDY_IMPORT,
+        "Tests/UI/test_c_cheap.py": _STUDY_IMPORT,
+        "Tests/UI/test_d_quiz_dear.py": quiz_import,
+        "Tests/UI/test_e_quiz_cheap.py": quiz_import,
+    }
+    seconds = {
+        "Tests/UI/test_a_dear.py": recorded(8),
+        "Tests/UI/test_b_mid.py": recorded(4),
+        "Tests/UI/test_c_cheap.py": recorded(3),
+        "Tests/UI/test_d_quiz_dear.py": recorded(7),
+        "Tests/UI/test_e_quiz_cheap.py": recorded(3),
+    }
+    root = _gate(_tree(tmp_path, []), seconds, files)
+    plan = policy.select_changes([("M", quiz), ("M", _STUDY)], root)
+    # Of twelve twelfths: quiz's 3 and study's 3 in the first turn. In the
+    # second, quiz's 7 does not fit the 6 left and study's 4 does; study's 8
+    # never fits. Quiz taking all it could first would run its 7 and leave
+    # study nothing; path order would start with the dear files.
+    assert _gated(plan) == {
+        "Tests/UI/test_e_quiz_cheap.py",
+        "Tests/UI/test_c_cheap.py",
+        "Tests/UI/test_b_mid.py",
+    }
+    assert _gate_note(3, 5) in plan["reason"]
+
+
+def test_a_gate_file_costs_its_recorded_seconds_plus_its_own_process(tmp_path):
+    """A file fits when its seconds and its process equal what is left, and a
+    file dearer than the whole budget never runs this way."""
+    fits = policy.GATED_BUDGET_SECONDS - policy.GATED_PROCESS_SECONDS
+    root = _gate(_tree(tmp_path, []), {"Tests/UI/test_contract.py": fits})
+    plan = policy.select_changes([("M", _STUDY)], root)
+    assert _gated(plan) == {"Tests/UI/test_contract.py"}
+    root = _gate(root, {"Tests/UI/test_contract.py": fits + 0.01})
+    plan = policy.select_changes([("M", _STUDY)], root)
+    assert _gated(plan) == set()
+    assert _gate_note(0, 1) in plan["reason"]
+
+
+def test_a_gate_file_with_an_untimed_entry_never_runs_this_way(tmp_path, monkeypatch):
+    """No file runs on a guessed cost: an untimed whole file can hold dozens of
+    slow tests (one took about 340 s in a serial UI lane), and the 6 s the
+    lane's deal guesses for it would have let it in (TASK-45217 review I1)."""
+    spec = importlib.util.spec_from_file_location(
+        "check_ui_pr_gate_census_for_tiers", ROOT / "scripts/check_ui_pr_gate_census.py"
+    )
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+    # The selector reads the recording the census checker validates.
+    assert ROOT / policy.UI_DURATIONS == checker.DURATIONS_PATH
+    nodes = "Tests/UI/test_nodes.py"
+    seconds = {
+        "Tests/UI/test_timed.py": 1.0,
+        "Tests/UI/test_no_row.py": None,  # added to the census since the recording
+        "Tests/UI/test_no_seconds.py": None,  # a row without seconds
+        f"{nodes}::test_timed": 1.0,  # one node timed, one not: the file is unpriced
+        f"{nodes}::test_untimed": None,
+    }
+    root = _gate(_tree(tmp_path, []), seconds)
+    recording = root / policy.UI_DURATIONS
+    rows = json.loads(recording.read_text())
+    del rows["entries"]["Tests/UI/test_no_row.py"]
+    recording.write_text(json.dumps(rows))
+    cost = policy._gated_seconds(root, list(seconds))
+    assert cost["Tests/UI/test_timed.py"] == 1.0 + policy.GATED_PROCESS_SECONDS
+    assert [name for name, c in cost.items() if math.isinf(c)] == [
+        "Tests/UI/test_no_row.py",
+        "Tests/UI/test_no_seconds.py",
+        nodes,
+    ]
+    # Not for want of room: the same with a budget no recorded time reaches.
+    for budget in (policy.GATED_BUDGET_SECONDS, 10**9):
+        monkeypatch.setattr(policy, "GATED_BUDGET_SECONDS", budget)
+        plan = policy.select_changes([("M", _STUDY)], root)
+        assert _gated(plan) == {"Tests/UI/test_timed.py"}, budget
+        # The reason tells a stale recording from cost (TASK-45217 review 2).
+        assert (
+            f"{_gate_note(1, 4)}, 3 left out as not yet timed in {policy.UI_DURATIONS};"
+            in plan["reason"]
+        )
+
+
+@pytest.mark.parametrize("status", ["M", "A"])
+def test_the_untimed_count_holds_only_files_left_out_for_want_of_a_time(
+    tmp_path, status
+):
+    """An untimed census file the PR itself changes runs as the PR's own file,
+    and one the light job cannot run would not run once timed either: neither
+    is counted as left out (TASK-45217 review 3)."""
+    heavy = "Tests/UI/test_library_shell.py"
+    assert heavy in policy.HEAVY_TEST_FILES
+    new = "Tests/UI/test_new.py"
+    root = _gate(
+        _tree(tmp_path, []), {"Tests/UI/test_timed.py": 1.0, new: None, heavy: None}
+    )
+    plan = policy.select_changes([("M", _STUDY), (status, new)], root)
+    assert {"Tests/UI/test_timed.py", new} <= set(plan["targets"])
+    assert heavy not in plan["targets"]
+    assert _gate_note(2, 3) in plan["reason"]
+    assert "not yet timed" not in plan["reason"]
+
+
+def test_a_gate_file_listed_by_node_runs_those_nodes_and_costs_their_sum(tmp_path):
+    nodes = "Tests/UI/test_nodes.py"
+    half = (policy.GATED_BUDGET_SECONDS - policy.GATED_PROCESS_SECONDS) / 2
+    root = _gate(
+        _tree(tmp_path, []), {f"{nodes}::test_a": half, f"{nodes}::test_b": half}
+    )
+    plan = policy.select_changes([("M", _STUDY)], root)
+    assert _gated(plan) == {f"{nodes}::test_a", f"{nodes}::test_b"}
+    root = _gate(root, {f"{nodes}::test_a": half, f"{nodes}::test_b": half + 0.01})
+    assert _gated(policy.select_changes([("M", _STUDY)], root)) == set()
+
+
+def test_gate_importers_take_only_the_room_the_file_cap_leaves(tmp_path):
+    """They come last: the PR's own files are never cut for them, and a turn
+    across the changed modules stops at the cap."""
+    own = [
+        f"Tests/Study_Interop/test_own_{n:02d}.py" for n in range(policy.LIGHT_FILE_CAP)
+    ]
+    quiz = "tldw_chatbook/Study_Interop/quiz.py"
+    files = {
+        "Tests/UI/test_gate_quiz.py": "from tldw_chatbook.Study_Interop.quiz import Y\n",
+        "Tests/UI/test_gate_study_0.py": _STUDY_IMPORT,
+        "Tests/UI/test_gate_study_1.py": _STUDY_IMPORT,
+    }
+    root = _gate(_tree(tmp_path, own), dict.fromkeys(files, 1.0), files)
+    changes = [("M", quiz), ("M", _STUDY), *(("M", f) for f in own)]
+    plan = policy.select_changes(changes, root)
+    assert _gated(plan, *own) == set()
+    assert set(own) <= set(plan["targets"])
+    assert _gate_note(0, 3) in plan["reason"]
+    # One slot free: the first module in turn takes it, the second gets none.
+    plan = policy.select_changes(changes[:-1], root)
+    assert _gated(plan, *own) == {"Tests/UI/test_gate_quiz.py"}
+    assert _gate_note(1, 3) in plan["reason"]
+    plan = policy.select_changes(changes[:-3], root)  # three slots free
+    assert _gated(plan, *own) == set(files)
+    assert _gate_note(3, 3) in plan["reason"]
+
+
+def test_a_full_file_cap_is_not_put_down_to_a_missing_time(tmp_path):
+    """When the deal ends at the file cap, an untimed importer might not have
+    run even if timed: the plan does not say it was left out for want of a
+    time (TASK-45217 review 4)."""
+    own = [
+        f"Tests/Study_Interop/test_own_{n:02d}.py" for n in range(policy.LIGHT_FILE_CAP)
+    ]
+    root = _gate(
+        _tree(tmp_path, own),
+        {"Tests/UI/test_timed.py": 1.0, "Tests/UI/test_new.py": None},
+    )
+    changes = [("M", _STUDY), *(("M", f) for f in own)]
+    for free in (0, 1):  # the cap is full before the deal, or the deal fills it
+        plan = policy.select_changes(changes[: len(changes) - free], root)
+        assert _gate_note(free, 2) in plan["reason"], free
+        assert "not yet timed" not in plan["reason"], free
+    plan = policy.select_changes(changes[:-2], root)  # room to spare
+    assert _gated(plan, *own) == {"Tests/UI/test_timed.py"}
+    assert (
+        f"{_gate_note(1, 2)}, 1 left out as not yet timed in {policy.UI_DURATIONS};"
+        in plan["reason"]
+    )
+
+
+def test_a_gate_file_the_light_job_cannot_run_is_passed_over(tmp_path):
+    heavy = "Tests/UI/test_library_shell.py"
+    assert heavy in policy.HEAVY_TEST_FILES
+    root = _gate(_tree(tmp_path, []), {heavy: 1.0, "Tests/UI/test_contract.py": 2.0})
+    plan = policy.select_changes([("M", _STUDY)], root)
+    assert _gated(plan) == {"Tests/UI/test_contract.py"}
+    assert _gate_note(1, 2) in plan["reason"]
+
+
+@pytest.mark.parametrize("recording", [None, "not json", "[]", '{"entries": []}'])
+def test_without_a_readable_recording_no_gate_importer_runs(tmp_path, recording):
+    """No file runs on a guessed cost: the plan says so and stays as it was."""
+    root = _gate(
+        _tree(tmp_path, []), {"Tests/UI/test_contract.py": 1.0}, recording=False
+    )
+    if recording is not None:
+        (root / policy.UI_DURATIONS).write_text(recording)
+    plan = policy.select_changes([("M", _STUDY)], root)
+    assert plan["targets"] == sorted(
+        {*policy.BASE_TESTS, policy.CTRL_S_BINDING_CONTRACT}
+    )
+    assert (
+        f"UI-gate importers not run: {policy.UI_DURATIONS} could not be read"
+        in plan["reason"]
+    )
+
+
+def test_a_tree_without_a_ui_gate_selects_as_before(tmp_path):
+    root = _tree(tmp_path, {"Tests/UI/test_contract.py": _STUDY_IMPORT})
+    plan = policy.select_changes([("M", _STUDY)], root)
+    assert plan["targets"] == sorted(
+        {*policy.BASE_TESTS, policy.CTRL_S_BINDING_CONTRACT}
+    )
+    assert plan["reason"] == (
+        "Sanity checks; nightly and release runs are the broad gates"
+    )
+
+
+def test_the_change_of_pr_3878_runs_the_study_contract_test():
+    """The real tree: PR 3878's own files (merged 2026-12-03). Its plan was
+    the smoke set and its two test files; the contract test it turned red ran
+    nowhere, and failed UI Fast Lane (8) on later PRs until dev repaired the
+    test's fake (2562983ef5, PR 3899, merged 2026-12-05)."""
+    contract = "Tests/UI/test_study_flashcards_real_service_contract.py"
+    own = [
+        "Tests/Study_Interop/test_study_scope_service.py",
+        "Tests/Study_Interop/test_typed_quiz_and_deck_contract.py",
+    ]
+    changes = [
+        ("M", "Docs/Architecture/study.md"),
+        *(("M", path) for path in own),
+        ("M", "tldw_chatbook/Study_Interop/quiz_scope_service.py"),
+        ("M", "tldw_chatbook/Study_Interop/server_quiz_service.py"),
+        ("M", _STUDY),
+        ("M", "tldw_chatbook/Study_Interop/study_scope_service.py"),
+    ]
+    assert not policy.ui_lane(changes, "a" * 40, "b" * 40)[0]
+    plan = policy.select_changes(changes, ROOT)
+    # If the contract test is renamed or leaves the census, point this at
+    # another UI-gate file that imports a Study_Interop module.
+    assert contract in plan["targets"], plan["reason"]
+    assert set(own) <= set(plan["targets"])
+    assert "UI-gate files that import the changed application modules" in plan["reason"]
+
+
+def test_real_gate_importers_stay_within_the_budget_and_the_file_cap():
+    """The real tree and recording: a widely imported module adds at most the
+    budget's worth of census entries, each one a real lane target timed in
+    the recording (the Console modules import untimed whole files)."""
+    steps, _, _ = policy._lanes(ROOT)
+    census = [t for t, ids in steps.items() if "ui-census" in ids]
+    cost = policy._gated_seconds(ROOT, census)
+    assert cost
+    smoke = {t for tests in policy.SUBSYSTEM_TESTS.values() for t in tests}
+    # Read here, not through _gated_seconds, so a wrong price there shows.
+    rows = json.loads((ROOT / policy.UI_DURATIONS).read_text(encoding="utf-8"))
+    timed = {
+        entry
+        for entry, row in rows["entries"].items()
+        if isinstance(row, dict)
+        and isinstance(row.get("seconds"), (int, float))
+        and not isinstance(row.get("seconds"), bool)  # as the selector reads it
+    }
+    for module in (
+        "tldw_chatbook/app.py",
+        "tldw_chatbook/config.py",
+        "tldw_chatbook/Chat/console_chat_models.py",
+        "tldw_chatbook/Chat/console_prompt_queue.py",
+    ):
+        plan = policy.select_changes([("M", module)], ROOT)
+        added = _gated(plan) - smoke  # the Chat modules also run the Chat smoke
+        assert policy.CTRL_S_BINDING_CONTRACT in plan["targets"], module
+        assert added and added <= set(census), module
+        files = {target.split("::", 1)[0] for target in added}
+        assert len(files) <= policy.LIGHT_FILE_CAP
+        for name in files:
+            entries = {e for e in census if e.split("::", 1)[0] == name}
+            assert entries <= timed, (module, name)
+        assert sum(cost[name] for name in files) <= policy.GATED_BUDGET_SECONDS
 
 
 # TASK-43230 review I2: broad inputs are visible on the PR at no runner cost.
@@ -2774,6 +3558,7 @@ def _run_main(tmp_path, monkeypatch, changes, labels=()):
     }.items():
         monkeypatch.setenv(key, value)
     monkeypatch.chdir(ROOT)
+    monkeypatch.setattr(policy, "tested_base", lambda head: "a" * 40)
     monkeypatch.setattr(policy, "changed_paths", lambda *_: changes)
     policy.main()
     return summary.read_text()
@@ -3130,6 +3915,7 @@ def test_behind_pr_defers_ui_lane_only_when_merge_queue_is_on(tmp_path, monkeypa
     )
     monkeypatch.setattr(policy, "select_changes", lambda c, r: {"full": False, "targets": policy.BASE_TESTS, "reason": "Sanity"})
     monkeypatch.setattr(policy, "ui_lane", lambda c, b, h: (True, "UI source"))
+    monkeypatch.setattr(policy, "tested_base", lambda head: base_sha)
 
     def run_case(*, merge_queue, behind_result):
         out_file.write_text("")

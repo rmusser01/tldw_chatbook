@@ -55,7 +55,7 @@ class RecordingMediaScope:
                 "version": 4,
                 "content": "Paper body",
                 "has_transcript": True,
-                "has_chunks": True,
+                "fts_ready": True,
                 "chunking_status": "completed",
                 "vector_processing": False,
             },
@@ -68,7 +68,7 @@ class RecordingMediaScope:
                 "version": 2,
                 "content": "Book body",
                 "has_transcript": True,
-                "has_chunks": True,
+                "fts_ready": True,
                 "chunking_status": "completed",
                 "vector_processing": "completed",
             },
@@ -98,6 +98,10 @@ class RecordingMediaScope:
                 "total_pages": 1,
             },
         }
+
+    async def local_research_source_metadata(self, *, media_ids):
+        self.calls.append(("local_research_source_metadata", media_ids))
+        return {item: self.details[item] for item in media_ids if item in self.details}
 
     async def get_media_detail(self, **kwargs):
         self.calls.append(("get_media_detail", kwargs))
@@ -142,12 +146,7 @@ async def test_local_attached_rows_keep_membership_and_media_identities_distinct
     assert row.catalog_item_version == 4
     assert row.updated_at == "2026-08-24T00:00:00Z"
     assert row.selected is True
-    assert scope.calls == [
-        (
-            "get_media_detail",
-            {"mode": MediaReadingBackend.LOCAL, "media_id": "7"},
-        )
-    ]
+    assert scope.calls == [("local_research_source_metadata", ("7",))]
 
 
 @pytest.mark.asyncio
@@ -268,12 +267,10 @@ async def test_local_selection_reconciles_101_canonical_ids_without_page_one_los
         )
 
     class ManyMediaScope:
-        async def get_media_detail(self, **kwargs):
-            media_id = str(kwargs["media_id"])
+        async def local_research_source_metadata(self, *, media_ids):
             return {
-                "source_id": media_id,
-                "title": f"Source {media_id}",
-                "media_type": "document",
+                item: {"title": f"Source {item}", "media_type": "document"}
+                for item in media_ids
             }
 
     adapter = LocalResearchWorkspaceAdapter(
@@ -314,13 +311,10 @@ async def test_local_page_projects_exact_restarted_selection_beyond_page_one(
     )
 
     class ManyMediaScope:
-        async def get_media_detail(self, **kwargs):
-            media_id = str(kwargs["media_id"])
+        async def local_research_source_metadata(self, *, media_ids):
             return {
-                "source_id": media_id,
-                "backing_media_id": int(media_id),
-                "title": f"Source {media_id}",
-                "media_type": "document",
+                item: {"title": f"Source {item}", "media_type": "document"}
+                for item in media_ids
             }
 
     adapter = LocalResearchWorkspaceAdapter(
@@ -411,7 +405,7 @@ async def test_local_requested_readiness_finds_source_after_public_page_100(
                 "media_type": "pdf",
                 "content": "ready",
                 "has_transcript": True,
-                "has_chunks": True,
+                "fts_ready": True,
                 "chunking_status": "completed",
                 "vector_processing": False,
             }
@@ -1126,3 +1120,51 @@ async def test_server_selection_rejects_nonassociation_ids_before_dispatch() -> 
         await adapter.set_selected_scope(server_ref(provider), (31,))
 
     assert service.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("remove_first", [True, False])
+async def test_remove_and_select_commit_only_attached_source_ids(
+    tmp_path, monkeypatch, remove_first
+):
+    from contextlib import contextmanager
+
+    registry = local_registry(tmp_path)
+    ref = QualifiedWorkspaceRef(WorkspaceDataSource.LOCAL, "workspace-1")
+    for media_id in ("1", "2"):
+        registry.link_membership(ref.workspace_id, item_type="media", item_id=media_id)
+    adapter = LocalResearchWorkspaceAdapter(registry)
+    await adapter.set_selected_scope(ref, ("1",))
+    other = LocalWorkspaceRegistryService(
+        WorkspaceDB(registry.db.db_path, client_id="other")
+    )
+
+    def remove():
+        try:
+            assert other.unlink_membership(
+                ref.workspace_id, item_type="media", item_id="2"
+            )
+        finally:
+            other.db.close()
+
+    if remove_first:
+        transaction = registry.db.transaction
+
+        @contextmanager
+        def remove_before_selection_write(*args, **kwargs):
+            remove()
+            with transaction(*args, **kwargs) as conn:
+                yield conn
+
+        monkeypatch.setattr(registry.db, "transaction", remove_before_selection_write)
+        with pytest.raises(ValueError, match="attached"):
+            await adapter.set_selected_scope(ref, ("1", "2"))
+    else:
+        result = await adapter.set_selected_scope(ref, ("1", "2"))
+        assert result.desired_source_ids == ("1", "2")
+        remove()
+    scope = registry.get_workspace_scope(ref.workspace_id)
+    assert tuple(item.source_id for item in scope.items) == ("1",)
+    remaining = registry.list_workspace_memberships(ref.workspace_id)
+    assert [item.item_id for item in remaining] == ["1"]

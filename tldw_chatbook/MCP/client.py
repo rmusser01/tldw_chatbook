@@ -29,7 +29,7 @@ from tldw_chatbook.Backup_Recovery.runtime_producer_lifetime import (
 )
 from tldw_chatbook.Utils.timestamps import utc_now_iso
 
-from .activation import client_guard, guarded
+from .activation import client_guard, guarded, tool_client_guard, tool_guarded, tool_worker_isolation
 from .local_store import TransportProfile
 
 from .tool_results import (
@@ -40,6 +40,7 @@ from .tool_results import (
     MCPToolResult,
     current_dispatch,
     decode_protocol_frame,
+    observe_dispatch,
     parse_tool_result,
     project_tool_result,
     transport_failure,
@@ -416,12 +417,15 @@ class _StdioJSONRPCConnection:
         # requests. When None, such requests get method-not-found as before.
         self._server_request_dispatcher = server_request_dispatcher
         self._transport_cleanup_task: Optional[asyncio.Task[None]] = None
-        self._read_task = asyncio.create_task(self._read_loop())
-        self._stderr_task = (
-            asyncio.create_task(self._stderr_loop())
-            if getattr(process, "stderr", None) is not None
-            else None
-        )
+        # These streams and their server-initiated requests outlive the call
+        # that opened the session. They cannot inherit its native admission.
+        with tool_worker_isolation():
+            self._read_task = asyncio.create_task(self._read_loop())
+            self._stderr_task = (
+                asyncio.create_task(self._stderr_loop())
+                if getattr(process, "stderr", None) is not None
+                else None
+            )
 
     async def initialize(self) -> Dict[str, Any]:
         from .protocol_profiles import protocol_profile
@@ -545,7 +549,7 @@ class _StdioJSONRPCConnection:
 
         raise MCPClientError("MCP catalog page limit exceeded")
 
-    @guarded
+    @tool_guarded
     @producer_call
     async def call_tool(
         self, tool_name: str, arguments: Dict[str, Any]
@@ -572,6 +576,8 @@ class _StdioJSONRPCConnection:
         if token is not None:
             params["_meta"] = {"progressToken": token}
             observers[token] = (sink, float("-inf"))
+        from .tool_dispatch import ToolDispatchRefused
+
         try:
             raw = await self.request(
                 "tools/call",
@@ -584,6 +590,8 @@ class _StdioJSONRPCConnection:
         except _JSONRPCError:
             observation.state = "settled"
             return transport_failure("mcp_rpc_error", observation)
+        except ToolDispatchRefused:
+            return transport_failure("mcp_tool_authority_revoked", observation)
         except ValueError:
             return transport_failure("mcp_result_invalid", observation)
         except TimeoutError:
@@ -666,29 +674,33 @@ class _StdioJSONRPCConnection:
             progress_tokens[request_id] = token
 
         sent = False
+        observation = _dispatch if _dispatch is not None else MCPDispatchObservation()
+        timeout = self.request_timeout_seconds if timeout_seconds is None else timeout_seconds
         try:
-            await self._send_message(
-                {
-                    "jsonrpc": "2.0",
-                    "id": request_id,
-                    "method": method,
-                    "params": self.profile.params(params or {}, self.client_name),
-                },
-                **({"_dispatch": _dispatch} if _dispatch is not None else {}),
-            )
-            sent = True
-            return await asyncio.wait_for(
-                asyncio.shield(future),
-                timeout=(
-                    self.request_timeout_seconds
-                    if timeout_seconds is None
-                    else timeout_seconds
-                ),
-            )
+            async with asyncio.timeout(timeout):
+                await self._send_message(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "method": method,
+                        "params": self.profile.params(params or {}, self.client_name),
+                    },
+                    _dispatch=observation,
+                )
+                sent = True
+                return await asyncio.shield(future)
         except _JSONRPCError:
             # A valid server error completes this request like a result.
             raise
         except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+            if not sent:
+                # A cancelled lock acquisition wrote nothing. Once stdin.write
+                # started, an interrupted drain leaves delivery uncertain.
+                if observation.state == "uncertain":
+                    await self._settle_failed_request()
+                if isinstance(exc, TimeoutError):
+                    raise TimeoutError(f"Timed out sending MCP request '{method}'") from exc
+                raise
             shared = sent and self._shared_owned_request()
             if sent and method != "initialize" and self.process.stdin is not None:
                 try:
@@ -717,7 +729,7 @@ class _StdioJSONRPCConnection:
             # params validation, the embedded-newline guard, an already
             # closed connection) leave the transport's health untouched, so
             # the session stays up for the next request.
-            if sent:
+            if sent or observation.state == "uncertain":
                 await self._settle_failed_request()
             raise
         finally:
@@ -1011,6 +1023,10 @@ class _StdioJSONRPCConnection:
 
         encoded = serialized.encode("utf-8") + b"\n"
         async with self._write_lock:
+            if _dispatch is not None:
+                from .tool_dispatch import require_tool_dispatch
+
+                await require_tool_dispatch(_dispatch)
             if self._reader_unavailable or self._cleanup_complete:
                 raise RuntimeError("MCP connection closed")
             if _dispatch is not None:
@@ -1858,7 +1874,7 @@ class MCPClient:
             )
 
     @producer_call
-    @guarded
+    @tool_guarded
     async def call_tool_result(
         self, server_id: str, tool_name: str, arguments: dict[str, Any]
     ) -> MCPToolResult:
@@ -1867,12 +1883,25 @@ class MCPClient:
         session = self.sessions.get(server_id)
         if session is None:
             return transport_failure("mcp_server_not_connected", observation)
+
+        def require_session():
+            if self.sessions.get(server_id) is not session:
+                raise PermissionError("mcp_session_changed")
+
+        from .tool_dispatch import (
+            ToolDispatchRefused,
+            require_tool_dispatch,
+            tool_dispatch_check,
+        )
+
         try:
-            if not isinstance(session, _StdioJSONRPCConnection):
-                # Legacy adapters have no precise write observation. Handing off
-                # cannot prove that a later raised error preceded dispatch.
-                observation.state = "uncertain"
-            result = await session.call_tool(tool_name, arguments)
+            with observe_dispatch(observation), tool_dispatch_check(current=require_session):
+                if not isinstance(session, _StdioJSONRPCConnection):
+                    # A foreign session owns its wire. Recheck at the last
+                    # observable handoff, then preserve its uncertainty.
+                    await require_tool_dispatch(observation)
+                    observation.state = "uncertain"
+                result = await session.call_tool(tool_name, arguments)
             if isinstance(result, MCPToolResult):
                 return result
             # Compatible model/namespace sessions are deliberately unqualified.
@@ -1880,12 +1909,14 @@ class MCPClient:
             observation.state = "settled"
             result._dispatch_state = observation.state
             return result
+        except ToolDispatchRefused:
+            return transport_failure("mcp_tool_authority_revoked", observation)
         except Exception:  # noqa: BLE001 -- sanitized transport boundary
             logger.warning("MCP tool call failed")
             return transport_failure("mcp_transport_unavailable", observation)
 
     @producer_call
-    @client_guard
+    @tool_client_guard
     async def call_tool(
         self, server_id: str, tool_name: str, arguments: dict[str, Any]
     ) -> dict[str, Any]:

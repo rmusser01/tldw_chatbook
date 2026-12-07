@@ -9,6 +9,8 @@ from tldw_chatbook.LLM_Calls import recovery_review as _provider_recovery
 import json
 import os
 import time
+from collections.abc import Iterator
+from threading import Lock
 from typing import Any, Generator, Union, Dict, Optional, List
 from urllib.parse import urlsplit
 
@@ -107,6 +109,61 @@ def _extract_text_from_message_content(
     return "\n".join(text_parts).strip()
 
 
+class _LocalResponseLines(Iterator[str]):
+    """Keep the response closeable before or during a read on the shared session."""
+
+    def __init__(self, response: requests.Response, lines: Generator[str, None, None]):
+        self._response = response
+        self._lines = lines
+        self._close_lock = Lock()
+        self._closed = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self) -> str:
+        if self._closed:
+            raise StopIteration
+        try:
+            line = next(self._lines)
+        except StopIteration:
+            if self._closed:
+                raise
+            self.close()
+            return "data: [DONE]\n\n"
+        except BaseException:
+            self.close()
+            raise
+        if self._closed:
+            try:
+                self._lines.close()
+            except ValueError:
+                pass
+            raise StopIteration
+        return line
+
+    def close(self) -> None:
+        with self._close_lock:
+            if self._closed:
+                return
+            self._closed = True
+        try:
+            self._response.close()
+        finally:
+            try:
+                self._lines.close()
+            except ValueError:
+                # An active reader owns its generator frame until the closed
+                # response wakes it. A suspended reader can release it now.
+                pass
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
 def _refuse_a_refused_endpoint(
     display_name: str, endpoint: object, contract_key: str = "custom", provider: str | None = None
 ) -> None:
@@ -179,7 +236,17 @@ def _chat_with_openai_compatible_local_server(
     api_retry_delay: int = 1,
     chat_template_kwargs: dict[str, Any] | None = None,
 ):
-    _refuse_a_refused_endpoint(provider_name, api_base_url, provider=provider_key)
+    from ..Provider_Contract.provider_endpoint_contract import resolve_provider_endpoint
+
+    endpoint = resolve_provider_endpoint("custom", api_base_url)
+    if endpoint.errors or endpoint.chat_url is None:
+        reason = endpoint.errors[0] if endpoint.errors else "Missing chat endpoint."
+        raise ChatConfigurationError(
+            provider=provider_key or provider_name,
+            message=f"{provider_name} API URL: {reason}",
+            status_code=None,
+        )
+    full_api_url = endpoint.chat_url
     start_time = time.time()
     logged_api_base = safe_llm_url_host(api_base_url)
     logging.debug(
@@ -285,19 +352,6 @@ def _chat_with_openai_compatible_local_server(
             **payload.get("chat_template_kwargs", {}),
             **chat_template_kwargs,
         }
-
-    # Construct full API URL for chat completions
-    base_url = api_base_url.rstrip("/")
-    chat_completions_path = "v1/chat/completions"  # Standard OpenAI path
-    # full_api_url = api_base_url.rstrip('/') + "/" + chat_completions_path.lstrip('/')
-    if base_url.endswith(chat_completions_path):
-        full_api_url = base_url
-    elif base_url.endswith("/v1"):
-        full_api_url = base_url + "/chat/completions"
-    else:
-        # If it doesn't end with the standard path, append it.
-        # This handles cases where the config provides just the server root.
-        full_api_url = base_url.rstrip("/") + "/" + chat_completions_path
 
     logged_api_url = safe_llm_url_host(full_api_url)
     logging.debug(
@@ -455,18 +509,7 @@ def _chat_with_openai_compatible_local_server(
                         }
                     }
                     yield f"data: {json.dumps(error_content)}\n\n"
-                finally:
-                    if response:
-                        response.close()
-                # TASK-32805.1: sentinel emitted AFTER the finally. Closing
-                # the response first meant no socket leak here, but yielding
-                # inside finally still raised 'generator ignored
-                # GeneratorExit' on a consumer Stop -- and every local
-                # provider (llama.cpp/vllm/ollama/mlx/ooba/tabby/aphrodite/
-                # custom-openai) routes through this one generator.
-                yield "data: [DONE]\n\n"
-
-            return stream_generator()
+            return _LocalResponseLines(response, stream_generator())
         else:
             response = session.post(
                 full_api_url, headers=headers, json=payload, timeout=timeout

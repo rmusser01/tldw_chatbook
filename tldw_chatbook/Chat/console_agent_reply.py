@@ -6,6 +6,13 @@ from . import console_chat_controller as host
 from .console_ordinary_tree import run_ordinary_preparation as prepare
 
 
+def _keep_unsent_recovery_card(*args) -> None:
+    """Lazy: the first-send warm-up must not import the Retry capture modules."""
+    from .console_retry_capture import keep_unsent_recovery_card
+
+    keep_unsent_recovery_card(*args)
+
+
 async def _run_agent_reply(
     self,
     *,
@@ -97,6 +104,14 @@ async def _run_agent_reply(
         if binding.allow_write
     )
     frozen_workspace_binding_authority = tuple(frozen_workspace_bindings)
+
+    def refuse_setup(message_id: str, owner_id: str, copy: str) -> host.ConsoleSubmitResult:
+        # A recovery Retry refused here sent nothing: its card stays (TASK-33621.235).
+        _keep_unsent_recovery_card(
+            self, before_provider_dispatch, owner_id, message_id, copy
+        )
+        return self._refuse_turn_for_project_setup(message_id, owner_id, copy)
+
     scratch_snapshot = turn_context.scratch_space
     if scratch_snapshot is None:
         return self._block(session_id, "Private scratch space is unavailable.")
@@ -177,14 +192,14 @@ async def _run_agent_reply(
                 project_selection = None
             else:
                 if self._chat_start.is_accepted(session_id):
-                    return self._refuse_turn_for_project_setup(
+                    return refuse_setup(
                         assistant_message_id, session_id, "project_binding_required"
                     )
                 available, decision = await request_project_instruction_binding(
                     session_id, options, exc
                 )
                 if not available:
-                    return self._refuse_turn_for_project_setup(
+                    return refuse_setup(
                         assistant_message_id, session_id, str(exc)
                     )
                 action, binding_id = decision
@@ -201,14 +216,14 @@ async def _run_agent_reply(
                 )
                 if action == "disable":
                     self._clear_project_instruction_delivery(session_id)
-                    return self._refuse_turn_for_project_setup(
+                    return refuse_setup(
                         assistant_message_id,
                         session_id,
                         "project_instructions_disabled",
                     )
                 if action != "select" or project_selection is None:
                     self._clear_project_instruction_delivery(session_id)
-                    return self._refuse_turn_for_project_setup(
+                    return refuse_setup(
                         assistant_message_id, session_id, str(exc)
                     )
         if project_selection is not None:
@@ -1113,6 +1128,9 @@ async def _run_agent_reply(
         visible_copy += host.image_refusal_hint(  # TASK-33621.11 AC#3: typed
             exc, lambda: self._session_history_carries_images(session_id)
         )
+        _keep_unsent_recovery_card(
+            self, before_provider_dispatch, session_id, assistant_message_id, visible_copy
+        )
         try:
             self.store.mark_message_failed(assistant_message_id)
         except KeyError:
@@ -1156,6 +1174,16 @@ async def _run_agent_reply(
     # in THIS task -- the citation-repair post-generation step keys on
     # the running task's context -- and the shutdown-window recovery is
     # handled on this same task in the CancelledError handler above.
+    from tldw_chatbook.Agents.agent_models import RUN_CANCELLED, RUN_DONE
+
+    if outcome.status not in (RUN_DONE, RUN_CANCELLED):
+        _keep_unsent_recovery_card(
+            self,
+            before_provider_dispatch,
+            session_id,
+            assistant_message_id,
+            self._agent_failure_visible_copy(outcome),
+        )
     return await self._finalize_agent_reply(
         assistant_message_id,
         session_id,

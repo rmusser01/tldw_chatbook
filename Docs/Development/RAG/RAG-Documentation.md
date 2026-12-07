@@ -1619,6 +1619,8 @@ parameters = { top_k = 3, max_context_length = 1000 }
 
 ## Functional Pipeline System (v2)
 
+> **Status (TASK-41048):** nothing executes a functional pipeline's `steps` any more. `RAG_Search/pipeline_loader.py` maps `plain_v2`, `semantic_v2` and `hybrid_v2` onto the built-in pipelines in `pipeline_builder_simple.BUILTIN_PIPELINES` and sends any other functional pipeline to its `base_pipeline`; the step translator that read these tables, and the `parallel_search`, `filter_by_score` and `weighted_merge` steps only it produced, were removed.
+
 ### Overview
 
 The new functional pipeline system provides a more flexible and composable approach to building RAG pipelines. Instead of monolithic functions, pipelines are composed of small, pure functions that can be combined in various ways.
@@ -1677,7 +1679,6 @@ config = { max_length = 10000 }
 2. **process** - Transform or filter results
    - `rerank_results` - Re-rank using ML models
    - `deduplicate_results` - Remove duplicates
-   - `filter_by_score` - Filter by minimum score
 
 3. **format** - Format results for output
    - `format_as_context` - LLM-ready context

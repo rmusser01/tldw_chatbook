@@ -112,6 +112,7 @@ def svg_text_contrast(svg, label):
     return foreground, background, (light + 0.05) / (dark + 0.05)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize(
     "size,label,floor",
     [
@@ -137,6 +138,15 @@ async def test_effective_workflows_control_contrast(
             harness.export_screenshot(simplify=True), label
         )
         assert ratio >= floor, (label, foreground, background, ratio)
+
+
+async def wait_for_mounted_draft(harness, pilot):
+    """The mount worker restores the section before its refresh projects the draft."""
+    screen = harness.screen
+    editor = screen.query_one(WorkflowEditor)
+    async with asyncio.timeout(5):
+        while not screen._loaded or editor.draft is None:
+            await pilot.pause(0.01)
 
 
 async def select_step(harness, pilot, step="prepare"):
@@ -183,6 +193,7 @@ async def more_action(harness, pilot, action):
     await choose_option(harness, pilot, action)
 
 
+@pytest.mark.bootstrap_profile
 async def test_raw_edits_reconcile_values_schema_and_summaries_without_synthetic_edits(
     tmp_path,
 ):
@@ -251,6 +262,7 @@ async def test_raw_edits_reconcile_values_schema_and_summaries_without_synthetic
         )
 
 
+@pytest.mark.bootstrap_profile
 async def test_field_refresh_keeps_unrepresented_value_source_disabled(tmp_path):
     harness = WorkflowEditorHarness(tmp_path)
     async with harness.run_test(size=(110, 36)) as pilot:
@@ -274,6 +286,7 @@ async def test_field_refresh_keeps_unrepresented_value_source_disabled(tmp_path)
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize(
     "section,pointer,partial,replacement",
     [
@@ -342,12 +355,14 @@ async def test_incomplete_field_is_repairable_across_fresh_screens(
         assert_hit(fresh, field)
 
 
+@pytest.mark.bootstrap_profile
 async def test_deferred_view_restore_preserves_newer_field_focus_and_invalid_paint(
     tmp_path, monkeypatch
 ):
     """An older layout callback cannot displace the user's newer repair field."""
     harness = WorkflowEditorHarness(tmp_path)
     async with harness.run_test(size=(110, 36)) as pilot:
+        await wait_for_mounted_draft(harness, pilot)
         editor = await select_step(harness, pilot, "summarize")
         await pilot.wait_for_scheduled_animations()
         earlier = field_for(editor, "/steps/2/config/prompt")
@@ -405,6 +420,7 @@ async def test_deferred_view_restore_preserves_newer_field_focus_and_invalid_pai
         assert_hit(harness.screen, field)
 
 
+@pytest.mark.bootstrap_profile
 async def test_restart_protected_parseable_fragment_needs_explicit_advanced_acceptance(
     tmp_path,
 ):
@@ -446,6 +462,7 @@ async def test_restart_protected_parseable_fragment_needs_explicit_advanced_acce
         assert not reopened.screen.query_one("#workflow-save-revision", Button).disabled
 
 
+@pytest.mark.bootstrap_profile
 async def test_history_copy_refuses_head_dirtied_at_owner_boundary_without_touching_source(
     tmp_path, monkeypatch
 ):
@@ -479,6 +496,7 @@ async def test_history_copy_refuses_head_dirtied_at_owner_boundary_without_touch
         assert harness.screen.controller.inspection == base
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize(
     "pointer,want",
     [
@@ -514,6 +532,7 @@ async def test_nested_json_issue_selects_exact_member_in_owning_field(
         assert_hit(harness.screen, field)
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize(
     "extra,size", [(0, (110, 36)), (12, (110, 36)), (12, (60, 20))]
 )
@@ -570,6 +589,7 @@ async def test_admissible_reorder_confirmation_shows_dependencies_and_rejects_ne
         assert "changed" in screen._error.lower()
 
 
+@pytest.mark.bootstrap_profile
 async def test_reopen_ui_discovers_invalid_stale_draft_repairs_copies_and_saves(
     tmp_path,
 ):
@@ -642,6 +662,7 @@ async def test_reopen_ui_discovers_invalid_stale_draft_repairs_copies_and_saves(
         )
 
 
+@pytest.mark.bootstrap_profile
 async def test_recovery_confirmation_typing_and_dirty_head_offer_do_not_overwrite(
     tmp_path,
 ):
@@ -674,6 +695,7 @@ async def test_recovery_confirmation_typing_and_dirty_head_offer_do_not_overwrit
         assert documents.get_draft(head.workflow_id, head.revision_id) == dirty
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("change", ["selection", "head", "dirty-after-confirmation"])
 async def test_recovery_confirmation_rechecks_selection_head_and_target(
     tmp_path, change
@@ -717,6 +739,7 @@ async def test_recovery_confirmation_rechecks_selection_head_and_target(
             assert owner.current == old_target
 
 
+@pytest.mark.bootstrap_profile
 async def test_real_ui_typing_during_save_recovery_and_second_save(
     tmp_path, monkeypatch
 ):
@@ -781,6 +804,7 @@ async def test_real_ui_typing_during_save_recovery_and_second_save(
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("fail", [False, True])
 @pytest.mark.parametrize("settled_before_mount", [False, True])
 async def test_cancelled_screen_caller_cannot_unlock_recovery_owner(
@@ -848,6 +872,7 @@ async def test_cancelled_screen_caller_cannot_unlock_recovery_owner(
             assert "Recovery failed" in painted_text(harness.screen)
 
 
+@pytest.mark.bootstrap_profile
 async def test_load_failure_is_visible_and_retry_keeps_the_document_owner(
     tmp_path, monkeypatch
 ):
@@ -922,6 +947,7 @@ async def test_real_css_panes_f6_tab_and_precise_nested_issue_are_painted(
         assert_hit(screen, screen.query_one("#workflow-save-revision"))
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("activation", ["enter", "space", "pointer"])
 async def test_neighbors_are_real_selectable_controls(tmp_path, activation):
     harness = WorkflowEditorHarness(tmp_path)
@@ -944,6 +970,7 @@ async def test_neighbors_are_real_selectable_controls(tmp_path, activation):
         )
 
 
+@pytest.mark.bootstrap_profile
 async def test_typing_keeps_widget_cursor_and_lossless_durable_value(tmp_path):
     harness = WorkflowEditorHarness(tmp_path)
     async with harness.run_test(size=(110, 36)) as pilot:
@@ -982,6 +1009,7 @@ async def test_typing_keeps_widget_cursor_and_lossless_durable_value(tmp_path):
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("size", [(160, 48), (110, 36), (60, 20)])
 async def test_field_summaries_refresh_without_resetting_view_state(tmp_path, size):
     harness = WorkflowEditorHarness(tmp_path)
@@ -1030,6 +1058,7 @@ async def test_field_summaries_refresh_without_resetting_view_state(tmp_path, si
         assert "retry 2" in execution.title and execution.collapsed
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("transition", ["workflow", "inspect", "return", "create"])
 async def test_operation_error_clears_after_successful_context_change(
     tmp_path, transition
@@ -1070,6 +1099,7 @@ async def test_operation_error_clears_after_successful_context_change(
         assert not retry_was_visible
 
 
+@pytest.mark.bootstrap_profile
 async def test_deleted_raw_step_returns_to_overview_and_can_edit_name(tmp_path):
     import json
 
@@ -1097,6 +1127,7 @@ async def test_deleted_raw_step_returns_to_overview_and_can_edit_name(tmp_path):
         )
 
 
+@pytest.mark.bootstrap_profile
 async def test_validate_preserves_unrelated_operation_error(tmp_path):
     import json
 
@@ -1123,6 +1154,7 @@ async def test_validate_preserves_unrelated_operation_error(tmp_path):
         assert not screen.query_one("#workflow-retry-save").display
 
 
+@pytest.mark.bootstrap_profile
 async def test_failed_flush_vetoes_real_screen_navigation_without_losing_text(
     tmp_path, monkeypatch
 ):
@@ -1149,7 +1181,11 @@ async def test_failed_flush_vetoes_real_screen_navigation_without_losing_text(
                 >= 0
             )
             assert "Not saved locally" in painted_text(harness.screen)
-            assert_hit(harness.screen, harness.screen.query_one("#workflow-retry-save"))
+            retry = harness.screen.query_one("#workflow-retry-save")
+            async with asyncio.timeout(5):
+                while not (retry.region.width and retry.region.height):
+                    await pilot.pause(0.01)
+            assert_hit(harness.screen, retry)
         finally:
             monkeypatch.setattr(harness.workflow_documents, "put_draft", write)
         assert await pilot.click("#workflow-retry-save")
@@ -1157,6 +1193,7 @@ async def test_failed_flush_vetoes_real_screen_navigation_without_losing_text(
         assert await harness.screen.flush_pending_work()
 
 
+@pytest.mark.bootstrap_profile
 async def test_historical_inspection_keeps_dirty_current_draft_and_edit_guard(tmp_path):
     harness = WorkflowEditorHarness(tmp_path)
     async with harness.run_test(size=(110, 36)) as pilot:
@@ -1193,6 +1230,7 @@ async def test_historical_inspection_keeps_dirty_current_draft_and_edit_guard(tm
         )
 
 
+@pytest.mark.bootstrap_profile
 async def test_overlapping_overview_refresh_keeps_one_complete_form(tmp_path):
     harness = WorkflowEditorHarness(tmp_path)
     async with harness.run_test(size=(110, 36)) as pilot:
@@ -1210,6 +1248,7 @@ async def test_overlapping_overview_refresh_keeps_one_complete_form(tmp_path):
         assert field_for(editor, "/name").value == "Local file to reviewed note"
 
 
+@pytest.mark.bootstrap_profile
 async def test_resize_focus_and_selector_cancel_are_visible_and_keep_search_cursor(
     tmp_path,
 ):
@@ -1237,6 +1276,7 @@ async def test_resize_focus_and_selector_cancel_are_visible_and_keep_search_curs
         assert harness.focused is not search
 
 
+@pytest.mark.bootstrap_profile
 async def test_sections_scroll_focus_survive_step_navigation_without_documents_in_snapshot(
     tmp_path,
 ):
@@ -1260,6 +1300,7 @@ async def test_sections_scroll_focus_survive_step_navigation_without_documents_i
         assert "raw_text" not in repr(state)
 
 
+@pytest.mark.bootstrap_profile
 async def test_reference_picker_filters_earlier_types_and_restores_exact_opener(
     tmp_path,
 ):
@@ -1292,6 +1333,7 @@ async def test_reference_picker_filters_earlier_types_and_restores_exact_opener(
         assert_hit(screen, prompt)
 
 
+@pytest.mark.bootstrap_profile
 async def test_new_add_step_and_confirmed_discard_are_reachable_at_minimum(tmp_path):
     harness = WorkflowEditorHarness(tmp_path, seed=False)
     async with harness.run_test(size=(60, 20)) as pilot:
@@ -1363,10 +1405,11 @@ def test_only_visible_panes_participate_in_focus_cycle(width, expected):
     assert visible_pane_ids(width) == expected
 
 
+@pytest.mark.bootstrap_profile
 async def test_invalid_json_remains_after_navigation_and_reopen(tmp_path):
     harness = WorkflowEditorHarness(tmp_path)
     async with harness.run_test(size=(110, 36)) as pilot:
-        await pilot.pause()
+        await wait_for_mounted_draft(harness, pilot)
         editor = harness.screen.query_one("#workflow-raw-json", TextArea)
         editor.load_text('{"steps": [')
         await pilot.pause()
@@ -1375,7 +1418,7 @@ async def test_invalid_json_remains_after_navigation_and_reopen(tmp_path):
         assert harness.workflow_drafts.update('{"steps": [').error is not None
     reopened = WorkflowEditorHarness(tmp_path)
     async with reopened.run_test(size=(60, 20)) as pilot:
-        await pilot.pause()
+        await wait_for_mounted_draft(reopened, pilot)
         assert reopened.screen._loaded, reopened.screen._error
         assert reopened.screen._error == ""
         assert (
@@ -1384,6 +1427,7 @@ async def test_invalid_json_remains_after_navigation_and_reopen(tmp_path):
         )
 
 
+@pytest.mark.bootstrap_profile
 async def test_expanded_editor_escape_restores_the_original_field(
     tmp_path,
 ):
@@ -1405,6 +1449,7 @@ async def test_expanded_editor_escape_restores_the_original_field(
         assert harness.focused is field
 
 
+@pytest.mark.bootstrap_profile
 async def test_console_refresh_and_stale_raw_edits_cannot_replace_editor(tmp_path):
     harness = WorkflowEditorHarness(tmp_path)
     async with harness.run_test(size=(110, 36)) as pilot:
@@ -1427,6 +1472,7 @@ async def test_console_refresh_and_stale_raw_edits_cannot_replace_editor(tmp_pat
         assert harness.workflow_drafts.current.raw_text == draft.raw_text
 
 
+@pytest.mark.bootstrap_profile
 async def test_validate_uses_authoring_issues_and_cannot_enable_execution(tmp_path):
     import json
     import sys
@@ -1467,6 +1513,7 @@ async def test_validate_uses_authoring_issues_and_cannot_enable_execution(tmp_pa
     assert not list(tmp_path.glob("*.lock"))
 
 
+@pytest.mark.bootstrap_profile
 async def test_continuous_form_sections_expand_independently_and_restore(tmp_path):
     harness = WorkflowEditorHarness(tmp_path)
     async with harness.run_test(size=(110, 36)) as pilot:
@@ -1494,6 +1541,7 @@ async def test_continuous_form_sections_expand_independently_and_restore(tmp_pat
         assert harness.workflow_drafts.current == original
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("size", [(160, 48), (110, 36), (60, 20)])
 async def test_pinned_status_distinguishes_stored_draft_from_saved_revision(
     tmp_path, size
@@ -1522,6 +1570,7 @@ async def test_pinned_status_distinguishes_stored_draft_from_saved_revision(
         assert harness.screen.controller.head != old_head
 
 
+@pytest.mark.bootstrap_profile
 async def test_short_viewport_keeps_prompt_label_with_focused_control(tmp_path):
     harness = WorkflowEditorHarness(tmp_path)
     async with harness.run_test(size=(60, 20)) as pilot:
@@ -1543,6 +1592,7 @@ async def test_short_viewport_keeps_prompt_label_with_focused_control(tmp_path):
         assert_hit(harness.screen, label)
 
 
+@pytest.mark.bootstrap_profile
 async def test_short_viewport_real_app_paints_prompt_value_and_focus(
     tmp_path, monkeypatch
 ):
@@ -1598,6 +1648,7 @@ async def test_short_viewport_real_app_paints_prompt_value_and_focus(
         assert field.content_region.height >= 1
 
 
+@pytest.mark.bootstrap_profile
 async def test_reference_selection_inserts_at_consumer_selection_and_stays_visible(
     tmp_path,
 ):

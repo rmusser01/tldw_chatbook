@@ -29690,6 +29690,9 @@ class _GatedExportCountMediaDB:
         assert self.release.wait(timeout=30.0), "count gate never released"
         return [1]
 
+    def count_active_media(self, media_type=None):
+        return len(self.get_all_active_media_ids(media_type=media_type))
+
 
 class _StaticExportCountChaChaDB:
     """A fixed-id ChaChaNotes source for the gated counts pilot."""
@@ -29699,8 +29702,14 @@ class _StaticExportCountChaChaDB:
     def get_all_conversation_ids(self):
         return ["c-1"]
 
+    def count_active_conversations(self):
+        return len(self.get_all_conversation_ids())
+
     def get_all_note_ids(self):
         return []
+
+    def count_notes(self):
+        return len(self.get_all_note_ids())
 
 
 class _StaticExportCountPromptDB:
@@ -29710,6 +29719,9 @@ class _StaticExportCountPromptDB:
 
     def get_all_active_prompt_ids(self):
         return []
+
+    def count_active_prompts(self):
+        return len(self.get_all_active_prompt_ids())
 
 
 @pytest.mark.asyncio

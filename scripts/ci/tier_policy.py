@@ -16,6 +16,11 @@ only the full run reaches) are recorded as `broad input` notes, and the plan
 still runs what the light job can run of them. When the PR changes UI source
 (UI_SOURCE_PREFIXES) or edits the UI lane's own job, the UI Fast Lane runs too.
 PRs into main, the nightly run and the `ci:full` label still run everything.
+
+TASK-45217 (2026-12-04): a PR that adds or modifies an application module
+without changing UI source also runs, in the light job, the UI-gate (census)
+test files that import that module, cheapest first within
+GATED_BUDGET_SECONDS of recorded time. Before, nothing ran them on such a PR.
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ import fnmatch
 import functools
 import itertools
 import json
+import math
 import os
 import re
 import shlex
@@ -147,6 +153,27 @@ UI_DEPENDENCY_MANIFESTS = ("pyproject.toml", "requirements*.txt")
 # shards and streams, so the PR that makes it runs the lane on the new deal
 # instead of leaving its first run to the next unrelated UI PR.
 UI_DEAL_FILES = ("scripts/ui_lane_durations.json", "scripts/ui_lane_serial_only.txt")
+# TASK-45217: a PR that changes an application module (`.py` under
+# tldw_chatbook/, added or modified) without changing UI source skips the UI
+# lane, so nothing ran the UI-gate (census) test files that import the module.
+# PR 3878 turned one red that way, and it then failed the UI lane of later,
+# unrelated PRs. The light job now runs those files: per changed module the
+# census files that import or name it (_module_readers), cheapest first by the
+# UI lane's recorded seconds (UI_DURATIONS), dealt in turn across the changed
+# modules. A file with an entry the recording has not timed never runs this
+# way: one untimed whole file took about 340 s in a serial UI lane, and the 6 s
+# the lane's deal guesses for it would have let it in (TASK-45217 review). A
+# file is added only while it fits what is left of GATED_BUDGET_SECONDS and of
+# the 20-file cap, after everything else the plan selects. A sample, like the
+# other samples here: a file that costs more than the budget, or is untimed,
+# never runs this way, and the nightly run covers the rest. Replayed on the 76
+# PRs merged into dev from 2026-11-29 to 2026-12-04: 120 s adds files to 23 of
+# them, a median of 2 files and 53 s, 24 runner-minutes in all.
+UI_DURATIONS = UI_DEAL_FILES[0]
+GATED_BUDGET_SECONDS = 120
+# The light job gives each file its own pytest process (run_light.py), which
+# the lane's recorded seconds do not hold: charged per file on top of them.
+GATED_PROCESS_SECONDS = 5.0
 # At most this many `broad input` notes, so a wide PR's reason stays readable.
 BROAD_NOTES = 5
 # Preflight annotates each of them (TASK-43230 review I2), so a PR author
@@ -395,11 +422,19 @@ def _module_readers(
     readers fail to load or patch it (TASK-43230 review M1)."""
     package, _, last = module.rpartition(".")
     dotted = _word(module)
+    # `from <package> import` is the only spelling of the from-import checked
+    # below (spaces or a line join may sit between its tokens), so a file
+    # without it is not parsed: a changed module named `config` would otherwise
+    # parse every file holding that word (TASK-45217).
+    spaced = r"(?:\s|\\)*\.(?:\s|\\)*".join(map(re.escape, package.split(".")))
+    from_package = re.compile(rf"\bfrom(?:\s|\\)+{spaced}(?:\s|\\)+import\b")
     readers = []
     for name in index.get(last, []):
         text = corpus[name]
         if dotted.search(text):
             readers.append(name)
+            continue
+        if not from_package.search(text):
             continue
         tree = _parse(text)
         if tree is not None and any(
@@ -411,6 +446,29 @@ def _module_readers(
         ):
             readers.append(name)
     return readers
+
+
+def _gated_seconds(root: Path, census: list[str]) -> dict[str, float] | None:
+    """Seconds per UI-gate test file in the light job: the recorded serial
+    seconds of its census entries (UI_DURATIONS), summed, plus
+    GATED_PROCESS_SECONDS for its own pytest process. A file with an entry
+    the recording has not timed costs infinity, so it never fits a budget:
+    no file is run on a guessed cost. None when the recording cannot be read."""
+    try:
+        rows = json.loads(_read(root / UI_DURATIONS))["entries"]
+        if not isinstance(rows, dict):
+            return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    cost: dict[str, float] = {}
+    for entry in census:
+        row = rows.get(entry)
+        seconds = row.get("seconds") if isinstance(row, dict) else None
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+            seconds = math.inf
+        name = entry.split("::", 1)[0]
+        cost[name] = cost.get(name, GATED_PROCESS_SECONDS) + seconds
+    return cost
 
 
 def _folder_readers(
@@ -626,16 +684,21 @@ def _names(path: str, targets: set[str]) -> set[str]:
     return {t for t in targets if t == path or t.startswith(path + "::")}
 
 
-def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
+def select_changes(
+    changes: list[tuple[str, str]],
+    root: Path,
+    untrusted: str = "No trustworthy change range",
+) -> dict:
     """Return a nonempty, deterministic sanity-check list; never the full run.
 
     TASK-43230: each reason that once sent the PR broad is kept as a `broad
-    input` note, and the plan goes on to run what the light job can run.
+    input` note, and the plan goes on to run what the light job can run. An
+    empty change list is noted as `untrusted` (TASK-42809 names the commit).
     """
     # The reasons the full run once covered on the PR, in the order found.
     broad: list[str] = []
     if not changes:
-        broad.append("No trustworthy change range")
+        broad.append(untrusted)
 
     @functools.cache
     def tree() -> dict:
@@ -780,6 +843,7 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
     targets = set(BASE_TESTS)
     changed: list[str] = []  # the PR's own changed test files, kept first
     samples: list[dict] = []  # per changed module or data file (see below)
+    product: list[str] = []  # added or modified application modules (TASK-45217)
     for status, path in changes:
         subsystem = next((key for key in SUBSYSTEM_TESTS if path.startswith(key)), None)
         # A removed module too: its subsystem smoke is the check that its
@@ -804,6 +868,12 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
                     path, tests_corpus(), sampleable, first, token_index(), shared()
                 )
         elif not path.startswith("Tests/"):
+            if (
+                status in {"A", "M"}
+                and path.startswith("tldw_chatbook/")
+                and path.endswith(".py")
+            ):
+                product.append(path)  # its UI-gate importers, below (TASK-45217)
             continue  # docs, backlog, census files and other sources: smoke only
         else:
             # Only an own file the light job can run: one no lane runs whole, or
@@ -957,6 +1027,51 @@ def select_changes(changes: list[tuple[str, str]], root: Path) -> dict:
                 continue
             own.append(pick)
         notes.append(f"{pick.split('::', 1)[0]} runs below {path}")
+    # TASK-45217: the UI-gate files that import a changed application module,
+    # last, so they take only the room and the seconds nothing else used. With
+    # UI source in the change the UI lane runs the whole census instead.
+    census = [t for t, ids in steps.items() if "ui-census" in ids]
+    ui_source = any(p.startswith(UI_SOURCE_PREFIXES) for _, p in changes)
+    if product and census and not ui_source:
+        cost = _gated_seconds(root, census)
+        if cost is None:
+            notes.append(f"UI-gate importers not run: {UI_DURATIONS} could not be read")
+            cost = {}
+        queues = []  # per changed module: its census readers, cheapest first
+        gated: set[str] = set()
+        for path in product:
+            module = _module_name(path)
+            # Only a census file can be picked, so only census files are searched.
+            last = module.rpartition(".")[2]
+            named = {last: [f for f in token_index().get(last, []) if f in cost]}
+            readers = _module_readers(module, tests_corpus(), named)
+            gated.update(readers)
+            queues.append(iter(sorted(readers, key=lambda f: (cost[f], f))))
+        left = float(GATED_BUDGET_SECONDS)
+        while queues and len(own) < LIGHT_FILE_CAP:
+            more = []
+            for queue in queues:  # in turn: each module's next cheapest file
+                if len(own) >= LIGHT_FILE_CAP:
+                    break
+                name = next((f for f in queue if f not in own and runnable(f)), None)
+                if name is None or cost[name] > left:
+                    continue  # nothing more of this module's fits
+                own.append(name)
+                left -= cost[name]
+                more.append(queue)
+            queues = more
+        if gated:
+            note = (
+                f"ran {len(gated & set(own))} of {len(gated)} UI-gate files that import"
+                f" the changed application modules ({GATED_BUDGET_SECONDS} s budget)"
+            )
+            # Left out until the recording is refreshed, not for their cost: the
+            # files that could have been dealt had they been timed. When the deal
+            # ended at the file cap they might not have been, so none is counted.
+            untimed = sum(cost[f] == math.inf and runnable(f) for f in gated - set(own))
+            if untimed and len(own) < LIGHT_FILE_CAP:
+                note += f", {untimed} left out as not yet timed in {UI_DURATIONS}"
+            notes.append(note)
     for e in samples:
         ran = sum(f in own for f in e["sample"])
         path, kind = e["path"], e["kind"]
@@ -1053,6 +1168,37 @@ def changed_paths(base: str, head: str) -> list[tuple[str, str]]:
     if fields.pop() != "" or len(fields) % 2:
         raise ValueError("Malformed git diff")
     return list(zip(fields[::2], fields[1::2], strict=True))
+
+
+def tested_base(head: str) -> str | None:
+    """Return the commit a pull request's tested merge was built on.
+
+    That is the merge's first parent, the base branch's tip when GitHub made
+    the merge. The event's `pull_request.base.sha` is not that commit. GitHub
+    does not move it when the base branch moves, nor on an ordinary push, so on
+    a branch that has fallen behind, a diff from it also holds every commit the
+    base branch gained since (TASK-42809). The parents are read from the commit
+    object itself, which a shallow checkout has even where it cuts history off.
+
+    Args:
+        head: The full 40-character SHA of the tested commit (`GITHUB_SHA`).
+
+    Returns:
+        The first parent's SHA when `head` is a merge of exactly two commits;
+        None otherwise, which callers treat as having no trustworthy range.
+
+    Raises:
+        ValueError: `head` is not a full lowercase commit SHA.
+        subprocess.CalledProcessError: git cannot read the commit `head`.
+    """
+    if not re.fullmatch(r"[0-9a-f]{40}", head):
+        raise ValueError("Expected immutable commit SHAs")
+    commit = subprocess.run(
+        ["git", "cat-file", "commit", head], check=True, capture_output=True
+    ).stdout.decode("utf-8", errors="replace")
+    header = commit.split("\n\n", 1)[0]  # a message may quote a parent line
+    parents = re.findall(r"(?m)^parent ([0-9a-f]{40})$", header)
+    return parents[0] if len(parents) == 2 else None
 
 
 # A YAML anchor (`&name`), alias (`*name`) or merge key (`<<:`) as a node,
@@ -1341,11 +1487,22 @@ def main() -> None:
         # Activation requires protected dev with PR-only updates (ADR-366).
         plan = {"full": False, "targets": BASE_TESTS, "reason": "Merged dev smoke"}
     elif light:
-        base = pr.get("base", {}).get("sha") if pr else event.get("before")
+        # A dev pull request (a dev push took the branch above). What it changes
+        # is the tested merge against the dev commit that merge was built on,
+        # however far behind dev the branch is.
         head = os.environ["GITHUB_SHA"]
-        changes = changed_paths(base or "", head)
-        plan = select_changes(changes, Path.cwd())
-        ui, ui_reason = ui_lane(changes, base, head)
+        base = tested_base(head)
+        if base is None:
+            # No trustworthy range, as for an empty one (TASK-43230): the smoke
+            # set, a `broad input` note and the UI lane, never the full run.
+            untrusted = f"No trustworthy change range: {head} is not a two-parent merge"
+            plan = select_changes([], Path.cwd(), untrusted=untrusted)
+            ui, ui_reason = True, untrusted
+        else:
+            changes = changed_paths(base, head)
+            plan = select_changes(changes, Path.cwd())
+            plan["range"] = f"{base}..{head}"  # what the plan was computed from
+            ui, ui_reason = ui_lane(changes, base, head)
         if (
             ui
             and kind == "pull_request"

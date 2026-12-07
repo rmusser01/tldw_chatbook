@@ -67,8 +67,12 @@ def test_main_cli_runner_serve_uses_web_dependency_gate(monkeypatch, tmp_path, a
     import subprocess
     import sys
 
+    from tldw_chatbook import Logging_Config
     from tldw_chatbook import app_entry as app_module
 
+    # The serve branch marks the console as a server's (TASK-34100.44), a
+    # one-way flag; monkeypatch restores it so later tests do not inherit it.
+    monkeypatch.setattr(Logging_Config, "_server_console", False)
     package_root = tmp_path / "installed" / "tldw_chatbook"
     css_dir = package_root / "css"
     css_dir.mkdir(parents=True)
@@ -109,6 +113,8 @@ def test_main_cli_runner_serve_uses_web_dependency_gate(monkeypatch, tmp_path, a
     )
 
     result = app_module.main_cli_runner()
+    # Only a server that will start marks the console as a server's.
+    assert Logging_Config._server_console is available
     if not available:
         assert result == 1
         assert not run_calls

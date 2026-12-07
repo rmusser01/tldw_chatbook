@@ -267,9 +267,7 @@ def _shipped_rrf_k() -> int:
     ``DEFAULT_RRF_K`` (60) is deliberately NOT used as a fallback by the
     config resolver (TASK-4110 Task 5, review round 2). Every input this
     resolver sanitizes is reachable from user configuration --
-    ``pipeline_builder_simple`` passes a TOML pipeline's
-    ``steps[].config.rrf_k`` and ``RAGService`` passes
-    ``config.search.rrf_k``, either of which a hand-edited or
+    ``RAGService`` passes ``config.search.rrf_k``, which a hand-edited or
     round-tripped config can turn into ``"oops"``, ``-1`` or ``None`` --
     so falling back to the server-parity 60 would silently revert THAT path
     to the weighting TASK-4110 measured away from, while every other path
@@ -326,8 +324,8 @@ def resolve_rrf_k(value: Optional[Any] = None) -> int:
     always resolve through here first.
 
     Args:
-        value: Caller/config-supplied k, if any (e.g. a TOML pipeline's
-            ``steps[].config.rrf_k``). ``None`` means "no explicit
+        value: Caller/config-supplied k, if any (e.g. a pipeline step's
+            ``config.rrf_k``). ``None`` means "no explicit
             override" -- the active profile is consulted next, exactly as
             for alpha.
 

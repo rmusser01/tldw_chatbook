@@ -4,7 +4,6 @@
 # Imports
 import base64
 import binascii
-import copy
 import io
 import json
 import os
@@ -62,7 +61,6 @@ from tldw_chatbook.TTS.profile_portability import (  # noqa: E402
     PortableProfileWarningCode,
     PortableTTSProfile,
     decode_portable_profile,
-    portable_profile_payload,
 )
 
 #
@@ -4313,56 +4311,19 @@ def export_character_card_to_json(
     Returns:
         JSON string of the character card, or None if export fails
     """
+    from .character_card_formats import portable_v2_card_data
+
     try:
         char_data = db.get_character_card_by_id(character_id)
         if not char_data:
             logger.error("Character card not found for export.")
             return None
 
-        # Build V2 character card structure
         v2_card = {
             "spec": "chara_card_v2",
             "spec_version": "2.0",
-            "data": {
-                "name": char_data.get("name", ""),
-                "description": char_data.get("description", ""),
-                "personality": char_data.get("personality", ""),
-                "scenario": char_data.get("scenario") or "",  # Ensure string
-                "first_mes": char_data.get("first_message") or "",  # Ensure string
-                "mes_example": char_data.get("example_messages", ""),
-                "creator_notes": char_data.get("creator_notes", ""),
-                "system_prompt": char_data.get("system_prompt", ""),
-                "post_history_instructions": char_data.get(
-                    "post_history_instructions", ""
-                ),
-                "tags": char_data.get("tags", []),
-                "creator": char_data.get("creator", ""),
-                "character_version": char_data.get("character_version", "1.0"),
-                "alternate_greetings": char_data.get("alternate_greetings", []),
-            },
+            "data": portable_v2_card_data(char_data, portable_tts_profile),
         }
-
-        # Handle extensions if present
-        extensions = char_data.get("extensions")
-        if portable_tts_profile is not None:
-            if extensions is not None and type(extensions) is not dict:
-                raise ValueError("invalid_extensions")
-            export_extensions = {} if extensions is None else copy.deepcopy(extensions)
-            if CHARACTER_CARD_TTS_EXTENSION_KEY in export_extensions:
-                raise ValueError("reserved_extension_occupied")
-            export_extensions[CHARACTER_CARD_TTS_EXTENSION_KEY] = (
-                portable_profile_payload(portable_tts_profile)
-            )
-            v2_card["data"]["extensions"] = export_extensions
-        elif type(extensions) is dict:
-            export_extensions = copy.deepcopy(extensions)
-            export_extensions.pop(CHARACTER_CARD_TTS_EXTENSION_KEY, None)
-            if export_extensions:
-                v2_card["data"]["extensions"] = export_extensions
-        elif extensions:
-            # Preserve legacy non-dict behavior for ordinary exports. Explicit
-            # attachment export rejects this malformed namespace above.
-            v2_card["data"]["extensions"] = extensions
 
         # Handle image if requested and available
         if include_image and char_data.get("image"):

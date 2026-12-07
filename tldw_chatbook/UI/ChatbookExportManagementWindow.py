@@ -59,17 +59,15 @@ CHATBOOK_EXPORT_DELETE_DISABLED_TOOLTIP = (
     "Select an exported Chatbook before deleting it."
 )
 CHATBOOK_EXPORT_REEXPORT_DISABLED_TOOLTIP = (
-    "Select an exported Chatbook before re-exporting it."
+    "Re-export is unavailable."
 )
 CHATBOOK_EXPORT_SHARE_DISABLED_TOOLTIP = (
-    "Select an exported Chatbook before sharing it."
+    "Sharing is unavailable."
 )
 CHATBOOK_EXPORT_OPEN_DISABLED_TOOLTIP = (
     "Select an exported Chatbook before opening its folder."
 )
 CHATBOOK_EXPORT_DELETE_ENABLED_TOOLTIP = "Delete the selected exported Chatbook."
-CHATBOOK_EXPORT_REEXPORT_ENABLED_TOOLTIP = "Re-export the selected Chatbook."
-CHATBOOK_EXPORT_SHARE_ENABLED_TOOLTIP = "Share the selected Chatbook."
 CHATBOOK_EXPORT_OPEN_ENABLED_TOOLTIP = "Open the selected Chatbook location."
 
 SERVER_JOB_CANCEL_DISABLED_TOOLTIP = (
@@ -101,8 +99,6 @@ class ChatbookExportManagementWindow(ModalScreen):
         ("escape", "close", "Close"),
         ("d", "delete_selected", "Delete"),
         ("r", "refresh", "Refresh"),
-        ("e", "re_export", "Re-export"),
-        ("s", "share", "Share"),
         ("o", "open_location", "Open Location"),
     ]
 
@@ -469,19 +465,7 @@ class ChatbookExportManagementWindow(ModalScreen):
 
         row1 = Horizontal(classes="action-row")
         await actions_container.mount(row1)
-        await row1.mount(
-            Button(
-                "📤 Re-export with Options", id="re-export-options", variant="primary"
-            )
-        )
         await row1.mount(Button("📋 Copy Path", id="copy-path", variant="default"))
-
-        row2 = Horizontal(classes="action-row")
-        await actions_container.mount(row2)
-        await row2.mount(Button("📧 Email", id="share-email", variant="default"))
-        await row2.mount(
-            Button("☁️ Upload to Cloud", id="share-cloud", variant="default")
-        )
 
         # Load chatbooks
         await self.refresh_chatbook_list()
@@ -1040,14 +1024,6 @@ class ChatbookExportManagementWindow(ModalScreen):
         elif button_id == "delete-selected" and self.selected_chatbook is not None:
             await self._delete_selected()
 
-        elif button_id == "re-export" and self.selected_chatbook is not None:
-            await self._re_export_chatbook()
-
-        elif button_id == "share-selected" and self.selected_chatbook is not None:
-            self.app_instance.notify(
-                "Share functionality coming soon!", severity="info"
-            )
-
         elif button_id == "open-location" and self.selected_chatbook is not None:
             await self._open_location()
 
@@ -1064,17 +1040,6 @@ class ChatbookExportManagementWindow(ModalScreen):
             chatbook = self.chatbook_files[self.selected_chatbook]
             # Would copy to clipboard
             self.app_instance.notify(f"Path: {chatbook['path']}", severity="info")
-
-        elif button_id == "re-export-options":
-            self.app_instance.notify(
-                "Re-export with options coming soon!", severity="info"
-            )
-
-        elif button_id == "share-email":
-            self.app_instance.notify("Email sharing coming soon!", severity="info")
-
-        elif button_id == "share-cloud":
-            self.app_instance.notify("Cloud upload coming soon!", severity="info")
 
     async def _delete_selected(self) -> None:
         """Delete selected chatbook."""
@@ -1116,27 +1081,11 @@ class ChatbookExportManagementWindow(ModalScreen):
                 logger.error(f"Error deleting chatbook: {e}")
                 self.app_instance.notify(f"Error deleting: {str(e)}", severity="error")
 
-    async def _re_export_chatbook(self) -> None:
-        """Re-export the selected chatbook."""
-        # For now, just show notification
-        # In future, could launch creation wizard with pre-filled selections
-        self.app_instance.notify(
-            "Re-export functionality coming soon!", severity="info"
-        )
-
     def _update_selected_chatbook_action_buttons(self, *, has_selection: bool) -> None:
         button_states = {
             "#delete-selected": (
                 CHATBOOK_EXPORT_DELETE_ENABLED_TOOLTIP,
                 CHATBOOK_EXPORT_DELETE_DISABLED_TOOLTIP,
-            ),
-            "#re-export": (
-                CHATBOOK_EXPORT_REEXPORT_ENABLED_TOOLTIP,
-                CHATBOOK_EXPORT_REEXPORT_DISABLED_TOOLTIP,
-            ),
-            "#share-selected": (
-                CHATBOOK_EXPORT_SHARE_ENABLED_TOOLTIP,
-                CHATBOOK_EXPORT_SHARE_DISABLED_TOOLTIP,
             ),
             "#open-location": (
                 CHATBOOK_EXPORT_OPEN_ENABLED_TOOLTIP,
@@ -1194,18 +1143,6 @@ class ChatbookExportManagementWindow(ModalScreen):
         """Refresh the list."""
         self.run_worker(self.refresh_chatbook_list())
         self.run_worker(self.refresh_server_job_list())
-
-    def action_re_export(self) -> None:
-        """Re-export selected chatbook."""
-        if self.selected_chatbook is not None:
-            self.run_worker(self._re_export_chatbook())
-
-    def action_share(self) -> None:
-        """Share selected chatbook."""
-        if self.selected_chatbook is not None:
-            self.app_instance.notify(
-                "Share functionality coming soon!", severity="info"
-            )
 
     def action_open_location(self) -> None:
         """Open chatbook location."""

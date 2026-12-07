@@ -3495,14 +3495,18 @@ class TLDWAPIClient:
 
     async def get_user_profile_catalog(
         self, *, if_none_match: str | None = None
-    ) -> UserProfileCatalogResponse:
-        response = await self._request(
-            "GET",
-            "/api/v1/users/profile/catalog",
-            headers={"If-None-Match": if_none_match}
-            if if_none_match is not None
-            else None,
-        )
+    ) -> UserProfileCatalogResponse | None:
+        """Return the catalog, or None if a supplied ETag still matches."""
+        try:
+            response = await self._request(
+                "GET",
+                "/api/v1/users/profile/catalog",
+                headers={"If-None-Match": if_none_match} if if_none_match is not None else None,
+            )
+        except APIResponseError as error:
+            if if_none_match is not None and error.status_code == 304:
+                return None
+            raise
         return UserProfileCatalogResponse.model_validate(response)
 
     async def get_current_user_capabilities(self) -> UserCapabilitiesResponse:
@@ -11437,6 +11441,8 @@ class TLDWAPIClient:
         self,
         *,
         q: Optional[str] = None,
+        workspace_id: Optional[str] = None,
+        include_workspace_items: Optional[bool] = None,
         limit: int = 100,
         offset: int = 0,
     ) -> list[QuizResponse]:
@@ -11447,6 +11453,8 @@ class TLDWAPIClient:
                 key: value
                 for key, value in {
                     "q": q,
+                    "workspace_id": workspace_id,
+                    "include_workspace_items": include_workspace_items,
                     "limit": limit,
                     "offset": offset,
                 }.items()

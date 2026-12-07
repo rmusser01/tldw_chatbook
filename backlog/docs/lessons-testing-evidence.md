@@ -1,5 +1,11 @@
 # Lessons: what counts as evidence a change works
 
+## Two timeouts at 30 s and 60 s on the same wait point at a lost event, not load (TASK-45331, 2026-12-07)
+
+**Incident.** `test_first_note_backup.py`'s child timed out after 30 s waiting for the Library note editor (CI run 47692304665, `-n 4`). I called it load, because no product race was visible and the file passed locally, and raised the wait to 60 s (#4027). The next nightly (run 47790030458) failed at the same wait, after 60 s: both calls reached the wait after about 16-27 s of setup (56.96 s and 75.86 s in total), so doubling the bound bought nothing and the editor most likely never opened. The likeliest cause, not yet confirmed by a failure: the test focused the Blank note button and then pressed Enter, and the notes canvas recomposes from background work, so the Enter could reach a removed button. Nothing logged it.
+
+**What to do.** Before raising a wait, check whether the thing waited for ever happened: compare the call's total time against the bound, and read the step before it. A press, a message or a worker start that was lost leaves no trace, so make the step after it check that it started (here `create_counter > 0`) and fail there with the state. Here the press now goes through `pilot.click(selector)`, which resolves its target when it lands instead of on a widget found earlier; that it fixes this failure is a hypothesis until nightlies pass.
+
 ## Three of four "idle workers in lock waits" had simply run out of tests; the fourth had spent its only timeout (TASK-41029, 2026-12-04)
 
 **Incident.** A covering run at `-n 4 --dist loadfile` hung 13 h at 96% on 2026-11-30, and `sample` put all four workers' main threads in a lock wait. Three of them were xdist workers with nothing left to run: an idle worker waits in execnet's `integrate_as_primary_thread` or xdist's `torun.get()`, both a `Condition.wait`. Only the fourth was in a test. Its native stack ran through `builtin_next` → `gen_iternext` → `kevent`, which is pytest-asyncio's `_scoped_runner` teardown: `Runner.close` → `_cancel_all_tasks`, waiting on tasks that catch `CancelledError` and wait on. TASK-41029 reproduced it on dev with `Tests/Chat/test_hooks_v2_teardown.py`: Console disposal's `_drain_ordinary_turns` waited on a turn whose hooks_v2 `HookEngine._drain` sat in `join_closed` with no deadline. pytest-timeout's signal method raises its failure once. A scratch test with `--timeout=5` still ran 50 s when that failure landed in an asyncio task other than the test's, and 45 s when the test's thread pool joined a blocked thread on its way out. A test can even pass after its timeout has been spent this way. Its teardown then has no timer left.
@@ -33,6 +39,24 @@ The config file stayed byte-identical. Read literally, the criterion fails for e
 
 **What to do.** A script that closes its startup lease to observe admission must import every module that admits at import before it closes the lease, or close it again after the first lazy import. To find a lease that will not release, look in `_live_leases` and follow each lease's referrers. A dict keyed `(pid, bootstrap root)` is `_startups`.
 
+## A test that always failed early has never run its later lines (TASK-43647, 2026-11-30)
+
+**Incident.** Three tests in `Tests/UI/test_console_turn_file_card_notes.py` mount a real `ConsoleTranscript` and had failed at their first refresh since b5251e9a6e, with `RecoveryRequired: raw_source_selection_changed`. With the `bootstrap_profile` marker they passed 3 of 3. Repeated, they failed 2 of 30: each calls `transcript.scroll_home(animate=False)`, one `pilot.pause()`, then clicks the card's row, and the scroll lands on a later refresh. In 1 of 6 traced runs the row was still two lines above the viewport after the pause, and the click raised `OutOfBounds`. The same happened in `test_console_native_transcript.py`: once a stale stand-in stopped raising `TypeError`, the assertion after it ran for the first time in months and failed 1 of 17 on a single `pilot.pause()`.
+
+**What to do.** When you remove the error a test stopped at, the lines after it are new code. Repeat the test (the file passed N times with `--keep-duplicates -k`) before calling it repaired; three passes showed nothing here. Where the test acts after a single pause, wait within a bound for the state it acts on.
+
+## A click on "empty space" in a harness without the app stylesheet lands on a control (TASK-43647, 2026-11-30)
+
+**Incident.** `test_console_transcript_click_background_clears_selection` mounted the transcript without the app bundle and clicked offset (5, 20) as empty space. Transcript rows are containers since 065970aa49, and only the app stylesheet sizes them to their content, so two one-line rows filled all 32 lines. The click landed on the selected row's Copy button, which keeps the selection by design. The failure read as "a background click no longer clears the selection". With the bundle loaded a click on real background clears it.
+
+**What to do.** Before reading a failed click as a product change, ask `screen.get_widget_at(x, y)` what is under the pointer, and assert that in the test. A test about where a click lands loads the app bundle.
+
+## A fixed number of Tab presses decides where the next F6 starts from (TASK-43647, 2026-11-30)
+
+**Incident.** `test_console_tab_reaches_major_console_screen_regions` pressed F6 and then six Tabs, eight times, and failed with one id missing from a truncated set. The ordered trail showed two causes. 8863151afe (TASK-32321) moved F6's landing in the Inspector off the collapse button, which is now 10 Tabs away. And the transcript region has nine Tab stops, so six Tabs end on the session tab strip, which is in that Tab region but in no F6 pane: F6 from there restarts at the context rail, so the walk never reached the Inspector. With ten Tabs the walk ends inside the pane and never meets that gap.
+
+**What to do.** Record the ordered trail of focused ids, not a set. Walk a region by a whole lap (Tab until focus is back where it started, with a bound), and assert each stop stays in the region. A count of presses passes or fails by the count modulo the number of stops.
+
 ## A `RecoveryRequired` that survives the profile marker can be the test's own open transaction (TASK-41772, 2026-11-29)
 
 **Incident.** `test_contended_write_never_paints_a_success_receipt` held `other.transaction(immediate=True)` on the event loop's thread while the app ran. TASK-36952.3.2 could not reach its assert, "`RecoveryRequired` plain and under the marker", and it was filed with 62 tests that only lacked the marker. The plain run stops at `raw_source_selection_changed`; the marked run stops at a different code, `operation_provenance_invalid`. A storage operation is found through a thread-local and checked against the task that opened it (`Backup_Recovery/storage_admission.py`), so while one task holds a transaction, every other task on that thread fails its next config read. Holding the transaction on a thread of its own made the test pass unchanged.
@@ -50,11 +74,40 @@ So neither `-p` nor `PYTEST_ADDOPTS` reaches the child, and installed plugins do
 
 **What to do.** A probe that must see full-app tests cannot rely on `-p`, `PYTEST_ADDOPTS` or plugin autoload. Install it from a `sitecustomize.py` on the child's `PYTHONPATH`, only in a worktree of your own, and remove it afterwards. Make the probe write one line per process when it installs, and count the child lines before you trust a silence. A probe that reports nothing from private tests has not looked at them.
 
+## On Windows a shell's environment variable hides current-directory program planting, and `shutil.which` has the same fault (TASK-43170, 2026-11-29)
+
+**Incident.** Both hook engines started `taskkill` by bare name. With a harmless stand-in (a copy of `whoami.exe`) saved as `taskkill.exe` in the current directory, Windows 10 started the stand-in. The same start made from Git Bash, or from this machine's agent PowerShell, ran the real program, because those shells set `NoDefaultCurrentDirectoryInExePath=1`. Neither the user nor the machine environment has that variable, so the app does not get it from Windows. Three more things were measured that day (Python 3.12.10):
+
+- `shutil.which("git")` returned `.\git.EXE` for a file planted in the current directory, and still did with an explicit `path=`. `os.path.abspath` or `Path.resolve()` on that result gives the planted file's full path, so "made absolute" is not "checked". `os.defpath` on Windows is `.;C:\bin`.
+- The image path of a process that has already exited cannot be read (`QueryFullProcessImageNameW`, error 31), and a stand-in handed arguments it does not understand need not live long.
+- The existing test that looked like the answer to "do legacy hooks launch on Windows?" (`test_unqualified_policy_keeps_actual_granted_ordinary_hooks`) builds `ConsoleRuntime(None)`. A runtime published on an app object attaches native custody and refuses the launch; the unpublished one launches. Run on Windows with both, the same hook ran only in the unpublished runtime.
+
+Asked to add the tests to the Windows CI job, a dry run inside that job's own child process (its environment allowlist and guards, taken from the workflow file the way `Tests/CI/test_plugin_qualification_workflow.py` does) failed where the direct run had passed, for two reasons the direct run could not show:
+
+- `taskkill /F /T` took 1.1 to 1.5 s without `SystemDrive` in the environment, against 0.13 to 0.2 s with it. The job strips that variable and both kill sites allow one second, so the kill was cut off and the tree survived. An existing `test_run_hooks.py` test failed there too, on unchanged code.
+- The temporary directory was 248 characters deep, and Windows cannot start a program whose full path reaches 260 (error 206).
+
+**What to do.** Before adding a test to a CI job that builds its own environment, run it inside that environment locally. In a test for a program started by name on Windows, delete `NoDefaultCurrentDirectoryInExePath` in the test process (`os.environ` reaches `CreateProcess`), and first assert the control: a bare-name start in that process loads the stand-in. To learn which program was started, wrap `_winapi.CreateProcess`, add `CREATE_SUSPENDED`, read the image path from the new process, then resume it (`Tests/Agents/test_hook_kill_system_taskkill.py`). Start Windows' own programs through `Utils/windows_system_programs.py`. Before reading a test as evidence of what the app does, check that it builds the runtime the way the app does.
+
 ## A change outside a workflow's `paths:` filter turned its test red on later, unrelated PRs (TASK-43010, 2026-11-29)
 
 **Incident.** `test_tool_pack_implementation_imports_only_in_deferred_worker` (`Tests/Performance/test_app_startup_performance.py`) asserted that Tool Pack composition fails on every Windows host. It failed there only because the receipt store's directory barrier called `os.open` on a directory, which Windows refuses. In CI the test runs on Windows in "Managed plugin qualification" (`plugin-qualification.yml`), whose `paths:` filter lists plugin, hooks and backup files, not `tldw_chatbook/Tool_Packs/**` or the test itself. PR #3711 (a port of #3684, merged 2026-11-22 22:52 UTC) made the barrier work on Windows (c6318cda7f), so composition succeeded, and that PR never ran the workflow. The next run of the workflow went red on the Windows leg, on the same PR #3455 whose previous run was the last green (run 45091069807, 2026-11-23). Later PRs into dev that matched the filter failed the same test, up to #3820 and #3575 on 2026-11-29. The last green and the first red ran on the same runner image (`windows-2025-vs2026` 20261116.315.1). #3345 (d9d5c4527c, 2026-11-24) and #3771 (812c1cf5b3) each corrected the test on their own branch and stopped failing it; dev kept the old expectation.
 
 **What to do.** When a PR goes red on a test whose subject it did not touch, find the workflow's last green run (`gh run list --workflow <file>`) and diff the dev side of the two tested merges: the checkout step prints `HEAD is now at <sha> Merge <head> into <base>`. Then check whether the change in that diff is inside the workflow's `paths:`. A change outside the filter was never tested by that workflow before it merged.
+
+## A lane that runs only when its own source changes does not protect the tests in it that import other code (TASK-45217, 2026-12-04)
+
+**Incident.** PR 3878 (merged 2026-12-03 02:06 UTC) changed `tldw_chatbook/Study_Interop/server_study_service.py`. The UI Fast Lane runs on a dev PR only when the change holds UI source (`tldw_chatbook/UI/`, `Widgets/`, `css/`), so the PR's plan was `"ui": false`, "No UI source change", and its light job ran the smoke set and the PR's two test files. `Tests/UI/test_study_flashcards_real_service_contract.py` is in the UI gate and imports that module. Nothing ran it. The nightly of 2026-12-02 had it green; the nightlies of 2026-12-03 and 2026-12-04 had it red, in its stream and again in its serial re-run. Of the 125 pull-request runs whose UI lane ran between the merge and 2026-12-04 21:03 UTC, 55 failed on that node, and in 21 of them it was the only failed UI node. Those 21 runs spent 11,669 UI runner-minutes, re-run attempts included.
+
+It was not a one-off shape. Of the 76 PRs merged into dev under that policy (2026-11-29 to 2026-12-04), 39 changed an application module that a gated test file imports directly, and the run of 24 of them executed none of those files. Counted from each PR's own diff, an AST pass over the gated files at its merge commit, and the plan its "CI preflight" job logged.
+
+**What to do.**
+- When a lane is triggered by paths, list what its tests import from outside those paths. Each such module can turn the lane red from a PR the lane never runs on, and the red then lands on whoever next triggers it.
+- Before capping a per-PR selection by a number of files, read the per-file seconds. Eight files sounds small, but one gated file here records 1,073 s for 143 of its 153 entries, and 74 of the 559 fully timed census files cost over two minutes: under the selector's existing caps (8 per module, 20 files) one PR's added files (PR 3874, 7 files) came to 1,777 s. A budget in recorded seconds bounds the cost; a file count does not.
+- A budget bounds nothing for an item priced on a guess. The first version of this rule charged an untimed census entry the 6 s the lane's deal uses to place it, so cheapest-first picked untimed whole files before anything else; one of them, charged 11 s with its process, ran about 340 s in a serial UI lane. The replay that priced the rule printed the guess back as its cost and looked fine. A guess that is harmless for spreading work across shards is not a price for a cap: leave unpriced items out (TASK-45217 review, 2026-12-05).
+- The UI lane's recorded seconds leave out what a file costs in a process of its own. In 9 light-job sessions of gated files recorded under 15 s, the wall time was a median 3.85 s above the record (at most 11.1 s).
+- Summing job times over a run's attempts (`jobs?filter=all`) counts some jobs twice: a re-run of failed jobs carries GitHub's copies of the jobs that passed, with new ids and the same start and end times. Count each (name, start, end) once. Counted twice, the incident above came to 13,187 runner-minutes instead of 11,669, and the light-job calibration had 69 sessions instead of 60.
+- To replay today's selector on older trees, give each tree the smoke files today's list names and it does not have yet (an empty placeholder, removed afterwards): `select_changes` raises on a selected test that does not exist.
 
 ## Every test stubbed the picker seam, so none saw the o key end the app (TASK-33621.25, 2026-11-29)
 
@@ -69,6 +122,16 @@ So neither `-p` nor `PYTEST_ADDOPTS` reaches the child, and installed plugins do
 **Incident.** `test_operational_participant_lifetimes.py` had 29 red nodes and the task called them stale: the services had begun to hold connections, so `_connection` was gone. 23 were that kind of drift or leaked leases. Six were not: `SQLiteStoreKernel._get_connection` (TASK-33132, 2026-10-12) had lost the two gate re-checks that Workspace, AgentRuns and Library Collections made after an open, so a backup pause landing during an open returned the new handle. The loss had been found twice already, by the reviews of the Guardian and Dreams migrations, and repaired each time in that store's own setup (2b032864cb, bb87e38499); the shared `_get_connection` and the three stores migrated before them kept it. The nodes that pin it were in the file all along, red with `DID NOT RAISE RecoveryRequired`, beside two EventStateRepository nodes with the same message that really were drift (the test patched an opener the store no longer used). Two more nodes were green and pinned nothing: their patched first open had become the deferred schema's own handle (TASK-21105), and they passed with the store's re-checks deleted.
 
 **What to do.** Give every red node its own cause, even when its neighbour has the same message: read the product path the node drives, not the error text. `git show <refactor>^:<file>` on the function shows what it checked before. When a review finds a check lost in one user of a shared helper, fix the helper and ask which other users lost it. Then run a negative control on the green nodes around a drifted one too; a drift that turned one node red can have turned another vacuous.
+
+## A cut-off reply has two shapes, and a test of the raised one passes while the clean close regresses (TASK-34100.5.2 review, 2026-11-28)
+
+**Incident.** TASK-34100.5.2 made a successful reply the parser refuses a terminal "the app could not read the reply" error, and it meant to keep a cut-off stream as dev's retried 502. The rule was written as "the transport failed", a flag set only when reading the body raised an error. Its one keep-test cut the stream with `ChunkedEncodingError`. Three reviewers drove the same wrappers with a body that a server or proxy simply closed early: after one content event, in the middle of a record, or with nothing sent. That shape raises no error, the SSE reader just stops, so the flag stayed unset. All five wrappers then reported the cut-off reply as unreadable: terminal, no fallback, and copy that blamed the app. On base 2df861ec7d all three shapes were a retried 502 (15 parity cases pass there). The fix classifies by what arrived, not by whether the socket raised: a body that ends before its terminal record is cut off.
+
+**What to do.** When a rule separates "the reply was refused" from "the reply did not all arrive", test both ways a reply can fail to arrive: a read that raises, and a clean early end of the body, after content and with none. Run those cases on the base as well, to show they pin dev's behaviour.
+
+**It recurred in the next round, on the other path.** Round r1's fix for another finding extended "unreadable" to a non-streaming 200 body that was "read whole" but is not JSON. Its tests were `Mock` responses whose `.json()` raised, and a `Mock` has no framing. Review round r2 sent the wrappers a real socket's 200 with no `Content-Length` and no chunked encoding, closed after 26 bytes (and after 0). `requests` returned that `.content` without raising, because the close is what ends such a body, so the cut-off body became terminal and unreadable again; on base it was a retried 502. The fix reads the JSON itself: an unframed body that stops partway through, or an empty one, is cut off.
+
+**And so:** classify a body's arrival against a real socket (`ThreadingHTTPServer` on `127.0.0.1:0`, `@pytest.mark.loopback_network`), with each framing: close-delimited, `Content-Length`, chunked, and short versions of the last two. A `Mock` response cannot show which of these it is.
 
 ## A red that dev shares in an earlier step skips the step your PR breaks (TASK-42659, 2026-11-27)
 
@@ -212,6 +275,24 @@ When a fix re-opens a path a guard kept shut, drive that path live to its end be
 **Incident.** TASK-42513's Linux check ran the Dreams tracking riders step in a `python:3.12-bookworm` container with CI's install line. 94 tests failed in files the change never touched: native-76 compatibility, v78, v79, durable fleet and finite DB retirement. Every validation failure returned `sqlite_security_unavailable`. That reason is swallowed, so a temporary traceback print was needed to see the cause: `_restrict_connection`'s first statement after `PRAGMA trusted_schema=OFF` raised `malformed database schema (console_trace_request_headers) - unsafe use of json_valid()`. Bookworm ships SQLite 3.40.1. CI's `ubuntu-latest` (24.04) has 3.45.1, where the same step passed except `test_finite_db_retirement.py`. That file's 18 drain checks failed identically at base in the container, so the cause is the container, not the change. The same session also lost a run to a Docker Desktop bind mount: after rsync swapped the mounted tree between base and branch twice, the container read new content at the old sizes, and six files failed collection with `SyntaxError`.
 
 **What to do.** Run Linux checks in `ubuntu:24.04` with its own `python3` (3.12.3, SQLite 3.45.1), not `python:3.12-bookworm`. Before calling a Linux red real, print `sqlite3.sqlite_version` and run the same node at base in the same container. Give base and branch separate trees (base on `PYTHONPATH` wins over the editable install) instead of swapping one mounted tree, or push files with `tar | docker exec -i ... tar -x` and compare md5 sums on both sides.
+
+## A network sentinel can block Windows event-loop initialization (TASK-41177 follow-up, 2026-11-24)
+
+**Incident.** A mounted default-factory check failed with `transport_failed`.
+An independent private-child startup failed before its prepare acknowledgement,
+and a stdlib-only probe traced the fixture's `forbidden_network` assertion to
+`ProactorEventLoop._make_self_pipe` and its fallback socketpair. Production
+process, child-entry, I/O and lifetime blobs were unchanged. The fixture also
+assumed POSIX launch flags and watchdog calls on Windows. After initializing
+the standard loop with `asyncio.Runner` before installing the sentinel, both
+the process-start and mounted close/restart checks passed in 26.60 seconds.
+
+**What to do.** Separate interpreter/event-loop bootstrap from guarded application
+work. Keep network and device/model guards installed before application imports
+and execution. Diagnose the child failure independently before changing product
+transport, and make fake launch flags and bounded cleanup match the actual OS.
+The fixture lives in `Tests/Audio/fakes/voice_process_child.py`; this evidence
+uses simulated endpoints and does not qualify audible output or microphones.
 
 ## A double attached to a mounted Console is read by the Console's own tick too, so its flakes looked random (TASK-42469, 2026-11-23)
 
@@ -634,6 +715,12 @@ Three traps cost a run each while finding it:
 **Incident.** A head run and a base run over the same 99 `Tests/Backup_Recovery` and `Tests/Notes` files, each `-n 4`, wrote 8.1 GB and 8.9 GB of pytest temp in about 25 minutes. The volume reached 179 MB free. Both runs died with `OSError: [Errno 28]` and printed no summary, so neither comparison existed. The Bash tool failed too: it could not open its own output file until space was freed. Pytest keeps its last three basetemps, and backup fixtures leave read-only directories its cleanup cannot delete.
 
 **What to do.** Check free space first with `diskutil info / | grep 'Container Free'`, not `df`, which reported a false "disk full" on this APFS volume on 2026-11-18 while the container had 57.7 GB free. Run one backup suite at a time with `--basetemp=<scratch dir>`, then delete that directory afterwards with `chmod -R u+w` before `rm -rf`. For the base comparison, rerun only the head's failing test ids on base, not the whole list.
+
+## Publish custody before an eager callback can reenter (TASK-41177, 2026-11-23)
+
+**Incident.** The first audio-output coordinator passed ten isolated tests on the default asyncio factory. Review reproduced lost physical ownership with the eager factory used by Textual: `create_task` ran an old owner's retirement before the assignment storing that task. The callback acknowledged release and dispatched a playlist start; the outer assignment then installed the old completed task over the new state. A following console start skipped the playlist's refusing retirement callback. The public-API probe showed only the old callback had run while a new lease was granted.
+
+**What to do.** Publish pending custody before allowing callbacks to execute. The fix makes retirement await an Event until its exact task is recorded. An eager-loop regression now requires the playlist callback to run, refuse replacement and retain blocked ownership. Exercise the actual application task factory for reentrant async ownership code; ordinary pytest scheduling alone does not establish publication order. See `TTS/audio_output_ownership.py` and `Tests/TTS/test_audio_output_ownership.py`, fix `cd66a8aa10`.
 
 ## A process-wide `os.close` spy also counts another thread's closes, so a profile change moved a "pin count" (TASK-39114, 2026-11-10)
 
@@ -6922,6 +7009,12 @@ mock exists.
 
 ---
 
+## A fake taught a new filter still passed with the filter deleted: it answered "not sent" with every row (TASK-45071, 2026-12-04)
+
+**Incident.** PR 3878 (TASK-44246) made `ServerStudyService` send `workspace_id` and `include_workspace_items=False` to `TLDWAPIClient.list_flashcard_decks`. The fake client in `Tests/UI/test_study_flashcards_real_service_contract.py` took neither keyword, so the mounted workspace test went red on dev with `TypeError` and failed the UI lane of every later pull request that ran it. PR 3878's own CI never ran the file. Twenty open pull requests then carried one repair: the fake takes both keywords, filters by them, and returns every deck when the flag is left out. On that fixture the test passed with the scope deleted from `list_scoped_decks` (measured, 1 passed): the unscoped answer was a mixed page, and `StudyScopeService` filters rows on the client anyway. The server does not answer like that. Its `GET /api/v1/flashcards/decks` defaults `include_workspace_items` to False, so an unscoped request returns global decks only. A first assertion on the recorded requests ("every request that names a workspace names this one") left a second gap over that fixture: with the scope removed from the deck picker's request alone, the test still passed (measured, 1 passed), because the dashboard sends the same scope and satisfied the assertion.
+
+**What to do.** When a fake gains a filter parameter, make "parameter not sent" answer as the server's default does, or assert that it is always sent. Never leave "return everything" reachable in a passing run, or the test cannot tell a filter that was sent from one that was not. Assert the whole set of requests the journey may send, not the presence of a good one, and compare a recorded flag the way the fake tests it: this fake used `is False`, and a set comparison let a flag of 0 through until the test compared by identity too (measured). Then remove the argument for each caller in turn and run the test: it has to fail every time. For a fake of a client this repository owns, also compare every fake method's parameters with the real method's through `inspect.signature`, in the direction "the fake takes nothing the real one lacks": two methods of this fake took `request` where the real client takes `request_data`.
+
 ## A fake written to match your call site validates the mistake
 
 **The trap.** You write a test double to match how you are calling the real thing. If
@@ -8512,6 +8605,23 @@ tree AND on HEAD before touching production code — the pair run on HEAD (green
 your tree (red) separated "my change added a turn" from "the test never mounted" in
 two 5-second runs, and a generous-timeout scratch replica answered the only question
 that mattered: does the widget eventually appear at all?
+
+---
+
+## A wait for the first of several rows returns in the middle of the load, and the tests had passed on one loop pass (TASK-43561, 2026-11-30)
+
+**Incident.** `_settled_card` in `Tests/UI/test_console_turn_file_card.py` returned when `ConsoleTurnFileCard` had one file row, and four tests then read every row and needed two. No CI failure was known. The card's loader awaits each mount (a row, its diff body, the next row). A trace of the unchanged tests on Windows showed the margin they ran on.
+
+- The first row was alone in the tree for 6 loop passes, about 20 ms of a 25 ms load. The hosts load the app's real CSS, so each mount costs milliseconds.
+- The helper's first look came straight after `run_test`'s own screen wait. That wait began 1 pass after the first row entered the tree and ended 1 pass after the second, in 32 of 36 two-row tests over two runs. In none of the 36 had the load finished. The fake provider's read ends while the app is still starting, and nothing else lines the two up.
+- With the loader held after the first row until the test looked, the four tests failed 40 of 40 (`assert 1 == 2`, `IndexError`). With nothing held and the provider's read 2 to 50 ms slower, they failed 24 of 24 in one set of six runs and 18 of 24 in another.
+
+Three toggle-all tests also failed when a hold after the second row was kept through their key press. That order was not shown reachable: unforced, the second diff body entered the tree 9 passes before the card handled the press. The first version of the hold gave two false failures of the same kind. It was released only by a query, so a test that polls a button's `disabled` never released it. And it could begin after the test had already found a row and pressed a key.
+
+**What to do.**
+- Wait for the end of a load, by the product's own signal (here Undo All is enabled only after the last awaited mount). The first item is the start of the load. The expected count is not the end either: with both rows in the tree, the second diff body was still missing.
+- A test that has never failed can sit one loop pass from failing. Trace where its look falls relative to the work it reads, then move the work a little. A provider read 2 ms slower was enough here, and a real provider is slower than a fake.
+- A hold stands for "the test's look falls in this window". Release it when the test has looked in any way, including going back to `pilot.pause()`, and do not begin it once the test has moved on. A hold kept across the test's next action answers a different question, and a failure under it needs its own evidence.
 
 ---
 
@@ -24750,6 +24860,8 @@ failures also failed alone on dev, so they were not order-dependent.
 
 At final delivery of TASK-36454 through TASK-36458, the completed c3d727a95e run had all required checks green. Both the GraphQL baseRefOid and REST pull-request base.sha still reported1381e70735, so comparing that recorded SHA showed a clean ancestor. The live git/ref/heads/dev endpoint instead reportedae85e59e8f, and compare/dev...the-branch showed25 commits behind with actual B2a conflicts. The final mergeability read caught the discrepancy before handoff. Fetch the target branch or read its live Git ref when establishing current-base integration; the PR's recorded base SHA is insufficient evidence. Preserve the earlier green run as evidence for its exact source, then qualify the resolved combined source separately.
 
+The same recorded base was also choosing CI tiers until TASK-42809 (2026-11-28): see the follow-up under "Verify the actual base branch before declaring a PR current (PR3496, 2026-11-13)".
+
 ## Private-child teardown errors can be hidden by the parent JUnit count (post-PR3228 audit, 2026-10-24)
 
 During the Chunking Lab book audit, the private-profile parent reported 2 tests, 1 failure and 0 errors. The later-edit child had both the intended retention assertion failure and 1 teardown error: native-worker custody prevented config retirement. Reading only the parent totals would have mislabeled that as a clean expected-red run. An observation-only retry retained the teardown error; adding a worker-manager drain instead raised WorkerCancelled and masked the product exception. The [audit receipts](../../Docs/superpowers/qa/2026-10-24-textual-book-after-pr3228.md) retain the ordinary clean control, actual before/after witness and both child outcomes.
@@ -26327,6 +26439,10 @@ Treat acceptance of warm-up and a rendered rail as the setup condition under the
 
 Nine architecture PRs advanced dev from4b90 to26b2 at01:32UTC. PR3496's GraphQL baseRefOid and REST base.sha still reported4b90 afterward, while refs/heads/dev reported26b2 and the PR was conflicting. No new-head CI run materialized. Read the actual branch ref (git ls-remote or the GitHub git/ref endpoint), then compare local ancestry; a PR's cached base field is not a current-branch proof. Auto-merge was disabled before the local rebase, and no armed PR was manually updated.
 
+**Follow-up (TASK-42809, 2026-11-28): the same recorded base was choosing CI tiers.** `scripts/ci/tier_policy.py` took a dev PR's changed files from `pull_request.base.sha` to the tested merge commit. PR #3799 changes 4 files. Marked ready for review 54 commits behind dev, it was planned from 66, and `Tests/Backup_Recovery/test_inventory.py`, which only dev had changed, chose the full run: 60 jobs ran, where the light run on the same head had run 4. Replaying the selector on the tested tree of all 275 dev pull-request runs it had planned (2026-11-23 to 2026-11-28 22:02 UTC) showed how often. 43 runs were on a branch behind dev's tip. For 9 of them only the stale list, taken from where the branch left dev, reproduces the plan the job printed: 3 ran the full CI where the PR's own change is light (PRs #3518, #3790, #3799), 3 were full for a reason of their own but named a file of dev's, and 3 light runs each ran a test file the PR had not touched. For another 9 only the PR's own change reproduces the plan, and for 25 both lists give the same plan. The base was dev's tip after a PR was opened or force-pushed. It had not moved on an ordinary push (7 of the 9 stale runs) or when a draft was marked ready (1); the ninth was a force-push four seconds after the PR's base branch was changed. The stale base can also select too little. A branch that merges dev in and loses dev's change to a CI file shows no change to that file from the old base; no measured run did that, and a test pins it. And under the light job's file cap, dev's files can push out the PR's own tests: PR #3961 (run of 2026-12-03, after this measurement) changes 7 files, its stale range listed 458 paths and 101 targets without the PR's own pane-preference and Library focus tests, and the job timed out after 40 minutes; the first-parent range gives 21 (`Docs/Development/codebase-audit.md`, "CI smoke selection on an older branch").
+
+**What to do.** In a `pull_request` job, take the PR's own change from the tested merge commit and its first parent (`git diff <merge>^1 <merge>`). The first parent is the base branch's tip when GitHub built the merge, and a depth-2 checkout already has it. Do not derive a change list from `base.sha`. To learn what an old run compared, replay it on its tree: the Actions run API's `pull_requests[].base.sha` is the PR's base now, not at the event (run 46183191729 reported 9ab5622f3d after a rebase; it had used c0a999302f). The selector now prints the `range` it used. When counting runs from job logs, look at every attempt, and treat a failed listing as unknown, not as no job: the first count missed one run whose plan was only in its second attempt, and one whose job listing had returned HTTP 502.
+
 ## A correct manifest hash does not reconcile an obsolete semantic oracle (PR3496, 2026-11-13)
 
 The canonical diagnostic inventory reproduced from source, but the original boundary fixture still referred to deleted Local_Summarization_Lib and pre-refreeze deletion totals. Repinning its normalized hash exposed a KeyError rather than qualifying the boundary. TASK35553 had already recorded this residual failure; TASK34895 documented the approved258-site ledger re-freeze. Retain that ledger and its historical projection, restrict owner exceptions to the actual live modules, reconcile live counts to retained sites, and run original drift/schema/digest mutants against a live owner. The corrected13 controls pass; none of the258 site records changed. Source-derived inventory success and boundary-fixture success are distinct evidence.
@@ -27200,3 +27316,45 @@ original test went RED with its exact CI message, 2 of 2 runs each, and GREEN
 - To pin that a retry loop stops, count the product's own passes: wrap the per-pass method on the instance with `monkeypatch`. Pin the count to the budget the product declares, read from the product rather than retyped. Here the drain is deterministic, so the test asserts exactly the budget plus the fallback pass. Keep the time bound loose (the file's usual 5 s) for the never-stops case.
 - Show it fails against a loop that never decrements, and against one that spends more, or fewer, passes than it declares.
 - When you raise a retry budget, grep the tests for `attempts=` waits on the same state.
+
+## Take every writer of a widget's state out of play before a test injects its own (TASK-43298, 2026-11-29)
+
+**Incident.** Five tests set the Console run inspector's state by hand and then wait for a focus that depends on it. TASK-42462 had repaired them a week earlier: it stopped the transcript sync timer and waited for the rail to record focus. One of them then failed in CI and in 3 of 4 runs alone on `dev`. A probe that logged every `sync_state` call with its caller found it in the first failing round: the screen pushes its own state from five more places (the config-sync render, a hooks refresh, the credential-readiness poll, the identity-surfaces sync, the coalesced control-bar sync), for seconds after mount, and one push landed 30 ms after the test's injection and rebuilt the widget. Making that push on purpose failed the old test every time with CI's message.
+
+**Rule.** When a test injects state into a widget that the screen also writes, find every writer (log the setter with its callers; do not go by the one timer you know about) and give the test sole control for its duration. Then make the interfering write on purpose: a race you can trigger is a race you can show fixed.
+
+## A private pytest fixture needs an admitted native parent (TASK-41177, 2026-11-24)
+
+**Incident.** Normal pytest stopped before collection with
+`recovery_scope_uncertain`: the sandbox account could not open the Windows drive
+root through the native path verifier. Normal-user execution exposed a second
+failure, shared-writable ancestors in the default temporary location. A fresh
+native-verified subtree under the user home, with process-local TEMP/TMP/TMPDIR
+and pytest basetemp, passed the same ownership tests with normal conftest and
+real-profile guards. No existing profile, recovery marker or ACL was changed.
+
+**What to do.** Diagnose the actual failing native admission before modifying
+recovery policy or bypassing conftest. Use `tools/run_guarded_pytest.py` for
+explicit targeted runs on this Windows host; its private parent is checked
+before creating disposable test state and its cleanup checks the exact boundary.
+Final review also found that caller options could replace the verified basetemp
+or inherit `PYTEST_ADDOPTS` suppressing conftest. Stub-child regressions confirmed
+those inputs reached the old launcher; no unsafe option was executed by pytest.
+Keep storage/configuration authority in the launcher: resolve test targets under
+`Tests`, permit bounded selectors/reporting only, and control the child option
+environment. A final cleanup boundary cannot undo pytest's earlier directory reset.
+
+## Reconstruct measurement claims from their retained primitives (TASK-41177, 2026-11-24)
+
+**Incident.** The controlled-WAV captures contained correct source tails and
+separated transfers, but independent review copied the truncated negative
+control's matcher frames into a Natural row and the offline grader still passed
+its cached summary. Moving both absolute packet clocks also preserved a positive
+gap while detaching the evidence from the playback lifetime. Removing schema-2
+fixture metadata silently selected historical rules.
+
+**What to do.** Recompute edges from matcher frame fields, relate absolute clocks
+to launch/grant/Stop, and enforce the declared receipt schema before aggregating.
+Keep a deliberate early-exit control and mutate numerical receipts without
+replaying hardware. A valid recording and a grader resistant to false passes
+are separate pieces of evidence.
