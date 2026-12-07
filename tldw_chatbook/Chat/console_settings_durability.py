@@ -13,8 +13,10 @@ persistence itself.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable
-from typing import TypeVar
+import threading
+from collections.abc import Awaitable, Callable
+from contextvars import copy_context
+from typing import Any, TypeVar
 
 
 _T = TypeVar("_T")
@@ -132,3 +134,34 @@ async def shutdown_console_settings_durability(self) -> None:
     if not isinstance(owner, ConsoleSettingsDurabilityOwner):
         return
     await owner.close_and_drain()
+
+
+def submit_gated_executor_call(
+    fn: Callable[..., _T], *args: Any
+) -> asyncio.Future[_T]:
+    """Run ``fn(*args)`` on the default executor only when submit succeeds.
+
+    A failed ``run_in_executor`` call can still leave queued work in a custom
+    executor; gating execution on ``submitted`` ensures the callback runs only
+    for an admitted returned Future, while skipping the wait if an inline
+    executor invokes the callback synchronously on the caller thread.
+    """
+    submit_resolved = threading.Event()
+    caller_tid = threading.get_ident()
+    submitted = False
+
+    def run_if_submitted() -> Any:
+        if threading.get_ident() != caller_tid:
+            submit_resolved.wait()
+            if not submitted:
+                return None
+        return fn(*args)
+
+    try:
+        future = asyncio.get_running_loop().run_in_executor(
+            None, copy_context().run, run_if_submitted
+        )
+        submitted = True
+        return future
+    finally:
+        submit_resolved.set()
