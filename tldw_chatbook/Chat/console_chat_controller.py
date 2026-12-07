@@ -4633,7 +4633,7 @@ class ConsoleChatController:
         #: ``_ensure_console_chat_controller``. ``None`` in most
         #: controller-only tests, matching every other UI bridge slot here.
         self.notify_run_failure: Callable[[str], None] | None = None
-        #: ADR-361: runtime-owned Console audio notification callback ``(kind, session_id)``.
+        #: ADR-375: runtime-owned Console audio notification callback ``(kind, session_id)``.
         self.notify_audio_event: Callable[[str, str | None], Any] | None = None
         #: Optional override for how long ``request_mcp_approvals`` waits
         #: for a human decision before failing every undecided call to

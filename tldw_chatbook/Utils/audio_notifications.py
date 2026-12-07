@@ -1,4 +1,4 @@
-"""Opt-in Console audio notifications (ADR-361).
+"""Opt-in Console audio notifications (ADR-375).
 
 Provides pure-stdlib PCM WAV chime synthesis with an atomic disk cache,
 custom sound file validation, strict per-player container allowlists,
@@ -88,7 +88,7 @@ _EVENT_TIERS: dict[str, int] = {
     "needs_approval": 2,
 }
 
-# Per-player container allowlists (ADR-361).
+# Per-player container allowlists (ADR-375).
 _AFPLAY_EXTENSIONS: frozenset[str] = frozenset(
     {".wav", ".aiff", ".aif", ".mp3", ".m4a", ".flac"}
 )
@@ -97,7 +97,7 @@ _LINUX_SNDFILE_EXTENSIONS: frozenset[str] = frozenset(
 )
 _WAV_ONLY_EXTENSIONS: frozenset[str] = frozenset({".wav"})
 
-# Minimal platform audio environment allowlists (ADR-282 / ADR-361).
+# Minimal platform audio environment allowlists (ADR-282 / ADR-375).
 _LINUX_AUDIO_ENV_KEYS: tuple[str, ...] = (
     "XDG_RUNTIME_DIR",
     "PULSE_SERVER",
@@ -841,19 +841,26 @@ class ConsoleAudioNotificationDispatcher:
         *,
         timeout: float,
         shutdown_event: threading.Event,
+        cancel_event: threading.Event | None = None,
     ) -> tuple[bool, int | None]:
         """Run a fixed-argv audio player with timeout and shutdown reaping."""
-        if shutdown_event.is_set():
+        if shutdown_event.is_set() or (
+            cancel_event is not None and cancel_event.is_set()
+        ):
             return (False, None)
+        popen_kwargs: dict[str, object] = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "env": env,
+            "start_new_session": (self._platform != "win32"),
+        }
+        if self._platform == "win32":
+            create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if create_no_window:
+                popen_kwargs["creationflags"] = create_no_window
         try:
-            proc = subprocess.Popen(
-                argv,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                env=env,
-                start_new_session=(self._platform != "win32"),
-            )
+            proc = subprocess.Popen(argv, **popen_kwargs)  # type: ignore[arg-type]
         except (OSError, subprocess.SubprocessError) as exc:
             logger.debug(
                 f"Audio notification subprocess failed (error={type(exc).__name__})"
@@ -866,10 +873,15 @@ class ConsoleAudioNotificationDispatcher:
             if returncode is not None:
                 return (returncode == 0, returncode)
             remaining = deadline - time.monotonic()
-            if shutdown_event.is_set() or remaining <= 0.0:
+            cancelled = cancel_event is not None and cancel_event.is_set()
+            if shutdown_event.is_set() or cancelled or remaining <= 0.0:
                 self._terminate_process_group(proc)
                 return (False, proc.returncode)
-            shutdown_event.wait(timeout=min(_POSIX_POLL_INTERVAL_S, remaining))
+            wait_step = min(_POSIX_POLL_INTERVAL_S, remaining)
+            if cancel_event is not None:
+                cancel_event.wait(timeout=wait_step)
+            else:
+                shutdown_event.wait(timeout=wait_step)
 
     def _run_winsound(
         self,
@@ -877,9 +889,12 @@ class ConsoleAudioNotificationDispatcher:
         *,
         timeout: float,
         shutdown_event: threading.Event,
+        cancel_event: threading.Event | None = None,
     ) -> bool:
         """Play a WAV file asynchronously via stdlib ``winsound`` with purge."""
-        if shutdown_event.is_set():
+        if shutdown_event.is_set() or (
+            cancel_event is not None and cancel_event.is_set()
+        ):
             return False
         try:
             import winsound  # type: ignore[import-not-found]
@@ -889,15 +904,29 @@ class ConsoleAudioNotificationDispatcher:
         duration = _wav_duration_seconds(path)
         cap_s = max(0.0, float(timeout))
         wait_s = cap_s if duration is None else min(duration + 0.25, cap_s)
+        flags = (
+            winsound.SND_FILENAME
+            | winsound.SND_ASYNC
+            | getattr(winsound, "SND_NODEFAULT", 0)
+        )
         try:
-            winsound.PlaySound(
-                str(path),
-                winsound.SND_FILENAME | winsound.SND_ASYNC,
-            )
+            winsound.PlaySound(str(path), flags)
         except RuntimeError:
             return False
 
-        woken_early = shutdown_event.wait(timeout=wait_s)
+        if cancel_event is None:
+            woken_early = shutdown_event.wait(timeout=wait_s)
+        else:
+            woken_early = False
+            deadline = time.monotonic() + wait_s
+            while True:
+                if shutdown_event.is_set() or cancel_event.is_set():
+                    woken_early = True
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    break
+                cancel_event.wait(timeout=min(_POSIX_POLL_INTERVAL_S, remaining))
         if woken_early or duration is None or (duration + 0.25) > cap_s:
             try:
                 winsound.PlaySound(None, winsound.SND_PURGE)
@@ -916,21 +945,27 @@ class ConsoleAudioNotificationDispatcher:
         volume: float,
         timeout: float,
         env: Mapping[str, str],
+        cancel_event: threading.Event | None = None,
     ) -> AudioNotificationResult:
         if player_name == "winsound":
-            runner = (
-                self._winsound_runner
-                if self._winsound_runner is not None
-                else self._run_winsound
-            )
             try:
-                ok = bool(
-                    runner(
-                        path,
-                        timeout=timeout,
-                        shutdown_event=self._shutdown_event,
+                if self._winsound_runner is not None:
+                    ok = bool(
+                        self._winsound_runner(
+                            path,
+                            timeout=timeout,
+                            shutdown_event=self._shutdown_event,
+                        )
                     )
-                )
+                else:
+                    ok = bool(
+                        self._run_winsound(
+                            path,
+                            timeout=timeout,
+                            shutdown_event=self._shutdown_event,
+                            cancel_event=cancel_event,
+                        )
+                    )
             except Exception as exc:
                 logger.debug(
                     f"Audio notification playback failed "
@@ -944,9 +979,12 @@ class ConsoleAudioNotificationDispatcher:
                     message="Audio playback failed.",
                 )
             if not ok:
-                reason = (
-                    "shutdown" if self._shutdown_event.is_set() else "playback_failed"
-                )
+                if self._shutdown_event.is_set():
+                    reason = "shutdown"
+                elif cancel_event is not None and cancel_event.is_set():
+                    reason = "cancelled"
+                else:
+                    reason = "playback_failed"
                 logger.debug(
                     f"Audio notification playback failed "
                     f"(kind={kind!r}, mode={mode!r}, backend='winsound', "
@@ -956,7 +994,11 @@ class ConsoleAudioNotificationDispatcher:
                     played=False,
                     backend="winsound",
                     reason=reason,
-                    message="Audio playback did not complete.",
+                    message=(
+                        "Audio preview cancelled."
+                        if reason == "cancelled"
+                        else "Audio playback did not complete."
+                    ),
                 )
             return AudioNotificationResult(
                 played=True,
@@ -969,18 +1011,22 @@ class ConsoleAudioNotificationDispatcher:
             player_name, binary, path, mode=mode, volume=volume
         )
         scrubbed_env = audio_subprocess_env(self._platform, env)
-        runner = (
-            self._subprocess_runner
-            if self._subprocess_runner is not None
-            else self._run_posix_subprocess
-        )
         try:
-            ok, returncode = runner(
-                argv,
-                scrubbed_env,
-                timeout=timeout,
-                shutdown_event=self._shutdown_event,
-            )
+            if self._subprocess_runner is not None:
+                ok, returncode = self._subprocess_runner(
+                    argv,
+                    scrubbed_env,
+                    timeout=timeout,
+                    shutdown_event=self._shutdown_event,
+                )
+            else:
+                ok, returncode = self._run_posix_subprocess(
+                    argv,
+                    scrubbed_env,
+                    timeout=timeout,
+                    shutdown_event=self._shutdown_event,
+                    cancel_event=cancel_event,
+                )
         except (OSError, subprocess.SubprocessError) as exc:
             logger.debug(
                 f"Audio notification playback failed "
@@ -995,7 +1041,12 @@ class ConsoleAudioNotificationDispatcher:
             )
 
         if not ok:
-            reason = "shutdown" if self._shutdown_event.is_set() else "playback_failed"
+            if self._shutdown_event.is_set():
+                reason = "shutdown"
+            elif cancel_event is not None and cancel_event.is_set():
+                reason = "cancelled"
+            else:
+                reason = "playback_failed"
             logger.debug(
                 f"Audio notification playback failed "
                 f"(kind={kind!r}, mode={mode!r}, backend={player_name!r}, "
@@ -1005,7 +1056,11 @@ class ConsoleAudioNotificationDispatcher:
                 played=False,
                 backend=player_name,
                 reason=reason,
-                message="Audio playback failed.",
+                message=(
+                    "Audio preview cancelled."
+                    if reason == "cancelled"
+                    else "Audio playback failed."
+                ),
             )
 
         return AudioNotificationResult(
@@ -1026,6 +1081,7 @@ class ConsoleAudioNotificationDispatcher:
         settings: ConsoleAudioNotificationSettings,
         bell_callback: Callable[[], None] | None,
         is_preview: bool,
+        cancel_event: threading.Event | None = None,
     ) -> AudioNotificationResult:
         env = self._current_env()
         mode = settings.mode if settings.mode in AUDIO_MODES else "chime"
@@ -1116,6 +1172,7 @@ class ConsoleAudioNotificationDispatcher:
                         volume=settings.volume,
                         timeout=AUDIO_CUSTOM_TIMEOUT_S,
                         env=env,
+                        cancel_event=cancel_event,
                     )
 
         # Built-in chime path (or live fallback from invalid/unsupported custom file).
@@ -1176,6 +1233,7 @@ class ConsoleAudioNotificationDispatcher:
             volume=settings.volume,
             timeout=AUDIO_CHIME_TIMEOUT_S,
             env=env,
+            cancel_event=cancel_event,
         )
 
     def _worker_loop(self, initial: _PendingAudioEvent) -> None:
@@ -1427,20 +1485,23 @@ class ConsoleAudioNotificationDispatcher:
         settings: ConsoleAudioNotificationSettings,
         bell_callback: Callable[[], None] | None = None,
         is_headless: bool = False,
+        cancel_event: threading.Event | None = None,
     ) -> AudioNotificationResult:
         """Synchronously preview an audio notification (bypasses cooldown/enabled).
 
         Intended to be called from a worker thread by the Settings UI. Still
-        respects headless mode, served web mode, ``shutdown_event``, and
-        playback timeouts. Unlike live :meth:`notify`, invalid/missing or
-        unsupported custom sound files return ``played=False`` with an exact
-        safe reason instead of silently substituting a built-in chime.
+        respects headless mode, served web mode, ``shutdown_event``,
+        ``cancel_event``, and playback timeouts. Unlike live :meth:`notify`,
+        invalid/missing or unsupported custom sound files return
+        ``played=False`` with an exact safe reason instead of silently
+        substituting a built-in chime.
 
         Args:
             kind: One of :data:`AUDIO_NOTIFICATION_KINDS`.
             settings: Draft or active settings snapshot.
             bell_callback: UI-thread-safe terminal bell callback.
             is_headless: True when running in a headless app/test.
+            cancel_event: Optional per-preview cancellation event.
 
         Returns:
             Structured :class:`AudioNotificationResult`.
@@ -1459,6 +1520,13 @@ class ConsoleAudioNotificationDispatcher:
                 reason="shutdown",
                 message="Audio notifications are shutting down.",
             )
+        if cancel_event is not None and cancel_event.is_set():
+            return AudioNotificationResult(
+                played=False,
+                backend="none",
+                reason="cancelled",
+                message="Audio preview cancelled.",
+            )
         if is_headless:
             return AudioNotificationResult(
                 played=False,
@@ -1472,6 +1540,7 @@ class ConsoleAudioNotificationDispatcher:
             settings=settings,
             bell_callback=bell_callback,
             is_preview=True,
+            cancel_event=cancel_event,
         )
 
     def wait_idle(self, timeout: float = 2.0) -> bool:

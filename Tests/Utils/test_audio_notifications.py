@@ -1,4 +1,4 @@
-"""Tests for Console audio notifications (ADR-361, Utils/audio_notifications.py).
+"""Tests for Console audio notifications (ADR-375, Utils/audio_notifications.py).
 
 Covers configuration normalization & env precedence, stdlib PCM WAV synthesis
 and atomic cache, custom path validation, per-player format allowlists, fixed
@@ -15,7 +15,6 @@ import math
 import os
 import stat
 import struct
-import subprocess
 import sys
 import threading
 import time
@@ -648,7 +647,7 @@ class TestEnvironmentGuardsAndFallbacks:
             res = dispatcher.notify(
                 "ask_user",
                 settings=ConsoleAudioNotificationSettings(enabled=True, mode="chime"),
-                bell_callback=lambda: bells.append(ssh_key),
+                bell_callback=lambda key=ssh_key: bells.append(key),
             )
             assert res.played is True
             assert res.backend == "bell_fallback"
@@ -1054,6 +1053,49 @@ class TestWindowsWinsoundLifecycle:
             (None, fake_winsound.SND_PURGE),
         ]
 
+    def test_winsound_passes_snd_nodefault_and_honors_cancel_event(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        wav = _write_minimal_wav(tmp_path / "long_cancel.wav", duration_s=2.0)
+        calls: list[tuple[object, int]] = []
+        fake_winsound = types.SimpleNamespace(
+            SND_FILENAME=0x20000,
+            SND_ASYNC=0x1,
+            SND_NODEFAULT=0x2,
+            SND_PURGE=0x40,
+            PlaySound=lambda sound, flags: calls.append((sound, flags)),
+        )
+        monkeypatch.setitem(sys.modules, "winsound", fake_winsound)
+
+        dispatcher = ConsoleAudioNotificationDispatcher(
+            platform="win32", cache_dir=tmp_path / "cache"
+        )
+        cancel_event = threading.Event()
+        timer = threading.Timer(0.05, cancel_event.set)
+        timer.start()
+        try:
+            result = dispatcher.preview(
+                "run_finished",
+                settings=ConsoleAudioNotificationSettings(
+                    enabled=True, mode="custom", custom_sound_path=str(wav)
+                ),
+                cancel_event=cancel_event,
+            )
+        finally:
+            timer.cancel()
+
+        assert result.played is False
+        assert result.reason == "cancelled"
+        assert calls == [
+            (
+                str(wav),
+                fake_winsound.SND_FILENAME
+                | fake_winsound.SND_ASYNC
+                | fake_winsound.SND_NODEFAULT,
+            ),
+            (None, fake_winsound.SND_PURGE),
+        ]
+
 
 class TestContentFreeDebugLogs:
     def test_secret_path_and_exception_text_never_logged(
@@ -1241,19 +1283,27 @@ class TestNotifyShutdownSerialization:
             barrier = threading.Barrier(2)
             errors: list[BaseException] = []
 
-            def _do_notify() -> None:
+            def _do_notify(
+                b: threading.Barrier = barrier,
+                disp: ConsoleAudioNotificationDispatcher = dispatcher,
+                errs: list[BaseException] = errors,
+            ) -> None:
                 try:
-                    barrier.wait(timeout=2.0)
-                    dispatcher.notify("run_finished", settings=settings)
+                    b.wait(timeout=2.0)
+                    disp.notify("run_finished", settings=settings)
                 except BaseException as exc:  # pragma: no cover
-                    errors.append(exc)
+                    errs.append(exc)
 
-            def _do_shutdown() -> None:
+            def _do_shutdown(
+                b: threading.Barrier = barrier,
+                disp: ConsoleAudioNotificationDispatcher = dispatcher,
+                errs: list[BaseException] = errors,
+            ) -> None:
                 try:
-                    barrier.wait(timeout=2.0)
-                    dispatcher.shutdown(timeout=2.0)
+                    b.wait(timeout=2.0)
+                    disp.shutdown(timeout=2.0)
                 except BaseException as exc:  # pragma: no cover
-                    errors.append(exc)
+                    errs.append(exc)
 
             t1 = threading.Thread(target=_do_notify)
             t2 = threading.Thread(target=_do_shutdown)

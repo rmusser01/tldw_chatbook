@@ -96,8 +96,6 @@ NON_SETTING_CONTROLS: frozenset[tuple[str, str]] = frozenset(
         # visible list; same pattern as internal-prompts-search above -- it
         # filters content, it is not itself a persisted setting.
         ("theme", "settings-theme-filter"),
-        # ADR-361: transient test-event selector for the one-shot "Test sound" button.
-        ("console-behavior", "settings-console-audio-notifications-test-kind"),
     }
 )
 

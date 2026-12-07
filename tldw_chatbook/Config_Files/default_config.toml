@@ -128,7 +128,7 @@ run_finished = true
 run_failed = true
 needs_approval = true
 
-# Opt-in Console audio notifications (ADR-361):
+# Opt-in Console audio notifications (ADR-375):
 # Plays a chime, terminal bell, or custom audio file when a Console turn
 # finishes, fails, asks a question (ask_user), or requests approval/confirmation.
 # Off by default; TLDW_CONSOLE_AUDIO_NOTIFICATIONS overrides `enabled`.
