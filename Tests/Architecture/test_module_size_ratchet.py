@@ -1407,7 +1407,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-29, TASK-33621.181 (owner rule 2026-10-04: raise by the change's
     # own lines): +3, exact measurement. That factory copies
     # the admitted request's re-dispatch mark.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10177,
+    # 2026-12-07, PR #3919 (agent runtime ownership): 10177 -> 10189.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10189,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
@@ -1446,7 +1447,8 @@ _BUDGETS: dict[str, int] = {
     # fleet_message_tools.py, shared with the preview: -10 (7,761 -> 7,751).
     # 2026-12-05, dev ratchet catch-up (PR #3973, rebased onto dev
     # 93a831b28e): 7,751 -> 7,753, dev's exact measurement.
-    "tldw_chatbook/Agents/agent_service.py": 7753,
+    # 2026-12-07, PR #3919 (agent runtime ownership): 7753 -> 7783.
+    "tldw_chatbook/Agents/agent_service.py": 7783,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
     # TASK-36513, 2026-11-03 (size waiver per the burn-down brief: re-pin at
@@ -1762,7 +1764,8 @@ _BUDGETS: dict[str, int] = {
     # exact measurement; the wake submitter is bound with the check hold.
     # 2026-12-06, TASK-45330 (growth only): 7207 -> 7211 (+4), exact
     # measurement; the two holds return before importing when nothing is pending.
-    "tldw_chatbook/Chat/console_runtime.py": 7211,
+    # 2026-12-07, PR #3919 (agent runtime ownership): 7211 -> 7212.
+    "tldw_chatbook/Chat/console_runtime.py": 7212,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in
