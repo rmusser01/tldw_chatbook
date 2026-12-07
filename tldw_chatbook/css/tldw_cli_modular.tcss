@@ -10900,14 +10900,17 @@ Button.library-canvas-action.is-active:focus {
     color: $ds-focus-fg;
 }
 
-#library-media-canvas > .ds-toolbar {
+#library-media-canvas > .ds-toolbar,
+#library-media-results > .ds-toolbar {
     width: $ds-width-full;
     min-width: $ds-size-0;
     max-width: $ds-width-full;
 }
 
 #library-media-canvas > .ds-toolbar > .library-canvas-action,
-#library-media-canvas > .ds-toolbar > .library-toolbar-count {
+#library-media-canvas > .ds-toolbar > .library-toolbar-count,
+#library-media-results > .ds-toolbar > .library-canvas-action,
+#library-media-results > .ds-toolbar > .library-toolbar-count {
     width: auto;
     min-width: $ds-size-0;
 }
