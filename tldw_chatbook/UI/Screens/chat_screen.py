@@ -20240,11 +20240,10 @@ class ChatScreen(BaseAppScreen):
             card.finish_undo_all(success=success)
 
     def _route_console_pending_approval_focus(
-        self, *, notify_missing: bool = True
+        self, *, notify_missing: bool = True, allow_background_switch: bool = False
     ) -> bool:
         """Focus a pending decision card in the active or background tab, or notify."""
-        # Registered approvals can be queued behind a visible confirmation.
-        # Route to painted cards in priority order, independently of that count.
+        # Route to painted decision cards in priority order.
         for selector in CONSOLE_DECISION_CARD_SELECTORS:
             card = self._first_displayed_console_decision_card(selector)
             if card is not None:
@@ -20252,7 +20251,7 @@ class ChatScreen(BaseAppScreen):
                 return True
         controller = self._console_chat_controller
         store = self._console_chat_store
-        if controller is not None and store is not None:
+        if allow_background_switch and controller is not None and store is not None:
             active_id = store.active_session_id
             for session in store.sessions():
                 if session.id != active_id and controller.has_pending_approval_round(
@@ -20260,9 +20259,12 @@ class ChatScreen(BaseAppScreen):
                 ):
                     async def _switch_and_focus(target_id: str = session.id) -> None:
                         await self._session._activate_native_console_session(target_id)
-                        self._route_console_pending_approval_focus(notify_missing=False)
-
-                    self.run_worker(_switch_and_focus, exclusive=False)
+                        self._route_console_pending_approval_focus(
+                            notify_missing=False, allow_background_switch=False
+                        )
+                    self.run_worker(
+                        _switch_and_focus, exclusive=True, group="console-approval-route"
+                    )
                     return True
         if notify_missing:
             self.app_instance.notify(
@@ -20315,7 +20317,7 @@ class ChatScreen(BaseAppScreen):
                 ``on_button_pressed`` fallback.
         """
         event.stop()
-        self._route_console_pending_approval_focus()
+        self._route_console_pending_approval_focus(allow_background_switch=True)
 
     def action_review_pending_approval(self) -> None:
         """Alt+A: same route as the inspector's Review approval button.
@@ -20325,7 +20327,7 @@ class ChatScreen(BaseAppScreen):
         button) both disappear at common widths -- see the ``alt+a``
         `Binding`'s own comment in ``BINDINGS`` for the live-UX evidence.
         """
-        self._route_console_pending_approval_focus()
+        self._route_console_pending_approval_focus(allow_background_switch=True)
 
     @on(Button.Pressed, f"#{CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID}")
     def handle_console_inspector_save_chatbook(self, event: Button.Pressed) -> None:

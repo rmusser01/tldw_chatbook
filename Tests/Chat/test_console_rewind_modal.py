@@ -416,11 +416,62 @@ async def test_many_prompts_scroll_and_keep_actions_reachable_without_clipping(s
         copy = _static_plain_text(
             modal.query_one("#console-rewind-action-restore-copy", Static)
         )
-        assert "2 later turns" in copy
+        assert "Hides this prompt and 2 later turns off-branch" in copy
         assert "files on disk unchanged" in copy
-        assert "composer" in copy
+        assert "replaces the composer draft." in copy
         assert panel.region.bottom <= app.screen.region.bottom
         assert restore.region.width > 0
+
+
+@pytest.mark.asyncio
+async def test_restore_consequence_copy_matches_later_message_counts():
+    """Consequence copy clearly states hidden prompt/messages and draft replacement."""
+    rows = (
+        RewindPromptRow(
+            message_id="m3", index_label="#3", preview="latest", later_message_count=0
+        ),
+        RewindPromptRow(
+            message_id="m2", index_label="#2", preview="middle", later_message_count=1
+        ),
+        RewindPromptRow(
+            message_id="m1", index_label="#1", preview="first", later_message_count=3
+        ),
+    )
+    app = _ModalHost()
+    async with app.run_test(size=(100, 30)) as pilot:
+        modal = ConsoleRewindModal(prompts=rows)
+        app.push_screen(modal)
+        await pilot.pause()
+
+        await pilot.click("#console-rewind-row-0")
+        await pilot.pause()
+        assert (
+            _static_plain_text(
+                modal.query_one("#console-rewind-action-restore-copy", Static)
+            )
+            == "Hides this prompt off-branch (files on disk unchanged) "
+            "and replaces the composer draft."
+        )
+
+        await pilot.click("#console-rewind-row-1")
+        await pilot.pause()
+        assert (
+            _static_plain_text(
+                modal.query_one("#console-rewind-action-restore-copy", Static)
+            )
+            == "Hides this prompt and 1 later message off-branch "
+            "(files on disk unchanged) and replaces the composer draft."
+        )
+
+        await pilot.click("#console-rewind-row-2")
+        await pilot.pause()
+        assert (
+            _static_plain_text(
+                modal.query_one("#console-rewind-action-restore-copy", Static)
+            )
+            == "Hides this prompt and 3 later messages off-branch "
+            "(files on disk unchanged) and replaces the composer draft."
+        )
 
 
 @pytest.mark.asyncio

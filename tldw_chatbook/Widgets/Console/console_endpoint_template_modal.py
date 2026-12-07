@@ -558,12 +558,14 @@ class ConsoleEndpointTemplateModal(SafeModalDismissMixin, ModalScreen[str | None
                     "(e.g. temperature = 0.2); empty = none.",
                     classes="console-endpoint-template-hint",
                 )
-                yield Static(
-                    "",
-                    id=ERROR_STATIC_ID,
-                    classes="console-settings-error",
-                    markup=False,
-                )
+            error_banner = Static(
+                "",
+                id=ERROR_STATIC_ID,
+                classes="console-settings-error",
+                markup=False,
+            )
+            error_banner.display = False
+            yield error_banner
             with Horizontal(classes="console-endpoint-template-actions"):
                 yield Button(
                     "Cancel",

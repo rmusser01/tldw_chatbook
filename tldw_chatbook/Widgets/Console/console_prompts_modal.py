@@ -7,6 +7,7 @@ import inspect
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from textual import on
@@ -167,6 +168,11 @@ class ConsolePromptsModal(
 ):
     """One responsive modal shell with internal prompt-workbench modes."""
 
+    CSS_PATH = (
+        Path(__file__).resolve().parents[2]
+        / "css"
+        / "screen_modal_console_prompts.tcss"
+    )
     MODES = ("browse", "edit", "improve", "recipe", "draft_edit", "mixins")
 
     DEFAULT_CSS = """

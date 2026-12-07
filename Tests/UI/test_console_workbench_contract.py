@@ -2359,12 +2359,80 @@ async def test_console_alt_a_routes_to_background_tab_approval_task_45500_1():
         )
         console._session._activate_native_console_session = _fake_activate  # type: ignore[method-assign]
 
-        routed = console._route_console_pending_approval_focus(notify_missing=True)
+        # Default (allow_background_switch=False, used by tab clicks) must NOT
+        # hijack focus away to another tab.
+        assert console._route_console_pending_approval_focus(notify_missing=False) is False
+        await pilot.pause()
+        assert activated == []
+
+        # Alt+A explicitly enables background-tab switching.
+        console.action_review_pending_approval()
+        await pilot.pause()
+        await pilot.pause()
+
+        assert activated == [bg_session.id]
+
+
+@pytest.mark.asyncio
+async def test_console_approval_background_switch_does_not_recurse_without_card():
+    """Post-switch routing with no displayed card must not recurse or re-spawn workers."""
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(120, 40)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-shell")
+        store = console._ensure_console_chat_store()
+        controller = console._ensure_console_chat_controller()
+        bg_one = store.create_session(title="Waiting 1", activate=False)
+        bg_two = store.create_session(title="Waiting 2", activate=False)
+
+        activated: list[str] = []
+        worker_calls: list[dict[str, object]] = []
+        route_calls: list[tuple[bool, bool]] = []
+        original_run_worker = console.run_worker
+        original_route = console._route_console_pending_approval_focus
+
+        async def _fake_activate(session_id: str) -> None:
+            activated.append(session_id)
+            store.switch_session(session_id)
+
+        def _spy_run_worker(work, **kwargs):
+            worker_calls.append(kwargs)
+            return original_run_worker(work, **kwargs)
+
+        def _spy_route(
+            *, notify_missing: bool = True, allow_background_switch: bool = False
+        ) -> bool:
+            route_calls.append((notify_missing, allow_background_switch))
+            return original_route(
+                notify_missing=notify_missing,
+                allow_background_switch=allow_background_switch,
+            )
+
+        controller.has_pending_approval_round = (  # type: ignore[method-assign]
+            lambda sid: sid in {bg_one.id, bg_two.id}
+        )
+        console._session._activate_native_console_session = _fake_activate  # type: ignore[method-assign]
+        console.run_worker = _spy_run_worker  # type: ignore[method-assign]
+        console._route_console_pending_approval_focus = _spy_route  # type: ignore[method-assign]
+
+        routed = console._route_console_pending_approval_focus(
+            notify_missing=False, allow_background_switch=True
+        )
         await pilot.pause()
         await pilot.pause()
 
         assert routed is True
-        assert activated == [bg_session.id]
+        assert activated == [bg_one.id]
+        approval_workers = [
+            kw for kw in worker_calls if kw.get("group") == "console-approval-route"
+        ]
+        assert approval_workers == [
+            {"exclusive": True, "group": "console-approval-route"}
+        ]
+        assert route_calls == [(False, True), (False, False)]
 
 
 def test_console_terminal_esc_after_release_focuses_return_not_pty_task_45500_3():

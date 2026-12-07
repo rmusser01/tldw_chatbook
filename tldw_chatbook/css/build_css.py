@@ -409,6 +409,10 @@ MODAL_OWNED_SPLIT_SHEETS: dict[str, tuple[str, str]] = {
         "tldw_chatbook.Widgets.Library.library_file_notes_workspace",
         "FileNotesHistoryDialog",
     ),
+    "screen_modal_console_prompts.tcss": (
+        "tldw_chatbook.Widgets.Console.console_prompts_modal",
+        "ConsolePromptsModal",
+    ),
 }
 
 #: Tokens that PREFIX-match an owner but are composed by widgets on OTHER
@@ -635,6 +639,24 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         modules=("features/_console.tcss",),
         sheets={"console_delete_receipt": "screen_modal_console_delete_receipt.tcss"},
         prefixes={"console_delete_receipt": ("console-delete-receipt",)},
+        pinned=frozenset(),
+    ),
+    # TASK-45500.6 / ADR-097: ConsolePromptsModal (and its child Browse/Improve/
+    # Mixins/Recipe views) is only mounted when opened, so its `console-prompts*`
+    # and `console-mixins*` rules leave the boot bundle for a modal-owned sheet
+    # loaded by ConsolePromptsModal.CSS_PATH on first open. Style-picker rules in
+    # features/_console_prompts.tcss stay in the boot bundle automatically.
+    ScreenOwnedSplit(
+        modules=("features/_console_prompts.tcss",),
+        sheets={"console_prompts": "screen_modal_console_prompts.tcss"},
+        prefixes={
+            "console_prompts": (
+                "console-prompts",
+                "console-mixins",
+                "console-mixin-row",
+                "console-mixin-toggle",
+            )
+        },
         pinned=frozenset(),
     ),
     # TASK-36386 / ADR-097: the File Notes revision-history dialog is a

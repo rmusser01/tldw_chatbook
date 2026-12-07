@@ -225,6 +225,15 @@ async def test_task_panel_header_is_keyboard_focusable_and_toggles_on_enter_and_
         await pilot.pause()
         assert body.display is True
 
+    css = ConsoleTaskPanel.BUNDLED_CSS
+    assert "#console-task-panel-header:hover {" in css
+    assert "#console-task-panel-header:focus {" in css
+    focus_block = css.split("#console-task-panel-header:focus {", 1)[1].split("}", 1)[0]
+    assert "outline: none;" in focus_block
+    assert "background: $ds-focus-bg;" in focus_block
+    assert "color: $ds-focus-fg;" in focus_block
+    assert "text-style: bold underline;" in focus_block
+
 
 # --- controller and runtime wiring -------------------------------------------
 
