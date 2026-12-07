@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shutil
 from contextlib import ExitStack, asynccontextmanager, contextmanager, nullcontext
 from functools import partial
 from pathlib import Path
@@ -110,10 +109,12 @@ class ReferenceAuthority:
         self.launch_cwd = roots_api.get_launch_cwd()
         self.cwd_chain = capture_directory_chain(Path(self.launch_cwd))
         self.cwd = self.cwd_chain.canonical_root
-        found = shutil.which("git")
-        # Absolute: reference Git runs at the repo top, which an agent can write
-        # to, so a relative PATH entry must not resolve inside it (TASK-42101).
-        self.executable = os.path.abspath(found) if found else None
+        from tldw_chatbook.Utils.path_programs import find_path_program
+
+        # Reference Git runs at the repo top, which an agent can write to, so
+        # neither a relative PATH entry (TASK-42101) nor the current directory,
+        # which shutil.which searches first on Windows (TASK-43260), may answer.
+        self.executable = find_path_program("git")
         self.executable_identity = self._executable_identity()
         from tldw_chatbook.Workspaces.native_git import scrubbed_git_environment
 

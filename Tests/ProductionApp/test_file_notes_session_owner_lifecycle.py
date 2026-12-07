@@ -48,6 +48,24 @@ from Tests.Notes.test_file_notes_git_push_service import (
 from Tests.UI.app_factory import _build_test_app
 
 
+pytestmark = pytest.mark.bootstrap_profile  # _build_test_app reads guarded config
+
+
+@pytest.fixture(autouse=True)
+def _disable_splash(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tldw_chatbook.app as app_module
+    from Tests.app_module_patches import set_app_global
+
+    real_get_cli_setting = app_module.get_cli_setting
+
+    def get_cli_setting_without_splash(section, key=None, default=None):
+        if section == "splash_screen" and key == "enabled":
+            return False
+        return real_get_cli_setting(section, key, default)
+
+    set_app_global(monkeypatch, "get_cli_setting", get_cli_setting_without_splash)
+
+
 _ASYNC_SETTLE_TIMEOUT = 10.0
 
 
