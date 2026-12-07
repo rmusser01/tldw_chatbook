@@ -89,7 +89,7 @@ class DreamsGoalsModal(SafeModalDismissMixin, ModalScreen[None]):
     DreamsGoalsModal #dgm-new-goal { margin-top: $ds-space-1; }
     DreamsGoalsModal #dgm-hints { color: $ds-status-warning-readable; margin-top: $ds-space-1; }
     DreamsGoalsModal #dgm-actions { height: auto; margin-top: $ds-space-1; }
-    DreamsGoalsModal #dgm-actions Button { width: auto; min-width: $ds-size-0; margin-right: $ds-space-1; }
+    DreamsGoalsModal .dgm-action-button { width: auto; min-width: $ds-size-0; margin-right: $ds-space-1; }
     """
 
     def __init__(
@@ -125,10 +125,10 @@ class DreamsGoalsModal(SafeModalDismissMixin, ModalScreen[None]):
             )
             yield Input(placeholder="new goal", id="dgm-new-goal")
             with Horizontal(id="dgm-actions", classes="ds-toolbar"):
-                yield Button("Add (a)", id="dgm-add-button", compact=True)
-                yield Button("Searchable (s)", id="dgm-toggle-button", compact=True)
-                yield Button("Remove (x)", id="dgm-remove-button", compact=True)
-                yield Button("Close (q)", id="dgm-close-button", compact=True)
+                yield Button("Add (a)", id="dgm-add-button", classes="dgm-action-button", compact=True)
+                yield Button("Searchable (s)", id="dgm-toggle-button", classes="dgm-action-button", compact=True)
+                yield Button("Remove (x)", id="dgm-remove-button", classes="dgm-action-button", compact=True)
+                yield Button("Close (q)", id="dgm-close-button", classes="dgm-action-button", compact=True)
             yield Static(self._hints_text(), id="dgm-hints")
 
     @staticmethod

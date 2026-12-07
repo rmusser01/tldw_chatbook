@@ -964,7 +964,10 @@ async def test_a_hard_delete_refused_as_stale_reloads_so_the_next_confirm_delete
         )
         await _wait_for_condition(
             pilot,
-            lambda: "revision_conflict" in warnings,
+            lambda: any(
+                "changed since it was loaded" in message or "revision_conflict" in message
+                for message in warnings
+            ),
             message=lambda: f"The stale delete was not refused: {warnings}",
         )
         await _wait_for_condition(

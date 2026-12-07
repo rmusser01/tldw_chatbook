@@ -149,6 +149,7 @@ def test_lib19_local_queued_and_parsing_non_stt_jobs_can_cancel() -> None:
 
     app = SimpleNamespace(
         library_ingest_jobs=registry,
+        _ingest_local_stt_jobs={},
         _ingest_parsed_payloads={"j-q": {"raw": 1}},
         _top_up_ingest_parse_pool=MagicMock(),
     )

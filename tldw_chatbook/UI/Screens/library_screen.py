@@ -6286,8 +6286,6 @@ class LibraryScreen(BaseAppScreen):
             return
         width = shell.content_region.width
         if width < LIBRARY_EMERGENCY_WIDTH:
-            if width > 0 and self._library_ordinary_route_active():
-                self._apply_library_notes_stage_visibility()
             return
         if not rail.display:
             presentation = OrdinaryRailPresentation.HIDDEN
