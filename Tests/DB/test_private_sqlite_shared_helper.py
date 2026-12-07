@@ -1072,13 +1072,19 @@ def test_descriptor_census_ignores_empty_fd_dir_and_falls_back(monkeypatch):
             return []
         return ["0", "1", "2"]
 
-    monkeypatch.setattr(helper.os, "listdir", fake_listdir)
-    monkeypatch.setattr(helper.os, "fstat", lambda fd: object())
-    assert helper._descriptor_census() == frozenset({0, 1, 2})
+    # ``helper.os`` is the process-wide ``os`` module. Undo both patches inside
+    # the test body: left in place until teardown, the fake ``fstat`` reached
+    # code that runs after the test in CI and read ``.st_size`` from ``object()``.
+    with monkeypatch.context() as patch:
+        patch.setattr(helper.os, "listdir", fake_listdir)
+        patch.setattr(helper.os, "fstat", lambda fd: object())
+        falls_back = helper._descriptor_census()
 
-    # If neither candidate proves stdin/stdout are open, fail closed with None.
-    monkeypatch.setattr(helper.os, "listdir", lambda _root: [])
-    assert helper._descriptor_census() is None
+        # If neither candidate proves stdin/stdout are open, fail closed with None.
+        patch.setattr(helper.os, "listdir", lambda _root: [])
+        fails_closed = helper._descriptor_census()
+    assert falls_back == frozenset({0, 1, 2})
+    assert fails_closed is None
 
 
 @posix_only
