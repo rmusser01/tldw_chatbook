@@ -780,9 +780,61 @@ async def test_save_and_save_as_refuse_while_a_colour_is_refused(request, monkey
         assert not (path.parent / "mine-two.toml").exists()
         notes.clear()
 
+        # Press Save immediately without pausing for Input.Changed delivery:
+        # a valid #RRGGBB edit must sync and save rather than mislabel as refused.
         screen.query_one("#settings-theme-color-primary", Input).value = "#123456"
-        await pilot.pause()
         screen.query_one("#settings-theme-save", Button).press()
         assert await _wait_for(pilot, lambda: "#123456" in path.read_text(encoding="utf-8"))
         # The file is written in a thread; its toast follows when that returns.
         assert await _wait_for(pilot, lambda: any("saved" in n for n in notes)), notes
+
+
+def test_theme_alone_requires_visible_dirty_editor(monkeypatch):
+    """Unsettled Theme pane on the picker or a clean editor must not offer Save."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Settings_Modules import settings_quit_guard as quit_guard
+
+    losses = [(quit_guard.SettingsCategoryId.THEME, "Theme", "theme edits not saved")]
+    editor = SimpleNamespace(is_modified=False, refused_colours=lambda: [])
+    screen = SimpleNamespace(_theme_editor_shown=lambda: False)
+    monkeypatch.setattr(quit_guard, "_theme_editor", lambda _s: editor)
+
+    # Hidden editor (picker shown) -> False even if dirty
+    editor.is_modified = True
+    assert quit_guard._theme_alone(screen, losses) is False
+
+    # Visible but clean editor -> False
+    screen._theme_editor_shown = lambda: True
+    editor.is_modified = False
+    assert quit_guard._theme_alone(screen, losses) is False
+
+    # Visible and modified -> True
+    editor.is_modified = True
+    assert quit_guard._theme_alone(screen, losses) is True
+
+    # Visible with refused colour -> True
+    editor.is_modified = False
+    editor.refused_colours = lambda: ["primary"]
+    assert quit_guard._theme_alone(screen, losses) is True
+
+
+def test_prompt_open_blocks_overlapping_speech_tts_and_category_leave():
+    """_prompt_open prevents double prompts across category, Back, and Speech TTS."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Settings_Modules import settings_quit_guard as quit_guard
+
+    screen = SimpleNamespace(
+        _category_leave_in_progress=False,
+        _speech_tts_leave_in_progress=False,
+        app=SimpleNamespace(screen=object()),
+    )
+    assert quit_guard._prompt_open(screen) is False
+
+    screen._speech_tts_leave_in_progress = True
+    assert quit_guard._prompt_open(screen) is True
+
+    screen._speech_tts_leave_in_progress = False
+    screen._category_leave_in_progress = True
+    assert quit_guard._prompt_open(screen) is True

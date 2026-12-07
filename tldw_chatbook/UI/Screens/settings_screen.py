@@ -350,7 +350,7 @@ from .settings_tools_hub import (
     tool_pack_failure_copy,
     tools_footer_hints,
 )
-from ...Widgets.settings_theme_editor import SettingsThemeEditor, ThemeLeaveModal
+from ...Widgets.settings_theme_editor import SettingsThemeEditor
 from ...Widgets.settings_theme_picker import ThemeOptionList, ThemePane, ThemePicker
 from ...Widgets.settings_internal_prompts_panel import InternalPromptsPanel
 from ...Widgets.Settings_Widgets.speech_tts_settings_panel import (
@@ -25675,31 +25675,9 @@ class SettingsScreen(BaseAppScreen):
             # Review M-4: the Save returns to the picker itself once written,
             # or says why not and keeps the edits.
             return
-        self.run_worker(
-            self._confirm_theme_back(pane, editor),
-            group="settings-theme-back",
-            exclusive=True,
-            exit_on_error=False,
-        )
+        from ..Settings_Modules import settings_quit_guard as quit_guard
 
-    async def _confirm_theme_back(
-        self, pane: ThemePane, editor: SettingsThemeEditor
-    ) -> None:
-        choice = await self.app.push_screen_wait(
-            ThemeLeaveModal(editor.refused_colours())
-        )
-        if choice not in ("save", "discard"):
-            return  # Stay, or closed with no answer: keep the edits
-        if choice == "save":
-            await editor.save_theme()
-            if editor.is_modified:
-                return  # refused name or pending overwrite confirmation: stay
-        else:
-            # show_picker below undoes the Try (TASK-33060, review I-1).
-            editor.is_modified = False
-            self.theme_editor_modified = False
-            self._refresh_theme_modified_widgets()
-        pane.show_picker()
+        quit_guard.start_theme_back(self, pane, editor)
 
     def _select_category(
         self, category_value: str, *, restore_focus: bool = False
@@ -25712,16 +25690,7 @@ class SettingsScreen(BaseAppScreen):
             and not self._category_leave_bypass
             and quit_guard.pane_answer(self) is not False
         ):
-            if not self._category_leave_in_progress:
-                self._category_leave_in_progress = True
-                self.run_worker(
-                    quit_guard.confirm_category_leave(
-                        self, category_value, restore_focus
-                    ),
-                    group="settings-category-leave",
-                    exclusive=True,
-                    exit_on_error=False,
-                )
+            quit_guard.start_category_leave(self, category_value, restore_focus)
             return
         if (
             self.active_category == SettingsCategoryId.SPEECH_TTS.value
