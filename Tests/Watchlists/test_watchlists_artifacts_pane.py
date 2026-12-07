@@ -92,7 +92,7 @@ from tldw_chatbook.UI.Watchlists_Modules.watchlists_tab_strip import SECTIONS
 # Marked so CI actually runs this file: the unit job selects `-m unit` and
 # the UI job runs `Tests/UI` plus `Tests -m ui --ignore=Tests/UI`, so an
 # unmarked test in `Tests/Watchlists` is collected by nothing.
-pytestmark = pytest.mark.ui
+pytestmark = [pytest.mark.ui, pytest.mark.bootstrap_profile]
 
 
 CANNED_BODY = (
@@ -256,10 +256,15 @@ async def _press_generate(screen, pilot, app, watchlist_id, *, timeout: float = 
         await pilot.pause(0.02)
     while time.monotonic() < deadline:
         await pilot.pause(0.02)
-        table = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane).query_one(
-            "#artifacts-table", DataTable
+        # The pane recomposes after a write; between the old table's removal
+        # and the new one's mount the lookup is empty, which is "not yet",
+        # not a failure -- the deadline still bounds it.
+        tables = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane).query(
+            "#artifacts-table"
         )
-        if table.row_count == len(db.list_briefings(watchlist_id)):
+        if tables and tables.first(DataTable).row_count == len(
+            db.list_briefings(watchlist_id)
+        ):
             return
 
 
@@ -344,8 +349,10 @@ async def _press_cast(screen, pilot, app, briefing_id, *, timeout: float = 20.0)
     while time.monotonic() < deadline:
         await pilot.pause(0.02)
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        table = pane.query_one("#artifacts-scripts-table", DataTable)
-        if table.row_count == len(db.list_briefing_scripts(briefing_id)):
+        tables = pane.query("#artifacts-scripts-table")  # empty mid-recompose
+        if tables and tables.first(DataTable).row_count == len(
+            db.list_briefing_scripts(briefing_id)
+        ):
             return
 
 
@@ -5418,6 +5425,9 @@ async def test_a_workbench_rebuild_does_not_reset_has_audio_episodes(
     unmounted factory call.
     """
     _patch_audio_dir(monkeypatch, tmp_path)
+    # The rail toggles only force a rebuild; their layout save would write the
+    # shared bootstrap profile's config, which this file's marker forbids.
+    monkeypatch.setattr(screen_module, "save_region_layout", lambda layout: True)
     app = _build_test_app()
     watchlist_id = _seed_watchlist(app)
     briefing_id, script_id, _audio_id, _audio_file = _seed_exportable_audio_episode(

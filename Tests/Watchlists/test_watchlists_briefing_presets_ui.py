@@ -54,7 +54,7 @@ from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 # the UI job runs `Tests/UI` plus `Tests -m ui --ignore=Tests/UI`, so an
 # unmarked test in `Tests/Watchlists` is collected by nothing (matches
 # `test_watchlists_artifacts_pane.py`'s own header note).
-pytestmark = pytest.mark.ui
+pytestmark = [pytest.mark.ui, pytest.mark.bootstrap_profile]
 
 
 def _db(tmp_path) -> SubscriptionsDB:
