@@ -50,16 +50,15 @@ def _count_calls(*targets: tuple[str, object]):
     mon = sys.monitoring
     tool = next(i for i in range(1, 6) if mon.get_tool(i) is None)
     mon.use_tool_id(tool, "same-call-dedup-test")
-
-    def on_start(code, _offset):
-        label = by_code.get(code)
-        if label is not None:
-            counts[label] += 1
-
-    mon.register_callback(tool, mon.events.PY_START, on_start)
-    for code in by_code:
-        mon.set_local_events(tool, code, mon.events.PY_START)
     try:
+        def on_start(code, _offset):
+            label = by_code.get(code)
+            if label is not None:
+                counts[label] += 1
+
+        mon.register_callback(tool, mon.events.PY_START, on_start)
+        for code in by_code:
+            mon.set_local_events(tool, code, mon.events.PY_START)
         yield counts
     finally:
         for code in by_code:
@@ -376,8 +375,12 @@ def test_fast_path_matches_original_route_for_admission_scenarios(
 
 
 def _write_private(path, text="{}"):
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as handle:
+    from tldw_chatbook.Utils import platform_files
+
+    fd = platform_files.os.open(
+        path, platform_files.os.O_WRONLY | platform_files.os.O_CREAT | platform_files.os.O_EXCL, 0o600
+    )
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(text)
 
 
@@ -421,10 +424,11 @@ def test_fast_path_refuses_damaged_control_evidence_like_original_route(
         assert outcomes(lease) == ((True,) * 3, (True,) * 3, True)
         damaged = apply_damage()
         try:
-            fast = outcomes(lease)
-            with monkeypatch.context() as patched:
-                _force_fallback(patched)
-                fallback = outcomes(lease)
+            with storage.fresh_observation():
+                fast = outcomes(lease)
+                with monkeypatch.context() as patched:
+                    _force_fallback(patched)
+                    fallback = outcomes(lease)
         finally:
             damaged.unlink()
 
@@ -569,3 +573,110 @@ def test_execution_scopes_do_not_exhaust_single_use_owner_iterables(
     ) as allowed:
         assert allowed is True
 
+
+def test_execution_scope_refuses_selector_switch_between_entry_and_context(
+    local_scope, tmp_path, monkeypatch
+):
+    """Fast path preserves the entry selector across lease validation like fallback."""
+    root, selected, data, _ = local_scope
+    bind_profile(root, selected, ("profile",), root / "admission")
+    target = data / "agents.json"
+    other_selector = tmp_path / "other-config.toml"
+    other_selector.write_text("", encoding="utf-8")
+
+    with storage.acquire_storage(target) as lease:
+        def run_with_switch(*, use_fallback: bool) -> bool:
+            calls = 0
+
+            def switching_selector():
+                nonlocal calls
+                calls += 1
+                # First call is at execution_scope entry; switch before context check.
+                return selected if calls == 1 else other_selector
+
+            with monkeypatch.context() as patched:
+                if use_fallback:
+                    _force_fallback(patched)
+                patched.setattr(bootstrap, "effective_config_path", switching_selector)
+                with activation.execution_scope(
+                    _DIFF_OWNERS, target, retained=lease
+                ) as allowed:
+                    return allowed
+
+        fast_allowed = run_with_switch(use_fallback=False)
+        fallback_allowed = run_with_switch(use_fallback=True)
+    assert fast_allowed is False
+    assert fallback_allowed is False
+
+
+def test_visual_identity_files_batches_and_refuses_outside_scope_and_live_pause(
+    local_scope, tmp_path, monkeypatch
+):
+    """visual_identity_participants.files mirrors multi-path batching and refusal gates."""
+    import tldw_chatbook.Character_Chat.visual_identity  # noqa: F401
+    from tldw_chatbook.Backup_Recovery import visual_identity_participants
+
+    root, selected, data, authority = local_scope
+    bind_profile(root, selected, ("profile",), root / "admission")
+    monkeypatch.setattr(
+        visual_identity_participants,
+        "_check_producer",
+        lambda _frame: ("publication", "publish_visual_identity"),
+    )
+    dirs = (data, data / "visual_identity")
+    files = tuple(data / "visual_identity" / f"v{i}.png" for i in range(6))
+
+    with _count_calls(
+        ("acquire_storage", storage.acquire_storage),
+        ("pause_requested", Admission.pause_requested),
+    ) as counts:
+        with visual_identity_participants.files(None, files, dirs, writing=files):
+            pass
+    assert counts["acquire_storage"] == 1
+    assert counts["pause_requested"] == 1
+
+    # Empty path batch still acquires the default (None,) hold once.
+    with _count_calls(
+        ("acquire_storage", storage.acquire_storage),
+    ) as empty_counts:
+        with visual_identity_participants.files(None, (), ()):
+            pass
+    assert empty_counts["acquire_storage"] == 1
+
+    inside = data / "inside-vi.png"
+    outside = tmp_path / "outside-vi" / "escape.png"
+    outside.parent.mkdir(mode=0o700)
+    with pytest.raises(bootstrap.RecoveryRequired):
+        with visual_identity_participants.files(None, (inside, outside), (data,)):
+            pass
+
+    with storage.acquire_storage(inside) as lease:
+        hold = storage._holds[lease._key]
+        cancelled = threading.Event()
+        entered = threading.Event()
+
+        def request_maintenance():
+            try:
+                with authority.maintenance(hold.names, 5, cancel=cancelled):
+                    entered.set()
+            except AdmissionCancelled:
+                pass
+
+        worker = threading.Thread(target=request_maintenance)
+        worker.start()
+        try:
+            deadline = time.monotonic() + 3.0
+            while not hold.authority.pause_requested(hold.names):
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            with pytest.raises(
+                bootstrap.RecoveryRequired, match="storage_locally_paused"
+            ):
+                with visual_identity_participants.files(
+                    None, (inside, data / "second-vi.png"), (data,)
+                ):
+                    pass
+        finally:
+            cancelled.set()
+            worker.join(5)
+        assert not entered.is_set()

@@ -284,6 +284,8 @@ class _RootSnapshot:
 
 def _check_execution_scopes(
     checks: Sequence[tuple[tuple[str, ...], Path | None, StorageLease]],
+    *,
+    selected: Path | None = None,
 ) -> bool:
     """Validate one call's retained execution scopes with one fresh read per root.
 
@@ -296,6 +298,8 @@ def _check_execution_scopes(
 
     Args:
         checks: ``(owners, path, retained_lease)`` triples, all leases live.
+        selected: Optional config selector captured at entry by the caller;
+            defaults to ``bootstrap.effective_config_path()``.
 
     Returns:
         True only when every check is admitted; False on any refusal or on the
@@ -304,7 +308,8 @@ def _check_execution_scopes(
     from .storage_admission import StorageLease
 
     try:
-        selected = bootstrap.effective_config_path()
+        if selected is None:
+            selected = bootstrap.effective_config_path()
         selected_lexical = lexical_path(selected)
         snapshots: dict[Path, _RootSnapshot] = {}
         verified_owners: set[tuple[Path, tuple[str, ...] | None, str]] = set()
@@ -384,9 +389,8 @@ def execution_scope(
         if type(lease) is not StorageLease:
             raise ValueError("execution_lease_invalid")
         if _execution_scope_readers_stock():
-            allowed = (
-                selected == bootstrap.effective_config_path()
-                and _check_execution_scopes(((owners, path, lease),))
+            allowed = _check_execution_scopes(
+                ((owners, path, lease),), selected=selected
             )
         else:
             root, names = lease.execution_context(path)
