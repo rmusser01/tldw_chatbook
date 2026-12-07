@@ -4,7 +4,7 @@ import builtins
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 
 import pytest
 
@@ -32,6 +32,110 @@ def _replacement_plan(*, local_snapshot=None):
         target_fingerprint="reviewed-target",
         local_snapshot=local_snapshot,
     )
+
+
+class _ServiceDouble:
+    """I/O-free stand-in for RecoveryService; does not inherit the real methods.
+
+    Holds the defaults for the surface BackupRestoreScreen and the CLI restore
+    path read. Any other name fails loudly, so a new service call shows up here
+    once (see test_service_double_matches_real_surface for the pin).
+    """
+
+    @staticmethod
+    def issue_code(error, *, kind=""):
+        from tldw_chatbook.Backup_Recovery.recovery_service import issue_code
+
+        return issue_code(error, kind=kind)
+
+    @staticmethod
+    def issue_message(code):
+        from tldw_chatbook.Backup_Recovery.recovery_service import issue_message
+
+        return issue_message(code)
+
+    def summary(self, operation_id):
+        # The real shape (RecoveryService.summary) with nothing in it.
+        return MappingProxyType(
+            {
+                "format_version": 1,
+                "data_groups": (),
+                "group_scope": None,
+                "setup_group_ids": (),
+                "producer_version": "",
+                "captured_at": "",
+                "profile_ids": (),
+                "consistency": "",
+                "credential_policy": "",
+                "file_count": 0,
+                "payload_bytes": 0,
+                "owners": (),
+                "owner_labels": (),
+                "dependency_groups": (),
+                "required_capabilities": (),
+                "exclusions": (),
+                "report": (),
+                "roots": (),
+                "destination_slots": (),
+                "setup_destination_required": False,
+                "archive_verified": True,
+            }
+        )
+
+    def current(self):
+        return None
+
+    def current_requirements(self):
+        return MappingProxyType(
+            {
+                "config": "",
+                "operation_id": None,
+                "generation": None,
+                "required_owners": None,
+                "pending_owners": None,
+                "requirements_checked": False,
+                "needs_setup": None,
+                "status": "no_verified_generation",
+            }
+        )
+
+    def pending_operations(self):
+        return ()
+
+    def recovery_copies(self):
+        return ()
+
+    def profiles(self):
+        return ()
+
+    def __getattr__(self, name):
+        raise AttributeError(f"RecoveryService double has no {name!r}")
+
+
+def test_service_double_matches_real_surface():
+    """A default the double invents, or one whose signature drifted, fails here."""
+    import inspect
+
+    from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
+
+    def shape(function, skip):
+        # Names, kinds and defaults; annotations are not part of the contract.
+        return [
+            (p.name, p.kind, p.default)
+            for p in list(inspect.signature(function).parameters.values())[skip:]
+        ]
+
+    for name, member in vars(_ServiceDouble).items():
+        if name.startswith("_"):
+            continue
+        assert hasattr(RecoveryService, name), f"{name} is not on RecoveryService"
+        real_member = inspect.getattr_static(RecoveryService, name)
+        assert isinstance(member, staticmethod) == isinstance(
+            real_member, staticmethod
+        ), name
+        skip = 0 if isinstance(member, staticmethod) else 1
+        mine = shape(getattr(_ServiceDouble, name), skip)
+        assert mine == shape(getattr(RecoveryService, name), skip), name
 
 
 def test_unavailable_complete_backup_refuses_before_worker_allocation(
@@ -205,6 +309,7 @@ def test_capability_wrappers_select_actual_write_and_authority_roots(
 ):
     """Omitting a participating root would leave that volume outside the decision."""
     from tldw_chatbook.Backup_Recovery import bootstrap, qualification
+    from tldw_chatbook.Backup_Recovery.models import Inventory
     from tldw_chatbook.Backup_Recovery.service_storage import work_root
 
     captured = []
@@ -242,7 +347,7 @@ def test_capability_wrappers_select_actual_write_and_authority_roots(
 
     plan = replace(
         _replacement_plan(),
-        target=SimpleNamespace(),
+        target=Inventory((), True, "reviewed-target", ()),
         destinations=(("root", tmp_path / "image" / "destination"),),
         restore=(("file", tmp_path / "image" / "destination" / "file"),),
         retire=(("old", tmp_path / "host" / "old"),),
@@ -458,7 +563,7 @@ def test_cli_replacement_refuses_before_confirmation_and_new_password(monkeypatc
 
     plan = _replacement_plan()
 
-    class Service:
+    class Service(_ServiceDouble):
         def preview_backup(self, *_args, **_kwargs):
             return SimpleNamespace()
 
@@ -469,15 +574,14 @@ def test_cli_replacement_refuses_before_confirmation_and_new_password(monkeypatc
             assert candidate is plan
             return False, "release_capability_unavailable"
 
-    args = SimpleNamespace(
-        archive=None,
-        ask_password=False,
-        mode="replace",
-        target_config=Path("/target/config.toml"),
-        destination=(),
-        profile_name=(),
-        acknowledge_credential_issue=(),
-        safety_scope=(),
+    args = launcher._parser().parse_args(
+        [
+            "restore",
+            "archive.zip",
+            "--replace",
+            "--target-config",
+            "/target/config.toml",
+        ]
     )
     monkeypatch.setattr(launcher, "_inspect", lambda *_a, **_k: "inspection")
     monkeypatch.setattr(
@@ -501,13 +605,7 @@ async def test_ui_displays_backup_availability_separately_and_disables_create():
     from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
     from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
 
-    class Service:
-        issue_code = staticmethod(lambda error: str(error))
-
-        def current(self):
-            return None
-
-    screen = BackupRestoreScreen(Service(), config_paths=("/profile/config.toml",))
+    screen = BackupRestoreScreen(_ServiceDouble(), config_paths=("/profile/config.toml",))
 
     class Harness(App):
         def on_mount(self):
@@ -554,12 +652,7 @@ async def test_ui_replacement_and_later_refuse_before_reading_new_passwords(
     from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
     from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
 
-    class Service:
-        issue_code = staticmethod(lambda error: str(error))
-
-        def current(self):
-            return None
-
+    class Service(_ServiceDouble):
         def start_restore(self, *_args, **_kwargs):
             pytest.fail("unavailable replacement reached the service")
 
@@ -600,13 +693,7 @@ async def test_ui_invalidates_stale_availability_decisions():
     from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
     from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
 
-    class Service:
-        issue_code = staticmethod(lambda error: str(error))
-
-        def current(self):
-            return None
-
-    screen = BackupRestoreScreen(Service())
+    screen = BackupRestoreScreen(_ServiceDouble())
 
     class Harness(App):
         def on_mount(self):
@@ -637,12 +724,7 @@ async def test_ui_starts_new_operations_off_the_ui_thread(monkeypatch):
     calls = []
     reached = {name: threading.Event() for name in ("backup", "restore", "rollback")}
 
-    class Service:
-        issue_code = staticmethod(lambda error: str(error))
-
-        def current(self):
-            return None
-
+    class Service(_ServiceDouble):
         def start_backup(self, *_args, **_kwargs):
             calls.append(("backup", threading.get_ident()))
             reached["backup"].set()
@@ -727,9 +809,7 @@ async def test_ui_password_clear_preserves_only_current_worker_association(
         "result": {},
     }
 
-    class Service:
-        issue_code = staticmethod(lambda error: str(error))
-
+    class Service(_ServiceDouble):
         def current(self):
             return terminal if returned.is_set() else None
 
@@ -810,9 +890,7 @@ async def test_ui_replacement_password_clear_preserves_only_current_worker_assoc
         "result": {},
     }
 
-    class Service:
-        issue_code = staticmethod(lambda error: str(error))
-
+    class Service(_ServiceDouble):
         def current(self):
             return terminal if returned.is_set() else None
 
@@ -875,12 +953,7 @@ async def test_ui_password_clear_preserves_current_worker_refusal_message():
     release = threading.Event()
     refused = threading.Event()
 
-    class Service:
-        issue_code = staticmethod(lambda error: str(error))
-
-        def current(self):
-            return None
-
+    class Service(_ServiceDouble):
         def start_backup(self, *_args, **_kwargs):
             assert release.wait(5)
             refused.set()
