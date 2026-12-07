@@ -1847,6 +1847,7 @@ async def test_a_clicked_pane_grip_keeps_focus_when_a_late_page_has_no_row(
                 lambda: _media_panes_drawn(screen),
                 message="The Media panes were never drawn at their applied layout.",
             )
+            await _until_hittable(screen, pilot, f"#{grip}")
             assert await pilot.click(f"#{grip}"), "The click did not land on the grip."
             await pilot.pause()
             assert getattr(screen.focused, "id", None) == grip, repr(screen.focused)
