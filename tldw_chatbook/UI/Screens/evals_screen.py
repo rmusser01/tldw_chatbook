@@ -2700,15 +2700,15 @@ class EvalsScreen(LabScreen):
             # comes from the stored bench.
             config = replace(config, depth=self._skill_eval_depth)
             if config.subject_kind == "directory":
-                subject = subject_from_directory(config.subject_ref)
+                subject = await asyncio.to_thread(subject_from_directory, config.subject_ref)
             else:
-                # The same store-dir resolution app.py's own local skills
-                # stack uses (app.py:8635 precedent, copied verbatim --
-                # see ``skill_eval_launch.store_skill_names``'s docstring).
+                # Same store-dir resolution as app.py (see skill_eval_launch.store_skill_names).
                 service = LocalSkillsService(
                     store_dir=default_local_skills_store_dir(get_user_data_dir())
                 )
                 subject = await subject_from_store(service, config.subject_ref)
+            if cancel_token.is_cancelled:
+                return
             generator = self._skill_eval_target(
                 db, self._skill_eval_generator_target_id
             )

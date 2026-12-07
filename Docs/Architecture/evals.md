@@ -22,6 +22,8 @@ This document describes the benchmarking stack: the orchestrator/runner split, t
 
 In-tree reference docs: `Evals/EVALS_SYSTEM_REFERENCE.md`, `Evals/DEVELOPER_GUIDE.md`. DB path: `config.get_evals_db_path()` (profile-aware).
 
+A skill-evaluation report compares with the nearest older report from the same bench. The detail counts stored artifacts by run and reads their display rows as the user expands them. Completed directory snapshots enter the run only if the launch is still active.
+
 ## Configuration and recovery ownership
 
 The default `EvalConfigLoader` reads `Evals/config/eval_config.yaml` as shipped application data and merges sparse `eval_overrides.yaml` beside the effective `config.toml`. `_default_config_path()` selects the package resource; `_override_config_path()` selects the private file through the CLI configuration path policy. Package defaults never enter the private mutable-file lifecycle.

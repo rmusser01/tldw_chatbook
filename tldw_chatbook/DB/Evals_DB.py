@@ -1623,7 +1623,8 @@ class EvalsDB:
             return None
 
     def list_models(
-        self, provider: str = None, limit: int = 100, offset: int = 0
+        self, provider: str = None, limit: int = 100, offset: int = 0,
+        *, providers: Sequence[str] | None = None,
     ) -> List[Dict[str, Any]]:
         """List evaluation models with optional provider filtering."""
         with self.connection() as conn:
@@ -1633,6 +1634,14 @@ class EvalsDB:
             if provider:
                 query += " AND provider = ?"
                 params.append(provider)
+
+            if providers is not None:
+                normalized = tuple(key.lower() for key in providers)
+                if not normalized:
+                    return []
+                placeholders = ", ".join("?" for _ in normalized)
+                query += f" AND lower(provider) IN ({placeholders})"
+                params.extend(normalized)
 
             query += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
             params.extend([limit, offset])
@@ -1915,6 +1924,47 @@ class EvalsDB:
                 runs.append(run)
 
             return runs
+
+    def previous_skill_eval_report(self, task_id: str, group_id: str) -> Optional[dict]:
+        """Return the nearest older group's saved report, ordering timestamp ties by group ID."""
+        with self.connection() as conn:
+            row = conn.execute(
+                """
+                WITH groups AS (
+                    SELECT run_group_id AS id, MAX(created_at) AS latest
+                    FROM eval_runs
+                    WHERE task_id = ? AND deleted_at IS NULL AND run_group_id <> ''
+                    GROUP BY run_group_id
+                )
+                SELECT json_extract(r.config_overrides, '$.skill_eval_report')
+                FROM groups AS candidate
+                JOIN groups AS current ON current.id = ?
+                JOIN eval_runs AS r ON r.run_group_id = candidate.id AND r.task_id = ?
+                WHERE (candidate.latest, candidate.id) < (current.latest, current.id)
+                  AND r.deleted_at IS NULL
+                  AND json_type(CASE WHEN json_valid(r.config_overrides) THEN r.config_overrides END,
+                                '$.skill_eval_report') = 'object'
+                ORDER BY candidate.latest DESC, candidate.id DESC, r.created_at DESC, r.rowid ASC
+                LIMIT 1
+                """,
+                (task_id, group_id, task_id),
+            ).fetchone()
+        return json.loads(row[0]) if row is not None else None
+
+    def run_group_artifact_counts(self, group_id: str) -> list[tuple[str, int]]:
+        """Count artifacts by run in the detail view's newest-run-first display order."""
+        with self.connection() as conn:
+            return [
+                (row[0], row[1]) for row in conn.execute(
+                    """
+                    SELECT r.id, (SELECT COUNT(*) FROM eval_results e WHERE e.run_id = r.id)
+                    FROM eval_runs r
+                    WHERE r.run_group_id = ? AND r.deleted_at IS NULL
+                    ORDER BY r.created_at DESC, r.rowid ASC
+                    """,
+                    (group_id,),
+                )
+            ]
 
     # --- Results Management ---
 
