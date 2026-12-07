@@ -237,6 +237,8 @@ _UNJUDGED_SPAWNS = {
     ): 1,
     ("Tests/Canvas/browser/test_canvas_process_restart.py", "start"): 1,
     ("Tests/Character_Chat/test_visual_identity_pil_lazy.py", "_run_phase"): 1,
+    # TASK-44720's CLI test: `profile` builds the env (HOME, USERPROFILE, XDG
+    # dirs, null keyring pin).
     ("Tests/Local_Ingestion/test_mass_ingest_cli.py", "run"): 1,
     (
         "Tests/Notes/test_file_notes_git_push_service.py",
