@@ -45,6 +45,8 @@
     background: $ds-input-focus-bg;
     color: $ds-action-focus;
     text-style: bold;
+    border-left: thick $ds-active-fg;
+    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
     outline: none;
 }
 
@@ -216,6 +218,9 @@
     background: $ds-focus-bg;
     color: $ds-focus-fg;
     text-style: bold;
+    border-left: thick $ds-active-fg;
+    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+    outline: none;
 }
 
 #library-collections-page-stale,
@@ -316,7 +321,6 @@
     background: $ds-input-focus-bg;
     color: $ds-action-focus;
     text-style: bold;
-    outline: none;
 }
 
 #library-collections-summarize,
@@ -365,7 +369,6 @@
     background: $ds-input-focus-bg;
     color: $ds-action-focus;
     text-style: bold;
-    outline: none;
 }
 
 #library-collections-action-status,

@@ -804,7 +804,9 @@ $ds-approval-compact-body-height: 6;
 Button.library-canvas-action:disabled,
 Button.library-source-action:disabled,
 #library-collections-work Button:disabled,
-#library-collections-canvas Button:disabled,
+#library-collections-items Button:disabled,
+#library-collections-scopes Button:disabled,
+#library-conversations-canvas Button:disabled,
 #library-search-rag-panel Button:disabled,
 #library-artifacts-reader-shell Button:disabled,
 #library-conversation-reader Button:disabled,
@@ -837,7 +839,8 @@ Button.library-canvas-action:focus {
    surfaces whose action buttons do not inherit .library-canvas-action, using
    AA-pinned $ds-active-fg so edges clear 3:1 on all 70+ registered themes. */
 #library-collections-work Button:focus,
-#library-collections-canvas Button:focus,
+#library-collections-items Button:focus,
+#library-conversations-canvas Button:focus,
 #library-search-rag-panel Button:focus,
 #library-artifacts-reader-shell Button:focus,
 #library-conversation-reader Button:focus,
@@ -848,7 +851,8 @@ Button.library-canvas-action:focus {
 }
 
 #library-skills-canvas Button.library-skill-row:focus,
-#library-collections-canvas Button.library-collections-scope-row:focus,
+#library-collections-items Button.library-collections-item-row:focus,
+#library-conversations-canvas Button.library-conversation-row:focus,
 #library-artifacts-reader-shell Button.library-adaptive-reader-grip:focus {
     outline: none;
 }
@@ -1603,6 +1607,8 @@ with stray left-edge border fragments), and padding 0 1 so the full
     background: $ds-input-focus-bg;
     color: $ds-action-focus;
     text-style: bold;
+    border-left: thick $ds-active-fg;
+    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
     outline: none;
 }
 
@@ -1774,6 +1780,9 @@ with stray left-edge border fragments), and padding 0 1 so the full
     background: $ds-focus-bg;
     color: $ds-focus-fg;
     text-style: bold;
+    border-left: thick $ds-active-fg;
+    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+    outline: none;
 }
 
 #library-collections-page-stale,
@@ -1869,7 +1878,6 @@ with stray left-edge border fragments), and padding 0 1 so the full
     background: $ds-input-focus-bg;
     color: $ds-action-focus;
     text-style: bold;
-    outline: none;
 }
 
 #library-collections-summarize,
@@ -1918,7 +1926,6 @@ with stray left-edge border fragments), and padding 0 1 so the full
     background: $ds-input-focus-bg;
     color: $ds-action-focus;
     text-style: bold;
-    outline: none;
 }
 
 #library-collections-action-status,

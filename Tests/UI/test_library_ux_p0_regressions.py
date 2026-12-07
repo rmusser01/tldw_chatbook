@@ -515,3 +515,98 @@ def test_skill_work_pane_restore_workflow_focus_covers_overview_mode() -> None:
     )
     LibrarySkillWorkPane.restore_workflow_focus(pane)
     assert focused_targets == ["#library-skill-mode-overview"]
+
+
+@pytest.mark.asyncio
+async def test_lib07_collections_and_conversations_mounted_focus_and_disabled_css() -> (
+    None
+):
+    """LIB-07: Collections and Conversations cascade keeps non-colour focus & legible disabled."""
+    from textual.containers import Vertical
+
+    class _LibraryCascadeApp(App[None]):
+        CSS_PATH = [
+            str(REPO_ROOT / "tldw_chatbook/css/tldw_cli_modular.tcss"),
+            str(REPO_ROOT / "tldw_chatbook/css/screen_agentic_library.tcss"),
+        ]
+
+        def compose(self) -> ComposeResult:
+            with Vertical(id="library-collections-scopes"):
+                yield Button(
+                    "All items",
+                    id="scope-btn",
+                    classes="library-collections-scope-row",
+                )
+                yield Button(
+                    "Disabled scope",
+                    id="scope-disabled",
+                    classes="library-collections-scope-row",
+                    disabled=True,
+                )
+            with Vertical(id="library-collections-items"):
+                with Horizontal(id="library-collections-items-toolbar"):
+                    yield Button("Filters", id="collections-items-action")
+                    yield Button(
+                        "Disabled filter",
+                        id="collections-items-disabled",
+                        disabled=True,
+                    )
+                yield Button(
+                    "Saved article",
+                    id="collections-item-row",
+                    classes="library-collections-item-row",
+                )
+            with Vertical(id="library-collections-work"):
+                with Horizontal(id="library-collections-primary-toolbar"):
+                    yield Button("Summarize", id="collections-work-action")
+            with Vertical(id="library-conversations-canvas"):
+                yield Button(
+                    "Archive selected",
+                    id="library-conversations-archive-selected",
+                )
+                yield Button(
+                    "Restore selected",
+                    id="library-conversations-restore-selected",
+                    disabled=True,
+                )
+
+    app = _LibraryCascadeApp()
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        for btn_id in (
+            "#collections-items-action",
+            "#collections-work-action",
+            "#library-conversations-archive-selected",
+        ):
+            btn = app.query_one(btn_id, Button)
+            btn.focus()
+            await pilot.pause()
+            assert btn.styles.outline_left[0] == "heavy", (
+                btn_id,
+                btn.styles.outline_left,
+            )
+            assert btn.styles.outline_right[0] == "heavy", (
+                btn_id,
+                btn.styles.outline_right,
+            )
+
+        for row_id in ("#scope-btn", "#collections-item-row"):
+            row = app.query_one(row_id, Button)
+            row.focus()
+            await pilot.pause()
+            assert row.styles.border_left[0] == "thick", (
+                row_id,
+                row.styles.border_left,
+            )
+
+        for disabled_id in (
+            "#scope-disabled",
+            "#collections-items-disabled",
+            "#library-conversations-restore-selected",
+        ):
+            btn = app.query_one(disabled_id, Button)
+            assert btn.styles.opacity == 1.0, (disabled_id, btn.styles.opacity)
+            assert btn.styles.text_opacity == 1.0, (
+                disabled_id,
+                btn.styles.text_opacity,
+            )
