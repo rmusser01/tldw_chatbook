@@ -11,7 +11,9 @@ ceil(N / 256) links. A template database is copied with the SQLite backup API
 before each run; a fresh service prepares the send and then binds it, warm, as
 the runtime does. The bind call is timed with ``perf_counter`` and
 ``thread_time`` after ``gc.collect()``, with load1 before and after. Wrappers
-time each ``_validate_replacement_range`` pass and its lineage reads.
+time each ``_validate_replacement_range`` pass and its lineage reads, and every
+replacement-row insert (``append_surface_replacement``, where the
+replacement lineage trigger runs; TASK-42130).
 
 Environment (all optional except the opt-in flag):
   TLDW_TRACE_CHAIN_BINDING_ROWS          comma list of N (default "1999")
@@ -68,11 +70,13 @@ class _Passes:
     reads_cpu: float = 0.0
     rows_read: int = 0
     passes: list[tuple[float, float, float, float]] = field(default_factory=list)
+    inserts: list[tuple[float, float]] = field(default_factory=list)
 
 
 def _instrument(monkeypatch: pytest.MonkeyPatch, timing: _Passes) -> None:
     real_validate = ConsoleTraceService._validate_replacement_range
     real_read = ConsoleTraceRepository.read_lineage_surface_nodes
+    real_insert = ConsoleTraceRepository.append_surface_replacement
 
     def validate(self, *args, **kwargs):
         if not timing.active:
@@ -103,8 +107,20 @@ def _instrument(monkeypatch: pytest.MonkeyPatch, timing: _Passes) -> None:
         timing.rows_read += len(rows)
         return rows
 
+    def insert(self, *args, **kwargs):
+        if not timing.active:
+            return real_insert(self, *args, **kwargs)
+        wall, cpu = time.perf_counter(), time.thread_time()
+        try:
+            return real_insert(self, *args, **kwargs)
+        finally:
+            timing.inserts.append(
+                (time.perf_counter() - wall, time.thread_time() - cpu)
+            )
+
     monkeypatch.setattr(ConsoleTraceService, "_validate_replacement_range", validate)
     monkeypatch.setattr(ConsoleTraceRepository, "read_lineage_surface_nodes", read)
+    monkeypatch.setattr(ConsoleTraceRepository, "append_surface_replacement", insert)
 
 
 def _template(tmp_path, monkeypatch, rows_n: int):
@@ -152,6 +168,7 @@ def _bind_once(tmp_path, template, chat, incoming, current, timing, label):
             chat, incoming, current, service=service
         )
         timing.passes.clear()
+        timing.inserts.clear()
         timing.rows_read = 0
         timing.active = True
         gc.collect()
@@ -170,6 +187,9 @@ def _bind_once(tmp_path, template, chat, incoming, current, timing, label):
             "validate_cpu_ms": [item[1] * 1000 for item in timing.passes],
             "validate_reads_cpu_ms": [item[3] * 1000 for item in timing.passes],
             "rows_read": timing.rows_read,
+            "replacement_inserts": len(timing.inserts),
+            "insert_wall_ms": sum(item[0] for item in timing.inserts) * 1000,
+            "insert_cpu_ms": sum(item[1] for item in timing.inserts) * 1000,
         }
     finally:
         timing.active = False
@@ -205,6 +225,7 @@ def test_console_trace_chain_binding_benchmark(tmp_path, monkeypatch):
         ]
         cpu = [result["bind_cpu_ms"] for result in results]
         validation = [sum(result["validate_cpu_ms"]) for result in results]
+        inserts = [result["insert_cpu_ms"] for result in results]
         summary = {
             "rows": rows_n,
             "links": results[0]["links"],
@@ -224,6 +245,14 @@ def test_console_trace_chain_binding_benchmark(tmp_path, monkeypatch):
                 spent / total for spent, total in zip(validation, cpu, strict=True)
             ),
             "validation_passes": len(results[0]["validate_cpu_ms"]),
+            "replacement_inserts": results[0]["replacement_inserts"],
+            "insert_wall_ms_median": statistics.median(
+                result["insert_wall_ms"] for result in results
+            ),
+            "insert_cpu_ms_median": statistics.median(inserts),
+            "insert_share_median": statistics.median(
+                spent / total for spent, total in zip(inserts, cpu, strict=True)
+            ),
             "rows_read": results[0]["rows_read"],
             "results": results,
         }

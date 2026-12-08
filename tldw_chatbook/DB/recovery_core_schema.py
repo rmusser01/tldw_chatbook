@@ -1352,13 +1352,50 @@ CHACHANOTES_V90_SCHEMAS = tuple(
     tuple(sorted(schema + CHACHANOTES_V90_ADDITIONS, key=_installed_schema_order))
     for schema in CHACHANOTES_V89_SCHEMAS
 )
-CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V90_SCHEMAS[1]
+CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL = (
+    "UPDATE db_schema_version SET version=90 WHERE schema_name='rag_char_chat_schema' AND version=89",
+)
+
+
+# TASK-42130: v91 rewrites the replacement lineage trigger to decide lineage
+# from stored sequences (chachanotes_v90_to_v91_replacement_lineage_by_sequence.sql)
+# and recreates the replacement owner guard unchanged after it, so the guard
+# still fires first. Only the lineage trigger's text changes in each catalog;
+# v90 stays historical.
+CHACHANOTES_V91_LINEAGE_TRIGGER = "CREATE TRIGGER console_trace_surface_replacements_lineage\nBEFORE INSERT ON console_trace_surface_replacements\nWHEN NOT EXISTS (\n  WITH RECURSIVE\n  inherited_lineage(segment_id, through_sequence) AS (\n    SELECT node.segment_id, node.sequence\n      FROM console_trace_segments AS segment\n      JOIN console_trace_surface_nodes AS node\n        ON node.node_id = segment.inherited_surface_head_id\n     WHERE segment.segment_id = NEW.segment_id\n    UNION ALL\n    SELECT head.segment_id, head.sequence\n      FROM inherited_lineage AS level\n      JOIN console_trace_segments AS segment\n        ON segment.segment_id = level.segment_id\n      JOIN console_trace_surface_nodes AS head\n        ON head.node_id = segment.inherited_surface_head_id\n     WHERE head.sequence < level.through_sequence\n  ),\n  predecessor_lineage(segment_id, through_sequence) AS (\n    SELECT node.segment_id, node.sequence\n      FROM console_trace_surface_nodes AS node\n     WHERE node.node_id = NEW.predecessor_head_id\n    UNION ALL\n    SELECT head.segment_id, head.sequence\n      FROM predecessor_lineage AS level\n      JOIN console_trace_segments AS segment\n        ON segment.segment_id = level.segment_id\n      JOIN console_trace_surface_nodes AS head\n        ON head.node_id = segment.inherited_surface_head_id\n     WHERE head.sequence < level.through_sequence\n  ),\n  replacement_lineage(segment_id, through_sequence) AS (\n    SELECT node.segment_id, node.sequence\n      FROM console_trace_surface_nodes AS node\n     WHERE node.node_id = NEW.replacement_node_id\n    UNION ALL\n    SELECT head.segment_id, head.sequence\n      FROM replacement_lineage AS level\n      JOIN console_trace_segments AS segment\n        ON segment.segment_id = level.segment_id\n      JOIN console_trace_surface_nodes AS head\n        ON head.node_id = segment.inherited_surface_head_id\n     WHERE head.sequence < level.through_sequence\n  )\n  SELECT 1\n    FROM console_trace_segments AS segment\n    JOIN console_trace_surface_nodes AS predecessor_head\n      ON predecessor_head.node_id = NEW.predecessor_head_id\n    JOIN console_trace_surface_nodes AS replacement\n      ON replacement.node_id = NEW.replacement_node_id\n    JOIN console_trace_surface_nodes AS range_start\n      ON range_start.node_id = NEW.start_node_id\n    JOIN console_trace_surface_nodes AS range_end\n      ON range_end.node_id = NEW.end_node_id\n   WHERE segment.segment_id = NEW.segment_id\n     AND (\n       (segment.parent_segment_id IS NULL AND\n        predecessor_head.segment_id = NEW.segment_id) OR\n       (segment.parent_segment_id IS NOT NULL AND (\n         (predecessor_head.segment_id = NEW.segment_id AND EXISTS (\n           SELECT 1\n             FROM predecessor_lineage AS level\n             JOIN console_trace_surface_nodes AS inherited_head\n               ON inherited_head.node_id = segment.inherited_surface_head_id\n            WHERE level.segment_id = inherited_head.segment_id\n              AND level.through_sequence >= inherited_head.sequence\n         )) OR\n         EXISTS (\n           SELECT 1 FROM inherited_lineage AS level\n            WHERE level.segment_id = predecessor_head.segment_id\n              AND level.through_sequence >= predecessor_head.sequence\n         )\n       ))\n     )\n     AND replacement.segment_id = NEW.segment_id\n     AND replacement.node_id <> predecessor_head.node_id\n     AND EXISTS (\n       SELECT 1 FROM predecessor_lineage AS level\n        WHERE level.segment_id = range_start.segment_id\n          AND level.through_sequence >= range_start.sequence\n     )\n     AND EXISTS (\n       SELECT 1 FROM predecessor_lineage AS level\n        WHERE level.segment_id = range_end.segment_id\n          AND level.through_sequence >= range_end.sequence\n     )\n     AND EXISTS (\n       SELECT 1 FROM replacement_lineage AS level\n        WHERE level.segment_id = predecessor_head.segment_id\n          AND level.through_sequence >= predecessor_head.sequence\n     )\n)\nBEGIN\n  SELECT RAISE(ABORT, 'surface replacement references must remain within lineage');\nEND"
+CHACHANOTES_V90_LINEAGE_TRIGGER = "CREATE TRIGGER console_trace_surface_replacements_lineage\nBEFORE INSERT ON console_trace_surface_replacements\nWHEN NOT EXISTS (\n  WITH RECURSIVE\n  inherited_chain(node_id, predecessor_node_id) AS (\n    SELECT node.node_id, node.predecessor_node_id\n      FROM console_trace_segments AS segment\n      JOIN console_trace_surface_nodes AS node\n        ON node.node_id = segment.inherited_surface_head_id\n     WHERE segment.segment_id = NEW.segment_id\n    UNION ALL\n    SELECT node.node_id, node.predecessor_node_id\n      FROM console_trace_surface_nodes AS node\n      JOIN inherited_chain AS successor\n        ON successor.predecessor_node_id = node.node_id\n  ),\n  predecessor_chain(node_id, predecessor_node_id) AS (\n    SELECT node.node_id, node.predecessor_node_id\n      FROM console_trace_surface_nodes AS node\n     WHERE node.node_id = NEW.predecessor_head_id\n    UNION ALL\n    SELECT node.node_id, node.predecessor_node_id\n      FROM console_trace_surface_nodes AS node\n      JOIN predecessor_chain AS successor\n        ON successor.predecessor_node_id = node.node_id\n  ),\n  replacement_chain(node_id, predecessor_node_id) AS (\n    SELECT node.node_id, node.predecessor_node_id\n      FROM console_trace_surface_nodes AS node\n     WHERE node.node_id = NEW.replacement_node_id\n    UNION ALL\n    SELECT node.node_id, node.predecessor_node_id\n      FROM console_trace_surface_nodes AS node\n      JOIN replacement_chain AS successor\n        ON successor.predecessor_node_id = node.node_id\n  )\n  SELECT 1\n    FROM console_trace_segments AS segment\n    JOIN console_trace_surface_nodes AS predecessor_head\n      ON predecessor_head.node_id = NEW.predecessor_head_id\n    JOIN console_trace_surface_nodes AS replacement\n      ON replacement.node_id = NEW.replacement_node_id\n   WHERE segment.segment_id = NEW.segment_id\n     AND (\n       (segment.parent_segment_id IS NULL AND\n        predecessor_head.segment_id = NEW.segment_id) OR\n       (segment.parent_segment_id IS NOT NULL AND (\n         (predecessor_head.segment_id = NEW.segment_id AND EXISTS (\n           SELECT 1 FROM predecessor_chain\n            WHERE node_id = segment.inherited_surface_head_id\n         )) OR\n         EXISTS (\n           SELECT 1 FROM inherited_chain\n            WHERE node_id = predecessor_head.node_id\n         )\n       ))\n     )\n     AND replacement.segment_id = NEW.segment_id\n     AND replacement.node_id <> predecessor_head.node_id\n     AND EXISTS (\n       SELECT 1 FROM predecessor_chain\n        WHERE node_id = NEW.start_node_id\n     )\n     AND EXISTS (\n       SELECT 1 FROM predecessor_chain\n        WHERE node_id = NEW.end_node_id\n     )\n     AND EXISTS (\n       SELECT 1 FROM replacement_chain\n        WHERE node_id = NEW.predecessor_head_id\n     )\n)\nBEGIN\n  SELECT RAISE(ABORT, 'surface replacement references must remain within lineage');\nEND"
+
+
+def _sequence_lineage_schema(schema):
+    """Replace the v56 lineage trigger, which every v90 catalog holds once."""
+
+    assert schema.count(CHACHANOTES_V90_LINEAGE_TRIGGER) == 1
+    return tuple(
+        CHACHANOTES_V91_LINEAGE_TRIGGER
+        if sql == CHACHANOTES_V90_LINEAGE_TRIGGER
+        else sql
+        for sql in schema
+    )
+
+
+CHACHANOTES_V91_SCHEMAS = tuple(
+    _sequence_lineage_schema(schema) for schema in CHACHANOTES_V90_SCHEMAS
+)
+#: Trigger name -> table for the restore sandbox's v90->v91 step, the only
+#: triggers it may drop and create.
+CHACHANOTES_V91_RECREATED_TRIGGERS = {
+    "console_trace_surface_replacements_lineage": "console_trace_surface_replacements",
+    "console_trace_surface_replacements_owner_guard": (
+        "console_trace_surface_replacements"
+    ),
+}
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V91_SCHEMAS[1]
 CORE_SCHEMAS = tuple(
-    (owner, 90, CHACHANOTES_V90_SCHEMAS[0])
+    (owner, 91, CHACHANOTES_V91_SCHEMAS[0])
     if owner == "db.chachanotes.primary"
     else (owner, version, sql)
     for owner, version, sql in CORE_SCHEMAS
 )
-CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL = (
-    "UPDATE db_schema_version SET version=90 WHERE schema_name='rag_char_chat_schema' AND version=89",
+CHACHANOTES_SEQUENCE_LINEAGE_V90_TO_V91_SQL = (
+    "UPDATE db_schema_version SET version=91 WHERE schema_name='rag_char_chat_schema' AND version=90",
 )

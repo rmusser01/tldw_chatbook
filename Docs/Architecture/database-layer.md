@@ -143,6 +143,35 @@ reservation, while accepted/completed/uncertain attempts retain links and charge
 The existing restart audit requires review and cannot recover ephemeral bundles.
 Source, report and grant bodies are never stored in this link.
 
+## Replacement lineage from stored sequences (TASK-42130)
+
+ChaChaNotes v91 installs
+`chachanotes_v90_to_v91_replacement_lineage_by_sequence.sql`. It rewrites
+`console_trace_surface_replacements_lineage`, which since v56 walked the
+predecessor chain node by node for every replacement row, so a chained
+replacement cost links x stored depth (about 38 s of write lock at the
+256-link cap). The rewritten trigger makes the same nine checks, but answers
+"is X on Y's chain" from X's stored segment and sequence and Y's segment
+lineage (one step per fork level), because the node triggers already fix each
+chain's shape: one node per segment sequence, each predecessor at sequence - 1
+in the same segment or the segment's inherited head, immutable rows, and
+foreign keys on every connection. On every state the schema admits, that is
+the lineage `ConsoleTraceRepository.read_lineage_surface_nodes` reads by; on a
+file where only the node guards were bypassed the two still agree. "Immutable"
+holds by convention against `INSERT OR REPLACE`, which fires neither the
+no-update nor the GC-gated delete triggers; no product code issues one on a
+trace table, and TASK-43080 tracks a guard. The owner guard is recreated
+unchanged after it, so it still fires first. No table, column or index
+changes.
+
+`Tests/DB/test_console_trace_replacement_lineage_refusals.py` pins every
+refusal on v90 and v91; `Tests/DB/test_chachanotes_v91_replacement_lineage_trigger.py`
+compares the two triggers' decisions row by row on a forked graph and on
+generated fork forests, counts the VM work of one row at depth 64 and 4,096,
+and upgrades a real v90 file. The restore sandbox admits only the drop and
+create of those two triggers, on their own table, during the v90-to-v91 step
+(`Tests/Backup_Recovery/test_lineage_trigger_sandbox.py`).
+
 ## Provider-call chains indexed by run_id (TASK-42857)
 
 ChaChaNotes v90 installs `chachanotes_v89_to_v90_trace_call_run_index.sql`,
