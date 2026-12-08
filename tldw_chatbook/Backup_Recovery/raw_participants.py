@@ -1628,6 +1628,7 @@ _PARENT_WALK_SOURCE = tuple(
     )
     for name, function in (
         ("runtime_operation", runtime_operation),
+        ("current_operation", current_operation),
         ("check", check),
         ("_check_parent_pins", _check_parent_pins),
         ("_source_custody_check", _source_custody_check),

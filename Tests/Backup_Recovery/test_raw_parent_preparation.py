@@ -882,7 +882,7 @@ def test_mutating_raw_current_operation_code_in_place_rejects_prepared_parent_wa
 ):
     """Mutating ``raw.current_operation.__code__`` in place fails parent-walk provenance."""
     selected = configured_source._get_effective_config_path()
-    with raw.scope(configured_source, "config", writing=True) as operation:
+    with raw.scope(configured_source, "config", writing=True):
         with private._prepared_parent_walk(selected, None, None) as (
             open_dir,
             _close_dir,
@@ -909,3 +909,22 @@ def test_mutating_raw_current_operation_code_in_place_rejects_prepared_parent_wa
                     raw.os.close(fd)
             finally:
                 raw.current_operation.__code__ = original_code
+
+
+def test_mutating_raw_current_operation_code_before_prepared_parent_walk_falls_back(
+    configured_source,
+):
+    """Pre-entry mutation of ``raw.current_operation.__code__`` is rejected at entry."""
+    selected = configured_source._get_effective_config_path()
+
+    def forged_current_operation():
+        raise AssertionError("forged current_operation should never be called")
+
+    with raw.scope(configured_source, "config", writing=True):
+        original_code = raw.current_operation.__code__
+        raw.current_operation.__code__ = forged_current_operation.__code__
+        try:
+            with private._prepared_parent_walk(selected, None, None) as prepared:
+                assert prepared == (None, None, None)
+        finally:
+            raw.current_operation.__code__ = original_code

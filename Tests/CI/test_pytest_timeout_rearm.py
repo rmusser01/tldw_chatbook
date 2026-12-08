@@ -386,14 +386,14 @@ def test_backstop_cancellation_race_does_not_exit_after_cancel(monkeypatch):
 
 
 def test_backstop_detects_main_thread_only_debugger_from_timer_thread(monkeypatch):
-    """Issue #4041: main-thread-only trace suppresses backstop from timer thread."""
+    """Issue #4041: main-thread-only debugger trace suppresses backstop, non-debugger does not."""
+    import bdb
     import threading
     from types import SimpleNamespace
 
     from Tests import private_profile
 
     exits = []
-    monkeypatch.setattr(private_profile, "is_debugging", lambda: False)
     monkeypatch.setattr(private_profile.os, "_exit", exits.append)
     monkeypatch.setattr(private_profile.os, "write", lambda _fd, _data: 0)
 
@@ -404,12 +404,17 @@ def test_backstop_detects_main_thread_only_debugger_from_timer_thread(monkeypatc
     enabled_settings = SimpleNamespace(timeout=1.0, disable_debugger_detection=False)
     disabled_settings = SimpleNamespace(timeout=1.0, disable_debugger_detection=True)
 
+    debugger = bdb.Bdb()
+    debugger.reset()
+    debugger_trace = debugger.trace_dispatch
+
     def noop_trace(_frame, _event, _arg):
         return noop_trace
 
     previous_trace = sys.gettrace()
-    sys.settrace(noop_trace)
     try:
+        # Real debugger trace on MainThread suppresses the backstop from a timer thread.
+        sys.settrace(debugger_trace)
         worker = threading.Thread(
             target=private_profile._end_the_hung_test,
             args=(fake_item, enabled_settings, 2.5),
@@ -417,7 +422,7 @@ def test_backstop_detects_main_thread_only_debugger_from_timer_thread(monkeypatc
         worker.start()
         worker.join(timeout=5)
         assert not worker.is_alive()
-        assert exits == [], "backstop exited while MainThread had an active trace"
+        assert exits == [], "backstop exited while MainThread had an active debugger trace"
 
         # Control: disable_debugger_detection=True still allows the backstop to exit.
         control = threading.Thread(
@@ -428,5 +433,17 @@ def test_backstop_detects_main_thread_only_debugger_from_timer_thread(monkeypatc
         control.join(timeout=5)
         assert not control.is_alive()
         assert exits == [1]
+
+        # Non-debugger tracer (e.g. coverage.py) must NOT suppress the backstop.
+        exits.clear()
+        sys.settrace(noop_trace)
+        non_debugger = threading.Thread(
+            target=private_profile._end_the_hung_test,
+            args=(fake_item, enabled_settings, 2.5),
+        )
+        non_debugger.start()
+        non_debugger.join(timeout=5)
+        assert not non_debugger.is_alive()
+        assert exits == [1], "non-debugger trace suppressed the timeout backstop"
     finally:
         sys.settrace(previous_trace)

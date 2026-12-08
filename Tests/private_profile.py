@@ -492,7 +492,8 @@ def _is_main_thread_debugging() -> bool:
 
     Returns:
         True if process-wide debugger detection fires or any frame on the main
-        thread has an active ``f_trace`` callback; False otherwise.
+        thread has an active debugger ``f_trace`` callback (as recognized by
+        ``pytest_timeout.is_debugging``); False otherwise.
     """
     if is_debugging():
         return True
@@ -501,7 +502,7 @@ def _is_main_thread_debugging() -> bool:
         return False
     frame = sys._current_frames().get(main_ident)
     while frame is not None:
-        if frame.f_trace is not None:
+        if frame.f_trace is not None and is_debugging(frame.f_trace):
             return True
         frame = frame.f_back
     return False
