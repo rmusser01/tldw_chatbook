@@ -19608,13 +19608,15 @@ class ChatScreen(BaseAppScreen):
 
     async def _stop_console_generation_from_visible_action(self) -> None:
         """Route the visible Console stop action through native run control."""
-        # task-3401.5: a video generation in flight for the active session
-        # takes the stop first -- it is not a controller "run", so
-        # stop_active_run() would only toast "No active Console run to stop."
-        # The cancel event wakes the adapter's poll loop immediately.
+        # TASK-3401.5: Stop cancels the active session's video before the
+        # controller, which does not own video runs. The cancel event wakes
+        # the adapter's poll loop immediately.
         runtime = getattr(self, "_console_runtime_ref", None)
         store = runtime.chat_store if runtime is not None else None
         active_session_id = store.active_session_id if store is not None else None
+        visible_session_id = self._console_visible_draft_session_id
+        if visible_session_id is not None and active_session_id != visible_session_id:
+            return
         image_edit = (
             self._image._h3_image_edit_registry().request_cancel(active_session_id)
             if active_session_id is not None
@@ -19651,17 +19653,9 @@ class ChatScreen(BaseAppScreen):
             rule_check = rules is not None and rules.state(
                 active_session_id or ""
             ).phase in {"drafting", "testing", "checking"}
-            # Stop can act on a repaint's reads alone: no run, so still warn.
-            from ...Chat.console_pre_provider_stop import stop_for_user
-
-            stopped, nothing_to_stop = stop_for_user(
-                controller, active_session_id or ""
-            )
-            if nothing_to_stop:
-                self.app_instance.notify(
-                    "No active Console run to stop.", severity="warning"
-                )
-            if not stopped:
+            if not run_controls.request_controller_stop(
+                self, controller, active_session_id or ""
+            ):
                 return
             # Rule cancellation projects its own controls without reading config.
             if not rule_check:
@@ -21635,8 +21629,10 @@ class ChatScreen(BaseAppScreen):
             or bool(held_reason)
         )
 
-        stop_available = run_active or bool(
-            getattr(controller, "is_stop_allowed", False)
+        stop_available = (
+            run_active
+            or bool(getattr(controller, "is_stop_allowed", False))
+            or run_controls.preparation_stop_available(self)
         )
         send_label = (
             CONSOLE_EMERGENCY_STOP_SEND_LABEL  # owner decision 2026-11-20

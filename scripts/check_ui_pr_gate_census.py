@@ -1693,6 +1693,8 @@ MINIMUM_FILES = 3335
 # buttons painted whole at 80x24) as three node ids of the node-split
 # recovery-reason file; 3335 + 3.
 MINIMUM_FILES = 3338
+# TASK-33621.79, TASK-40970, TASK-40971 (PR #3610): append 6 Console Stop and Library onboarding/rail checks; 3338 + 6.
+MINIMUM_FILES = 3344
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

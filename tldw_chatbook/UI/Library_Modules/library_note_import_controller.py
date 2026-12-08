@@ -741,13 +741,11 @@ class LibraryNoteImportController:
         }:
             rename_input = ""
             rename_error = ""
-        self._state = set_review_page(
-            show_review(
-                begin_checking(state),
-                plan,
-                review_effects=state.review_effects,
-            ),
-            state.page.page_number,
+        self._state = show_review(
+            begin_checking(state),
+            plan,
+            review_effects=state.review_effects,
+            page_number=state.page.page_number,
         )
         self._state = replace(
             self._state,
