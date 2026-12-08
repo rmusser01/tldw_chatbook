@@ -2540,15 +2540,13 @@ class ConsoleHandsFreeController:
             self._close_qualified_console_voice(ControlKind.TEARDOWN)
             return
         if hands_free is not None:
-            from ...Event_Handlers.TTS_Events.tts_events import post_speech_stop
+            status_intent = getattr(hands_free, "status_intent", None)
+            audio_intent = getattr(hands_free, "audio_intent", None)
+            if status_intent is not None or audio_intent is not None:
+                from ...Event_Handlers.TTS_Events.tts_events import post_speech_stop
 
-            if (
-                hands_free.status_intent is not None
-                or hands_free.audio_intent is not None
-            ):
-                post_speech_stop(
-                    self.app_instance, hands_free.status_intent, hands_free.audio_intent
-                )
-            if hands_free.tick_timer is not None:
-                hands_free.tick_timer.stop()
+                post_speech_stop(self.app_instance, status_intent, audio_intent)
+            tick_timer = getattr(hands_free, "tick_timer", None)
+            if tick_timer is not None:
+                tick_timer.stop()
         self._console_hands_free = None

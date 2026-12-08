@@ -11510,25 +11510,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         return self._briefings_db(), self._briefing_watchlist_id(), key
 
     def _file_attempt_for(self, key):
-        row = self._file_source_key(key)
-        latest = self._file_output.latest
-        if (
-            latest
-            and latest.source_key == row
-            and latest.lease is None
-            and latest.ticket.is_current()
-        ):
-            return latest
-        active = self._file_output.active
-        if active and active.source_key == row and not active.run.retirement_confirmed:
-            return active
-        return None
+        return self._file_output.attempt_for(self._file_source_key(key))
 
     def _begin_file_output(self, key):
         return self._file_output.begin(
-            self.app,
-            self.app.audio_output.begin_intent(),
-            source_key=self._file_source_key(key),
+            self.app, self.app.audio_output.begin_intent(), source_key=self._file_source_key(key)
         )
 
     @on(PlayAudioRequested)

@@ -125,6 +125,7 @@ MODAL_WIDE_TIER_SKIPPED: dict[str, str] = {
     # TASK-33620.8.3: the one-time citation-records question, a two-answer
     # ConfirmationDialog that keeps the family's geometry.
     "CitationRecordsQuestionDialog": "tiny-by-design confirm (ConfirmationDialog family, base width 60)",
+    "_PlaybackConfirmation": "tiny-by-design external-playback confirm (ConfirmationDialog family)",
 }
 
 #: Whole modules whose ModalScreen subclasses are all outside the tier:

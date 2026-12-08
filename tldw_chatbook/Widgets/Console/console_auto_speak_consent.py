@@ -544,6 +544,16 @@ class ConsoleAutoSpeakCoordinator:
         self._observed_completion_generations[token] = completion_generation
         if self._modal_open:
             return
+        active = self._active_session()
+        preferences = getattr(active, "speech_preferences", None)
+        if (
+            active is None
+            or active.id != token[0]
+            or getattr(preferences, "auto_speak", False) is not True
+            or getattr(preferences, "paused", False) is True
+            or self._hands_free_active() is not False
+        ):
+            return
         generation = self._operation_generation
         active_epoch = self._store_accessor().active_session_epoch()
         self._schedule_work(

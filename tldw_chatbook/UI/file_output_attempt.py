@@ -48,6 +48,26 @@ class FileOutputSurface:
         self.latest = FileOutputAttempt(app, ticket, source_key=source_key)
         return self.latest
 
+    def attempt_for(self, source_key: object) -> FileOutputAttempt | None:
+        """Return the current pending or active attempt matching source_key."""
+        latest = self.latest
+        if (
+            latest
+            and latest.source_key == source_key
+            and latest.lease is None
+            and latest.ticket.is_current()
+        ):
+            return latest
+        active = self.active
+        if (
+            active
+            and active.source_key == source_key
+            and active.run is not None
+            and not active.run.retirement_confirmed
+        ):
+            return active
+        return None
+
     async def play(
         self,
         attempt: FileOutputAttempt,
