@@ -553,49 +553,62 @@ def _binding(
     return match
 
 
+def _startup_permission_from_records(
+    selector: Path,
+    bootstrap_root: Path,
+    pending: list[dict],
+    profiles: list[dict],
+    registry: dict | None,
+) -> tuple[bool, str]:
+    """Evaluate startup admission from already-read control records and registry."""
+    if not pending:
+        # A normal config edit can require re-enrollment but is not recovery.
+        if (
+            profiles or (bootstrap_root / "unbound-owner").exists()
+        ) and registry is None:
+            return False, "recovery_scope_uncertain"
+        return True, "startup_allowed"
+    if any(
+        any(_overlap(selector, Path(p)) for p in r["selectors"]) for r in pending
+    ):
+        return False, "recovery_pending"
+    binding = _binding(selector, profiles, registry)
+    if binding is None:
+        return False, "recovery_scope_uncertain"
+    for record in pending:
+        if set(binding["namespaces"]) & set(record["namespaces"]):
+            return False, "recovery_pending"
+        if registry is None or any(n not in registry for n in record["namespaces"]):
+            return False, "recovery_scope_uncertain"
+        own_tokens = identity_view(
+            t for n in binding["namespaces"] for t in registry[n]["historical"]
+        )
+        affected_tokens = identity_view(
+            t for n in record["namespaces"] for t in registry[n]["historical"]
+        )
+        if own_tokens & affected_tokens:
+            return False, "recovery_pending"
+        affected = record["selectors"] + [
+            p for n in record["namespaces"] for p in registry[n]["roots"]
+        ]
+        if any(
+            _overlap(Path(a), Path(b))
+            for a in [binding["selector"]] + binding["roots"]
+            for b in affected
+        ):
+            return False, "recovery_pending"
+    return True, "startup_allowed"
+
+
 def startup_permission(config_selector: Path, bootstrap_root: Path) -> tuple[bool, str]:
     """Return admission without loading config or creating any default state."""
     try:
         selector = lexical_path(config_selector)
         pending, profiles = _records(bootstrap_root)
         registry = _registry(bootstrap_root)
-        if not pending:
-            # A normal config edit can require re-enrollment but is not recovery.
-            if (
-                profiles or (bootstrap_root / "unbound-owner").exists()
-            ) and registry is None:
-                return False, "recovery_scope_uncertain"
-            return True, "startup_allowed"
-        if any(
-            any(_overlap(selector, Path(p)) for p in r["selectors"]) for r in pending
-        ):
-            return False, "recovery_pending"
-        binding = _binding(selector, profiles, registry)
-        if binding is None:
-            return False, "recovery_scope_uncertain"
-        for record in pending:
-            if set(binding["namespaces"]) & set(record["namespaces"]):
-                return False, "recovery_pending"
-            if registry is None or any(n not in registry for n in record["namespaces"]):
-                return False, "recovery_scope_uncertain"
-            own_tokens = identity_view(
-                t for n in binding["namespaces"] for t in registry[n]["historical"]
-            )
-            affected_tokens = identity_view(
-                t for n in record["namespaces"] for t in registry[n]["historical"]
-            )
-            if own_tokens & affected_tokens:
-                return False, "recovery_pending"
-            affected = record["selectors"] + [
-                p for n in record["namespaces"] for p in registry[n]["roots"]
-            ]
-            if any(
-                _overlap(Path(a), Path(b))
-                for a in [binding["selector"]] + binding["roots"]
-                for b in affected
-            ):
-                return False, "recovery_pending"
-        return True, "startup_allowed"
+        return _startup_permission_from_records(
+            selector, bootstrap_root, pending, profiles, registry
+        )
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, AttributeError):
         return False, "recovery_scope_uncertain"
 

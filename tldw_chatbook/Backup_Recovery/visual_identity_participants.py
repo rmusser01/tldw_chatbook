@@ -513,20 +513,20 @@ def files(
                 for ancestor in (p, *p.parents):
                     if ancestor not in state.expectations:
                         state.expectations[ancestor] = path_identity(ancestor)
-            for p in (paths + directories) or (None,):
-                attempt.check()
-                lease = storage.acquire_storage(p)
-                state.leases.append(lease)
-                state.holds.append(storage._holds.get(lease._key))
+            admission_paths = tuple(dict.fromkeys(paths + directories)) or (None,)
+            attempt.check()
+            lease = storage.acquire_storage(
+                admission_paths[0], related_paths=admission_paths[1:]
+            )
+            state.leases.append(lease)
+            state.holds.append(storage._holds.get(lease._key))
+            attempt.check()
             for p, identity in state.expectations.items():
                 if path_identity(p) != identity:
                     raise bootstrap.RecoveryRequired(
                         "visual_identity_preflight_changed"
                     )
-            if any(
-                h is not None and h.authority.pause_requested(h.names)
-                for h in state.holds
-            ):
+            if storage._holds_pause_requested(state.holds):
                 raise bootstrap.RecoveryRequired("storage_locally_paused")
             with storage._changed:
                 attempt.check()
