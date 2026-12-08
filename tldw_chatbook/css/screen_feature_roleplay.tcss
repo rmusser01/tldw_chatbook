@@ -492,10 +492,8 @@ $ds-approval-compact-body-height: 6;
     background-tint: transparent;
 }
 
-/* RP-24: keep a subtle recessed fill on the unfocused highlighted row so
-   tabbing out of the list does not lose sight of the cursor position. */
 .roleplay-items-list > .option-list--option-highlighted {
-    background: $ds-surface-sunken;
+    background: transparent;
     color: $ds-text-primary;
     text-style: none;
 }
