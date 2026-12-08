@@ -763,12 +763,26 @@ def test_disabled_audio_notifications_never_import_audio_module(monkeypatch) -> 
     monkeypatch.delitem(
         sys.modules, "tldw_chatbook.Utils.audio_notifications", raising=False
     )
+    monkeypatch.delitem(
+        sys.modules, "tldw_chatbook.Chat.console_audio_notifications", raising=False
+    )
     runtime, controller, app = _make_runtime_and_controller(
         attached=False, view_visible=False, dispatcher=None
     )
 
     assert runtime.handle_console_audio_event("run_finished", "s1") is False
+    active = controller.store.ensure_session().id
+    controller._set_run_state(
+        ConsoleRunState(ConsoleRunStatus.STREAMING, "Working"), session_id=active
+    )
+    controller._set_run_state(
+        ConsoleRunState(ConsoleRunStatus.COMPLETED, "Done"), session_id=active
+    )
+    controller._publish_queue_chain_terminal(
+        active, ConsoleRunStatus.COMPLETED, "out-disabled"
+    )
     assert "tldw_chatbook.Utils.audio_notifications" not in sys.modules
+    assert "tldw_chatbook.Chat.console_audio_notifications" not in sys.modules
 
     with controller._interrupt_host.lock:
         controller._interrupt_host.registries["approval"]["r1"] = {
@@ -786,6 +800,7 @@ def test_disabled_audio_notifications_never_import_audio_module(monkeypatch) -> 
     for rel in (
         "tldw_chatbook/Chat/console_runtime.py",
         "tldw_chatbook/Chat/console_chat_controller.py",
+        "tldw_chatbook/Chat/console_prompt_queue_coordinator.py",
         "tldw_chatbook/Chat/console_interrupt_rounds.py",
         "tldw_chatbook/Chat/console_audio_notifications.py",
     ):

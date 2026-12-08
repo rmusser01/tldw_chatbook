@@ -419,6 +419,8 @@ from tldw_chatbook.Chat.console_prompt_queue import (
 from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
     ConsolePromptQueueCoordinator,
     QueueGenerationAuthorization,
+    notify_terminal_audio_event,
+    publish_queue_chain_terminal,
 )
 from tldw_chatbook.Chat.console_fleet_wake import (
     AgentWakeAuthorization,
@@ -28717,10 +28719,6 @@ class ConsoleChatController:
             and self.notify_audio_event is not None
             and run_state.status in (ConsoleRunStatus.COMPLETED, ConsoleRunStatus.FAILED)
         ):
-            from tldw_chatbook.Chat.console_audio_notifications import (
-                notify_terminal_audio_event,
-            )
-
             notify_terminal_audio_event(
                 self.notify_audio_event, target, run_state.status, previous_status
             )
@@ -28779,10 +28777,6 @@ class ConsoleChatController:
         # below: the release happens for EVERY chain-terminal status.
         self._fleet_wake.retry_soon()
         if status in {ConsoleRunStatus.COMPLETED, ConsoleRunStatus.FAILED}:
-            from tldw_chatbook.Chat.console_audio_notifications import (
-                publish_queue_chain_terminal,
-            )
-
             publish_queue_chain_terminal(self, session_id, status, logical_outcome_id)
 
     def _clear_terminal_run_state(self, session_id: str | None = None) -> None:

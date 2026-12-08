@@ -359,7 +359,7 @@ def compose_console_audio_notifications(screen: SettingsScreen) -> ComposeResult
         yield Static("When to play", classes="settings-input-label")
         yield Select(
             [
-                ("When unfocused (other tab, screen, or window)", "unfocused"),
+                ("When unfocused", "unfocused"),
                 ("Always", "always"),
             ],
             value=str(
@@ -369,6 +369,7 @@ def compose_console_audio_notifications(screen: SettingsScreen) -> ComposeResult
             classes="settings-compact-select",
             allow_blank=False,
             compact=True,
+            tooltip="Play only when another tab, screen, or window has focus, or always.",
         )
     with Horizontal(classes="settings-input-row"):
         yield Static("Volume (%)", classes="settings-input-label")

@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from threading import Event
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
+
+from loguru import logger
 
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleControllerActivity,
     ConsoleQueuedAcceptanceEvent,
+    ConsoleRunMarker,
     ConsoleRunStatus,
     ConsoleSubmissionOrigin,
 )
@@ -32,6 +36,7 @@ from tldw_chatbook.Chat.console_prompt_queue import (
     QueueThreadViolation,
 )
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
+from tldw_chatbook.Utils.Utils import coerce_bool_flag
 
 from .console_prompt_mixins import MixinAttemptSnapshot
 
@@ -2313,3 +2318,138 @@ class ConsolePromptQueueCoordinator:
         callback = self.on_activity_changed
         if callback is not None:
             callback(session_id)
+
+
+_TERMINAL_PRIOR_STATUSES = frozenset(
+    {
+        ConsoleRunStatus.BLOCKED,
+        ConsoleRunStatus.COMPLETED,
+        ConsoleRunStatus.FAILED,
+        ConsoleRunStatus.STOPPED,
+    }
+)
+
+
+def _resolve_cli_setting_reader(
+    reader: Callable[..., Any] | None, config_mod: Any
+) -> Callable[..., Any]:
+    """Follow patched ``config.get_cli_setting`` unless caller patched its own."""
+    if reader is None:
+        return config_mod.get_cli_setting
+    if (
+        getattr(reader, "__module__", "") == "tldw_chatbook.config"
+        and config_mod.get_cli_setting is not reader
+    ):
+        return config_mod.get_cli_setting
+    return reader
+
+
+def console_audio_enabled_fast(
+    *,
+    reader: Callable[..., Any] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[bool, object]:
+    """Cheap pre-check for ``[console.audio_notifications] enabled``.
+
+    Avoids importing ``tldw_chatbook.Chat.console_audio_notifications`` or
+    ``tldw_chatbook.Utils.audio_notifications`` on the default disabled path
+    (ADR-097 / ADR-375).
+    """
+    import tldw_chatbook.config as _config_mod
+
+    source_env = os.environ if env is None else env
+    raw_env = source_env.get("TLDW_CONSOLE_AUDIO_NOTIFICATIONS")
+    if isinstance(raw_env, str):
+        stripped = raw_env.strip()
+        if stripped:
+            if not coerce_bool_flag(stripped, False):
+                return (False, None)
+            cfg_reader = _resolve_cli_setting_reader(reader, _config_mod)
+            try:
+                return (True, cfg_reader("console", "audio_notifications", None))
+            except Exception:  # noqa: BLE001 -- fail-safe config read
+                return (True, None)
+
+    cfg_reader = _resolve_cli_setting_reader(reader, _config_mod)
+    try:
+        raw_cfg = cfg_reader("console", "audio_notifications", None)
+    except Exception:  # noqa: BLE001 -- opt-in feature fails closed on config error
+        return (False, None)
+    if isinstance(raw_cfg, Mapping):
+        return (coerce_bool_flag(raw_cfg.get("enabled"), False), raw_cfg)
+    return (False, raw_cfg)
+
+
+def notify_terminal_audio_event(
+    notify_fn: Any,
+    session_id: str,
+    status: ConsoleRunStatus,
+    previous_status: ConsoleRunStatus | None,
+) -> None:
+    """Best-effort dispatch of ``run_finished`` / ``run_failed`` at non-terminal -> terminal."""
+    if notify_fn is None or previous_status in _TERMINAL_PRIOR_STATUSES:
+        return
+    if status is ConsoleRunStatus.COMPLETED:
+        audio_kind = "run_finished"
+    elif status is ConsoleRunStatus.FAILED:
+        audio_kind = "run_failed"
+    else:
+        return
+    try:
+        notify_fn(audio_kind, session_id)
+    except Exception as exc:  # noqa: BLE001 -- audio notifications are best-effort
+        logger.debug(
+            "Console audio notification hook failed (kind={}, error={})",
+            audio_kind,
+            type(exc).__name__,
+        )
+
+
+def publish_queue_chain_terminal(
+    controller: Any,
+    session_id: str,
+    status: ConsoleRunStatus,
+    logical_outcome_id: str | None,
+) -> None:
+    """Publish coalesced terminal markers, toasts, and audio cues at chain end."""
+    if status not in {ConsoleRunStatus.COMPLETED, ConsoleRunStatus.FAILED}:
+        return
+    if not controller.activity_for(session_id).terminal_notification_eligible:
+        return
+    active_id = controller.store.active_session_id or ""
+    if (
+        session_id != active_id or controller._interrupt_host.view_visible is False
+    ) and logical_outcome_id:
+        controller._publish_inactive_outcome(
+            session_id=session_id,
+            status=status,
+            logical_outcome_id=logical_outcome_id,
+            assistant_message_id=controller._ordinary_outcome_assistant_ids.get(
+                session_id
+            ),
+        )
+    if session_id != active_id:
+        marker = (
+            ConsoleRunMarker.FINISHED_OK
+            if status is ConsoleRunStatus.COMPLETED
+            else ConsoleRunMarker.FINISHED_FAILED
+        )
+        controller._unvisited_outcomes[session_id] = marker
+        if controller.notify_run_outcome is not None:
+            controller.notify_run_outcome(session_id, status)
+    elif status is ConsoleRunStatus.FAILED and controller.notify_run_failure is not None:
+        controller.notify_run_failure(controller.run_state_for(session_id).visible_copy)
+    if controller.notify_audio_event is not None:
+        audio_kind = (
+            "run_finished"
+            if status is ConsoleRunStatus.COMPLETED
+            else "run_failed"
+        )
+        try:
+            controller.notify_audio_event(audio_kind, session_id)
+        except Exception as exc:  # noqa: BLE001 -- audio notifications are best-effort
+            logger.debug(
+                "Console audio notification hook failed (kind={}, error={})",
+                audio_kind,
+                type(exc).__name__,
+            )

@@ -5150,6 +5150,14 @@ class ConsoleRuntime:
         return ensure_audio_notification_dispatcher(self)
 
     def handle_console_audio_event(self, kind: str, session_id: str | None = None) -> bool:
+        from .console_prompt_queue_coordinator import console_audio_enabled_fast
+
+        if self._disposed or (
+            self._app is not None and bool(getattr(self._app, "is_headless", False))
+        ):
+            return False
+        if not console_audio_enabled_fast()[0]:
+            return False
         from .console_audio_notifications import handle_console_audio_event
 
         return handle_console_audio_event(self, kind, session_id)
