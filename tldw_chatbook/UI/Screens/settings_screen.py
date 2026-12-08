@@ -33349,6 +33349,11 @@ class SettingsScreen(BaseAppScreen):
                 "#settings-console-behavior-result",
                 self._console_behavior_result,
             )
+            worker_kwargs = (
+                {"audio_custom_fallback_note": True}
+                if audio_custom_fallback_note
+                else {}
+            )
             self._settings_save_console_behavior_worker(
                 dict(console_values),
                 dict(chat_default_values),
@@ -33359,7 +33364,7 @@ class SettingsScreen(BaseAppScreen):
                     if key in dirty_values
                 },
                 self._staged_save_snapshot(SettingsCategoryId.CONSOLE_BEHAVIOR),
-                audio_custom_fallback_note,
+                **worker_kwargs,
             )
             return
 
