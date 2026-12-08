@@ -285,15 +285,9 @@ class _SnapshotTicket:
                 or self._retiring
                 or (
                     self._failed_write
-                    and (
-                        (
-                            getattr(self.source, "workflow_wave", None) is None
-                            and self.claim is not None
-                        )
-                        or (
-                            getattr(self.source, "workflow_wave", None) is not None
-                            and not self._observation_returned
-                        )
+                    and not (
+                        self._observation_returned
+                        and getattr(self.source, "workflow_wave", None) is not None
                     )
                 )
                 or not (self._worker_returned and self._handoff_returned)

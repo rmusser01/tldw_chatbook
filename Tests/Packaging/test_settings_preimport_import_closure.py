@@ -178,6 +178,7 @@ def test_cold_overview_defers_categories_until_actual_use_and_restores_drafts(tm
         "USERPROFILE": str(tmp_path / "home"),
         "XDG_DATA_HOME": str(tmp_path / "data"),
         "XDG_CONFIG_HOME": str(tmp_path / "config"),
+        "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
         "PYTHONPATH": str(repo_root),
     }
     env.pop("PYTEST_CURRENT_TEST", None)

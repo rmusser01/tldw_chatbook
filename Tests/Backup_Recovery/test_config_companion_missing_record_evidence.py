@@ -83,8 +83,10 @@ def _companion_record_calls(source):
     # carry); _records is untouched.
     # TASK-40608 decorates the ordinary Windows control and registry readers.
     # The integrated _records still passes the existing bounded read options.
+    # ADR-244 (#3345) adds bounded mobile trace-read refusal handling in
+    # bootstrap.py; _records stays untouched and keeps bounded read options.
     assert hashlib.sha256(defining_source).hexdigest() == (
-        "69739e962ae552397dc6d44da34189fb0b86443cfbeeb989655c75358a14bbd0"
+        "d15203f7602d8384a8ad323663b059ef1f1c114f5f54379cc3ffc9bbf9f83b48"
     )
     assert bootstrap.__spec__.name == bootstrap.__name__
     assert Path(bootstrap.__spec__.origin).resolve() == defining_path

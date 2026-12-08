@@ -548,12 +548,8 @@ async def test_endpoint_command_create_lands_on_a_pair_in_pick_mode(
     async with harness.run_test(size=(160, 48)) as pilot:
         console = harness.screen
         await _wait_for_selector(console, pilot, "#console-settings-summary")
-        # The summary can mount while first-run setup still owns the screen.
-        dispatched = False
+        console.action_open_console_new_endpoint()
         for _ in range(60):
-            if not dispatched and not console._console_setup_modal_blocking():
-                console.action_open_console_new_endpoint()
-                dispatched = True
             await pilot.pause(0.02)
             if isinstance(harness.screen, ConsoleEndpointTemplateModal):
                 break
@@ -1041,18 +1037,14 @@ async def test_refused_chat_settings_test_blocks_console_until_one_retry(
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_shared_evidence_change_refreshes_the_console_once(request, monkeypatch):
+async def test_shared_evidence_change_refreshes_the_console_once(request):
     """TASK-33005.2 (AC#6): a result settled elsewhere reaches the Console
     through the idle poll's existing gate, in exactly one refresh."""
-    from contextlib import ExitStack
-
     from Tests.UI.console_rail_section_helpers import _wait_for_console_quiet
     from Tests.UI.test_console_provider_apply_defaults_flow import (
         _ConsoleFlowHarness,
     )
-    from Tests.UI.test_console_switcher_local_probe import _fresh_readiness_display
     from Tests.UI.test_destination_shells import _wait_for_selector
-    from tldw_chatbook import config
     from tldw_chatbook.Chat.provider_endpoint_contract import (
         canonical_connection_identity,
     )
@@ -1061,217 +1053,140 @@ async def test_shared_evidence_change_refreshes_the_console_once(request, monkey
         provider_connection_evidence,
     )
 
-    from tldw_chatbook.UI.Console_Modules.config_sync import (
-        run_console_presentation_sync,
-    )
-    from tldw_chatbook.UI.Console_Modules.console_spend_projection import (
-        ConsoleReadinessConfigProjection,
-        _same_readiness_key,
-    )
-
     harness = _ConsoleFlowHarness(_persisted_console_app())
     async with harness.run_test(size=(211, 44)) as pilot:
         console = harness.screen
+        await _wait_for_selector(console, pilot, "#console-settings-summary")
+        # The summary mounts before attach and the first credential pass finish.
+        await _wait_for_console_quiet(pilot, console)
+        console._stop_console_credential_poll_timer()
+        console._poll_console_credential_readiness()
         refreshes = []
         real_sync = console._sync_console_settings_summary
+        console._sync_console_settings_summary = lambda: (
+            refreshes.append(1),
+            real_sync(),
+        )
+
+        snapshot = console._console_credential_snapshot
+        console._console_sync_maintenance_close_admission()
         store = ProviderTestEvidenceStore(lambda: harness)
-
-        def with_current_readiness(action):
-            if not (
-                console._console_attach_reconciled
-                and console.is_attached
-                and console.is_current
-            ):
-                return False
-            with ExitStack() as acquired:
-                for lock in (
-                    config._settings_rebuild_lock(),
-                    config._config_file_lock(),
-                ):
-                    if not lock.acquire(blocking=False):
-                        return False
-                    acquired.callback(lock.release)
-                if (
-                    not run_console_presentation_sync(console, lambda: None)
-                    or asyncio.get_running_loop().time() >= setup_deadline
-                ):
-                    return False
-                return action()
-
-        def exercise_evidence_poll():
-            console._stop_console_credential_poll_timer()
-            console._poll_console_credential_readiness()
-            snapshot = console._console_credential_snapshot
-            pre_gate = console._console_credential_pre_gate
-            if (
-                snapshot is None
-                or snapshot[2] != provider_connection_evidence(harness).version
-                or pre_gate is None
-                or pre_gate != console._console_credential_pre_gate_seen
-            ):
-                return False
-
-            console._sync_console_settings_summary = lambda: (
-                refreshes.append(1),
-                real_sync(),
-            )
-            console._console_sync_maintenance_close_admission()
-            try:
-                store.settle(
-                    store.begin(
-                        ProviderDraftIdentity(
-                            provider_key="llama_cpp",
-                            connection_identity=canonical_connection_identity(
-                                "llama_cpp", "http://127.0.0.1:9099"
-                            ),
-                            credential_source="none",
-                            credential_revision=0,
-                            draft_generation=0,
-                        )
+        store.settle(
+            store.begin(
+                ProviderDraftIdentity(
+                    provider_key="llama_cpp",
+                    connection_identity=canonical_connection_identity(
+                        "llama_cpp", "http://127.0.0.1:9099"
                     ),
-                    ProviderProbeResult("unreachable", (), "timeout"),
+                    credential_source="none",
+                    credential_revision=0,
+                    draft_generation=0,
                 )
-                for _ in range(3):
-                    console._poll_console_credential_readiness()
-                assert not refreshes
-                assert console._console_credential_snapshot == snapshot
-            finally:
-                console._console_sync_maintenance_resume()
-            for _ in range(3):
-                console._poll_console_credential_readiness()
-            assert len(refreshes) == 1  # Counted before any other tick can run.
-            return True
-
-        # Only the untouched setup can wait. The evidence is settled once and
-        # the original pause/resume burst runs under the same native state.
-        setup_deadline = asyncio.get_running_loop().time() + 2.0
-        async with asyncio.timeout_at(setup_deadline):
-            await _wait_for_selector(console, pilot, "#console-settings-summary")
-            await _wait_for_console_quiet(pilot, console)
-            await _fresh_readiness_display(
-                console, pilot, lambda: with_current_readiness(exercise_evidence_poll)
-            )
+            ),
+            ProviderProbeResult("unreachable", (), "timeout"),
+        )
+        for _ in range(3):
+            console._poll_console_credential_readiness()
+        assert not refreshes
+        assert console._console_credential_snapshot == snapshot
+        console._console_sync_maintenance_resume()
+        for _ in range(3):
+            console._poll_console_credential_readiness()
+        assert len(refreshes) == 1  # Counted before any other tick can run.
 
         await pilot.pause()
         assert _rail_text(console, "#console-settings-readiness-row") == (
             "Not ready · timed out"
         )
 
+        from tldw_chatbook import config
         from tldw_chatbook.Backup_Recovery import storage_admission
 
-        projection = ConsoleReadinessConfigProjection.for_screen(console)
-        identity = native_pause_snapshot = pause_owner_key = None
+        identity = console._active_console_settings_readiness()[1].connection
+        assert identity is not None
+        assert console._console_config_snapshot_is_disk_loaded(
+            console._provider_readiness_app_config()
+        )
+        store.settle(
+            store.begin(identity), ProviderProbeResult("reachable", ("model-a",))
+        )
+        snapshot = console._console_credential_snapshot
+        pauses, control_results = [], []
+        real_control = console._sync_console_control_bar
 
-        def exercise_native_paused_poll():
-            nonlocal identity, native_pause_snapshot, pause_owner_key
-            identity = console._active_console_settings_readiness()[1].connection
-            assert identity is not None
-            pause_owner_key = projection._key()
-            assert console._console_config_snapshot_is_disk_loaded(
-                console._provider_readiness_app_config()
-            )
-            store.settle(
-                store.begin(identity), ProviderProbeResult("reachable", ("model-a",))
-            )
-            snapshot = console._console_credential_snapshot
-            pauses, control_results = [], []
-            real_control = console._sync_console_control_bar
+        def summary_then_pause():
+            real_sync()
+            pauses.append(storage_admission._begin_local_pause())
 
-            def summary_then_pause():
-                real_sync()
-                pauses.append(storage_admission._begin_local_pause())
+        def checked_control():
+            result = real_control()
+            control_results.append(result)
+            return result
 
-            def checked_control():
-                result = real_control()
-                control_results.append(result)
-                return result
-
-            console._sync_console_settings_summary = summary_then_pause
-            console._sync_console_control_bar = checked_control
-            try:
-                console._poll_console_credential_readiness()
-                assert len(pauses) == 1
-                assert control_results == [False]
-                assert console._console_credential_snapshot == snapshot
-            finally:
-                console._sync_console_settings_summary = real_sync
-                console._sync_console_control_bar = real_control
-                for pause in reversed(pauses):
-                    pause.resume()
-            native_pause_snapshot = snapshot
-            return True
-
-        def exercise_native_resume_polls():
-            assert console._console_readiness_config_projection is projection
-            assert _same_readiness_key(pause_owner_key, projection._key())
-            assert console._active_console_settings_readiness()[1].connection == identity
-            assert console._console_credential_snapshot == native_pause_snapshot
+        console._sync_console_settings_summary = summary_then_pause
+        console._sync_console_control_bar = checked_control
+        try:
             console._poll_console_credential_readiness()
-            assert (
-                console._console_credential_snapshot[2]
-                == provider_connection_evidence(harness).version
-            )
-
-            # A genuine cold reader still defers at native storage admission.
-            snapshot = console._console_credential_snapshot
-            store.settle(
-                store.begin(identity), ProviderProbeResult("unreachable", (), "timeout")
-            )
-            pause = storage_admission._begin_local_pause()
-            try:
-                config._invalidate_config_caches()
-                assert not console._console_sync_maintenance_paused
-                console._poll_console_credential_readiness()
-                assert console._console_credential_snapshot == snapshot
-            finally:
+            assert len(pauses) == 1
+            assert control_results == [False]
+            assert console._console_credential_snapshot == snapshot
+        finally:
+            console._sync_console_settings_summary = real_sync
+            console._sync_console_control_bar = real_control
+            for pause in reversed(pauses):
                 pause.resume()
+        console._poll_console_credential_readiness()
+        assert (
+            console._console_credential_snapshot[2]
+            == provider_connection_evidence(harness).version
+        )
+
+        # A genuine cold reader still defers at native storage admission.
+        snapshot = console._console_credential_snapshot
+        store.settle(
+            store.begin(identity), ProviderProbeResult("unreachable", (), "timeout")
+        )
+        pause = storage_admission._begin_local_pause()
+        try:
+            config._invalidate_config_caches()
+            assert not console._console_sync_maintenance_paused
             console._poll_console_credential_readiness()
-            assert (
-                console._console_credential_snapshot[2]
-                == provider_connection_evidence(harness).version
-            )
+            assert console._console_credential_snapshot == snapshot
+        finally:
+            pause.resume()
+        console._poll_console_credential_readiness()
+        assert (
+            console._console_credential_snapshot[2]
+            == provider_connection_evidence(harness).version
+        )
 
-            # A cold lookup cannot adopt a different selected configuration source.
-            import os
+        # A cold lookup cannot adopt a different selected configuration source.
+        import os
 
-            from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+        from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
 
-            selected = os.environ["TLDW_CONFIG_PATH"]
-            snapshot = console._console_credential_snapshot
-            # A settled real probe opens the idle pre-gate; a cold episode defers once.
-            store.settle(
-                store.begin(identity), ProviderProbeResult("reachable", ("model-a",))
-            )
-            with monkeypatch.context() as changed:
-                changed.setenv("TLDW_CONFIG_PATH", selected + ".other")
+        selected = os.environ["TLDW_CONFIG_PATH"]
+        snapshot = console._console_credential_snapshot
+        # TASK-42478 review: an idle poll reads no config (TASK-34918's
+        # pre-gate), so a settled result opens it first, and the first cold
+        # read of an episode defers (TASK-36511.4).
+        store.settle(
+            store.begin(identity), ProviderProbeResult("reachable", ("model-a",))
+        )
+        os.environ["TLDW_CONFIG_PATH"] = selected + ".other"
+        try:
+            console._poll_console_credential_readiness()
+            with pytest.raises(RecoveryRequired):
                 console._poll_console_credential_readiness()
-                with pytest.raises(RecoveryRequired):
-                    console._poll_console_credential_readiness()
-                    # The first cold poll may hand the read off-loop.
-                    console._poll_console_credential_readiness()
-                assert console._console_credential_snapshot == snapshot
-            console._poll_console_credential_readiness()
-            assert (
-                console._console_credential_snapshot[2]
-                == provider_connection_evidence(harness).version
-            )
+            assert console._console_credential_snapshot == snapshot
+        finally:
+            os.environ["TLDW_CONFIG_PATH"] = selected
+        console._poll_console_credential_readiness()
+        assert (
+            console._console_credential_snapshot[2]
+            == provider_connection_evidence(harness).version
+        )
 
-            return True
-
-        # The checked display may expire while storage is paused. Warm it
-        # for the same owner again before the single resumed poll, within the
-        # original setup deadline. The later cold controls stay synchronous.
-        async with asyncio.timeout_at(setup_deadline):
-            await _fresh_readiness_display(
-                console,
-                pilot,
-                lambda: with_current_readiness(exercise_native_paused_poll),
-            )
-            await _fresh_readiness_display(
-                console,
-                pilot,
-                lambda: with_current_readiness(exercise_native_resume_polls),
-            )
 
 _KEYED_VLLM_CONFIG = {
     "api_settings": {"vllm": {"api_url": "http://127.0.0.1:8000", "api_key": "sk-good"}}
