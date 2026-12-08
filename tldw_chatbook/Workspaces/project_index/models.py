@@ -184,6 +184,21 @@ class ProjectIndexStatus:
         if self.state not in INDEX_STATES:
             raise ValueError("invalid_index_state")
 
+    @classmethod
+    def off(cls, key: ProjectIndexKey, cache_bytes: int = 0) -> ProjectIndexStatus:
+        """Describe an unconfigured binding without creating its control row."""
+        return cls(
+            scope=ProjectIndexScope(key, 0, 0),
+            state="Off",
+            discovered=0,
+            indexed=0,
+            cache_bytes=cache_bytes,
+            last_scan_at=None,
+            job_id=None,
+            job_revision=0,
+            manifest_revision=0,
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class ScanEntry:

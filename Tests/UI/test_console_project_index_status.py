@@ -85,15 +85,6 @@ async def test_console_status_binding_fence_and_safe_settings_route(
             await pilot.pause()
             assert host.focused is button
             assert button.region.intersection(modal.region) == button.region
-            from pathlib import Path
-
-            qa = (
-                Path(__file__).resolve().parents[2]
-                / ".superpowers/sdd/2026-10-20-workspace-project-keyword-index"
-            )
-            host.save_screenshot(
-                filename=f"k5-console-{theme}-{size[0]}.svg", path=str(qa)
-            )
             await pilot.press("enter")
             for _ in range(50):
                 await pilot.pause(0.02)

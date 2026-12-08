@@ -367,9 +367,18 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
                         classes="console-workspace-files-binding",
                         compact=True,
                     )
-            yield Static("Keyword index: checking…", id="console-workspace-files-index-status", classes="h-auto", markup=False)
-            yield Button("Index settings", id="console-workspace-files-index-settings", compact=True,
-                         disabled=self._on_index_settings is None)
+            with Horizontal(id="console-workspace-files-index-row"):
+                yield Static(
+                    "Keyword index: checking…",
+                    id="console-workspace-files-index-status",
+                    markup=False,
+                )
+                yield Button(
+                    "Index settings",
+                    id="console-workspace-files-index-settings",
+                    compact=True,
+                    disabled=self._on_index_settings is None,
+                )
             with Horizontal(id="console-workspace-files-filter-row"):
                 yield Input(placeholder="Filter paths…", id="console-workspace-files-filter")
                 yield Button("Clear", id="console-workspace-files-filter-clear", compact=True)

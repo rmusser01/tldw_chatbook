@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -634,15 +635,37 @@ def test_root_descriptor_is_closed_when_fstat_fails(
     inspector, _registry_service, _root, scope = _scope(tmp_path)
     descriptor = 987_654
     closed: list[int] = []
-    monkeypatch.setattr(file_inspector.os, "open", lambda *_args, **_kwargs: descriptor)
-    monkeypatch.setattr(
-        file_inspector.os,
-        "fstat",
-        lambda _descriptor: (_ for _ in ()).throw(OSError("fstat failed")),
-    )
-    monkeypatch.setattr(file_inspector.os, "close", closed.append)
+    real_open = file_inspector.os.open
+    real_fstat = file_inspector.os.fstat
+    real_close = file_inspector.os.close
 
-    result = inspector.list_directory(scope)
+    def _fake_open(path, *args, **kwargs):
+        if str(path) == scope.canonical_root:
+            return descriptor
+        return real_open(path, *args, **kwargs)
+
+    def _fake_fstat(fd):
+        if fd == descriptor:
+            raise OSError("fstat failed")
+        return real_fstat(fd)
+
+    def _fake_close(fd):
+        if fd == descriptor:
+            closed.append(fd)
+            return None
+        return real_close(fd)
+
+    fake_os = SimpleNamespace(
+        **{
+            **vars(os),
+            "open": _fake_open,
+            "fstat": _fake_fstat,
+            "close": _fake_close,
+        }
+    )
+    with monkeypatch.context() as mp:
+        mp.setattr(file_inspector, "os", fake_os)
+        result = inspector.list_directory(scope)
 
     assert result.error_code == "binding_changed"
     assert closed == [descriptor]
@@ -654,6 +677,7 @@ def test_path_validation_rejects_nul_without_calling_os_open(
     """NUL is invalid path input, not an uncaught ``os.open`` ValueError."""
     inspector, _registry_service, _root, scope = _scope(tmp_path)
     calls: list[object] = []
+    monkeypatch.setattr(file_inspector, "os", SimpleNamespace(**vars(os)))
     monkeypatch.setattr(
         file_inspector.os,
         "open",
@@ -685,6 +709,7 @@ def test_empty_filter_returns_without_traversing_the_binding(
 ) -> None:
     """An empty query is an empty result, never an accidental full-tree walk."""
     inspector, _registry_service, _root, scope = _scope(tmp_path)
+    monkeypatch.setattr(file_inspector, "os", SimpleNamespace(**vars(os)))
     monkeypatch.setattr(
         file_inspector.os,
         "scandir",
