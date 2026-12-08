@@ -742,15 +742,27 @@ def request_scope_session_for(session: Any) -> RequestScopeSession | None:
         from .console_chat_models import CONSOLE_GLOBAL_WORKSPACE_ID
         from ..Workspaces.models import DEFAULT_WORKSPACE_ID
 
-        holder = getattr(session, "rag_scope_holder", None)
-        workspace_id = getattr(session, "workspace_id", None)
+        try:
+            holder = session.rag_scope_holder
+        except AttributeError:
+            holder = None
+        try:
+            workspace_id = session.workspace_id
+        except AttributeError:
+            workspace_id = None
         if workspace_id == CONSOLE_GLOBAL_WORKSPACE_ID:
             workspace_id = DEFAULT_WORKSPACE_ID
+        try:
+            session_id = session.id
+        except AttributeError:
+            session_id = None
+        try:
+            persisted_conversation_id = session.persisted_conversation_id
+        except AttributeError:
+            persisted_conversation_id = None
         return RequestScopeSession(
-            id=getattr(session, "id", None),
-            persisted_conversation_id=getattr(
-                session, "persisted_conversation_id", None
-            ),
+            id=session_id,
+            persisted_conversation_id=persisted_conversation_id,
             workspace_id=workspace_id,
             rag_scope_holder=holder if isinstance(holder, SessionScopeHolder) else None,
         )

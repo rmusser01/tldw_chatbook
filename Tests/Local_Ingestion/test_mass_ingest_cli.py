@@ -24,6 +24,7 @@ def profile(tmp_path):
             USERPROFILE=str(tmp_path),
             XDG_CONFIG_HOME=str(tmp_path / "config"),
             XDG_DATA_HOME=str(tmp_path / "data"),
+            PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring",
             TLDW_CONFIG_PATH=str(config),
             PYTHONPATH=os.pathsep.join(
                 (
