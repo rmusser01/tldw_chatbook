@@ -171,45 +171,13 @@ class ConsolePromptsBrowse(Vertical):
         """Compact vertical chrome on short viewports (e.g. 80x24) so pagination never clips."""
         if not self.is_mounted:
             return
-        improve = self.query_one("#console-prompts-improve", Button)
-        improve.styles.height = 1 if short else None
-        improve.styles.min_height = 1 if short else None
-        controls = self.query_one("#console-prompts-browse-controls", Horizontal)
+        compact_row = short and keep_horizontal
+        self.set_class(short, "console-prompts-short")
+        self.set_class(compact_row, "console-prompts-short-horizontal")
         source = self.query_one("#console-prompts-source", Select)
         search = self.query_one("#console-prompts-search", Input)
-        if short and keep_horizontal:
-            controls.styles.layout = "horizontal"
-            controls.styles.height = 1
-            controls.styles.min_height = 1
-            controls.styles.margin = (0, 0, 0, 0)
-            source.compact = True
-            search.compact = True
-            source.styles.width = 20
-            source.styles.height = 1
-            search.styles.width = "1fr"
-            search.styles.height = 1
-        else:
-            controls.styles.layout = None
-            controls.styles.height = None
-            controls.styles.min_height = None
-            controls.styles.margin = None
-            source.compact = False
-            search.compact = False
-            source.styles.width = None
-            source.styles.height = None
-            search.styles.width = None
-            search.styles.height = None
-        results = self.query_one("#console-prompts-results", VerticalScroll)
-        results.styles.min_height = 2 if short else None
-        results.styles.margin = (0, 0, 0, 0) if short else None
-        pagination = self.query_one("#console-prompts-pagination", Horizontal)
-        pagination.styles.height = 1 if short else None
-        pagination.styles.min_height = 1 if short else None
-        page_label = self.query_one("#console-prompts-page", Static)
-        page_label.styles.height = 1 if short else None
-        for button in pagination.query(Button):
-            button.styles.height = 1 if short else None
-            button.styles.min_height = 1 if short else None
+        source.compact = compact_row
+        search.compact = compact_row
 
     def show_loading(self, *, source: PromptSource, query: str) -> None:
         action = "Searching" if query.strip() else "Loading"
