@@ -201,3 +201,26 @@ async def test_context_refresh_preserves_raw_percent_and_editing_context(request
             assert host.focused is control
             assert (control.selection, control.cursor_position) == (selection, cursor)
             assert screen._console_behavior_result == result
+
+
+@private_profile_test
+async def test_context_prevented_programmatic_write_does_not_wedge_pending_queue(
+    request,
+):
+    """A prevented programmatic write cannot wedge later _sync_console_input calls."""
+    app = _build_test_app()
+    app.app_config["console"] = _values()
+    host = DestinationHarness(app, "settings")
+    async with host.run_test(size=(180, 50)) as pilot:
+        await _open_settings_category(pilot, "#settings-category-console-behavior")
+        screen = _active_destination_screen(host)
+        control = _controls(screen)["compaction_trigger_ratio"]
+        # Simulate a direct prevented write that bypassed _sync_console_input.
+        with control.prevent(Input.Changed):
+            control.value = "77"
+        control.value = "82"
+        await pilot.pause()
+        assert control not in screen._pending_console_input_edits
+        screen._sync_console_input(control, "90")
+        assert control.value == "90"
+        assert control not in screen._pending_console_input_edits

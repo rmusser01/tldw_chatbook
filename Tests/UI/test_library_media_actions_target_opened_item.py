@@ -299,8 +299,9 @@ async def test_edit_save_observer_waits_for_replacement_rows_before_checking_cue
         title = f"{TITLES['3']} (edited)"
         title_input.value = title
         canvas = screen.query_one("#library-media-canvas")
+        mount_owner = canvas.results_owner()
         old_rows = _rows(screen)
-        native_mount = canvas.mount_all
+        native_mount = mount_owner.mount_all
         entered = asyncio.Event()
         release = asyncio.Event()
 
@@ -315,7 +316,7 @@ async def test_edit_save_observer_waits_for_replacement_rows_before_checking_cue
 
             return held_mount()
 
-        monkeypatch.setattr(canvas, "mount_all", mount_after_release)
+        monkeypatch.setattr(mount_owner, "mount_all", mount_after_release)
         try:
             await pilot.click("#library-media-edit-save")
             await asyncio.wait_for(entered.wait(), 15)

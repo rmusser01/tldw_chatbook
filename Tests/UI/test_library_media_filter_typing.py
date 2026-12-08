@@ -466,3 +466,69 @@ async def test_emptied_page_focus_callback_retains_admitted_owner(
             await pilot.pause()
             if new_owner == "explicit-filter":
                 assert screen.focused is field
+
+
+async def test_canvas_forwards_post_recompose_callbacks_and_patches_scope_in_place(
+    monkeypatch,
+):
+    """Canvas callback forwarding, scope in-place patch, and filter ownership reset."""
+    host, _app, _service = _host()
+    async with host.run_test(size=SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_row_1(screen, pilot)
+        await _settled(screen, pilot, "")
+        canvas = screen.query_one("#library-media-canvas")
+        fired = []
+        canvas.queue_after_recompose(lambda: fired.append("explicit"))
+        assert canvas.has_pending_recompose_callback
+        assert canvas.results_owner().has_pending_recompose_callback
+        canvas.sync_state(canvas.canvas, pager=canvas.pager)
+        for _ in range(4):
+            await pilot.pause()
+        assert fired == ["explicit"]
+        assert not canvas.has_pending_recompose_callback
+
+        scope_row = screen.query_one("#library-media-scope-row")
+        scope_line_widget = screen.query_one("#library-media-scope-line")
+        recomposed = []
+        original_refresh = scope_row.refresh
+
+        def track_refresh(*args, **kwargs):
+            if kwargs.get("recompose"):
+                recomposed.append(True)
+            return original_refresh(*args, **kwargs)
+
+        monkeypatch.setattr(scope_row, "refresh", track_refresh)
+        updated = replace(
+            canvas.canvas,
+            scope_line="Media · 2 of 3 · patched in place",
+            scope_clearable=canvas.canvas.scope_clearable,
+        )
+        scope_row.sync_state(updated)
+        assert not recomposed
+        assert screen.query_one("#library-media-scope-line") is scope_line_widget
+        assert scope_line_widget.content == updated.scope_line
+
+        await pilot.click("#library-media-filter")
+        await pilot.press("P")
+        await _settled(screen, pilot, "P")
+        assert canvas._filter_edited is True
+        screen.query_one("#library-media-filter-clear", Button).press()
+        await _settled(screen, pilot, "")
+        assert canvas._filter_edited is False
+
+
+async def test_zero_result_reset_at_compact_width_reopens_items_stage():
+    """Zero-result filter reset at 80x24 updates adaptive layout so Items opens."""
+    host, _app, _service = _host()
+    async with host.run_test(size=(80, 24)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_row_1(screen, pilot)
+        await _settled(screen, pilot, "")
+        assert not screen._media_state.reader_layout.items_open
+        screen._media_controller._request_library_media_filter("zzz-no-match")
+        await _settled(screen, pilot, "zzz-no-match")
+        assert not screen._media_state.reader_session.loaded_id
+        assert screen._media_state.reader_layout.items_open is True
