@@ -3050,8 +3050,12 @@ class LibraryMediaController:
             return
         requested = str(getattr(event.option, "choice_value", "") or "")
         self._library_media_sort_choices_visible = False
-        if getattr(self.focused, "id", None) == "library-media-sort-choices":
-            self.set_focus(None)
+        if (
+            getattr(getattr(self, "focused", None), "id", None)
+            == "library-media-sort-choices"
+            and callable(set_focus := getattr(self, "set_focus", None))
+        ):
+            set_focus(None)
         current = self._library_media_browse_controller.mutation_refresh_scope.sort_by
         valid = {value for value, _ in MEDIA_SORT_CHOICES}
         if requested not in valid or requested == current:
@@ -7822,8 +7826,12 @@ class LibraryMediaController:
         if requested is not None and type(requested) is not str:
             return
         self._media_state.type_choices_visible = False
-        if getattr(self.focused, "id", None) == "library-media-type-choices":
-            self.set_focus(None)
+        if (
+            getattr(getattr(self, "focused", None), "id", None)
+            == "library-media-type-choices"
+            and callable(set_focus := getattr(self, "set_focus", None))
+        ):
+            set_focus(None)
         type_options = self._library_media_type_options()
         if requested in type_options and requested != self._media_state.type_filter:
             self._media_state.type_filter = requested

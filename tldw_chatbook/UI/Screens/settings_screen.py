@@ -28435,22 +28435,21 @@ class SettingsScreen(BaseAppScreen):
         self._apply_console_paste_edit("paste_collapse_threshold", event.value)
 
     def _tracked_console_input(self, **kwargs: Any) -> Input:
-        """Remember edits synchronously, before their Changed message is delivered."""
         control = Input(**kwargs)
         self._track_console_control(control)
         return control
 
     def _tracked_console_select(self, *args: Any, **kwargs: Any) -> Select:
-        """Track context-memory choices before their queued Changed delivery."""
         control = Select(*args, **kwargs)
         self._track_console_control(control)
         return control
 
     def _track_console_control(self, control: Input | Select) -> None:
+        changed = Input.Changed if isinstance(control, Input) else Select.Changed
         def _record(value: Any) -> None:
-            if not getattr(self, "_syncing_console_control", False):
+            stack = getattr(control, "_prevent_message_types_stack", None)
+            if not getattr(self, "_syncing_console_control", False) and not (stack and changed in stack[-1]):
                 self._pending_console_input_edits.setdefault(control, []).append(value)
-
         self.watch(control, "value", _record, init=False)
 
     def _sync_console_input(self, control: Input | Select, value: str) -> None:
@@ -28469,8 +28468,8 @@ class SettingsScreen(BaseAppScreen):
     ) -> bool:
         control = event.input if isinstance(event, Input.Changed) else event.select
         pending = self._pending_console_input_edits.get(control)
-        if pending and event.value in pending:
-            del pending[: pending.index(event.value) + 1]
+        if pending and event.value == pending[0]:
+            pending.pop(0)
             if not pending:
                 self._pending_console_input_edits.pop(control)
         return event.value == control.value and event.value != value

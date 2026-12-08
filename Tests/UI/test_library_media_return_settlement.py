@@ -2610,3 +2610,56 @@ def test_failed_commit_restores_a_pre_focus_inside_the_screen() -> None:
 
     assert committed is False
     assert focus_calls == [pre_focus]
+
+
+@pytest.mark.asyncio
+async def test_row_scroll_watch_virtual_size_publishes_finalized_geometry_after_resize() -> None:
+    """Post-resize scrollbar reflow republishes finalized (size, virtual_size, container_size)."""
+    _, _, row_scroll_type, _, geometry_message_type = _require_return_protocol()
+    published: list[object] = []
+
+    class _Harness(App[None]):
+        def compose(self):
+            yield row_scroll_type(id="library-media-row-scroll")
+
+        def on_library_media_row_geometry_changed(self, event) -> None:
+            published.append(event.geometry)
+
+    app = _Harness()
+    async with app.run_test(size=(60, 20)) as pilot:
+        scroll = app.query_one("#library-media-row-scroll", row_scroll_type)
+        await pilot.pause()
+        assert scroll.latest_geometry is not None
+        initial_rev = scroll.latest_geometry.revision
+
+        # Before initial on_resize (latest_geometry is None), virtual_size edits stay silent.
+        saved_latest = scroll.latest_geometry
+        scroll.latest_geometry = None
+        published.clear()
+        scroll.virtual_size = Size(saved_latest.virtual_size.width - 1, 40)
+        await pilot.pause()
+        assert scroll.latest_geometry is None
+        assert published == []
+
+        # Restore post-resize state and drive Textual's _size_updated where
+        # virtual_size updates BEFORE _container_size is assigned.
+        scroll.latest_geometry = saved_latest
+        new_size = saved_latest.size
+        new_virtual = Size(saved_latest.virtual_size.width - 1, 40)
+        new_container = Size(saved_latest.container_size.width - 1, saved_latest.container_size.height)
+        scroll._size_updated(new_size, new_virtual, new_container)
+        await pilot.pause()
+
+        assert published
+        assert published[0].revision == initial_rev + 1
+        assert (
+            published[0].size,
+            published[0].virtual_size,
+            published[0].container_size,
+        ) == (new_size, new_virtual, new_container)
+        assert not any(
+            g.virtual_size == new_virtual
+            and g.container_size == saved_latest.container_size
+            for g in published
+        )
+        assert scroll.latest_geometry == published[-1]

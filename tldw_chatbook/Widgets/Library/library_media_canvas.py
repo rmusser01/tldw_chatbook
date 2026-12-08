@@ -129,10 +129,11 @@ class LibraryMediaRowScroll(VerticalScroll):
 
     latest_geometry: LibraryMediaRowGeometry | None = None
 
-    def on_resize(self, event: events.Resize) -> None:
-        """Publish distinct, monotonically revised owner geometry after reflow."""
+    def _publish_geometry(
+        self, size: Size, virtual_size: Size, container_size: Size
+    ) -> None:
         previous = self.latest_geometry
-        geometry_values = (event.size, event.virtual_size, event.container_size)
+        geometry_values = (size, virtual_size, container_size)
         if previous is not None and geometry_values == (
             previous.size,
             previous.virtual_size,
@@ -141,12 +142,27 @@ class LibraryMediaRowScroll(VerticalScroll):
             return
         geometry = LibraryMediaRowGeometry(
             revision=1 if previous is None else previous.revision + 1,
-            size=event.size,
-            virtual_size=event.virtual_size,
-            container_size=event.container_size,
+            size=size,
+            virtual_size=virtual_size,
+            container_size=container_size,
         )
         self.latest_geometry = geometry
         self.post_message(LibraryMediaRowGeometryChanged(self, geometry))
+
+    def on_resize(self, event: events.Resize) -> None:
+        """Publish distinct, monotonically revised owner geometry after reflow."""
+        self._publish_geometry(event.size, event.virtual_size, event.container_size)
+
+    def watch_virtual_size(self, _old: Size, _new: Size) -> None:
+        """Republish after layout completes when scrollbar reflow revises virtual_size."""
+        if self.latest_geometry is None or not self.is_attached:
+            return
+        self.call_later(self._publish_current_geometry)
+
+    def _publish_current_geometry(self) -> None:
+        if self.latest_geometry is None or not self.is_attached:
+            return
+        self._publish_geometry(self.size, self.virtual_size, self.container_size)
 
 
 def _capped_choice_value(value: str, cap: int = 8) -> str:
