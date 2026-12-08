@@ -383,10 +383,7 @@ async def test_search_mode_returns_rows_from_all_three_sources(conversations_db)
     assert by_type["note"]["title"] == "Runbook"
     assert by_type["media"]["source_id"] == "7"
     assert by_type["conversation"]["source_id"] == conv_id
-    # The fixture's one conversation has exactly one message, and it's the
-    # one that matched the FTS query -- so message_count == 1, and the
-    # secondary line pluralizes correctly ("1 message", never "1 messages").
-    assert by_type["conversation"]["snippet"] == "Matched conversation · 1 message"
+    assert by_type["conversation"]["snippet"] == "The outage was caused by an expired credential."
     assert notes_service.calls[0]["user_id"] == "tester"
     assert notes_service.calls[0]["scope"] == "local_note"
     # C1: keyword-mode rows uniformly show no score. The conversation row is
@@ -1724,3 +1721,250 @@ async def test_reranking_disclosure_tag_survives_into_the_panels_result_rows(
     assert outcome.results[0].provenance[tag] == detail
     # ...and only on the row the engine tagged.
     assert tag not in outcome.results[1].provenance
+
+
+@pytest.mark.asyncio
+async def test_real_keyword_prompt_receives_eligible_source_text(real_fts_app):
+    from tldw_chatbook.Library.library_rag_answer_service import (
+        generate_library_rag_answer,
+    )
+
+    app, media_id, conversation_id = real_fts_app
+    service = LibraryLocalRagSearchService.from_app(app)
+    result = await service.search(
+        "foo-bar", source_types=("media", "conversations"), mode="search", top_k=5
+    )
+    assert {row["source_id"] for row in result["results"]} == {
+        media_id,
+        conversation_id,
+    }
+    requests = []
+
+    def recording_provider(**kwargs):
+        requests.append(kwargs["messages_payload"][0]["content"])
+        return "The gateway recovered [S1]."
+
+    answer = await generate_library_rag_answer(
+        query="foo-bar",
+        results=result["results"],
+        coverage_note="",
+        provider="local-llm",
+        chat=recording_provider,
+    )
+    assert len(requests) == 1 and requests[0].count("foo-bar gateway recovered") == 2
+    assert {ref.source_id for ref in answer.evidence_bundle.available_references()} == {
+        media_id,
+        conversation_id,
+    }
+    title_only = await service.search(
+        "Punctuation", source_types=("media",), mode="search", top_k=5
+    )
+    assert title_only["results"]
+    requests.clear()
+    await generate_library_rag_answer(
+        query="Punctuation",
+        results=title_only["results"],
+        coverage_note="",
+        provider="local-llm",
+        chat=recording_provider,
+    )
+    assert not requests
+
+
+@pytest.mark.asyncio
+async def test_keyword_media_avoids_saved_state_lookups_at_multiple_page_sizes(
+    tmp_path, monkeypatch
+):
+    media_db = MediaDatabase(tmp_path / "keyword.db", client_id="keyword-test")
+    local = LocalMediaReadingService(media_db)
+    app = SimpleNamespace(
+        media_reading_scope_service=MediaReadingScopeService(local, None)
+    )
+    service = LibraryLocalRagSearchService.from_app(app)
+    try:
+        for n in range(50):
+            media_db.add_media_with_keywords(
+                title=f"Report {n}",
+                media_type="document",
+                content=f"Common lotus finding {n}.",
+                url=f"https://example.test/{n}",
+            )
+        original = local.search_media
+        counts = []
+
+        def traced(*args, **kwargs):
+            statements = []
+            conn = media_db.get_connection()
+            conn.set_trace_callback(statements.append)
+            try:
+                return original(*args, **kwargs)
+            finally:
+                conn.set_trace_callback(None)
+                counts.append(
+                    sum(
+                        "FROM MEDIAREADITLATERSTATE" in " ".join(q.upper().split())
+                        for q in statements
+                    )
+                )
+
+        monkeypatch.setattr(local, "search_media", traced)
+        for size in (5, 20, 50):
+            response = await service.search(
+                "lotus", source_types=("media",), mode="search", top_k=size
+            )
+            assert len(response["results"]) == size
+            assert all(
+                "lotus finding" in item["snippet"] for item in response["results"]
+            )
+        assert counts == [0, 0, 0]
+        selected = await app.media_reading_scope_service.search_media(
+            mode="local",
+            query="lotus",
+            limit=50,
+            id_allowlist=["2"],
+            fts_match_query='"lotus"',
+            rag_evidence=True,
+        )
+        assert [row["source_id"] for row in selected["items"]] == ["2"]
+        assert "lotus finding 1" in selected["items"][0]["matched_excerpt"]
+    finally:
+        media_db.close_connection()
+
+
+@pytest.mark.asyncio
+async def test_keyword_pipeline_e2e_and_blank_excerpt_evidence_downgrade(real_fts_app):
+    from tldw_chatbook.Library.library_rag_answer_service import (
+        generate_library_rag_answer,
+    )
+    from tldw_chatbook.Library.library_rag_state import LibraryRagResultRow
+    from tldw_chatbook.UI.Views.RAGSearch.search_handoff import (
+        build_library_rag_evidence_bundle,
+    )
+
+    app, media_id, conversation_id = real_fts_app
+    service = LibraryLocalRagSearchService.from_app(app)
+    outcome = await run_library_rag_search(
+        SimpleNamespace(library_rag_search_service=service),
+        LibraryRagSearchRequest(
+            query="foo-bar",
+            source_types=("media", "conversations"),
+            mode="search",
+            top_k=5,
+        ),
+    )
+    assert outcome.status == "ready"
+    requests = []
+
+    def recording_provider(**kwargs):
+        requests.append(kwargs["messages_payload"][0]["content"])
+        return "Grounded [S1]."
+
+    answer = await generate_library_rag_answer(
+        query="foo-bar",
+        results=outcome.results,
+        coverage_note="",
+        provider="local-llm",
+        chat=recording_provider,
+    )
+    assert len(requests) == 1
+    assert {ref.source_id for ref in answer.evidence_bundle.available_references()} == {
+        media_id,
+        conversation_id,
+    }
+
+    # Control-char / whitespace-only text must never survive sanitization as
+    # available evidence under the "No snippet available." fallback.
+    row = LibraryRagResultRow.from_result(
+        {
+            "source_id": "m-empty",
+            "title": "Blank Excerpt",
+            "snippet": "\x00 \t \n",
+            "provenance": {"source_type": "media", "evidence_status": "AVAILABLE"},
+        }
+    )
+    assert row.snippet == "No snippet available."
+    assert row.provenance["evidence_status"] == "missing"
+
+    bundle = build_library_rag_evidence_bundle(
+        query="foo-bar",
+        results=[
+            row,
+            {
+                "source_id": "m-raw-empty",
+                "title": "Raw Empty",
+                "snippet": "   ",
+                "provenance": {"source_type": "media", "evidence_status": "AVAILABLE"},
+            },
+        ],
+    )
+    assert bundle.available_references() == ()
+    assert all(ref.status == "missing" for ref in bundle.references)
+    assert all(ref.metadata.get("evidence_status") == "missing" for ref in bundle.references)
+
+
+@pytest.mark.asyncio
+async def test_keyword_media_rag_evidence_validation_and_bounded_snippet_sql(
+    tmp_path, monkeypatch
+):
+    media_db = MediaDatabase(tmp_path / "bounded.db", client_id="bounded-test")
+    local = LocalMediaReadingService(media_db)
+    scope = MediaReadingScopeService(local, None)
+    try:
+        for n in range(6):
+            media_db.add_media_with_keywords(
+                title=f"Doc {n}",
+                media_type="document",
+                content=f"Orchid signal entry {n}.",
+                url=f"https://example.test/orchid/{n}",
+            )
+        with pytest.raises(ValueError, match="library_summary"):
+            await scope.search_media(
+                mode="local",
+                query="orchid",
+                library_summary=True,
+                rag_evidence=True,
+                fts_match_query='"orchid"',
+            )
+        with pytest.raises(ValueError, match="local FTS match query"):
+            await scope.search_media(
+                mode="local",
+                query="   ",
+                rag_evidence=True,
+                fts_match_query='"orchid"',
+            )
+        with pytest.raises(ValueError, match="local FTS match query"):
+            await scope.search_media(
+                mode="local",
+                query="orchid",
+                rag_evidence=True,
+                fts_match_query="   ",
+            )
+
+        statements: list[str] = []
+        original = local.search_media
+
+        def traced(*args, **kwargs):
+            conn = media_db.get_connection()
+            conn.set_trace_callback(statements.append)
+            try:
+                return original(*args, **kwargs)
+            finally:
+                conn.set_trace_callback(None)
+
+        monkeypatch.setattr(local, "search_media", traced)
+        payload = await scope.search_media(
+            mode="local",
+            query="orchid",
+            limit=2,
+            rag_evidence=True,
+            fts_match_query='  "orchid"  ',
+        )
+
+        assert len(payload["items"]) == 2
+        assert all("Orchid signal entry" in item["matched_excerpt"] for item in payload["items"])
+        snippet_sql = [s for s in statements if "snippet(media_fts" in s]
+        assert len(snippet_sql) == 1
+        assert "FROM (SELECT" in snippet_sql[0]
+        assert "LIMIT 2 OFFSET 0) AS hits" in snippet_sql[0]
+    finally:
+        media_db.close_connection()

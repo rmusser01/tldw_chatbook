@@ -73,6 +73,8 @@ Protected-file checks use the lightweight `RAG_Search/state_paths.py` accessors;
 
 Ordinary Backfill tracks progress for each native Chroma collection UUID. Previous unqualified receipts trigger a one-time rebuild. Conversation backfill compares a text-free message revision before opening the transcript and reads changed chats in complete chronological order without selecting attachment blobs. See [ADR-370](../../backlog/decisions/370-rag-collection-progress-and-complete-transcripts.md).
 
+Keyword media and conversation results carry short excerpts centered on a matching body passage. Title-only media remains browsable and supplies no answer evidence. This projection avoids the saved-state queries used to decorate normal Media browsing.
+
 ## Boundaries
 
 - `RAG_Search/simplified/` owns the engine; `RAG_Search/chunking_service.py` is the only door into `Chunking/`; `DB/RAG_Indexing_DB.py` owns incremental bookkeeping, not vectors.

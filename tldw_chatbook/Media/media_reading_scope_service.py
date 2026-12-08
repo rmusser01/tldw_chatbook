@@ -743,6 +743,7 @@ class MediaReadingScopeService:
         offset: int = 0,
         id_allowlist: Optional[Sequence[Any]] = None,
         library_summary: bool = False,
+        rag_evidence: bool = False,
         match_reasons: bool = False,
         **filters: Any,
     ) -> dict[str, Any]:
@@ -762,6 +763,19 @@ class MediaReadingScopeService:
                 SELECT per page (Qodo on #2475).
         """
         normalized_mode = self._normalize_mode(mode)
+        if rag_evidence:
+            if library_summary:
+                raise ValueError("Keyword excerpts cannot be combined with library_summary.")
+            fts_match_query = str(filters.get("fts_match_query") or "").strip()
+            if (
+                normalized_mode != MediaReadingBackend.LOCAL
+                or not str(query or "").strip()
+                or not fts_match_query
+            ):
+                raise ValueError("Keyword excerpts require a local FTS match query.")
+            filters = dict(filters)
+            filters["fts_match_query"] = fts_match_query
+            filters["rag_evidence"] = True
         if library_summary:
             if normalized_mode != MediaReadingBackend.LOCAL:
                 raise ValueError("Library Media summaries require local mode.")
@@ -806,6 +820,27 @@ class MediaReadingScopeService:
             offset=offset,
             **filters,
         )
+        if rag_evidence:
+            if not isinstance(payload, Mapping):
+                return payload
+            raw_items = payload.get("items")
+            if not isinstance(raw_items, Sequence) or isinstance(raw_items, (str, bytes)):
+                return {**payload, "items": []}
+            return {
+                **payload,
+                "items": [
+                    {
+                        "source_id": str(
+                            row.get("id") if row.get("id") is not None else row.get("source_id", "")
+                        ),
+                        "title": row.get("title") or "",
+                        "media_type": row.get("type") or row.get("media_type") or "",
+                        "matched_excerpt": row.get("matched_excerpt"),
+                    }
+                    for row in raw_items
+                    if isinstance(row, Mapping)
+                ],
+            }
         if library_summary:
             if not isinstance(payload, Mapping):
                 return payload

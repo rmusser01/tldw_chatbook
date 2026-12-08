@@ -927,6 +927,7 @@ class LibraryLocalRagSearchService:
         async def run_match(fts_match_query: str) -> list[dict[str, Any]]:
             payload = await service.search_media(
                 mode="local",
+                rag_evidence=True,
                 query=query,
                 limit=top_k,
                 offset=0,
@@ -1786,17 +1787,21 @@ def _note_row(item: Mapping[str, Any]) -> dict[str, Any]:
 
 def _media_row(item: Mapping[str, Any]) -> dict[str, Any]:
     media_type = item.get("media_type") or "media"
+    raw_excerpt = item.get("matched_excerpt")
+    excerpt = raw_excerpt.strip() if isinstance(raw_excerpt, str) else ""
     return {
         "source_id": str(item.get("source_id") or item.get("id") or ""),
         "chunk_id": "",
         "title": item.get("title") or "",
-        "snippet": f"Matched media · {media_type}",
+        "snippet": excerpt or f"Matched media · {media_type}",
         "score": None,
-        "provenance": {"source_type": "media"},
+        "provenance": {"source_type": "media", "evidence_status": "available" if excerpt else "missing"},
     }
 
 
 def _conversation_row(item: Mapping[str, Any]) -> dict[str, Any]:
+    raw_excerpt = item.get("matched_excerpt")
+    excerpt = raw_excerpt.strip() if isinstance(raw_excerpt, str) else ""
     try:
         message_count = int(item.get("message_count") or 0)
     except (TypeError, ValueError):
@@ -1805,7 +1810,7 @@ def _conversation_row(item: Mapping[str, Any]) -> dict[str, Any]:
         "source_id": str(item.get("id", "")),
         "chunk_id": "",
         "title": item.get("title") or "",
-        "snippet": (
+        "snippet": excerpt or (
             f"Matched conversation · {message_count} "
             f"{'message' if message_count == 1 else 'messages'}"
         ),
@@ -1814,7 +1819,7 @@ def _conversation_row(item: Mapping[str, Any]) -> dict[str, Any]:
         # retrieval similarity score, so surfacing it here was misleading.
         # RAG-mode rows (see `_semantic_row`) keep their real scores.
         "score": None,
-        "provenance": {"source_type": "conversation"},
+        "provenance": {"source_type": "conversation", "evidence_status": "available" if excerpt else "missing"},
     }
 
 
