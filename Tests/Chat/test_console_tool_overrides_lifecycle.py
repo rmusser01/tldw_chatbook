@@ -854,13 +854,17 @@ def test_send_capture_and_screen_roundtrip_preserve_disabled_tools():
             read_status=ToolOverrideReadStatus.VALID,
         ),
     )
-    store.mark_tool_overrides_durable(session.id, 2)
+    store.mark_tool_overrides_durable(session.id, 2, persisted_revision=3)
+    store.mark_tool_overrides_durable(session.id, 5)
+    assert session.tool_overrides_durable_revision == 5
+    assert session.tool_overrides_persisted_revision == 3
     payload = ConsoleSessionController._console_session_to_state(session)
     owner = object.__new__(ConsoleSessionController)
     owner._current_chat_store_accessor = lambda: store
     restored = owner._console_session_from_state(payload)
     assert restored.tool_overrides == session.tool_overrides
-    assert restored.tool_overrides_durable_revision == 2
+    assert restored.tool_overrides_durable_revision == 5
+    assert restored.tool_overrides_persisted_revision == 3
 
     with pytest.raises(TypeError):
         ConsoleTurnConfigurationSnapshot.capture(
@@ -886,10 +890,12 @@ def test_send_capture_and_screen_roundtrip_preserve_disabled_tools():
         "read_status": "valid",
     }
     bad_payload["tool_overrides_durable_revision"] = 3
+    bad_payload["tool_overrides_persisted_revision"] = 3
     corrupt_restored = owner._console_session_from_state(bad_payload)
     assert corrupt_restored.tool_overrides.blocks_send is True
     assert corrupt_restored.tool_overrides.read_status is ToolOverrideReadStatus.CORRUPT
     assert corrupt_restored.tool_overrides_durable_revision == 0
+    assert corrupt_restored.tool_overrides_persisted_revision == 0
 
 
 @pytest.mark.asyncio

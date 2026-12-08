@@ -63,6 +63,7 @@ class _ScreenToolsState:
     controller: ConsoleToolsInspectorController
     corrupt_reset_pending: set[tuple[Any, ...]] = field(default_factory=set)
     failed_save_errors: dict[tuple[Any, ...], str] = field(default_factory=dict)
+    in_flight_save_counts: dict[tuple[Any, ...], int] = field(default_factory=dict)
     last_scope_key: tuple[Any, ...] | None = None
     last_invalidation_key: tuple[Any, ...] | None = None
     last_run_active: bool = False
@@ -1112,13 +1113,39 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
                 exit_on_error=False,
             )
 
-    def _dispatch_save(overrides: ConsoleSessionToolOverrides, save_token: int) -> None:
-        state = state_holder[0]
-        store, session = _active_session_and_store(screen, ensure_store=True)
-        if store is None or session is None:
-            state.controller.land_save(save_token, saved_overrides=overrides)
-            return
+    def _find_matching_session(
+        store: Any,
+        *,
+        session_id: str,
+        incarnation_id: Any,
+        conversation_id: Any,
+        binding_revision: Any,
+    ) -> Any | None:
+        sessions_fn = getattr(store, "sessions", None)
+        if not callable(sessions_fn):
+            return None
+        try:
+            sessions = sessions_fn()
+        except Exception:  # noqa: BLE001
+            return None
+        for cand in sessions:
+            if (
+                getattr(cand, "id", None) == session_id
+                and getattr(cand, "incarnation_id", None) == incarnation_id
+                and getattr(cand, "persisted_conversation_id", None) == conversation_id
+                and getattr(cand, "conversation_binding_revision", None)
+                == binding_revision
+            ):
+                return cand
+        return None
 
+    def _launch_save_worker(
+        state: _ScreenToolsState,
+        store: Any,
+        session: Any,
+        overrides: ConsoleSessionToolOverrides,
+        save_token: int | None,
+    ) -> None:
         ident = _session_identity(session)
         session_id = session.id
         incarnation_id = session.incarnation_id
@@ -1129,152 +1156,253 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
         reset_fn = getattr(persistence, "reset_conversation_tool_overrides", None)
         get_fn = getattr(persistence, "get_conversation_tool_overrides", None)
 
-        async def _save_worker() -> None:
-            if (
-                conversation_id is None
-                or persistence is None
-                or not callable(save_fn)
-            ):
-                await asyncio.sleep(0)
-                if ident is not None:
-                    state.corrupt_reset_pending.discard(ident)
-                    state.failed_save_errors.pop(ident, None)
-                state.controller.land_save(save_token, saved_overrides=overrides)
-                return
-
-            db = getattr(persistence, "db", None)
-            is_memory_db = (
-                getattr(db, "is_memory_db", None) is True
-                or str(getattr(db, "db_path", "")) == ":memory:"
+        def _maybe_chain_detached_followup() -> bool:
+            live = _find_matching_session(
+                store,
+                session_id=session_id,
+                incarnation_id=incarnation_id,
+                conversation_id=conversation_id,
+                binding_revision=binding_revision,
             )
-            needs_reset = ident in state.corrupt_reset_pending and callable(reset_fn)
-            expected_rev = getattr(session, "tool_overrides_durable_revision", 0)
+            if live is None:
+                return False
+            live_ovr = getattr(live, "tool_overrides", None)
+            if (
+                isinstance(live_ovr, ConsoleSessionToolOverrides)
+                and not live_ovr.blocks_send
+                and live_ovr.revision > overrides.revision
+            ):
+                _launch_save_worker(state, store, live, live_ovr, save_token=None)
+                return True
+            return False
 
-            def _do_persist() -> tuple[
-                ConsoleSessionToolOverrides | None, bool, int | None, Exception | None
-            ]:
-                from ...Chat.console_chat_models import ToolOverrideConflictError
-                from ...Chat.console_tool_override_persistence import (
-                    reset_and_save_conversation_tool_overrides,
-                )
-                from ...DB.base_db import operation_owned_connection
+        async def _save_worker() -> None:
+            try:
+                if (
+                    conversation_id is None
+                    or persistence is None
+                    or not callable(save_fn)
+                ):
+                    await asyncio.sleep(0)
+                    if ident is not None:
+                        state.corrupt_reset_pending.discard(ident)
+                        state.failed_save_errors.pop(ident, None)
+                    if save_token is not None:
+                        state.controller.land_save(
+                            save_token, saved_overrides=overrides
+                        )
+                    return
 
-                ctx = (
-                    operation_owned_connection(db)
-                    if db is not None and not is_memory_db
-                    else _null_ctx()
+                db = getattr(persistence, "db", None)
+                is_memory_db = (
+                    getattr(db, "is_memory_db", None) is True
+                    or str(getattr(db, "db_path", "")) == ":memory:"
                 )
-                with ctx:
-                    if needs_reset:
-                        if not overrides.disabled_tools:
-                            reset_res = reset_fn(str(conversation_id))
-                            return reset_res, True, None, None
-                        if db is not None and callable(getattr(db, "transaction", None)):
-                            saved = reset_and_save_conversation_tool_overrides(
-                                db,
+                needs_reset = (
+                    ident in state.corrupt_reset_pending and callable(reset_fn)
+                )
+                expected_rev = getattr(session, "tool_overrides_durable_revision", 0)
+
+                def _do_persist() -> tuple[
+                    ConsoleSessionToolOverrides | None,
+                    bool,
+                    int | None,
+                    Exception | None,
+                ]:
+                    from ...Chat.console_chat_models import ToolOverrideConflictError
+                    from ...Chat.console_tool_override_persistence import (
+                        reset_and_save_conversation_tool_overrides,
+                    )
+                    from ...DB.base_db import operation_owned_connection
+
+                    ctx = (
+                        operation_owned_connection(db)
+                        if db is not None and not is_memory_db
+                        else _null_ctx()
+                    )
+                    with ctx:
+                        if needs_reset:
+                            if not overrides.disabled_tools:
+                                reset_res = reset_fn(str(conversation_id))
+                                return reset_res, True, None, None
+                            if db is not None and callable(
+                                getattr(db, "transaction", None)
+                            ):
+                                saved = reset_and_save_conversation_tool_overrides(
+                                    db,
+                                    conversation_id=str(conversation_id),
+                                    value=overrides,
+                                )
+                                return saved, True, None, None
+                            reset_fn(str(conversation_id))
+                            saved = save_fn(
                                 conversation_id=str(conversation_id),
+                                expected_revision=0,
                                 value=overrides,
                             )
                             return saved, True, None, None
-                        reset_fn(str(conversation_id))
-                        saved = save_fn(
-                            conversation_id=str(conversation_id),
-                            expected_revision=0,
-                            value=overrides,
-                        )
-                        return saved, True, None, None
-                    try:
-                        saved = save_fn(
-                            conversation_id=str(conversation_id),
-                            expected_revision=expected_rev,
-                            value=overrides,
-                        )
-                    except ToolOverrideConflictError as conflict:
-                        refreshed_rev: int | None = None
-                        if callable(get_fn):
-                            try:
-                                current_row = get_fn(str(conversation_id))
-                            except Exception:  # noqa: BLE001 -- preserve original conflict
-                                current_row = None
-                            if (
-                                isinstance(current_row, ConsoleSessionToolOverrides)
-                                and not current_row.blocks_send
-                            ):
-                                refreshed_rev = current_row.revision
-                        return None, False, refreshed_rev, conflict
-                    return saved, False, None, None
+                        try:
+                            saved = save_fn(
+                                conversation_id=str(conversation_id),
+                                expected_revision=expected_rev,
+                                value=overrides,
+                            )
+                        except ToolOverrideConflictError as conflict:
+                            refreshed_rev: int | None = None
+                            if callable(get_fn):
+                                try:
+                                    current_row = get_fn(str(conversation_id))
+                                except Exception:  # noqa: BLE001 -- preserve original conflict
+                                    current_row = None
+                                if (
+                                    isinstance(current_row, ConsoleSessionToolOverrides)
+                                    and not current_row.blocks_send
+                                ):
+                                    refreshed_rev = current_row.revision
+                            return None, False, refreshed_rev, conflict
+                        return saved, False, None, None
 
-            conflict_rev: int | None = None
-            try:
-                if is_memory_db:
-                    await asyncio.sleep(0)
-                    saved, reset_done, conflict_rev, conflict_exc = _do_persist()
-                else:
-                    saved, reset_done, conflict_rev, conflict_exc = await asyncio.to_thread(
-                        _do_persist
+                conflict_rev: int | None = None
+                try:
+                    if is_memory_db:
+                        await asyncio.sleep(0)
+                        saved, reset_done, conflict_rev, conflict_exc = _do_persist()
+                    else:
+                        (
+                            saved,
+                            reset_done,
+                            conflict_rev,
+                            conflict_exc,
+                        ) = await asyncio.to_thread(_do_persist)
+                    if conflict_exc is not None:
+                        raise conflict_exc
+                except Exception as exc:  # noqa: BLE001 -- preserve in-memory override & show retry
+                    logger.warning(
+                        "Console tool override persistence failed (exception_type={})",
+                        type(exc).__name__,
                     )
-                if conflict_exc is not None:
-                    raise conflict_exc
-            except Exception as exc:  # noqa: BLE001 -- preserve in-memory override & show retry
-                logger.warning(
-                    "Console tool override persistence failed (exception_type={})",
-                    type(exc).__name__,
-                )
+                    mark_durable = getattr(store, "mark_tool_overrides_durable", None)
+                    if conflict_rev is not None and callable(mark_durable):
+                        mark_durable(
+                            session_id,
+                            conflict_rev,
+                            expected_conversation_id=conversation_id,
+                            expected_incarnation_id=incarnation_id,
+                            expected_binding_revision=binding_revision,
+                        )
+                    err_msg = (
+                        "Tool overrides changed elsewhere; click Retry save to apply your selection."
+                        if conflict_rev is not None
+                        else (str(exc) or type(exc).__name__)
+                    )
+                    if ident is not None:
+                        state.failed_save_errors[ident] = err_msg
+                    _now_store, now_session = _active_session_and_store(
+                        screen, ensure_store=False
+                    )
+                    if _session_identity(now_session) == ident:
+                        settled = (
+                            save_token is not None
+                            and state.controller.land_save(save_token, error=err_msg)
+                        )
+                        if not settled and state.controller.active_save_token is None:
+                            if not _maybe_chain_detached_followup():
+                                live = _find_matching_session(
+                                    store,
+                                    session_id=session_id,
+                                    incarnation_id=incarnation_id,
+                                    conversation_id=conversation_id,
+                                    binding_revision=binding_revision,
+                                )
+                                target_ovr = (
+                                    live.tool_overrides
+                                    if live is not None
+                                    else overrides
+                                )
+                                state.controller.restore_unsaved_override(
+                                    target_ovr,
+                                    error=err_msg,
+                                )
+                                _sync_section_from_controller(screen, state)
+                    else:
+                        _maybe_chain_detached_followup()
+                    return
+
+                assert saved is not None
+                if ident is not None:
+                    state.failed_save_errors.pop(ident, None)
+                if reset_done and ident is not None:
+                    state.corrupt_reset_pending.discard(ident)
                 mark_durable = getattr(store, "mark_tool_overrides_durable", None)
-                if conflict_rev is not None and callable(mark_durable):
+                if callable(mark_durable):
                     mark_durable(
                         session_id,
-                        conflict_rev,
+                        saved.revision,
                         expected_conversation_id=conversation_id,
                         expected_incarnation_id=incarnation_id,
                         expected_binding_revision=binding_revision,
+                        persisted_revision=overrides.revision,
                     )
-                err_msg = (
-                    "Tool overrides changed elsewhere; click Retry save to apply your selection."
-                    if conflict_rev is not None
-                    else (str(exc) or type(exc).__name__)
+                _now_store, now_session = _active_session_and_store(
+                    screen, ensure_store=False
                 )
+                if _session_identity(now_session) == ident:
+                    settled = (
+                        save_token is not None
+                        and state.controller.land_save(
+                            save_token, saved_overrides=saved
+                        )
+                    )
+                    if not settled and state.controller.active_save_token is None:
+                        if not _maybe_chain_detached_followup():
+                            state.controller.clear_detached_save_error(saved)
+                    _record_local_override_sync(screen, state)
+                    _refresh_context_and_authority_surfaces(screen)
+                else:
+                    _maybe_chain_detached_followup()
+            finally:
                 if ident is not None:
-                    state.failed_save_errors[ident] = err_msg
-                state.controller.land_save(
-                    save_token,
-                    error=err_msg,
-                )
-                return
-
-            assert saved is not None
-            if ident is not None:
-                state.failed_save_errors.pop(ident, None)
-            if reset_done and ident is not None:
-                state.corrupt_reset_pending.discard(ident)
-            mark_durable = getattr(store, "mark_tool_overrides_durable", None)
-            if callable(mark_durable):
-                mark_durable(
-                    session_id,
-                    saved.revision,
-                    expected_conversation_id=conversation_id,
-                    expected_incarnation_id=incarnation_id,
-                    expected_binding_revision=binding_revision,
-                )
-            _now_store, now_session = _active_session_and_store(screen, ensure_store=False)
-            if _session_identity(now_session) == ident:
-                state.controller.land_save(save_token, saved_overrides=saved)
-                _record_local_override_sync(screen, state)
-                _refresh_context_and_authority_surfaces(screen)
+                    remaining = state.in_flight_save_counts.get(ident, 0) - 1
+                    if remaining <= 0:
+                        state.in_flight_save_counts.pop(ident, None)
+                    else:
+                        state.in_flight_save_counts[ident] = remaining
 
         run_worker = getattr(screen, "run_worker", None)
         if callable(run_worker):
-            run_worker(
-                _save_worker,
-                group=ConsoleToolsInspectorController.SAVE_WORKER_GROUP,
-                exclusive=False,
-                exit_on_error=False,
-            )
+            if ident is not None:
+                state.in_flight_save_counts[ident] = (
+                    state.in_flight_save_counts.get(ident, 0) + 1
+                )
+            try:
+                run_worker(
+                    _save_worker,
+                    group=ConsoleToolsInspectorController.SAVE_WORKER_GROUP,
+                    exclusive=False,
+                    exit_on_error=False,
+                )
+            except Exception:
+                if ident is not None:
+                    remaining = state.in_flight_save_counts.get(ident, 0) - 1
+                    if remaining <= 0:
+                        state.in_flight_save_counts.pop(ident, None)
+                    else:
+                        state.in_flight_save_counts[ident] = remaining
+                raise
         else:
             err_msg = "Tool override persistence worker unavailable."
             if ident is not None:
                 state.failed_save_errors[ident] = err_msg
-            state.controller.land_save(save_token, error=err_msg)
+            if save_token is not None:
+                state.controller.land_save(save_token, error=err_msg)
+
+    def _dispatch_save(overrides: ConsoleSessionToolOverrides, save_token: int) -> None:
+        state = state_holder[0]
+        store, session = _active_session_and_store(screen, ensure_store=True)
+        if store is None or session is None:
+            state.controller.land_save(save_token, saved_overrides=overrides)
+            return
+        _launch_save_worker(state, store, session, overrides, save_token)
 
     controller = ConsoleToolsInspectorController(
         is_visible=lambda: is_tools_section_visible(screen),
@@ -1449,7 +1577,7 @@ def handle_reset_overrides_requested(screen: Any) -> None:
         )
         return
 
-    if ident is not None:
+    if ident is not None and current.read_status is ToolOverrideReadStatus.CORRUPT:
         state.corrupt_reset_pending.add(ident)
 
     if CORRUPT_OVERRIDES_WARNING in state.controller.snapshot.warnings:
@@ -1627,10 +1755,18 @@ def sync_from_screen_state(screen: Any) -> None:
             saved_err = (
                 state.failed_save_errors.get(ident) if ident is not None else None
             )
-            diverged = overrides.revision != getattr(
-                session, "tool_overrides_durable_revision", 0
+            persisted_rev = getattr(
+                session,
+                "tool_overrides_persisted_revision",
+                getattr(session, "tool_overrides_durable_revision", 0),
             )
-            if saved_err is not None or diverged:
+            in_flight = (
+                state.in_flight_save_counts.get(ident, 0) > 0
+                if ident is not None
+                else False
+            )
+            diverged = overrides.revision != persisted_rev
+            if saved_err is not None or (diverged and not in_flight):
                 ctrl.restore_unsaved_override(
                     overrides,
                     error=saved_err or "Unsaved tool overrides pending retry.",
@@ -1746,9 +1882,14 @@ def serialize_tool_overrides_state(session: Any) -> dict[str, Any]:
     }
     if overrides.error_detail is not None:
         payload["error_detail"] = overrides.error_detail
+    durable_rev = session.tool_overrides_durable_revision
+    persisted_rev = getattr(
+        session, "tool_overrides_persisted_revision", durable_rev
+    )
     return {
         "tool_overrides": payload,
-        "tool_overrides_durable_revision": session.tool_overrides_durable_revision,
+        "tool_overrides_durable_revision": durable_rev,
+        "tool_overrides_persisted_revision": persisted_rev,
     }
 
 
@@ -1756,13 +1897,26 @@ def restore_tool_overrides_kwargs(raw_session: Mapping[str, Any]) -> dict[str, A
     """Deserialize serialized tool override fields into ``ConsoleChatSession`` kwargs."""
     restored = restore_tool_overrides_state(raw_session.get("tool_overrides"))
     raw_durable = raw_session.get("tool_overrides_durable_revision", 0)
-    return {
-        "tool_overrides": restored,
-        "tool_overrides_durable_revision": (
-            raw_durable
-            if type(raw_durable) is int
-            and raw_durable >= 0
+    durable_rev = (
+        raw_durable
+        if type(raw_durable) is int
+        and raw_durable >= 0
+        and not restored.blocks_send
+        else 0
+    )
+    if "tool_overrides_persisted_revision" in raw_session:
+        raw_persisted = raw_session.get("tool_overrides_persisted_revision")
+        persisted_rev = (
+            raw_persisted
+            if type(raw_persisted) is int
+            and raw_persisted >= 0
             and not restored.blocks_send
             else 0
-        ),
+        )
+    else:
+        persisted_rev = durable_rev
+    return {
+        "tool_overrides": restored,
+        "tool_overrides_durable_revision": durable_rev,
+        "tool_overrides_persisted_revision": persisted_rev,
     }

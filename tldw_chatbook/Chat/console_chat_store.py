@@ -1484,6 +1484,7 @@ class ConsoleChatSession:
     prompt_mixin_durable_revision: int = 0
     tool_overrides: ConsoleSessionToolOverrides = field(default_factory=ConsoleSessionToolOverrides)
     tool_overrides_durable_revision: int = 0
+    tool_overrides_persisted_revision: int = 0
     prompt_mixin_history: MixinForkState | None = field(default=None, repr=False)
     prompt_mixin_attempts: dict[str, MixinAttemptWrite] = field(
         default_factory=dict, repr=False
@@ -7336,6 +7337,15 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             session.tool_overrides_durable_revision = (
                 commit.tool_overrides_durable_revision
             )
+            session.tool_overrides_persisted_revision = (
+                commit.tool_overrides.revision
+                if commit.tool_overrides is not None
+                else (
+                    session.tool_overrides.revision
+                    if not session.tool_overrides.disabled_tools
+                    else 0
+                )
+            )
             lifecycle = self._settings_persistence_lifecycles.setdefault(
                 session_id, _ConsoleSettingsPersistenceLifecycle()
             )
@@ -8961,6 +8971,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 session.prompt_mixin_attempts.clear()
                 session.tool_overrides = ConsoleSessionToolOverrides()
                 session.tool_overrides_durable_revision = 0
+                session.tool_overrides_persisted_revision = 0
                 lifecycle = self._settings_persistence_lifecycles.get(session_id)
                 if lifecycle is not None:
                     lifecycle.component_revisions.clear()
@@ -9336,12 +9347,14 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
     def mark_tool_overrides_durable(
         self, session_id: str, revision: int, *, expected_conversation_id: str | None = None,
         expected_incarnation_id: str | None = None, expected_binding_revision: int | None = None,
+        persisted_revision: int | None = None,
     ) -> bool:
         """Record the confirmed durable override revision when identity still matches."""
         from .console_tool_override_store import mark_tool_overrides_durable
         return mark_tool_overrides_durable(
             self, session_id, revision, expected_conversation_id=expected_conversation_id,
             expected_incarnation_id=expected_incarnation_id, expected_binding_revision=expected_binding_revision,
+            persisted_revision=persisted_revision,
         )
 
     def schedule_prompt_mixin_preferences_save(self, session_id: str, *, owner=None, lease=None) -> None:
@@ -19159,6 +19172,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             session.prompt_mixin_durable_revision = mixin_preferences.revision
             if tool_overrides_to_promote is not None:
                 session.tool_overrides_durable_revision = 1
+                session.tool_overrides_persisted_revision = tool_overrides_to_promote.revision
+            elif not session.tool_overrides.disabled_tools:
+                session.tool_overrides_persisted_revision = session.tool_overrides.revision
             if staged_generation_snapshot is not None:
                 session.generation_durable_snapshot = staged_generation_snapshot
             session.library_policy_holder.snapshot = committed_policy

@@ -74,6 +74,7 @@ def hydrate_session_tool_overrides_on_open(
         read_status=ToolOverrideReadStatus.UNHYDRATED
     )
     session.tool_overrides_durable_revision = 0
+    session.tool_overrides_persisted_revision = 0
     override_reader = getattr(store.persistence, "get_conversation_tool_overrides", None)
     if prepared_data is not None and prepared_data.tool_overrides is not None:
         session.tool_overrides = prepared_data.tool_overrides
@@ -100,6 +101,7 @@ def hydrate_session_tool_overrides_on_open(
             session.tool_overrides = ConsoleSessionToolOverrides()
     if not session.tool_overrides.blocks_send:
         session.tool_overrides_durable_revision = session.tool_overrides.revision
+        session.tool_overrides_persisted_revision = session.tool_overrides.revision
 
 
 def tool_overrides_fingerprint_dict(
@@ -179,11 +181,11 @@ def fork_session_tool_overrides_kwargs(
         if fork_disabled_tools
         else ConsoleSessionToolOverrides(read_status=ToolOverrideReadStatus.ABSENT)
     )
+    durable_rev = 1 if snapshot.durable and fork_disabled_tools else 0
     return {
         "tool_overrides": fork_tool_overrides,
-        "tool_overrides_durable_revision": (
-            1 if snapshot.durable and fork_disabled_tools else 0
-        ),
+        "tool_overrides_durable_revision": durable_rev,
+        "tool_overrides_persisted_revision": durable_rev,
     }
 
 
@@ -214,20 +216,19 @@ def set_tool_overrides(
     *,
     expected_revision: int | None = None,
 ) -> ConsoleSessionToolOverrides:
-    """Validate and store per-session tool overrides under fork/prep fences."""
+    """Validate and store per-session tool overrides under caller-owned fences."""
     validated = validate_session_tool_overrides_argument(overrides)
-    with store._fork_source_transition(session_id), store._preparation_lock:
-        session = store._session_or_raise(session_id)
-        check_expected_override_revision(
-            session.tool_overrides.revision, expected_revision
-        )
-        session.tool_overrides = validated
-        if not validated.blocks_send and (
-            validated.disabled_tools or validated.revision > 0
-        ):
-            session.has_user_work = True
-        store._bump_payload_revision(session_id)
-        return session.tool_overrides
+    session = store._session_or_raise(session_id)
+    check_expected_override_revision(
+        session.tool_overrides.revision, expected_revision
+    )
+    session.tool_overrides = validated
+    if not validated.blocks_send and (
+        validated.disabled_tools or validated.revision > 0
+    ):
+        session.has_user_work = True
+    store._bump_payload_revision(session_id)
+    return session.tool_overrides
 
 
 def reset_tool_overrides(
@@ -236,18 +237,17 @@ def reset_tool_overrides(
     *,
     expected_revision: int | None = None,
 ) -> ConsoleSessionToolOverrides:
-    """Explicit recovery action clearing disabled tools and corrupt status."""
+    """Explicit recovery action clearing disabled tools under caller-owned fences."""
     from .console_tool_overrides import reset_tool_overrides as build_reset_tool_overrides
 
-    with store._fork_source_transition(session_id), store._preparation_lock:
-        session = store._session_or_raise(session_id)
-        check_expected_override_revision(
-            session.tool_overrides.revision, expected_revision
-        )
-        session.tool_overrides = build_reset_tool_overrides(session.tool_overrides)
-        session.has_user_work = True
-        store._bump_payload_revision(session_id)
-        return session.tool_overrides
+    session = store._session_or_raise(session_id)
+    check_expected_override_revision(
+        session.tool_overrides.revision, expected_revision
+    )
+    session.tool_overrides = build_reset_tool_overrides(session.tool_overrides)
+    session.has_user_work = True
+    store._bump_payload_revision(session_id)
+    return session.tool_overrides
 
 
 async def prepare_hydrate_tool_overrides(
@@ -339,6 +339,7 @@ def apply_hydrate_tool_overrides(
         ):
             current.tool_overrides = ConsoleSessionToolOverrides()
             current.tool_overrides_durable_revision = 0
+            current.tool_overrides_persisted_revision = 0
         return current.tool_overrides if current is not None else initial_overrides
     if (
         current is session
@@ -349,9 +350,9 @@ def apply_hydrate_tool_overrides(
     ):
         assert isinstance(loaded, ConsoleSessionToolOverrides)
         current.tool_overrides = loaded
-        current.tool_overrides_durable_revision = (
-            loaded.revision if not loaded.blocks_send else 0
-        )
+        hydrated_rev = loaded.revision if not loaded.blocks_send else 0
+        current.tool_overrides_durable_revision = hydrated_rev
+        current.tool_overrides_persisted_revision = hydrated_rev
         return current.tool_overrides
     assert isinstance(loaded, ConsoleSessionToolOverrides)
     return current.tool_overrides if current is not None else loaded
@@ -376,10 +377,17 @@ def mark_tool_overrides_durable(
     expected_conversation_id: str | None = None,
     expected_incarnation_id: str | None = None,
     expected_binding_revision: int | None = None,
+    persisted_revision: int | None = None,
 ) -> bool:
-    """Record the confirmed durable override revision when identity still matches."""
+    """Record confirmed durable CAS revision (and optional persisted edit rev)."""
     if type(revision) is not int or isinstance(revision, bool) or revision < 0:
         raise ValueError("revision must be a non-negative integer")
+    if persisted_revision is not None and (
+        type(persisted_revision) is not int
+        or isinstance(persisted_revision, bool)
+        or persisted_revision < 0
+    ):
+        raise ValueError("persisted_revision must be a non-negative integer")
     with store._preparation_lock:
         session = store._sessions.get(session_id)
         if session is None:
@@ -400,4 +408,6 @@ def mark_tool_overrides_durable(
         ):
             return False
         session.tool_overrides_durable_revision = revision
+        if persisted_revision is not None:
+            session.tool_overrides_persisted_revision = persisted_revision
         return True

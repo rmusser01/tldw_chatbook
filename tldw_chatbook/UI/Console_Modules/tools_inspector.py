@@ -342,6 +342,24 @@ class ConsoleToolsInspectorController:
         self._start_save(target)
         return True
 
+    def clear_detached_save_error(
+        self, saved_overrides: ConsoleSessionToolOverrides | None = None
+    ) -> None:
+        """Clear a restored save error once a detached background save settles."""
+        if self._in_flight_save_token is not None:
+            return
+        self._last_save_error = None
+        self._failed_save_overrides = None
+        if self._has_landed:
+            updated = (
+                apply_overrides_to_snapshot(self.snapshot, saved_overrides)
+                if saved_overrides is not None
+                else self.snapshot
+            )
+            if updated is not self.snapshot or updated.save_error is not None:
+                self.snapshot = dataclasses.replace(updated, save_error=None)
+                self._on_snapshot(self.snapshot)
+
     def collapsed_header_summary(
         self, overrides: ConsoleSessionToolOverrides | None = None
     ) -> str:

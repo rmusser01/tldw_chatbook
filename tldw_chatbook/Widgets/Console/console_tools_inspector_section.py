@@ -473,7 +473,6 @@ class ConsoleToolsInspectorSection(RecomposeCaptureGuard, Vertical):
         self.remove_class(*(name for name in self.classes if name.startswith("h-")))
         self.set_styles(height=None)
         self.add_class("h-auto")
-        self.styles.min_height = 0
         self.add_class("console-tools-section")
 
     @staticmethod
@@ -815,7 +814,6 @@ class ConsoleToolsInspectorSection(RecomposeCaptureGuard, Vertical):
                         classes="w-full h-auto ds-text-error",
                         markup=False,
                     )
-                    warn_static.styles.text_wrap = "wrap"
                     if not warning_text:
                         warn_static.display = False
                     yield warn_static

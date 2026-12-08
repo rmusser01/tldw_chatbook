@@ -170,7 +170,8 @@ def _persist_session_if_needed(
                     conversation_id=session.persisted_conversation_id,
                 ).exception("Failed to flush pinned prefill on first persist.")
     self._flush_context_policy_on_first_persist(session)
-    if session.tool_overrides.disabled_tools:
+    staged_overrides = session.tool_overrides
+    if staged_overrides.disabled_tools:
         override_writer = getattr(
             self.persistence, "save_conversation_tool_overrides", None
         )
@@ -186,7 +187,7 @@ def _persist_session_if_needed(
             saved_overrides = override_writer(
                 conversation_id=session.persisted_conversation_id,
                 expected_revision=0,
-                value=session.tool_overrides,
+                value=staged_overrides,
             )
             if (
                 isinstance(
@@ -197,6 +198,11 @@ def _persist_session_if_needed(
                 session.tool_overrides_durable_revision = (
                     saved_overrides.revision
                 )
+                session.tool_overrides_persisted_revision = (
+                    staged_overrides.revision
+                )
+    else:
+        session.tool_overrides_persisted_revision = staged_overrides.revision
     # task-9: flush a session-held RAG retrieval scope (unpersisted-
     # session lifecycle, ``SessionScopeHolder``) through to durable
     # storage now that the conversation row exists. ``flush_to`` itself

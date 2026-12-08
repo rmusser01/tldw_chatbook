@@ -1,7 +1,7 @@
 # Console Inspector Tool Toggles and Review — Design Spec
 
 Date: 2026-12-05
-Status: Draft (awaiting user review)
+Status: Implemented (ADR-373)
 Governance:
 - `ADR required: yes`
 - `ADR path: backlog/decisions/373-console-session-tool-overrides-and-inspector-review.md`
@@ -168,7 +168,7 @@ Every run still composes fresh authority at dispatch; Inspector display snapshot
 
 ### 4.3 Propagation Across Subagents, Skills, Goals, Workflows & Light Surface
 
-- **Subagents & fleet children (fresh *and* resumed)**: Parent `allowed_tools` (already narrowed) remains the unconditional child ceiling — even when a model supplies an explicit `allowed_tools=` argument to `spawn_subagent`, it is intersected with the parent's narrowed `allowed_tools` — AND `disabled_runtime_tools` + `disabled_mcp_tool_ids` + `disabled_tools` propagate into child `AgentConfig` / `AgentService` in **both** `Agents/agent_native_execution.py` (new spawns) and `Agents/agent_run_tools.py` (resumed fleet children via `send_to_agent`), as well as `compose_native_review_provider` for code-review children.
+- **Subagents & fleet children (fresh *and* resumed)**: Parent `allowed_tools` (already narrowed) remains the unconditional child ceiling — even when a model supplies an explicit `allowed_tools=` argument to `spawn_subagent`, it is intersected with the parent's narrowed `allowed_tools` — AND `disabled_runtime_tools` + `disabled_mcp_tool_ids` + `disabled_tools` propagate into child `AgentConfig` / `AgentService` in **both** `Agents/agent_native_execution.py` (new spawns, including code-review subagents composed via `_compose_native_child` and narrowed via `_compose_run_registry_and_allowed`) and `Agents/agent_run_tools.py` (resumed fleet children via `send_to_agent`).
 - **Explicit `$skill` turn bindings**: If a user explicitly binds `$<skill>` in the composer while `skill:<skill>` is disabled in the session, preflight refuses visibly with an actionable notice (*"Skill `<skill>` is disabled for this chat — re-enable it in Inspector → Tools to run it"*) rather than silently bypassing or silently dropping it.
 - **In-flight subagents warning**: Disabling fleet management tools (`wait_agents`, `check_agents`, `send_to_agent`, `read_agent_messages`) while subagents are running is honored for the next turn, accompanied by an inline Inspector / Tool Details warning (*"Active subagents running — disabling hides child status on the next turn"*).
 - **Goal iterations & workflow phases**: Capture the owning session's `disabled_tools` at launch/preparation and apply narrow-only (never widening a workflow task's own scope).

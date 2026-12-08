@@ -1365,3 +1365,198 @@ async def test_failed_save_banner_survives_session_switch_and_conflict_retry_rec
         persisted = persistence.get_conversation_tool_overrides(conv_id)
         assert persisted.revision == 2
         assert persisted.disabled_tools == frozenset({"builtin:calculator"})
+        assert session.tool_overrides_persisted_revision == session.tool_overrides.revision
+        assert session.tool_overrides_durable_revision == 2
+
+        # Switching away and back AFTER Retry save succeeds must NOT resurrect
+        # a phantom unsaved-retry banner even though durable_revision (2) != overrides.revision (1).
+        store.switch_session(other.id)
+        screen._sync_console_rail_and_controls()
+        await pilot.pause(0.05)
+
+        store.switch_session(session.id)
+        screen._sync_console_rail_and_controls()
+        await _until(
+            pilot,
+            lambda: section.snapshot.status in ("ready", "partial"),
+            desc="returning after retry save settles cleanly",
+        )
+        assert section.snapshot.save_error is None
+
+
+@pytest.mark.asyncio
+async def test_healthy_reset_uses_cas_and_corrupt_reset_switch_stays_clean(tmp_path):
+    async with _console_pilot_with_temp_db(tmp_path, name="reset_cas.sqlite") as (
+        pilot,
+        screen,
+        store,
+        session,
+        _db,
+        persistence,
+        conv_id,
+    ):
+        screen._set_console_rail_preference(right_open=True)
+        await _wait_for_tools_toggle_settled(pilot, screen)
+        await pilot.click("#console-tools-section-toggle")
+        section = screen.query_one("#console-tools-section", ConsoleToolsInspectorSection)
+        await _until(
+            pilot,
+            lambda: section.snapshot.status in ("ready", "partial"),
+            desc="initial inventory loaded",
+        )
+
+        # Save one disabled tool normally (durable rev 0 -> 1).
+        section.post_message(section.ToolToggleRequested("builtin:calculator"))
+        ctrl = screen.__dict__["_console_tools_state"].controller
+        await _until(
+            pilot,
+            lambda: (
+                ctrl.active_save_token is None
+                and session.tool_overrides_durable_revision == 1
+            ),
+            desc="first toggle persisted",
+        )
+
+        # External writer advances SQLite revision 1 -> 2 behind our back.
+        persistence.save_conversation_tool_overrides(
+            conversation_id=conv_id,
+            expected_revision=1,
+            value=ConsoleSessionToolOverrides(
+                disabled_tools=frozenset({"builtin:datetime"}),
+                revision=2,
+                read_status=ToolOverrideReadStatus.VALID,
+            ),
+        )
+
+        # Clicking normal Reset on a healthy VALID session must go through CAS and surface conflict
+        # rather than silently deleting the concurrent external update.
+        section.post_message(section.ResetOverridesRequested())
+        await _until(
+            pilot,
+            lambda: section.snapshot.save_error is not None,
+            desc="healthy reset detects concurrent CAS conflict",
+        )
+        assert "Retry save" in (section.snapshot.save_error or "")
+        assert session.tool_overrides_durable_revision == 2
+        external_row = persistence.get_conversation_tool_overrides(conv_id)
+        assert external_row.revision == 2
+        assert external_row.disabled_tools == frozenset({"builtin:datetime"})
+
+        # Retrying the healthy reset now succeeds via CAS (revision 2 -> 3, empty disabled set).
+        section.post_message(section.RetrySaveRequested())
+        await _until(
+            pilot,
+            lambda: (
+                ctrl.active_save_token is None
+                and section.snapshot.save_error is None
+                and session.tool_overrides_durable_revision == 3
+            ),
+            desc="retried healthy reset saves via CAS",
+        )
+        after_reset = persistence.get_conversation_tool_overrides(conv_id)
+        assert after_reset.revision == 3
+        assert after_reset.disabled_tools == frozenset()
+
+        # Switching away and back must show no phantom unsaved banner.
+        other = store.create_session(title="Other")
+        store.switch_session(other.id)
+        screen._sync_console_rail_and_controls()
+        await pilot.pause(0.05)
+
+        store.switch_session(session.id)
+        screen._sync_console_rail_and_controls()
+        await _until(
+            pilot,
+            lambda: section.snapshot.status in ("ready", "partial"),
+            desc="returning after healthy CAS reset stays clean",
+        )
+        assert section.snapshot.save_error is None
+
+
+@pytest.mark.asyncio
+async def test_session_switch_mid_save_flushes_coalesced_followup_toggle(tmp_path):
+    import threading
+
+    async with _console_pilot_with_temp_db(tmp_path, name="mid_save_switch.sqlite") as (
+        pilot,
+        screen,
+        store,
+        session,
+        _db,
+        persistence,
+        conv_id,
+    ):
+        screen._set_console_rail_preference(right_open=True)
+        await _wait_for_tools_toggle_settled(pilot, screen)
+        await pilot.click("#console-tools-section-toggle")
+        section = screen.query_one("#console-tools-section", ConsoleToolsInspectorSection)
+        await _until(
+            pilot,
+            lambda: section.snapshot.status in ("ready", "partial"),
+            desc="initial inventory loaded",
+        )
+
+        # Hold the first DB save briefly so a second toggle queues and a session switch happens mid-flight.
+        first_entered = threading.Event()
+        release_first = threading.Event()
+        orig_save = persistence.save_conversation_tool_overrides
+        call_count = 0
+
+        def _gated_save(*, conversation_id, expected_revision, value):
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                first_entered.set()
+                release_first.wait(timeout=5.0)
+            return orig_save(
+                conversation_id=conversation_id,
+                expected_revision=expected_revision,
+                value=value,
+            )
+
+        persistence.save_conversation_tool_overrides = _gated_save
+
+        # Toggle 1 starts in-flight save; wait until it enters the worker thread.
+        section.post_message(section.ToolToggleRequested("builtin:calculator"))
+        await _until(pilot, first_entered.is_set, desc="first save in flight")
+
+        # Toggle 2 coalesces while save #1 is in flight.
+        section.post_message(section.ToolToggleRequested("builtin:datetime"))
+        await _until(
+            pilot,
+            lambda: session.tool_overrides.disabled_tools
+            == frozenset({"builtin:calculator", "builtin:datetime"}),
+            desc="second toggle applied in memory",
+        )
+
+        # Switch away to another session BEFORE save #1 completes.
+        other = store.create_session(title="Other")
+        store.switch_session(other.id)
+        screen._sync_console_rail_and_controls()
+        await pilot.pause(0.05)
+
+        # Release save #1; detached follow-up save must flush Toggle 2 to SQLite.
+        release_first.set()
+        await _until(
+            pilot,
+            lambda: (
+                session.tool_overrides_persisted_revision
+                == session.tool_overrides.revision
+                and persistence.get_conversation_tool_overrides(conv_id).disabled_tools
+                == frozenset({"builtin:calculator", "builtin:datetime"})
+            ),
+            desc="coalesced second toggle persisted after mid-save session switch",
+        )
+
+        # Switch back: no unsaved banner and both toggles remain persisted.
+        store.switch_session(session.id)
+        screen._sync_console_rail_and_controls()
+        await _until(
+            pilot,
+            lambda: section.snapshot.status in ("ready", "partial"),
+            desc="returning to session after detached follow-up stays clean",
+        )
+        assert section.snapshot.save_error is None
+        assert persistence.get_conversation_tool_overrides(conv_id).disabled_tools == frozenset(
+            {"builtin:calculator", "builtin:datetime"}
+        )
