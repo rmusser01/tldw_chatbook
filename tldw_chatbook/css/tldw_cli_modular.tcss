@@ -1354,16 +1354,10 @@ Button:disabled:hover {
     margin-bottom: $ds-space-stack;
 }
 
-Input:focus {
+Input:focus,
+TextArea:focus {
     border: solid $ds-input-focus-border;
     border-bottom: solid $ds-input-focus-accent;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
-}
-
-TextArea:focus {
-    border: solid $ds-active-fg;
-    border-bottom: solid $ds-active-fg;
     background: $ds-input-focus-bg;
     color: $ds-text-primary;
 }
@@ -1556,8 +1550,8 @@ Switch:focus {
 }
 
 .form-textarea:focus {
-    border: solid $ds-active-fg;
-    border-bottom: solid $ds-active-fg;
+    border: solid $ds-input-focus-border;
+    border-bottom: solid $ds-input-focus-accent;
     background: $ds-input-focus-bg;
     color: $ds-text-primary;
 }

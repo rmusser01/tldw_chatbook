@@ -1843,8 +1843,14 @@ async def test_personas_workbench_exposes_approved_three_column_ia():
         assert "Column 2:" not in visible_text
         assert "Column 3:" not in visible_text
         # Frame slice B2b (spec 1.5.1): the toolbar's create control reads
-        # "+ New" (dev "New").
-        assert {"Characters", "Personas", "+ New", "Chat now"}.issubset(buttons)
+        # "+ New" (dev "New"). RP-08 prefixes the active mode tab with "• "
+        # (or "* " in ASCII glyph mode).
+        normalized_buttons = {
+            label.removeprefix("• ").removeprefix("* ").strip() for label in buttons
+        }
+        assert {"Characters", "Personas", "+ New", "Chat now"}.issubset(
+            normalized_buttons
+        )
 
 
 @pytest.mark.asyncio
@@ -3045,6 +3051,9 @@ VISIBLE_FOCUS_TARGETS = {
 #: empirically at 35 presses to `wc-open-watchlists` with the default
 #: `_build_test_app()` empty-state fixture; 38 leaves a small margin.
 TAB_ORDER_ATTEMPTS = {
+    # RP-03/RP-24: focusable preview toggle and rail collapse buttons put
+    # personas-library-new at press 28 empirically; 32 leaves a small margin.
+    "personas": 32,
     "watchlists_collections": 38,
 }
 

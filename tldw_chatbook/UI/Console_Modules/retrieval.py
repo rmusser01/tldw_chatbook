@@ -167,6 +167,7 @@ class ConsoleRetrievalController:
             tuple[str | None, int | None] | None
         ) = None
         self._active_world_books_summary: dict | None = None
+        self._world_info_enabled: bool = True
         self._last_console_world_book_scope_ids: (
             tuple[str | None, int | None] | None
         ) = None
@@ -626,7 +627,6 @@ class ConsoleRetrievalController:
             if not isinstance(book, dict):
                 continue
             entry = dict(book)
-            entry.setdefault("source", "conversation")
             books.append(entry)
             if entry.get("enabled", True) and entry.get("name"):
                 seen_names.add(str(entry["name"]))
@@ -680,27 +680,51 @@ class ConsoleRetrievalController:
 
         conversation_id, character_id = self._active_console_world_book_scope_ids()
         db = getattr(self.app_instance, "chachanotes_db", None)
-        world_info_enabled = bool(
-            get_cli_setting("character_chat", "enable_world_info", True)
-        )
+        try:
+            world_info_enabled = bool(
+                await asyncio.to_thread(
+                    get_cli_setting, "character_chat", "enable_world_info", True
+                )
+            )
+        except Exception:
+            logger.opt(exception=True).debug(
+                "Could not read character_chat.enable_world_info; defaulting to enabled."
+            )
+            world_info_enabled = True
+        if self._active_console_world_book_scope_ids() != (
+            conversation_id,
+            character_id,
+        ):
+            return
         if db is None or (not conversation_id and character_id is None):
-            self._active_world_books_summary = {
-                "world_books": [],
-                "world_info_enabled": world_info_enabled,
-            }
+            self._active_world_books_summary = {"world_books": []}
+            self._world_info_enabled = world_info_enabled
             self._request_control_bar_sync()
             return
         try:
             from ...DB.base_db import run_owned_db_call
             from ...DB.ChaChaNotes_DB import CharactersRAGDB
 
-            operation = run_owned_db_call(
-                db,
-                self._summarize_world_books_with_character,
-                db,
-                conversation_id,
-                character_id,
-            )
+            if character_id is None:
+                from ...Character_Chat.world_info_resolver import (
+                    summarize_active_world_books,
+                )
+
+                operation = run_owned_db_call(
+                    db,
+                    summarize_active_world_books,
+                    db,
+                    conversation_id,
+                    None,
+                )
+            else:
+                operation = run_owned_db_call(
+                    db,
+                    self._summarize_world_books_with_character,
+                    db,
+                    conversation_id,
+                    character_id,
+                )
             if type(db) is CharactersRAGDB and not db.is_memory_db:
                 summary = await _await_finite_display(operation)
             else:
@@ -715,9 +739,10 @@ class ConsoleRetrievalController:
             character_id,
         ):
             return
-        merged = dict(summary) if isinstance(summary, dict) else {"world_books": []}
-        merged["world_info_enabled"] = world_info_enabled
-        self._active_world_books_summary = merged
+        self._active_world_books_summary = (
+            dict(summary) if isinstance(summary, dict) else {"world_books": []}
+        )
+        self._world_info_enabled = world_info_enabled
         self._request_control_bar_sync()
 
     async def _refresh_active_world_books_summary_if_scope_changed(self) -> None:
@@ -733,7 +758,7 @@ class ConsoleRetrievalController:
         """Project cached world-book data into inspector rows without I/O."""
         conversation_id, character_id = self._active_console_world_book_scope_ids()
         summary = self._active_world_books_summary or {}
-        world_info_enabled = summary.get("world_info_enabled", True)
+        world_info_enabled = getattr(self, "_world_info_enabled", True)
         warning_rows: list[ConsoleDisplayRow] = []
         if world_info_enabled is False:
             warning_rows.append(
