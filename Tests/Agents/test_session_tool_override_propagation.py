@@ -760,6 +760,67 @@ def test_shared_registry_mcp_filtered_and_remembered_when_mcp_provider_is_none(t
         store.persistence.db.close_connection()
 
 
+def test_plugin_mcp_source_collected_without_mcp_provider_and_empty_str_rejected():
+    """plugin_mcp entries keep canonical hub IDs with mcp_provider=None; empty str fails fast."""
+    from tldw_chatbook.Chat.console_tool_surface_preview import (
+        capture_tool_surface_inputs,
+        shared_registry_plan_inputs,
+    )
+
+    class _FakePluginMCPProvider:
+        def __init__(self):
+            self._entry_by_llm_name = {
+                "mcp__plug__ping": (SimpleNamespace(tool_id="local:plug::ping"),),
+            }
+
+        def list_catalog(self):
+            return [
+                ToolCatalogEntry(
+                    id="plugin_mcp:local:plug::ping",
+                    name="mcp__plug__ping",
+                    one_line_description="Plugin MCP ping",
+                    source="plugin_mcp",
+                )
+            ]
+
+        def load_schema(self, tool_id: str) -> ToolSchema:
+            return ToolSchema(
+                id=tool_id,
+                name="mcp__plug__ping",
+                description="Plugin MCP ping",
+                parameters={"type": "object", "properties": {}},
+            )
+
+        def invoke(self, tool_id: str, args: dict):
+            return {"ok": True}
+
+    reg = ToolCatalogRegistry()
+    reg.register_provider(_FakePluginMCPProvider())
+    shared_inputs = shared_registry_plan_inputs(
+        reg, ("mcp__plug__ping",), RunBudget(max_steps=4, max_model_turns=4)
+    )
+    assert shared_inputs.mcp_tool_ids == {"mcp__plug__ping": "mcp:local:plug::ping"}
+
+    captured = capture_tool_surface_inputs(
+        reg,
+        ("mcp__plug__ping",),
+        shared_inputs.config,
+        {},
+        mcp_provider=None,
+    )
+    assert captured.mcp_tool_ids == {"mcp__plug__ping": "mcp:local:plug::ping"}
+
+    res = provider_resolution(provider="openai", model="gpt-4o", context_window=128_000)
+    for bad in ("", b""):
+        with pytest.raises(TypeError, match="not str or bytes"):
+            captured.preview(
+                res,
+                native_tools=True,
+                messages=[{"role": "user", "content": "hi"}],
+                disabled_tools=bad,
+            )
+
+
 # ---------------------------------------------------------------------------
 # 3. Fresh Subagent Propagation (agent_native_execution.py)
 # ---------------------------------------------------------------------------

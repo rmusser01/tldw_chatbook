@@ -4434,11 +4434,13 @@ def _compose_run_registry_and_allowed(
             if cap is not None:
                 caps[name] = int(cap)
         registry.set_run_tool_policy(RunToolPolicy(caps) if caps else None)
-    if _pre_override_sink is not None or session_disabled_tools:
+    if _pre_override_sink is not None:
+        _pre_override_sink.append((allowed_tools + suppressed_mcp_names, suppressed_mcp_names))
+    if session_disabled_tools:
         from .console_tool_override_enforcement import narrow_composed_run_catalog
         allowed_tools, builtin_names, local_names = narrow_composed_run_catalog(
             registry, allowed_tools, builtin_names, local_names, suppressed_mcp_names,
-            session_disabled_tools, _pre_override_sink, mcp_provider=mcp_provider,
+            session_disabled_tools, None, mcp_provider=mcp_provider,
             canvas_provider=canvas_provider, preview_canvas_profile_snapshot=preview_canvas_profile_snapshot,
         )
     return registry, allowed_tools, builtin_names, local_names
@@ -4680,11 +4682,13 @@ def _compose_first_request_catalog(
             entry.name for entry in registry.list_catalog() if entry.source == "builtin"
         )
         local_names = ()
-        if _pre_override_sink is not None or session_disabled_tools:
+        if _pre_override_sink is not None:
+            _pre_override_sink.append((allowed_tools, ()))
+        if session_disabled_tools:
             from .console_tool_override_enforcement import narrow_composed_run_catalog
             allowed_tools, builtin_names, local_names = narrow_composed_run_catalog(
                 registry, allowed_tools, builtin_names, local_names, (),
-                session_disabled_tools, _pre_override_sink, mcp_provider=mcp_provider or registry,
+                session_disabled_tools, None, mcp_provider=mcp_provider or registry,
             )
     allowed_set = frozenset(allowed_tools)
     skill_names = (
@@ -4862,15 +4866,19 @@ def build_console_first_request_plan(
             _pre_override_sink=pre_override_sink,
         )
     )
-    from .console_tool_override_enforcement import narrow_first_request_cached_catalog
-    (
-        allowed_tools, builtin_names, local_names,
-        skill_names, pre_allowed_for_memory, pre_suppressed_mcp,
-    ) = narrow_first_request_cached_catalog(
-        _catalog is not None, pre_override_sink, registry, allowed_tools, builtin_names,
-        local_names, skill_names, session_disabled_tools, mcp_provider=mcp_provider,
-        canvas_provider=canvas_provider, preview_canvas_profile_snapshot=preview_canvas_profile_snapshot,
+    pre_allowed_for_memory, pre_suppressed_mcp = (
+        pre_override_sink[0] if pre_override_sink else (allowed_tools, ())
     )
+    if _catalog is not None and session_disabled_tools:
+        from .console_tool_override_enforcement import narrow_first_request_cached_catalog
+        (
+            allowed_tools, builtin_names, local_names,
+            skill_names, pre_allowed_for_memory, pre_suppressed_mcp,
+        ) = narrow_first_request_cached_catalog(
+            True, pre_override_sink, registry, allowed_tools, builtin_names,
+            local_names, skill_names, session_disabled_tools, mcp_provider=mcp_provider,
+            canvas_provider=canvas_provider, preview_canvas_profile_snapshot=preview_canvas_profile_snapshot,
+        )
     user_source_names: tuple[str, ...] = ()
     pre_user_source_names: tuple[str, ...] = ()
     pre_user_mcp_names: tuple[str, ...] = ()

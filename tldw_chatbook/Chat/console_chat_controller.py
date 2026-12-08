@@ -21876,7 +21876,8 @@ class ConsoleChatController:
         )
 
     def _tool_override_refusal_for_session(self, session_id: str) -> str | None:
-        """Return actionable Send refusal copy when session tool overrides block."""
+        if not any(s.id == session_id and s.tool_overrides.blocks_send for s in self.store.sessions()):
+            return None
         from .console_tool_override_enforcement import session_tool_override_refusal
         return session_tool_override_refusal(self.store, session_id)
 

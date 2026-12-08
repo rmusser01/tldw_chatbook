@@ -767,17 +767,25 @@ class ToolSurfacePlanInputs:
         from tldw_chatbook.Chat.console_history_budget import (
             DEFAULT_RESPONSE_RESERVATION,
         )
-        from tldw_chatbook.Chat.console_tool_override_enforcement import (
-            catalog_entry_is_disabled,
-            split_disabled_tool_categories,
-        )
-
-        valid_disabled, disabled_mcp_ids, disabled_runtime = (
-            split_disabled_tool_categories(disabled_tools)
-        )
+        if isinstance(disabled_tools, (str, bytes)):
+            raise TypeError(
+                "disabled_tools must be a collection of canonical tool ids, not str or bytes"
+            )
         effective_catalog = self.catalog
         effective_allowed = self.allowed_tools
         flags = dict(self.schema_flags)
+        valid_disabled: frozenset[str] = frozenset()
+        disabled_mcp_ids: frozenset[str] = frozenset()
+        disabled_runtime: frozenset[str] = frozenset()
+        if disabled_tools:
+            from tldw_chatbook.Chat.console_tool_override_enforcement import (
+                catalog_entry_is_disabled,
+                split_disabled_tool_categories,
+            )
+
+            valid_disabled, disabled_mcp_ids, disabled_runtime = (
+                split_disabled_tool_categories(disabled_tools)
+            )
         if valid_disabled or disabled_runtime:
             def _kept_entry(entry: ToolCatalogEntry) -> bool:
                 return not catalog_entry_is_disabled(
@@ -982,6 +990,9 @@ def light_surface_plan_inputs(
     )
 
 
+_MCP_CATALOG_SOURCES = frozenset({"mcp", "plugin_mcp"})
+
+
 def capture_tool_surface_inputs(
     registry: Any,
     allowed_tools: tuple[str, ...],
@@ -995,10 +1006,6 @@ def capture_tool_surface_inputs(
     light_surface: bool = False,
 ) -> ToolSurfacePlanInputs:
     """Capture a plan's pre-override catalog inputs for dynamic preview."""
-    from tldw_chatbook.Chat.console_tool_override_enforcement import (
-        collect_mcp_hub_tool_ids,
-    )
-
     if light_surface:
         user_set = frozenset(user_source_names)
         user_mcp_set = frozenset(user_mcp_names)
@@ -1025,7 +1032,13 @@ def capture_tool_surface_inputs(
                             continue
             except Exception:  # noqa: BLE001
                 pass
-        mcp_ids = collect_mcp_hub_tool_ids(mcp_provider or registry, user_mcp_names)
+        mcp_ids: dict[str, str] = {}
+        if user_mcp_names:
+            from tldw_chatbook.Chat.console_tool_override_enforcement import (
+                collect_mcp_hub_tool_ids,
+            )
+
+            mcp_ids = collect_mcp_hub_tool_ids(mcp_provider or registry, user_mcp_names)
         return ToolSurfacePlanInputs(
             catalog=SchemaCatalog(pairs),
             allowed_tools=tuple(user_source_names),
@@ -1049,7 +1062,16 @@ def capture_tool_surface_inputs(
             extra_pairs = []
         if extra_pairs:
             catalog = catalog.merge_entries(extra_pairs)
-    mcp_ids = collect_mcp_hub_tool_ids(mcp_provider or registry, allowed_tools)
+    mcp_ids = {}
+    if allowed_tools and (
+        mcp_provider is not None
+        or any(entry.source in _MCP_CATALOG_SOURCES for entry in catalog.list_catalog())
+    ):
+        from tldw_chatbook.Chat.console_tool_override_enforcement import (
+            collect_mcp_hub_tool_ids,
+        )
+
+        mcp_ids = collect_mcp_hub_tool_ids(mcp_provider or registry, allowed_tools)
     return ToolSurfacePlanInputs(
         catalog=catalog,
         allowed_tools=allowed_tools,
@@ -1063,14 +1085,19 @@ def shared_registry_plan_inputs(
     registry: Any, allowed_tools: Sequence[str], budget: RunBudget
 ) -> ToolSurfacePlanInputs:
     """Planner inputs over the bridge's shared registry (no send yet)."""
-    from tldw_chatbook.Chat.console_tool_override_enforcement import (
-        collect_mcp_hub_tool_ids,
-    )
-
     names = tuple(allowed_tools) or tuple(
         entry.name for entry in registry.list_catalog()
     )
     catalog = SchemaCatalog.from_registry(registry, names)
+    mcp_ids: dict[str, str] = {}
+    if names and any(
+        entry.source in _MCP_CATALOG_SOURCES for entry in catalog.list_catalog()
+    ):
+        from tldw_chatbook.Chat.console_tool_override_enforcement import (
+            collect_mcp_hub_tool_ids,
+        )
+
+        mcp_ids = collect_mcp_hub_tool_ids(registry, names)
     return ToolSurfacePlanInputs(
         catalog=catalog,
         allowed_tools=names,
@@ -1083,7 +1110,7 @@ def shared_registry_plan_inputs(
             "run_skill_script_enabled": False,
             "run_log_active": False,
         },
-        mcp_tool_ids=collect_mcp_hub_tool_ids(registry, names),
+        mcp_tool_ids=mcp_ids,
     )
 
 
