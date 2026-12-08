@@ -15,8 +15,14 @@ treatment (GET upgrade + BOTH subprotocols ``csrf.<token>`` and
 ``chatbook-v1``) before ``handle_mobile_stream`` runs.
 
 Error contract: an unknown session answers ``404 {"error":
-"unknown_session"}`` and an unknown approval round answers ``200
-{"ok": false}``; nothing on this surface may 5xx for a caller mistake.
+"unknown_session"}``, a new conversation for a workspace the companion's
+own registry does not hold answers ``400 {"error": "unknown_workspace"}``
+(``503 {"error": "workspace_unavailable"}`` when that registry cannot be
+read), a send while the chat's turn still runs answers ``409 {"error":
+"send_refused", "reason": <sentence for the phone>}`` (TASK-34100.5.3.2.4),
+and an unknown approval round answers ``200 {"ok": false}``; nothing on
+this surface may 5xx for a caller mistake. ``reason``, where present, is
+the copy the phone shows instead of the bare code.
 
 Logging discipline (ADR-234): these handlers log nothing except one
 transport-failure diagnostic on the stream route (session id + error
@@ -234,11 +240,15 @@ async def _read_mobile_json(request, *, max_bytes: int) -> dict:
     return payload if isinstance(payload, dict) else {}
 
 
-def _error(status: int, code: str):
-    """Build the surface's uniform ``{"error": code}`` JSON response."""
+def _error(status: int, code: str, *, reason: str | None = None):
+    """Build the surface's uniform ``{"error": code}`` JSON response.
+
+    ``reason`` adds the sentence the phone shows in place of the code.
+    """
     from aiohttp import web
 
-    return web.json_response({"error": code}, status=status, headers=_NO_STORE)
+    body = {"error": code} if not reason else {"error": code, "reason": reason}
+    return web.json_response(body, status=status, headers=_NO_STORE)
 
 
 async def handle_conversations(server: Any, request) -> Any:
@@ -264,8 +274,15 @@ async def handle_conversations(server: Any, request) -> Any:
 
 
 async def handle_new_conversation(server: Any, request) -> Any:
-    """Create one mobile session; answers ``201 {"session": {...}}``."""
+    """Create one mobile session; answers ``201 {"session": {...}}``.
+
+    A ``workspace_id`` the companion's registry does not hold (a desktop
+    workspace id, say) answers ``400 unknown_workspace`` and creates nothing
+    (TASK-34100.5.3.2.4): such a session could never get a reply. A
+    registry that cannot be read answers ``503 workspace_unavailable``.
+    """
     from aiohttp import web
+    from .mobile_service import MobileUnknownWorkspace, MobileWorkspaceUnavailable
 
     service = server._get_mobile_service()
     try:
@@ -279,10 +296,15 @@ async def handle_new_conversation(server: Any, request) -> Any:
     if workspace_id is not None and not isinstance(workspace_id, str):
         return _error(400, "invalid_workspace")
     usable_title = title if isinstance(title, str) and title.strip() else None
-    session = await service.create_session(
-        title=usable_title or _DEFAULT_SESSION_TITLE,
-        workspace_id=workspace_id if isinstance(workspace_id, str) else None,
-    )
+    try:
+        session = await service.create_session(
+            title=usable_title or _DEFAULT_SESSION_TITLE,
+            workspace_id=workspace_id if isinstance(workspace_id, str) else None,
+        )
+    except MobileUnknownWorkspace:
+        return _error(400, "unknown_workspace")
+    except MobileWorkspaceUnavailable:
+        return _error(503, "workspace_unavailable")
     return web.json_response({"session": session}, status=201, headers=_NO_STORE)
 
 
@@ -308,12 +330,14 @@ async def handle_send(server: Any, request) -> Any:
 
     Non-blocking (spec §4.2 / live-check round 1): ``service.send``
     pre-validates synchronously — unknown session ``404``, a turn already
-    in flight ``409 send_refused`` — then schedules the turn on a
+    in flight ``409 send_refused`` with the phone's ``reason`` sentence
+    (TASK-34100.5.3.2.4) — then schedules the turn on a
     background task and returns, because the engine's ``submit_draft``
     spans the whole run including any tool-approval wait. The phone
     observes streaming and the outcome via the WS stream (or the messages
     resync), including a submit-time refusal, which arrives as a
-    ``run_failed {"status": "send_refused"}`` event.
+    ``run_failed {"status": "send_refused", "reason": ...}`` event carrying
+    the engine's refusal sentence (TASK-34100.5.3.2.4).
     """
     from aiohttp import web
     from .mobile_service import MobileSendRefused
@@ -332,8 +356,8 @@ async def handle_send(server: Any, request) -> Any:
         await service.send(request.match_info["sid"], text)
     except KeyError:
         return _error(404, "unknown_session")
-    except MobileSendRefused:
-        return _error(409, "send_refused")
+    except MobileSendRefused as refused:
+        return _error(409, "send_refused", reason=str(refused))
     return web.json_response({"ok": True}, status=202, headers=_NO_STORE)
 
 

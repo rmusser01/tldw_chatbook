@@ -553,7 +553,15 @@ _BUDGETS: dict[str, int] = {
     # 22,309 (+19), exact. A Retry response's start keeps its own press's
     # attempt, and a temporary chat's owner takes the repository's rotation
     # guards (review A-I1, A-m2).
-    "tldw_chatbook/Chat/console_chat_store.py": 22309,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.5.3.2.2 +41
+    # (code review M1, 2026-11-28): ``follows_saved_defaults`` moves here
+    # from UI/Console_Modules/session.py (which re-exports it, -38 there) so
+    # the phone companion and the desktop share one D1 predicate; dev's
+    # 22,309 + 41 = 22,350, exact.
+    # owner decision 2026-10-04 (expand limits): TASK-34100.5.3.2.2 +31
+    # (code review I1, 2026-11-28): the phone's refused-drafts extension of
+    # that predicate and its row rule; 22,350 + 31 = 22,381, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22381,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1662,7 +1670,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-43744 review (same owner rule; dev 6b4da075a2 measures
     # exactly its row): "Save this chat" runs its promotion through
     # run_owned_db_call so the worker handle retires: 7012 + 6 = 7018.
-    "tldw_chatbook/UI/Console_Modules/session.py": 7018,
+    "tldw_chatbook/UI/Console_Modules/session.py": 6980,
     "tldw_chatbook/DB/Subscriptions_DB.py": 6996,
     "tldw_chatbook/Media/local_media_reading_service.py": 6839,
     # 2026-10-31: re-measured after rebasing onto dev 198eca8b93 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 6686 -> 6701.
