@@ -63,6 +63,12 @@ The config file stayed byte-identical. Read literally, the criterion fails for e
 
 **What to do.** Record the ordered trail of focused ids, not a set. Walk a region by a whole lap (Tab until focus is back where it started, with a bound), and assert each stop stays in the region. A count of presses passes or fails by the count modulo the number of stops.
 
+## Parallel subagents share one scratchpad: a generic runner name ran another branch's tests (TASK-34100.2.2, 2026-12-03)
+
+**Incident.** Wave 2 of the TASK-34100 burn-down ran four implementer subagents at once, and all of them got the same session scratchpad directory. g07 wrote its isolated pytest runner there as `pt.sh` (it `cd`s into g07's worktree). At 11:29:41 local, g12 wrote its own `pt.sh` to the same path, pointing at g12's worktree. g07's later "targeted" run (905 passed), its CI-only gates (2748 passed) and a final run all executed g12's branch. The clue was a final run that named one of g07's new test files and failed with "file or directory not found". The directory-only runs had shown nothing wrong. Re-run on g07's own tree, the broad set gave 923 passed, not 905. Each runner also deleted its home on exit (`homes/<gid>-<short>`), so g07's calls also removed directories in g12's naming scheme.
+
+**What to do.** In a shared scratchpad, give every helper a group-unique name (`g07-pt.sh`), or inline the runner in each command. Have the runner print `pwd`, `git rev-parse --short HEAD` and `tldw_chatbook.__file__` as its first line, and check that line before you cite the result. A run that passes only directory arguments cannot tell you which tree it ran.
+
 ## A `RecoveryRequired` that survives the profile marker can be the test's own open transaction (TASK-41772, 2026-11-29)
 
 **Incident.** `test_contended_write_never_paints_a_success_receipt` held `other.transaction(immediate=True)` on the event loop's thread while the app ran. TASK-36952.3.2 could not reach its assert, "`RecoveryRequired` plain and under the marker", and it was filed with 62 tests that only lacked the marker. The plain run stops at `raw_source_selection_changed`; the marked run stops at a different code, `operation_provenance_invalid`. A storage operation is found through a thread-local and checked against the task that opened it (`Backup_Recovery/storage_admission.py`), so while one task holds a transaction, every other task on that thread fails its next config read. Holding the transaction on a thread of its own made the test pass unchanged.

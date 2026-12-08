@@ -739,7 +739,11 @@ def test_propagation_follows_imports_not_names():
 # Port of PR #3517 (round 24, 2026-11-23, onto dev b31e3e9241): re-measured on
 # this base, over dev's schema version 3, engine-preset placeholder and
 # TASK-42482 opt-in line, from the test's failure output.
-_TEMPLATE_SHA256 = "2e1dd524edfb7d82e4b65f99413d626c8bd1bf1133fe4b07534ba583dd2a8fd7"
+# TASK-34100.2.2 / TASK-34100.3.3 (2026-12-03, on dev f566302143): the
+# [providers] OpenRouter and Moonshot seeds refreshed to ids their model lists
+# returned that day, each with a dated comment, and [api_settings.openrouter]
+# model shipped in the casing OpenRouter lists; re-pinned on purpose.
+_TEMPLATE_SHA256 = "1e544a9e0e9873d1493148a18e2009226d52219d92522a649a4eadc0e9166399"
 _TEMPLATE_RELATIVE = "tldw_chatbook/Config_Files/default_config.toml"
 
 
