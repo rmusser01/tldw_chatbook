@@ -162,7 +162,7 @@ ADRs explain why significant architectural decisions were made. Backlog tasks, S
 
 | [ADR-232](232-console-learned-response-rules.md) | Accepted | Learn native Chat-scoped response rules, assess permitted execution evidence, and admit bounded correction through current Console custody; preserves source ADR-219 provenance. |
 | [ADR-242](242-console-radio-portrait-performance.md) | Accepted (design only) | Add reviewed local six-pose character performances and output-timed TTS presentation within the existing Console rail; preserve moods, motion preferences and portable artwork formats. |
-| [ADR-244](244-shared-console-ownership-and-mobile-supervision.md) | Accepted (design only) | Replace mobile-specific storage/execution with canonical Console ownership, retained served hosts, explicit mobile controls and recoverable history consolidation; supersedes ADR-234's split and amends ADR-236. |
+| [ADR-244](244-shared-console-ownership-and-mobile-supervision.md) | Accepted | Replace mobile-specific storage/execution with canonical Console ownership, retained served hosts, explicit mobile controls and recoverable history consolidation; supersedes ADR-234's split and amends ADR-236 and ADR-251. |
 | [ADR-285](285-native-phased-agent-workflows.md) | Accepted (design only) | Reuse Console execution for approved shared-worktree phases, with task scope, durable admission/results, active-time limits and explicit recovery. |
 | [ADR-286](286-console-prompt-mix-ins.md) | Accepted (design only) | Add literal Before/After Mix-in library artifacts through the existing composer Prompts button, with chat-owned selections, exact retry snapshots and current-send-only caching semantics. |
 | [ADR-356](356-native-phase-orchestration-runtime-ownership.md) | Accepted; implementation in progress | Rebuild PR3411 orchestration on native lifecycle owners, injected restrictions and supported recovery reconciliation, without Python implementation attestation. |
@@ -246,8 +246,8 @@ Do not reuse numbers.
 | [ADR-286](286-console-prompt-mix-ins.md) | Accepted | Add literal Before/After Mix-in library artifacts through the existing composer Prompts button, with chat-owned selections, exact retry snapshots and current-send-only caching semantics. |
 
 | [ADR-358: Bug report evidence and sharing](358-bug-report-evidence-and-sharing.md) | Accepted for implementation planning | Copy one bounded, user-reviewed Markdown report from retained logs and governed Console evidence, with diagnostic facts by default and redacted tool content only by opt-in. |
-
 | [ADR-359](359-isolated-self-hosted-ci-runners.md) | Accepted; host qualified | Separate disposable local CI test/control pools, repository-scoped registration and hosted rollback. |
+| [ADR-377](377-windows-textual-timer-waits-use-the-event-loop.md) | Accepted | Keep Windows Textual timer waits off the shared default worker pool. Renumbered from 354/359/367 so dev's isolated runner decision keeps 359 and watchlists article listening keeps 367. |
 
 ### Console approval resync references
 

@@ -397,7 +397,7 @@ async def test_focus_paint_clears_when_focus_becomes_none(
 
 @pytest.mark.asyncio
 async def test_native_widget_blur_repaints_the_actual_focus_successor() -> None:
-    """Widget.blur advances focus; paint must follow rather than clear blindly."""
+    """Native blur repaints both successors from the Inspector to the transcript."""
     async with make_console_pilot(size=(160, 45)) as pilot:
         screen = pilot.app.screen
         reveal = screen.query_one("#console-inspector-rail-open")
@@ -408,9 +408,22 @@ async def test_native_widget_blur_repaints_the_actual_focus_successor() -> None:
         geometry = _geometry_snapshot(screen)
         hits = _hit_snapshot(screen)
 
+        screen._ensure_console_workbench_targets_focusable()
+        assert handle.focusable
         reveal.focus()
         await pilot.pause()
+        assert pilot.app.focused is reveal
         reveal.blur()
+        await pilot.pause()
+
+        # The collapsed Inspector is a native pane stop before its open button.
+        assert pilot.app.focused is handle
+        assert handle.has_class("console-edge-region-focused")
+        assert reveal.styles.text_style.bold
+        assert reveal.styles.text_style.underline
+        assert not transcript_region.has_class("console-transcript-region-focused")
+
+        handle.blur()
         await pilot.pause()
 
         assert pilot.app.focused is transcript

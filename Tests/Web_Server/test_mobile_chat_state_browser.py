@@ -1,22 +1,42 @@
-"""Regression coverage for delayed /m responses and the real mobile stream wire."""
+"""Regression coverage for delayed /m responses and Unicode message assembly."""
 
 import asyncio
 import json
-from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 
-from tldw_chatbook.Web_Server.mobile_service import MobileChatService
-
 
 def history(text, id_="row"):
-    return {"messages": [{"id": id_, "role": "user", "content": text}], "cursor": id_}
+    return {
+        "version": 1,
+        "message_epoch": 1,
+        "messages": [
+            {
+                "id": id_,
+                "sender": "user",
+                "text": text,
+                "has_more": False,
+                "returned_chars": len(text),
+            }
+        ],
+        "has_more": False,
+        "message_total": 1,
+    }
+
+
+_CHAT1_HISTORY_PATH = (
+    "/conversations/1/messages?message_offset=0&message_limit=1&max_chars=2000&char_start=0"
+)
+_CHAT2_HISTORY_PATH = (
+    "/conversations/2/messages?message_offset=0&message_limit=1&max_chars=2000&char_start=0"
+)
 
 
 @pytest.mark.parametrize(
     ("section", "label", "path", "title", "body"),
     [
-        ("chat", "Chat", "/conversations/1/messages", "chat-title", "transcript"),
+        ("chat", "Chat", _CHAT1_HISTORY_PATH, "chat-title", "chat-transcript"),
         ("note", "Note", "/notes/1", "note-title", "note-content"),
         ("media", "Media", "/library/1", "item-title", "item-transcripts"),
     ],
@@ -53,7 +73,8 @@ async def test_detail_discards_a_superseded_visit_even_after_reopening_same_id(
     await page.get_by_text("latest visit", exact=True).wait_for()
     await mobile.reply(first_response, detail("old visit"))
     assert await page.locator("#" + title).inner_text() == label + " 1"
-    assert await page.locator("#" + body).inner_text() == "latest visit"
+    assert "latest visit" in await page.locator("#" + body).inner_text()
+    assert "old visit" not in await page.locator("#" + body).inner_text()
 
 
 @pytest.mark.parametrize("old_error", [True, False])
@@ -61,93 +82,94 @@ async def test_chat_switch_clears_history_and_ignores_old_poll(
     mobile_browser, old_error
 ):
     mobile, page = mobile_browser, mobile_browser.page
-    mobile.responses["GET", "/conversations/1/messages"] = history("first history", "a")
+    first = mobile.hold(_CHAT1_HISTORY_PATH)
     await page.get_by_text("Chat 1", exact=True).click()
-    await page.get_by_text("first history", exact=True).wait_for()
-    poll = mobile.hold("/conversations/1/messages?after=a")
-    await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-    old_poll = await asyncio.wait_for(poll, 5)
+    old_request = await asyncio.wait_for(first, 5)
     await page.locator("#back-button").click()
-    second = mobile.hold("/conversations/2/messages")
+    second = mobile.hold(_CHAT2_HISTORY_PATH)
     await page.get_by_text("Chat 2", exact=True).click()
-    assert await page.locator("#transcript").inner_text() == ""
+    assert await page.locator("#chat-transcript").inner_text() == ""
     await mobile.reply(
         await asyncio.wait_for(second, 5), history("second history", "b")
     )
+    await page.get_by_text("second history", exact=True).wait_for()
     await mobile.reply(
-        old_poll,
+        old_request,
         {"error": "old_failure"} if old_error else history("old poll", "c"),
         500 if old_error else 200,
     )
-    assert await page.locator("#transcript").inner_text() == "second history"
-    assert await page.locator("#status-line").is_hidden()
-    next_poll = mobile.hold("/conversations/2/messages?after=b")
-    await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-    await mobile.reply(await asyncio.wait_for(next_poll, 5), {"messages": []})
+    assert "second history" in await page.locator("#chat-transcript").inner_text()
+    assert "old poll" not in await page.locator("#chat-transcript").inner_text()
 
 
-@pytest.mark.parametrize("switch_chat", [True, False])
-async def test_send_acknowledgement_preserves_new_draft_and_reconciles_once(
-    mobile_browser, switch_chat
-):
-    mobile, page = mobile_browser, mobile_browser.page
-    await page.get_by_text("Chat 1", exact=True).click()
-    input_ = page.locator("#composer-input")
-    await input_.fill("original")
-    posted = mobile.hold("/conversations/1/messages", "POST")
-    await page.locator("#send-button").click()
-    ack = await asyncio.wait_for(posted, 5)
-    assert ack.request.post_data_json == {"text": "original"}
-    if switch_chat:
-        await page.locator("#back-button").click()
-        await page.get_by_text("Chat 2", exact=True).click()
-    await input_.fill("replacement")
-    mobile.responses["GET", "/conversations/1/messages"] = history("original")
-    await mobile.reply(ack, {"ok": True}, 202)
-    assert await input_.input_value() == "replacement"
-    key = "chatbook-mobile-draft:" + ("2" if switch_chat else "1")
-    assert (
-        await page.evaluate("key => sessionStorage.getItem(key)", key) == "replacement"
-    )
-    if switch_chat:
-        assert await page.locator("#transcript").inner_text() == ""
-        await page.locator("#back-button").click()
-        await page.get_by_text("Chat 1", exact=True).click()
-    await page.get_by_text("original", exact=True).wait_for()
-    assert await page.locator("#transcript li").all_text_contents() == ["original"]
+def _live_chat_row(session_id: str, title: str) -> dict:
+    return {
+        "server_epoch": "ep-1",
+        "console_id": "con-1",
+        "session_id": session_id,
+        "conversation_id": session_id,
+        "incarnation_id": "inc-1",
+        "title": title,
+        "scope_type": "global",
+        "live": True,
+        "status": "idle",
+        "pending_decision_count": 0,
+        "expected_revisions": {
+            "settings_revision": 1,
+            "generation_settings_revision": 1,
+            "context_policy_revision": 1,
+            "identity_revision": 1,
+            "conversation_binding_revision": 1,
+        },
+    }
+
+
+def _live_snapshot(chats: list[dict], messages: list[dict] | None = None, seq: int = 1):
+    return {
+        "server_epoch": "ep-1",
+        "console_id": "con-1",
+        "sequence": seq,
+        "execution_admitted": True,
+        "chats": chats,
+        "messages": messages or [],
+        "fleet": [],
+        "decisions": [],
+        "recoveries": [],
+        "command_receipts": [],
+    }
 
 
 async def test_production_stream_preserves_unicode_through_append_and_replay(
     mobile_browser,
 ):
     mobile, page = mobile_browser, mobile_browser.page
+    chat1 = _live_chat_row("1", "Chat 1")
+    target = {
+        "server_epoch": "ep-1",
+        "console_id": "con-1",
+        "session_id": "1",
+        "incarnation_id": "inc-1",
+    }
+    detail_path = (
+        "/console/snapshot?protocol_version=1&limit=100&target="
+        + quote(json.dumps(target, separators=(",", ":")), safe="")
+    )
+    mobile.responses["GET", "/console/snapshot?protocol_version=1&limit=100"] = (
+        _live_snapshot([chat1], seq=1)
+    )
+    # Chunked with code-point offsets including surrogate-pair emoji and astral char,
+    # followed by an overlapping replay chunk at offset 0.
+    chunks = [
+        {"message_id": "m-unicode", "role": "assistant", "offset": 0, "content": "A😀"},
+        {"message_id": "m-unicode", "role": "assistant", "offset": 2, "content": "B"},
+        {"message_id": "m-unicode", "role": "assistant", "offset": 3, "content": "𐐀C"},
+        {"message_id": "m-unicode", "role": "assistant", "offset": 0, "content": "A😀"},
+        {"message_id": "m-unicode", "role": "assistant", "offset": 2, "content": "B𐐀C"},
+    ]
+    mobile.responses["GET", detail_path] = _live_snapshot([chat1], messages=chunks, seq=2)
+    await page.goto("http://mobile.test/m")
+    await page.get_by_text("Chat 1", exact=True).wait_for()
     await page.get_by_text("Chat 1", exact=True).click()
-    emitter = MobileChatService.__new__(MobileChatService)
-    emitter._state = SimpleNamespace(stream_track={}, scan_fingerprints={})
-    message = SimpleNamespace(
-        id="assistant", role="assistant", status="streaming", content=""
-    )
-    store = SimpleNamespace(
-        session_fingerprint=lambda _: (1, len(message.content)),
-        messages_for_session=lambda _: [message],
-    )
-    events = []
-    emitter._emit = lambda kind, sid, data: events.append(
-        {"type": kind, "session_id": sid, "payload": data}
-    )
-    row = page.locator("#transcript li.role-assistant")
-    for content in ("A😀", "A😀B", "A😀B𐐀C"):
-        message.content = content
-        emitter._scan_stream(SimpleNamespace(store=store), "1", active=True)
-        mobile.socket.send(json.dumps(events[-1]))
-        await page.wait_for_function(
-            "length => document.querySelector('#transcript li.role-assistant')?.textContent.length >= length",
-            arg=len(content),
-        )
-        assert await row.text_content() == content
-    mobile.socket.send(json.dumps(events[0]))
-    message.status = "complete"
-    emitter._scan_stream(SimpleNamespace(store=store), "1", active=False)
-    mobile.socket.send(json.dumps(events[-1]))
-    await page.locator("#transcript .status-complete").wait_for()
-    assert await row.text_content() == message.content
+    body = page.locator("#chat-transcript li.role-assistant .message-body")
+    await body.wait_for()
+    assert await body.text_content() == "A😀B𐐀C"

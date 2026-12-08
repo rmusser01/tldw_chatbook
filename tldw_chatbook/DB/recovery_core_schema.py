@@ -1389,15 +1389,26 @@ CHACHANOTES_V91_RECREATED_TRIGGERS = {
         "console_trace_surface_replacements"
     ),
 }
-CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V91_SCHEMAS[1]
+CHACHANOTES_SEQUENCE_LINEAGE_V90_TO_V91_SQL = (
+    "UPDATE db_schema_version SET version=91 WHERE schema_name='rag_char_chat_schema' AND version=90",
+)
+
+# ADR-244: install consolidation receipts after TASK-42130's v91 sequence lineage.
+from .mobile_import_authority import CHAT_MIGRATION
+
+CHACHANOTES_V92_SCHEMAS = tuple(
+    tuple(sorted(catalog + CHAT_MIGRATION, key=_installed_schema_order))
+    for catalog in CHACHANOTES_V91_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V92_SCHEMAS[1]
 CORE_SCHEMAS = tuple(
-    (owner, 91, CHACHANOTES_V91_SCHEMAS[0])
+    (owner, 92, CHACHANOTES_V92_SCHEMAS[0])
     if owner == "db.chachanotes.primary"
     else (owner, version, sql)
     for owner, version, sql in CORE_SCHEMAS
 )
-CHACHANOTES_SEQUENCE_LINEAGE_V90_TO_V91_SQL = (
-    "UPDATE db_schema_version SET version=91 WHERE schema_name='rag_char_chat_schema' AND version=90",
+CHACHANOTES_MOBILE_V91_TO_V92_SQL = CHAT_MIGRATION + (
+    "UPDATE db_schema_version SET version=92 WHERE schema_name='rag_char_chat_schema' AND version=91",
 )
 
 INGEST_JOBS_V8_TABLE_SQL = """CREATE TABLE ingest_jobs (

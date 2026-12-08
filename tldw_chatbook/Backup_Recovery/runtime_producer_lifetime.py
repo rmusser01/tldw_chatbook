@@ -5,16 +5,19 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
-from functools import wraps
-from typing import Any
+from functools import partial, wraps
+from typing import TYPE_CHECKING, Any
 
 from tldw_chatbook.Utils.platform_files import os
 
 from .bootstrap import RecoveryRequired
+
+if TYPE_CHECKING:
+    from tldw_chatbook.app import TldwCli
 
 
 class ProducerLifetime:
@@ -368,3 +371,74 @@ async def await_finite_read[_Result](
         if not worker.cancelled():
             worker.exception()
         raise
+
+
+@dataclass(slots=True)
+class ResearchStartupLifetime:
+    """The app's admission fence and issued native Research startup reads."""
+
+    reads: set[ConsolePreparationRead] = field(default_factory=set)
+    closed: bool = False
+
+
+_startup_app: ContextVar[TldwCli | None] = ContextVar("research_startup_app", default=None)
+
+
+def _research_startup_closing(app: TldwCli) -> bool:
+    return app.research_startup_is_closing() or app.research_startup_lifetime.closed
+
+
+async def run_research_startup(
+    app: TldwCli, work: Callable[[], Awaitable[None]]
+) -> None:
+    """Keep late workers from starting another recovery page during shutdown."""
+    if _research_startup_closing(app):
+        return
+    token = _startup_app.set(app)
+    try:
+        await work()
+    finally:
+        _startup_app.reset(token)
+
+
+def _accepted_startup_call() -> None:
+    """Close fences new submission; an already issued native call still retires."""
+
+
+async def call_research_local[**P, R](
+    function: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs
+) -> R:
+    """Use the usual offload outside startup and retain exact startup calls."""
+    app = _startup_app.get()
+    if app is None:
+        return await asyncio.to_thread(function, *args, **kwargs)
+    if _research_startup_closing(app):
+        raise asyncio.CancelledError
+
+    from .participants import run_finite_local_worker
+
+    callback = partial(function, *args, **kwargs)
+    if function is not run_finite_local_worker:
+        callback = partial(run_finite_local_worker, function, *args, **kwargs)
+    result = await run_preparation_read(
+        callback,
+        creator=app,
+        session_id=None,
+        reads=app.research_startup_lifetime.reads,
+        require_current=_accepted_startup_call,
+    )
+    if _research_startup_closing(app):
+        raise asyncio.CancelledError
+    return result
+
+
+async def drain_research_startup(app: TldwCli) -> asyncio.CancelledError | None:
+    """Close admission and wait for the app's exact native startup calls."""
+    try:
+        lifetime = app.research_startup_lifetime
+    except AttributeError:
+        return None
+    lifetime.closed = True
+    if lifetime.reads and await drain_preparation_reads(lifetime.reads):
+        return asyncio.CancelledError()
+    return None

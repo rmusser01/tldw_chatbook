@@ -380,8 +380,6 @@ async def test_both_coordinators_wait_for_one_runtime_audit(stores, monkeypatch)
 async def test_iteration_budget_has_typed_reason_and_never_becomes_manual(
     stores, monkeypatch
 ):
-    import json
-
     from tldw_chatbook.Agents.goal_models import GoalToolScope
 
     runs, persistence, registry, req = stores
@@ -390,7 +388,6 @@ async def test_iteration_budget_has_typed_reason_and_never_becomes_manual(
             "policy": req.policy.model_copy(update={"iteration_model_turns": 1}),
             "tool_scope": GoalToolScope(
                 catalog_tools=("builtin:get_current_datetime",),
-                runtime_tools=("find_tools",),
             ),
         }
     )
@@ -403,11 +400,11 @@ async def test_iteration_budget_has_typed_reason_and_never_becomes_manual(
                         "content": None,
                         "tool_calls": [
                             {
-                                "id": "find",
+                                "id": "clock",
                                 "type": "function",
                                 "function": {
-                                    "name": "find_tools",
-                                    "arguments": json.dumps({"query": "none"}),
+                                    "name": "get_current_datetime",
+                                    "arguments": "{}",
                                 },
                             }
                         ],
@@ -429,6 +426,16 @@ async def test_iteration_budget_has_typed_reason_and_never_becomes_manual(
         )
         assert result.termination_reason.value == "model_turn_limit"
         assert len(calls) == 1
+        assert any(
+            tool["function"]["name"] == "get_current_datetime"
+            for tool in calls[0]["tools"]
+        )
+        assert any(
+            step.kind == "tool_result"
+            and step.tool_name == "get_current_datetime"
+            and step.tool_outcome == "success"
+            for step in result.outcome.steps
+        )
         assert runs.automatic_work.snapshot(goal.chain_id).used["model_call"] == 1
     finally:
         await gateway.aclose()
@@ -659,8 +666,6 @@ async def test_last_accepted_iteration_can_finish_its_remaining_model_turn(
     stores, monkeypatch
 ):
     """The generation cap fences successors, not the admitted final increment."""
-    import json
-
     from tldw_chatbook.Agents.goal_models import GoalToolScope
 
     runs, persistence, registry, req = stores
@@ -671,7 +676,6 @@ async def test_last_accepted_iteration_can_finish_its_remaining_model_turn(
             ),
             "tool_scope": GoalToolScope(
                 catalog_tools=("builtin:get_current_datetime",),
-                runtime_tools=("find_tools",),
             ),
         }
     )
@@ -686,11 +690,11 @@ async def test_last_accepted_iteration_can_finish_its_remaining_model_turn(
                 "content": None,
                 "tool_calls": [
                     {
-                        "id": "lookup",
+                        "id": "clock",
                         "type": "function",
                         "function": {
-                            "name": "find_tools",
-                            "arguments": json.dumps({"query": "time"}),
+                            "name": "get_current_datetime",
+                            "arguments": "{}",
                         },
                     }
                 ],
@@ -708,6 +712,16 @@ async def test_last_accepted_iteration_can_finish_its_remaining_model_turn(
         assert result.outcome.status == "done", result
         assert result.outcome.final_text == "finished final admitted increment"
         assert len(calls) == 2
+        assert any(
+            tool["function"]["name"] == "get_current_datetime"
+            for tool in calls[0]["tools"]
+        )
+        assert any(
+            step.kind == "tool_result"
+            and step.tool_name == "get_current_datetime"
+            and step.tool_outcome == "success"
+            for step in result.outcome.steps
+        )
         spent = runs.automatic_work.snapshot(goal.chain_id)
         assert spent.used["generation"] == 1 and spent.used["model_call"] == 2
     finally:
@@ -810,5 +824,53 @@ async def test_a_goal_iteration_from_a_cold_console_builds_the_skill_trust_it_ca
         assert result.native_run_id and result.outcome.status == "done", result
         assert len(calls) == 1
         assert vars(local)["_trust_service"] is not None
+    finally:
+        await gateway.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phone_first", [False, True])
+async def test_phone_and_goal_resume_share_stable_owner_and_admitted_iteration(
+    stores, monkeypatch, phone_first
+):
+    from tldw_chatbook.Chat.chat_conversation_scope_service import (
+        ChatConversationScopeService,
+    )
+
+    goal, store, original, controller, coordinator, gateway, calls = build_goal_rig(
+        stores, monkeypatch
+    )
+    runtime = stores[0]._goal_test_runtimes[-1]
+    app = runtime._app
+    app.console_runtime = runtime
+    app.chat_conversation_scope_service = ChatConversationScopeService(
+        local_service=app.local_chat_conversation_service, server_service=None
+    )
+    runtime._provider_gateway = gateway
+    runtime._agent_bridge = controller._agent_bridge
+    runtime._agent_runs_db = stores[0]
+    store.close_session(original.id)
+    try:
+        if phone_first:
+            phone = await runtime.open_remote_conversation(goal.conversation_id)
+            restored = await coordinator.restore_session(goal.id, app=app)
+        else:
+            restored = await coordinator.restore_session(goal.id, app=app)
+            phone = await runtime.open_remote_conversation(goal.conversation_id)
+        assert restored is phone
+        assert phone.id == phone.persisted_conversation_id == goal.conversation_id
+        assert phone.workspace_id == goal.request.binding.workspace_id
+        assert len(store.sessions()) == 1
+        result = await coordinator.dispatch_once(goal.id)
+        assert result.native_run_id and result.outcome.status == "done", result
+        assert len(calls) == 1
+        assert stores[0].automatic_work.snapshot(goal.chain_id).used["generation"] == 1
+        with stores[0].connection() as connection:
+            attempt = connection.execute(
+                "SELECT a.session_id,a.conversation_id FROM automatic_wake_attempts a JOIN goal_iterations i ON i.attempt_id=a.id WHERE i.goal_id = ?",
+                (goal.id,),
+            ).fetchone()
+        assert tuple(attempt) == (phone.id, goal.conversation_id)
+        assert store._sessions[phone.id] is phone
     finally:
         await gateway.aclose()

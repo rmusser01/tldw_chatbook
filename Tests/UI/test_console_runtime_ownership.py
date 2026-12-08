@@ -107,18 +107,7 @@ def _register_runtime_database_owners(monkeypatch, owned_console_apps):  # noqa:
 #: (`UI/Persona_Modules/personas_preview_controller.py`).
 _RUNTIME_OWNED_CONSTRUCTIONS = ("ConsoleChatStore", "ConsoleChatController")
 
-#: ADR-234: the served MobileChatService is the sanctioned second
-#: construction site -- the parent-process engine binding the spike proved
-#: (see backlog/decisions/234-served-mobile-companion-surface.md and the
-#: binding spike Docs/superpowers/spikes/2026-10-15-mobile-engine-binding-spike.md).
-#: Prefixes are matched against the construction site's package-relative
-#: path, so an entry covers exactly the files it names. Any NEW foreign
-#: construction site must be registered here with an ADR that justifies
-#: it, or the ownership pin below fails.
-_SANCTIONED_FOREIGN_SITES: dict[str, tuple[str, ...]] = {
-    "ConsoleChatStore": ("tldw_chatbook/Web_Server/mobile_service.py",),
-    "ConsoleChatController": ("tldw_chatbook/Web_Server/mobile_service.py",),
-}
+_SANCTIONED_FOREIGN_SITES: dict[str, tuple[str, ...]] = {}
 
 _PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "tldw_chatbook"
 _RUNTIME_MODULE = "tldw_chatbook/Chat/console_runtime.py"
@@ -216,6 +205,9 @@ def test_runtime_owned_custody_tracks_only_lifetime_handles():
         "configuration",
         "attachment_ids",
         "staged_evidence_launch",
+        "input_origin",
+        "command_id",
+        "command_inputs",
         "one_shot_prefill",
         "one_shot_prefill_revision",
         "draft_revision",
@@ -225,7 +217,10 @@ def test_runtime_owned_custody_tracks_only_lifetime_handles():
         "_pressed_attachment_generation",
         "_recovery_user_origin",
     }
+    assert request.input_origin == "composer"
+    assert request.command_id is None
     private_witnesses = {
+        "command_inputs",
         "_pressed_inputs",
         "_pressed_stash",
         "_pressed_attachment_generation",
@@ -489,6 +484,7 @@ async def test_a_send_pressed_during_the_first_send_save_waits_and_is_sent(
     )
     from tldw_chatbook import config
     from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+    from tldw_chatbook.Chat.message_metadata import terminal_receipt_id_for_message
 
     gateway = CapturingGateway()
     app = _build_console_send_test_app()
@@ -516,6 +512,22 @@ async def test_a_send_pressed_during_the_first_send_save_waits_and_is_sent(
             await _select_llamacpp_console(console)
             composer = console.query_one("#console-native-composer", ConsoleComposerBar)
             send = console.query_one("#console-send-message", Button)
+            runtime = console._console_runtime()
+            acknowledge = runtime.acknowledge_rendered_terminal_receipts
+            seen_receipts: set[tuple[str, str]] = set()
+
+            def record_acknowledged_receipts(rendered, **kwargs):
+                acknowledged = acknowledge(rendered, **kwargs)
+                seen_receipts.update(
+                    pair for pair in rendered if pair[1] in acknowledged
+                )
+                return acknowledged
+
+            monkeypatch.setitem(
+                vars(runtime),
+                "acknowledge_rendered_terminal_receipts",
+                record_acknowledged_receipts,
+            )
             composer.load_draft("first message")
             send.press()
             await _wait_for_reply(console, pilot)
@@ -523,7 +535,6 @@ async def test_a_send_pressed_during_the_first_send_save_waits_and_is_sent(
                 if saving.is_set():
                     break
                 await pilot.pause(0.05)
-            runtime = console._console_runtime()
             assert saving.is_set() and runtime._first_send_publishing
 
             composer.load_draft("second message")
@@ -541,20 +552,34 @@ async def test_a_send_pressed_during_the_first_send_save_waits_and_is_sent(
             assert len(gateway.sent_messages) == 1, "the Send did not wait"
             release.set()
             store = console._ensure_console_chat_store()
+            chat = next(s for s in store.sessions() if s.id == store.active_session_id)
 
-            def replies() -> list[str]:
+            def replies():
                 return [
-                    m.content
-                    for m in store.messages_for_session(store.active_session_id)
+                    m
+                    for m in store.messages_for_session(chat.id)
                     if m.role.value == "assistant" and m.status == "complete"
                 ]
 
-            # The second turn starts after the save's real write, then
-            # captures, admits and commits: allow for a loaded host.
+            def replies_seen() -> bool:
+                completed = replies()
+                receipts = {terminal_receipt_id_for_message(m) for m in completed}
+                return (
+                    len(completed) == len(receipts) == 2
+                    and "" not in receipts
+                    and all(
+                        (chat.persisted_conversation_id, receipt) in seen_receipts
+                        for receipt in receipts
+                    )
+                )
+
+            # The second turn starts after the real save. Keep the Console
+            # mounted until both saved replies have been rendered and acknowledged.
             deadline = time.monotonic() + 30
-            while time.monotonic() < deadline and len(replies()) < 2:
+            while time.monotonic() < deadline and not replies_seen():
                 await pilot.pause(0.05)
-            saved = replies()
+            saved = [m.content for m in replies()]
+            both_replies_seen = replies_seen()
             # Every row, so a refusal written to the transcript shows here.
             rows = [
                 (m.role.value, (m.content or "")[:80])
@@ -570,6 +595,7 @@ async def test_a_send_pressed_during_the_first_send_save_waits_and_is_sent(
     ], rows
     assert saved == ["accepted", "accepted"], rows
     assert app.app_config["console"]["onboarding"]["first_send_completed"] is True
+    assert both_replies_seen, rows
 
 
 @pytest.mark.bootstrap_profile
@@ -937,10 +963,8 @@ def _construction_sites(class_name: str) -> list[str]:
 def test_console_runtime_is_the_single_construction_site():
     """PIN (characterization): only the runtime builds the store/controller.
 
-    ADR-234 sanctions exactly one foreign construction site per token --
-    the served MobileChatService parent-process engine -- registered in
-    `_SANCTIONED_FOREIGN_SITES`. A new foreign site must be registered
-    there with an ADR that justifies it, not silence this pin.
+    ADR-244 retires the former mobile parent engine. No foreign production
+    construction site is sanctioned; mobile routes use the native runtime.
     """
     for token in _RUNTIME_OWNED_CONSTRUCTIONS:
         sites = _construction_sites(token)
@@ -1314,10 +1338,16 @@ async def test_project_binding_selection_closes_when_owning_session_closes(
 
 @pytest.mark.asyncio
 async def test_project_binding_selection_fails_closed_on_app_dispose():
+    closed = []
+
+    async def close_saved_session_operations():
+        closed.append(True)
+
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime._chat_store = SimpleNamespace(
         active_session_id="session-a",
         sessions=lambda: [SimpleNamespace(id="session-a")],
+        close_saved_session_operations=close_saved_session_operations,
     )
     task = asyncio.create_task(
         runtime._select_project_instruction_binding(
@@ -1327,6 +1357,7 @@ async def test_project_binding_selection_fails_closed_on_app_dispose():
     await asyncio.sleep(0)
     await runtime.dispose()
     assert await asyncio.wait_for(task, 30) == ("cancel", None)
+    assert closed == [True]
 
 
 def _project_notice_runtime() -> ConsoleRuntime:
@@ -2152,8 +2183,11 @@ def _post_reconciliation_admission_screen(monkeypatch, live_reason=None):
         workers.append((coroutine.cr_code.co_name, kwargs.get("group")))
         coroutine.close()
 
+    def after_refresh(callback, *args, **kwargs):
+        refreshed.append((callback, args, kwargs))
+
     screen.set_interval = interval
-    screen.call_after_refresh = refreshed.append
+    screen.call_after_refresh = after_refresh
     screen.run_worker = run_worker
     return screen, intervals, refreshed, workers
 
@@ -2212,9 +2246,9 @@ async def test_captured_attach_timer_overlap_rearms_real_sync_worker(monkeypatch
         callback for _, callback in intervals if callback.__name__ == "_poll_transcript"
     )
     after_refresh = next(
-        callback
-        for callback in refreshed
-        if callback.__name__ == "_sync_native_console_chat_ui"
+        args[0]
+        for callback, args, kwargs in refreshed
+        if callback is screen.run_worker and kwargs.get("group") == "console-sync"
     )
     entered, release = asyncio.Event(), asyncio.Event()
 

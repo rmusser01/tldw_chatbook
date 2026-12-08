@@ -797,6 +797,7 @@ def _capture_library_maximum(tree):
     # original artifact/index destination contract at this boundary.
     if not direct:
         service = getattr_static(tree.app, "library_rag_search_service", None)
+        tree.library_services["_rag_service"] = service
         tree.local_source_values += (
             (tree.app, "library_rag_search_service", service, None),
         )

@@ -688,8 +688,11 @@ class LibraryNotesLastingSyncSnapshot:
     It names where the control returns to -- "‹ Sync folders" for a review
     opened from Manage sync folders, else "‹ Notes". Fixed copy, set by the
     Notes controller from the route it entered by."""
+    import_review_required: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.import_review_required) is not bool:
+            raise TypeError("import_review_required must be a boolean")
         if self.phase not in _PHASES:
             raise ValueError("unknown lasting-sync phase")
         if (

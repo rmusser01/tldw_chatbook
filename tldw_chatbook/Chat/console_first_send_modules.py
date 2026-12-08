@@ -93,6 +93,9 @@ FIRST_SEND_MODULES: tuple[str, ...] = (
     "tldw_chatbook.Agents.agent_lesson_promotion",
     "tldw_chatbook.Chat.console_send_start",  # TASK-36610: opened at acceptance.
     "tldw_chatbook.Chat.console_received_turn",
+    "tldw_chatbook.Chat.console_saved_sessions",
+    "tldw_chatbook.DB.mobile_consolidation_receipts",
+    "tldw_chatbook.Agents.scratch_admission",
     "tldw_chatbook.Chat.console_send_diagnostics",
     "tldw_chatbook.Chat.console_automatic_submission",
     "tldw_chatbook.Chat.console_plugin_context",
@@ -235,12 +238,10 @@ FIRST_SEND_MODULES: tuple[str, ...] = (
     "tldw_chatbook.Agents.archive_recovery_tool_provider",
     "tldw_chatbook.Personal_Context.proposal_service",
     "tldw_chatbook.Chat.console_personal_context",
+    # Restore-status metadata is used during a send. The backup adapter
+    # imports the SQLite recovery catalogs when the backup registry calls it.
     "tldw_chatbook.Personal_Context.recovery",
-    "tldw_chatbook.DB.recovery_operations",
     "tldw_chatbook.UI.Console_Modules.view_workers",
-    "tldw_chatbook.DB.recovery_review_boundary_schema",
-    "tldw_chatbook.DB.recovery_goal_schema",
-    "tldw_chatbook.DB.recovery_core_schema",
     "tldw_chatbook.Personal_Context.native_compatibility",
     "tldw_chatbook.Personal_Context.bootstrap",
     "tldw_chatbook.Personal_Context.paths",

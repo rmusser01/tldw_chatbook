@@ -327,8 +327,8 @@ def project_index_key(
         return key
 
 
-async def close_project_index_service(app) -> None:
-    """Drain actual owners before surfacing cancellation, including composition."""
+async def drain_project_index_service(app) -> asyncio.CancelledError | None:
+    """Drain actual owners and return the caller's deferred cancellation."""
 
     def snapshot():
         with _composition_lock:
@@ -352,5 +352,11 @@ async def close_project_index_service(app) -> None:
         except asyncio.CancelledError:
             cancelled = True
     task.result()
-    if cancelled:
-        raise asyncio.CancelledError
+    return asyncio.CancelledError() if cancelled else None
+
+
+async def close_project_index_service(app) -> None:
+    """Drain the index and propagate cancellation after physical retirement."""
+    cancellation = await drain_project_index_service(app)
+    if cancellation is not None:
+        raise cancellation

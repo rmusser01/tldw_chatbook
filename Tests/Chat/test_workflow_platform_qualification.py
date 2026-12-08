@@ -150,7 +150,7 @@ async def test_enabled_flag_cannot_accept_unqualified_native_authority_but_histo
     from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
     from tldw_chatbook.Agents.workflow_models import WorkflowPlan
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+    from Tests.agent_runs_owner import owned_agent_runs_db
 
     monkeypatch.setattr(
         platform_files, "supports_native_process_groups", lambda: False
@@ -160,7 +160,7 @@ async def test_enabled_flag_cannot_accept_unqualified_native_authority_but_histo
     monkeypatch.setattr(automatic_work_runtime, "_setting", setting)
     chat, store, controller, gateway = _controller(tmp_path)
     owned_console_databases(chat, controller)
-    runs = AgentRunsDB(tmp_path / "runs.db")
+    runs = owned_agent_runs_db(tmp_path / "runs.db")
     runtime = ConsoleRuntime(None)
     bridge = ConsoleAgentBridge(
         agent_runs_db=runs, store=store, provider_gateway=gateway

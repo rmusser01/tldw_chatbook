@@ -391,7 +391,6 @@ def _raw_participant(source):
         if not installed:
             raise bootstrap.RecoveryRequired("raw_participant_not_installed")
     else:
-        types = _types()
         # A source's own module is loaded, so an owner module that is not
         # cannot be this one: look them up, never import them. The boot path
         # binds the chat grammars here (TASK-41041).
@@ -419,11 +418,12 @@ def _raw_participant(source):
         elif type(source).__module__ == "tldw_chatbook.Agents.hook_permissions":
             owner = "hooks.permissions"
             selected = _hook_permissions_selection(source)
-        elif type(source) in types:
+        else:
+            types = _types()
+            if type(source) not in types:
+                raise bootstrap.RecoveryRequired("raw_participant_not_installed")
             owner = types[type(source)]
             selected = source.store_path
-        else:
-            raise bootstrap.RecoveryRequired("raw_participant_not_installed")
     selected = lexical_path(selected)
     participant = _register_raw_participant(source, owner, selected)
     state = _participant_state(participant)

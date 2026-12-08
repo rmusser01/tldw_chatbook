@@ -28,6 +28,7 @@ from dataclasses import replace
 import asyncio
 import importlib
 import threading
+from time import monotonic
 from types import SimpleNamespace
 
 import pytest
@@ -599,6 +600,9 @@ async def test_live_work_widget_swaps_cover_real_twenty_twenty_one_geometry(
         def initial_geometry_is_stable() -> bool:
             return (
                 swap_reconcile_settled(1)
+                # The rail counts requests from every mounted owner. Finish
+                # startup work before measuring the second swap's one pass.
+                and not screen.console_pending_startup_work()
                 and not bounded._reconcile_scheduled
                 and not rail._outer_reconcile_scheduled
                 and bounded.desired_content_lines == before_demand
@@ -711,6 +715,11 @@ async def test_live_work_widget_swaps_cover_real_twenty_twenty_one_geometry(
 
 @pytest.mark.asyncio
 async def test_real_inspector_producer_variants_are_strictly_owned(monkeypatch):
+    from tldw_chatbook.Widgets.Console.console_background_effect import (
+        ConsoleTranscriptSurface,
+        active_console_transcript,
+    )
+
     ownership = importlib.import_module(
         "tldw_chatbook.Widgets.Console.console_inspector_ownership"
     )
@@ -718,14 +727,57 @@ async def test_real_inspector_producer_variants_are_strictly_owned(monkeypatch):
     async with make_console_pilot() as pilot:
         screen = pilot.app.screen
         store = screen._ensure_console_chat_store()
+        initial = store.ensure_session()
+        initial_message = store.append_message(
+            initial.id,
+            role=ConsoleMessageRole.USER,
+            content="retained viewport fixture",
+        )
+        await screen._sync_native_console_chat_ui()
+        await pilot.pause()
+        surface = screen.query_one(ConsoleTranscriptSurface)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 5.0
+        await _wait_for_right_rail_condition(
+            pilot,
+            lambda: screen._last_native_transcript_session_id == initial.id
+            and surface.transcript.display_message(initial_message.id) is not None
+            and surface._can_retain(surface.transcript),
+            description="initial transcript eligible for retention",
+            timeout=deadline - loop.time(),
+        )
+        retained = surface.transcript
+        target = store.create_session(title="Inspector target", activate=False)
         message = store.append_message(
-            store.active_session_id,
+            target.id,
             role=ConsoleMessageRole.USER,
             content="selected producer message",
         )
+        await screen._session._activate_native_console_session(target.id)
         await screen._sync_native_console_chat_ui()
-        transcript = screen.query_one("#console-native-transcript")
+        await pilot.pause()
+        await _wait_for_right_rail_condition(
+            pilot,
+            lambda: screen._last_native_transcript_session_id == target.id,
+            description="target transcript publication",
+            timeout=deadline - loop.time(),
+        )
+        active = active_console_transcript(screen)
+        assert active is not None and active is surface.transcript
+        assert active is not retained and active.is_attached and active.display
+        assert retained.is_attached and not retained.display
+        assert screen.query_one("#console-native-transcript") is retained
+        assert active.display_message(message.id) is not None
+        assert retained.display_message(message.id) is None
+        assert (
+            store.session_id_for_message(message.id)
+            == store.active_session_id
+            == target.id
+        )
+        transcript = active_console_transcript(screen)
+        assert transcript is active
         transcript.select_message(message.id)
+        assert transcript.selected_message_id == message.id
         screen._retrieval._active_dictionaries_summary = {
             "dictionaries": [{"name": "Producer dictionary", "source": "conversation"}]
         }
@@ -1153,7 +1205,7 @@ async def test_authority_focus_f1_discloses_all_five_complete_facts() -> None:
 
 
 @pytest.mark.asyncio
-async def test_authority_focus_f1_preserves_literal_rich_markup() -> None:
+async def test_authority_focus_f1_preserves_literal_rich_markup(monkeypatch: pytest.MonkeyPatch) -> None:
     async with make_console_pilot() as pilot:
         await click_inspect_rail_open(pilot)
 
@@ -1161,15 +1213,18 @@ async def test_authority_focus_f1_preserves_literal_rich_markup() -> None:
         summary = screen.query_one(
             "#console-send-authority-summary", ConsoleSendAuthoritySummary
         )
-        summary.sync_state(
-            ConsoleInspectorState(
-                rows=(
-                    ConsoleDisplayRow("Workspace", "[bold]literal[/bold]"),
-                    ConsoleDisplayRow("Selected conversation", "Chat"),
-                    ConsoleDisplayRow("Provider", "ready", status="ready"),
-                )
+        state = ConsoleInspectorState(
+            rows=(
+                ConsoleDisplayRow("Workspace", "[bold]literal[/bold]"),
+                ConsoleDisplayRow("Selected conversation", "Chat"),
+                ConsoleDisplayRow("Provider", "ready", status="ready"),
             )
         )
+        # The real control refresh also publishes the authority summary.
+        monkeypatch.setattr(
+            screen, "_build_console_inspector_state", lambda _launch: state
+        )
+        summary.sync_state(state)
         summary.focus()
         await pilot.pause()
         await screen.action_show_workbench_help()
@@ -1179,6 +1234,35 @@ async def test_authority_focus_f1_preserves_literal_rich_markup() -> None:
         assert isinstance(panel, WorkbenchHelpPanel)
         body = panel.query_one("#workbench-help-body", Static)
         assert r"\[bold]literal\[/bold]" in body.render().plain
+
+
+def _stage_inspector_group_promotion(screen, inspector, monkeypatch) -> None:
+    """Keep the mounted inspector and later native publications on one source."""
+    promoted_rows = (
+        ConsoleDisplayRow("Tools", "1 ready"),
+        ConsoleDisplayRow("Approvals", "1 pending", status="blocked"),
+        ConsoleDisplayRow("Artifacts", "Chatbook available"),
+    )
+
+    def promote_groups(state: ConsoleInspectorState) -> ConsoleInspectorState:
+        rows = tuple(
+            row
+            for row in state.rows
+            if row.label not in {"Tools", "Approvals", "Artifacts"}
+        )
+        return replace(state, rows=rows + promoted_rows)
+
+    # A native control-bar refresh can publish between the synthetic
+    # promotion and its recompose. Project the same three rows there too.
+    build_state = screen._build_console_inspector_state
+
+    def build_promoted_state(pending_launch):
+        return promote_groups(build_state(pending_launch))
+
+    monkeypatch.setattr(
+        screen, "_build_console_inspector_state", build_promoted_state
+    )
+    inspector.sync_state(promote_groups(inspector.state))
 
 
 @pytest.mark.asyncio
@@ -1212,16 +1296,7 @@ async def test_more_toggle_disappearance_recovers_to_next_inspector_boundary(
             ),
         )
 
-        rows = tuple(
-            row
-            for row in inspector.state.rows
-            if row.label not in {"Tools", "Approvals", "Artifacts"}
-        ) + (
-            ConsoleDisplayRow("Tools", "1 ready"),
-            ConsoleDisplayRow("Approvals", "1 pending", status="blocked"),
-            ConsoleDisplayRow("Artifacts", "Chatbook available"),
-        )
-        inspector.sync_state(replace(inspector.state, rows=rows))
+        _stage_inspector_group_promotion(screen, inspector, monkeypatch)
         for _ in range(4):
             await pilot.pause()
 
@@ -1241,7 +1316,9 @@ async def test_more_toggle_disappearance_recovers_to_next_inspector_boundary(
 
 
 @pytest.mark.asyncio
-async def test_more_disappearance_does_not_steal_newer_context_focus() -> None:
+async def test_more_disappearance_does_not_steal_newer_context_focus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     async with make_console_pilot() as pilot:
         await click_inspect_rail_open(pilot)
 
@@ -1255,26 +1332,29 @@ async def test_more_disappearance_does_not_steal_newer_context_focus() -> None:
         await pilot.pause()
         assert pilot.app.focused is toggle
 
-        rows = tuple(
-            row
-            for row in inspector.state.rows
-            if row.label not in {"Tools", "Approvals", "Artifacts"}
-        ) + (
-            ConsoleDisplayRow("Tools", "1 ready"),
-            ConsoleDisplayRow("Approvals", "1 pending", status="blocked"),
-            ConsoleDisplayRow("Artifacts", "Chatbook available"),
-        )
-        inspector.sync_state(replace(inspector.state, rows=rows))
+        recovered: list[str | None] = []
+        recover_focus = inspector._on_more_focus_removed
+
+        def record_recovery(section_id: str | None) -> None:
+            recovered.append(section_id)
+            recover_focus(section_id)
+
+        monkeypatch.setattr(inspector, "_on_more_focus_removed", record_recovery)
+        _stage_inspector_group_promotion(screen, inspector, monkeypatch)
         context_focus.focus()
+        await _sync_console_control_bar_now(screen)
         for _ in range(4):
             await pilot.pause()
 
         assert not list(inspector.query("#console-inspector-more-toggle"))
+        assert recovered == ["selected-conversation"]
         assert pilot.app.focused is context_focus
 
 
 @pytest.mark.asyncio
-async def test_conditional_demotion_does_not_steal_newer_context_focus() -> None:
+async def test_conditional_demotion_does_not_steal_newer_context_focus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     async with make_console_pilot() as pilot:
         await click_inspect_rail_open(pilot)
 
@@ -1282,48 +1362,76 @@ async def test_conditional_demotion_does_not_steal_newer_context_focus() -> None
         inspector = screen.query_one(
             "#console-run-inspector-state", ConsoleRunInspector
         )
+        rail = screen.query_one("#console-right-rail")
         context_focus = screen.query_one("#console-context-rail-collapse", Button)
-        active_actions = tuple(
-            replace(action, enabled=True, disabled_reason="")
-            if action.widget_id == CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID
-            else action
-            for action in inspector.state.actions
-        )
-        active_state = replace(inspector.state, actions=active_actions)
+        # Stage availability at the source so native refreshes keep the
+        # promoted action alive through the focus request.
+        screen.app_instance.console_chatbook_artifact_available = True
+        deadline = monotonic() + 5.0
         before_recompose = inspector.recompose_count
-        inspector.sync_state(active_state)
+        inspector.sync_state(
+            screen._build_console_inspector_state(screen._pending_console_launch_context)
+        )
+        artifact_selector = f"#{CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID}"
+
+        def promoted_action_ready() -> bool:
+            controls = list(inspector.query(artifact_selector))
+            return bool(
+                inspector.recompose_count > before_recompose
+                and not inspector._recompose_required
+                and not inspector.recompose_in_flight
+                and not rail._outer_layout_settling()
+                and not screen.console_pending_startup_work()
+                and len(controls) == 1
+                and rail._is_enabled_focus_target(controls[0])
+                and inspector.query_one("#console-inspector-more-body")
+                not in controls[0].ancestors
+            )
+
+        # The count advances when replacement is queued. Focus only after
+        # the mounted action, rail layout, and owed Console refreshes settle.
         await _wait_for_right_rail_condition(
             pilot,
-            lambda: (
-                inspector.recompose_count > before_recompose
-                and not inspector.query_one(
-                    f"#{CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID}", Button
-                ).disabled
-                and inspector.query_one("#console-inspector-more-body")
-                not in inspector.query_one(
-                    f"#{CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID}", Button
-                ).ancestors
-            ),
+            promoted_action_ready,
             description="promoted Artifacts action before demotion",
+            timeout=max(0.0, deadline - monotonic()),
         )
-        artifact_action = inspector.query_one(
-            f"#{CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID}", Button
-        )
+        artifact_action = inspector.query_one(artifact_selector, Button)
         artifact_action.focus()
         await pilot.pause()
         assert pilot.app.focused is artifact_action
 
-        disabled_actions = tuple(
-            replace(action, enabled=False, disabled_reason="unavailable")
-            if action.widget_id == CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID
-            else action
-            for action in active_actions
+        recovered = False
+        recover_focus = inspector._recover_conditional_focus
+
+        def observe_recovery(owner: str, focused_id: str | None) -> None:
+            nonlocal recovered
+            recover_focus(owner, focused_id)
+            if owner == "Artifacts" and focused_id == CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID:
+                recovered = True
+
+        monkeypatch.setattr(inspector, "_recover_conditional_focus", observe_recovery)
+        screen.app_instance.console_chatbook_artifact_available = False
+        inspector.sync_state(
+            screen._build_console_inspector_state(screen._pending_console_launch_context)
         )
-        inspector.sync_state(replace(active_state, actions=disabled_actions))
         context_focus.focus()
         for _ in range(4):
             await pilot.pause()
 
+        await _wait_for_right_rail_condition(
+            pilot,
+            lambda: recovered,
+            description="conditional focus recovery after Artifacts demotion",
+            timeout=max(0.0, deadline - monotonic()),
+        )
+        demoted_action = inspector.query_one(
+            f"#{CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID}", Button
+        )
+        assert demoted_action is not artifact_action
+        assert demoted_action.disabled
+        more_body = inspector.query_one("#console-inspector-more-body")
+        assert more_body in demoted_action.ancestors
         assert pilot.app.focused is context_focus
 
 
@@ -2087,6 +2195,96 @@ async def test_fleet_auto_open_scrolls_the_agents_section_into_view(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("land_during_replay", "hold_layout"),
+    (
+        pytest.param(False, False, id="resize"),
+        pytest.param(True, False, id="environment-during-resize"),
+        pytest.param(True, True, id="environment-during-resize-with-paint-hold"),
+    ),
+)
+async def test_fleet_reveal_rechecks_the_committed_viewport(
+    frozen_reveal_clock, land_during_replay, hold_layout
+):
+    """Keep the fleet visible across a committed resize and an overlapping landing."""
+    async with make_console_pilot(size=(180, 50)) as pilot:
+        screen = pilot.app.screen
+        section = screen.query_one("#console-agent-section-subagents")
+        original = section.scroll_visible
+        resize_queued = False
+        resize_task = None
+        scrolls = 0
+        landing_delivered = False
+        paint_hold = None
+
+        def release_paints():
+            nonlocal paint_hold
+            if paint_hold is not None:
+                paint_hold.cancel()
+                paint_hold = None
+                pilot.app._end_batch()
+
+        def resize():
+            nonlocal resize_task
+            resize_task = asyncio.create_task(pilot.resize_terminal(180, 48))
+
+        def scroll(*args, **kwargs):
+            nonlocal resize_queued, scrolls
+            on_complete = kwargs.get("on_complete")
+            if on_complete is not None:
+                scrolls += 1
+                if land_during_replay and scrolls == 2:
+
+                    def complete_with_landing():
+                        nonlocal landing_delivered, paint_hold
+                        if not landing_delivered:
+                            landing_delivered = True
+                            if hold_layout:
+                                pilot.app._begin_batch()
+                                paint_hold = asyncio.get_running_loop().call_later(
+                                    0.35, release_paints
+                                )
+                            _land(screen)
+                        on_complete()
+
+                    kwargs["on_complete"] = complete_with_landing
+            result = original(*args, **kwargs)
+            if not resize_queued and kwargs.get("on_complete"):
+                resize_queued = True
+                section.call_next(resize)
+            return result
+
+        section.scroll_visible = scroll
+        try:
+            await _start_fleet_with_staged_tray(
+                pilot, screen, tray_rows=12, open_rail=True
+            )
+            await _wait_reveal(
+                pilot,
+                lambda: (
+                    pilot.app.size.height == 48
+                    and _right_rail_open(pilot)
+                    and _fleet_section_inside_rail_body(screen)
+                ),
+                description=lambda: (
+                    f"Agents in the committed viewport: {_fleet_geometry(screen)}"
+                ),
+                stable_polls=3,
+            )
+            assert resize_task is not None
+            assert screen._last_console_rail_state.preferred_right_open is False
+            if land_during_replay:
+                assert landing_delivered
+                await _settle_landing(pilot, screen)
+                assert _fleet_section_inside_rail_body(screen), _fleet_geometry(screen)
+                assert scrolls == 1 + frozen_reveal_clock.FLEET_REVEAL_REPLAY_LIMIT
+        finally:
+            release_paints()
+            if resize_task is not None:
+                await resize_task
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("size", "tray_rows"), [((150, 40), 6), ((180, 48), 12)])
 async def test_fleet_reveal_survives_the_first_environment_landing(
     size, tray_rows, frozen_reveal_clock
@@ -2207,7 +2405,7 @@ async def test_reveal_is_dropped_when_the_sub_agents_finish_first(frozen_reveal_
     The section stays shown for its "Run history" summary, so a stale reveal
     would still scroll to it when the rail later opens itself.
     """
-    async with make_console_pilot(size=(140, 40)) as pilot:
+    async with make_console_pilot(size=(124, 40)) as pilot:
         screen = pilot.app.screen
         bridge = await _start_fleet_with_staged_tray(
             pilot, screen, tray_rows=6, history=True
@@ -2224,10 +2422,10 @@ async def test_reveal_is_dropped_when_the_sub_agents_finish_first(frozen_reveal_
         assert not section.rows and section.summary == "Run history"
         calls = _spy_fleet_scroll_visible(screen)
 
-        # An automatic opening: open, with no preference behind it.
-        state = replace(screen._current_console_rail_state(), right_open=True)
+        # Closing Context lets the Inspector open automatically at 124 columns.
+        state = screen._set_console_rail_preference(left_open=False)
+        assert state.right_open
         assert state.preferred_right_open is False
-        screen._sync_console_rail_visibility_if_changed(state)
         body = screen.query_one("#console-inspector-rail-body")
         await _wait_reveal(
             pilot,
@@ -2415,11 +2613,15 @@ async def test_a_landing_while_hidden_is_revealed_once_laid_out(frozen_reveal_cl
     The opening rebuilds inside `batch_update`, where after-refresh callbacks
     run without a layout, so the reveal finds no region at first and retries.
     """
-    async with make_console_pilot(size=(150, 40)) as pilot:
+    async with make_console_pilot(size=(140, 40)) as pilot:
         screen = pilot.app.screen
         await _start_fleet_with_staged_tray(pilot, screen, tray_rows=6)
-        _land(screen)  # while hidden
+        assert not _right_rail_open(pilot)
+        _land(screen)
         await pilot.pause()
+        assert not _right_rail_open(pilot)
+
+        await pilot.resize_terminal(150, 40)
         screen._sync_console_rail_visibility_if_changed(
             screen._current_console_rail_state()
         )
@@ -2530,8 +2732,32 @@ def _sources_viewport(screen):
     ).viewport
 
 
+def _restage_sources(screen, rows: int) -> None:
+    from tldw_chatbook.Chat.console_display_state import ConsoleStagedContextState
+    from tldw_chatbook.Widgets.Console.console_staged_context import (
+        ConsoleStagedContextTray,
+    )
+
+    screen.query_one(
+        "#console-staged-context-tray", ConsoleStagedContextTray
+    ).sync_state(
+        ConsoleStagedContextState(
+            heading="Sources",
+            summary="",
+            rows=tuple(
+                ConsoleDisplayRow(f"Restaged {index}", f"value {index}")
+                for index in range(rows)
+            ),
+            source_count=rows,
+        )
+    )
+
+
 @pytest.mark.asyncio
-async def test_a_scroll_inside_a_rail_scroll_area_stops_the_reveal(frozen_reveal_clock):
+@pytest.mark.parametrize("restage", (False, True), ids=("opening-viewport", "restaged"))
+async def test_a_scroll_inside_a_rail_scroll_area_stops_the_reveal(
+    frozen_reveal_clock, restage
+):
     """A wheel over the Sources tray's capped list moves no body offset and
     posts no press or focus; it still makes the rail the user's.
 
@@ -2540,11 +2766,45 @@ async def test_a_scroll_inside_a_rail_scroll_area_stops_the_reveal(frozen_reveal
     would.
     """
     from textual import events
+    from textual.css.query import NoMatches
 
     async with make_console_pilot(size=(160, 70)) as pilot:
         screen = pilot.app.screen
         await _auto_open_with_fleet(pilot, screen, tray_rows=VISIBLE_CAPPED_TRAY_ROWS)
+        await _wait_reveal(
+            pilot,
+            lambda: screen._agent._fleet_replay is not None,
+            description="the opening to arm its fleet replay",
+        )
+        replay = screen._agent._fleet_replay
         viewport = _sources_viewport(screen)
+        assert any(area is viewport for area, _ in replay.inner)
+        if restage:
+            original = viewport
+            _restage_sources(screen, VISIBLE_CAPPED_TRAY_ROWS)
+
+            def replacement_is_ready() -> bool:
+                try:
+                    replacement = _sources_viewport(screen)
+                except NoMatches:
+                    return False
+                return (
+                    replacement is not original
+                    and not original.is_attached
+                    and replacement.max_scroll_y > 0
+                    and replay.body.content_region.contains_region(replacement.region)
+                    and not replay.body.layout_settling()
+                )
+
+            await _wait_reveal(
+                pilot,
+                replacement_is_ready,
+                description="the restaged Sources viewport to settle on screen",
+                stable_polls=3,
+            )
+            viewport = _sources_viewport(screen)
+        assert screen._agent._fleet_replay is replay
+        assert viewport.scroll_y == 0, "the wheel must move the viewport"
         window = screen.query_one("#console-inspector-rail-body").content_region
         assert viewport.max_scroll_y > 0, "precondition: the Sources list is capped"
         assert window.contains_region(viewport.region), (
@@ -2573,29 +2833,12 @@ async def test_a_landing_rebuild_is_not_an_inner_scroll(frozen_reveal_clock):
     snapshotted is replaced by a new widget. The old one keeps the offset it
     had, so it reads as unmoved, and the rich landing is still replayed.
     """
-    from tldw_chatbook.Chat.console_display_state import ConsoleStagedContextState
-    from tldw_chatbook.Widgets.Console.console_staged_context import (
-        ConsoleStagedContextTray,
-    )
-
     async with make_console_pilot(size=(150, 40)) as pilot:
         screen = pilot.app.screen
         await _auto_open_with_fleet(pilot, screen, tray_rows=CAPPED_TRAY_ROWS)
         snapshotted = _sources_viewport(screen)
         assert snapshotted.max_scroll_y > 0
-        screen.query_one(
-            "#console-staged-context-tray", ConsoleStagedContextTray
-        ).sync_state(
-            ConsoleStagedContextState(
-                heading="Sources",
-                summary="",
-                rows=tuple(
-                    ConsoleDisplayRow(f"Restaged {index}", f"value {index}")
-                    for index in range(CAPPED_TRAY_ROWS)
-                ),
-                source_count=CAPPED_TRAY_ROWS,
-            )
-        )
+        _restage_sources(screen, CAPPED_TRAY_ROWS)
         await _wait_reveal(
             pilot,
             lambda: _sources_viewport(screen) is not snapshotted,
@@ -2685,12 +2928,13 @@ async def test_a_cancel_beats_the_openings_late_on_complete(frozen_reveal_clock)
     """`on_complete` can arrive after the user acted: it must not re-arm."""
     async with make_console_pilot(size=(150, 40)) as pilot:
         screen = pilot.app.screen
-        await _start_fleet_with_staged_tray(pilot, screen, tray_rows=6)
         section = screen.query_one("#console-agent-section-subagents")
         late: list = []
         section.scroll_visible = lambda *args, **kwargs: late.append(
             kwargs["on_complete"]
         )
+        # Starting the fleet can open the rail while the pilot yields.
+        await _start_fleet_with_staged_tray(pilot, screen, tray_rows=6)
         screen._sync_console_rail_visibility_if_changed(
             screen._current_console_rail_state()
         )

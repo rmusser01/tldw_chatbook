@@ -434,14 +434,11 @@ class PersonalContextRepository(RepositoryKeyCustody):
             raise
 
     def storage_signature(self) -> tuple:
-        """Read content-free identity/change metadata under the trusted path guard.
+        """Read content-free identity and change metadata under the trusted path guard.
 
-        This can invalidate an absent-state cache; it never grants profile access.
-        SQLite sidecars may be created or retired by another connection.
-
-        Returns:
-            Parent identity followed by DB, WAL, SHM and journal metadata tuples.
-            Missing or content-neutral sidecars are represented by None.
+        Return the parent identity and DB, WAL, SHM and journal metadata. Absent
+        or content-neutral sidecars are None. Other connections may change them.
+        This can invalidate the absent-state cache. Profile access has its own guard.
         """
 
         verify_trusted_directory(self.db_path.parent, allow_shared_sticky=False)
@@ -493,12 +490,9 @@ class PersonalContextRepository(RepositoryKeyCustody):
     def operation(self) -> Iterator[None]:
         """Reuse one lazy autocommit read connection within this synchronous thread.
 
-        Nested operations borrow the outer lifetime. Mutations retain their own
-        transactions; no read snapshot spans the live authorization fences.
-
-        Returns:
-            A context manager yielding None and closing its owned read connection
-            when the outermost operation exits, including on errors.
+        Nested operations borrow this connection. Writes own their transactions.
+        Read snapshots end before live authorization fences. The outer context
+        yields None and closes its connection on exit, including errors.
         """
 
         if getattr(self._read_operation, "state", None) is not None:
@@ -4769,10 +4763,9 @@ class PersonalContextRepository(RepositoryKeyCustody):
     ) -> tuple[dict[str, Any], ...]:
         """Return pending entries whose canonical scope is currently sync-eligible.
 
-        Unlinked workspace bodies remain encrypted and pending. A later authenticated
-        workspace binding makes those same entries eligible for the next dispatch.
-        Invalid entries with no canonical routing row still reach validation so they
-        can be quarantined rather than silently hidden.
+        Unlinked workspace bodies stay encrypted and pending until an authenticated
+        binding makes them dispatchable. Entries without a canonical routing row
+        still reach validation for quarantine.
         """
 
         if type(limit) is not int or not 1 <= limit <= 500:
