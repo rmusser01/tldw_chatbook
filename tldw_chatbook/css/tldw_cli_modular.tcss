@@ -7588,8 +7588,13 @@ ConsoleTurnFileCard.console-turn-file-card-selected .console-turn-file-header {
 }
 
 #console-workspace-files-binding-row,
-#console-workspace-files-filter-row,
 #console-workspace-files-actions {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    width: $ds-width-full;
+}
+
+#console-workspace-files-filter-row {
     height: $ds-size-3;
     min-height: $ds-size-3;
     width: $ds-width-full;
@@ -7731,13 +7736,12 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-body {
     min-height: $ds-size-0;
 }
 
-ConsoleWorkspaceFilesModal.-short #console-workspace-files-binding-row,
-ConsoleWorkspaceFilesModal.-short #console-workspace-files-filter-row,
-ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions {
+ConsoleWorkspaceFilesModal.-short #console-workspace-files-filter-row {
     height: $ds-size-1;
     min-height: $ds-size-1;
 }
 
+ConsoleWorkspaceFilesModal.-short #console-workspace-files-filter,
 ConsoleWorkspaceFilesModal.-short #console-workspace-files-filter-row Button,
 ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
     height: $ds-size-1;
@@ -8188,34 +8192,6 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
     color: $ds-text-muted;
 }
 
-#console-retrieval-scope-row {
-    width: $ds-width-full;
-    min-width: $ds-size-0;
-    height: auto;
-    min-height: $ds-size-1;
-    max-height: $ds-size-1;
-    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
-}
-
-.console-retrieval-scope-label {
-    width: $ds-width-fill;
-    min-width: $ds-size-0;
-    color: $ds-text-muted;
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
-}
-
-.console-retrieval-scope-action {
-    width: auto;
-    min-width: $ds-size-0;
-    margin-left: $ds-space-1;
-}
-
-.console-compact-model-bar {
-    width: auto;
-    min-width: $ds-size-0;
-}
-
 .console-composer-menu-item {
     text-align: left;
     margin: $ds-space-0;
@@ -8241,6 +8217,12 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
 .console-generation-frame { border: round $ds-console-frame !important; }
 
 #console-control-hooks.hooks-attention{color:$ds-status-approval-required;}
+
+/* ===== MODULE: features/_console_side_chat.tcss ===== */
+
+
+/* ===== MODULE: features/_console_panels.tcss ===== */
+
 
 #console-archive-recovery, #console-archive-recovery-controls {
     height: $ds-height-auto;
@@ -8297,11 +8279,46 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
     text-style: bold underline;
 }
 
-/* ===== MODULE: features/_console_side_chat.tcss ===== */
+#console-setup-modal.-short #console-setup-modal-card {
+    padding: $ds-space-0 $ds-space-2;
+}
+#console-setup-modal.-short #console-setup-modal-title,
+#console-setup-modal.-short #console-setup-modal-subtitle {
+    margin: $ds-space-0;
+}
+#console-setup-modal.-short .console-setup-modal-action {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    border: none;
+}
 
+#console-retrieval-scope-row {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: auto;
+    min-height: $ds-size-1;
+    max-height: $ds-size-1;
+    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
+}
 
-/* ===== MODULE: features/_console_panels.tcss ===== */
+.console-retrieval-scope-label {
+    width: $ds-width-fill;
+    min-width: $ds-size-0;
+    color: $ds-text-muted;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
 
+.console-retrieval-scope-action {
+    width: auto;
+    min-width: $ds-size-0;
+    margin-left: $ds-space-1;
+}
+
+.console-compact-model-bar {
+    width: auto;
+    min-width: $ds-size-0;
+}
 
 #console-settings-modal {
     width: $ds-chat-settings-width;
