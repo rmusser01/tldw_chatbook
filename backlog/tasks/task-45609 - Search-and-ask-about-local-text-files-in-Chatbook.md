@@ -1,5 +1,5 @@
 ---
-id: TASK-40129
+id: TASK-45609
 title: Search and ask about local text files in Chatbook
 status: In Progress
 assignee:
@@ -38,3 +38,8 @@ Give people a dedicated native Local Files view for finding and asking about tex
 - Ask uses the shared evidence and citation pipeline with configured loopback llama.cpp, loopback Ollama with an installed local model, or HTTPS Moonshot. The mounted and provider tests use controlled transports. No local inference server was listening for a live answer smoke test.
 - Targeted keyword, provider, Library, Console permission, and mounted checks covered the implementation. The full suite remains subject to the repository's opt-in rule. An unrelated writer lifecycle subset also reproduced two cross-process publication failures on clean `dev`.
 - ADR-241 defines native binding authority and ADR-024 defines transient file citations. Semantic integration follows on its own branch.
+
+## Renumbering Provenance
+
+- Originally filed as `TASK-40129` on `2026-11-11` on branch `codex/local-files-semantic` (PR `#3513`).
+- Renumbered to `TASK-45609` on `2026-12-07` per the `2026-08-21` older-arrival rule (`TASK-19601`), because `backlog/tasks/task-40129 - Keep-Workspace-database-admission-out-of-Console-skill-capture.md` already arrived on `dev` via PR `#3497`. Updated `TASK-40130`'s `dependencies:` entry accordingly.

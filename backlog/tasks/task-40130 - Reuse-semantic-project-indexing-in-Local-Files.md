@@ -7,7 +7,7 @@ assignee:
 created_date: '2026-11-11'
 type: feature
 dependencies:
-  - TASK-40129
+  - TASK-45609
 references:
   - backlog/decisions/241-workspace-project-context-and-folder-bound-index.md
   - Docs/superpowers/plans/2026-11-11-local-files-semantic.md
