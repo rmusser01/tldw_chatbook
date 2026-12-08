@@ -466,6 +466,265 @@ async def test_dispose_fences_delivery_completion_after_its_await(tmp_path, requ
 
 @pytest.mark.asyncio
 @private_profile_test
+async def test_dispose_retires_agent_runs_after_a_cancelled_deliverys_read_ends(
+    tmp_path, request, monkeypatch
+):
+    """TASK-44744: disposal cancels a delivery that is inside an AgentRuns read.
+
+    The read is held on its worker thread. It is released 0.1 s after the
+    cancel if the delivery is still waiting for it, else only after
+    AgentRuns retirement has been tried; so a delivery that ends before its
+    read does makes disposal refuse the retirement, every run.
+    """
+    from tldw_chatbook.Chat import console_activity_receipts
+
+    chacha, app, runs_db, store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    runtime = ConsoleRuntime(app, canvas_enabled_reader=lambda: False)
+    runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
+    runtime.set_chat_controller(controller)
+    runtime._agent_runs_db = runs_db
+    wake = controller.fleet_wake
+    ledger = runs_db.automatic_work
+    entered, release, returned = (threading.Event() for _ in range(3))
+    original_read = ledger.pending_progress_sources
+
+    def held_read(*args):
+        try:
+            with runs_db.connection():
+                entered.set()
+                assert release.wait(10), "the held AgentRuns read was not released"
+            return original_read(*args)
+        finally:
+            returned.set()
+
+    monkeypatch.setattr(ledger, "pending_progress_sources", held_read)
+    retire = console_activity_receipts.retire_agent_runs_db
+    read_running_at_retire = []
+
+    async def recording_retire(database):
+        read_running_at_retire.append(not returned.is_set())
+        try:
+            return await retire(database)
+        finally:
+            release.set()
+
+    monkeypatch.setattr(
+        console_activity_receipts, "retire_agent_runs_db", recording_retire
+    )
+    _, run_id = _terminal_subagent_run(runs_db, session.id)
+    wake.on_fleet_drained(_drain(session.id, _survivor(run_id)))
+    watcher = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        (delivery,) = tuple(wake._delivery_tasks)
+
+        async def release_once_the_cancelled_delivery_waits():
+            assert await _settle(lambda: delivery.cancelling() or delivery.done())
+            await asyncio.sleep(0.1)
+            if not delivery.done():
+                release.set()
+
+        watcher = asyncio.create_task(release_once_the_cancelled_delivery_waits())
+        await runtime.dispose()
+        assert read_running_at_retire == [False]
+        assert delivery.done()
+    finally:
+        release.set()
+        if watcher is not None:
+            await asyncio.gather(watcher, return_exceptions=True)
+        assert await asyncio.to_thread(returned.wait, 10)
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_cancelled_mount_seed_ends_only_after_its_agent_runs_read(
+    tmp_path, request, monkeypatch
+):
+    """TASK-44744: the seed worker's task outlives its cancel until the read ends."""
+    chacha, _app, runs_db, *_, controller = _controller_rig(tmp_path)
+    entered, release, returned = (threading.Event() for _ in range(3))
+    original_read = runs_db.pending_wake_conversation_ids
+
+    def held_read():
+        try:
+            with runs_db.connection():
+                entered.set()
+                assert release.wait(10), "the held AgentRuns read was not released"
+            return original_read()
+        finally:
+            returned.set()
+
+    monkeypatch.setattr(runs_db, "pending_wake_conversation_ids", held_read)
+    seed = asyncio.create_task(controller.fleet_wake._seed_owned_history())
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        seed.cancel()
+        assert await _quiet(seed.done, 0.2), "the seed ended while its read ran"
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await seed
+        assert runs_db.close_idle_connections()
+    finally:
+        release.set()
+        await asyncio.gather(seed, return_exceptions=True)
+        if entered.is_set():
+            assert await asyncio.to_thread(returned.wait, 10)
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_cancel_while_joining_the_deadline_watcher_still_settles_the_wake(
+    tmp_path, request, monkeypatch
+):
+    """TASK-44744 review M1: a cancel that lands while the delivery's ``finally``
+    joins a deadline watcher still inside its AgentRuns check must not skip the
+    attempt's settlement or the slot bookkeeping."""
+    from tldw_chatbook.Agents.automatic_work_runtime import AutomaticWorkContext
+
+    chacha, _app, runs_db, _store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    wake = controller.fleet_wake
+    entered, release = threading.Event(), threading.Event()
+    original_check = AutomaticWorkContext.check
+
+    def held_check(self):
+        if threading.current_thread() is not threading.main_thread():
+            if not entered.is_set():
+                entered.set()
+                assert release.wait(10), "the held deadline check was not released"
+        return original_check(self)
+
+    monkeypatch.setattr(AutomaticWorkContext, "check", held_check)
+    turns = []
+
+    def submitter(notice, *, session_id, wake_authorization, on_terminal):
+        async def turn():
+            assert await wake.accept(wake_authorization, session_id)
+            assert await asyncio.to_thread(entered.wait, 5)
+            on_terminal(True)
+
+        turns.append(asyncio.create_task(turn()))
+        return "turn"
+
+    wake.bind_runtime_submitter(submitter)
+    _, child = _terminal_subagent_run(runs_db, session.id)
+    wake.on_fleet_drained(_drain(session.id, _survivor(child)))
+    delivery = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        (delivery,) = tuple(wake._delivery_tasks)
+        attempt_id = wake._active[session.id].authorization.attempt_id
+        (watcher,) = (
+            task
+            for task in asyncio.all_tasks()
+            if getattr(task.get_coro(), "__name__", "") == "_watch_deadline"
+        )
+        assert await _settle(lambda: watcher.cancelling() > 0), (
+            "precondition: the delivery's finally is joining its watcher"
+        )
+        delivery.cancel()
+        await asyncio.sleep(0.1)
+        release.set()
+        await asyncio.gather(delivery, return_exceptions=True)
+        attempt = runs_db.automatic_work.read_attempt(
+            attempt_id, owner_id=wake._owner_id
+        )
+        assert attempt.state == "completed", attempt.state
+        assert session.id not in wake._active
+        assert session.id not in wake._automatic_primary_claims
+    finally:
+        release.set()
+        if delivery is not None:
+            await asyncio.gather(delivery, return_exceptions=True)
+        await asyncio.gather(*turns, return_exceptions=True)
+        await asyncio.gather(*wake._delivery_tasks, return_exceptions=True)
+        wake.dispose()
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_refusal_ready_when_the_turn_completes_does_not_stop_the_session(
+    tmp_path, request, monkeypatch
+):
+    """TASK-44744 review N1: the delivery's ``finally`` cancels its deadline
+    watcher in its own step. A watcher refusal already queued for the next step
+    must not stop the session (and pause its queued prompts) after the turn
+    completed."""
+    from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
+    from tldw_chatbook.Agents.automatic_work_runtime import AutomaticWorkContext
+    from tldw_chatbook.Chat import console_fleet_wake
+
+    chacha, _app, runs_db, _store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    wake = controller.fleet_wake
+    loop = asyncio.get_running_loop()
+    at_gate, gate = asyncio.Event(), loop.create_future()
+    real_call = console_fleet_wake.run_owned_db_call_to_end
+
+    async def gated_call(owner, operation, /, *args, **kwargs):
+        if getattr(operation, "__func__", None) is AutomaticWorkContext.check:
+            at_gate.set()
+            await gate  # the watcher's check, refused on demand
+        return await real_call(owner, operation, *args, **kwargs)
+
+    monkeypatch.setattr(console_fleet_wake, "run_owned_db_call_to_end", gated_call)
+    real_settle = wake._settle_delivery
+
+    def settle(*args):
+        # The refusal becomes ready in the step that schedules settlement.
+        if not gate.done():
+            gate.set_exception(AutomaticWorkRefused("deadline_exceeded"))
+        return real_settle(*args)
+
+    monkeypatch.setattr(wake, "_settle_delivery", settle)
+    stops = []
+    monkeypatch.setattr(
+        controller, "_signal_stop", lambda **kwargs: stops.append(kwargs)
+    )
+    turns = []
+
+    def submitter(notice, *, session_id, wake_authorization, on_terminal):
+        async def turn():
+            assert await wake.accept(wake_authorization, session_id)
+            await asyncio.wait_for(at_gate.wait(), 5)
+            on_terminal(True)
+
+        turns.append(asyncio.create_task(turn()))
+        return "turn"
+
+    wake.bind_runtime_submitter(submitter)
+    _, child = _terminal_subagent_run(runs_db, session.id)
+    wake.on_fleet_drained(_drain(session.id, _survivor(child)))
+    try:
+        assert await _settle(lambda: bool(turns))
+        await asyncio.gather(*turns)
+        assert await _settle(lambda: not wake._delivery_tasks)
+        assert stops == [], "a refusal stopped the session after its turn completed"
+    finally:
+        if not gate.done():
+            gate.cancel()
+        elif not gate.cancelled():
+            gate.exception()
+        await asyncio.gather(*turns, return_exceptions=True)
+        await asyncio.gather(*wake._delivery_tasks, return_exceptions=True)
+        wake.dispose()
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
 async def test_persona_buddy_wake_tracks_pending_delivery_and_exact_settlement(
     request,
     tmp_path,

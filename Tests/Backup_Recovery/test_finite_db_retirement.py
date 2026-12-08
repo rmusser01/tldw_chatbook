@@ -159,6 +159,87 @@ async def test_cancelled_awaiter_does_not_retire_running_native_work(offload):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["returns", "raises"])
+async def test_owned_call_to_end_raises_one_cancel_after_its_callback_ends(
+    tmp_path, local_root, outcome
+):
+    """TASK-44744: unlike ``run_owned_db_call`` above, the cancelled awaiter of
+    ``run_owned_db_call_to_end`` ends only once its callback has returned, with
+    one CancelledError however often it was cancelled. A result that loses to the
+    cancel is dropped; an error raised after it is retrieved, never logged."""
+    import gc
+
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+    from tldw_chatbook.DB.base_db import run_owned_db_call_to_end
+
+    db = AgentRunsDB(tmp_path / "runs.db")
+    loop = asyncio.get_running_loop()
+    previous_handler = loop.get_exception_handler()
+    reported = []
+    loop.set_exception_handler(lambda _loop, context: reported.append(context))
+    entered, finish, exited = (threading.Event() for _ in range(3))
+
+    def body():
+        try:
+            result = db.pending_wake_conversation_ids()
+            entered.set()
+            assert finish.wait(5)
+            if outcome == "raises":
+                raise ValueError("raised after the cancel")
+            return result
+        finally:
+            exited.set()
+
+    task = asyncio.create_task(run_owned_db_call_to_end(db, body))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        for _ in range(3):
+            task.cancel()
+            await asyncio.sleep(0.02)
+        assert not task.done(), "the awaiter ended while its callback ran"
+        assert worker_leases(db)
+        finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert task.cancelled() and exited.is_set() and not worker_leases(db)
+        del task
+        gc.collect()
+        await asyncio.sleep(0)
+        assert reported == [], reported
+    finally:
+        finish.set()
+        if entered.is_set():
+            assert await asyncio.to_thread(exited.wait, 5)
+        loop.set_exception_handler(previous_handler)
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_owned_call_to_end_passes_an_uncancelled_result_and_error_through(
+    tmp_path, local_root
+):
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+    from tldw_chatbook.DB.base_db import run_owned_db_call_to_end
+
+    db = AgentRunsDB(tmp_path / "runs.db")
+    error = ValueError("callback failed")
+
+    def fail():
+        raise error
+
+    try:
+        with pytest.raises(ValueError) as caught:
+            await run_owned_db_call_to_end(db, fail)
+        assert caught.value is error
+        assert await run_owned_db_call_to_end(
+            db, db.pending_wake_conversation_ids, _read_only=True
+        ) == db.pending_wake_conversation_ids()
+        assert not worker_leases(db)
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("fail", [False, True])
 async def test_app_retention_retires_its_constructed_database(tmp_path, local_root, monkeypatch, fail):
     observed = []

@@ -4382,3 +4382,4 @@ Tests/UI/test_review_set_walker.py::test_create_drops_the_reviewing_toast_the_ba
 Tests/UI/test_console_archive_recovery_flow.py::test_native_rag_only_lifecycle_matrix_without_index[True-False-chat_only]
 Tests/UI/test_console_archive_recovery_flow.py::test_native_rag_only_lifecycle_matrix_without_index[False-True-workspace_only]
 Tests/UI/test_console_archive_recovery_flow.py::test_native_rag_only_lifecycle_matrix_without_index[True-True-chat_and_workspace]
+Tests/UI/test_console_view_worker_groups.py::test_host_drain_retains_finite_presentation_worker[console-fleet-seed]

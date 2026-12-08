@@ -1584,6 +1584,8 @@ MINIMUM_FILES = 3107
 MINIMUM_FILES = 3114
 # TASK-41037: append three RAG-only archive recovery restore scopes.
 MINIMUM_FILES = 3117
+# TASK-44744 (2026-12-06): register the fleet-seed host-drain node; measured entry count.
+MINIMUM_FILES = 3118
 
 
 def read_census(path: Path) -> list[str]:

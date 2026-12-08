@@ -30,7 +30,7 @@ Failure signatures, per file (dev and branch identical):
 - `Tests/UI/test_console_dictionary_send_integration.py` (2): `RuntimeError: Original MCP capture source changed.`
 - `Tests/UI/test_console_poll_reconciliation.py` (2): "Pending demand reached neither original full-replay owner".
 - `Tests/Tools/test_admitted_root_consumer_census.py` (1): new unpinned `.root` reads in `Agents/local_tool_dispatch.py`, `Agents/ordinary_tree.py`, `Agents/workflow_task_scope.py` and `Chat/console_provider_composition.py`.
-- `Tests/Agents/test_code_review_boundary_ledger.py::test_v24_upgrade_and_reopen_preserve_ordinary_history` (1): `sqlite3.DatabaseError: unsupported legacy workflow schema`.
+- `Tests/Agents/test_code_review_boundary_ledger.py::test_v24_upgrade_and_reopen_preserve_ordinary_history` (1): `sqlite3.DatabaseError: unsupported legacy workflow schema`. Removed in TASK-44744 (2026-12-07): it faked v24 by stripping v25 from a v31 database; `Tests/DB/test_workflow_runs_migration.py::test_v24_upgrade_reopen_and_repeat_preserves_history` covers the upgrade from a real v24 catalog.
 - `Tests/Agents/test_agent_service_review_containment.py::test_failed_spawn_returns_its_slot_only_when_no_child_ran[after_return-True-1]` (1): the scripted `ExecutionOwner.finish_root` failure never raises.
 
 Some of these may be real product regressions rather than test drift. For example, the Stop that persists `error`, the missing footer key and the census's new root reads all describe behaviour.

@@ -33,6 +33,7 @@ pytestmark = pytest.mark.bootstrap_profile
         "console-hook-refresh",
         "console-manual-unread-load",
         "console-readiness-publication",
+        "console-fleet-seed",  # TASK-44744
     ],
 )
 async def test_host_drain_retains_finite_presentation_worker(group):
@@ -89,6 +90,7 @@ async def test_host_drain_retains_finite_presentation_worker(group):
         "console-subagent-counts",
         "console-hook-refresh",
         "console-attach-reconciliation",
+        "console-fleet-seed",  # TASK-44744: quit joins the mount seed
     ],
 )
 async def test_original_app_runtime_shutdown_waits_for_selected_native_callback(
