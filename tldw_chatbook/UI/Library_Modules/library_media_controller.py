@@ -2624,11 +2624,13 @@ class LibraryMediaController:
                 "Clear filter", which clears only the filter it names.
         """
         self._stop_library_media_filter_timer()
-        # task-32350 AC#2: clearing the APPLIED filter clears the box too --
-        # leaving a draft behind is exactly the split-brain this task closes.
+        # task-32350 AC#2: clearing the applied filter clears the box and draft ownership.
         box = self.query("#library-media-filter")
         if box:
             box.first(Input).value = ""
+        for canvas in self.query("#library-media-canvas"):
+            if hasattr(canvas, "reset_filter_edit_ownership"):
+                canvas.reset_filter_edit_ownership()
         self._request_library_media_filter("", clear_type=clear_type)
 
     @on(Button.Pressed, "#library-media-filter-clear")
@@ -3048,6 +3050,8 @@ class LibraryMediaController:
             return
         requested = str(getattr(event.option, "choice_value", "") or "")
         self._library_media_sort_choices_visible = False
+        if getattr(self.focused, "id", None) == "library-media-sort-choices":
+            self.set_focus(None)
         current = self._library_media_browse_controller.mutation_refresh_scope.sort_by
         valid = {value for value, _ in MEDIA_SORT_CHOICES}
         if requested not in valid or requested == current:
@@ -7524,11 +7528,11 @@ class LibraryMediaController:
             ):
                 self._reset_library_media_reader_to_no_selection()
                 reader_was_reset = True
-                # Patch the Reader's no-selection surface too (task-32086),
-                # without replacing the filter being edited (TASK-37360).
-                # The normal tail below publishes Items and restores focus.
-                viewer = self._mounted_library_media_viewer()
-                if viewer is not None:
+                # Patch Reader placeholder, layout, and footer without recomposing filter.
+                priority = None if self._media_state.reader_layout.items_open else "items"
+                self._sync_library_media_reader_layout_from_shell(priority=priority)
+                self._register_footer_shortcuts()
+                if (viewer := self._mounted_library_media_viewer()) is not None:
                     self._sync_library_media_viewer_state(viewer)
         if (
             applied_selection_id
@@ -7557,6 +7561,12 @@ class LibraryMediaController:
             "#library-media-next",
             "#library-media-retry",
         }
+        pager_focus_ids = {
+            "library-media-previous",
+            "library-media-next",
+            "library-media-retry",
+            "library-media-type-filter",
+        }
         pending_receipt = self._library_pending_list_entry_media_return
         exact_pending_return = bool(
             self._library_pending_list_entry_focus
@@ -7569,8 +7579,7 @@ class LibraryMediaController:
                 widget.id == "library-media-canvas" for widget in focused.ancestors
             ):
                 self.set_focus(None)
-                focused = None
-                focused_id = None
+                focused = focused_id = None
         pending_entry_focus_generation = (
             self._library_list_entry_focus_generation
             if (
@@ -7581,21 +7590,18 @@ class LibraryMediaController:
             else None
         )
         focused_media_id = None
+        closing_chooser = (
+            (focused_id == "library-media-type-choices" and not self._media_state.type_choices_visible)
+            or (focused_id == "library-media-sort-choices" and not self._media_state.sort_choices_visible)
+        )
         if (
             not exact_pending_return
             and pending_entry_focus_generation is None
-            # Reset recovery outranks implicit parking, not an explicit request.
             and not (reader_was_reset and focus_identity is None)
-            and isinstance(focused_id, str)
-            and focused_id
+            and isinstance(focused_id, str) and focused_id
+            and not closing_chooser
             and any(widget.id == "library-media-canvas" for widget in focused.ancestors)
-            and not (
-                focus_identity in pager_selectors
-                and (
-                    f"#{focused_id}" in pager_selectors
-                    or focused_id == "library-media-type-filter"
-                )
-            )
+            and not (focus_identity in pager_selectors and focused_id in pager_focus_ids)
         ):
             focus_identity = f"#{focused_id}"
             focused_media_id = getattr(focused, "media_id", None)
@@ -7816,6 +7822,8 @@ class LibraryMediaController:
         if requested is not None and type(requested) is not str:
             return
         self._media_state.type_choices_visible = False
+        if getattr(self.focused, "id", None) == "library-media-type-choices":
+            self.set_focus(None)
         type_options = self._library_media_type_options()
         if requested in type_options and requested != self._media_state.type_filter:
             self._media_state.type_filter = requested

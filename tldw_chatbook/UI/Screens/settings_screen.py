@@ -28448,21 +28448,21 @@ class SettingsScreen(BaseAppScreen):
         return control
 
     def _track_console_control(self, control: Input | Select) -> None:
-        self.watch(
-            control,
-            "value",
-            lambda value: self._pending_console_input_edits.setdefault(
-                control, []
-            ).append(value),
-            init=False,
-        )
+        def _record(value: Any) -> None:
+            if not getattr(self, "_syncing_console_control", False):
+                self._pending_console_input_edits.setdefault(control, []).append(value)
+
+        self.watch(control, "value", _record, init=False)
 
     def _sync_console_input(self, control: Input | Select, value: str) -> None:
-        # A refresh may precede the latest genuine edit's queued message.
         if self._pending_console_input_edits.get(control):
             return
-        with control.prevent(Input.Changed, Select.Changed):
-            control.value = value
+        self._syncing_console_control = True
+        try:
+            with control.prevent(Input.Changed, Select.Changed):
+                control.value = value
+        finally:
+            self._syncing_console_control = False
         self._pending_console_input_edits.pop(control, None)
 
     def _console_input_edit_is_current(
@@ -28470,8 +28470,8 @@ class SettingsScreen(BaseAppScreen):
     ) -> bool:
         control = event.input if isinstance(event, Input.Changed) else event.select
         pending = self._pending_console_input_edits.get(control)
-        if pending and event.value == pending[0]:
-            pending.pop(0)
+        if pending and event.value in pending:
+            del pending[: pending.index(event.value) + 1]
             if not pending:
                 self._pending_console_input_edits.pop(control)
         return event.value == control.value and event.value != value

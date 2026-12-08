@@ -398,3 +398,28 @@ async def test_speech_navigation_rejects_extra_payload_contract(request, extra):
     )
 
     test_speech_settings_deep_link_rejects_extra_payload(extra)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_speech_clean_leave_clears_draft_cache_for_reload_and_deep_link(request):
+    """Cleanly leaving Speech & TTS clears the cached clean snapshot."""
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(190, 55)) as pilot:
+        screen = await _open_speech_tts(host, pilot)
+        await _settle(pilot)
+        assert not screen._category_has_unsaved_changes(SettingsCategoryId.SPEECH_TTS)
+        screen.query_one("#settings-category-overview", Button).press()
+        await pilot.pause()
+        assert screen.active_category == SettingsCategoryId.OVERVIEW.value
+        assert screen._speech_tts_draft_snapshot is None
+        assert screen._speech_tts_draft_state is None
+        screen.apply_navigation_context(
+            {"category": "speech-tts", "provider": "elevenlabs", "intent": "configure"}
+        )
+        await _settle(pilot)
+        panel = screen.query_one(SpeechTTSSettingsPanel)
+        assert (
+            panel.query_one("#settings-speech-configure-provider", Select).value
+            == "elevenlabs"
+        )

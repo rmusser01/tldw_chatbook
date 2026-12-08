@@ -80,6 +80,8 @@ from tldw_chatbook.Widgets.Settings_Widgets.speech_tts_settings_panel import (
     SpeechTTSSettingsPanel,
 )
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 _LOCAL_SPEECH_RUNTIME_IMPORT_ROOTS = frozenset(
     {
