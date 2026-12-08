@@ -45,7 +45,7 @@ def _create_conv(db: CharactersRAGDB, conv_id: str = "conv-1") -> str:
     return conv_id
 
 
-def test_schema_version_is_91_and_table_is_valid_and_unsynced():
+def test_schema_version_is_92_and_table_is_valid_and_unsynced():
     with _make_db() as db:
         assert (
             validate_table_name("console_tool_override_preferences", "chachanotes")
@@ -57,7 +57,7 @@ def test_schema_version_is_91_and_table_is_valid_and_unsynced():
             ).fetchall()
             assert triggers == []
         assert db._get_db_version(db.get_connection()) == db._CURRENT_SCHEMA_VERSION
-        assert db._CURRENT_SCHEMA_VERSION == 91
+        assert db._CURRENT_SCHEMA_VERSION == 92
 
 
 def test_crud_cas_corrupt_reset_fork_and_cascade():

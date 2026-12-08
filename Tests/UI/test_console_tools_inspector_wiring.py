@@ -111,10 +111,18 @@ async def _scroll_and_click_rail_control(pilot, screen, selector: str) -> None:
     """Reveal a control inside the scrollable right rail before Pilot clicks it."""
     rail_body = screen.query_one("#console-inspector-rail-body")
     control = screen.query_one(selector)
-    control.scroll_visible(animate=False, immediate=True, force=True)
+
+    def _in_viewport() -> bool:
+        if control.region.area <= 0:
+            return False
+        if not rail_body.region.contains_region(control.region):
+            control.scroll_visible(animate=False, immediate=True, force=True)
+            return False
+        return True
+
     await _until(
         pilot,
-        lambda: control.region.area > 0 and rail_body.region.contains_region(control.region),
+        _in_viewport,
         desc=f"control {selector} scrolled into right-rail viewport",
     )
     clicked = await pilot.click(selector)

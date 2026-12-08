@@ -576,16 +576,12 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
 ):
     import hashlib
     from tldw_chatbook.DB.recovery_core_schema import (
-        CHACHANOTES_V91_SCHEMAS,
+        CHACHANOTES_V92_SCHEMAS,
         _CHAT_DICTIONARIES_INITIAL_TRIGGER,
         _CHAT_DICTIONARIES_UPDATED_TRIGGER,
     )
     from tldw_chatbook.DB.recovery_operations import (
-<<<<<<< HEAD
-        _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS,
-=======
-        _SUBSCRIPTIONS_TOOL_OVERRIDES_V91_SCHEMAS,
->>>>>>> 1005208907 (feat(console): add Inspector tool toggles, review modal, and per-session overrides (ADR-373))
+        _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS,
     )
 
     path = tmp_path / "capture.sqlite"
@@ -609,13 +605,9 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
         # A fresh shared file pairs the current primary catalog with the
         # Subscriptions catalog that has idx_subscriptions_source (task-34399).
         expected = (
-<<<<<<< HEAD
-            _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS[1]
-=======
-            _SUBSCRIPTIONS_TOOL_OVERRIDES_V91_SCHEMAS[1]
->>>>>>> 1005208907 (feat(console): add Inspector tool toggles, review modal, and per-session overrides (ADR-373))
+            _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS[1]
             if subscriptions
-            else CHACHANOTES_V91_SCHEMAS[0]
+            else CHACHANOTES_V92_SCHEMAS[0]
         )
         if dictionary:
             expected = tuple(
@@ -811,7 +803,7 @@ def test_populated_legacy_queue_paths_are_lossless(tmp_path, dictionary, route):
         _shipped76,
     )
     from tldw_chatbook.DB.recovery_core_schema import (
-        CHACHANOTES_V91_SCHEMAS,
+        CHACHANOTES_V92_SCHEMAS,
         CHACHANOTES_DICTIONARY_UPDATE_SCHEMA,
     )
 
@@ -901,7 +893,7 @@ def test_populated_legacy_queue_paths_are_lossless(tmp_path, dictionary, route):
             assert catalog == (
                 CHACHANOTES_DICTIONARY_UPDATE_SCHEMA
                 if dictionary
-                else CHACHANOTES_V91_SCHEMAS[0]
+                else CHACHANOTES_V92_SCHEMAS[0]
             )
             assert db._get_db_version(connection) == CURRENT
             assert not connection.execute("PRAGMA foreign_key_check").fetchall()

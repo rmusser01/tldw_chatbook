@@ -479,7 +479,7 @@ class _Restrictions:
                             or action == sqlite3.SQLITE_REINDEX
                             and first
                             == "sqlite_autoindex_console_tool_override_preferences_1"
-                            or action in {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE}
+                            or action == sqlite3.SQLITE_INSERT
                             and first == "sqlite_master"
                             or action == sqlite3.SQLITE_UPDATE
                             and first == "sqlite_master"
@@ -1802,7 +1802,7 @@ def _validate_candidate(
                                     / "DB"
                                     / "migrations"
                                     / (
-                                        "chachanotes_tool_overrides.sql"
+                                        "chachanotes_v91_to_v92_tool_overrides.sql"
                                         if version == 91
                                         else "chachanotes_v90_to_v91_replacement_lineage_by_sequence.sql"
                                         if version == 90

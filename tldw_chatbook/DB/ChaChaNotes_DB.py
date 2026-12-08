@@ -8151,7 +8151,7 @@ DELETE FROM keywords
 
     def _migrate_from_v91_to_v92(self, conn: sqlite3.Connection) -> None:
         """Install local-only Console session tool override preferences (ADR-373)."""
-        self._run_sql_step(conn, 91, Path(__file__).parent / "migrations" / "chachanotes_tool_overrides.sql")
+        self._run_sql_step(conn, 91, Path(__file__).parent / "migrations" / "chachanotes_v91_to_v92_tool_overrides.sql")
 
     def _migrate_from_v90_to_v91(self, conn: sqlite3.Connection) -> None:
         """Decide trace replacement lineage from stored sequences, not a chain walk."""

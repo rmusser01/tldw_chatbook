@@ -75,7 +75,7 @@ def forked(tmp_path_factory):
 
 def test_v91_installs_the_scripted_trigger_and_keeps_the_owner_guard_first(forked):
     connection = forked.connection
-    assert CharactersRAGDB._CURRENT_SCHEMA_VERSION == 91
+    assert CharactersRAGDB._CURRENT_SCHEMA_VERSION >= 91
     assert _live_trigger(connection, LINEAGE_TRIGGER) == trigger_statement(
         V91_SCRIPT, LINEAGE_TRIGGER
     )
@@ -564,7 +564,7 @@ def test_a_v90_database_upgrades_with_its_trace_intact_and_chains_still_bind(
             "SELECT version FROM db_schema_version WHERE schema_name = ?",
             (CharactersRAGDB._SCHEMA_NAME,),
         ).fetchone()
-        assert version == 91
+        assert version == CharactersRAGDB._CURRENT_SCHEMA_VERSION
         assert _live_trigger(connection, LINEAGE_TRIGGER) == trigger_statement(
             V91_SCRIPT, LINEAGE_TRIGGER
         )

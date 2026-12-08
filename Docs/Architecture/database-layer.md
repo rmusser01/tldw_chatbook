@@ -145,7 +145,7 @@ Source, report and grant bodies are never stored in this link.
 
 ## Console session tool overrides (ADR-373)
 
-ChaChaNotes v92 installs `chachanotes_tool_overrides.sql` (through
+ChaChaNotes v92 installs `chachanotes_v91_to_v92_tool_overrides.sql` (through
 `DB/ChaChaNotes_DB.py::_migrate_from_v91_to_v92` via `DB/chachanotes_sql_steps.py::run_sql_version_step`),
 adding the local-only `console_tool_override_preferences` satellite table
 (`conversation_id PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE`,

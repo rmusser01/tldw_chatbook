@@ -171,6 +171,7 @@ def test_schema_policy_matches_installed_store(core_store):
             CHACHANOTES_V89_SCHEMAS,
             CHACHANOTES_V90_SCHEMAS,
             CHACHANOTES_V91_SCHEMAS,
+            CHACHANOTES_V92_SCHEMAS,
             CHACHANOTES_ARCHIVE_V84_TO_V85_SQL,
             CHACHANOTES_MIXINS_V85_TO_V86_SQL,
             CHACHANOTES_CHILD_SEGMENTS_V86_TO_V87_SQL,
@@ -181,13 +182,13 @@ def test_schema_policy_matches_installed_store(core_store):
             CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL,
         )
 
-        assert policy.schema_sql[-18:] == tuple(
+        assert policy.schema_sql[-22:] == tuple(
             (87, schema) for schema in CHACHANOTES_V87_SCHEMAS
         ) + tuple((88, schema) for schema in CHACHANOTES_V88_SCHEMAS) + tuple(
             (89, schema) for schema in CHACHANOTES_V89_SCHEMAS
         ) + tuple((90, schema) for schema in CHACHANOTES_V90_SCHEMAS) + tuple(
-            (91, schema) for schema in CHACHANOTES_V91_SCHEMAS[2:]
-        )
+            (91, schema) for schema in CHACHANOTES_V91_SCHEMAS
+        ) + tuple((92, schema) for schema in CHACHANOTES_V92_SCHEMAS[2:])
         assert policy.migration_steps == (
             (76, 77, CHACHANOTES_NATIVE_V76_TO_V77_SQL),
             (77, 78, CHACHANOTES_FLEET_V77_TO_V78_SQL),

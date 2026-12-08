@@ -162,8 +162,8 @@ def test_a_v90_candidate_with_a_trace_graph_migrates_without_touching_its_source
                 "SELECT version FROM db_schema_version WHERE schema_name='rag_char_chat_schema'"
             ).fetchone()[0]
             == CharactersRAGDB._CURRENT_SCHEMA_VERSION
-            == 91
         )
+        assert CharactersRAGDB._CURRENT_SCHEMA_VERSION >= 91
         assert connection.execute(
             "SELECT sql FROM sqlite_master WHERE name = ?", (LINEAGE,)
         ).fetchone() == (CHACHANOTES_V91_LINEAGE_TRIGGER,)
