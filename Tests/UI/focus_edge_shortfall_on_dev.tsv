@@ -49,9 +49,13 @@ css/components/_dialogs.tcss	FileSystemPickerScreen Button:focus	outline-right	$
 css/components/_dialogs.tcss	MCPRecoveryReviewDialog #mcp-recovery-review-body:focus	border	$ds-focus-accent
 css/components/_forms.tcss	.form-input:focus	border	$ds-input-focus-border
 css/components/_forms.tcss	.form-input:focus	border-bottom	$ds-input-focus-accent
+css/components/_forms.tcss	.form-textarea:focus	border	$ds-input-focus-border
+css/components/_forms.tcss	.form-textarea:focus	border-bottom	$ds-input-focus-accent
 css/components/_forms.tcss	Input:focus	border	$ds-input-focus-border
 css/components/_forms.tcss	Input:focus	border-bottom	$ds-input-focus-accent
 css/components/_forms.tcss	Switch:focus	border	$ds-focus-accent
+css/components/_forms.tcss	TextArea:focus	border	$ds-input-focus-border
+css/components/_forms.tcss	TextArea:focus	border-bottom	$ds-input-focus-accent
 css/components/_forms.tcss	ToggleButton:focus	border	$ds-focus-accent
 css/components/_navigation.tcss	.nav-button.is-active:focus	border	$tldw-active-edge
 css/components/_profile_interview.tcss	#profile-interview-answer:focus	border-left	$accent
