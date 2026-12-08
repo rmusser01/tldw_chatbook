@@ -141,8 +141,9 @@ def _raw_lifetime_script():
         start_worker=start_worker,
         marshal_to_ui=marshal,
     )
-    publication_code = runtime._persist_first_send_when_quiescent.__func__.__code__
-    lines, first = inspect.getsourcelines(runtime._persist_first_send_when_quiescent)
+    from tldw_chatbook.Chat import console_received_dispatch
+    publication_code = console_received_dispatch._persist_first_send_when_quiescent.__code__
+    lines, first = inspect.getsourcelines(console_received_dispatch._persist_first_send_when_quiescent)
     election_line = first + next(i for i, line in enumerate(lines) if 'not self._first_send_sources' in line)
     injected = []
 

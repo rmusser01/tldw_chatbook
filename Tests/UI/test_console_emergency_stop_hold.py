@@ -691,7 +691,7 @@ async def test_a_raw_command_after_a_failed_arrival_read_is_held_until_a_reread(
 
     broken = [True]
     calls = [0]
-    real_path = emergency_stop_hold.default_emergency_stop_path
+    real_path = emergency_stop.default_emergency_stop_path
 
     def stop_path():
         calls[0] += 1
