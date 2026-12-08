@@ -215,6 +215,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from textual.css.query import NoMatches, QueryError
 from textual.timer import Timer
 from textual.widget import Widget
 from textual.worker import Worker
@@ -715,3 +716,39 @@ def build_emptied_page_focus_callback(
             owner._land_library_media_emptied_page(is_current=empty_page_is_current)
 
     return land_emptied_page
+
+
+def clear_closed_chooser_focus(owner: Any, chooser_id: str) -> None:
+    """Drop focus if it still rests on a chooser strip that just closed."""
+    if (
+        getattr(getattr(owner, "focused", None), "id", None) == chooser_id
+        and callable(set_focus := getattr(owner, "set_focus", None))
+    ):
+        set_focus(None)
+
+
+def restore_preserved_media_control(owner: Any, selector: str) -> None:
+    """Restore passive focus onto a rebuilt Media control without firing user selection."""
+    if getattr(owner, "_library_pending_list_entry_focus", False) or getattr(
+        getattr(owner, "_media_state", None), "find_focus_pending", False
+    ):
+        return
+    try:
+        target = owner.query_one(selector, Widget)
+    except (NoMatches, QueryError):
+        return
+    if not getattr(target, "focusable", False) or getattr(owner, "focused", None) is target:
+        return
+    owner._library_notes_programmatic_focus_target = target
+    try:
+        set_focus = getattr(owner, "set_focus", None)
+        if callable(set_focus):
+            set_focus(target, scroll_visible=False)
+        else:
+            target.focus()
+    finally:
+        if (
+            getattr(owner, "focused", None) is not target
+            and getattr(owner, "_library_notes_programmatic_focus_target", None) is target
+        ):
+            owner._library_notes_programmatic_focus_target = None

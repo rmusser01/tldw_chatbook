@@ -718,3 +718,46 @@ async def test_receipt_open_in_library_then_l_saves_the_opened_item(
         )
         assert screen._media_state.selected_media_id == canonical
         assert "tides" in _reader_title(screen).lower()
+
+
+async def test_preserved_row_focus_on_browse_resync_keeps_opened_item_selected():
+    """Passive row focus restoration across browse resync must not hijack selection."""
+    host, _app, _service = _host()
+    async with host.run_test(size=SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        canonical = await _open_by_link(screen, pilot, "3")
+        await _open_more_strip(screen, pilot)
+        await pilot.click("#library-media-edit")
+        title_input = await _wait_for_selector(
+            screen, pilot, "#library-media-edit-title"
+        )
+        title_input.value = f"{TITLES['3']} (edited)"
+        await pilot.click("#library-media-edit-save")
+        await _wait_for_condition(
+            pilot,
+            lambda: _edit_save_has_published(
+                screen, canonical, f"{TITLES['3']} (edited)"
+            ),
+            message="edit save did not publish",
+        )
+        # Programmatically focus row 0 (same state as fallback after edit form closes)
+        # and run a subsequent browse resync that passively preserves focus_identity.
+        row0 = screen.query_one("#library-media-row-0")
+        screen._library_notes_programmatic_focus_target = row0
+        screen.set_focus(row0, scroll_visible=False)
+        await pilot.pause()
+        assert screen.focused is row0
+        assert screen._media_state.selected_media_id == canonical
+
+        screen._media_controller._sync_library_media_browse_state(None)
+        await pilot.pause()
+        await pilot.pause()
+
+        new_row0 = screen.query_one("#library-media-row-0")
+        assert new_row0 is not row0
+        assert screen.focused is new_row0
+        assert screen._media_state.selected_media_id == canonical
+        assert screen._media_state.reader_session.loaded_id == canonical
+        assert [str(row.media_id) for row in _highlighted_rows(screen)] == [canonical]
+        assert screen._library_notes_programmatic_focus_target is None
