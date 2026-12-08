@@ -995,7 +995,7 @@ async def test_console_inspection_observes_existing_index_without_recovering_it(
         obsolete.rmdir()
 
         enabled = service.enable(key, POLICY, expected_scope=off.scope)
-        with service._store(key) as store, service._fence(key) as live:
+        with service._store(key) as store, store.sql_unit(write=True), service._fence(key) as live:
             claim = store.claim_job(
                 enabled.scope,
                 owner_token=f"native-v1:{key.binding_namespace}:test",
@@ -1015,8 +1015,8 @@ async def test_console_inspection_observes_existing_index_without_recovering_it(
             assert store.read_claim(enabled.scope) == claim
         recovered, _, _ = service.management_snapshot(key)
         assert recovered.state == "Interrupted"
-        with service._store(key) as store:
-            assert store.load_status(key).state == "Interrupted"
+        # Management status also projects an abandoned claim without mutating control.
+        assert {p: p.read_bytes() for p in group.rglob("*") if p.is_file()} == original
     finally:
         await close_project_index_service(app)
         registry.db.close()

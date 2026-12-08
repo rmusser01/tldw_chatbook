@@ -2395,7 +2395,14 @@ async def test_project_index_choices_count_until_applied():
     async with _panel_host(card).run_test() as pilot:
         await pilot.pause()
         assert card.has_unsaved_editor_state() is False
-        card.query_one(".project-index-prefixes", Input).value = "src"
+        prefixes = card.query_one(".project-index-prefixes", Input)
+        original_prefixes = prefixes.value
+        prefixes.value = "src"
+        assert card.has_unsaved_editor_state() is True
+        prefixes.value = original_prefixes
+        assert card.has_unsaved_editor_state() is False
+        semantic_model = card.query_one(".project-semantic-model", Input)
+        semantic_model.value = "openai/text-embedding-3-large"
         assert card.has_unsaved_editor_state() is True
 
 

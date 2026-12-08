@@ -498,6 +498,8 @@ class WorkspaceProjectIndexDB(SQLiteStoreKernel):
     @contextmanager
     def sql_unit(self, *, write: bool = False):
         """Own one finite native SQLite unit under the binding allocation gate."""
+        if self._inspection_only and write:
+            raise ValueError("index_inspection_read_only")
         group = self._allocation_group
         if group is None:
             # Historical standalone keyword fixtures have no binding owner.
@@ -572,6 +574,18 @@ class WorkspaceProjectIndexDB(SQLiteStoreKernel):
     @contextmanager
     def transaction(self, *, immediate: bool | None = None, semantic: bool = False):
         """Settle body and COMMIT errors before native close and gate release."""
+        if self._inspection_only:
+            if semantic or immediate is not False:
+                raise ValueError("index_inspection_read_only")
+            with self.sql_unit(write=False):
+                conn = self._held_connection()
+                conn.execute("BEGIN")
+                try:
+                    yield conn
+                finally:
+                    if conn.in_transaction:
+                        conn.rollback()
+            return
         if self._allocation_group is None:
             if semantic:
                 raise ValueError("index_semantic_binding_required")

@@ -406,8 +406,12 @@ PANES: dict[SettingsCategoryId, Pane] = {
         check=_storage_form,
     ),
     _C.WORKSPACES: Pane(
-        # The index card's two fields have classes and no ids.
-        staged=(".project-index-prefixes", ".project-index-suffixes"),
+        # The index card's fields have classes and no ids.
+        staged=(
+            ".project-index-prefixes",
+            ".project-index-suffixes",
+            ".project-semantic-model",
+        ),
         view=("settings-workspaces-show-archived",),
         form=(
             *_ids(

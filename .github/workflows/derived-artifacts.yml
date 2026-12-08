@@ -315,9 +315,12 @@ jobs:
       # pin and the CPU wheel on the Linux smoke runner.
       - name: Install native RAG test dependencies
         if: >-
+          contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_activation_local_embedding.py') ||
+          contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_activation_rag.py') ||
           contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_projection_generation.py') ||
           contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_rag_projection_capture.py') ||
           contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_rag_projection_lifetimes.py') ||
+          contains(needs.preflight.outputs.targets, 'Tests/RAG/test_embedding_cache_ownership_review.py') ||
           contains(needs.preflight.outputs.targets, 'Tests/RAG/test_ingestion_indexing.py') ||
           contains(needs.preflight.outputs.targets, 'Tests/RAG/test_backfill_collection_progress.py')
         run: |

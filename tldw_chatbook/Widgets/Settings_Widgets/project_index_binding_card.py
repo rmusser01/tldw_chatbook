@@ -185,8 +185,12 @@ class ProjectIndexBindingCard(Vertical):
         self._request += 1
 
     def has_unsaved_editor_state(self) -> bool:
-        """Whether the two choices differ from the ones applied (TASK-41049)."""
-        return tuple(field.value for field in self.query(Input)) != self._painted_choices
+        """Whether the card's choices differ from the ones applied (TASK-41049)."""
+        return (
+            tuple(field.value for field in self._keyword_inputs()) != self._painted_choices
+            or self.query_one(".project-semantic-model", Input).value
+            != self._painted_semantic_model
+        )
 
     def _poll(self) -> None:
         if (
@@ -658,6 +662,6 @@ class ProjectIndexBindingCard(Vertical):
 
         self.run_worker(
             run(),
-            group="project-index-action" if action else "project-index-load",
+            group="project-index-action" if (action or semantic_action) else "project-index-load",
             exit_on_error=False,
         )

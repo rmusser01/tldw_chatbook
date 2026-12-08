@@ -480,11 +480,22 @@ async def test_enabled_index_preserves_saved_library_policy_and_scope(
         keyword = service.status(key)
 
         def toggle_semantic():
+            from Tests.conftest import is_qualified_project_semantic_sqlite
+
             candidate = _settings_for_project_model("openai-3-small")
-            staged = service.enable_semantic(
-                key, candidate, expected_epoch=keyword.scope.epoch,
-                expected_semantic_revision=0,
-            )
+            try:
+                staged = service.enable_semantic(
+                    key, candidate, expected_epoch=keyword.scope.epoch,
+                    expected_semantic_revision=0,
+                )
+            except ValueError as exc:
+                if (
+                    str(exc) != "index_allocation_sqlite_unqualified"
+                    or is_qualified_project_semantic_sqlite()
+                ):
+                    raise
+                assert service.status(key) == keyword
+                return
             assert staged.state == "Paused"
             assert service.status(key) == keyword
             disabled = service.disable_semantic(

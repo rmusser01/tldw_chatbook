@@ -9,6 +9,7 @@ import pytest
 from Tests.private_profile import private_profile_test
 
 
+@pytest.mark.usefixtures("qualified_project_semantic_sqlite")
 @private_profile_test
 async def test_service_retires_actual_registry_handles_before_model_entry_and_close(
     tmp_path, request, monkeypatch
