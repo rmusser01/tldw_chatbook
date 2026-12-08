@@ -13,8 +13,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from tldw_chatbook.Library.library_notes_state import LibraryNotesListState
 from tldw_chatbook.Library.library_notes_tree_paging import (
     NotesBranchKey,
@@ -26,11 +27,9 @@ from tldw_chatbook.Library.library_notes_tree_state import (
 )
 from tldw_chatbook.UI.Library_Modules.library_notes_state import LibraryNotesState
 from tldw_chatbook.Widgets.Library.library_notes_canvas import LibraryNotesCanvas
-from tldw_chatbook.css.build_css import screen_css_paths
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
-_ROOT = Path(__file__).resolve().parents[2]
 _TITLE = "Capture from console"
 _LIST_STATE = LibraryNotesListState(
     rows=(), header_copy="Notes (1)", status_copy="", empty_copy="", total_count=1
@@ -77,13 +76,8 @@ def _journey_helpers() -> SimpleNamespace:
     return SimpleNamespace(**namespace)
 
 
-class _CanvasApp(App[None]):
-    css_root = _ROOT / "tldw_chatbook/css"
-    CSS_PATH = [
-        str(screen_css_paths(css_root)[0]),
-        str(css_root / "tldw_cli_modular.tcss"),
-        str(screen_css_paths(css_root)[1]),
-    ]
+class _CanvasApp(ConsolidatedCSSApp):
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     def __init__(self, *, folders: bool) -> None:
         super().__init__()

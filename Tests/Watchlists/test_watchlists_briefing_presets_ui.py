@@ -31,10 +31,8 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.widgets import Button, Input, Select, Static
 
+from Tests.UI.consolidated_css import APP_STYLESHEETS
 from Tests.UI.test_destination_shells import DestinationHarness
-from Tests.UI.test_destination_visual_parity_correction import (
-    ProductionCSSDestinationHarness,
-)
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.Subscriptions.briefing_cast import (
@@ -95,7 +93,7 @@ class _ModalHost(App[None]):
     nothing).
     """
 
-    CSS_PATH = ProductionCSSDestinationHarness.CSS_PATH
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     def compose(self) -> ComposeResult:
         yield Static("host")

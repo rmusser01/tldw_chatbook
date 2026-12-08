@@ -1322,7 +1322,8 @@ async def test_metadata_modal_validates_server_statuses_by_entity_kind() -> None
         # "final" is rejected for server projects
         status_input.value = "final"
         await pilot.click("#writing-metadata-save")
-        await pilot.pause()
+        # Wait past Textual's 0.2s Button -active lockout before clicking again.
+        await pilot.pause(0.25)
         assert results == []
         err_text = str(app.screen.query_one("#writing-metadata-error", Static).render())
         assert "Unsupported server status" in err_text
@@ -1348,7 +1349,8 @@ async def test_metadata_modal_validates_server_statuses_by_entity_kind() -> None
         sc_status = app.screen.query_one("#writing-metadata-status", Input)
         sc_status.value = "in_progress"
         await pilot.click("#writing-metadata-save")
-        await pilot.pause()
+        # Wait past Textual's 0.2s Button -active lockout before clicking again.
+        await pilot.pause(0.25)
         assert len(results) == 1
         sc_status.value = "final"
         await pilot.click("#writing-metadata-save")
