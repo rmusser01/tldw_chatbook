@@ -120,12 +120,6 @@ def test_service_import_discovers_mlx_without_importing_it(tmp_path: Path) -> No
         import sys
         import sysconfig
 
-        # Prime platform-sensitive stdlib modules before faking darwin so Linux
-        # does not try to import macOS-only extensions (_sysconfigdata__darwin_,
-        # _scproxy via requests -> urllib.request).
-        sysconfig.get_config_vars()
-        import urllib.request  # noqa: F401
-
         guarded = {"parakeet_mlx", "lightning_whisper_mlx"}
         original_find_spec = importlib.util.find_spec
         original_import = builtins.__import__
@@ -142,6 +136,38 @@ def test_service_import_discovers_mlx_without_importing_it(tmp_path: Path) -> No
 
         importlib.util.find_spec = find_spec
         builtins.__import__ = reject_runtime_import
+
+        # Prime platform-sensitive dependencies under the host platform before
+        # faking darwin so non-macOS runners do not try to import macOS-only
+        # extensions (_sysconfigdata__darwin_, _scproxy, _psutil_osx, etc.).
+        sysconfig.get_config_vars()
+        import loguru  # noqa: F401
+        import requests  # noqa: F401
+        import urllib.request  # noqa: F401
+        from tldw_chatbook import config  # noqa: F401
+        from tldw_chatbook.STT import (  # noqa: F401
+            contracts,
+            dispatch_coordinator,
+            executor_worker,
+            legacy_bridge,
+            parakeet_sources,
+        )
+        from tldw_chatbook.Utils import (  # noqa: F401
+            fd_protection,
+            path_validation,
+        )
+        from tldw_chatbook.Local_Ingestion import (  # noqa: F401
+            parakeet_v2_artifact,
+            parakeet_v2_installer,
+            stt_batch_routing,
+        )
+        for _optional_dep in ("numpy", "faster_whisper", "soundfile", "scipy.io.wavfile"):
+            try:
+                importlib.import_module(_optional_dep)
+            except ImportError:
+                pass
+
+        assert "tldw_chatbook.Local_Ingestion.transcription_service" not in sys.modules
         sys.platform = "darwin"
 
         from tldw_chatbook.Local_Ingestion import transcription_service
