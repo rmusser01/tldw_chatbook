@@ -9,7 +9,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Sequence
 
-from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.DB.ChaChaNotes_DB import (
+    CharactersRAGDB,
+    sqlite_connection_quiescence_registry,
+)
 from tldw_chatbook.Utils.log_sanitizer import content_fingerprint
 
 
@@ -195,8 +198,11 @@ def migrated_legacy_conversations_db(
     connection = sqlite3.connect(str(db_path))
     connection.row_factory = sqlite3.Row
     db = CharactersRAGDB.__new__(CharactersRAGDB)
+    db.is_memory_db = False
+    db.db_path = db_path
     db.db_path_str = str(db_path)
     db._db_diagnostic_ref = content_fingerprint(db.db_path_str)
+    db._connection_quiescence = sqlite_connection_quiescence_registry(db.db_path_str)
     # task-19553: migration steps now run their DDL through
     # ``self.transaction()`` (one ``cursor.execute`` per statement) instead of
     # ``conn.executescript``, so this __new__-built stand-in has to expose the
