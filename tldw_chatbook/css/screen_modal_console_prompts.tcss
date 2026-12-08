@@ -399,6 +399,13 @@ $ds-approval-compact-body-height: 6;
     min-width: $ds-size-18;
     height: $ds-size-3;
     border: none;
+    background: $surface-darken-1;
+}
+
+#console-prompts-source > SelectCurrent {
+    height: $ds-height-full;
+    align-vertical: middle;
+    border: none;
     border-left: solid $ds-grid-line;
     background: $surface-darken-1;
 }
@@ -412,7 +419,15 @@ $ds-approval-compact-body-height: 6;
     background: $ds-surface-raised;
 }
 
-#console-prompts-source:focus,
+#console-prompts-source:focus {
+    outline: none;
+    background: $ds-focus-bg;
+    background-tint: transparent;
+    color: $ds-focus-fg;
+    text-style: bold;
+}
+
+#console-prompts-source:focus > SelectCurrent,
 #console-prompts-search:focus {
     outline: none;
     border-left: thick $ds-active-fg;
@@ -582,3 +597,41 @@ ConsolePromptMixinsView Static.console-mixins-copy { height: auto; }
 .console-mixin-row Checkbox.console-mixin-toggle { height: $ds-control-height-compact; min-height: $ds-control-height-compact; border: none; padding: $ds-space-0; }
 #console-mixins-library { width: $ds-height-fill; }
 #console-mixins-status { color: $ds-status-warning-readable; }
+
+/* Short-viewport compact chrome (80x24): every token starts with console-prompts
+   so build_css.py routes these rules into screen_modal_console_prompts.tcss. */
+.console-prompts-short #console-prompts-header {
+    margin: $ds-space-0;
+}
+.console-prompts-short #console-prompts-footer {
+    height: $ds-size-2;
+    min-height: $ds-size-2;
+}
+.console-prompts-short #console-prompts-footer Button,
+.console-prompts-short #console-prompts-improve,
+.console-prompts-short #console-prompts-pagination,
+.console-prompts-short #console-prompts-pagination Button {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+}
+.console-prompts-short #console-prompts-page {
+    height: $ds-size-1;
+}
+.console-prompts-short #console-prompts-results {
+    min-height: $ds-size-2;
+    margin: $ds-space-0;
+}
+#console-prompts-modal .console-prompts-short-horizontal #console-prompts-browse-controls {
+    layout: horizontal;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    margin: $ds-space-0;
+}
+#console-prompts-modal .console-prompts-short-horizontal #console-prompts-source {
+    width: $ds-size-20;
+    height: $ds-size-1;
+}
+#console-prompts-modal .console-prompts-short-horizontal #console-prompts-search {
+    width: $ds-width-fill;
+    height: $ds-size-1;
+}

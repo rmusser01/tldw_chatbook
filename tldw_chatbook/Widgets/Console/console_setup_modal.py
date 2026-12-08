@@ -337,27 +337,9 @@ class ConsoleSetupModal(Vertical):
             return
         self._short_layout = short
         self.set_class(short, "-short")
-        try:
-            card = self.query_one("#console-setup-modal-card", Vertical)
-            card.styles.padding = (0, 2) if short else None
-        except Exception:
-            pass
-        for selector in (
-            "#console-setup-modal-title",
-            "#console-setup-modal-subtitle",
-        ):
-            try:
-                self.query_one(selector, Static).styles.margin = (
-                    (0, 0, 0, 0) if short else None
-                )
-            except Exception:
-                continue
         for button in self.query(".console-setup-modal-action"):
             if isinstance(button, Button):
                 button.compact = short
-                button.styles.height = 1 if short else None
-                button.styles.min_height = 1 if short else None
-                button.styles.border = ("none", "transparent") if short else None
 
     def _reveal_focused_action(self) -> None:
         if not (self.is_mounted and self.is_blocking):

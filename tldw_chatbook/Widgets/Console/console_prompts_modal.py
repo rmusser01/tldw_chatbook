@@ -736,22 +736,9 @@ class ConsolePromptsModal(
         short = height < 30
         self.set_class(narrow, "-narrow")
         self.set_class(short, "-short")
+        self.set_class(short, "console-prompts-short")
         if not self.is_mounted:
             return
-        try:
-            header = self.query_one("#console-prompts-header")
-            header.styles.margin = (0, 0, 0, 0) if short else None
-        except NoMatches:
-            pass
-        try:
-            footer = self.query_one("#console-prompts-footer")
-            footer.styles.height = 2 if short else None
-            footer.styles.min_height = 2 if short else None
-            for button in footer.query(Button):
-                button.styles.height = 1 if short else None
-                button.styles.min_height = 1 if short else None
-        except NoMatches:
-            pass
         for browse in self.query(ConsolePromptsBrowse):
             browse.apply_compact_layout(short=short, keep_horizontal=width >= 60)
 
