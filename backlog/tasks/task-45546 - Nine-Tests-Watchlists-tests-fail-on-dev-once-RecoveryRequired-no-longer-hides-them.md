@@ -45,8 +45,9 @@ fixes were in the product:
   methods passed as call arguments (`export_opml`), but not bare attribute reads.
 - The delete-watchlist prompt reads the painted text, as 88ae92a234 renders it
   literally.
-- scoped_rebuilds expects the Read pane to stay visible with its retry banner, as
-  a62d92f590 made it. The pane's empty state is now hidden beside the banner.
+- scoped_rebuilds expects the Read pane to stay visible with its retry banner. That
+  behaviour came in through the conflict resolution of the a62d92f590 merge. The
+  pane's empty state is now hidden beside the banner.
 
 Still failing in every run: runs_pane x2 and pane_filter_in_place.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

@@ -206,7 +206,8 @@ async def _settle_workers(host) -> None:
             except WorkerCancelled:
                 pass
     still = sorted(w.name or repr(w) for w in host.workers if not w.is_finished)
-    raise AssertionError(f"workers kept restarting: {still}")
+    if still:
+        raise AssertionError(f"workers kept restarting: {still}")
 
 
 @asynccontextmanager
