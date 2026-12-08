@@ -287,14 +287,20 @@ wrapper=EmbeddingsServiceWrapper(str(model),device='cpu')
 try:
  assert wrapper.create_embedding('local model content').shape==(16,)
  backend=wrapper.factory._cache[wrapper.factory.config.default_model_id]['embed'].__self__
- # The installed model loader extracts its revision from the snapshot path.
- # This tokenizer does not retain one, so preserve the existing revision refusal
- # without imposing a recovery review on an ordinary, unrestored installation.
- assert backend._model.config._commit_hash=='b'*40
+ # transformers 4.x extracts _commit_hash from the snapshot path while 5.x
+ # leaves it unset on local loads; in either case this tokenizer retains none,
+ # so preserve the existing revision refusal without imposing a recovery
+ # review on an ordinary, unrestored installation.
+ model_commit_hash=getattr(backend._model.config,'_commit_hash',None)
+ assert model_commit_hash in (None,'b'*40)
  assert '_commit_hash' not in backend._tok.init_kwargs
  service=SimpleNamespace(embeddings=wrapper)
  with pytest.raises(ValueError,match='^projection_model_revision_unavailable$'):
   _model(service)
+ if model_commit_hash is None:
+  backend._model.config._commit_hash='b'*40
+  with pytest.raises(ValueError,match='^projection_model_revision_unavailable$'):
+   _model(service)
 finally:wrapper.close()
 assert not blocked_attempts()
 print('retired and reopened')
