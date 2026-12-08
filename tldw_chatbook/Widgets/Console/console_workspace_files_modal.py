@@ -369,11 +369,11 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
                         classes="console-workspace-files-binding",
                         compact=True,
                     )
-            with Horizontal(id="console-workspace-files-index-row", classes="h-auto"):
+            with Horizontal(id="console-workspace-files-index-row"):
                 yield Static(
                     "Keyword index: checking…",
                     id="console-workspace-files-index-status",
-                    classes="w-fill h-auto",
+                    classes="w-fill",
                     markup=False,
                 )
                 yield Button(
@@ -497,25 +497,8 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
             try:
                 filter_input = self.query_one("#console-workspace-files-filter", Input)
                 filter_input.compact = short
-                filter_input.styles.height = 1 if short else None
             except NoMatches:
                 pass
-            try:
-                index_row = self.query_one("#console-workspace-files-index-row", Horizontal)
-                index_row.styles.height = 1
-                index_row.styles.min_height = 1
-            except NoMatches:
-                pass
-            for compact_row_id in (
-                "#console-workspace-files-binding-row",
-                "#console-workspace-files-actions",
-            ):
-                try:
-                    compact_row = self.query_one(compact_row_id, Horizontal)
-                    compact_row.styles.height = 1
-                    compact_row.styles.min_height = 1
-                except NoMatches:
-                    pass
             try:
                 toggle_btn = self.query_one("#console-workspace-files-toggle-exclusion", Button)
                 toggle_btn.display = not (compact and self._state.compact_stage == "viewer")
