@@ -1629,6 +1629,8 @@ MINIMUM_FILES = 3119
 # tail (setup that cannot open toasts once). The floor is the measured entry count
 # (3120 after rebasing onto dev).
 MINIMUM_FILES = 3123
+# TASK-34100.10: enroll 6 setup entry/exit and model-catalog consent test files at the tail.
+MINIMUM_FILES = 3140
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 
