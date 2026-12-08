@@ -1116,7 +1116,9 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/tldw_api/client.py": 16686,
     # Added 2026-09-21 (task-32901), each at its exact measured size as of
     # `origin/dev` 9e33252708 — see the module docstring's second pass.
-    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14283,
+    # 2026-12-08, PR #4039 (bde492dccb, parked citation query key + failure
+    # clear): +28 -> 14,311, exact measurement.
+    "tldw_chatbook/UI/Screens/watchlists_collections_screen.py": 14311,
     # TASK-33921: 10,854 on dev 2026-10-03 (over by 450); the Voice step moved
     # to UI/Wizards/first_run_voice_step.py. TASK-34100.1: every other step
     # moved to its own module (9,866 -> 3,149), then the busy line and the
