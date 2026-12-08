@@ -1586,17 +1586,8 @@ MINIMUM_FILES = 3114
 MINIMUM_FILES = 3117
 # TASK-44744 (2026-12-06): register the fleet-seed host-drain node; measured entry count.
 MINIMUM_FILES = 3118
-
-
-MINIMUM_FILES = 3004
-# 2026-11-30: re-counted after rebasing onto dev 6b2d71de7a. The floor is the measured entry count.
-MINIMUM_FILES = 3043
-# 2026-11-30: re-counted after rebasing onto dev 9fe143e023. The floor is the measured entry count.
-MINIMUM_FILES = 3042
-# 2026-11-30: re-counted after rebasing onto dev afc574736d. The floor is the measured entry count.
-MINIMUM_FILES = 3123
 # TASK-33621.4, TASK-33620.1: enroll 15 Console readiness-copy and emergency-stop tests at the tail.
-MINIMUM_FILES = 3132
+MINIMUM_FILES = 3133
 
 
 def read_census(path: Path) -> list[str]:
