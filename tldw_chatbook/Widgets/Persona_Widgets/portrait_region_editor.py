@@ -686,7 +686,7 @@ class PortraitRegionEditor(SafeModalDismissMixin, ModalScreen[bool]):
             event.button.id == "portrait-regions-save"
             and not self._saving
             and self._current()
-            and self._input_error is None
+            and getattr(self, "_input_error", None) is None
         ):
             self._saving = True
             self._validate()

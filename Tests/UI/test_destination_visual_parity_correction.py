@@ -1851,8 +1851,14 @@ async def test_personas_workbench_exposes_approved_three_column_ia():
         assert "Column 2:" not in visible_text
         assert "Column 3:" not in visible_text
         # Frame slice B2b (spec 1.5.1): the toolbar's create control reads
-        # "+ New" (dev "New").
-        assert {"Characters", "Personas", "+ New", "Chat now"}.issubset(buttons)
+        # "+ New" (dev "New"). RP-08 prefixes the active mode tab with "• "
+        # (or "* " in ASCII glyph mode).
+        normalized_buttons = {
+            label.removeprefix("• ").removeprefix("* ").strip() for label in buttons
+        }
+        assert {"Characters", "Personas", "+ New", "Chat now"}.issubset(
+            normalized_buttons
+        )
 
 
 @pytest.mark.asyncio
@@ -3081,10 +3087,10 @@ VISIBLE_FOCUS_TARGETS = {
 #: adding Writing and Calendar to the nav bar.
 TAB_ORDER_ATTEMPTS = {
     "watchlists_collections": 40,
-    # WF9: Personas focuses #personas-library-rows on mount (instead of top
-    # nav), so forward Tab wraps through inspector + nav + header to reach
-    # #personas-library-new at stop 34.
-    "personas": 36,
+    # WF9 + RP-03/RP-24: Personas focuses #personas-library-rows on mount, so
+    # forward Tab wraps through inspector + nav + header + focusable preview/rail
+    # controls to reach #personas-library-new.
+    "personas": 40,
 }
 
 
