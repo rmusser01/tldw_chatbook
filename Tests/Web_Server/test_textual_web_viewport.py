@@ -410,9 +410,12 @@ def test_handle_index_substitutes_bundle_fingerprint(tmp_path):
     original_get_cli_setting = serve.get_cli_setting
     serve.get_cli_setting = lambda *_, default=None: default
 
+    from types import SimpleNamespace
+
     class _Request:
         def __init__(self):
             self.query = {}
+            self.app = SimpleNamespace(router={})
 
         def __getitem__(self, key):
             return {"chatbook_csrf": "token"}[key]

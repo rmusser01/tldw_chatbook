@@ -612,16 +612,41 @@ async def test_login_page_carries_the_phone_view_discovery_link(
     assert "@media" in body
 
 
-def test_served_shell_carries_the_phone_view_discovery_link() -> None:
-    # handle_index serves exactly ``serve._SERVED_SHELL_HTML`` with only the
-    # CSRF/title/WS/font placeholders substituted, so asserting on the
-    # constant covers every served copy. (A GET "/" through the test server
-    # would additionally run ``resolve_web_font_size`` -> the guarded config
-    # loader, which fails closed under the per-test sandbox — one of the 11
-    # pre-existing environmental failures in test_web_auth_integration.py.)
-    body = serve._SERVED_SHELL_HTML
+def test_served_shell_reserves_a_narrow_viewport_discovery_slot() -> None:
+    assert "<!--__PHONE_VIEW_LINK__-->" in serve._SERVED_SHELL_HTML
+    assert "max-width" in serve._SERVED_SHELL_HTML
 
-    assert 'href="/m"' in body
-    assert "Phone view" in body
-    assert "@media" in body
-    assert "max-width" in body
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_login_and_shell_phone_view_link_follows_mobile_route_registration(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    from aiohttp.test_utils import TestClient, TestServer
+    from tldw_chatbook.Web_Server import mobile_api
+
+    monkeypatch.setattr(
+        mobile_api,
+        "get_cli_setting",
+        lambda section, key=None, default=None: (
+            enabled if (section, key) == ("web_server", "mobile_surface") else default
+        ),
+    )
+    monkeypatch.setattr(serve, "resolve_web_font_size", lambda *args, **kwargs: 12)
+    server = _page_server(tmp_path)
+    async with TestClient(
+        TestServer(await _app_without_control_broker(server)),
+        headers=dict(_PAGE_REQUEST_HEADERS),
+    ) as public:
+        async with public.get("/auth/login") as login_resp:
+            assert login_resp.status == 200
+            login_html = await login_resp.text()
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in login_html
+    assert ('href="/m"' in login_html) is enabled
+
+    async with _logged_in_client(tmp_path) as signed_in:
+        async with signed_in.get("/") as shell_resp:
+            assert shell_resp.status == 200
+            shell_html = await shell_resp.text()
+    assert "<!--__PHONE_VIEW_LINK__-->" not in shell_html
+    assert ('href="/m"' in shell_html) is enabled

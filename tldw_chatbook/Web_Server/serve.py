@@ -167,6 +167,8 @@ _SERVED_SHELL_ASSETS = {
     "passkeys.js": ("application/javascript", "passkeys.js"),
 }
 
+_PHONE_VIEW_LINK = '<a class="phone-view-link" href="/m">Phone view</a>'
+
 #: Mobile companion assets (ADR-234 Phase 1b): name -> (content type,
 #: filename, cache policy). The page shell is never cached (it carries the
 #: per-session CSRF substitution through ``handle_mobile_page`` — the raw
@@ -1161,16 +1163,21 @@ class ChatbookWebServerMixin:
                 if self._webauthn_service is not None
                 else ""
             )
+            phone_hint = (
+                '<p class="phone-view-link">On a phone? <a href="/m">Phone view</a> after signing in.</p>'
+                if "mobile_page" in request.app.router
+                else ""
+            )
             return web.Response(
                 text=(
                     '<!doctype html><html><head><meta charset="utf-8">'
+                    '<meta name="viewport" content="width=device-width, initial-scale=1">'
                     "<title>Chatbook sign in</title>"
                     "<style>.phone-view-link{display:none}"
                     "@media (max-width:720px){.phone-view-link{display:inline}}"
                     "</style></head><body>"
                     "<main><h1>Chatbook</h1>"
-                    '<p class="phone-view-link">On a phone? '
-                    '<a href="/m">Phone view</a> after signing in.</p>'
+                    f"{phone_hint}"
                     '<form method="post" action="/auth/login">'
                     '<label>Access token <input type="password" name="access_token" '
                     'autocomplete="current-password" required></label> '
@@ -2041,6 +2048,10 @@ class ChatbookWebServerMixin:
         csrf = html.escape(str(request["chatbook_csrf"]), quote=True)
         body = (
             _SERVED_SHELL_HTML.replace("__CHATBOOK_CSRF__", csrf)
+            .replace(
+                "<!--__PHONE_VIEW_LINK__-->",
+                _PHONE_VIEW_LINK if "mobile_page" in request.app.router else "",
+            )
             .replace("__CHATBOOK_TITLE__", html.escape(self.title, quote=True))
             .replace(
                 "__APP_WEBSOCKET_URL__",
