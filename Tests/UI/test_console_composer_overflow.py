@@ -70,11 +70,10 @@ _BODY = (
 _SENTINEL = "SENTINEL_TAIL_MARKER"
 _TAIL = f" and then the {_SENTINEL} row must survive on screen for sure"
 _BOUNDARY_TEXT = _LEAD + _BODY + _TAIL
-# task-17654: MAX_DRAFT_ROWS grew 4 -> 8, so the windowing tests need a
-# draft that overflows the LARGER cap. Hard-newline pad rows prepend
-# whole rows while keeping every wrap boundary of the original fixture
-# byte-identical (a newline restarts wrapping), so the exact-width
-# assertions on _BOUNDARY_TEXT itself are untouched.
+# ADR-376 (F-02): MAX_DRAFT_ROWS is 6 at standard viewports (3 compact),
+# so the windowing tests need a draft overflowing the 6-row cap. Hard-newline
+# pad rows prepend whole rows while keeping every wrap boundary of _BOUNDARY_TEXT
+# byte-identical.
 _WINDOWED_BOUNDARY_TEXT = ("overflow filler row\n" * 5) + _BOUNDARY_TEXT
 
 # --- Bug 2 fixture: 40 double-width CJK characters + a short ASCII tail ----
@@ -522,7 +521,10 @@ async def test_the_expanded_row_grows_with_the_draft_so_the_screen_shows_all_row
 
         visible_draft = composer.query_one("#console-command-visible-text", Static)
         expanded = composer.query_one("#console-composer-expanded")
-        assert visible_draft.region.height >= 4, visible_draft.region
+        # ADR-376 (F-02): at 120x30 (<35 rows), compact viewport cap is 3 rows.
+        assert visible_draft.region.height == ConsoleComposerBar.COMPACT_MAX_DRAFT_ROWS, (
+            visible_draft.region
+        )
         assert expanded.region.height >= visible_draft.region.height, (
             expanded.region,
             visible_draft.region,
@@ -588,3 +590,123 @@ async def test_bug2_cjk_insert_keeps_the_tail_painted():
             for row in range(visible_draft.size.height)
         ]
         assert any(_CJK_TAIL in row for row in painted_rows), painted_rows
+
+
+# ---------------------------------------------------------------------------
+# ADR-376 (F-02, F-20): Compact MAX_DRAFT_ROWS = 3 / standard 6 & margin: 0
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_compact_viewport_clamps_draft_to_3_rows_and_keeps_composer_onscreen():
+    """ADR-376 (F-02): at 80x24 with 12-line draft + recovery + evidence, composer <= 4 rows and onscreen."""
+    from tldw_chatbook.Chat.citation_evidence_models import (
+        EvidenceBundle,
+        EvidenceReference,
+    )
+    from tldw_chatbook.Chat.console_chat_models import (
+        ConsoleDispatchRecoveryAction,
+        ConsoleDispatchRecoveryActionId,
+        ConsoleDispatchRecoveryKind,
+        ConsoleDispatchRecoveryState,
+    )
+    from tldw_chatbook.Chat.console_live_work import ConsoleLiveWorkLaunch
+    from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+    app, _ = _ready_host()
+    host = _CssTrueConsoleHarness(app)
+    async with host.run_test(size=(80, 24)) as pilot:
+        console = await _mounted_console(host, pilot)
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+        footer = console.query_one("#screen-footer-status")
+
+        controller = console._ensure_console_chat_controller()
+        recovery_state = ConsoleDispatchRecoveryState(
+            kind=ConsoleDispatchRecoveryKind.DISPATCH_STARTED,
+            assistant_message_id="assistant-1",
+            conversation_id="conversation-1",
+            visible_copy="Response delivery status is unknown.",
+            warning="Retry anyway may send a duplicate request.",
+            actions=(
+                ConsoleDispatchRecoveryAction(
+                    action_id=ConsoleDispatchRecoveryActionId.RETRY_ANYWAY,
+                    label="Retry anyway",
+                    enabled=True,
+                ),
+                ConsoleDispatchRecoveryAction(
+                    action_id=ConsoleDispatchRecoveryActionId.DISCARD,
+                    label="Discard",
+                    enabled=True,
+                ),
+            ),
+        )
+        controller.store.dispatch_recovery_for_presentation = lambda _sid: recovery_state
+        bundle = EvidenceBundle(
+            bundle_id="b1",
+            query="q",
+            source="Library Search/RAG",
+            references=tuple(
+                EvidenceReference(
+                    evidence_id=f"S{i}",
+                    source_id=f"m-{i}",
+                    source_type="media",
+                    title=f"Source {i}",
+                    snippet=f"Body {i}",
+                    authority_label="local",
+                    status="available",
+                    source_owner="local",
+                )
+                for i in range(1, 5)
+            ),
+        )
+        launch = ConsoleLiveWorkLaunch.from_values(
+            source="Library Search/RAG",
+            title="Library Search/RAG retrieval",
+            payload={"query": "q", "evidence_bundle": bundle.to_payload()},
+            status="staged",
+        )
+        console._retrieval._stage_console_library_rag_launch(launch)
+        console._sync_console_control_bar()
+        composer.load_draft("\n".join(f"line {i}" for i in range(1, 13)))
+        await pilot.pause(0.1)
+
+        assert composer.effective_max_draft_rows() == 3
+        assert composer.region.height <= 4, composer.region
+        assert tray.display is True and tray.region.height == 1, tray.region
+        assert len(tray.state.items) == 2
+        assert composer.region.bottom <= footer.region.y, (
+            composer.region,
+            footer.region,
+        )
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_standard_viewport_clamps_draft_to_6_rows_with_zero_vertical_margin():
+    """ADR-376 (F-02, F-20): at 120x40, margin is 0 and 12-line draft clamps to 6 rows."""
+    app, _ = _ready_host()
+    host = _CssTrueConsoleHarness(app)
+    async with host.run_test(size=(120, 40)) as pilot:
+        console = await _mounted_console(host, pilot)
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        composer.load_draft("\n".join(f"line {i}" for i in range(1, 13)))
+        await pilot.pause(0.1)
+
+        assert composer.styles.margin.top == 0
+        assert composer.styles.margin.bottom == 0
+        assert composer.effective_max_draft_rows() == 6
+        assert composer.region.height <= 6, composer.region
+        assert composer.region.height == 6, composer.region
+
+        # Vertical-only resize across CONSOLE_COMPACT_HEIGHT_ROWS (35) updates the cap live.
+        await pilot.resize_terminal(120, 24)
+        await pilot.pause(0.1)
+        assert composer.effective_max_draft_rows() == 3
+        assert composer.region.height == 3, composer.region
+
+        await pilot.resize_terminal(120, 40)
+        await pilot.pause(0.1)
+        assert composer.effective_max_draft_rows() == 6
+        assert composer.region.height == 6, composer.region

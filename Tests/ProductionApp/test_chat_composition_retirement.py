@@ -349,10 +349,8 @@ async def test_registered_chat_route_uses_only_native_console_and_restores_snaps
             assert session_id is not None
             store.set_session_system_prompt(session_id, "projection system")
             assert app.console_prompt_target_projection() is None
-            await pilot.click("#console-composer-collapse")
-            assert chat._console_composer_collapsed is True
-            await pilot.click("#console-composer-expand")
-            assert chat._console_composer_collapsed is False
+            assert list(chat.query("#console-composer-collapse")) == []
+            assert list(chat.query("#console-composer-collapsed")) == []
 
             app.post_message(NavigateToScreen("settings"))
             await _wait_for_screen(app, pilot, SettingsScreen)

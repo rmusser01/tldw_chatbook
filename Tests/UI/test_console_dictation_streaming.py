@@ -406,7 +406,7 @@ async def test_busy_parakeet_mic_stays_reachable_and_cancels_at_80_columns(
 
             assert console._console_dictation_state == "idle"
             assert console._console_dictation_session is None
-            assert composer.query_one("#console-composer-collapse").display
+            assert list(composer.query("#console-composer-collapse")) == []
             assert composer.query_one("#console-composer-menu").display
             assert composer.query_one("#console-command-visible-text").display
             assert (
@@ -417,6 +417,7 @@ async def test_busy_parakeet_mic_stays_reachable_and_cancels_at_80_columns(
         service.start_gate.set()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_busy_parakeet_mic_stays_reachable_with_staged_attachments(
     monkeypatch,
@@ -442,13 +443,20 @@ async def test_busy_parakeet_mic_stays_reachable_with_staged_attachments(
             console._sync_console_composer_action_state(can_save_chatbook=False)
             await pilot.pause()
 
+            from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
             indicator = composer.query_one("#console-attachment-indicator", Static)
-            clear_button = composer.query_one("#console-clear-attachment", Button)
+            draft = composer.query_one("#console-command-visible-text", Static)
             actions = composer.query_one("#console-composer-actions")
-            assert "2 files" in _painted(indicator)
-            assert clear_button.display
-            assert str(clear_button.tooltip) == "Remove all 2 pending attachments."
-            assert actions.region.width == 37
+            tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+            # ADR-376 Task 6: ConsoleDeckTray owns per-item attachments; retired
+            # bulk #console-clear-attachment and inline indicator save 4+ cols for the draft.
+            assert list(composer.query("#console-clear-attachment")) == []
+            assert not indicator.display
+            assert tray.display
+            assert len(tray.state.items) >= 2
+            assert draft.content_region.width >= 19
+            assert actions.region.width == 33
 
             mic = composer.query_one("#console-dictation", Button)
             mic.press()
@@ -468,7 +476,6 @@ async def test_busy_parakeet_mic_stays_reachable_with_staged_attachments(
                 composer.query_one("#console-voice-status", Static)
             )
             assert not indicator.display
-            assert not clear_button.display
             assert actions.region.width == 33
             assert actions.region.right <= composer.region.right <= host.size.width
             assert mic.region.right <= composer.region.right
@@ -488,11 +495,17 @@ async def test_busy_parakeet_mic_stays_reachable_with_staged_attachments(
 
             assert console._console_dictation_state == "idle"
             assert store.pending_attachments(session.id) == staged
-            assert "2 files" in _painted(indicator)
-            assert indicator.display
-            assert clear_button.display
-            assert str(clear_button.tooltip) == "Remove all 2 pending attachments."
-            assert actions.region.width == 37
+            assert tray.display
+            assert len(tray.state.items) >= 2
+            assert not indicator.display
+            assert actions.region.width == 33
+
+            await pilot.resize_terminal(120, 42)
+            await pilot.pause()
+            assert tray.display
+            assert any("one.png" in item.summary_full for item in tray.state.items)
+            assert any("two.png" in item.summary_full for item in tray.state.items)
+            assert not indicator.display
     finally:
         service.start_gate.set()
 

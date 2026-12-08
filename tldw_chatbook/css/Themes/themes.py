@@ -152,6 +152,14 @@ _FOCUS_SHIFT = 1.25
 ACTIVE_EDGE_VARIABLE = "tldw-active-edge"
 #: The names the guard generates that no tcss defines and the tcss references.
 GUARD_VARIABLES = (BOUNDARY_VARIABLE, FOCUS_FILL_VARIABLE, ACTIVE_EDGE_VARIABLE)
+#: ADR-210 Step 1: high-contrast semantic button ink for warning (Arm…) and error
+#: (■ Stop ▾, Run (Host)) fills across light, dark, and HC palettes.
+WARNING_BUTTON_FG_VARIABLE = "tldw-warning-btn-fg"
+ERROR_BUTTON_FG_VARIABLE = "tldw-error-btn-fg"
+BUTTON_VARIANT_FG_VARIABLES = (
+    WARNING_BUTTON_FG_VARIABLE,
+    ERROR_BUTTON_FG_VARIABLE,
+)
 
 #: TASK-38229 (WCAG 1.4.11): the caret Textual paints in every Input and
 #: TextArea (textual/widgets/_input.py `&>.input--cursor`): a block in
@@ -258,17 +266,25 @@ def _focus_fill(
 ) -> str | None:
     """A focused default button's fill, or None when the theme's own entry holds.
 
-    It must sit at least as far from a $panel card as the resting $surface
-    fill does, shift a $surface pane by _FOCUS_SHIFT, and keep the focus
-    label AA on both (`Button:focus` drops Textual's 5% $foreground tint).
-    The house tint is kept where it holds; otherwise the tint composited on
-    panel moves toward white or black, whichever clears first.
+    It must be opaque (so it never double-composites over a focused
+    ``$ds-input-focus-bg`` composer container), sit at least as far from a
+    $panel card as the resting $surface fill does, shift a $surface pane by
+    _FOCUS_SHIFT, keep the focus label AA on both (`Button:focus` drops
+    Textual's 5% $foreground tint), and keep ``text-muted`` >= 3:1 for
+    focused muted/disabled buttons. The house tint is kept where it holds;
+    otherwise the tint composited on panel moves toward white or black,
+    whichever clears first.
     """
     text = generated["text"]  # the theme's entry, else Textual's
     try:
         _ink(text, panel)
     except Exception:  # noqa: BLE001 - a text style has no colour: counts as absent
         text = defaults["text"]
+    muted = generated.get("text-muted", defaults["text-muted"])
+    try:
+        _ink(muted, panel)
+    except Exception:  # noqa: BLE001 - an unmeasurable entry counts as absent
+        muted = defaults["text-muted"]
     rest = _contrast_ratio(surface, panel)
 
     def holds(fill: object) -> bool:
@@ -276,12 +292,15 @@ def _focus_fill(
             painted = _parse(fill)
         except Exception:  # noqa: BLE001 - absent or unmeasurable entry
             return False
+        if painted.a < 1:
+            return False
         on_panel, on_surface = panel + painted, surface + painted
         return (
             _contrast_ratio(on_panel, panel) >= rest
             and _contrast_ratio(on_surface, surface) >= _FOCUS_SHIFT
             and all(
                 _contrast_ratio(_ink(text, bg), bg) >= _AA_RATIO
+                and _contrast_ratio(_ink(muted, bg), bg) >= _NON_TEXT_RATIO
                 for bg in (on_panel, on_surface)
             )
         )
@@ -291,7 +310,7 @@ def _focus_fill(
     house = _measured("block-cursor-blurred-background", generated, defaults)
     if holds(house):
         return house.hex
-    start = panel + house
+    start = panel + house if house.a < 1 else house
     found = _blend_until(start, (Color(255, 255, 255), Color(0, 0, 0)), holds, steps=40)
     return (found or start).hex
 
@@ -425,6 +444,10 @@ def ensure_readable_text_hues(theme: Theme) -> Theme:
                 values = (table.get(key) for key in keys for table in (generated, defaults))
                 variables[name] = next(filter(_paints, values), "transparent")
                 pinned.add(name)
+        for name in BUTTON_VARIANT_FG_VARIABLES:
+            if name not in variables:
+                variables[name] = "auto 100%"
+                pinned.add(name)
         theme.variables = variables
         setattr(theme, _PINNED_ATTR, frozenset(pinned))
         return theme
@@ -462,13 +485,49 @@ def ensure_readable_text_hues(theme: Theme) -> Theme:
     for name, value in _caret(generated, defaults, surfaces, pole).items():
         pinned.add(name)
         variables[name] = value
+    primary_color = _opaque(generated.get("primary"))
+    if "button-color-foreground" not in variables and primary_color is not None:
+        current_btn_fg = (
+            generated.get("button-color-foreground")
+            or defaults["button-color-foreground"]
+        )
+        try:
+            btn_ratio = _contrast_ratio(
+                _ink(current_btn_fg, primary_color), primary_color
+            )
+        except Exception:  # noqa: BLE001 - unmeasurable entry counts as absent
+            btn_ratio = 0.0
+        if btn_ratio < _AA_RATIO:
+            pole_ink = primary_color + primary_color.get_contrast_text(1.0)
+            if _contrast_ratio(pole_ink, primary_color) >= _AA_RATIO:
+                pinned.add("button-color-foreground")
+                variables["button-color-foreground"] = "auto 100%"
+    for var_name, bg_key in (
+        (WARNING_BUTTON_FG_VARIABLE, "warning"),
+        (ERROR_BUTTON_FG_VARIABLE, "error"),
+    ):
+        if var_name in variables:
+            continue
+        btn_bg = _opaque(generated.get(bg_key))
+        if btn_bg is None:
+            variables[var_name] = "auto 100%"
+        else:
+            white = Color(255, 255, 255)
+            black = Color(0, 0, 0)
+            chosen = (
+                white
+                if _contrast_ratio(white, btn_bg) >= _contrast_ratio(black, btn_bg)
+                else black
+            )
+            variables[var_name] = chosen.hex
+        pinned.add(var_name)
     theme.variables = variables
     setattr(theme, _PINNED_ATTR, frozenset(pinned))
     return theme
 
 
 def theme_variable_defaults(theme: Theme) -> dict[str, str]:
-    """The GUARD_VARIABLES values ``theme`` gets from the guard, without mutating it.
+    """The GUARD_VARIABLES and button foreground defaults ``theme`` gets from the guard.
 
     Args:
         theme: Any theme, guarded or not.
@@ -477,7 +536,10 @@ def theme_variable_defaults(theme: Theme) -> dict[str, str]:
         A mapping of each guard-generated variable name to its value.
     """
     probe = ensure_readable_text_hues(copy.copy(theme))
-    return {name: probe.variables[name] for name in GUARD_VARIABLES}
+    return {
+        name: probe.variables[name]
+        for name in (*GUARD_VARIABLES, *BUTTON_VARIANT_FG_VARIABLES)
+    }
 
 
 class ThemeVariableDefaultsMixin:
@@ -520,7 +582,11 @@ _NO_AUTO_NAMES = frozenset(GUARD_VARIABLES) | {
 _STYLE_NAMES = frozenset(
     name for name, value in _GENERATED.items() if set(str(value).split()) <= VALID_STYLE_FLAGS
 )
-_COLOUR_NAMES = (frozenset(GUARD_VARIABLES) | _GENERATED.keys()) - _STYLE_NAMES
+_COLOUR_NAMES = (
+    frozenset(GUARD_VARIABLES)
+    | frozenset(BUTTON_VARIANT_FG_VARIABLES)
+    | _GENERATED.keys()
+) - _STYLE_NAMES
 
 
 def _is_safe_variable_value(name: str, value: object) -> bool:

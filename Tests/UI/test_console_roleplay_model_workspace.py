@@ -197,7 +197,7 @@ async def test_roleplay_model_picker_preserves_originating_chat(
         )
 
         line = screen.query_one("#console-status-text", ConsoleStatusText)
-        segment = "model" if finish == "apply" else "provider"
+        segment = "model"
         start = next(
             start for name, start, _end in line.segment_spans if name == segment
         )

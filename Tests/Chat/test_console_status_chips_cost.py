@@ -10,7 +10,6 @@ token-legally); the cold FACT stays on the cost state (tooltip/breakdown).
 """
 
 import pytest
-from rich.cells import cell_len
 from textual import on
 from textual.app import App, ComposeResult
 
@@ -102,7 +101,8 @@ async def test_cost_segment_is_composed_last():
     app = _ChipsApp(_control_state(), cost_state=_cost_state())
     async with app.run_test(size=(200, 6)) as pilot:
         await pilot.pause()
-        assert _visible_names(app)[-1] == "cost"
+        names = _visible_names(app)
+        assert names.index("model") < names.index("cost") < names.index("library")
 
 
 @pytest.mark.asyncio
@@ -362,3 +362,85 @@ async def test_cost_segment_keyboard_activation_posts_pressed_message():
             isinstance(message, ConsoleCostChip.ConsoleCostChipPressed)
             for message in app.captured_pressed
         )
+
+
+@pytest.mark.parametrize(
+    ("raw_label", "compact_label", "expected_spend"),
+    [
+        (
+            "Context 4% · Current ~$0.48 · On next send ~+$0.01",
+            "Ctx 4% · Now ~$0.48 · Next ~+$0.01",
+            "~$0.48",
+        ),
+        (
+            "Context 4% · Current 1.2k tok · On next send unavailable",
+            "Ctx 4% · Now 1.2k tok · Next unavailable",
+            "1.2k tok",
+        ),
+        (
+            "Context 4% · Current ~1.2k tok · On next send unavailable",
+            "Ctx 4% · Now ~1.2k tok · Next unavailable",
+            "~1.2k tok",
+        ),
+        (
+            "Context 4% · Current unavailable · On next send unavailable",
+            "Ctx 4% · Now unavailable · Next unavailable",
+            "unavailable",
+        ),
+        (
+            "unavailable",
+            "unavailable",
+            "unavailable",
+        ),
+    ],
+)
+def test_cost_slot_extracts_estimated_tokens_only_and_unavailable_spend(
+    raw_label: str, compact_label: str, expected_spend: str
+) -> None:
+    """Critical 1: estimated (~$), tokens-only, and unavailable spend never turn into $0.00."""
+    from tldw_chatbook.UI.Console_Modules.status_row import _format_cost_label
+
+    cost = _cost_state(label=raw_label, compact_label=compact_label)
+    wide = _format_cost_label(
+        cost, next_send_estimate="est. n/a", wide=True, include_context=True, include_next=True
+    )
+    compact = _format_cost_label(
+        cost, next_send_estimate="est. n/a", wide=False, include_context=False, include_next=True
+    )
+    assert expected_spend in wide, wide
+    assert expected_spend in compact, compact
+    assert "$0.00" not in wide, wide
+    assert "$0.00" not in compact, compact
+
+
+def test_cost_slot_include_next_false_strictly_shrinks_label() -> None:
+    """Critical 2: include_next=False compaction omits next-send instead of falling back to compact_label."""
+    from rich.cells import cell_len
+    from tldw_chatbook.UI.Console_Modules.status_row import _format_cost_label
+
+    cost = ConsoleCostState(
+        label="High context · Context 92% · Current ~$0.48 · On next send ~+$0.05",
+        compact_label="High context · Ctx 92% · Now ~$0.48 · Next ~+$0.05",
+        tooltip="details",
+        alert=False,
+        cold=False,
+    )
+    with_next = _format_cost_label(
+        cost,
+        next_send_estimate="~$0.05",
+        wide=False,
+        include_context=False,
+        include_next=True,
+    )
+    without_next = _format_cost_label(
+        cost,
+        next_send_estimate="~$0.05",
+        wide=False,
+        include_context=False,
+        include_next=False,
+    )
+    assert cell_len(without_next) < cell_len(with_next), (without_next, with_next)
+    assert "Next" not in without_next and "next" not in without_next
+    assert "~$0.05" not in without_next
+    assert "High context" in without_next
+    assert "~$0.48" in without_next

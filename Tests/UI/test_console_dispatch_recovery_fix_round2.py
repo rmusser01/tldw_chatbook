@@ -67,9 +67,9 @@ async def test_mounted_retry_resumes_interrupted_postcommit_on_app_owned_control
 
         console._sync_console_composer_action_state(can_save_chatbook=False)
         await pilot.pause()
-        region = console.query_one(
-            "#console-dispatch-recovery", ConsoleDispatchRecoveryRegion
-        )
+        from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+        region = console.query_one("#console-deck-tray", ConsoleDeckTray)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         send = composer.query_one("#console-send-message", Button)
         retry = region.query_one("#console-dispatch-recovery-retry_response", Button)

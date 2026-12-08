@@ -35,6 +35,7 @@ _TOKEN_RE = re.compile(r"\$ds-[a-z0-9-]+")
 # A token definition line, e.g. `$ds-space-1: 1;`
 _DEFINITION_RE = re.compile(r"^\s*(\$ds-[a-z0-9-]+)\s*:", re.MULTILINE)
 _HEX_RE = re.compile(r"#[0-9a-fA-F]{6}\b")
+_RGB_RE = re.compile(r"\brgba?\s*\(", re.IGNORECASE)
 _RAW_SPACING_RE = re.compile(
     r"\b(?:padding|margin)(?:-(?:top|right|bottom|left))?\s*:\s*[0-9]"
 )
@@ -49,6 +50,15 @@ _RAW_SPACING_RE = re.compile(
 # when the console vocabulary moved to features/_console{,_panels}.tcss, so
 # the allowance is gone -- no sheet carries an active hex today.
 _HEX_GRANDFATHERED: dict[str, int] = {}
+
+# Pre-existing legacy sheets outside Console carrying active rgb()/rgba()
+# declarations, pinned at exact measured counts (ratchet: may only decrease).
+# Console (features/_console.tcss) and all other sheets start at 0 allowance.
+_RGB_GRANDFATHERED: dict[str, int] = {
+    "components/_workbench.tcss": 1,
+    "features/_splash.tcss": 2,
+    "features/_new_ingest.tcss": 20,
+}
 
 # Every sheet that existed when ADR-150 landed (2026-09-11), including the
 # legacy files not in the build manifest (_unified_sidebar, _new_ingest,
@@ -193,6 +203,30 @@ def test_hex_ratchet_ignores_comments(request) -> None:
     """Regression: hex strings inside /* */ comments must not be counted."""
     css = "/* measured #51677e at 3:1 */\n.card { color: #ff8fa3; }\n"
     assert _HEX_RE.findall(_strip_comments(css)) == ["#ff8fa3"]
+
+
+@private_profile_test
+def test_rgb_literals_are_ratcheted_outside_token_definitions(request) -> None:
+    """Raw rgb()/rgba() literals may only shrink, never grow, outside token definitions."""
+    for module in _source_modules():
+        relative = module.relative_to(CSS_ROOT).as_posix()
+        if module == TOKENS_FILE:
+            continue
+        text = _strip_comments(module.read_text(encoding="utf-8"))
+        count = len(_RGB_RE.findall(text))
+        allowance = _RGB_GRANDFATHERED.get(relative, 0)
+        assert count <= allowance, (
+            f"{relative} has {count} rgb()/rgba() literals (allowance {allowance}). "
+            "Colors belong in core/_variables.tcss tokens (ADR-150). "
+            "The grandfathered allowance may only decrease."
+        )
+
+
+@private_profile_test
+def test_rgb_ratchet_ignores_comments(request) -> None:
+    """Regression: rgb() examples inside /* */ comments must not be counted."""
+    css = "/* measured rgb(25,68,102) */\n.card { color: rgb(245,245,245); }\n"
+    assert len(_RGB_RE.findall(_strip_comments(css))) == 1
 
 
 @private_profile_test

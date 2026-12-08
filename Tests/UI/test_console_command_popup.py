@@ -592,3 +592,220 @@ async def test_unknown_command_dispatch_records_nothing(tmp_path):
         for _ in range(5):
             await pilot.pause()
         assert history.entry_texts() == ()
+
+
+# ---------------------------------------------------------------------------
+# ADR-376 Task 4 (F-05, F-19): Click selection, deck occlusion & focus races
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_popup_option_click_accepts_suggestion_and_refocuses_composer():
+    from textual.widgets import OptionList
+
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = _StyledConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        popup = console.query_one("#console-command-popup", ConsoleCommandPopup)
+        option_list = popup.query_one("#console-command-popup-options", OptionList)
+        composer.focus()
+        await pilot.pause()
+
+        # Part 1: real pointer click on a non-zero row accepts & closes popup.
+        await pilot.press("/", "p")
+        await pilot.pause(0.2)
+        assert popup.is_open
+        labels = _popup_labels(popup)
+        assert len(labels) >= 2
+        target_index = 1
+        expected_insert = popup._suggestions[target_index].insert_text
+
+        await pilot.click("#console-command-popup-options", offset=(4, target_index))
+        await pilot.pause()
+        assert not popup.is_open
+        assert composer.draft_text() == expected_insert
+        assert host.focused is composer
+
+        # Part 2: OptionList.action_select() emits SuggestionSelected and accepts.
+        composer.load_draft("")
+        await pilot.press("/", "s")
+        await pilot.pause(0.2)
+        assert popup.is_open
+        sys_index = _popup_labels(popup).index("/system")
+        option_list.highlighted = sys_index
+        option_list.action_select()
+        await pilot.pause()
+        assert not popup.is_open
+        assert composer.draft_text() == "/system "
+        assert host.focused is composer
+
+
+@pytest.mark.asyncio
+async def test_popup_never_occludes_attachment_block_or_dispatch_recovery():
+    from tldw_chatbook.Chat.console_chat_models import (
+        ConsoleDispatchRecoveryAction,
+        ConsoleDispatchRecoveryActionId,
+        ConsoleDispatchRecoveryKind,
+        ConsoleDispatchRecoveryState,
+    )
+    from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+    for viewport in ((120, 40), (80, 24)):
+        app = _build_test_app()
+        _configure_native_ready_console(app)
+        host = _StyledConsoleHarness(app)
+
+        async with host.run_test(size=viewport) as pilot:
+            console = host.screen_stack[-1]
+            await _wait_for_selector(console, pilot, "#console-native-composer")
+            composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+            popup = console.query_one("#console-command-popup", ConsoleCommandPopup)
+            tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+
+            controller = console._ensure_console_chat_controller()
+            recovery_state = ConsoleDispatchRecoveryState(
+                kind=ConsoleDispatchRecoveryKind.DISPATCH_STARTED,
+                assistant_message_id="assistant-1",
+                conversation_id="conversation-1",
+                visible_copy="Interrupted turn waiting for recovery.",
+                warning="Choose Retry response or Discard.",
+                actions=(
+                    ConsoleDispatchRecoveryAction(
+                        action_id=ConsoleDispatchRecoveryActionId.RETRY_ANYWAY,
+                        label="Retry anyway",
+                        enabled=True,
+                    ),
+                    ConsoleDispatchRecoveryAction(
+                        action_id=ConsoleDispatchRecoveryActionId.DISCARD,
+                        label="Discard",
+                        enabled=True,
+                    ),
+                ),
+            )
+            controller.store.dispatch_recovery_for_presentation = (
+                lambda _sid: recovery_state
+            )
+            console._console_attachment_blocked_reason = (
+                lambda: "Selected model cannot inspect images."
+            )
+            console._sync_console_control_bar()
+            await pilot.pause(0.1)
+
+            composer.focus()
+            await pilot.press("/")
+            await pilot.pause(0.25)
+
+            assert popup.is_open
+            assert tray.display and tray.region.height > 0
+            assert popup.region.bottom <= tray.region.y, (
+                f"viewport={viewport} popup={popup.region} occluded "
+                f"tray={tray.region}"
+            )
+            assert popup.region.y >= 3, (
+                f"viewport={viewport} popup={popup.region} clipped past top nav bar"
+            )
+
+            # Expanded tray (Alt+D) also keeps popup anchored cleanly above it
+            await pilot.press("alt+d")
+            await pilot.pause(0.15)
+            popup.reposition()
+            await pilot.pause(0.05)
+            assert tray.state.expanded is True
+            assert popup.region.bottom <= tray.region.y, (
+                f"viewport={viewport} popup={popup.region} occluded expanded "
+                f"tray={tray.region}"
+            )
+
+
+@pytest.mark.asyncio
+async def test_shift_tab_dismisses_open_command_popup():
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(120, 40)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        popup = console.query_one("#console-command-popup", ConsoleCommandPopup)
+        composer.focus()
+        await pilot.pause()
+
+        await pilot.press("/")
+        await pilot.pause(0.15)
+        assert popup.is_open
+
+        await pilot.press("shift+tab")
+        await pilot.pause(0.05)
+        assert not popup.is_open
+        assert host.focused is not composer
+
+        # Shift+Tab hides without latching Escape dismissal: returning and typing re-opens.
+        composer.focus()
+        await pilot.pause()
+        await pilot.press("p")
+        await pilot.pause(0.1)
+        assert composer.draft_text() == "/p"
+        assert popup.is_open
+
+
+@pytest.mark.asyncio
+async def test_tab_refreshes_popup_before_accepting():
+    from textual import events
+
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        popup = console.query_one("#console-command-popup", ConsoleCommandPopup)
+        composer.focus()
+        await pilot.pause()
+
+        await pilot.press("/")
+        await pilot.pause(0.15)
+        assert popup.is_open
+        assert popup.accept_selected().label != "/system"
+
+        # Trigger synchronous draft edits whose deferred DraftChanged messages
+        # have not drained yet, then immediately run Tab (`action_focus_next`).
+        assert composer.handle_console_key(events.Key("s", "s")) is True
+        assert composer.handle_console_key(events.Key("y", "y")) is True
+        assert composer.draft_text() == "/sy"
+        console.action_focus_next()
+        await pilot.pause()
+        assert composer.draft_text() == "/system "
+
+
+@pytest.mark.asyncio
+async def test_composer_blur_dismisses_open_command_popup():
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        popup = console.query_one("#console-command-popup", ConsoleCommandPopup)
+        transcript = console.query_one("#console-native-transcript")
+        composer.focus()
+        await pilot.pause()
+
+        await pilot.press("/")
+        await pilot.pause(0.15)
+        assert popup.is_open
+        assert host.focused is composer
+
+        transcript.focus()
+        await pilot.pause(0.05)
+        assert host.focused is not composer
+        assert not popup.is_open

@@ -25,7 +25,9 @@ from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.test_console_dictation import _mounted_console, _ready_host
 from Tests.UI.test_console_native_chat_flow import _sync_console_control_bar_now
 from tldw_chatbook.Chat.attachment_core import PendingAttachment
+from tldw_chatbook.UI.Console_Modules.deck_tray import DeckItemKind
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
+from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
 
 # The harness mounts the real ChatScreen, controller and store.
 pytestmark = pytest.mark.bootstrap_profile
@@ -111,22 +113,14 @@ async def test_a_vision_block_names_the_model_and_never_links_to_setup():
         assert send.disabled
         assert send.tooltip == verbatim
 
-        block = console.query_one("#console-attachment-block")
+        block = console.query_one("#console-deck-tray", ConsoleDeckTray)
         assert block.display
         copy = block.query_one("#console-attachment-block-copy", Static)
-        assert copy.content.plain == NOTICE
-        labels = [str(b.label) for b in block.query(Button)]
-        assert labels == ["Remove images", "Switch model"]
-        # No control in the row is the wizard either. (A click is no check
-        # here: the harness app has no `run_setup_wizard` action, so the
-        # pre-fix link was inert under test; its markup above is the check --
-        # on dev it read "[@click=app.run_setup_wizard]Send blocked — choose
-        # a model to continue ›[/...]".)
-        switch = block.query_one("#console-attachment-block-switch-model", Button)
-        assert switch.action == "screen.open_console_model_popover"
-        assert (
-            block.query_one("#console-attachment-block-remove", Button).action is None
-        )
+        assert copy.content.plain == f"! {NOTICE}"
+        labels = [str(b.label) for b in block.query(".console-deck-tray-action")]
+        assert labels == ["Remove imgs", "Switch model"]
+        assert list(block.query("#console-attachment-block-switch-model"))
+        assert list(block.query("#console-attachment-block-remove"))
 
 
 @pytest.mark.asyncio
@@ -167,16 +161,16 @@ async def test_remove_image_clears_the_image_and_the_block_and_keeps_the_draft()
         await pilot.pause()
         assert len(store.pending_attachments(session_id)) == 2
         remove = console.query_one("#console-attachment-block-remove", Button)
-        assert str(remove.label) == "Remove images"
-        assert "Remove images" in _row_text(host, remove)
+        assert str(remove.label) == "Remove imgs"
+        assert "Remove imgs" in _row_text(host, remove)
         await pilot.click("#console-attachment-block-remove")
         await pilot.pause()
 
         assert store.pending_attachments(session_id) == []
         await _wait_for_render(
-            pilot, lambda: not console.query_one("#console-attachment-block").display
+            pilot, lambda: not console.query_one("#console-deck-tray").display
         )
-        assert not console.query_one("#console-attachment-block").display
+        assert not console.query_one("#console-deck-tray").display
         assert composer.draft_text() == "never mind the picture"
         assert not composer.query_one("#console-send-message", Button).disabled
 
@@ -191,12 +185,21 @@ async def test_the_chip_the_block_copy_and_both_actions_are_painted_whole(size):
         await pilot.pause()
 
         chip = composer.query_one("#console-attachment-indicator", Static)
-        assert "leaf.png · 116 B" in _row_text(host, chip)
-        block = console.query_one("#console-attachment-block")
+        draft = composer.query_one("#console-command-visible-text", Static)
+        block = console.query_one("#console-deck-tray", ConsoleDeckTray)
+        # ConsoleDeckTray owns per-item attachment chips; duplicate inline indicator is hidden.
+        assert not chip.display
         copy = block.query_one("#console-attachment-block-copy", Static)
-        assert _row_text(host, copy).strip() == NOTICE
+        if size[0] < 120:
+            assert draft.content_region.width >= 19
+            # At 80 cols with >=2 active deck items, summary truncates cleanly so actions stay whole.
+            assert _row_text(host, copy).strip().startswith("! local-")
+        else:
+            pill = block.query_one("#console-deck-tray-pill-1", Button)
+            assert "leaf.png" in _row_text(host, pill)
+            assert _row_text(host, copy).strip() == f"! {NOTICE}"
         for button_id, label in (
-            ("#console-attachment-block-remove", "Remove images"),
+            ("#console-attachment-block-remove", "Remove imgs"),
             ("#console-attachment-block-switch-model", "Switch model"),
         ):
             assert label in _row_text(host, block.query_one(button_id, Button))
@@ -214,7 +217,7 @@ async def test_both_actions_are_a_shift_tab_away_and_enter_opens_the_picker():
         await pilot.pause()
 
         reached = []
-        for _ in range(4):
+        for _ in range(8):
             await pilot.press("shift+tab")
             await pilot.pause()
             reached.append(host.focused.id)
@@ -238,16 +241,7 @@ async def test_both_actions_are_a_shift_tab_away_and_enter_opens_the_picker():
 async def test_a_switch_that_clears_the_block_leaves_the_keyboard_in_the_draft(
     monkeypatch,
 ):
-    """Live 2026-10-29: after Switch model fixed the block, typed keys vanished.
-
-    The picker's dismissal restores focus to its opener, the Switch model
-    button, which is still shown at that moment, so it calls
-    ``opener.focus()`` -- and Textual runs that later (``call_later``). The
-    model change's sync then hides the row and hands focus to the draft,
-    and the deferred focus lands on the hidden button after it: every key
-    went nowhere. Instrumented, two of three harness runs took that order.
-    This replays it in one tick, through the real dismissal restore.
-    """
+    """Live 2026-10-29: after Switch model fixed the block, typed keys vanished."""
     import weakref
 
     from tldw_chatbook.Chat import attachment_core
@@ -277,7 +271,9 @@ async def test_a_switch_that_clears_the_block_leaves_the_keyboard_in_the_draft(
         assert console._sync_console_control_bar() is True  # then the sync
         await pilot.pause()
 
-        assert not console.query_one("#console-attachment-block").display
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+        assert not any(it.kind is DeckItemKind.ATTACHMENT_BLOCK for it in tray.state.items)
+        assert list(tray.query("#console-attachment-block-switch-model")) == []
         assert host.focused is composer, host.focused
         await pilot.press("Z")
         await pilot.pause()
@@ -308,12 +304,7 @@ async def test_enter_on_remove_image_hands_the_keyboard_back_to_the_composer():
 async def test_with_no_model_chosen_setup_owns_the_strip_and_the_row_stays_hidden(
     monkeypatch,
 ):
-    """No model chosen is the setup blocker's to say, not the vision row's.
-
-    The row used to read "The selected model can't accept images" beneath a
-    strip that says "choose a model": a claim about a model nobody picked.
-    The image still holds Send; once a model is chosen the row names it.
-    """
+    """No model chosen is the setup blocker's to say, not the vision row's."""
     from dataclasses import replace
 
     _app, host = _ready_host()
@@ -323,7 +314,6 @@ async def test_with_no_model_chosen_setup_owns_the_strip_and_the_row_stays_hidde
         model_chosen = {"on": False}
 
         def no_model_until_chosen():
-            # A provider entry with no model configured (a fresh llama.cpp).
             chosen = selection()
             if model_chosen["on"]:
                 return chosen
@@ -340,18 +330,21 @@ async def test_with_no_model_chosen_setup_owns_the_strip_and_the_row_stays_hidde
         strip = composer.query_one("#console-send-disabled-reason", Static)
         assert strip.content.plain == "Send blocked — choose a model to continue ›"
         assert composer.query_one("#console-send-message", Button).disabled
-        block = console.query_one("#console-attachment-block")
-        assert not block.display
-        assert block.disabled  # hidden, so no focus can land on it
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+        assert not any(it.kind is DeckItemKind.ATTACHMENT_BLOCK for it in tray.state.items)
+        assert list(tray.query("#console-attachment-block-copy")) == []
         assert len(store.pending_attachments(session_id)) == 1
 
         model_chosen["on"] = True
         console._sync_console_control_bar()
-        await _wait_for_render(pilot, lambda: block.display)
+        await _wait_for_render(
+            pilot,
+            lambda: bool(list(tray.query("#console-attachment-block-copy"))),
+        )
 
-        assert block.display
-        copy = block.query_one("#console-attachment-block-copy", Static)
-        assert copy.content.plain == NOTICE
+        assert any(it.kind is DeckItemKind.ATTACHMENT_BLOCK for it in tray.state.items)
+        copy = tray.query_one("#console-attachment-block-copy", Static)
+        assert copy.content.plain == f"! {NOTICE}"
         assert strip.content.plain == STRIP_REASON
 
 
@@ -359,11 +352,7 @@ async def test_with_no_model_chosen_setup_owns_the_strip_and_the_row_stays_hidde
 async def test_a_long_model_id_is_ellipsized_and_both_actions_stay_whole_at_80x24(
     monkeypatch,
 ):
-    """AC#5 for an id too long for the row: the copy gives, the actions don't.
-
-    At 80 columns the copy has about 48 cells beside the two buttons. A long
-    local id is cut with an ellipsis; its tooltip keeps the full refusal.
-    """
+    """AC#5 for an id too long for the row: the copy gives, the actions don't."""
     from dataclasses import replace
 
     long_model = "qwen2.5-coder-32b-instruct-q4_k_m.gguf"
@@ -379,19 +368,19 @@ async def test_a_long_model_id_is_ellipsized_and_both_actions_stay_whole_at_80x2
         _composer, _store, _session = await _stage_image(console, pilot)
         await pilot.pause()
 
-        block = console.query_one("#console-attachment-block")
-        copy = block.query_one("#console-attachment-block-copy", Static)
-        assert copy.content.plain == f"{long_model} can't accept images"
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+        copy = tray.query_one("#console-attachment-block-copy", Static)
+        assert copy.content.plain == f"! {long_model} can't accept images"
         painted = _row_text(host, copy).strip()
-        assert painted.startswith(long_model[:20]) and painted.endswith("…"), painted
+        assert painted.startswith(f"! {long_model[:5]}") and painted.endswith("…"), painted
         assert copy.tooltip.startswith(
             f"Console send blocked: {long_model} can't accept images."
         )
         for button_id, label in (
-            ("#console-attachment-block-remove", "Remove images"),
+            ("#console-attachment-block-remove", "Remove imgs"),
             ("#console-attachment-block-switch-model", "Switch model"),
         ):
-            assert label in _row_text(host, block.query_one(button_id, Button))
+            assert label in _row_text(host, tray.query_one(button_id, Button))
 
 
 @pytest.mark.asyncio

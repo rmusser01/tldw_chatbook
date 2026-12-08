@@ -1,16 +1,15 @@
 """Mounted regressions for the collapsible Console composer."""
 
 import inspect
+import re
 import time
 from itertools import pairwise
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from textual.app import App, ComposeResult
-from textual.events import Paste
 from textual.widgets import Button, Static
 
 from Tests.UI.test_console_native_chat_flow import (
@@ -25,7 +24,7 @@ from tldw_chatbook.Widgets.Console import ConsoleComposerBar, ConsoleTranscript
 from Tests.UI.consolidated_css import APP_STYLESHEETS
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SOURCE_STYLESHEET = _REPO_ROOT / "tldw_chatbook/css/components/_agentic_terminal.tcss"
+_SOURCE_STYLESHEET = _REPO_ROOT / "tldw_chatbook/css/features/_console.tcss"
 _BUNDLED_STYLESHEET = _REPO_ROOT / "tldw_chatbook/css/tldw_cli_modular.tcss"
 
 
@@ -81,13 +80,12 @@ async def test_improvement_recovery_row_tracks_exact_composer_lifecycle() -> Non
         await pilot.pause()
         assert_recovery(True)
 
+        # ADR-210 Step 1 retired collapse; set_collapsed is a compat no-op.
         composer.set_collapsed(True)
         await pilot.pause()
-        assert_recovery(False)
-        assert composer.improvement_undo_available
-        composer.set_collapsed(False)
-        await pilot.pause()
+        assert composer.collapsed is False
         assert_recovery(True)
+        assert composer.improvement_undo_available
 
         composer.insert_text("!")
         await pilot.pause()
@@ -522,113 +520,38 @@ def _assert_full_button_label_fits(button: Button, expected_label: str) -> None:
     assert rendered_text.strip() == expected_label
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_collapse_button_moves_focus_to_transcript_without_sending():
+async def test_composer_collapse_controls_and_handlers_are_retired() -> None:
+    """ADR-210 Step 1 retired the collapse/expand bar and kept set_collapsed as a no-op."""
     host = _ready_console_host()
     async with host.run_test(size=(140, 42)) as pilot:
         console = await _mounted_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         composer.load_draft("keep me")
-        store = console._ensure_console_chat_store()
-        message_count = len(store.messages_for_session(store.active_session_id))
-        collapse = composer.query_one("#console-composer-collapse", Button)
-        collapse.focus()
-        await pilot.press("enter")
-        await pilot.pause()
+        pasted = "preserved paste " * 10
+        composer.insert_pasted_text(pasted)
 
-        assert composer.collapsed is True
-        assert composer.draft_text() == "keep me"
-        assert isinstance(host.focused, ConsoleTranscript)
-        assert len(store.messages_for_session(store.active_session_id)) == message_count
+        for selector in (
+            "#console-composer-collapse",
+            "#console-composer-expand",
+            "#console-composer-collapsed",
+            "#console-composer-collapsed-status",
+            "#console-collapsed-stop-generation",
+        ):
+            assert list(console.query(selector)) == []
 
-
-@pytest.mark.asyncio
-async def test_expand_button_and_one_escape_expand_and_focus_draft():
-    host = _ready_console_host()
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        await pilot.click("#console-composer-collapse")
-        await pilot.pause()
-        assert composer.collapsed is True
-
-        await pilot.press("escape")
+        composer.set_collapsed(True)
         await pilot.pause()
         assert composer.collapsed is False
-        assert host.focused is composer
-
-        await pilot.click("#console-composer-collapse")
+        assert composer.can_focus is True
+        assert composer.query_one("#console-composer-expanded").display is True
+        assert composer.draft_text() == "keep me" + pasted
+        assert composer.has_paste_segments() is True
+        composer.focus()
         await pilot.pause()
-        assert composer.collapsed is True
-        expand = composer.query_one("#console-composer-expand", Button)
-        expand.focus()
-        await pilot.press("enter")
-        await pilot.pause()
-        assert composer.collapsed is False
-        assert host.focused is composer
-
-
-@pytest.mark.asyncio
-async def test_collapsed_composer_hidden_input_and_paste_do_not_mutate_or_send():
-    host = _ready_console_host()
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        composer.load_draft("keep me")
-        store = console._ensure_console_chat_store()
-        message_count = len(store.messages_for_session(store.active_session_id))
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
-
-        for key in ("x", "backspace", "delete", "enter"):
-            await pilot.press(key)
-            await pilot.pause()
-            assert composer.draft_text() == "keep me"
-            assert (
-                len(store.messages_for_session(store.active_session_id))
-                == message_count
-            )
-
-        console.on_paste(Paste("pasted"))
-        await pilot.pause()
-        assert composer.draft_text() == "keep me"
-        assert len(store.messages_for_session(store.active_session_id)) == message_count
-
-        run_worker = Mock()
-        console.run_worker = run_worker
-        console.on_paste(Paste("/tmp/hidden-image.png"))
-        await pilot.pause()
-        run_worker.assert_not_called()
-        assert composer.draft_text() == "keep me"
-        assert len(store.messages_for_session(store.active_session_id)) == message_count
-
-
-@pytest.mark.asyncio
-async def test_collapsed_escape_action_is_dynamic_and_setup_controls_are_inert(
-    monkeypatch,
-):
-    host = _ready_console_host()
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-
-        assert console.check_action("expand_collapsed_console_composer", ()) is False
-        with monkeypatch.context() as context:
-            context.setattr(console, "_console_setup_modal_blocking", lambda: True)
-            console._set_console_composer_collapsed(True)
-            assert composer.collapsed is False
-
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
-        assert console.check_action("expand_collapsed_console_composer", ()) is True
-
-        with monkeypatch.context() as context:
-            context.setattr(console, "_console_setup_modal_blocking", lambda: True)
-            assert (
-                console.check_action("expand_collapsed_console_composer", ()) is False
-            )
-            console._set_console_composer_collapsed(False)
-            assert composer.collapsed is True
+        assert composer._cursor_blink_timer is not None
+        assert composer._cursor_blink_timer._active.is_set() is True
 
 
 # The app factory reads the real collection-bound config source.
@@ -680,240 +603,51 @@ async def test_expanded_escape_clears_transcript_selection_before_focus_fallback
         assert host.focused is transcript
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_screen_collapse_disarms_unfurl_without_changing_pasted_content():
-    host = _ready_console_host()
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        pasted_text = "pending unfurl paste " * 20
-        composer.insert_pasted_text(pasted_text)
-        await pilot.click("#console-command-visible-text")
-        await pilot.pause()
-        assert composer.has_pending_paste_confirmation() is True
-
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
-
-        assert composer.has_pending_paste_confirmation() is False
-        assert composer.has_paste_segments() is True
-        assert composer.draft_text() == pasted_text
-
-
-@pytest.mark.asyncio
-async def test_collapsed_stop_routes_native_run_control_without_expanding():
-    host = _ready_console_host()
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        composer.sync_action_state(
-            has_draft=False,
-            run_active=True,
-            can_save_chatbook=False,
-        )
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
-        stop_run = AsyncMock()
-        console._stop_console_generation_from_visible_action = stop_run
-
-        composer.query_one("#console-collapsed-stop-generation", Button).press()
-        # Bounded wait, not one pause: under load the press could still be
-        # queued after a single pause (on dev too; more often with this
-        # branch's focus work as the collapse moves focus to the transcript).
-        for _ in range(40):
-            if stop_run.await_count:
-                break
+async def test_focus_mode_ctrl_shift_f_absorbs_clean_reading_expansion_with_stop_accessible():
+    """ADR-210 Step 1: Focus mode replaces composer collapse for uncluttered reading while keeping Stop live."""
+    app = _build_test_app(configured_default="chat")
+    _configure_native_ready_console(app)
+    async with app.run_test(size=(140, 42)) as pilot:
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline and type(app.screen).__name__ != "ChatScreen":
             await pilot.pause(0.05)
-
-        stop_run.assert_awaited_once_with()
-        assert composer.collapsed is True
-
-
-@pytest.mark.asyncio
-async def test_collapsed_stop_is_inert_while_setup_blocks(monkeypatch):
-    host = _ready_console_host()
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        composer.sync_action_state(
-            has_draft=False,
-            run_active=True,
-            can_save_chatbook=False,
-        )
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
-        stop_run = AsyncMock()
-        console._stop_console_generation_from_visible_action = stop_run
-        monkeypatch.setattr(console, "_console_setup_modal_blocking", lambda: True)
-
-        stop = composer.query_one("#console-collapsed-stop-generation", Button)
-        await console.handle_console_stop_generation(Button.Pressed(stop))
-
-        stop_run.assert_not_awaited()
-        assert composer.collapsed is True
-
-
-@pytest.mark.asyncio
-async def test_stale_composer_layout_revision_does_not_override_current_focus():
-    host = _ready_console_host()
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
-        expand = console.query_one("#console-composer-expand", Button)
-        expand.focus()
-        await pilot.pause()
-
-        console._finish_console_composer_layout_change(
-            console._console_composer_layout_revision - 1,
-            True,
-            console._capture_console_transcript_reading_state(),
-        )
-        await pilot.pause()
-
-        assert host.focused is expand
-
-
-@pytest.mark.asyncio
-async def test_rapid_toggle_ignores_stale_collapse_focus_callback():
-    host = _ready_console_host()
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        console = app.screen
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        while time.monotonic() < deadline and (
+            not console._console_attach_reconciled
+            or console._console_attach_resume_in_progress
+        ):
+            await pilot.pause(0.05)
         transcript, selected = await _seed_overflowing_transcript(console, pilot)
-
-        console._set_console_composer_collapsed(True)
-        console._set_console_composer_collapsed(False)
-        await pilot.pause()
-        await pilot.pause()
-
-        assert composer.collapsed is False
-        assert host.focused is composer
-        assert transcript.selected_message_id == selected
-
-
-@pytest.mark.asyncio
-async def test_rapid_collapse_then_priority_escape_ignores_stale_focus_callback():
-    host = _ready_console_host()
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        transcript, selected = await _seed_overflowing_transcript(console, pilot)
-
-        console._set_console_composer_collapsed(True)
-        await pilot.press("escape")
-        await pilot.pause()
-        await pilot.pause()
-
-        assert composer.collapsed is False
-        assert host.focused is composer
-        assert transcript.selected_message_id == selected
-
-
-@pytest.mark.asyncio
-async def test_anchored_tail_and_selection_survive_collapse_round_trip():
-    host = _ready_console_host()
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        transcript, selected = await _seed_overflowing_transcript(console, pilot)
         transcript.anchor()
         await pilot.pause()
+        baseline_h = transcript.region.height
 
-        assert transcript.is_anchored
-        assert transcript.scroll_y == transcript.max_scroll_y
-
-        console._set_console_composer_collapsed(True)
+        composer.sync_action_state(
+            has_draft=True,
+            run_active=True,
+            stop_available=True,
+            can_save_chatbook=False,
+        )
+        composer.focus()
         await pilot.pause()
-        assert transcript.is_anchored
-        assert transcript.scroll_y == transcript.max_scroll_y
+        await pilot.press("ctrl+shift+f")
+        await pilot.pause(0.1)
+        assert app.focus_mode is True
+        assert console.has_class("-focus")
+        assert transcript.region.height >= baseline_h
         assert transcript.selected_message_id == selected
+        stop = composer.query_one("#console-stop-generation", Button)
+        assert stop.display is True
 
-        console._set_console_composer_collapsed(False)
-        await pilot.pause()
-        assert transcript.is_anchored
-        assert transcript.scroll_y == transcript.max_scroll_y
+        await pilot.press("ctrl+shift+f")
+        await pilot.pause(0.1)
+        assert app.focus_mode is False
+        assert not console.has_class("-focus")
         assert transcript.selected_message_id == selected
-
-
-@pytest.mark.asyncio
-async def test_manual_reading_position_and_selection_survive_collapse_round_trip():
-    host = _ready_console_host()
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        transcript, selected = await _seed_overflowing_transcript(console, pilot)
-        await pilot.pause()
-        transcript.release_anchor()
-        transcript.scroll_to(y=2, animate=False)
-        await pilot.pause()
-        assert _transcript_tail_is_anchored(transcript) is False
-        reading_y = transcript.scroll_y
-
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
-        assert _transcript_tail_is_anchored(transcript) is False
-        assert transcript.scroll_y == min(reading_y, transcript.max_scroll_y)
-        assert transcript.selected_message_id == selected
-
-        console._set_console_composer_collapsed(False)
-        await pilot.pause()
-        assert _transcript_tail_is_anchored(transcript) is False
-        assert transcript.scroll_y == min(reading_y, transcript.max_scroll_y)
-        assert transcript.selected_message_id == selected
-
-
-@pytest.mark.asyncio
-async def test_replacement_composer_inherits_screen_state_and_active_session_draft():
-    host = _ready_console_host()
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        store = console._ensure_console_chat_store()
-        composer.load_draft("canonical session draft")
-        console._console_composer_collapsed = True
-        console._session._sync_console_session_draft()
-
-        await console.recompose()
-        await pilot.pause()
-        replacement = console.query_one("#console-native-composer", ConsoleComposerBar)
-
-        assert replacement is not composer
-        assert replacement.collapsed is True
-        assert replacement.draft_text() == "canonical session draft"
-        assert store.session_draft(store.active_session_id) == "canonical session draft"
-
-
-@pytest.mark.asyncio
-async def test_console_composer_defaults_expanded_and_toggles_idempotently():
-    host = _ready_console_host()
-
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        expanded = composer.query_one("#console-composer-expanded")
-        collapsed = composer.query_one("#console-composer-collapsed")
-
-        assert composer.collapsed is False
-        assert expanded.display is True
-        assert collapsed.display is False
-        assert composer.can_focus is True
-
-        composer.set_collapsed(True)
-        composer.set_collapsed(True)
-        await pilot.pause()
-
-        assert composer.collapsed is True
-        assert expanded.display is False
-        assert collapsed.display is True
-        assert composer.can_focus is False
-
-        composer.set_collapsed(False)
-        composer.set_collapsed(False)
-        await pilot.pause()
-
-        assert composer.collapsed is False
-        assert expanded.display is True
-        assert collapsed.display is False
-        assert composer.can_focus is True
 
 
 @pytest.mark.asyncio
@@ -932,12 +666,12 @@ async def test_console_composer_default_geometry_is_single_row():
 
         assert composer.region.height == 1
 
-        # task-17654: the draft cap is 8 rows; a huge draft pins the max
-        # and growth stays demand-driven — it returns to 1 as the draft
-        # shrinks.
+        # ADR-376 (F-02): standard viewport (>=35 rows) draft cap is 6 rows;
+        # a huge draft pins the max and growth stays demand-driven — it
+        # returns to 1 as the draft shrinks.
         composer.load_draft("x " * 1200)
         await pilot.pause()
-        assert composer.region.height == 8
+        assert composer.region.height == 6
 
         composer.load_draft("short")
         await pilot.pause()
@@ -946,11 +680,12 @@ async def test_console_composer_default_geometry_is_single_row():
 
 @pytest.mark.asyncio
 async def test_console_bottom_stack_single_separator_contract():
-    """task-17651: one border row between transcript text and the chips.
+    """task-17651 / ADR-376 (F-20): one border row between transcript and chips, zero composer margin.
 
     The workbench frame closes at the grid: the transcript widget and the
     region no longer draw their own bottom edges, and the composer carries
-    no border box at all — grid border, chips, 1-row composer, footer.
+    no border box and zero vertical margin — grid border, chips, 1-row
+    composer, footer.
     """
     app = _build_test_app()
     _configure_native_ready_console(app)
@@ -976,20 +711,14 @@ async def test_console_bottom_stack_single_separator_contract():
             transcript.region.y + transcript.region.height
             == region.region.y + region.region.height
         )
-        # Below the grid's closing border: chips, then ONE deliberate blank
-        # row on each side of the 1-row composer (task-17657/17659: the bar
-        # floats clear of the status row above and the footer below), footer.
+        # ADR-376 (F-20): below the grid's closing border: chips, then flush
+        # 1-row composer (margin: 0 top & bottom), then footer.
         assert chips.region.y == grid.region.y + grid.region.height
-        assert composer.region.y == chips.region.y + chips.region.height + 1
+        assert composer.styles.margin.top == 0
+        assert composer.styles.margin.bottom == 0
+        assert composer.region.y == chips.region.y + chips.region.height
         assert composer.region.height == 1
-        assert footer.region.y == composer.region.y + composer.region.height + 1
-        strips = host.screen._compositor.render_strips()
-        for gap_y in (
-            composer.region.y - 1,
-            composer.region.y + composer.region.height,
-        ):
-            gap_row = "".join(seg.text for seg in strips[gap_y])
-            assert not gap_row.strip(), (gap_y, repr(gap_row[:20]))
+        assert footer.region.y == composer.region.y + composer.region.height
 
 
 @pytest.mark.asyncio
@@ -1054,8 +783,6 @@ async def test_console_transcript_focus_marks_title_without_changing_collapsed_l
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         context_collapse = console.query_one("#console-context-rail-collapse", Button)
 
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
         context_collapse.focus()
         await pilot.pause()
 
@@ -1075,7 +802,6 @@ async def test_console_transcript_focus_marks_title_without_changing_collapsed_l
         await pilot.pause()
 
         assert host.focused is transcript
-        assert composer.collapsed is True
         assert region.styles.border_left[0] in ("", "none")
         assert region.styles.border_right[0] in ("", "none")
         assert region.styles.border_bottom[0] in ("", "none")
@@ -1103,7 +829,6 @@ async def test_console_transcript_focus_marks_title_without_changing_collapsed_l
         await pilot.pause()
 
         assert host.focused is not transcript
-        assert composer.collapsed is True
         assert region.styles.border_left[0] in ("", "none")
         assert region.styles.border_right[0] in ("", "none")
         assert region.styles.border_bottom[0] in ("", "none")
@@ -1122,301 +847,31 @@ async def test_console_transcript_focus_marks_title_without_changing_collapsed_l
 
 
 @pytest.mark.asyncio
-async def test_console_composer_geometry_is_bounded_then_exactly_one_row():
+async def test_console_composer_geometry_is_always_bounded():
     app = _ComposerGeometryApp()
 
     async with app.run_test(size=(140, 42)) as pilot:
         composer = app.query_one("#console-native-composer", ConsoleComposerBar)
 
-        # task-17651/17654: dense-form composer — 1-8 rows, no chrome.
-        assert 1 <= composer.region.height <= 8
-
+        # task-17651 / ADR-376 (F-02): dense-form composer — 1-6 rows standard, no chrome.
+        assert 1 <= composer.region.height <= 6
         composer.set_collapsed(True)
         await pilot.pause()
-
         assert composer.region.height == 1
-
-        composer.set_collapsed(False)
-        await pilot.pause()
-
-        assert 1 <= composer.region.height <= 8
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(140, 42), (100, 32)])
-async def test_expanded_composer_toggle_renders_full_approved_label(size):
+async def test_menu_button_renders_full_approved_label(size):
     app = _ComposerGeometryApp()
 
     async with app.run_test(size=size) as pilot:
         await pilot.pause()
-        collapse = app.query_one("#console-composer-collapse", Button)
+        menu = app.query_one("#console-composer-menu", Button)
 
-        _assert_full_button_label_fits(collapse, "Composer ▾")
-        # task-2154.14: 14 -> 12 ("Composer ▾" is exactly 10 cells + 2
-        # chrome); the 2 freed cells fund the labeled "Menu" button beside
-        # it, keeping the left cluster's total footprint unchanged.
-        assert collapse.region.width == 12
-        assert collapse.content_region.width == 10
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("size", [(140, 42), (100, 32)])
-async def test_collapsed_composer_toggle_renders_full_approved_label(size):
-    app = _ComposerGeometryApp(collapsed=True)
-
-    async with app.run_test(size=size) as pilot:
-        await pilot.pause()
-        composer = app.query_one("#console-native-composer", ConsoleComposerBar)
-        expand = composer.query_one("#console-composer-expand", Button)
-
-        _assert_full_button_label_fits(expand, "Expand ▴")
-        assert composer.region.height == 1
-        assert expand.region.width == 12
-        assert expand.content_region.width == 10
-
-
-@pytest.mark.asyncio
-async def test_console_composer_compact_geometry_keeps_status_and_expand_visible():
-    app = _ComposerGeometryApp(collapsed=True)
-
-    async with app.run_test(size=(100, 32)) as pilot:
-        await pilot.pause()
-        composer = app.query_one("#console-native-composer", ConsoleComposerBar)
-
-        assert composer.region.height == 1
-        assert composer.query_one("#console-composer-expand", Button).region.width > 0
-        assert (
-            composer.query_one(
-                "#console-composer-collapsed-status", Static
-            ).region.width
-            > 0
-        )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("size", [(140, 42), (100, 32)])
-async def test_console_responsive_collapsed_geometry_preserves_controls_and_rows(size):
-    app = _build_test_app()
-    _configure_native_ready_console(app)
-    host = _BundledConsoleGeometryHarness(app)
-
-    async with host.run_test(size=size) as pilot:
-        console = await _mounted_console(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
-        composer.load_draft("retained draft")
-        composer.set_pending_attachment_label("photo.png · 12 B")
-        await pilot.pause()
-        expanded_transcript_height = transcript.region.height
-
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
-        status = composer.query_one("#console-composer-collapsed-status", Static)
-        stop = composer.query_one("#console-collapsed-stop-generation", Button)
-        expand = composer.query_one("#console-composer-expand", Button)
-
-        assert composer.region.height == 1
-        # task-17651: the expanded composer is already 1 row for a 1-row
-        # draft, so collapse is a content swap, not a row-saving lever —
-        # the transcript must simply not shrink.
-        assert transcript.region.height >= expanded_transcript_height
-        assert "Draft retained" in str(status.renderable)
-        assert "Attachment retained" in str(status.renderable)
-        assert expand.region.right <= status.region.x
-        assert status.region.right <= composer.region.right
-
-        composer.sync_action_state(
-            has_draft=True,
-            run_active=True,
-            can_save_chatbook=False,
-        )
-        await pilot.pause()
-
-        assert composer.region.height == 1
-        assert stop.display is True
-        assert expand.region.right <= status.region.x
-        assert status.region.right <= stop.region.x
-        assert stop.region.right <= composer.region.right
-        assert stop.region.width == 8
-        assert expand.region.width == 12
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("draft", "attachment", "run_active", "expected"),
-    [
-        ("", None, False, "Composer hidden"),
-        (" ", None, False, "Composer hidden · Draft retained"),
-        (
-            "draft",
-            "photo.png · 12 B",
-            False,
-            "Composer hidden · Draft retained · Attachment retained",
-        ),
-        ("", None, True, "Composer hidden · Generating"),
-        (
-            "draft",
-            "photo.png · 12 B",
-            True,
-            "Composer hidden · Generating · Draft retained · Attachment retained",
-        ),
-    ],
-)
-async def test_console_collapsed_status_uses_presence_only(
-    draft: str,
-    attachment: str | None,
-    run_active: bool,
-    expected: str,
-):
-    host = _ComposerGeometryApp()
-
-    async with host.run_test(size=(140, 42)) as pilot:
-        composer = host.query_one("#console-native-composer", ConsoleComposerBar)
-        composer.load_draft(draft)
-        composer.set_pending_attachment_label(attachment)
-        composer.sync_action_state(
-            has_draft=bool(draft.strip()),
-            run_active=run_active,
-            can_save_chatbook=False,
-        )
-        composer.set_collapsed(True)
-        await pilot.pause()
-
-        status = composer.query_one("#console-composer-collapsed-status", Static)
-        assert str(status.renderable) == expected
-        stop = composer.query_one("#console-collapsed-stop-generation", Button)
-        assert stop.display is run_active
-        assert "photo.png" not in str(status.renderable)
-
-
-@pytest.mark.asyncio
-async def test_console_collapsed_status_sync_does_not_join_canonical_draft(
-    monkeypatch,
-):
-    host = _ready_console_host()
-
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        composer.load_draft("retained draft")
-        composer.set_collapsed(True)
-        await pilot.pause()
-
-        def _reject_draft_join(_composer: ConsoleComposerBar) -> str:
-            raise AssertionError("collapsed status must not materialize the draft")
-
-        monkeypatch.setattr(ConsoleComposerBar, "draft_text", _reject_draft_join)
-
-        composer.sync_action_state(
-            has_draft=True,
-            run_active=True,
-            can_save_chatbook=False,
-        )
-
-        status = composer.query_one("#console-composer-collapsed-status", Static)
-        assert str(status.renderable) == (
-            "Composer hidden · Generating · Draft retained"
-        )
-
-
-@pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
-async def test_console_composer_round_trip_preserves_editor_and_attachment_state():
-    from Tests.UI.test_console_mcp_approval import _wait_for_production_console_ready
-    from tldw_chatbook.Chat.attachment_core import PendingAttachment
-
-    host = _ready_console_host()
-
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _wait_for_production_console_ready(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        pasted_text = "preserved large paste " * 20
-
-        composer.insert_pasted_text(pasted_text)
-        composer.move_cursor_left()
-        store = console._ensure_console_chat_store()
-        store.set_pending_attachment(
-            store.active_session_id,
-            PendingAttachment(
-                "/tmp/photo.png", "photo.png", "image", "attachment", processed_size=12
-            ),
-        )
-        composer.set_pending_attachment_label("photo.png · 12 B")
-        before_caret_round_trip = (
-            composer.draft_text(),
-            composer.cursor_index,
-            composer.has_paste_segments(),
-            composer.has_full_draft_selection(),
-        )
-
-        composer.set_collapsed(True)
-        composer.set_collapsed(False)
-        await pilot.pause()
-
-        assert (
-            composer.draft_text(),
-            composer.cursor_index,
-            composer.has_paste_segments(),
-            composer.has_full_draft_selection(),
-        ) == before_caret_round_trip
-
-        assert composer.select_all_draft() is True
-        before_selection_round_trip = (
-            composer.cursor_index,
-            composer.has_full_draft_selection(),
-        )
-
-        composer.set_collapsed(True)
-        composer.set_collapsed(False)
-        await pilot.pause()
-
-        assert (
-            composer.cursor_index,
-            composer.has_full_draft_selection(),
-        ) == before_selection_round_trip
-        attachment = composer.query_one("#console-attachment-indicator", Static)
-        assert "photo.png · 12 B" in str(attachment.renderable)
-
-
-@pytest.mark.asyncio
-async def test_console_composer_collapse_preserves_pending_unfurl_segment():
-    host = _ready_console_host()
-
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        pasted_text = "pending unfurl paste " * 20
-
-        composer.insert_pasted_text(pasted_text)
-        await pilot.click("#console-command-visible-text")
-        await pilot.pause()
-        assert composer.has_pending_paste_confirmation() is True
-
-        composer.set_collapsed(True)
-        await pilot.pause()
-
-        assert composer.draft_text() == pasted_text
-        assert composer.has_paste_segments() is True
-        assert composer.has_pending_paste_confirmation() is True
-
-
-@pytest.mark.asyncio
-async def test_console_composer_collapse_pauses_cursor_timer_despite_lingering_focus():
-    host = _ready_console_host()
-
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        composer.focus()
-        await pilot.pause()
-        timer = composer._cursor_blink_timer
-        assert timer is not None
-        assert timer._active.is_set() is True
-
-        composer.set_collapsed(True)
-        composer._sync_cursor_blink_state()
-
-        assert timer._active.is_set() is False
+        _assert_full_button_label_fits(menu, "+ Menu")
+        assert menu.region.width == 8
+        assert menu.content_region.width == 8
 
 
 @pytest.mark.parametrize(
@@ -1424,19 +879,16 @@ async def test_console_composer_collapse_pauses_cursor_timer_despite_lingering_f
     (_SOURCE_STYLESHEET, _BUNDLED_STYLESHEET),
     ids=("source", "bundle"),
 )
-def test_console_composer_collapsed_styles_are_pinned(stylesheet: Path):
+def test_console_composer_retired_collapse_styles_stay_absent(stylesheet: Path):
     css = stylesheet.read_text(encoding="utf-8")
-    required = (
+    for retired in (
         "#console-native-composer.console-composer-collapsed",
         "#console-composer-collapsed-status",
         "#console-composer-expand",
-        "text-overflow: ellipsis",
-        "#console-composer-collapse {\n    width: 12;\n    min-width: 12;\n}",
-        "#console-composer-expand {\n    width: 12;\n    min-width: 12;\n}",
-    )
-
-    for token in required:
-        assert token in css
+        "#console-composer-collapse",
+        "#console-collapsed-stop-generation",
+    ):
+        assert re.search(rf"{re.escape(retired)}(?![A-Za-z0-9_-])", css) is None
 
 
 def test_console_composer_has_no_status_strip_selector_dependency():
@@ -1467,53 +919,44 @@ async def test_composer_bar_no_longer_owns_the_save_chatbook_button():
 
 
 @pytest.mark.asyncio
-async def test_composer_row_menu_left_of_draft_send_beside_draft_mic_gapped():
-    """Pin the requested composer row order and the Send/Mic buffer.
-
-    The Menu button sits left of the draft (right of Composer ▾) so overflow
-    actions live on the left button cluster; Send hugs the draft's right
-    edge; Mic follows Send across a >=2-cell empty gap so a press aimed at
-    one cannot land on the other. Stop's budgeted-but-hidden slot sits AFTER
-    Mic, so a run starting or stopping never shifts Send or Mic.
-    """
+async def test_composer_row_menu_left_of_draft_right_aligned_actions_and_morph_on_run():
+    """Pin ADR-210 Step 1 row order: [+ Menu] left, draft 1fr, right-aligned Send ↔ ■ Stop ▾."""
     app = _ComposerGeometryApp()
 
     async with app.run_test(size=(140, 42)) as pilot:
         await pilot.pause()
         composer = app.query_one("#console-native-composer", ConsoleComposerBar)
-        # TASK-2154.6: an empty draft shows the Send disabled-reason strip
-        # between the draft and Send (by design, borrowing 1fr cells) --
-        # probe with a draft present so the row-order assertions below
-        # measure the resting layout the way they always have.
         composer.load_draft("x")
         await pilot.pause()
-        collapse = app.query_one("#console-composer-collapse", Button)
+        assert list(app.query("#console-composer-collapse")) == []
         menu = app.query_one("#console-composer-menu", Button)
         draft = app.query_one("#console-command-visible-text", Static)
-        mic = app.query_one("#console-dictation", Button)
         send = app.query_one("#console-send-message", Button)
+        mic = app.query_one("#console-dictation", Button)
+        mic_trig = app.query_one("#console-dictation-menu-trigger", Button)
+        stop = app.query_one("#console-stop-generation", Button)
+        stop_trig = app.query_one("#console-stop-menu-trigger", Button)
+        redirect = app.query_one("#console-redirect-generation", Button)
 
-        assert collapse.region.right <= menu.region.x
         assert menu.region.right <= draft.region.x
-        # Send is adjacent to the draft (the draft keeps its 1-cell margin);
-        # a right-aligned actions row would park Stop's hidden 8-cell budget
-        # here instead.
         assert draft.region.right <= send.region.x
-        assert send.region.x - draft.region.right <= 2
-        # The anti-misclick buffer between Send and Mic.
-        assert mic.region.x - send.region.right >= 2
+        assert send.region.right < mic.region.x
+        assert mic.region.right == mic_trig.region.x
+        assert stop.display is False and stop_trig.display is False
+        assert redirect.display is False
 
-        composer = app.query_one("#console-native-composer", ConsoleComposerBar)
-        mic_x, send_x = mic.region.x, send.region.x
         composer.sync_action_state(
             has_draft=True,
             run_active=True,
+            stop_available=True,
             can_save_chatbook=False,
+            send_label="Queue",
         )
         await pilot.pause()
-        stop = app.query_one("#console-stop-generation", Button)
-        assert stop.display
-        # Stop appears in its budgeted slot right of Mic without moving
-        # Send or Mic.
-        assert mic.region.right <= stop.region.x
-        assert (mic.region.x, send.region.x) == (mic_x, send_x)
+        assert stop.display is True and stop_trig.display is True
+        assert stop.region.right == stop_trig.region.x
+        assert redirect.display is True
+        assert send.region.right < redirect.region.x
+        assert redirect.region.right < stop.region.x
+        assert stop_trig.region.right < mic.region.x
+        assert mic_trig.region.right <= composer.region.right

@@ -41,7 +41,9 @@ from tldw_chatbook.Chat.console_display_state import (
     SEND_LABEL_SENDING,
     ConsoleBlockedReason,
     console_blocked_reason,
+    format_console_reason_chrome,
 )
+from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
 from tldw_chatbook.Chat.console_prompt_queue import (
     MAX_CONSOLE_QUEUE_ENTRIES,
     PromptQueueEntryPhase,
@@ -262,7 +264,9 @@ def derive_prompt_queue_presentation(
     elif queue_owned and count >= MAX_CONSOLE_QUEUE_ENTRIES:
         send_label = "Queue full"
         send_enabled = False
-        send_tooltip = QUEUE_REASON_FULL
+        send_tooltip = format_console_reason_chrome(
+            QUEUE_REASON_FULL, dash=resolve_glyph("—")
+        )
     elif queue_owned:
         send_label = "Queue"
         send_enabled = True

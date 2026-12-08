@@ -7,8 +7,13 @@ from .console_assistant_turn import (
     ConsoleAssistantTurnWidget,
 )
 from .console_control_bar import ConsoleControlBar
+from .console_action_popover import (
+    ConsoleActionPopover,
+    ConsoleStatusOverflowPopover,
+    ConsoleStopPopover,
+    ConsoleVoicePopover,
+)
 from .console_character_context import ConsoleCharacterContext
-from .console_speech_controls import ConsoleSpeechControls
 from .console_context_controls import (
     ConsoleContextControlState,
     build_console_context_control_state,
@@ -18,28 +23,13 @@ from .console_composer_bar import (
     ConsoleComposerUndoHistory,
     ConsoleDraftStash,
 )
+from .console_command_drawer import ConsoleCommandDrawer
 from .console_command_popup import ConsoleCommandPopup
 from .console_background_effect import ConsoleBackgroundEffect, ConsoleTranscriptSurface
 from .console_bounded_section import ConsoleBoundedSection
 from .console_inspector_ownership import (
     InspectorOwnershipPolicy,
     UnownedInspectorContentError,
-)
-from .console_citation_sources_modal import (
-    ConsoleCitationSourceRow,
-    ConsoleCitationSourcesModal,
-    build_console_citation_source_rows,
-)
-from .console_edit_message_modal import (
-    ConsoleEditMessageModal,
-    ConsoleEditResult,
-    ConsoleEditThinkingModal,
-    ConsoleThinkingEditResult,
-)
-from .console_fork_chat_modal import (
-    ConsoleForkChatModal,
-    ConsoleForkDialogSummary,
-    ConsoleForkSubmitResult,
 )
 from .console_message_more_menu import (
     ConsoleMessageMoreMenu,
@@ -59,7 +49,6 @@ from .console_project_instructions import (
 from .console_retrieval_scope_row import ConsoleRetrievalScopeRow
 from .console_run_inspector import ConsoleRunInspector
 from .console_send_authority_summary import ConsoleSendAuthoritySummary
-from .console_save_as_modal import ConsoleSaveAsModal
 from .console_session_surface import ConsoleSessionSurface
 from .console_setup_modal import ConsoleSetupModal
 from .console_settings_summary import ConsoleSettingsSummary
@@ -67,7 +56,7 @@ from .console_staged_context import (
     ConsoleStagedContextTray,
     ConsoleStagedSourceOpenRequested,
 )
-from .console_staged_evidence_strip import ConsoleStagedEvidenceStrip
+from .console_deck_tray import ConsoleDeckTray
 from .console_terminal_messages import (
     ConsoleTerminalActionRequested,
     ConsoleTerminalInputRequested,
@@ -87,14 +76,51 @@ from .console_workspace_tree import (
     WorkspaceTreeStarRequested,
     WorkspaceTreeWorkspaceSelected,
 )
-from .console_workspace_switcher_modal import (
-    ConsoleWorkspaceRenameModal,
-    ConsoleWorkspaceSwitcherModal,
-)
 
 
 def __getattr__(name: str):
     """Load deferred Console widgets when their public export is first used."""
+    if name == "ConsoleSpeechControls":
+        from .console_speech_controls import ConsoleSpeechControls
+
+        return ConsoleSpeechControls
+    if name == "ConsoleStagedEvidenceStrip":
+        from .console_staged_evidence_strip import ConsoleStagedEvidenceStrip
+
+        return ConsoleStagedEvidenceStrip
+    if name in {
+        "ConsoleCitationSourceRow",
+        "ConsoleCitationSourcesModal",
+        "build_console_citation_source_rows",
+    }:
+        from . import console_citation_sources_modal
+
+        return getattr(console_citation_sources_modal, name)
+    if name in {
+        "ConsoleEditMessageModal",
+        "ConsoleEditResult",
+        "ConsoleEditThinkingModal",
+        "ConsoleThinkingEditResult",
+    }:
+        from . import console_edit_message_modal
+
+        return getattr(console_edit_message_modal, name)
+    if name in {
+        "ConsoleForkChatModal",
+        "ConsoleForkDialogSummary",
+        "ConsoleForkSubmitResult",
+    }:
+        from . import console_fork_chat_modal
+
+        return getattr(console_fork_chat_modal, name)
+    if name == "ConsoleSaveAsModal":
+        from .console_save_as_modal import ConsoleSaveAsModal
+
+        return ConsoleSaveAsModal
+    if name in {"ConsoleWorkspaceRenameModal", "ConsoleWorkspaceSwitcherModal"}:
+        from . import console_workspace_switcher_modal
+
+        return getattr(console_workspace_switcher_modal, name)
     if name == "ConsolePromptsModal":
         from .console_prompts_modal import ConsolePromptsModal
 
@@ -144,12 +170,17 @@ __all__ = [
     "ConsoleComposerBar",
     "ConsoleComposerUndoHistory",
     "ConsoleDraftStash",
+    "ConsoleCommandDrawer",
     "ConsoleCommandPopup",
     "ConsoleBackgroundEffect",
     "ConsoleBoundedSection",
     "ConsoleCitationSourceRow",
     "ConsoleCitationSourcesModal",
     "ConsoleControlBar",
+    "ConsoleActionPopover",
+    "ConsoleStatusOverflowPopover",
+    "ConsoleStopPopover",
+    "ConsoleVoicePopover",
     "ConsoleCharacterContext",
     "ConsoleSpeechControls",
     "ConsoleContextControlState",
@@ -181,6 +212,7 @@ __all__ = [
     "ConsoleStagedContextTray",
     "ConsoleStagedSourceOpenRequested",
     "ConsoleStagedEvidenceStrip",
+    "ConsoleDeckTray",
     "ConsoleTerminalActionRequested",
     "ConsoleTerminalInputRequested",
     "ConsoleTerminalSessionModal",

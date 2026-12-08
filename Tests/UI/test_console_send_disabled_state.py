@@ -27,6 +27,7 @@ from textual.widgets import Button, Static
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import attach_chachanotes_db
+from Tests.UI.pump_probe import console_attach_ended
 from Tests.UI.test_console_command_composer import _spy_submit_draft
 from Tests.UI.test_console_dictation import _mounted_console, _ready_host
 from Tests.UI.test_console_native_chat_flow import (
@@ -71,12 +72,12 @@ def test_disabled_reason_helper_covers_run_blocked_state():
             )
             == "Send blocked — wait for the active run to finish"
         )
-    # Not blocked at all: the empty-draft guidance still applies.
+    # Not blocked at all: idle empty-draft nag is retired (ADR-210 Step 1).
     assert (
         build_console_disabled_reason(
             action_id="send", has_draft=False, send_blocked=False
         )
-        == "Send disabled: type a message"
+        == ""
     )
 
 
@@ -85,25 +86,7 @@ def test_disabled_reason_helper_covers_run_blocked_state():
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_empty_draft_disables_send_with_visible_idle_reason(request):
-    _app, host = _ready_host()
-    async with host.run_test(size=(140, 42)) as pilot:
-        console = await _mounted_console(host, pilot)
-        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
-        send_button = composer.query_one("#console-send-message", Button)
-        reason = composer.query_one("#console-send-disabled-reason", Static)
-
-        await _wait_for_condition(pilot, lambda: reason.styles.display == "block")
-
-        assert send_button.disabled is True
-        assert reason.renderable.plain == "Send disabled: type a message"
-        assert reason.has_class("console-send-disabled-reason-idle")
-        assert send_button.tooltip == "Type a message to send."
-
-
-@pytest.mark.asyncio
-@private_profile_test
-async def test_typing_enables_send_and_clears_reason_immediately(request):
+async def test_empty_draft_disables_send_without_idle_reason_nag(request):
     _app, host = _ready_host()
     async with host.run_test(size=(140, 42)) as pilot:
         console = await _mounted_console(host, pilot)
@@ -113,22 +96,38 @@ async def test_typing_enables_send_and_clears_reason_immediately(request):
 
         await _wait_for_condition(pilot, lambda: send_button.disabled is True)
 
-        # AC#3: the very first character clears the disabled state and the
-        # reason synchronously -- no waiting for the 0.2s UI-sync tick.
+        assert send_button.disabled is True
+        assert reason.display is False
+        assert send_button.tooltip == "Type a message to send."
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_typing_enables_send_and_keeps_width_stable(request):
+    _app, host = _ready_host()
+    async with host.run_test(size=(140, 42)) as pilot:
+        console = await _mounted_console(host, pilot)
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        send_button = composer.query_one("#console-send-message", Button)
+        reason = composer.query_one("#console-send-disabled-reason", Static)
+
+        await _wait_for_condition(pilot, lambda: send_button.disabled is True)
+
+        # AC#3: the very first character clears the disabled state
+        # synchronously -- no waiting for the 0.2s UI-sync tick.
         composer.insert_text("h")
         assert send_button.disabled is False
         assert reason.styles.display == "none"
-        assert send_button.label.plain == "Send | $"
-        # TASK-23018: typing advertises the price with the label suffix; the
-        # estimate itself is derived when the pointer reaches Send.
+        assert send_button.label.plain == "Send"
+        # ADR-210 Step 1: price estimate lives on hover tooltip / status chips,
+        # never widening the Send button label with "| $".
         await pilot.hover("#console-send-message")
         assert str(send_button.tooltip).startswith("Next request:")
 
-        # Deleting back to empty restores both, again synchronously.
+        # Deleting back to empty disables Send cleanly without an inline idle nag.
         composer.delete_left()
         assert send_button.disabled is True
-        assert reason.styles.display == "block"
-        assert reason.renderable.plain == "Send disabled: type a message"
+        assert reason.styles.display == "none"
 
 
 @pytest.mark.asyncio
@@ -178,21 +177,30 @@ async def test_setup_block_shows_reason_and_clears_when_unblocked(request, monke
 
         assert send_button.disabled is False
         assert reason.styles.display == "none"
-        assert send_button.label.plain == "Send | $"
-        # TASK-23018: see above -- the price lands on the pointer, not the key.
+        assert send_button.label.plain == "Send"
+        # ADR-210 Step 1: price estimate lives on hover tooltip / status chips.
         await pilot.hover("#console-send-message")
         assert str(send_button.tooltip).startswith("Next request:")
 
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_active_run_block_shows_wait_reason(request):
+async def test_active_run_block_shows_wait_reason(request, monkeypatch):
     _app, host = _ready_host()
-    async with host.run_test(size=(140, 42)) as pilot:
+    # Active runs show Queue + Redirect + Stop + Dictate inline, so protecting the
+    # 55% draft floor yields legible inline reason width starting around 146 cols.
+    async with host.run_test(size=(160, 42)) as pilot:
         console = await _mounted_console(host, pilot)
+        await console_attach_ended(console)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         send_button = composer.query_one("#console-send-message", Button)
         reason = composer.query_one("#console-send-disabled-reason", Static)
+
+        # Keep background screen sync ticks from overwriting this direct
+        # widget-level `composer.sync_action_state(...)` projection mid-pause.
+        monkeypatch.setattr(
+            console, "_sync_console_composer_action_state", lambda *_a, **_kw: None
+        )
 
         composer.load_draft("queued behind the run")
         composer.sync_action_state(
@@ -231,19 +239,38 @@ async def test_active_run_block_shows_wait_reason(request):
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_reason_strip_never_adds_height_to_the_composer_row(request):
+async def test_reason_strip_never_adds_height_to_the_composer_row(request, monkeypatch):
+    from tldw_chatbook.Chat.console_display_state import ConsoleBlockedReason
+
     _app, host = _ready_host()
     async with host.run_test(size=(140, 42)) as pilot:
         console = await _mounted_console(host, pilot)
+        await console_attach_ended(console)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         reason = composer.query_one("#console-send-disabled-reason", Static)
         send_button = composer.query_one("#console-send-message", Button)
         expanded = composer.query_one("#console-composer-expanded")
 
+        # Keep background screen sync ticks from overwriting this direct
+        # widget-level `composer.sync_action_state(...)` projection mid-pause.
+        monkeypatch.setattr(
+            console, "_sync_console_composer_action_state", lambda *_a, **_kw: None
+        )
+
+        composer.sync_action_state(
+            has_draft=False,
+            run_active=False,
+            can_save_chatbook=False,
+            send_blocked=True,
+            setup_blocked_reason=ConsoleBlockedReason(
+                "Choose a model in Console Settings before sending.",
+                code="model_missing",
+            ),
+        )
         await _wait_for_condition(pilot, lambda: reason.styles.display == "block")
         await pilot.pause(0.2)
 
-        # One-row composer, reason visible: the strip shares the Send row.
+        # One-row composer, blocked reason visible: the strip shares the Send row.
         assert expanded.region.height == 1
         assert reason.region.height <= 1
         assert reason.region.y == send_button.region.y

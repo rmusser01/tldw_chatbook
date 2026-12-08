@@ -108,7 +108,7 @@ async def test_idle_collapses_a_chip_that_was_showing():
     would pass even if `set_voice_status` were a no-op.
     """
     app = ComposerApp()
-    async with app.run_test(size=VOICE_COPY_SIZE) as pilot:
+    async with app.run_test(size=(120, 24)) as pilot:
         composer = app.query_one(ConsoleComposerBar)
         composer.set_voice_status(STATE_LISTENING, partial="hello", elapsed_seconds=1)
         await pilot.pause()
@@ -119,14 +119,15 @@ async def test_idle_collapses_a_chip_that_was_showing():
         composer.set_voice_status(STATE_IDLE)
         await pilot.pause()
 
-        assert chip.styles.width.value == 0
+        assert chip.has_class("w-0") and chip.region.width == 0
+        assert chip.display is False
         assert _painted(chip) == ""
 
 
 @pytest.mark.asyncio
 async def test_chip_is_actually_visible_while_listening():
     app = ComposerApp()
-    async with app.run_test(size=VOICE_COPY_SIZE) as pilot:
+    async with app.run_test(size=(140, 24)) as pilot:
         composer = app.query_one(ConsoleComposerBar)
         composer.set_voice_status(
             STATE_LISTENING, partial="and compare them to", elapsed_seconds=7
@@ -150,7 +151,7 @@ async def test_whisper_bracket_tokens_render_literally():
     the string *before* parsing, and passed with no fix in place at all.
     """
     app = ComposerApp()
-    async with app.run_test(size=VOICE_COPY_SIZE) as pilot:
+    async with app.run_test(size=(145, 24)) as pilot:
         composer = app.query_one(ConsoleComposerBar)
         composer.set_voice_status(
             STATE_LISTENING, partial="[BLANK_AUDIO] [Music] hi", elapsed_seconds=3
@@ -172,7 +173,7 @@ async def test_a_bracketed_path_in_a_partial_does_not_blank_the_chip():
     a chip that raises instead of rendering.
     """
     app = ComposerApp()
-    async with app.run_test(size=VOICE_COPY_SIZE) as pilot:
+    async with app.run_test(size=(120, 24)) as pilot:
         composer = app.query_one(ConsoleComposerBar)
         composer.set_voice_status(
             STATE_LISTENING, partial="[/tmp/x] ok", elapsed_seconds=3
@@ -187,7 +188,9 @@ async def test_a_bracketed_path_in_a_partial_does_not_blank_the_chip():
 @pytest.mark.asyncio
 async def test_narrow_terminal_hides_chip_below_legible_budget_without_changing_draft():
     app = ComposerApp()
-    async with app.run_test(size=(30, 12)) as pilot:
+    # At 100 cols in ComposerApp, budget is 15 (room=6 <= 8): chip drops partial
+    # while keeping "◉ 0:03" and protecting the 55% draft floor; at 80 cols chip hides.
+    async with app.run_test(size=(100, 24)) as pilot:
         composer = app.query_one(ConsoleComposerBar)
         composer.load_draft("retained draft")
         composer.set_voice_status(
@@ -196,10 +199,18 @@ async def test_narrow_terminal_hides_chip_below_legible_budget_without_changing_
         await pilot.pause()
         chip = composer.query_one("#console-voice-status", Static)
         assert "very long partial" not in _painted(chip)
+        assert "◉" in _painted(chip)
+
+        await pilot.resize_terminal(80, 24)
+        await pilot.pause()
         assert not _visible(chip)
         assert chip.region.area == 0
         assert composer._voice_chip_last_width == 0
         assert composer.draft_text() == "retained draft"
+
+        await pilot.resize_terminal(80, 24)
+        await pilot.pause()
+        assert not _visible(chip)
 
 
 @pytest.mark.asyncio
@@ -211,12 +222,11 @@ async def test_the_transcribing_label_truncates_from_the_right_not_the_left():
     the START of the label and puts the ellipsis at the cut, so "Transcr"
     (the readable, identifying part) must survive, never "scribing".
 
-    The former 44-column case now correctly hides the chip under the shared
-    draft-floor budget. At 108 columns the live remaining chip budget reaches
-    the original 9..14-character truncation branch without bypassing that floor.
+    Terminal width 112 in ComposerApp lands the chip budget at 21 and `room` at
+    12 cells -- squarely inside the buggy 9..14 window under ADR-376 55% floor.
     """
     app = ComposerApp()
-    async with app.run_test(size=(108, 12)) as pilot:
+    async with app.run_test(size=(112, 24)) as pilot:
         composer = app.query_one(ConsoleComposerBar)
         composer.set_voice_status(
             STATE_LISTENING, elapsed_seconds=7, segment_transcribing=True
@@ -237,7 +247,7 @@ async def test_the_transcribing_label_truncates_from_the_right_not_the_left():
 @pytest.mark.asyncio
 async def test_preparing_and_error_states_render_their_message():
     app = ComposerApp()
-    async with app.run_test(size=VOICE_COPY_SIZE) as pilot:
+    async with app.run_test(size=(120, 24)) as pilot:
         composer = app.query_one(ConsoleComposerBar)
         composer.set_voice_status(STATE_PREPARING, message="Loading model…")
         await pilot.pause()
@@ -253,12 +263,12 @@ async def test_preparing_and_error_states_render_their_message():
 async def test_busy_dictation_copy_uses_the_existing_chip_and_clears_at_idle():
     app = ProductionCssComposerApp()
     async with app.run_test(size=(80, 12)) as pilot:
+        await pilot.pause()
         composer = app.query_one(ConsoleComposerBar)
         message = "Local transcription busy — dictation will run next."
         presentation = [
             composer.query_one(selector)
             for selector in (
-                "#console-composer-collapse",
                 "#console-composer-menu",
                 "#console-command-visible-text",
                 "#console-send-disabled-reason",
@@ -269,18 +279,19 @@ async def test_busy_dictation_copy_uses_the_existing_chip_and_clears_at_idle():
         idle_action_width = actions.region.width
         idle_mic_width = mic.region.width
         visibility_before = tuple(_visible(widget) for widget in presentation)
-        assert all(visibility_before[:3])
+        assert all(visibility_before[:2])
 
         composer.sync_dictation_state("starting")
         composer.set_voice_preparing_message(message)
         await pilot.pause()
         chip = composer.query_one("#console-voice-status", Static)
 
-        assert "Local transcription busy — queued." in _painted(chip)
+        # Under ADR-210 Step 1 (idle right cluster=14), full busy copy now fits at 80 cols.
+        assert message in _painted(chip)
         assert str(chip.tooltip) == message
         assert _visible(chip)
         assert all(not _visible(widget) for widget in presentation)
-        assert idle_action_width == 33
+        assert idle_action_width == 14
         assert actions.region.width == idle_action_width
         assert mic.region.width == idle_mic_width
         assert actions.region.right <= composer.region.right <= app.size.width
@@ -291,12 +302,18 @@ async def test_busy_dictation_copy_uses_the_existing_chip_and_clears_at_idle():
         # An ordinary control-bar refresh must not erase the busy status.
         composer.sync_dictation_state("starting")
         await pilot.pause()
-        assert "Local transcription busy — queued." in _painted(chip)
+        assert message in _painted(chip)
         assert str(chip.tooltip) == message
+
+        # Narrowing further (60 cols) triggers the compact "queued." fallback cleanly.
+        await pilot.resize_terminal(60, 12)
+        await pilot.pause()
+        assert "Local transcription busy — queued." in _painted(chip)
 
         composer.sync_dictation_state("idle")
         await pilot.pause()
-        assert chip.styles.width.value == 0
+        assert chip.has_class("w-0") and chip.region.width == 0
+        assert chip.display is False
         assert _painted(chip) == ""
         assert tuple(_visible(widget) for widget in presentation) == visibility_before
 
@@ -314,7 +331,6 @@ async def test_busy_presentation_preserves_draft_and_caret_then_restores_recordi
         controls = [
             composer.query_one(selector)
             for selector in (
-                "#console-composer-collapse",
                 "#console-composer-menu",
                 "#console-command-visible-text",
             )
@@ -346,16 +362,25 @@ async def test_busy_presentation_suppresses_and_restores_staged_attachment():
     async with app.run_test(size=(80, 12)) as pilot:
         composer = app.query_one(ConsoleComposerBar)
         indicator = composer.query_one("#console-attachment-indicator", Static)
-        clear_button = composer.query_one("#console-clear-attachment")
+        draft = composer.query_one("#console-command-visible-text", Static)
         actions = composer.query_one("#console-composer-actions")
+        # ADR-376 Task 6 retired bulk #console-clear-attachment from the composer action bar.
+        assert list(composer.query("#console-clear-attachment")) == []
 
+        # ADR-376 Interim F-01: at 80 cols the inline attachment chip yields to
+        # preserve the draft floor.
         composer.set_pending_attachment_label("2 files", count=2, total=5)
+        await pilot.pause()
+        assert not _visible(indicator)
+        assert draft.content_region.width >= 32
+        assert actions.region.width == 14
+
+        # Widening to >=120 cols restores the standalone inline attachment indicator cleanly.
+        await pilot.resize_terminal(120, 12)
         await pilot.pause()
         assert "2 files" in _painted(indicator)
         assert _visible(indicator)
-        assert _visible(clear_button)
-        assert str(clear_button.tooltip) == "Remove all 2 pending attachments."
-        assert actions.region.width == 37
+        assert actions.region.width == 18
 
         composer.set_voice_status(
             STATE_PREPARING,
@@ -367,33 +392,27 @@ async def test_busy_presentation_suppresses_and_restores_staged_attachment():
         await pilot.pause()
 
         assert not _visible(indicator)
-        assert not _visible(clear_button)
-        assert actions.region.width == 33
+        assert actions.region.width == 18
         assert "2 files" in str(indicator.renderable)
-        assert str(clear_button.tooltip) == "Remove all 2 pending attachments."
 
         expanded = composer.query_one("#console-composer-expanded")
-        collapsed = composer.query_one("#console-composer-collapsed")
+        assert list(composer.query("#console-composer-collapsed")) == []
         composer.set_collapsed(True)
         composer.set_pending_attachment_label("2 files", count=2, total=5)
-        assert not expanded.display
-        assert collapsed.display
-        composer.set_collapsed(False)
+        assert expanded.display is True
+        assert composer.collapsed is False
 
         composer.set_voice_status(STATE_LISTENING, elapsed_seconds=0)
         await pilot.pause()
 
         assert "2 files" in _painted(indicator)
         assert _visible(indicator)
-        assert _visible(clear_button)
-        assert str(clear_button.tooltip) == "Remove all 2 pending attachments."
-        assert actions.region.width == 37
+        assert actions.region.width == 18
 
         composer.set_pending_attachment_label(None)
         await pilot.pause()
         assert not _visible(indicator)
-        assert not _visible(clear_button)
-        assert actions.region.width == 33
+        assert actions.region.width == 18
 
 
 @pytest.mark.asyncio
@@ -422,7 +441,7 @@ async def test_production_css_busy_status_stays_meaningful_at_narrow_width():
 @pytest.mark.asyncio
 async def test_production_css_ordinary_voice_states_restore_normal_padding():
     app = ProductionCssComposerApp()
-    async with app.run_test(size=VOICE_COPY_SIZE) as pilot:
+    async with app.run_test(size=(160, 12)) as pilot:
         composer = app.query_one(ConsoleComposerBar)
         chip = composer.query_one("#console-voice-status", Static)
 
@@ -504,7 +523,7 @@ async def test_the_mic_tooltips_claim_nothing_the_backend_no_longer_does():
 
 @pytest.mark.asyncio
 async def test_there_is_exactly_one_microphone_button():
-    """The composer ships #console-dictation; this feature must not add a second."""
+    """The composer ships one #console-dictation button plus its split trigger."""
     from textual.widgets import Button
 
     app = ComposerApp()
@@ -513,10 +532,17 @@ async def test_there_is_exactly_one_microphone_button():
         mic_like = [
             button
             for button in composer.query(Button)
-            if "mic" in str(button.label).lower() or "dictat" in (button.id or "")
+            if (
+                "mic" in str(button.label).lower()
+                or "dictat" in (button.id or "")
+            )
+            and not button.has_class("console-split-trigger")
         ]
         assert len(mic_like) == 1
         assert mic_like[0].id == "console-dictation"
+        assert composer.query_one("#console-dictation-menu-trigger").has_class(
+            "console-split-trigger"
+        )
         assert not composer.query("#console-voice-toggle")
 
 
@@ -529,7 +555,7 @@ async def test_chip_mirrors_the_shipping_dictation_states():
     asserts the voice-status chip mirrors it end to end.
     """
     app = ComposerApp()
-    async with app.run_test(size=VOICE_COPY_SIZE) as pilot:
+    async with app.run_test(size=(120, 24)) as pilot:
         composer = app.query_one(ConsoleComposerBar)
         chip = composer.query_one("#console-voice-status", Static)
 
@@ -548,5 +574,6 @@ async def test_chip_mirrors_the_shipping_dictation_states():
 
         composer.sync_dictation_state("idle")
         await pilot.pause()
-        assert chip.styles.width.value == 0
+        assert chip.has_class("w-0") and chip.region.width == 0
+        assert chip.display is False
         assert _painted(chip) == ""

@@ -135,11 +135,7 @@ def _composer(console: ChatScreen):
 
 
 async def _chips_show(console: ChatScreen, pilot, provider: str, model: str) -> None:
-    """AC#9: the status line names the applied pair (it refreshes on the tick).
-
-    TASK-35160: the provider/model chips are the line's "provider"/"model"
-    segments; the seam reads back exactly their rendered text.
-    """
+    """AC#9 + ADR-376 Task 8: the status line names `<provider>/<model>` on Slot 2."""
 
     def segment(name: str) -> str:
         return console.query_one(
@@ -147,13 +143,11 @@ async def _chips_show(console: ChatScreen, pilot, provider: str, model: str) -> 
         ).segment_text(name)
 
     for _ in range(100):
-        if provider in segment("provider") and model in segment("model"):
+        merged = segment("model")
+        if provider in merged and model in merged:
             return
         await pilot.pause(0.05)
-    raise AssertionError(
-        f"status line still shows {segment('provider')!r} "
-        f"/ {segment('model')!r}"
-    )
+    raise AssertionError(f"status line still shows {segment('model')!r}")
 
 
 @pytest.mark.asyncio

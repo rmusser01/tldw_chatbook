@@ -63,6 +63,51 @@ FALLBACK_ACTIONS = (
 )
 
 
+AUTO_SPEAK_SWITCH_TOOLTIP = (
+    "Speak new assistant replies in this conversation (per-conversation, "
+    "consent-gated). While Hands-free is on, that mode speaks replies."
+)
+HANDS_FREE_SWITCH_TOOLTIP = (
+    "Voice conversation loop: speak, auto-send after a pause, hear the "
+    "reply (Ctrl+Shift+H). Type to interrupt a spoken reply; Esc exits."
+)
+HANDS_FREE_STARTING_TOOLTIP = (
+    "Hands-free is starting: the speech model is loading. Press Enter or Esc "
+    "to cancel."
+)
+
+STATE_OFF = "Off"
+STATE_ON = "On"
+STATE_PAUSED = "Paused"
+STATE_STARTING = "Starting…"
+
+
+class ConsoleHandsFreeToggleRequested(Message):
+    """User requested a visible Hands-free state change."""
+
+    def __init__(self, enabled: bool) -> None:
+        """Initialize the request.
+
+        Args:
+            enabled: Requested Hands-free state.
+        """
+        super().__init__()
+        self.enabled = enabled
+
+
+class ConsoleAutoSpeakChanged(Message):
+    """User requested a durable Speak replies state change."""
+
+    def __init__(self, enabled: bool) -> None:
+        """Initialize the request.
+
+        Args:
+            enabled: Requested automatic-reply-speech state.
+        """
+        super().__init__()
+        self.enabled = enabled
+
+
 class ConsoleAutoSpeakResumeRequested(Message):
     """User requested resume after an automatic speech failure."""
 
