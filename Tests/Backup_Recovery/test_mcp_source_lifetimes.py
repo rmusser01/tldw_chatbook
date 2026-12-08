@@ -885,3 +885,47 @@ def test_replacing_public_raw_scope_rejects_console_owned_load(mcp_sources, monk
     assert permission_store._console_owned_load_current(source, captured)
     monkeypatch.setattr(raw, "scope", lambda *args, **kwargs: raw.scope(*args, **kwargs))
     assert not permission_store._console_owned_load_current(source, captured)
+
+
+def test_mutating_console_permission_load_guards_code_in_place_rejects_console_owned_load(
+    mcp_sources,
+):
+    from tldw_chatbook.Backup_Recovery import raw_participants as raw
+    from tldw_chatbook.MCP import permission_store
+
+    source = mcp_sources[3]
+    captured = permission_store._capture_console_owned_load(source)
+    assert captured is not None
+    assert permission_store._console_owned_load_current(source, captured)
+
+    def forged_guards():
+        return ()
+
+    original_code = raw.console_permission_load_guards.__code__
+    raw.console_permission_load_guards.__code__ = forged_guards.__code__
+    try:
+        assert not permission_store._console_owned_load_current(source, captured)
+    finally:
+        raw.console_permission_load_guards.__code__ = original_code
+
+
+def test_mutating_raw_current_operation_code_in_place_rejects_console_owned_load(
+    mcp_sources,
+):
+    from tldw_chatbook.Backup_Recovery import raw_participants as raw
+    from tldw_chatbook.MCP import permission_store
+
+    source = mcp_sources[3]
+    captured = permission_store._capture_console_owned_load(source)
+    assert captured is not None
+    assert permission_store._console_owned_load_current(source, captured)
+
+    def forged_current_operation():
+        return None
+
+    original_code = raw.current_operation.__code__
+    raw.current_operation.__code__ = forged_current_operation.__code__
+    try:
+        assert not permission_store._console_owned_load_current(source, captured)
+    finally:
+        raw.current_operation.__code__ = original_code

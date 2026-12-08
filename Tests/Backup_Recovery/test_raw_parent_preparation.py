@@ -875,3 +875,37 @@ def test_final_parent_identity_read_refuses_late_real_lease_revocation(
         ]
     )
     assert len(refusals) == 1 and not delivered
+
+
+def test_mutating_raw_current_operation_code_in_place_rejects_prepared_parent_walk(
+    configured_source,
+):
+    """Mutating ``raw.current_operation.__code__`` in place fails parent-walk provenance."""
+    selected = configured_source._get_effective_config_path()
+    with raw.scope(configured_source, "config", writing=True) as operation:
+        with private._prepared_parent_walk(selected, None, None) as (
+            open_dir,
+            _close_dir,
+            _finish,
+        ):
+            assert open_dir is not None
+
+            def forged_current_operation():
+                return getattr(_local, "operation", None)  # noqa: F821
+
+            original_code = raw.current_operation.__code__
+            raw.current_operation.__code__ = forged_current_operation.__code__
+            try:
+                with pytest.raises(
+                    bootstrap.RecoveryRequired,
+                    match="raw_operation_provenance_invalid",
+                ):
+                    fd = open_dir(
+                        str(selected.parent),
+                        raw.os.O_RDONLY
+                        | getattr(raw.os, "O_DIRECTORY", 0)
+                        | getattr(raw.os, "O_NOFOLLOW", 0),
+                    )
+                    raw.os.close(fd)
+            finally:
+                raw.current_operation.__code__ = original_code

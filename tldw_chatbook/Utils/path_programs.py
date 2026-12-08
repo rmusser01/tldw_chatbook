@@ -5,10 +5,11 @@ it puts the current directory in front of every search, also when it is given an
 explicit ``path=``, unless the environment variable
 ``NoDefaultCurrentDirectoryInExePath`` is set, and Windows does not set it for the
 app. On every system it accepts relative and empty ``PATH`` entries, which mean
-the current directory again. The app never changes its own current directory, so
-that directory is the folder it was launched from, normally the project an agent
-works in. Making the answer absolute (``os.path.abspath``, ``Path.resolve``)
-only gives the planted file's full path.
+the current directory again. The app process's current directory is the folder
+it was launched from (or, for a profile launch via
+``Backup_Recovery.isolated_restore.select_profile``, the profile config's
+folder), normally a folder an agent can write to. Making the answer absolute
+(``os.path.abspath``, ``Path.resolve``) only gives the planted file's full path.
 
 Measured on Windows 10, Python 3.12.10, on 2026-11-29 with harmless stand-ins
 (TASK-43260): with a copy of ``whoami.exe`` saved as ``git.exe`` in the current

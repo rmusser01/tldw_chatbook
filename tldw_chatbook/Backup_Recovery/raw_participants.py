@@ -1562,7 +1562,12 @@ def service_file(source, mode):
 
 
 def unlink(operation: _RawOperation, path: Path) -> None:
-    """Delete only an admitted regular entry whose observed identity still holds."""
+    """Delete only an admitted regular entry whose observed identity still holds.
+
+    Args:
+        operation: Active raw operation returned by ``scope`` or ``service_file``.
+        path: Admitted regular file path to delete within ``operation``.
+    """
     state = check(operation, path, writing=True)
     path = lexical_path(path)
     parent = state.pins.get(path.parent)
@@ -1804,17 +1809,19 @@ _CONSOLE_PERMISSION_LOAD_GUARDS: tuple[_ConsolePermissionLoadGuard, ...] = tuple
     for name, callback, functions in (
         ("scope", scope, (scope, scope.__wrapped__)),
         ("check", check, (check,)),
+        ("current_operation", current_operation, (current_operation,)),
     )
 )
 
 
 def console_permission_load_guards() -> tuple[_ConsolePermissionLoadGuard, ...]:
-    """Return the definition-time witnesses of ``scope`` and ``check``.
+    """Return the definition-time witnesses of ``scope``, ``check``, and ``current_operation``.
 
     The Console's owned MCP permission load compares them before it trusts this
     module (``MCP.permission_store``).
 
     Returns:
-        One ``(name, callback, bodies)`` entry each for ``scope`` and ``check``.
+        One ``(name, callback, bodies)`` entry each for ``scope``, ``check``,
+        and ``current_operation``.
     """
     return _CONSOLE_PERMISSION_LOAD_GUARDS

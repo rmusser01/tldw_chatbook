@@ -860,7 +860,8 @@ POSIX process groups, which Windows does not have. On Windows an approved,
 enabled hook is therefore refused before it starts, with the reason
 `unsupported_platform`:
 
-- A `PreToolUse` hook makes every tool call fail with
+- A `PreToolUse` hook makes every tool call matching that hook (or every tool
+  call if it has no matcher) fail with
   `hook: run hooks cannot run on this platform (unsupported_platform); failing closed`.
 - Hooks for the other events are skipped.
 - The hook review (the Hooks icon, and the review before a Send) shows
@@ -868,7 +869,7 @@ enabled hook is therefore refused before it starts, with the reason
   usual message while any `[[hooks.hook]]` hook is enabled.
 - Each refusal is logged as a `run-hooks` warning naming `unsupported_platform`.
 
-To use tools on Windows, disable your `PreToolUse` hooks.
+To use affected tools on Windows, disable the matching (or unscoped) `PreToolUse` hooks.
 
 Open the **Hooks icon beside Settings** on Console to inspect saved commands
 and current permissions. Its count includes enabled definitions needing review

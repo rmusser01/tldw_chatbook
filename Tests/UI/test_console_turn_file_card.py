@@ -182,12 +182,16 @@ class _UndoCaptureHost(ConsolidatedCSSApp):
 def _rows_loaded(card: ConsoleTurnFileCard) -> bool:
     """Whether the card's row loader has mounted its last row.
 
-    The loader enables Undo All only after the last mount it awaits, so the
-    button is the card's own end-of-load signal (the contract
-    ``test_undo_all_is_visible_disabled_while_loading_then_enabled`` pins).
+    The loader updates the Undo All button only after the last mount it awaits:
+    it enables ``Undo All`` for revertible cards or marks it ``Undone``
+    (disabled) when every entry is already reverted, so either terminal button
+    state is the card's own end-of-load signal.
     """
     undo = card.query(".console-turn-file-undo-all-btn")
-    return bool(undo) and not undo.first().disabled
+    if not undo:
+        return False
+    button = undo.first()
+    return not button.disabled or str(button.label) == "Undone"
 
 
 async def _settled_card(pilot):
@@ -204,6 +208,7 @@ async def _settled_card(pilot):
         if _rows_loaded(card):
             break
         await pilot.pause(0.02)
+    assert _rows_loaded(card), "file card rows did not finish loading within 60 polls"
     return card
 
 
@@ -1009,3 +1014,57 @@ async def test_narrow_card_elides_a_long_path_but_tooltip_keeps_it_whole():
         assert row.tooltip == long_path, (
             "the FULL path must still be reachable via the row's tooltip"
         )
+
+
+@pytest.mark.asyncio
+async def test_settled_card_handles_already_undone_card_and_asserts_on_timeout():
+    """Issue #4043: _settled_card succeeds on Undone cards and fails clearly on timeout."""
+    import json
+
+    class _RevertedProvider(_FakeProvider):
+        def __init__(self):
+            super().__init__()
+            self._row["reverted"] = json.dumps(["a.py", "b.md"])
+
+    reverted_provider = _RevertedProvider()
+
+    class _RevertedHost(App):
+        CSS_PATH = [str(_SELF), *[str(path) for path in APP_STYLESHEETS], str(_SCOPED)]
+
+        def compose(self) -> ComposeResult:
+            yield ConsoleTurnFileCard(
+                MARKER, "run-1", lambda: reverted_provider, id="card-under-test"
+            )
+
+    async with _RevertedHost().run_test(size=(120, 40)) as pilot:
+        card = await _settled_card(pilot)
+        undo = card.query_one(".console-turn-file-undo-all-btn", Button)
+        assert str(undo.label) == "Undone"
+        assert undo.disabled is True
+        assert _rows_loaded(card) is True
+        assert len(list(card.query(".console-turn-file-row"))) == 2
+
+    # Timeout guard: a card whose rows never finish loading raises from _settled_card.
+    release = Event()
+
+    class _NeverFinishingProvider(_FakeProvider):
+        def turns(self):
+            release.wait(timeout=5)
+            return super().turns()
+
+    blocked_provider = _NeverFinishingProvider()
+
+    class _BlockedHost(App):
+        CSS_PATH = [str(_SELF), *[str(path) for path in APP_STYLESHEETS], str(_SCOPED)]
+
+        def compose(self) -> ComposeResult:
+            yield ConsoleTurnFileCard(
+                MARKER, "run-1", lambda: blocked_provider, id="card-under-test"
+            )
+
+    try:
+        async with _BlockedHost().run_test(size=(120, 40)) as pilot:
+            with pytest.raises(AssertionError, match="did not finish loading"):
+                await _settled_card(pilot)
+    finally:
+        release.set()

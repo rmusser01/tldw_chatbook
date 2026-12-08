@@ -143,6 +143,52 @@ async def test_unqualified_published_runtime_refuses_legacy_hooks_before_launch(
         await standalone.dispose()
 
 
+async def test_unqualified_scoped_pre_tool_use_hook_only_refuses_matching_tools(
+    tmp_path, monkeypatch, hook_file
+):
+    """Issue #4042: a matcher-scoped PreToolUse hook refuses only matching tools."""
+    monkeypatch.setattr(
+        platform_files, "supports_native_process_groups", lambda: False
+    )
+    guard_ran = tmp_path / "scoped-guard-ran"
+    raw = toml.loads(hook_file.read_text())
+    scoped_hook = _marker_hook("scoped-guard", "PreToolUse", guard_ran)
+    scoped_hook["matcher"] = "fs_*"
+    raw["hooks"] = {"enabled": True, "hook": [scoped_hook]}
+    hook_file.write_text(toml.dumps(raw))
+
+    store = ConsoleChatStore()
+    session = store.create_session(ephemeral=True)
+    app = SimpleNamespace(app_config={})
+    runtime = ConsoleRuntime(app)
+    app.console_runtime = runtime
+    runtime.set_chat_store(store)
+    engine = runtime.ensure_run_hooks()
+    _approve(runtime.ensure_hook_permissions())
+    inner_calls = []
+    try:
+        review = engine.wrap_review(
+            lambda calls, run_id: inner_calls.append([c.name for c in calls]) or {},
+            session_id=session.id,
+        )
+        verdicts = review(
+            [
+                ToolCall("fs_read", {}, call_id="c-match"),
+                ToolCall("web_search", {}, call_id="c-other"),
+            ],
+            "run-scoped",
+        )
+        assert verdicts == {
+            "c-match": f"hook: {run_hooks.UNSUPPORTED_PLATFORM_REASON}"
+        }
+        assert inner_calls == [["web_search"]]
+        assert not guard_ran.exists()
+        assert "matching tool calls" in run_hooks.UNSUPPORTED_PLATFORM_NOTICE
+    finally:
+        engine.close()
+        await runtime.dispose()
+
+
 async def test_enabled_flag_cannot_accept_unqualified_native_authority_but_history_reads(
     tmp_path, monkeypatch, owned_console_databases
 ):

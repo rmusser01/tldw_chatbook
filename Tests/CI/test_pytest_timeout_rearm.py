@@ -347,3 +347,86 @@ def test_the_root_conftest_registers_the_repeat_and_backstop(request):
         impl.function.__module__ == "Tests.private_profile"
         for impl in hooks.get_hookimpls()
     ), [impl.function.__module__ for impl in hooks.get_hookimpls()]
+
+
+def test_backstop_cancellation_race_does_not_exit_after_cancel(monkeypatch):
+    """Issue #4041: a callback already started when cancel_both runs must not exit."""
+    import threading
+    from types import SimpleNamespace
+
+    from Tests import private_profile
+
+    state_lock = threading.Lock()
+    state = {"cancelled": False}
+    exits = []
+    writes = []
+
+    def stacks_while_test_finishes(_label: str) -> str:
+        # Simulate the test finishing and running cancel_both() mid-callback.
+        with state_lock:
+            state["cancelled"] = True
+        return "stacks"
+
+    monkeypatch.setattr(private_profile, "_is_main_thread_debugging", lambda: False)
+    monkeypatch.setattr(private_profile, "_stacks_text", stacks_while_test_finishes)
+    monkeypatch.setattr(private_profile.os, "_exit", exits.append)
+    monkeypatch.setattr(private_profile.os, "write", lambda fd, data: writes.append((fd, data)))
+
+    fake_item = SimpleNamespace(
+        nodeid="test_fake.py::test_raced",
+        config=SimpleNamespace(pluginmanager=SimpleNamespace(getplugin=lambda _name: None)),
+    )
+    fake_settings = SimpleNamespace(timeout=1.0, disable_debugger_detection=False)
+
+    private_profile._end_the_hung_test(
+        fake_item, fake_settings, 2.5, state_lock=state_lock, state=state
+    )
+    assert exits == [], "cancelled backstop still called os._exit"
+    assert writes == [], "cancelled backstop still wrote timeout banner"
+
+
+def test_backstop_detects_main_thread_only_debugger_from_timer_thread(monkeypatch):
+    """Issue #4041: main-thread-only trace suppresses backstop from timer thread."""
+    import threading
+    from types import SimpleNamespace
+
+    from Tests import private_profile
+
+    exits = []
+    monkeypatch.setattr(private_profile, "is_debugging", lambda: False)
+    monkeypatch.setattr(private_profile.os, "_exit", exits.append)
+    monkeypatch.setattr(private_profile.os, "write", lambda _fd, _data: 0)
+
+    fake_item = SimpleNamespace(
+        nodeid="test_fake.py::test_debugged",
+        config=SimpleNamespace(pluginmanager=SimpleNamespace(getplugin=lambda _name: None)),
+    )
+    enabled_settings = SimpleNamespace(timeout=1.0, disable_debugger_detection=False)
+    disabled_settings = SimpleNamespace(timeout=1.0, disable_debugger_detection=True)
+
+    def noop_trace(_frame, _event, _arg):
+        return noop_trace
+
+    previous_trace = sys.gettrace()
+    sys.settrace(noop_trace)
+    try:
+        worker = threading.Thread(
+            target=private_profile._end_the_hung_test,
+            args=(fake_item, enabled_settings, 2.5),
+        )
+        worker.start()
+        worker.join(timeout=5)
+        assert not worker.is_alive()
+        assert exits == [], "backstop exited while MainThread had an active trace"
+
+        # Control: disable_debugger_detection=True still allows the backstop to exit.
+        control = threading.Thread(
+            target=private_profile._end_the_hung_test,
+            args=(fake_item, disabled_settings, 2.5),
+        )
+        control.start()
+        control.join(timeout=5)
+        assert not control.is_alive()
+        assert exits == [1]
+    finally:
+        sys.settrace(previous_trace)

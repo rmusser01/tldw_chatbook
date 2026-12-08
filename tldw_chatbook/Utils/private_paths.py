@@ -907,6 +907,7 @@ def _bind_parent_walk(definition):
         raw = sys.modules.get("tldw_chatbook.Backup_Recovery.raw_participants")
         selector = getattr(raw, "parent_walk_operation", None)
         allocation_check = getattr(raw, "check_directory_allocation", None)
+        current_op = getattr(raw, "current_operation", None)
         if (
             open is not None or close is not None
             or source_current.__code__ is not current_code
@@ -919,7 +920,7 @@ def _bind_parent_walk(definition):
             or not _posix_guards_available()
             or _voice_operation() is not None
             or _visual_native_scope()[1] is not None
-            or selector is None or allocation_check is None
+            or selector is None or allocation_check is None or current_op is None
         ):
             yield open, close, None
             return
@@ -928,7 +929,11 @@ def _bind_parent_walk(definition):
              None if callback.__kwdefaults__ is None else tuple(callback.__kwdefaults__.items()),
              callback.__globals__, callback.__closure__,
              tuple((cell, cell.cell_contents) for cell in callback.__closure__ or ()))
-            for name, callback in (("parent_walk_operation", selector), ("check_directory_allocation", allocation_check))
+            for name, callback in (
+                ("parent_walk_operation", selector),
+                ("check_directory_allocation", allocation_check),
+                ("current_operation", current_op),
+            )
         )
         owner = selector(selected)
         if owner is None:
@@ -950,7 +955,6 @@ def _bind_parent_walk(definition):
                 or sys.modules.get("tldw_chatbook.Backup_Recovery.raw_participants") is not raw
                 or _voice_operation() is not None
                 or _visual_native_scope()[1] is not None
-                or raw.current_operation() is not operation
             ):
                 raise raw.bootstrap.RecoveryRequired("raw_operation_provenance_invalid")
             for name, callback, code, defaults, keywords, defining_globals, cells, values in raw_callbacks:
@@ -969,6 +973,8 @@ def _bind_parent_walk(definition):
                     )
                 ):
                     raise raw.bootstrap.RecoveryRequired("raw_operation_provenance_invalid")
+            if current_op() is not operation:
+                raise raw.bootstrap.RecoveryRequired("raw_operation_provenance_invalid")
 
         def directory_open(path, flags, *, dir_fd=None):
             nonlocal entered

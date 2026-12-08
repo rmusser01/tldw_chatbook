@@ -96,9 +96,9 @@ attached hook before it starts a process, after its consent/launch guard and
 source check, by raising `HookPlatformUnsupported` (a `RuntimeError`, code
 `unsupported_platform`, the code the v2 command executor uses for Windows).
 `_run_hook` keeps the outcome a raising hook has: a `PreToolUse` fire denies
-the call, so every tool call is refused while any `PreToolUse` hook is
-configured and approved, and other events (including `UserPromptSubmit`, which
-fails open) do not run their hooks. Only the reason is named: the `PreToolUse`
+the call, so tool calls matching an approved `PreToolUse` hook (every tool call
+when a hook has no matcher) are refused, and other events (including
+`UserPromptSubmit`, which fails open) do not run their hooks. Only the reason is named: the `PreToolUse`
 verdict is `UNSUPPORTED_PLATFORM_REASON`, every refusal logs a warning naming
 `unsupported_platform`, and the hook review modal puts
 `UNSUPPORTED_PLATFORM_NOTICE` above its notice while an enabled legacy row
