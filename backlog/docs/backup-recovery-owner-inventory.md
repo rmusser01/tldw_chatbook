@@ -397,7 +397,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/DB/Subscriptions_DB.py | SubscriptionsDB._get_connection | connect_private_sqlite | 1 | qualified | db.subscriptions |
 | tldw_chatbook/DB/Subscriptions_DB.py | ensure_site_configs_schema | connect_private_sqlite | 1 | qualified | db.subscriptions |
 | tldw_chatbook/DB/Workspace_DB.py | WorkspaceDB | inherits:BaseDB | 1 | qualified | db.workspaces |
-| tldw_chatbook/DB/Workspace_Project_Index_DB.py | WorkspaceProjectIndexDB._open_connection | connect_private_sqlite | 1 | derived | db.workspace_project_index |
+| tldw_chatbook/DB/Workspace_Project_Index_DB.py | WorkspaceProjectIndexDB._open_connection | connect_private_sqlite | 2 | derived | db.workspace_project_index |
 | tldw_chatbook/DB/base_db.py | BaseDB._get_connection | connect_private_sqlite | 2 | unsupported | sqlite |
 | tldw_chatbook/Evals/config_loader.py | EvalConfigLoader.save | safe_dump | 1 | generic_boundary | eval.definitions phase8 exact default source; explicit exports ordinary; runtime composition pending |
 | tldw_chatbook/Evals/dataset_loader.py | DatasetLoader._load_csv_dataset | open | 1 | external_input | evals |
@@ -4058,8 +4058,9 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Workspaces/file_inspector.py | _open_root_descriptor | open | 1 | unsupported | workspaces |
 | tldw_chatbook/Workspaces/file_inspector.py | _open_target_descriptor | open | 1 | unsupported | workspaces |
 | tldw_chatbook/Workspaces/git_workspace.py | untracked_preview | open | 1 | unsupported | workspaces |
-| tldw_chatbook/Workspaces/project_index/lifetime.py | BindingLifetime.acquire | open | 1 | unsupported | workspaces |
-| tldw_chatbook/Workspaces/project_index/lifetime.py | BindingLifetime.write_cleanup_receipt | write | 1 | unsupported | workspaces |
+| tldw_chatbook/DB/Workspace_Project_Index_DB.py | WorkspaceProjectIndexDB._probe_peer | connect_private_sqlite | 1 | derived | existing-only read of the same derived project index cache |
+| tldw_chatbook/Utils/project_index_lifetime.py | BindingLifetime.acquire | open | 1 | unsupported | workspaces |
+| tldw_chatbook/Utils/project_index_lifetime.py | BindingLifetime.write_cleanup_receipt | write | 1 | unsupported | workspaces |
 | tldw_chatbook/Workspaces/project_index/runtime.py | _AdmittedStoreFactory.__call__ | secure_private_directory | 2 | unsupported | workspaces |
 | tldw_chatbook/Workspaces/project_index/service.py | ProjectIndexService._enroll_cleanup_owner | secure_private_directory | 1 | unsupported | workspaces |
 | tldw_chatbook/Workspaces/project_index/service.py | ProjectIndexService.retry_detached_cleanup | secure_private_directory | 2 | unsupported | workspaces |
