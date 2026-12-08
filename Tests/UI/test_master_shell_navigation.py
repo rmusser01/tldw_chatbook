@@ -998,7 +998,7 @@ async def test_naive_colorless_capture_false_positives_on_ghosted_labels():
         (100, "home"),
         (100, "settings"),
         (120, "home"),
-        (120, "mcp"),  # the re-critique's other quoted fragment ("⌃9 M")
+        (120, "writing"),
         (120, "settings"),
     ],
 )

@@ -137,7 +137,7 @@ WritingScreen.-agent-hidden #writing-agent-panel {
 
 #writing-leader-popup:focus {
     outline: none;
-    border-top: solid $ds-focus-accent;
+    border-top: solid $ds-active-fg;
 }
 
 #writing-leader-popup .writing-leader-header {

@@ -3046,6 +3046,7 @@ VISIBLE_FOCUS_TARGETS = {
 #: `_build_test_app()` empty-state fixture; 38 leaves a small margin.
 TAB_ORDER_ATTEMPTS = {
     "watchlists_collections": 38,
+    "personas": 28,
 }
 
 
