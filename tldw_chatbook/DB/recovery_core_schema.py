@@ -1479,7 +1479,7 @@ INGEST_JOBS_V7_TO_V8_SQL = (
 )
 
 
-# ADR-373: Local-only Console session tool override preferences (v92);
+# ADR-375: Local-only Console session tool override preferences (v92);
 # v91 stays historical.
 CHACHANOTES_V92_ADDITIONS = (
     "CREATE TABLE console_tool_override_preferences (\n"

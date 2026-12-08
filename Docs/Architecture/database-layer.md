@@ -143,7 +143,7 @@ reservation, while accepted/completed/uncertain attempts retain links and charge
 The existing restart audit requires review and cannot recover ephemeral bundles.
 Source, report and grant bodies are never stored in this link.
 
-## Console session tool overrides (ADR-373)
+## Console session tool overrides (ADR-375)
 
 ChaChaNotes v92 installs `chachanotes_v91_to_v92_tool_overrides.sql` (through
 `DB/ChaChaNotes_DB.py::_migrate_from_v91_to_v92` via `DB/chachanotes_sql_steps.py::run_sql_version_step`),

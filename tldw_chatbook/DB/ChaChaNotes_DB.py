@@ -749,7 +749,7 @@ class CharactersRAGDB:
         db_path_str (str): String representation of the database path for SQLite connection.
     """
 
-    _CURRENT_SCHEMA_VERSION = 92  # ADR-373: local-only Console session tool override preferences.
+    _CURRENT_SCHEMA_VERSION = 92  # ADR-375: local-only Console session tool override preferences.
     _SCHEMA_NAME = "rag_char_chat_schema"  # Used for the db_schema_version table
     _ALLOWED_CONVERSATION_STATES = ("in-progress", "resolved", "backlog", "non-viable")
     _DEFAULT_CONVERSATION_STATE = "in-progress"
@@ -8150,7 +8150,7 @@ DELETE FROM keywords
         run_sql_version_step(self, conn, start, path)
 
     def _migrate_from_v91_to_v92(self, conn: sqlite3.Connection) -> None:
-        """Install local-only Console session tool override preferences (ADR-373)."""
+        """Install local-only Console session tool override preferences (ADR-375)."""
         self._run_sql_step(conn, 91, Path(__file__).parent / "migrations" / "chachanotes_v91_to_v92_tool_overrides.sql")
 
     def _migrate_from_v90_to_v91(self, conn: sqlite3.Connection) -> None:

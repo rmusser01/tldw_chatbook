@@ -1,6 +1,6 @@
-# ADR-373: Console Session Tool Overrides and Inspector Tool Review
+# ADR-375: Console Session Tool Overrides and Inspector Tool Review
 
-Status: Implemented 2026-12-06 (Tasks 1–9 complete; rebased onto dev schema v92)
+Status: Implemented 2026-12-06 (Tasks 1–9 complete; rebased onto dev schema v92; renumbered from ADR-373 to ADR-375 on 2026-12-08 after ADR-373 landed on dev for agent runtime worker ownership)
 Date: 2026-12-05
 Spec: [Console Inspector Tool Toggles and Review](../../Docs/superpowers/specs/2026-12-05-console-inspector-tool-toggles-design.md)
 Plan: [Console Inspector Tool Toggles Implementation Plan](../../Docs/superpowers/plans/2026-12-05-console-inspector-tool-toggles.md)

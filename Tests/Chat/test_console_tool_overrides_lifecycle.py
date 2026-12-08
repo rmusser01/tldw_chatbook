@@ -1,4 +1,4 @@
-"""Lifecycle, persistence, fork, and send-capture fence tests for tool overrides (ADR-373)."""
+"""Lifecycle, persistence, fork, and send-capture fence tests for tool overrides (ADR-375)."""
 
 from __future__ import annotations
 

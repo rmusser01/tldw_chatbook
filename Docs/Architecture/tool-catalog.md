@@ -13,7 +13,7 @@ This document describes how tools become visible to agents and get dispatched: t
 | `Agents/library_tool_provider.py`, `library_rag_tool_provider.py`, `profile_tool_provider.py`, `canvas_tool_provider.py`, `raw_shell_tool_provider.py`, `virtual_cli_provider.py` | The remaining provider families |
 | `Tools/tool_executor.py` | `Tool` ABC plus the two always-on builtins: `DateTimeTool` (`get_current_datetime`) and `CalculatorTool` (`calculator`, AST-whitelisted eval) |
 | `Tools/local_tool_impls.py`, `git_tool_impls.py`, `patch_tool_impls.py`, `web_tool_impls.py`, `virtual_cli_impls.py` | Synchronous tool implementations |
-| `Chat/console_tool_overrides.py`, `console_tool_override_enforcement.py`, `console_tool_surface_preview.py` | ADR-373 canonical override keys, narrow-only catalog/runtime/skill filtering, and pre-override `ToolSurfaceMemory` sizing |
+| `Chat/console_tool_overrides.py`, `console_tool_override_enforcement.py`, `console_tool_surface_preview.py` | ADR-375 canonical override keys, narrow-only catalog/runtime/skill filtering, and pre-override `ToolSurfaceMemory` sizing |
 | `Agents/first_request_schemas.py` | `build_runtime_schema_plan`, `build_compact_schema_plan`, `apply_late_progress_schemas` (omits disabled runtime schemas and companion prompt instructions) |
 
 There is no `AVAILABLE_TOOLS` global anymore (the old batch executor was retired). The source of truth is `_GATEABLE_BUILTINS` plus `ALWAYS_ON_BUILTIN_NAMES` in `tool_catalog.py`, gated by `[tools]` config keys.
@@ -392,7 +392,7 @@ plus actual successful terminal/capture receipts; reviewer coverage is separate.
 Reasoned unresolved dispositions can finish accounting. Host-filled unprocessed
 units never create completion intent, and late terminal writes remain refused.
 
-### Session tool override narrowing (ADR-373)
+### Session tool override narrowing (ADR-375)
 
 Per-conversation overrides (`ConsoleSessionToolOverrides.disabled_tools`, `Chat/console_tool_overrides.py`) apply strictly narrow-only at the end of per-run composition, after `[tools]` gates, ephemeral gates, ADR-317 workspace roots/read-only bindings, MCP kill switches/permission denies, and ADR-325 persona policies. Non-MCP tools use exact `ToolCatalogEntry.id` keys (`builtin:*`, `local:*`, `raw_shell:shell_exec`, `virtual_cli:virtual_cli`, `canvas:*`, `library:*`, `library_rag:*`, `personal-context:*`, `plugin_mcp:*`, `profile:*`, `code_review:*`, `archive_recovery:*`, `skill:*`, `runtime:*`); MCP tools use `mcp:<server_key>::<raw_tool_name>` (`mcp_canonical_tool_id`) so server keys containing `:` and deduplicated display names stay unambiguous. `NON_TOGGLEABLE_TOOL_IDS` (`runtime:find_tools`, `runtime:load_tools`) are always rejected from `disabled_tools`.
 

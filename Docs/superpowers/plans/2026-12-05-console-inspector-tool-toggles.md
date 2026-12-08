@@ -12,7 +12,7 @@
 
 ```text
 ADR required: yes
-ADR path: backlog/decisions/373-console-session-tool-overrides-and-inspector-review.md
+ADR path: backlog/decisions/375-console-session-tool-overrides-and-inspector-review.md
 Reason: Adds a local-only conversation schema table (ChaChaNotes schema v91), a new narrow-only per-session tool-override boundary inherited by subagents/fleet/skills/goals/workflows, and a new Console Inspector tool-review surface.
 ```
 
