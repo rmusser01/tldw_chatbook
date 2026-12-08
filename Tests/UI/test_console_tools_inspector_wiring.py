@@ -653,6 +653,7 @@ async def test_tool_details_modal_actions_and_active_subagents_and_tokenizer(
             subagent_counts=lambda _cids: {},
             live_snapshot=lambda _cid: idle_snap,
             subagent_runs=lambda _cid: (),
+            subagent_run=lambda _run_id: None,
             live_primary_run_id=lambda _cid: None,
             _db=None,
             _setup_started_at={},
