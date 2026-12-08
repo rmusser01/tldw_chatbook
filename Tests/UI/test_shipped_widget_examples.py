@@ -85,4 +85,6 @@ def test_direct_script_examples_bootstrap_repo_root_without_package(
     assert hasattr(module, class_name)
     assert sys.path.count(str(repo_root)) == 1
 
-
+    # Re-executing with repo_root already on sys.path must not insert duplicates.
+    spec.loader.exec_module(module)
+    assert sys.path.count(str(repo_root)) == 1
