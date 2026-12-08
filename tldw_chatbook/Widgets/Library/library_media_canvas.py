@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -249,9 +250,17 @@ class LibraryMediaScopeRow(Horizontal):
     def sync_state(self, canvas: LibraryMediaCanvasState) -> None:
         """Publish scope changes against this owner's pending display snapshot."""
         scope = (canvas.scope_line, canvas.scope_clearable)
-        if scope != self._scope:
-            self._scope = scope
-            self.refresh(recompose=True)
+        if scope == self._scope:
+            return
+        previous_clearable = self._scope[1]
+        self._scope = scope
+        if scope[1] == previous_clearable:
+            try:
+                self.query_one("#library-media-scope-line", Static).update(scope[0])
+                return
+            except QueryError:
+                pass
+        self.refresh(recompose=True)
 
     def compose(self) -> ComposeResult:
         """Render the applied scope and its conditional Clear action."""
@@ -726,6 +735,30 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             return self.results
         except QueryError:
             return self
+
+    def queue_after_recompose(self, callback: Callable[[], None] | None) -> None:
+        """Forward post-recompose callbacks to the mounted results owner."""
+        owner = self.results_owner()
+        if owner is not self:
+            owner.queue_after_recompose(callback)
+            return
+        super().queue_after_recompose(callback)
+
+    def queue_default_after_recompose(self, callback: Callable[[], None]) -> None:
+        """Forward default post-recompose callbacks to the mounted results owner."""
+        owner = self.results_owner()
+        if owner is not self:
+            owner.queue_default_after_recompose(callback)
+            return
+        super().queue_default_after_recompose(callback)
+
+    @property
+    def has_pending_recompose_callback(self) -> bool:
+        """Report whether the active recompose owner has a queued callback."""
+        owner = self.results_owner()
+        if owner is not self:
+            return owner.has_pending_recompose_callback
+        return super().has_pending_recompose_callback
 
     def reset_filter_edit_ownership(self) -> None:
         """Release retained filter ownership on explicit scope reset."""
@@ -1429,7 +1462,7 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 ),
             )
         for row_id, row_buttons in toolbar_rows:
-            row = Horizontal(id=row_id, classes="ds-toolbar")
+            row = Horizontal(id=row_id, classes="ds-toolbar library-media-toolbar")
             row.add_class("h-auto")
             row.display = toolbar_visible
             with row:
@@ -1556,7 +1589,7 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                     classes="library-media-action-reason",
                     markup=False,
                 )
-            action_row = Horizontal(classes="ds-toolbar")
+            action_row = Horizontal(classes="ds-toolbar library-media-toolbar")
             action_row.add_class("h-auto")
             with action_row:
                 if confirming_bulk_delete:
@@ -1581,7 +1614,8 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 # REAL words ("○ Export", never a bare marker) -- one shared
                 # row rendered them as ``○ ○ ○`` at the pane's 40-col floor.
                 actions_row = Horizontal(
-                    id="library-media-select-actions", classes="ds-toolbar"
+                    id="library-media-select-actions",
+                    classes="ds-toolbar library-media-toolbar",
                 )
                 actions_row.add_class("h-auto")
                 with actions_row:
@@ -1642,7 +1676,8 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 # ``_analyze_selected_button`` for the measurement that put
                 # it here rather than beside Export/Review.
                 analyze_row = Horizontal(
-                    id="library-media-select-analyze", classes="ds-toolbar"
+                    id="library-media-select-analyze",
+                    classes="ds-toolbar library-media-toolbar",
                 )
                 analyze_row.add_class("h-auto")
                 with analyze_row:
@@ -1675,7 +1710,8 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 # task-2853's danger-isolation rule, upgraded: Delete gets a
                 # whole row, so it is never adjacent to any other action.
                 danger_row = Horizontal(
-                    id="library-media-select-danger", classes="ds-toolbar"
+                    id="library-media-select-danger",
+                    classes="ds-toolbar library-media-toolbar",
                 )
                 danger_row.add_class("h-auto")
                 with danger_row:
@@ -1695,7 +1731,10 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             # AFTER the select-mode block is the only slot that collides
             # with nothing. Rendered outside the ``confirming_bulk_delete``
             # branch above, because Done must stay pressable mid-confirm.
-            done_row = Horizontal(id="library-media-select-done", classes="ds-toolbar")
+            done_row = Horizontal(
+                id="library-media-select-done",
+                classes="ds-toolbar library-media-toolbar",
+            )
             done_row.add_class("h-auto")
             with done_row:
                 yield select_btn

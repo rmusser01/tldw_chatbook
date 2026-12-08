@@ -652,6 +652,7 @@ class SpeechTTSCategoryPanel(SettingsCategoryPanel):
             self.has_unsaved_changes(screen)
             or widget.audio_cpp_result_cleanup_pending()
         ):
+            screen._clear_speech_tts_draft_cache()
             return False
         if not screen._speech_tts_leave_in_progress:
             screen._speech_tts_leave_in_progress = True
