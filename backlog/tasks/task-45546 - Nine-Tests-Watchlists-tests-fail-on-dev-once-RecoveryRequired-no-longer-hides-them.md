@@ -34,6 +34,21 @@ With Tests/Watchlists on a profile marker (TASK-45544), nine tests fail in every
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 
+Commit e56fe42d9a (PR #4039) attributed and fixed six of the nine. All are stale
+tests against intended product changes, except the guard and scoped_rebuilds, whose
+fixes were in the product:
+- startup_reconcile x2 and the scheduler race now use distinct sources for
+  post-boundary rows, as the unique active-run index from b40e4c60e0 requires.
+- The bundle-service guard: `get_watchlist_by_name_ci` was dead since 1bba027f55
+  replaced its last caller with `create_with_sources(if_exists="return_existing")`,
+  which also matches by casefold. The method was removed. The guard counts bound
+  methods passed as call arguments (`export_opml`), but not bare attribute reads.
+- The delete-watchlist prompt reads the painted text, as 88ae92a234 renders it
+  literally.
+- scoped_rebuilds expects the Read pane to stay visible with its retry banner, as
+  a62d92f590 made it. The pane's empty state is now hidden beside the banner.
+
+Still failing in every run: runs_pane x2 and pane_filter_in_place.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

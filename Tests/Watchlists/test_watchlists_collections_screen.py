@@ -4091,6 +4091,8 @@ def test_every_watchlist_bundle_service_method_has_a_production_caller():
     `watchlist_bundle_service` attribute on the app) plus any local bound to
     one of them, so `self._controller.list_sources(...)` -- a different
     object with a colliding method name, in the same file -- is not counted.
+    A bound method passed to a call as an argument counts as a caller; a
+    bare attribute read does not.
     """
     import ast
     import inspect
@@ -4152,16 +4154,19 @@ def test_every_watchlist_bundle_service_method_has_a_production_caller():
                     self.aliases.add(argument.arg)
             self.generic_visit(node)
 
-        def visit_Attribute(self, node: ast.Attribute) -> None:
-            if self._is_service(node.value):
-                self.called.add(node.attr)
-            self.generic_visit(node)
-
         def visit_Call(self, node: ast.Call) -> None:
-            if isinstance(node.func, ast.Attribute) and self._is_service(
-                node.func.value
+            # A call, or a bound method handed to a call as an argument
+            # (`run_db_off_loop(db, service.export_opml)`, a wiring kwarg).
+            # A bare attribute read elsewhere is not a caller.
+            for reference in (
+                node.func,
+                *node.args,
+                *(keyword.value for keyword in node.keywords),
             ):
-                self.called.add(node.func.attr)
+                if isinstance(reference, ast.Attribute) and self._is_service(
+                    reference.value
+                ):
+                    self.called.add(reference.attr)
             self.generic_visit(node)
 
     service_file = Path(inspect.getfile(WatchlistBundleService)).resolve()

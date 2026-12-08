@@ -103,13 +103,15 @@ async def _open_screen(controller: AsyncMock):
         # would join or overwrite seeded test state after yield.
         await _settle_mount_items_load(screen, pilot)
         mount_groups = {"wc_items", "wc_snapshot", "wc_tree", "wc_overview"}
-        for _ in range(120):
+        for _ in range(200):
             if not any(
                 worker.group in mount_groups and not worker.is_finished
                 for worker in list(host.workers)
             ):
                 break
             await pilot.pause(0.025)
+        else:
+            raise AssertionError("mount-time workers did not settle")
         controller.get_overview_data.return_value = {}
         screen._controller = controller
         yield screen, pilot

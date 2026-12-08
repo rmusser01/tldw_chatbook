@@ -181,15 +181,22 @@ def _wire_schedule_command(app) -> None:
     app._wire_watchlists_command_service()
 
 
+#: Rounds `_settle_workers` allows for workers that start while it waits.
+_SETTLE_ROUNDS = 50
+
+
 async def _settle_workers(host) -> None:
     """``host.workers.wait_for_complete()``, except for a superseded worker.
 
     A newer Artifacts load cancels an older one, and Textual's wait raises
     ``WorkerCancelled`` for the one replaced while the test waits (Linux CI,
     TASK-45545). That one has settled. A worker that raised still fails the
-    test. Same helper as ``Tests/UI/test_console_agent_rail.py``.
+    test. Same helper as ``Tests/UI/test_console_agent_rail.py``, but it also
+    waits on workers started while it waits, for a bounded number of rounds:
+    a worker that keeps restarting fails here instead of hanging the test.
+    The waits themselves stay unbounded (see this module's note on waits).
     """
-    while True:
+    for _ in range(_SETTLE_ROUNDS):
         pending = [worker for worker in list(host.workers) if not worker.is_finished]
         if not pending:
             return
@@ -198,6 +205,8 @@ async def _settle_workers(host) -> None:
                 await worker.wait()
             except WorkerCancelled:
                 pass
+    still = sorted(w.name or repr(w) for w in host.workers if not w.is_finished)
+    raise AssertionError(f"workers kept restarting: {still}")
 
 
 @asynccontextmanager

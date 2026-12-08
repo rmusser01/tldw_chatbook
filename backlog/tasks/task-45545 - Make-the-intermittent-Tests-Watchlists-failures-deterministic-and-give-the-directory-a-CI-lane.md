@@ -60,6 +60,30 @@ settled it, and a worker that raised still failed `_settle_workers` with
 bulk_source_authoring, layout_hysteresis_probe and scoped_rebuilds still call
 `wait_for_complete` (38 sites); no cancellation has been seen there.
 
+Follow-up commit e56fe42d9a (another session):
+- Replaced the citation open's hard-coded 50 ms timer with a parked
+  `_pending_citation_item` that opens once the Read list is mounted and its load has
+  committed.
+- Hid the Read list's empty state while the retry banner shows.
+- Settled tree-scope commits, the presets modal mount and mount-time pagination
+  workers in the tests.
+- Made `_press_generate`/`_press_cast` raise at their deadline.
+
+Review fixes on top:
+- A parked citation is now tied to the Reader query in force when it was clicked. It
+  is dropped when the load it waits on fails, or when a different query commits
+  first; otherwise a later unrelated refresh or search pulled the user back to it.
+  `Tests/Watchlists/test_watchlists_citation_pending.py` pins both cases plus a
+  positive control. On the pre-fix product, the two bug tests failed and the control
+  passed.
+- `_settle_workers` waits for workers started while it waits, for at most 50 rounds,
+  then fails naming them.
+- The extra pagination mount-group wait fails instead of falling through.
+- Tests/Watchlists at -n 6, twice: 6 and 4 failed, 0 RecoveryRequired. Three are
+  TASK-45546's untouched files. The rest are artifacts_pane render races under load:
+  cast, generate, and on-screen layout. They pass alone, so they stay here with the
+  CI lane.
+
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

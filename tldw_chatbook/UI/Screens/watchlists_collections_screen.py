@@ -765,6 +765,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._pending_navigation_run_backend: str | None = None
         self._pending_navigation_briefing_id: str | None = None
         self._pending_citation_item: dict[str, Any] | None = None
+        self._pending_citation_query_key: tuple[Any, ...] | None = None
         self._durable_briefing_reload_target: tuple[int, int] | None = None
         self._loaded_runs: list[dict[str, Any]] = []
         self._runs_refresh_generation = 0
@@ -9072,9 +9073,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
 
         The section switch is not visible to a query until the NEXT
         recompose (`watch_active_section`'s own `refresh(recompose=True)`
-        is asynchronous, not immediate), so opening the item is deferred by
-        one short timer -- the identical idiom `handle_edit_rule_requested`
-        already uses to act on a freshly-switched section's pane.
+        is asynchronous, not immediate), so the item is parked with the
+        Reader query in force now, and `_consume_pending_citation_item`
+        opens it once the Read list is mounted and its load has committed.
         """
         event.stop()
         item = self._citation_item_lookup.get(event.item_id)
@@ -9086,15 +9087,37 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             )
             return
         self._pending_citation_item = item
+        self._pending_citation_query_key = self._reader_item_query().context_key
         if self.active_section != "items":
             self.active_section = "items"
         else:
             self._consume_pending_citation_item()
 
-    def _consume_pending_citation_item(self, *, from_items_worker: bool = False) -> None:
-        if not self.is_mounted or self._pending_citation_item is None or self._items_inflight_replacement is not None:
+    def _consume_pending_citation_item(
+        self,
+        *,
+        from_items_worker: bool = False,
+        query_key: tuple[Any, ...] | None = None,
+    ) -> None:
+        """Open the parked citation once the Read list it waits for is ready.
+
+        Args:
+            from_items_worker: True when the finishing items load calls this;
+                that load still counts as an unfinished ``wc_items`` worker.
+            query_key: The query of the load that just committed. A different
+                query (a new search, filter or scope) means the user moved on,
+                so the citation is dropped rather than opened over their view.
+        """
+        if not self.is_mounted or self._pending_citation_item is None:
             return
-        if not from_items_worker and any(w.group == "wc_items" and not w.is_finished for w in self.workers):
+        if query_key is not None and query_key != self._pending_citation_query_key:
+            self._pending_citation_item = None
+            return
+        if self._items_inflight_replacement is not None:
+            return
+        if not from_items_worker and any(
+            w.group == "wc_items" and not w.is_finished for w in self.workers
+        ):
             return
         try:
             items_pane = self.query_one("#watchlists-items-pane", ArticleListPane)
@@ -12008,6 +12031,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 atomic_batch=clear_reader_on_commit,
             )
             if not result and self._items_request_is_current(generation, query_key):
+                # A citation waiting on this load must not open on a later one.
+                self._pending_citation_item = None
                 self._items_page_loading = False
                 self._push_items_pager_state()
                 if clear_reader_on_commit and scope is not None:
@@ -12030,6 +12055,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     "Failed to load watchlist items (exception_type={}).",
                     type(exc).__name__,
                 )
+                self._pending_citation_item = None
                 self._items_page_loading = False
                 self._push_items_pager_state()
                 notify = getattr(self.app_instance, "notify", None)
@@ -12048,7 +12074,9 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             if self._items_inflight_replacement == (query_key, completion):
                 self._items_inflight_replacement = None
             if result:
-                self._consume_pending_citation_item(from_items_worker=True)
+                self._consume_pending_citation_item(
+                    from_items_worker=True, query_key=query_key
+                )
 
     async def _present_cached_items_page(
         self, index: int, *, focus_first: bool = True
