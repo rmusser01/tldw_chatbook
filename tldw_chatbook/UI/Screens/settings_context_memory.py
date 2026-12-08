@@ -209,8 +209,10 @@ def normalize_context_memory_values(
 
 
 def format_ratio_percent(value: object) -> str:
-    """Format a stored 0..1 ratio as an editable percentage."""
+    """Format a stored 0..1 ratio (or raw invalid draft string) as an editable percentage."""
 
+    if isinstance(value, str):
+        return value
     try:
         percent = float(value) * 100
     except (TypeError, ValueError):

@@ -182,13 +182,20 @@ async def test_context_refresh_preserves_raw_percent_and_editing_context(request
         await _open_settings_category(pilot, "#settings-category-console-behavior")
         screen = _active_destination_screen(host)
         control = _controls(screen)["compaction_trigger_ratio"]
-        for raw, expected in (("80.", 0.80), ("85.", 0.85), (".", ".")):
-            await _type_value(pilot, control, raw)
+        for raw, expected in (("80.", 0.80), ("85.", 0.85), (".", "."), ("", ""), ("100", "100"), ("10000", "10000")):
+            if raw:
+                await _type_value(pilot, control, raw)
+            else:
+                control.focus()
+                await pilot.pause()
+                await pilot.press("home", "shift+end", "backspace")
+                await pilot.pause()
             assert (
                 screen._console_behavior_value("compaction_trigger_ratio") == expected
             )
-            await pilot.press("home", "shift+right")
-            await pilot.pause()
+            if raw:
+                await pilot.press("home", "shift+right")
+                await pilot.pause()
             selection, cursor = control.selection, control.cursor_position
             result = screen._console_behavior_result
             # A formatting-only edit also remains raw when no semantic draft exists.
