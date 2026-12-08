@@ -505,6 +505,8 @@ class _CoreAdapter:
             COLLECTIONS_V4_TO_V5_SQL,
             COLLECTIONS_V5_SCHEMAS,
             CORE_SCHEMAS,
+            INGEST_JOBS_V7_TO_V8_SQL,
+            INGEST_JOBS_V8_TABLE_SQL,
             PROMPTS_V4_SCHEMA,
             PROMPTS_V5_SCHEMA,
             PROMPTS_V4_TO_V5_SQL,
@@ -515,14 +517,9 @@ class _CoreAdapter:
         versions = (version,)
         migrations = ()
         if self.owner_id == "db.library_ingest_jobs":
-            from .migrations.library_ingest_jobs_v7_to_v8 import (
-                CREATE_INGEST_JOBS_V8,
-                MIGRATION,
-            )
-
             versions = (8, 7)
-            schemas = ((8, (CREATE_INGEST_JOBS_V8, sql[1])), (7, sql))
-            migrations = ((7, 8, MIGRATION),)
+            schemas = ((8, (INGEST_JOBS_V8_TABLE_SQL, sql[1])), (7, sql))
+            migrations = ((7, 8, INGEST_JOBS_V7_TO_V8_SQL),)
         if self.owner_id == "db.chachanotes.primary":
             schemas += (
                 (version, CHACHANOTES_DICTIONARY_UPDATE_SCHEMA),
