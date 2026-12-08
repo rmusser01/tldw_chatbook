@@ -4878,6 +4878,7 @@ class ConsoleRuntime:
         self._agent_bridge = ConsoleAgentBridge(
             agent_runs_db=runs_db,
             runtime_capacity_factory=self._get_execution_capacity,
+            persistent_workers=True,
             store=store_factory(),
             provider_gateway=provider_gateway_factory(),
             skills_service=skills_service,
