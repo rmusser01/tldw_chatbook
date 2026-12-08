@@ -120,9 +120,11 @@ def test_service_import_discovers_mlx_without_importing_it(tmp_path: Path) -> No
         import sys
         import sysconfig
 
-        # Prime sysconfig before faking darwin so loguru's stdlib-dir lookup
-        # on Linux does not try to import _sysconfigdata__darwin_.
+        # Prime platform-sensitive stdlib modules before faking darwin so Linux
+        # does not try to import macOS-only extensions (_sysconfigdata__darwin_,
+        # _scproxy via requests -> urllib.request).
         sysconfig.get_config_vars()
+        import urllib.request  # noqa: F401
 
         guarded = {"parakeet_mlx", "lightning_whisper_mlx"}
         original_find_spec = importlib.util.find_spec
