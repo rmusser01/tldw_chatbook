@@ -1516,37 +1516,40 @@ async def test_session_switch_mid_save_flushes_coalesced_followup_toggle(tmp_pat
 
         persistence.save_conversation_tool_overrides = _gated_save
 
-        # Toggle 1 starts in-flight save; wait until it enters the worker thread.
-        section.post_message(section.ToolToggleRequested("builtin:calculator"))
-        await _until(pilot, first_entered.is_set, desc="first save in flight")
+        try:
+            # Toggle 1 starts in-flight save; wait until it enters the worker thread.
+            section.post_message(section.ToolToggleRequested("builtin:calculator"))
+            await _until(pilot, first_entered.is_set, desc="first save in flight")
 
-        # Toggle 2 coalesces while save #1 is in flight.
-        section.post_message(section.ToolToggleRequested("builtin:datetime"))
-        await _until(
-            pilot,
-            lambda: session.tool_overrides.disabled_tools
-            == frozenset({"builtin:calculator", "builtin:datetime"}),
-            desc="second toggle applied in memory",
-        )
+            # Toggle 2 coalesces while save #1 is in flight.
+            section.post_message(section.ToolToggleRequested("builtin:datetime"))
+            await _until(
+                pilot,
+                lambda: session.tool_overrides.disabled_tools
+                == frozenset({"builtin:calculator", "builtin:datetime"}),
+                desc="second toggle applied in memory",
+            )
 
-        # Switch away to another session BEFORE save #1 completes.
-        other = store.create_session(title="Other")
-        store.switch_session(other.id)
-        screen._sync_console_rail_and_controls()
-        await pilot.pause(0.05)
+            # Switch away to another session BEFORE save #1 completes.
+            other = store.create_session(title="Other")
+            store.switch_session(other.id)
+            screen._sync_console_rail_and_controls()
+            await pilot.pause(0.05)
 
-        # Release save #1; detached follow-up save must flush Toggle 2 to SQLite.
-        release_first.set()
-        await _until(
-            pilot,
-            lambda: (
-                session.tool_overrides_persisted_revision
-                == session.tool_overrides.revision
-                and persistence.get_conversation_tool_overrides(conv_id).disabled_tools
-                == frozenset({"builtin:calculator", "builtin:datetime"})
-            ),
-            desc="coalesced second toggle persisted after mid-save session switch",
-        )
+            # Release save #1; detached follow-up save must flush Toggle 2 to SQLite.
+            release_first.set()
+            await _until(
+                pilot,
+                lambda: (
+                    session.tool_overrides_persisted_revision
+                    == session.tool_overrides.revision
+                    and persistence.get_conversation_tool_overrides(conv_id).disabled_tools
+                    == frozenset({"builtin:calculator", "builtin:datetime"})
+                ),
+                desc="coalesced second toggle persisted after mid-save session switch",
+            )
+        finally:
+            release_first.set()
 
         # Switch back: no unsaved banner and both toggles remain persisted.
         store.switch_session(session.id)
@@ -1560,3 +1563,171 @@ async def test_session_switch_mid_save_flushes_coalesced_followup_toggle(tmp_pat
         assert persistence.get_conversation_tool_overrides(conv_id).disabled_tools == frozenset(
             {"builtin:calculator", "builtin:datetime"}
         )
+
+
+@pytest.mark.asyncio
+async def test_switch_back_mid_save_serializes_followup_toggle_without_cas_conflict(
+    tmp_path,
+):
+    import threading
+
+    async with _console_pilot_with_temp_db(tmp_path, name="switch_back_serialize.sqlite") as (
+        pilot,
+        screen,
+        store,
+        session,
+        _db,
+        persistence,
+        conv_id,
+    ):
+        screen._set_console_rail_preference(right_open=True)
+        await _wait_for_tools_toggle_settled(pilot, screen)
+        await pilot.click("#console-tools-section-toggle")
+        section = screen.query_one("#console-tools-section", ConsoleToolsInspectorSection)
+        await _until(
+            pilot,
+            lambda: section.snapshot.status in ("ready", "partial"),
+            desc="initial inventory loaded",
+        )
+
+        first_entered = threading.Event()
+        release_first = threading.Event()
+        orig_save = persistence.save_conversation_tool_overrides
+        active_calls = 0
+        max_concurrent = 0
+        lock = threading.Lock()
+        calls = 0
+
+        def _serialized_probe(*, conversation_id, expected_revision, value):
+            nonlocal active_calls, max_concurrent, calls
+            with lock:
+                calls += 1
+                this_call = calls
+                active_calls += 1
+                max_concurrent = max(max_concurrent, active_calls)
+            try:
+                if this_call == 1:
+                    first_entered.set()
+                    release_first.wait(timeout=5.0)
+                return orig_save(
+                    conversation_id=conversation_id,
+                    expected_revision=expected_revision,
+                    value=value,
+                )
+            finally:
+                with lock:
+                    active_calls -= 1
+
+        persistence.save_conversation_tool_overrides = _serialized_probe
+        try:
+            section.post_message(section.ToolToggleRequested("builtin:calculator"))
+            await _until(pilot, first_entered.is_set, desc="first save in flight")
+
+            # Switch away and immediately switch back while save #1 is still running.
+            other = store.create_session(title="Other")
+            store.switch_session(other.id)
+            screen._sync_console_rail_and_controls()
+            await pilot.pause(0.05)
+
+            store.switch_session(session.id)
+            screen._sync_console_rail_and_controls()
+            await _until(
+                pilot,
+                lambda: section.snapshot.status in ("ready", "partial"),
+                desc="returned to session while save #1 is still active",
+            )
+
+            # Toggle a second tool while save #1 is still in flight; must queue rather than race.
+            section.post_message(section.ToolToggleRequested("builtin:datetime"))
+            await _until(
+                pilot,
+                lambda: session.tool_overrides.disabled_tools
+                == frozenset({"builtin:calculator", "builtin:datetime"}),
+                desc="second toggle applied after return",
+            )
+            await pilot.pause(0.05)
+            assert max_concurrent == 1
+
+            release_first.set()
+            await _until(
+                pilot,
+                lambda: (
+                    session.tool_overrides_persisted_revision
+                    == session.tool_overrides.revision
+                    and persistence.get_conversation_tool_overrides(conv_id).disabled_tools
+                    == frozenset({"builtin:calculator", "builtin:datetime"})
+                ),
+                desc="both toggles persisted sequentially without conflict",
+            )
+        finally:
+            release_first.set()
+
+        assert max_concurrent == 1
+        assert section.snapshot.save_error is None
+
+
+@pytest.mark.asyncio
+async def test_detached_save_failure_after_return_and_gather_paints_retry_banner(
+    tmp_path,
+):
+    import threading
+
+    async with _console_pilot_with_temp_db(tmp_path, name="detached_fail_banner.sqlite") as (
+        pilot,
+        screen,
+        store,
+        session,
+        _db,
+        persistence,
+        _conv_id,
+    ):
+        screen._set_console_rail_preference(right_open=True)
+        await _wait_for_tools_toggle_settled(pilot, screen)
+        await pilot.click("#console-tools-section-toggle")
+        section = screen.query_one("#console-tools-section", ConsoleToolsInspectorSection)
+        await _until(
+            pilot,
+            lambda: section.snapshot.status in ("ready", "partial"),
+            desc="initial inventory loaded",
+        )
+
+        entered = threading.Event()
+        release = threading.Event()
+
+        def _failing_save(*, conversation_id, expected_revision, value):
+            del conversation_id, expected_revision, value
+            entered.set()
+            release.wait(timeout=5.0)
+            raise RuntimeError("disk temporarily unavailable")
+
+        persistence.save_conversation_tool_overrides = _failing_save
+        try:
+            section.post_message(section.ToolToggleRequested("builtin:calculator"))
+            await _until(pilot, entered.is_set, desc="failing save in flight")
+
+            # Switch away and return so gather lands BEFORE the detached save fails.
+            other = store.create_session(title="Other")
+            store.switch_session(other.id)
+            screen._sync_console_rail_and_controls()
+            await pilot.pause(0.05)
+
+            store.switch_session(session.id)
+            screen._sync_console_rail_and_controls()
+            await _until(
+                pilot,
+                lambda: section.snapshot.status in ("ready", "partial"),
+                desc="gather landed after returning to session",
+            )
+            assert section.snapshot.save_error is None
+
+            # Now let the detached save fail; Retry banner must paint on the landed snapshot.
+            release.set()
+            await _until(
+                pilot,
+                lambda: section.snapshot.save_error is not None,
+                desc="detached save failure updates landed snapshot with error banner",
+            )
+        finally:
+            release.set()
+
+        assert "disk temporarily unavailable" in (section.snapshot.save_error or "")

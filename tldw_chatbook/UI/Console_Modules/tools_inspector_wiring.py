@@ -63,7 +63,10 @@ class _ScreenToolsState:
     controller: ConsoleToolsInspectorController
     corrupt_reset_pending: set[tuple[Any, ...]] = field(default_factory=set)
     failed_save_errors: dict[tuple[Any, ...], str] = field(default_factory=dict)
-    in_flight_save_counts: dict[tuple[Any, ...], int] = field(default_factory=dict)
+    active_save_workers: dict[tuple[Any, ...], Any] = field(default_factory=dict)
+    pending_saves: dict[
+        tuple[Any, ...], tuple[Any, Any, ConsoleSessionToolOverrides, int | None]
+    ] = field(default_factory=dict)
     last_scope_key: tuple[Any, ...] | None = None
     last_invalidation_key: tuple[Any, ...] | None = None
     last_run_active: bool = False
@@ -1139,6 +1142,19 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
                 return cand
         return None
 
+    def _has_active_save(
+        state: _ScreenToolsState, ident: tuple[Any, ...] | None
+    ) -> bool:
+        if ident is None:
+            return False
+        worker = state.active_save_workers.get(ident)
+        if worker is None:
+            return False
+        if getattr(worker, "is_finished", False):
+            state.active_save_workers.pop(ident, None)
+            return False
+        return True
+
     def _launch_save_worker(
         state: _ScreenToolsState,
         store: Any,
@@ -1147,6 +1163,12 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
         save_token: int | None,
     ) -> None:
         ident = _session_identity(session)
+        if ident is not None:
+            state.failed_save_errors.pop(ident, None)
+            if _has_active_save(state, ident):
+                state.pending_saves[ident] = (store, session, overrides, save_token)
+                return
+
         session_id = session.id
         incarnation_id = session.incarnation_id
         conversation_id = session.persisted_conversation_id
@@ -1155,8 +1177,14 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
         save_fn = getattr(persistence, "save_conversation_tool_overrides", None)
         reset_fn = getattr(persistence, "reset_conversation_tool_overrides", None)
         get_fn = getattr(persistence, "get_conversation_tool_overrides", None)
+        worker_marker: list[Any] = [None]
 
-        def _maybe_chain_detached_followup() -> bool:
+        def _release_slot() -> None:
+            if ident is not None and worker_marker[0] is not None:
+                if state.active_save_workers.get(ident) is worker_marker[0]:
+                    state.active_save_workers.pop(ident, None)
+
+        def _maybe_chain_next_save() -> bool:
             live = _find_matching_session(
                 store,
                 session_id=session_id,
@@ -1164,6 +1192,21 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
                 conversation_id=conversation_id,
                 binding_revision=binding_revision,
             )
+            pending = state.pending_saves.pop(ident, None) if ident is not None else None
+            if pending is not None:
+                p_store, p_session, p_ovr, p_token = pending
+                next_session = live if live is not None else p_session
+                live_ovr = getattr(live, "tool_overrides", None) if live is not None else None
+                if (
+                    isinstance(live_ovr, ConsoleSessionToolOverrides)
+                    and not live_ovr.blocks_send
+                    and live_ovr.revision > p_ovr.revision
+                ):
+                    next_ovr = live_ovr
+                else:
+                    next_ovr = p_ovr
+                _launch_save_worker(state, p_store, next_session, next_ovr, save_token=p_token)
+                return True
             if live is None:
                 return False
             live_ovr = getattr(live, "tool_overrides", None)
@@ -1178,6 +1221,8 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
 
         async def _save_worker() -> None:
             try:
+                if ident is not None and _session_identity(session) != ident:
+                    return
                 if (
                     conversation_id is None
                     or persistence is None
@@ -1187,10 +1232,13 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
                     if ident is not None:
                         state.corrupt_reset_pending.discard(ident)
                         state.failed_save_errors.pop(ident, None)
+                    _release_slot()
                     if save_token is not None:
                         state.controller.land_save(
                             save_token, saved_overrides=overrides
                         )
+                    if not _has_active_save(state, ident):
+                        _maybe_chain_next_save()
                     return
 
                 db = getattr(persistence, "db", None)
@@ -1297,6 +1345,7 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
                     )
                     if ident is not None:
                         state.failed_save_errors[ident] = err_msg
+                    _release_slot()
                     _now_store, now_session = _active_session_and_store(
                         screen, ensure_store=False
                     )
@@ -1305,8 +1354,8 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
                             save_token is not None
                             and state.controller.land_save(save_token, error=err_msg)
                         )
-                        if not settled and state.controller.active_save_token is None:
-                            if not _maybe_chain_detached_followup():
+                        if not _has_active_save(state, ident):
+                            if not _maybe_chain_next_save() and not settled and state.controller.active_save_token is None:
                                 live = _find_matching_session(
                                     store,
                                     session_id=session_id,
@@ -1325,7 +1374,7 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
                                 )
                                 _sync_section_from_controller(screen, state)
                     else:
-                        _maybe_chain_detached_followup()
+                        _maybe_chain_next_save()
                     return
 
                 assert saved is not None
@@ -1343,6 +1392,7 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
                         expected_binding_revision=binding_revision,
                         persisted_revision=overrides.revision,
                     )
+                _release_slot()
                 _now_store, now_session = _active_session_and_store(
                     screen, ensure_store=False
                 )
@@ -1353,42 +1403,43 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
                             save_token, saved_overrides=saved
                         )
                     )
-                    if not settled and state.controller.active_save_token is None:
-                        if not _maybe_chain_detached_followup():
+                    if not _has_active_save(state, ident):
+                        if (
+                            not _maybe_chain_next_save()
+                            and not settled
+                            and state.controller.active_save_token is None
+                        ):
                             state.controller.clear_detached_save_error(saved)
                     _record_local_override_sync(screen, state)
                     _refresh_context_and_authority_surfaces(screen)
                 else:
-                    _maybe_chain_detached_followup()
+                    _maybe_chain_next_save()
             finally:
-                if ident is not None:
-                    remaining = state.in_flight_save_counts.get(ident, 0) - 1
-                    if remaining <= 0:
-                        state.in_flight_save_counts.pop(ident, None)
-                    else:
-                        state.in_flight_save_counts[ident] = remaining
+                _release_slot()
 
         run_worker = getattr(screen, "run_worker", None)
         if callable(run_worker):
+            placeholder = object()
+            worker_marker[0] = placeholder
             if ident is not None:
-                state.in_flight_save_counts[ident] = (
-                    state.in_flight_save_counts.get(ident, 0) + 1
-                )
+                state.active_save_workers[ident] = placeholder
             try:
-                run_worker(
+                worker = run_worker(
                     _save_worker,
                     group=ConsoleToolsInspectorController.SAVE_WORKER_GROUP,
                     exclusive=False,
                     exit_on_error=False,
                 )
             except Exception:
-                if ident is not None:
-                    remaining = state.in_flight_save_counts.get(ident, 0) - 1
-                    if remaining <= 0:
-                        state.in_flight_save_counts.pop(ident, None)
-                    else:
-                        state.in_flight_save_counts[ident] = remaining
+                _release_slot()
                 raise
+            if worker is not None:
+                worker_marker[0] = worker
+                if ident is not None and state.active_save_workers.get(ident) is placeholder:
+                    if getattr(worker, "is_finished", False):
+                        state.active_save_workers.pop(ident, None)
+                    else:
+                        state.active_save_workers[ident] = worker
         else:
             err_msg = "Tool override persistence worker unavailable."
             if ident is not None:
@@ -1760,13 +1811,15 @@ def sync_from_screen_state(screen: Any) -> None:
                 "tool_overrides_persisted_revision",
                 getattr(session, "tool_overrides_durable_revision", 0),
             )
-            in_flight = (
-                state.in_flight_save_counts.get(ident, 0) > 0
-                if ident is not None
-                else False
+            active_worker = (
+                state.active_save_workers.get(ident) if ident is not None else None
             )
+            if active_worker is not None and getattr(active_worker, "is_finished", False):
+                state.active_save_workers.pop(ident, None)
+                active_worker = None
+            in_flight = active_worker is not None
             diverged = overrides.revision != persisted_rev
-            if saved_err is not None or (diverged and not in_flight):
+            if not in_flight and (saved_err is not None or diverged):
                 ctrl.restore_unsaved_override(
                     overrides,
                     error=saved_err or "Unsaved tool overrides pending retry.",

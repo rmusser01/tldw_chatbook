@@ -137,6 +137,14 @@ class ConsoleToolsInspectorController:
         self._latest_overrides = overrides
         self._failed_save_overrides = overrides
         self._last_save_error = error
+        if self._has_landed:
+            self.snapshot = dataclasses.replace(
+                apply_overrides_to_snapshot(self.snapshot, overrides),
+                save_error=error,
+            )
+            self._on_snapshot(self.snapshot)
+            if self._on_save_error is not None:
+                self._on_save_error(error)
 
     def request_refresh(
         self,

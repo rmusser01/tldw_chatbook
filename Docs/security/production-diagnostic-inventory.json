@@ -3397,7 +3397,7 @@
     },
     {
       "call_count": 4,
-      "diagnostic_digest": "878cb675d6611acf1101",
+      "diagnostic_digest": "7f9fc53cd9fc172b3dea",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Console_Modules/tools_inspector_wiring.py",
       "reason": "remaining Chatbook production diagnostic owner"
