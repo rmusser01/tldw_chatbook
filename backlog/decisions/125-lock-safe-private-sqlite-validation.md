@@ -222,9 +222,13 @@ set is unchanged:
 - `private_sqlite_helper_entry` closes every descriptor above 2 that it
   inherited, as its first action, before it reads its request or opens anything.
   It closes only inheritable descriptors: only those cross exec, so it can never
-  close one its own startup opened. When it can neither list its descriptors nor
-  bound them (65536), it refuses to start. The helper therefore works with
-  exactly the three pipes a `close_fds=True` fork gave it.
+  close one its own startup opened. On macOS it must list the descriptors
+  and verify cleanup before accepting a request. An already closed descriptor
+  is safe, and an inspection or close error that leaves cleanup uncertain
+  makes the helper exit. On other POSIX platforms the launcher already uses
+  `close_fds=True`. Those platforms retain the existing bounded fallback when
+  a listing is unavailable. The helper therefore works with exactly three
+  pipes.
 - Two kinds of descriptor can reach a helper during its startup:
   - one a native library left inheritable;
   - any non-close-on-exec descriptor the app itself inherited from its own
@@ -251,7 +255,8 @@ deadlines, capacity, reaping and every refusal. Windows prepares in-process and
 launches no helper. `Tests/DB/test_private_sqlite_helper_launch.py` pins the macOS
 launch path (no `fork_exec`), the platform choice and the launcher's use of it
 on every platform, and the entry's close: low and high inherited descriptors
-closed, close-on-exec ones spared, refusal without a listing or bound. The
+closed, close-on-exec ones spared, and refusal when macOS descriptor cleanup
+cannot be verified. The
 launch and close tests fail on the earlier code.
 
 Owner decision, 2026-11-20: the inherit-then-close-first posture is accepted. It

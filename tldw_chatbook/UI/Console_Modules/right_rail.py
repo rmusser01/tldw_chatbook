@@ -329,6 +329,7 @@ class _InspectorOuterBody(VerticalScroll):
         *,
         on_geometry_changed: Callable[[], None],
         on_scrolled: Callable[[], None],
+        on_viewport_resize: Callable[[_InspectorOuterBody], None] | None,
         layout_settling: Callable[[], bool],
     ) -> None:
         super().__init__(
@@ -338,13 +339,13 @@ class _InspectorOuterBody(VerticalScroll):
         )
         self._on_geometry_changed = on_geometry_changed
         self._on_scrolled = on_scrolled
+        self._on_viewport_resize = on_viewport_resize
         self._layout_settling = layout_settling
         #: TASK-41959: counts the user's gestures inside the body -- focus
         #: moving in, a mouse press, a section collapse toggle. The fleet
-        #: reveal stands down for good once it moves. Scrolls of the scroll
-        #: areas inside the body post none of these, so the reveal also
-        #: compares their offsets (`inner_scroll_state`). A rebuild replaces
-        #: an area with a new widget; the old one keeps its last offset.
+        #: reveal stands down for good once it moves. The Sources tray
+        #: reports movement of its live viewport here, including replacements.
+        #: Other inner areas are checked through their captured scroll offsets.
         self.user_gestures = 0
 
     def inner_scroll_state(self) -> tuple[tuple[Widget, float], ...]:
@@ -369,6 +370,11 @@ class _InspectorOuterBody(VerticalScroll):
         """
         return any(area.scroll_y != y for area, y in state)
 
+    def note_sources_scroll(self, old_offset: float, new_offset: float) -> None:
+        """Remember local Sources movement even if that viewport is rebuilt."""
+        if old_offset != new_offset:
+            self.user_gestures += 1
+
     def on_descendant_focus(self, _event: DescendantFocus) -> None:
         self.user_gestures += 1
 
@@ -389,6 +395,8 @@ class _InspectorOuterBody(VerticalScroll):
 
     def on_resize(self, _event: Resize) -> None:
         self._on_geometry_changed()
+        if self._on_viewport_resize is not None:
+            self._on_viewport_resize(self)
 
     def _size_updated(
         self,
@@ -493,6 +501,7 @@ class ConsoleInspectorRail(Vertical):
         environment_open: bool = True,
         tasks_open: bool = True,
         agent_fleet_section_state: ConsoleInspectorSectionState | None = None,
+        on_viewport_resize: Callable[[VerticalScroll], None] | None = None,
         **kwargs,
     ) -> None:
         """Create the right rail from pre-computed display data.
@@ -575,6 +584,7 @@ class ConsoleInspectorRail(Vertical):
                 directly after the Tasks section, always collapsed
                 (``open=False``) on first paint, matching the left rail's
                 prior behavior.
+            on_viewport_resize: Notify the owner of a committed Inspector viewport resize.
             kwargs: Forwarded to ``Vertical``.
         """
         super().__init__(
@@ -616,6 +626,7 @@ class ConsoleInspectorRail(Vertical):
         self._outer_reconcile_dirty = False
         self._outer_reconcile_owner_demand = False
         self._outer_owner_reconcile_count = 0
+        self._on_viewport_resize = on_viewport_resize
         self._library_activity_focus_pending = False
         #: (P1-C final fix round, M2) ``screen.focused`` when the activity
         #: focus was requested; a retry that finds focus moved to another
@@ -1734,8 +1745,9 @@ class ConsoleInspectorRail(Vertical):
         with _InspectorOuterBody(
             on_geometry_changed=self._request_outer_geometry_reconcile,
             on_scrolled=self._handle_outer_scrolled,
+            on_viewport_resize=self._on_viewport_resize,
             layout_settling=self._outer_layout_settling,
-        ):
+        ) as body:
             # task-9: Environment and Tasks sections -- mounted FIRST, ahead
             # of the staged-context tray, per the redesign spec's rail
             # ordering. Pure display state supplied by the screen (a
@@ -1797,6 +1809,7 @@ class ConsoleInspectorRail(Vertical):
             staged_context_tray = ConsoleStagedContextTray(
                 staged_context_state,
                 on_reconcile=self.request_outer_reconcile,
+                on_scroll=body.note_sources_scroll,
                 id="console-staged-context-tray",
                 classes="console-inspector-context-section",
             )

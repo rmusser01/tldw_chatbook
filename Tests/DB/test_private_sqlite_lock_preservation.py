@@ -486,7 +486,7 @@ def test_copy_borrows_one_two_slot_envelope_for_sequential_preparations(
 
     monkeypatch.setattr(process.HelperLease, "start", capture)
     private_sqlite.copy_private_sqlite(
-        "settings.bulk_backup", source_path, target, operation_deadline=expires_at
+        "recovery.rag_indexing", source_path, target, operation_deadline=expires_at
     )
     assert len(envelopes) == 3
     assert all(owner is envelopes[0] for owner in envelopes)

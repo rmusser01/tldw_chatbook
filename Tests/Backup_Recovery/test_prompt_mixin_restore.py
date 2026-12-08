@@ -62,7 +62,8 @@ def test_recovery_candidate_retains_capture_off_attempt(
 # 88: so does the v88->v89 response-revision index drop (TASK-42544).
 # 89: and the v89->v90 trace-call run index (TASK-42857).
 # 90: and the v90->v91 sequence-lineage trigger (TASK-42130).
-@pytest.mark.parametrize("version", [81, 85, 87, 88, 89, 90])
+# 91: the sequence-lineage trigger survives the separate mobile receipt step.
+@pytest.mark.parametrize("version", [81, 85, 87, 88, 89, 90, 91])
 def test_historical_candidate_migrates_without_touching_source(tmp_path, version):
     from Tests.ChaChaNotesDB.historical_bootstrap import chachanotes_db_at_version
     from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
@@ -86,6 +87,7 @@ def test_historical_candidate_migrates_without_touching_source(tmp_path, version
                 "SELECT version FROM db_schema_version WHERE schema_name='rag_char_chat_schema'"
             ).fetchone()[0]
             == CharactersRAGDB._CURRENT_SCHEMA_VERSION
+            == 92
         )
         assert (
             read_attempt(connection.cursor(), cid, attempt_id="legacy").status

@@ -384,30 +384,31 @@ async def test_a_cold_refresh_that_returns_early_still_converges_the_controls(
     from tldw_chatbook.Chat import console_preparation_reads as reads
     from tldw_chatbook.UI.Console_Modules import console_spend_projection as spend
 
-    state = {"path": None, "after_read": False, "disposed": False}
+    refresh_code = spend.ConsoleReadinessConfigProjection._refresh.__code__
+    state = {"path": None, "read_task": None, "fault_task": None, "disposed": False}
     fired, requests = [], []
 
     def fire(path, *, after_read=True, depth=2):
         """Take the armed fault once, only inside the readiness refresh."""
-        if (
-            state["path"] == path
-            and state["after_read"] == after_read
-            and sys._getframe(depth).f_code.co_name == "_refresh"
-        ):
-            state["path"] = None
-            fired.append(path)
-            return True
-        return False
+        if state["path"] != path or sys._getframe(depth).f_code is not refresh_code:
+            return False
+        task = asyncio.current_task()
+        if (state["read_task"] is task) != after_read:
+            return False
+        state["path"] = None
+        state["fault_task"] = task
+        fired.append(path)
+        return True
 
     real_read = reads.run_preparation_read
 
     async def read(callback, **kwargs):
-        if getattr(callback, "__name__", "") != "read_current":
+        if callback is not projection.read_current or kwargs.get("creator") is not projection:
             return await real_read(callback, **kwargs)
         if fire("read_raises", after_read=False):
             raise RuntimeError("TASK-38649 injected read failure")
         result = await real_read(callback, **kwargs)
-        state["after_read"] = True
+        state["read_task"] = asyncio.current_task()
         if fire("not_a_read"):
             return None
         if fire("source_moved"):
@@ -445,6 +446,7 @@ async def test_a_cold_refresh_that_returns_early_still_converges_the_controls(
         console, composer, send, store, session_id = await _ready_console(
             host, pilot, monkeypatch
         )
+        projection = spend.ConsoleReadinessConfigProjection.for_screen(console)
         real_settings = store.session_settings
         real_handoff = console._session._maybe_refresh_stale_default_console_settings
         real_set_timer = console.set_timer
@@ -463,13 +465,14 @@ async def test_a_cold_refresh_that_returns_early_still_converges_the_controls(
             return real_handoff(*args, **kwargs)
 
         def set_timer(*args, **kwargs):
-            if sys._getframe(1).f_code.co_name == "_refresh":
-                requests.append(("retry", state["disposed"]))
+            if sys._getframe(1).f_code is refresh_code:
+                requests.append(("retry", state["disposed"], asyncio.current_task()))
             return real_set_timer(*args, **kwargs)
 
+        # Observe the request as the real worker is scheduled.
         def run_worker(*args, **kwargs):
             if kwargs.get("group") == "console-readiness-publication":
-                requests.append(("publish", state["disposed"]))
+                requests.append(("publish", state["disposed"], asyncio.current_task()))
             return real_run_worker(*args, **kwargs)
 
         monkeypatch.setattr(reads, "run_preparation_read", read)
@@ -492,12 +495,15 @@ async def test_a_cold_refresh_that_returns_early_still_converges_the_controls(
         assert store.add_pending_attachment(session_id, image)
         await _sync_controls(console, pilot)
         workbench_send = console.query_one("#workbench-action-send", Button)
-        projection = spend.ConsoleReadinessConfigProjection.for_screen(console)
         failures = {}
 
-        async def settled():
+        def fault_settled():
+            task = state["fault_task"]
+            return task is not None and task.done()
+
+        async def settled(*, require_fault=False):
             deadline = time.monotonic() + 4.0
-            while projection.pending:
+            while projection.pending or (require_fault and not fault_settled()):
                 assert time.monotonic() < deadline, (
                     "the readiness refresh never settled"
                 )
@@ -536,7 +542,11 @@ async def test_a_cold_refresh_that_returns_early_still_converges_the_controls(
             # A settings Apply moves the owner key, so the display is cold.
             _change_settings(store, session_id)
             requests.clear()
-            state.update(path=None if path == "disposed" else path, after_read=False)
+            state.update(
+                path=None if path == "disposed" else path,
+                read_task=None,
+                fault_task=None,
+            )
             assert console._sync_console_control_bar() is False, path
             if path == "disposed":
                 # Disposed after the worker was scheduled, before it entered.
@@ -548,14 +558,20 @@ async def test_a_cold_refresh_that_returns_early_still_converges_the_controls(
                 assert requests == [], "a disposed runtime scheduled more work"
                 state["disposed"] = False
             else:
-                await settled()
+                # A preceding busy read may already have requested a retry.
+                await settled(require_fault=True)
                 assert path in fired, path
-                # No further trigger: the refresh itself must ask for the retry.
+                owned_requests = [
+                    (kind, disposed)
+                    for kind, disposed, task in requests
+                    if task is state["fault_task"]
+                ]
+                # No further trigger: the faulted refresh itself must ask.
                 if (
                     not await converged(blocked, 3.0)
-                    or ("retry", False) not in requests
+                    or ("retry", False) not in owned_requests
                 ):
-                    failures[path] = list(requests)
+                    failures[path] = owned_requests
             await _sync_controls(console, pilot)
         assert failures == {}, f"stale after a cold early return: {failures}"
 

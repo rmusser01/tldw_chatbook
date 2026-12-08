@@ -8,8 +8,8 @@ both stay local. With a producer wired, every Undo reaches tldw_server as a
 tombstone, and the server's ``chat.message`` accepts only append and
 tombstone. Wiring one waits on that task's open design choice -- a versioned
 server-side undelete, or holding a delete's tombstone until its Undo window
-closes. Every production construction site says so, and this test makes the
-rule loud.
+closes. The shared native runtime documents this at its only construction site.
+The phone service uses that runtime's store.
 
 The PR that settles TASK-33628.4 and wires the producer rewrites this test
 in the same change. Stdlib and AST only: nothing here imports the package.
@@ -32,10 +32,7 @@ import pytest
 
 _REPO = Path(__file__).resolve().parents[2]
 _STORE = "tldw_chatbook/Chat/console_chat_store.py"
-_PRODUCTION_SITES = {
-    "tldw_chatbook/Chat/console_runtime.py",
-    "tldw_chatbook/Web_Server/mobile_service.py",
-}
+_SHARED_RUNTIME = "tldw_chatbook/Chat/console_runtime.py"
 _PRODUCER = "sync_v2_chat_producer"
 _CLASS = "ConsoleChatStore"
 
@@ -171,8 +168,8 @@ def test_the_store_takes_its_producer_only_from_a_none_default_parameter() -> No
 def test_every_production_construction_site_names_the_blocking_task() -> None:
     """AC#3's "documented at the wiring site": the comment above each call."""
     sites = _store_construction_sites(_REPO)
-    assert _PRODUCTION_SITES <= {rel for rel, _line in sites}, (
-        f"positive control: the known construction sites moved: {sites}"
+    assert [rel for rel, _line in sites] == [_SHARED_RUNTIME], (
+        f"the shared native runtime must be the sole construction site: {sites}"
     )
     for rel, lineno in sites:
         lines = (_REPO / rel).read_text(encoding="utf-8").splitlines()

@@ -160,32 +160,52 @@ async def test_send_with_the_character_section_collapsed_renders_nothing_there(
         controller = console._character_context
         assert body.display is False, "precondition: Character starts collapsed"
         published = _observe_publications(monkeypatch, controller)
-        try:
-            renders.start(body)
-            await _start_held_run(console, composer, pilot)
-            gateway.release.set()
-            await _wait_for(
-                pilot,
-                lambda: not console._console_run_active(),
-                "the run never ended",
-                timeout=10.0,
-            )
-            # The reply's end-of-run syncs check the Character scope again.
-            await pilot.pause(1.0)
-            renders.stop()
-            conversation_id = console._session._current_console_conversation_id()
-            assert conversation_id, "the send did not persist its conversation"
-            assert any(
+
+        def published_loaded_scope(conversation_id: str | None) -> bool:
+            return bool(conversation_id) and any(
                 state.phase is ConsoleCharacterOperationPhase.IDLE
                 and not state.loading
                 and not state.error
                 and state.scope_fingerprint is not None
                 and state.scope_fingerprint.open_conversation_id == conversation_id
                 for state in published
-            ), (
-                "the send published no loaded Character scope for its conversation; "
-                f"observed {[(state.phase.value, state.loading, state.error, state.scope_fingerprint) for state in published]}"
             )
+
+        def missing_scope_message() -> str:
+            observed = [
+                (state.phase.value, state.loading, state.error, state.scope_fingerprint)
+                for state in published
+            ]
+            return (
+                "the send published no loaded Character scope for its conversation. "
+                f"Observed {observed}"
+            )
+
+        try:
+            renders.start(body)
+            await _start_held_run(console, composer, pilot)
+            gateway.release.set()
+            # The end-of-run sync queues a separate Character refresh worker.
+            await _wait_for(
+                pilot,
+                lambda: (
+                    not console._console_run_active()
+                    and published_loaded_scope(
+                        console._session._current_console_conversation_id()
+                    )
+                ),
+                lambda: (
+                    "the run never ended"
+                    if console._console_run_active()
+                    else missing_scope_message()
+                ),
+                timeout=10.0,
+            )
+            await pilot.pause(1.0)
+            renders.stop()
+            conversation_id = console._session._current_console_conversation_id()
+            assert conversation_id, "the send did not persist its conversation"
+            assert published_loaded_scope(conversation_id), missing_scope_message()
             assert renders.recomposes == [], (
                 f"{len(renders.recomposes)} Character recomposes while collapsed, "
                 f"phases {[state.phase.value for state in renders.recomposes]}"
@@ -398,6 +418,7 @@ async def test_a_screen_tick_queued_before_the_opening_paints_no_old_chats(
     """
     from Tests.UI.test_console_composer_run_controls import _wait_for
     from Tests.UI.test_console_left_rail import make_console_pilot
+    from tldw_chatbook.UI.Console_Modules import wiring
 
     revision = [7]
     _install_loading_controller(monkeypatch, revision)
@@ -406,10 +427,32 @@ async def test_a_screen_tick_queued_before_the_opening_paints_no_old_chats(
         controller = screen._character_context
         await _collapse_loaded_character_section(pilot)
         browser = screen.query_one(ConsoleCharacterContext)
-        revision[0] = 8
-        assert await character_presentation_work(controller, screen) is True
+        request_refresh = wiring.request_console_character_context_refresh
+
+        def refresh_other_screens(current_screen, *, resumed=False):
+            if current_screen is not screen:
+                request_refresh(current_screen, resumed=resumed)
+
+        # Give the explicit refresh sole ownership of the new fixture revision.
+        # The actual queued tick below runs with native dispatch restored.
+        with monkeypatch.context() as preparation:
+            preparation.setattr(
+                wiring,
+                "request_console_character_context_refresh",
+                refresh_other_screens,
+            )
+            for worker in list(screen.workers):
+                if (
+                    worker.node is screen
+                    and worker.group == "console-character-context-refresh"
+                    and not worker.is_finished
+                ):
+                    await worker.wait()
+            revision[0] = 8
+            assert await character_presentation_work(controller, screen) is True
         await pilot.pause(0.3)
         assert browser._render_deferred, "precondition: a snapshot waits to render"
+        assert browser.state.data_revision == 8
 
         painted: list[list[str]] = []
         paint = Screen._compositor_refresh

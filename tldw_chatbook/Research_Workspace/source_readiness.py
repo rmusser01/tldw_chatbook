@@ -22,6 +22,9 @@ from .source_operations import (
     SourceOperationStage,
     SourceOperationStatus,
 )
+from ..Backup_Recovery.runtime_producer_lifetime import (
+    call_research_local as call_local,
+)
 
 
 def report_resume_failures(
@@ -316,7 +319,7 @@ class ResearchSourceReadinessCoordinator:
         if not readiness.fts_ready:
             return operation
         operation = await self._mark_in_progress(operation)
-        return await asyncio.to_thread(
+        return await call_local(
             self._operation_store.advance_stage,
             operation.operation_id,
             stage=SourceOperationStage.READINESS,
@@ -328,7 +331,7 @@ class ResearchSourceReadinessCoordinator:
         """Clear only a failed readiness receipt, then refresh its association."""
 
         operation = await self._require_operation(operation_id)
-        operation = await asyncio.to_thread(
+        operation = await call_local(
             self._operation_store.retry_failed_stage,
             operation.operation_id,
             stage=SourceOperationStage.READINESS,
@@ -345,7 +348,7 @@ class ResearchSourceReadinessCoordinator:
             ):
                 return self._operation_store.list_readiness_actionable(limit=limit)
 
-        operations = await asyncio.to_thread(list_in_worker)
+        operations = await call_local(list_in_worker)
         operation_ids = [operation.operation_id for operation in operations]
         outcomes = await asyncio.gather(
             *(self.resume(operation_id) for operation_id in operation_ids),
@@ -354,7 +357,7 @@ class ResearchSourceReadinessCoordinator:
         report_resume_failures("readiness", operation_ids, outcomes)
 
     async def _require_operation(self, operation_id: str) -> ResearchSourceOperation:
-        operation = await asyncio.to_thread(self._operation_store.get, operation_id)
+        operation = await call_local(self._operation_store.get, operation_id)
         if operation is None:
             raise ValueError("Research source operation does not exist.")
         return operation
@@ -364,7 +367,7 @@ class ResearchSourceReadinessCoordinator:
     ) -> ResearchSourceOperation:
         if operation.readiness_status is SourceOperationStatus.IN_PROGRESS:
             return operation
-        return await asyncio.to_thread(
+        return await call_local(
             self._operation_store.advance_stage,
             operation.operation_id,
             stage=SourceOperationStage.READINESS,
@@ -380,7 +383,7 @@ class ResearchSourceReadinessCoordinator:
         error_message: str,
     ) -> ResearchSourceOperation:
         operation = await self._mark_in_progress(operation)
-        return await asyncio.to_thread(
+        return await call_local(
             self._operation_store.advance_stage,
             operation.operation_id,
             stage=SourceOperationStage.READINESS,

@@ -48,6 +48,33 @@ def _nested(code, actual):
     return None
 
 
+def _pin_is_current(pin):
+    function, code, defining, defaults, kwdefaults, items, closure, cells = pin
+    return (
+        function.__code__ is code
+        and function.__globals__ is defining
+        and function.__defaults__ is defaults
+        and function.__kwdefaults__ is kwdefaults
+        and len(function.__kwdefaults__ or {}) == len(items)
+        and all((function.__kwdefaults__ or {}).get(key) is value for key, value in items)
+        and function.__closure__ is closure
+        and all(cell.cell_contents is value for cell, value in cells)
+    )
+
+
+def _source_owner_is_current(name, source):
+    module, path, spec, origin, loader, spec_loader, _ = source
+    return (
+        sys.modules.get(name) is module
+        and module.__name__ == name
+        and module.__spec__ is spec
+        and spec.origin == origin
+        and module.__loader__ is loader
+        and spec.loader is spec_loader
+        and Path(module.__file__).resolve() == path
+    )
+
+
 class OriginalStorageUnitObserver:
     """Count complete original spans, retaining only codes, metadata and Threads.
 
@@ -68,39 +95,71 @@ class OriginalStorageUnitObserver:
         self.closed_without_return = 0
 
     def _pin(self, function):
+        captured = self._capture_pin(function)
+        self._verify_pins((captured,))
+        return captured[0][1]
+
+    def _capture_pin(self, function):
         assert type(function) is FunctionType
-        module = sys.modules[function.__globals__["__name__"]]
+        name = function.__globals__["__name__"]
+        module = sys.modules[name]
         assert type(module) is ModuleType and function.__globals__ is vars(module)
         path = Path(module.__file__).resolve()
+        code = function.__code__
         assert Path(module.__spec__.origin).resolve() == path
-        assert Path(function.__code__.co_filename).resolve() == path
-        data = path.read_bytes()
-        compiled = compile(data, str(path), "exec", dont_inherit=True)
-        expected = _nested(compiled, function.__code__)
-        assert expected is not None and _shape(expected) == _shape(function.__code__)
+        assert Path(code.co_filename).resolve() == path
         closure = function.__closure__
-        self.pins.append(
-            (
-                function,
-                function.__code__,
-                function.__globals__,
-                function.__defaults__,
-                function.__kwdefaults__,
-                tuple((function.__kwdefaults__ or {}).items()),
-                closure,
-                tuple((cell, cell.cell_contents) for cell in closure or ()),
-            )
+        pin = (
+            function,
+            code,
+            function.__globals__,
+            function.__defaults__,
+            function.__kwdefaults__,
+            tuple((function.__kwdefaults__ or {}).items()),
+            closure,
+            tuple((cell, cell.cell_contents) for cell in closure or ()),
         )
-        self.modules[module.__name__] = (
+        source = (
             module,
             path,
             module.__spec__,
             module.__spec__.origin,
             module.__loader__,
             module.__spec__.loader,
-            hashlib.sha256(data).hexdigest(),
+            hashlib.sha256(path.read_bytes()).hexdigest(),
         )
-        return function.__code__
+        return pin, name, source
+
+    def _verify_pins(self, captures):
+        """Check every captured function against one fresh source per file."""
+        files = {}
+        for pin, name, source in captures:
+            files.setdefault(source[1], []).append((pin, name, source))
+
+        for path, entries in files.items():
+            assert all(_source_owner_is_current(name, source) for _, name, source in entries)
+            data = path.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            assert all(source[-1] == digest for _, _, source in entries)
+            compiled = compile(data, str(path), "exec", dont_inherit=True)
+            for pin, _, _ in entries:
+                code = pin[1]
+                expected = _nested(compiled, code)
+                assert expected is not None and _shape(expected) == _shape(code)
+
+        # Finish validation before arming any observers. Keep the captured
+        # names and check live metadata and bytes after every compile.
+        for path, entries in files.items():
+            assert all(_source_owner_is_current(name, source) for _, name, source in entries)
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            assert all(
+                _pin_is_current(pin) and source[-1] == digest
+                for pin, _, source in entries
+            )
+
+        for pin, name, source in captures:
+            self.pins.append(pin)
+            self.modules[name] = source
 
     def install(self, config_participants, storage, helper_class):
         assert self.tool is None
@@ -341,50 +400,16 @@ class OriginalStorageUnitObserver:
             self.invalid.append("terminal_reap:" + type(error).__name__)
         current = True
         try:
-            for (
-                function,
-                code,
-                defining,
-                defaults,
-                kwdefaults,
-                items,
-                closure,
-                cells,
-            ) in self.pins:
-                current &= (
-                    function.__code__ is code
-                    and function.__globals__ is defining
-                    and function.__defaults__ is defaults
-                    and function.__kwdefaults__ is kwdefaults
-                    and len(function.__kwdefaults__ or {}) == len(items)
-                    and all(
-                        (function.__kwdefaults__ or {}).get(key) is value
-                        for key, value in items
-                    )
-                    and function.__closure__ is closure
-                    and all(cell.cell_contents is value for cell, value in cells)
-                )
+            for pin in self.pins:
+                current &= _pin_is_current(pin)
             current &= all(
                 inspect.getattr_static(owner, name) is value
                 for owner, name, value in self.slots
             )
-            for name, (
-                module,
-                path,
-                spec,
-                origin,
-                loader,
-                spec_loader,
-                digest,
-            ) in self.modules.items():
+            for name, source in self.modules.items():
                 current &= (
-                    sys.modules.get(name) is module
-                    and module.__spec__ is spec
-                    and spec.origin == origin
-                    and module.__loader__ is loader
-                    and spec.loader is spec_loader
-                    and Path(module.__file__).resolve() == path
-                    and hashlib.sha256(path.read_bytes()).hexdigest() == digest
+                    _source_owner_is_current(name, source)
+                    and hashlib.sha256(source[1].read_bytes()).hexdigest() == source[-1]
                 )
         except BaseException as error:  # noqa: BLE001 - observer records failure without altering the original callback.
             current = False

@@ -19,6 +19,7 @@ class MobileBrowser:
         self.page = page
         self.holds = defaultdict(list)
         self.responses = {}
+        self.statuses = {}
         self.requests = []
         self.socket = None
 
@@ -51,11 +52,17 @@ class MobileBrowser:
         if self.holds[key]:
             self.holds[key].pop(0).set_result(route)
             return
-        await route.fulfill(json=self.responses.get(key, {}))
+        if key not in self.responses and url.path == API + "/console/snapshot":
+            await route.fulfill(json={"error": "console_unavailable"}, status=503)
+            return
+        await route.fulfill(
+            json=self.responses.get(key, {}),
+            status=self.statuses.get(key, 200),
+        )
 
     async def start(self):
         for path, prefix in (
-            ("/conversations", "Chat"),
+            ("/conversations?page=1&per_page=50", "Chat"),
             ("/notes?page=1", "Note"),
             ("/library?page=1", "Media"),
         ):
@@ -63,10 +70,25 @@ class MobileBrowser:
             self.responses["GET", path] = {
                 "items": [{key: i, "title": f"{prefix} {i}"} for i in ("1", "2")],
                 "page": 1,
+                "has_more": False,
             }
-        self.responses["GET", "/conversations?page=1"] = self.responses[
-            "GET", "/conversations"
+        self.responses["GET", "/conversations"] = self.responses[
+            "GET", "/conversations?page=1&per_page=50"
         ]
+        self.responses["GET", "/conversations?page=1"] = self.responses[
+            "GET", "/conversations?page=1&per_page=50"
+        ]
+        for cid in ("1", "2"):
+            self.responses[
+                "GET",
+                f"/conversations/{cid}/messages?message_offset=0&message_limit=1&max_chars=2000&char_start=0",
+            ] = {
+                "version": 1,
+                "message_epoch": 1,
+                "messages": [],
+                "has_more": False,
+                "message_total": 0,
+            }
         await self.page.route("http://mobile.test/**", self.route)
         await self.page.route_web_socket(
             "**/stream", lambda socket: setattr(self, "socket", socket)
