@@ -98,10 +98,18 @@ async def _open_screen(controller: AsyncMock):
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
         assert isinstance(screen, WatchlistsCollectionsScreen)
-        # Let the mount-time load finish against the real controller before
-        # the mock goes in; otherwise it would join or consume the mock's
-        # side_effect.
+        # Let the mount-time workers (items, snapshot, tree, overview) finish
+        # against the real controller before the mock goes in; otherwise they
+        # would join or overwrite seeded test state after yield.
         await _settle_mount_items_load(screen, pilot)
+        mount_groups = {"wc_items", "wc_snapshot", "wc_tree", "wc_overview"}
+        for _ in range(120):
+            if not any(
+                worker.group in mount_groups and not worker.is_finished
+                for worker in list(host.workers)
+            ):
+                break
+            await pilot.pause(0.025)
         controller.get_overview_data.return_value = {}
         screen._controller = controller
         yield screen, pilot

@@ -319,6 +319,10 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
     has_next = reactive(False)
     page_loading = reactive(False)
     search_results_authoritative = reactive(False)
+    suppress_empty_state = reactive(False)
+
+    def watch_suppress_empty_state(self, _value: bool) -> None:
+        self._update_empty_state()
 
     def watch_new_items_note(self, note: str) -> None:
         """Show/hide the pill in place (see the reactive's note above)."""
@@ -463,7 +467,7 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
         # made "nothing matches this search" a full teardown of the list --
         # and then another one on the next keypress that matched again.
         empty_state = Static(self._empty_text(), id="items-empty-state")
-        empty_state.display = not self._rendered_items
+        empty_state.display = not self._rendered_items and not self.suppress_empty_state
         yield empty_state
         # `initial_index=None`: no opening row-0 highlight announcement for
         # a rebuilt list to fire -- the rebuilt-table highlight is exactly
@@ -640,7 +644,7 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
         except NoMatches:
             return
         empty_state.update(self._empty_text())
-        empty_state.display = not self._rendered_items
+        empty_state.display = not self._rendered_items and not self.suppress_empty_state
 
     def _empty_text(self) -> str:
         """What the list says when there is nothing to show."""

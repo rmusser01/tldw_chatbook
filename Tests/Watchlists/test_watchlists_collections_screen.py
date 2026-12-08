@@ -1119,27 +1119,21 @@ async def test_scoped_source_rows_narrows_by_watchlist_and_unassigned():
         service.add_source(security["id"], b)
         await screen._load_tree_data().wait()
 
-        screen.post_message(TreeScopeChanged(TreeScope(kind="all")))
-        await pilot.pause()
-        assert {row["id"] for row in screen.scoped_source_rows()} == {a, b, c}
-
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=morning["id"]))
-        )
-        await pilot.pause()
-        assert [row["id"] for row in screen.scoped_source_rows()] == [a]
-
-        screen.post_message(TreeScopeChanged(TreeScope(kind="unassigned")))
-        await pilot.pause()
-        assert [row["id"] for row in screen.scoped_source_rows()] == [c]
-
-        screen.post_message(
-            TreeScopeChanged(
-                TreeScope(kind="source", watchlist_id=security["id"], source_id=b)
+        for scope, expected_ids in (
+            (TreeScope(kind="all"), {a, b, c}),
+            (TreeScope(kind="watchlist", watchlist_id=morning["id"]), [a]),
+            (TreeScope(kind="unassigned"), [c]),
+            (TreeScope(kind="source", watchlist_id=security["id"], source_id=b), [b]),
+        ):
+            screen.post_message(TreeScopeChanged(scope))
+            assert await _wait_until(
+                pilot, lambda s=scope: screen.tree_scope == s
             )
-        )
-        await pilot.pause()
-        assert [row["id"] for row in screen.scoped_source_rows()] == [b]
+            ids = [row["id"] for row in screen.scoped_source_rows()]
+            if isinstance(expected_ids, set):
+                assert set(ids) == expected_ids
+            else:
+                assert ids == expected_ids
 
 
 @pytest.mark.asyncio
@@ -3065,10 +3059,9 @@ async def test_staged_console_payload_follows_the_tree_scope():
         service.add_source(morning["id"], arxiv)
         await screen._load_tree_data().wait()
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=morning["id"]))
-        )
-        await pilot.pause()
+        target_scope = TreeScope(kind="watchlist", watchlist_id=morning["id"])
+        screen.post_message(TreeScopeChanged(target_scope))
+        assert await _wait_until(pilot, lambda: screen.tree_scope == target_scope)
 
         body = screen._snapshot_body()
         metadata = screen._snapshot_metadata()
@@ -3850,15 +3843,13 @@ async def test_deleting_a_watchlist_says_what_happens_to_its_sources_first():
         screen = host.screen_stack[-1]
         assert await _wait_until(pilot, lambda: bool(screen._tree_watchlists))
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=watchlist["id"]))
-        )
-        await pilot.pause()
-        await pilot.pause()
+        target_scope = TreeScope(kind="watchlist", watchlist_id=watchlist["id"])
+        screen.post_message(TreeScopeChanged(target_scope))
+        assert await _wait_until(pilot, lambda: screen.tree_scope == target_scope)
         screen.query_one("#wl-tree-delete", Button).press()
 
         dialog = await _wait_for_dialog(host, ConfirmationDialog, pilot)
-        message = Text.from_markup(dialog.message).plain
+        message = dialog.query_one(".dialog-message").render().plain
         assert "[bold]Danger[/bold]" in message, (
             "the watchlist name must reach the prompt as literal text"
         )
@@ -4133,6 +4124,15 @@ def test_every_watchlist_bundle_service_method_has_a_production_caller():
                 and node.attr == "watchlist_bundle_service"
             ):
                 return True
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "getattr"
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value == "watchlist_bundle_service"
+            ):
+                return True
             return isinstance(node, ast.Name) and node.id in self.aliases
 
         def visit_Assign(self, node: ast.Assign) -> None:
@@ -4150,6 +4150,11 @@ def test_every_watchlist_bundle_service_method_has_a_production_caller():
                     for part in ast.walk(annotation)
                 ):
                     self.aliases.add(argument.arg)
+            self.generic_visit(node)
+
+        def visit_Attribute(self, node: ast.Attribute) -> None:
+            if self._is_service(node.value):
+                self.called.add(node.attr)
             self.generic_visit(node)
 
         def visit_Call(self, node: ast.Call) -> None:

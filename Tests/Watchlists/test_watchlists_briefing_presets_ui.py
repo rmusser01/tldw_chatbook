@@ -80,7 +80,8 @@ async def _wait_until(pilot, predicate, *, ticks: int = 80) -> bool:
 async def _wait_for_screen_type(host, screen_type, pilot, *, ticks: int = 80):
     for _ in range(ticks):
         await pilot.pause()
-        if isinstance(host.screen, screen_type):
+        if isinstance(host.screen, screen_type) and host.screen.is_mounted:
+            await pilot.pause()
             return host.screen
     raise AssertionError(f"{screen_type.__name__} never opened")
 

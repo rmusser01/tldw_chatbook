@@ -764,6 +764,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._pending_navigation_run_id: str | None = None
         self._pending_navigation_run_backend: str | None = None
         self._pending_navigation_briefing_id: str | None = None
+        self._pending_citation_item: dict[str, Any] | None = None
         self._durable_briefing_reload_target: tuple[int, int] | None = None
         self._loaded_runs: list[dict[str, Any]] = []
         self._runs_refresh_generation = 0
@@ -2777,6 +2778,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             )
             items_pane.search_query = self._items_search_query
             items_pane.selected_item = self._selected_content_item
+            items_pane.suppress_empty_state = self._items_retry_message is not None
             self._seed_items_pager(items_pane)
             if self._items_retry_message is not None:
                 # Keep the Reader chrome mounted and visible on a transient
@@ -5163,6 +5165,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 pane = self.query_one("#watchlists-items-pane", ArticleListPane)
                 pane.items = self._loaded_items
                 self._seed_items_pager(pane)
+                self._consume_pending_citation_item()
             elif section == "sources":
                 self._push_scoped_sources_to_pane()
             elif section == "overview":
@@ -5355,6 +5358,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             self._pending_navigation_run_backend = None
         if self.active_section != "artifacts":
             self._pending_navigation_briefing_id = None
+        if self.active_section != "items":
+            self._pending_citation_item = None
         if self.is_mounted:
             self._sync_tree_navigation_authority()
             if self.active_section == "items" and self.runtime_backend != "local":
@@ -9080,18 +9085,28 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 markup=False,
             )
             return
-        self.active_section = "items"
+        self._pending_citation_item = item
+        if self.active_section != "items":
+            self.active_section = "items"
+        else:
+            self._consume_pending_citation_item()
 
-        def _open_citation() -> None:
-            if not self.is_mounted:
-                return
-            try:
-                items_pane = self.query_one("#watchlists-items-pane", ArticleListPane)
-            except NoMatches:
-                return
-            items_pane.select_and_reveal(item)
-
-        self.set_timer(0.05, _open_citation)
+    def _consume_pending_citation_item(self, *, from_items_worker: bool = False) -> None:
+        if not self.is_mounted or self._pending_citation_item is None or self._items_inflight_replacement is not None:
+            return
+        if not from_items_worker and any(w.group == "wc_items" and not w.is_finished for w in self.workers):
+            return
+        try:
+            items_pane = self.query_one("#watchlists-items-pane", ArticleListPane)
+        except NoMatches:
+            return
+        if not items_pane.is_mounted:
+            return
+        item, self._pending_citation_item = self._pending_citation_item, None
+        same = items_pane.selected_item == item
+        items_pane.select_and_reveal(item)
+        if same:
+            items_pane.post_message(ItemSelected(item))
 
     @on(RefreshBriefingsRequested)
     def handle_refresh_briefings_requested(
@@ -12032,6 +12047,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 completion.set_result(result)
             if self._items_inflight_replacement == (query_key, completion):
                 self._items_inflight_replacement = None
+            if result:
+                self._consume_pending_citation_item(from_items_worker=True)
 
     async def _present_cached_items_page(
         self, index: int, *, focus_first: bool = True

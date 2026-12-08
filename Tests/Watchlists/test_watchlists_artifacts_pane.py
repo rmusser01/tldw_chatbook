@@ -189,11 +189,15 @@ async def _settle_workers(host) -> None:
     TASK-45545). That one has settled. A worker that raised still fails the
     test. Same helper as ``Tests/UI/test_console_agent_rail.py``.
     """
-    for worker in list(host.workers):
-        try:
-            await worker.wait()
-        except WorkerCancelled:
-            pass
+    while True:
+        pending = [worker for worker in list(host.workers) if not worker.is_finished]
+        if not pending:
+            return
+        for worker in pending:
+            try:
+                await worker.wait()
+            except WorkerCancelled:
+                pass
 
 
 @asynccontextmanager
@@ -275,13 +279,13 @@ async def _press_generate(screen, pilot, app, watchlist_id, *, timeout: float = 
         # The pane recomposes after a write; between the old table's removal
         # and the new one's mount the lookup is empty, which is "not yet",
         # not a failure -- the deadline still bounds it.
-        tables = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane).query(
-            "#artifacts-table"
-        )
+        panes = screen.query("#watchlists-artifacts-pane")
+        tables = panes.first(ArtifactsPane).query("#artifacts-table") if panes else ()
         if tables and tables.first(DataTable).row_count == len(
             db.list_briefings(watchlist_id)
         ):
             return
+    raise AssertionError("Artifacts table did not converge after Generate press")
 
 
 def _briefing_rows(app, watchlist_id) -> list[dict]:
@@ -364,12 +368,17 @@ async def _press_cast(screen, pilot, app, briefing_id, *, timeout: float = 20.0)
         await pilot.pause(0.02)
     while time.monotonic() < deadline:
         await pilot.pause(0.02)
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        tables = pane.query("#artifacts-scripts-table")  # empty mid-recompose
+        panes = screen.query("#watchlists-artifacts-pane")
+        tables = (
+            panes.first(ArtifactsPane).query("#artifacts-scripts-table")
+            if panes
+            else ()
+        )
         if tables and tables.first(DataTable).row_count == len(
             db.list_briefing_scripts(briefing_id)
         ):
             return
+    raise AssertionError("Artifacts scripts table did not converge after Cast press")
 
 
 def _render_to_console(renderable, *, width: int = 100) -> tuple[str, str]:

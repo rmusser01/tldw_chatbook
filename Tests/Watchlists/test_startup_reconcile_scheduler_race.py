@@ -158,7 +158,22 @@ async def test_the_sweep_still_fails_a_run_the_previous_process_stranded(
     spared -- the two behaviours in one database, at the same moment.
     """
     db = SubscriptionsDB(tmp_path / "subs.db", "test")
-    subscription_id = _due_source(db)
+    # Distinct sources respect uq_local_watchlist_runs_active_source (b40e4c60e0):
+    # keep the stranded source non-due so the scheduler dispatches the live due
+    # source instead of waiting on the stranded claim.
+    stranded_source_id = db.add_subscription(
+        name="Stranded page",
+        type="url",
+        source="https://example.com/stranded",
+        check_frequency=3600,
+    )
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE subscriptions SET last_checked = ? WHERE id = ?",
+            (now_iso, stranded_source_id),
+        )
+    _due_source(db)
 
     # The previous process died here, mid-run.
     with db.transaction() as conn:
@@ -166,7 +181,7 @@ async def test_the_sweep_still_fails_a_run_the_previous_process_stranded(
             "INSERT INTO local_watchlist_runs "
             "(source_id, status, created_at, updated_at) "
             "VALUES (?, 'running', datetime('now'), datetime('now'))",
-            (subscription_id,),
+            (stranded_source_id,),
         ).lastrowid
 
     boundary = capture_prior_process_boundary(db)
