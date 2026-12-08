@@ -1050,6 +1050,8 @@ async def test_first_settings_mount_probes_local_speech_dependencies_once(
         "kokoro_onnx",
         "chatterbox",
         "boson_multimodal",
+        "onnxruntime",
+        "tokenizers",
     ]
     assert imported_local_runtimes == []
 
@@ -3674,7 +3676,7 @@ async def test_realtime_semantic_mode_deletes_the_server_vad_keys(
     monkeypatch.setattr(
         speech_tts_settings_panel_module,
         "_read_realtime_turn_detection",
-        lambda: "server_vad",
+        lambda *_args, **_kwargs: "server_vad",
     )
     calls: list[tuple[tuple, dict]] = []
     monkeypatch.setattr(
@@ -3713,7 +3715,9 @@ async def test_realtime_unsupported_configured_provider_is_not_silently_rewritte
     it opened -- and Save silently rewrote the user's value to "openai"
     without anyone touching the field."""
     monkeypatch.setattr(
-        speech_tts_settings_panel_module, "_read_realtime_provider", lambda: "gemini"
+        speech_tts_settings_panel_module,
+        "_read_realtime_provider",
+        lambda *_args, **_kwargs: "gemini",
     )
     calls: list[tuple[tuple, dict]] = []
     monkeypatch.setattr(

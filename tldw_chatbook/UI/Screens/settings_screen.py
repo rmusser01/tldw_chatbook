@@ -10691,9 +10691,8 @@ class SettingsScreen(BaseAppScreen):
         category_values = self._filtered_category_values(query_text)
         if category_values:
             registered = CATEGORY_PANELS.get(category_values[0])
-            if registered is None or not registered.navigate(
-                self, registered.search_navigation_context(query_text)
-            ):
+            nav_ctx = registered.search_navigation_context(query_text) if registered is not None else None
+            if registered is None or not nav_ctx or len(nav_ctx) <= 1 or not registered.navigate(self, nav_ctx):
                 self._select_category(category_values[0], restore_focus=True)
             # task-1715: if the query named a field, land ON the field --
             # focusing it also fires its inspector guidance. TASK-23109:
