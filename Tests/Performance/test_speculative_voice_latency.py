@@ -74,14 +74,6 @@ def test_completed_pair_locator_inventory_is_complete_and_stable() -> None:
     assert len(inventory["locators"]) == inventory["count"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "TASK-36510: eight message-locator columns have no leading index, "
-        "so the promotion scans them"
-    ),
-)
 def test_completed_pair_history_gate_meets_large_history_thresholds(
     tmp_path: Path,
 ) -> None:
@@ -96,7 +88,7 @@ def test_completed_pair_history_gate_meets_large_history_thresholds(
     assert report["measurement_order"] == "ABBA"
     assert report["scan_count"] == 0
     assert report["sqlite"]["pragmas_match"] is True
-    assert report["inventory"]["count"] == 30
+    assert report["inventory"]["count"] == 33
     assert all(
         locator["large_rows"] == locator["baseline_rows"] * 100
         for locator in report["distribution"]

@@ -1739,7 +1739,7 @@ acquisition records the resolved config selector and source in its execution
 selection; `_Operation.check` resolves the path again for each descendant use.
 Those five resolutions per transaction entry, their values and every comparison
 made with them are unchanged. Only the way a value is computed changes, in
-`storage_admission._resolved`:
+`storage_admission._resolved` and its `profile_paths._verified_resolved_path` helper:
 
 - An absolute, normalized path with no symbolic link in any component resolves
   to itself. On macOS 11+ (Darwin 20+), one `O_NOFOLLOW_ANY` open of the
@@ -2310,3 +2310,9 @@ A name that appears between the check and the create (another connection's SQLit
 - `test_backup_refuses_a_destination_shaped_like_a_temp_file` (upper-case variants included) and `test_a_published_backup_is_never_swept_by_a_later_backup[date|upper-case over an existing lower-case entry]`.
 - `test_backup_fails_rather_than_run_without_its_folder_lock`: another descriptor holds the folder exclusively; the backup fails with `backup_failed`, retains nothing, and never calls `mkstemp` there.
 - `test_sweep_spares_the_live_store_at_a_temp_shaped_path` and `test_sweep_deletes_nothing_when_the_live_store_cannot_be_identified`.
+### ADR-244 mobile consolidation and recovery amendments
+
+- **Unused default citation keys:** Export and archive reference verification share `CitationTraceRepository.fingerprint_bearing_rows_exist`; only a validated `default` context with zero fingerprint-bearing rows and a positively missing keyring entry may omit an unused key without provisioning one.
+- **Excluded `notes_sync_locks` directory:** `<user_data_dir>/notes_sync_locks` is excluded as local Notes device state only when bounded no-follow enumeration proves a private `0700` root containing exclusively empty `0600` single-link 64-hex `.lock` files; foreign, linked, or nonempty contents still block discovery.
+- **Preserved builtin artwork and empty `agents.history` during canonical replacement:** Mobile canonical-copy replacement preserves unchanged installed builtin artwork (via held covering native source namespaces, never as write targets) and proven-empty default `agents.history` directories. On the empty-history replacement route, `MaintenanceSession._replacement_capture_scope` reuses its fresh `_checked_originals` `(prepared, inventory)` pair inside the 16 MiB source allowance (preserving three independent source proofs: pre-Prepared, in-scope, and post-capture). Installed-selector validation uses the held journal's verified private config copies to reconcile the new content-identical config inode across publication.
+- **Thread-affine RAG SQL pools & failed group-entry custody:** `RuntimeMaintenance` retires thread-affine RAG SQLite pools on their originating threads after producer settlement (retaining failed owners until actual close/join succeeds). Failed first group-entry refusals retain invocation-owned descriptor custody and certify retirement only via successful stdlib `os.close` plus thread join.

@@ -330,6 +330,7 @@ def test_command_strip_still_pushes_a_changed_action():
     strip = SimpleNamespace(
         actions=synced,
         _synced_actions=synced,
+        _initial_children_ready=True,
         children=[button],
         mount=Mock(),
         call_next=Mock(),

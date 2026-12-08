@@ -31,6 +31,7 @@ These tests pin:
 from __future__ import annotations
 
 import importlib
+from errno import EIO
 import os
 import resource
 import select
@@ -38,6 +39,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -297,6 +299,40 @@ else:
     )
     completed = _run_child(code)
     assert completed.stdout.strip() == "refused 1", completed.stderr
+
+
+@pytest.mark.parametrize(
+    ("platform", "operation", "refused"),
+    [
+        pytest.param("darwin", "listdir", True, id="macos-listing"),
+        pytest.param("darwin", "get_inheritable", True, id="macos-inspection"),
+        pytest.param("darwin", "close", True, id="macos-close"),
+        pytest.param("linux", "listdir", False, id="native-close-fds-fallback"),
+    ],
+)
+def test_helper_admission_requires_verified_descriptor_cleanup(
+    monkeypatch, platform, operation, refused
+):
+    entry = importlib.import_module("tldw_chatbook.DB.private_sqlite_helper_entry")
+    descriptor_api = SimpleNamespace(
+        listdir=lambda _directory: ["9"],
+        get_inheritable=lambda _descriptor: True,
+        close=lambda _descriptor: None,
+        sysconf=lambda _name: 12,
+    )
+
+    def report_io_failure(*_args):
+        raise OSError(EIO, "descriptor operation failed")
+
+    setattr(descriptor_api, operation, report_io_failure)
+    monkeypatch.setattr(entry, "os", descriptor_api)
+    monkeypatch.setattr(entry, "sys", SimpleNamespace(platform=platform))
+    if refused:
+        with pytest.raises(SystemExit) as failure:
+            entry._close_inherited_descriptors()
+        assert failure.value.code == 1
+    else:
+        entry._close_inherited_descriptors()
 
 
 def test_preparation_reaps_its_helper_and_leaks_no_parent_descriptor(tmp_path):

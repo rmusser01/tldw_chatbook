@@ -10,7 +10,10 @@ if TYPE_CHECKING:
     from .ChaChaNotes_DB import CharactersRAGDB
 
 CHACHANOTES_MERGED_VERSION = 98
-CHACHANOTES_CURRENT_VERSION = 100
+CHACHANOTES_CURRENT_VERSION = 101
+MOBILE_CONSOLIDATION_SCRIPT = (
+    Path(__file__).parent / "migrations" / "chachanotes_v100_to_v101_mobile_consolidation.sql"
+)
 CHAT_DETAILS_SCRIPT = Path(__file__).parent / "migrations" / "chachanotes_v99_to_v100_research_chat_details.sql"
 RESEARCH_CHAT_SCRIPT = Path(__file__).parent / "migrations" / "chachanotes_v98_to_v99_research_chat.sql"
 
@@ -96,6 +99,9 @@ def migrate_installed_history(
     from .ChaChaNotes_DB import SchemaError
 
     history = installed_history(conn, version)
+    if version == 100:
+        db._run_sql_step(conn, version, MOBILE_CONSOLIDATION_SCRIPT)
+        return
     if version == 99:
         db._run_sql_step(conn, version, CHAT_DETAILS_SCRIPT)
         return

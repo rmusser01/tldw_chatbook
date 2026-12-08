@@ -27,6 +27,7 @@ if route == "history":
     call = controller._persisted_console_browser_rows
 elif route == "changes":
     from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+    from Tests.agent_runs_owner import owned_agent_runs_db
     from tldw_chatbook.Workspaces.change_review_provider import AgentRunsChangeReviewProvider
     from tldw_chatbook.UI.Console_Modules.review_selection import prepare_console_turn_undo
     db = AgentRunsDB(root / "runs.db")

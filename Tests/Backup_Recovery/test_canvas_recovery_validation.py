@@ -165,7 +165,7 @@ def test_all_four_frozen_lineages_remain_accepted_and_migrate(tmp_path, predeces
     _run(tmp_path, "core", "lineages", script=script)
 
 
-@pytest.mark.parametrize("chat_version", (83, 84, 86, 87, 91, 92))
+@pytest.mark.parametrize("chat_version", (83, 84, 86, 87, 91, 92, 93))
 @pytest.mark.parametrize("lineage", range(4))
 @pytest.mark.parametrize("source_index", (False, True))
 def test_current_hybrid_catalog_requires_its_exact_embedded_stamp(
@@ -187,6 +187,7 @@ def test_current_hybrid_catalog_requires_its_exact_embedded_stamp(
         CHACHANOTES_V87_SCHEMAS,
         CHACHANOTES_V91_SCHEMAS,
         CHACHANOTES_V92_SCHEMAS,
+        CHACHANOTES_V93_SCHEMAS,
     )
     from tldw_chatbook.DB.recovery_operations import (
         _SUBSCRIPTIONS_SCHEMA,
@@ -202,6 +203,7 @@ def test_current_hybrid_catalog_requires_its_exact_embedded_stamp(
         87: CHACHANOTES_V87_SCHEMAS,
         91: CHACHANOTES_V91_SCHEMAS,
         92: CHACHANOTES_V92_SCHEMAS,
+        93: CHACHANOTES_V93_SCHEMAS,
     }[chat_version][lineage]
     subscriptions = tuple(_SUBSCRIPTIONS_V2_SOURCE_INDEX_SCHEMA)
     # The historical base is the bare Subscription catalog, never a composed

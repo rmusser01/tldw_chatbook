@@ -1344,14 +1344,12 @@ class TTSService:
         expected_configuration_revision: int | None = None,
         admission_authorizer: TTSAdmissionAuthorizer | None = None,
     ) -> _AdmittedTTSOperation:
-        """Reserve service capacity and a revision-matched provider lease.
+        """Reserve capacity and a revision-matched provider lease in one operation.
+        The operation is single-use and owns its admitted resources.
 
         Args:
             request: Native provider, model, and audio options.
             expected_configuration_revision: Optional selected provider revision.
-
-        Returns:
-            A single-use operation that owns its admitted resources.
         """
         if type(request) is not TTSRequest:
             raise TypeError("TTS request is invalid")
@@ -1598,13 +1596,11 @@ class TTSService:
         admission_authorizer: TTSAdmissionAuthorizer | None = None,
     ) -> TTSAudioResponse:
         """Synthesize audio while retaining provider resources for the response.
+        Closing the response releases its registry lease.
 
         Args:
             request: Native provider, model, and audio options.
             progress_sink: Optional asynchronous progress reporter.
-
-        Returns:
-            A response that releases its registry lease when closed.
         """
         if type(request) is not TTSRequest:
             raise TypeError("TTS request is invalid")
@@ -1656,13 +1652,10 @@ class TTSService:
         self,
         provider_id: str,
     ) -> TTSNativeCapabilityObservation | None:
-        """Return accepted in-memory capability state without provider work.
+        """Return the latest accepted in-memory observation or None without provider work.
 
         Args:
             provider_id: Exact canonical identifier for a native provider.
-
-        Returns:
-            The latest accepted observation, or ``None`` when none is available.
 
         Raises:
             TypeError: If ``provider_id`` is not a string.
@@ -2334,20 +2327,14 @@ class TTSService:
         progress_sink: ProgressSink | None = None,
         admission_authorizer: TTSAdmissionAuthorizer | None = None,
     ) -> TTSAudioResponse:
-        """Resolve and synthesize one revision-coherent default request.
+        """Synthesize a revision-coherent default request. The caller closes the response.
 
         Args:
             text: The text to synthesize.
             voice_override: Optional request-scoped voice identifier.
-            response_format_override: Optional request-scoped audio format
-                (e.g. "wav"); flows through the same effective-settings
-                validation as every explicit selection.
+            response_format_override: Request-scoped format (e.g. WAV), validated as an explicit choice.
             progress_sink: Optional async progress reporter.
-            admission_authorizer: Optional admission-time destination
-                authorizer for automatic speech requests.
-
-        Returns:
-            The synthesized provider response; the caller owns closing it.
+            admission_authorizer: Optional admission-time destination authorizer for automatic speech.
         """
         return await self._request_admission.synthesize_default(
             text=text,
@@ -2452,15 +2439,12 @@ class TTSService:
         internal_model_id: str,
         progress_sink: ProgressSink | None = None,
     ) -> AsyncIterator[bytes]:
-        """Stream audio through the legacy OpenAI-compatible request interface.
+        """Yield selected-provider audio chunks through the legacy OpenAI-compatible interface.
 
         Args:
             request: Existing OpenAI-compatible speech request.
             internal_model_id: Exact legacy model route identifier.
             progress_sink: Optional asynchronous progress reporter.
-
-        Yields:
-            Audio byte chunks from the selected provider.
         """
         route = resolve_legacy_route(internal_model_id)
         native_request = TTSRequest(
@@ -2499,22 +2483,17 @@ class TTSService:
         )
 
     def configuration_revision(self, provider_id: str) -> int:
-        """Return the current registry configuration revision for a provider.
+        """Return the provider's monotonically increasing registry configuration revision.
 
         Args:
             provider_id: Canonical provider identifier.
-
-        Returns:
-            The provider's monotonically increasing configuration revision.
         """
         return self.registry.configuration_revision(provider_id)
 
     def saved_configuration_revision(self, provider_id: str) -> int:
-        """Return the latest durably published configuration generation.
+        """Return the durably published generation. Each provider starts at zero.
 
-        A provider starts at generation zero. Persistence advances this value
-        before a runtime handoff, so a failed handoff cannot make evidence
-        from the prior adapter configuration appear current.
+        Persistence advances it before handoff so old adapter evidence stays stale.
         """
 
         self.registry.configuration_revision(provider_id)
@@ -2563,14 +2542,11 @@ class TTSService:
         provider_id: str,
         refresh: bool = False,
     ) -> TTSProviderCatalog:
-        """Return a provider catalog, optionally refreshing its contents.
+        """Return the provider's current catalog, optionally refreshing it.
 
         Args:
             provider_id: Canonical provider identifier.
             refresh: Whether to refresh the provider catalog.
-
-        Returns:
-            The provider's current catalog.
         """
         native_provider = any(
             descriptor.provider_id == provider_id and descriptor.native
@@ -2627,15 +2603,12 @@ class TTSService:
         model_id: str,
         refresh: bool = False,
     ) -> tuple[str, ...]:
-        """Return voices for one provider model.
+        """Return the provider's current voices for one model.
 
         Args:
             provider_id: Canonical provider identifier.
             model_id: Exact provider model identifier.
             refresh: Whether to refresh the provider's voice data.
-
-        Returns:
-            The provider's current voices for the selected model.
         """
         while True:
             lease: TTSAdapterLease | None = None
@@ -2713,14 +2686,11 @@ class TTSService:
         provider_id: str,
         config: Mapping[str, Any],
     ) -> ReconfigureResult:
-        """Apply provider configuration through the registry lifecycle.
+        """Apply replacement configuration and return the registry's reconfiguration result.
 
         Args:
             provider_id: Canonical provider identifier.
             config: Replacement provider configuration.
-
-        Returns:
-            The registry's reconfiguration result.
         """
         return await self.registry.reconfigure_provider(provider_id, config)
 
@@ -3156,21 +3126,16 @@ class TTSService:
         publish_preferences: bool = True,
         publication_lease: TTSSettingsPublicationLease | None = None,
     ) -> TTSSettingsPublicationTicket:
-        """Start one retained settings persistence and runtime publication.
+        """Return a service-owned publication ticket with bounded foreground and final views.
 
         Args:
-            preferences: Complete immutable preferences to publish after the
-                settings file is replaced.
-            provider_configs: Complete replacement configurations keyed by
-                canonical provider ID.
+            preferences: Complete immutable preferences published after the file
+                is replaced.
+            provider_configs: Complete replacements keyed by canonical provider ID.
             persistence: Blocking atomic persistence operation.
-            foreground_timeout_seconds: Maximum foreground wait for provider
-                handoffs after persistence succeeds.
-            publication_lease: Optional process-local lease already acquired
-                across the before/after managed artifact union.
-
-        Returns:
-            A service-owned ticket with bounded foreground and final views.
+            foreground_timeout_seconds: Maximum handoff wait after successful persistence.
+            publication_lease: Optional process-local lease already acquired across
+                the before/after managed artifact union.
 
         Raises:
             TTSRegistryClosedError: If service shutdown has started.
@@ -3999,10 +3964,7 @@ _bound_tts_close_task: asyncio.Task[None] | None = None
 
 
 def bind_tts_service(service: TTSService) -> None:
-    """Bind the application-owned TTS service.
-
-    Args:
-        service: Service instance owned by the application lifecycle.
+    """Bind the service owned by the application lifecycle.
 
     Raises:
         RuntimeError: If a different service is already bound.
@@ -4016,13 +3978,10 @@ def bind_tts_service(service: TTSService) -> None:
 async def get_tts_service(
     app_config: Mapping[str, Any] | None = None,
 ) -> TTSService:
-    """Return the explicitly bound service without retaining caller config.
+    """Return the bound application service without retaining caller config.
 
     Args:
         app_config: Compatibility argument that is intentionally ignored.
-
-    Returns:
-        The application-owned service.
 
     Raises:
         RuntimeError: If no service is bound.
@@ -4037,10 +3996,7 @@ def reset_tts_service_binding(
     *,
     expected: TTSService | None = None,
 ) -> None:
-    """Clear the binding when it is absent or identical to the expected owner.
-
-    Args:
-        expected: Optional service identity allowed to clear the binding.
+    """Clear the binding if absent or identical to the optional expected service.
 
     Raises:
         RuntimeError: If another service currently owns the binding.

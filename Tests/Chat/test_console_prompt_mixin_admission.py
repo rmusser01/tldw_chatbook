@@ -732,11 +732,14 @@ def run_owned(database, call, *args):
 
 
 @pytest.mark.asyncio
-async def test_temporary_promotion_seeds_preferences_atomically(tmp_path):
+async def test_temporary_promotion_seeds_preferences_atomically(
+    tmp_path, owned_console_databases
+):
     from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
     database = CharactersRAGDB(tmp_path / "promotion.db", "mixins-promotion")
+    owned_console_databases(database)
     store = ConsoleChatStore(persistence=ChatPersistenceService(database))
     try:
         session = store.create_session(ephemeral=True)
@@ -751,6 +754,8 @@ async def test_temporary_promotion_seeds_preferences_atomically(tmp_path):
         assert conversation and not session.ephemeral
         saved = store.persistence.get_conversation_mixin_preferences(conversation)
         assert saved.preferences == preferences
+        # Reopening must materialize a new incarnation of this saved chat.
+        store.close_session(session.id)
         reopened = store.restore_persisted_session(
             title="Reopened",
             workspace_id=None,
@@ -763,7 +768,6 @@ async def test_temporary_promotion_seeds_preferences_atomically(tmp_path):
         for session in store.sessions():
             store.close_session(session.id)
         store.end_app_runtime()
-        database.close_connection()
 
 
 def test_old_selection_handle_refuses_same_id_recreation_and_rebinding(case):

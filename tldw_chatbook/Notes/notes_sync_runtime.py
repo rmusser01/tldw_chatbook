@@ -57,7 +57,7 @@ from tldw_chatbook.Notes.notes_sync_authority import (
     NotesSyncNoteSnapshot,
 )
 from tldw_chatbook.Notes.notes_sync_coordinator import (
-    NotesSyncRootCoordinator,
+    NotesSyncRootCoordinator,  # noqa: F401 -- live sync-composition owner dependency
     RootAdmissionState,
 )
 from tldw_chatbook.Notes.notes_sync_models import (
@@ -93,9 +93,9 @@ from tldw_chatbook.Notes.notes_sync_filesystem import (
     represented_digest,
 )
 from tldw_chatbook.Notes.notes_sync_legacy import (
-    persist_legacy_notes_sync_migration,
-    plan_legacy_notes_sync_migration,
-    snapshot_legacy_notes_sync,
+    persist_legacy_notes_sync_migration,  # noqa: F401 -- live sync-composition owner dependency
+    plan_legacy_notes_sync_migration,  # noqa: F401 -- live sync-composition owner dependency
+    snapshot_legacy_notes_sync,  # noqa: F401 -- live sync-composition owner dependency
 )
 from tldw_chatbook.Notes.notes_sync_reconciler import (
     BindingObservation,
@@ -108,9 +108,10 @@ from tldw_chatbook.Notes.notes_sync_reconciler import (
     assert_review_current,
     plan_reconciliation,
 )
-from tldw_chatbook.Notes.notes_sync_watcher import PollingNotesSyncWatcher
+from tldw_chatbook.Notes.notes_sync_watcher import PollingNotesSyncWatcher  # noqa: F401 -- live sync-composition owner dependency
 
 if TYPE_CHECKING:  # ADR-097: annotation-only, never on the boot path.
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
     from tldw_chatbook.Notes.note_import_planner import PriorImportObservation
 
 
@@ -362,25 +363,22 @@ def _fallback_root_display_name(
 class NotesSyncRootRuntimeSnapshot:
     """Path-free status projection for one lasting-sync root.
 
-    ``published_at`` is the wall clock (``time.time()``) at which the runtime
-    published this status -- TASK-32633 (N-03): the healthy row says when it
-    was last confirmed instead of an unqualified "Up to date", and that time
-    has to come from the publication, never from the paint. ``None`` only for
-    a snapshot built by hand.
+    ``published_at`` is the wall clock (``time.time()``) at which the runtime published
+    this status -- TASK-32633 (N-03): the healthy row says when it was last confirmed
+    instead of an unqualified "Up to date", and that time has to come from the
+    publication, never from the paint. ``None`` only for a snapshot built by hand.
 
-    ``watching`` (TASK-34000.50) is whether a watcher is running for this
-    root's lease RIGHT NOW: read live by :meth:`NotesSyncRuntimeOwner.snapshot`
-    and stamped onto every listener notification, never frozen into the
-    stored publication (startup publishes each root's ``up_to_date`` before
-    it starts the watcher, and a backup fence stops the watcher without
-    publishing anything). A healthy status with ``watching`` False is a row
-    nothing is carrying changes for; the projection says so.
+    ``watching`` (TASK-34000.50) is whether a watcher is running for this root's lease
+    RIGHT NOW: read live by :meth:`NotesSyncRuntimeOwner.snapshot` and stamped onto
+    every listener notification, never frozen into the stored publication (startup
+    publishes each root's ``up_to_date`` before it starts the watcher, and a backup
+    fence stops the watcher without publishing anything). A healthy status with
+    ``watching`` False is a row nothing is carrying changes for; the projection says so.
 
-    ``display_name`` (TASK-32451) is the root's managed folder's name -- the
-    label the user typed at setup, the same one the Notes tree shows -- or
-    one of the owner's honest fallbacks for a root that has no folder yet.
-    A bounded non-path label, never a path: ``""`` only for a snapshot
-    built by hand.
+    ``display_name`` (TASK-32451) is the root's managed folder's name -- the label the
+    user typed at setup, the same one the Notes tree shows -- or one of the owner's
+    honest fallbacks for a root that has no folder yet. A bounded non-path label, never
+    a path: ``""`` only for a snapshot built by hand.
     """
 
     root_id: str
@@ -413,9 +411,12 @@ class NotesSyncRuntimeSnapshot:
     status: str
     next_action: str
     roots: tuple[NotesSyncRootRuntimeSnapshot, ...] = ()
+    import_review_required: bool = False
 
     def __post_init__(self) -> None:
         _validate_projection(self.status, self.next_action)
+        if type(self.import_review_required) is not bool:
+            raise TypeError("import_review_required must be a bool")
         if type(self.roots) is not tuple or any(
             type(root) is not NotesSyncRootRuntimeSnapshot for root in self.roots
         ):
@@ -997,24 +998,21 @@ class _ProductionRuntimeAdapter:
     def _identity_claimed(self, device: int, inode: int) -> bool:
         """Whether an active binding records this file identity (TASK-34789).
 
-        The filesystem adapter asks before it adopts a new file's inode
-        number, so that a file sync writes avoids a number an active binding
-        still records. ext4 reuses the number a replaced file gave back at
-        once, that file's binding keeps recording it until its own commit,
-        and a second binding committed on it ends ``executor_failed`` on the
-        store's unique identity index. That takes two folders allocating from
-        the same group: reproduced on ext4 in CI by a test that forces the
-        order, and under a model of the numbering; not observed in the app.
+        The filesystem adapter asks before it adopts a new file's inode number, so that
+        a file sync writes avoids a number an active binding still records. ext4 reuses
+        the number a replaced file gave back at once, that file's binding keeps
+        recording it until its own commit, and a second binding committed on it ends
+        ``executor_failed`` on the store's unique identity index. That takes two folders
+        allocating from the same group: reproduced on ext4 in CI by a test that forces
+        the order, and under a model of the numbering; not observed in the app.
 
-        Advisory. That index stays the authority, so when the store cannot
-        answer, the write goes ahead exactly as it did before this check
-        existed and the binding commit decides. What else gets through: a
-        file sync did not create (an editor's rename, a file copied in), more
-        claimed numbers in a row than the adapter holds at once, and the
-        number of a binding migrated from the legacy engine and not committed
-        since, whose record uses another formula. Runs on the worker thread
-        the executor gave the filesystem call, on that thread's own
-        connection.
+        Advisory. That index stays the authority, so when the store cannot answer, the
+        write goes ahead exactly as it did before this check existed and the binding
+        commit decides. What else gets through: a file sync did not create (an editor's
+        rename, a file copied in), more claimed numbers in a row than the adapter holds
+        at once, and the number of a binding migrated from the legacy engine and not
+        committed since, whose record uses another formula. Runs on the worker thread
+        the executor gave the filesystem call, on that thread's own connection.
         """
 
         try:
@@ -1930,6 +1928,7 @@ class NotesSyncRuntimeOwner:
         cutover_admitted: bool,
         profile_process_is_sole: bool,
         start_evidence: Callable[[], bool] | None = None,
+        review_imported_notes: Callable[[], bool] | None = None,
     ) -> None:
         if type(cutover_admitted) is not bool:
             raise TypeError("cutover_admitted must be a private boolean.")
@@ -1939,6 +1938,10 @@ class NotesSyncRuntimeOwner:
             raise TypeError("runtime factories must be callable.")
         if start_evidence is not None and not callable(start_evidence):
             raise TypeError("start_evidence must be callable when provided.")
+        if review_imported_notes is not None and not callable(review_imported_notes):
+            raise TypeError("review_imported_notes must be callable when provided.")
+        self._review_imported_notes = review_imported_notes
+        self._import_review_required = False
         self._producer_lifetime = ProducerLifetime()
         self._maintenance_closed = False
         self._maintenance_pending = set()
@@ -2107,6 +2110,7 @@ class NotesSyncRuntimeOwner:
                 self._with_watching(self._root_status[key])
                 for key in sorted(self._root_status)
             ),
+            self._import_review_required,
         )
 
     def _with_watching(
@@ -2465,6 +2469,7 @@ class NotesSyncRuntimeOwner:
             self._status = "awaiting_cutover"
             self._next_action = "finish_upgrade"
             return
+        existing_marker = marker is not None
         if marker is None:
             try:
                 await self._maintenance_offload(self._migrate_legacy)
@@ -2490,6 +2495,20 @@ class NotesSyncRuntimeOwner:
             self._status = "awaiting_cutover"
             self._next_action = "close_other_process_and_restart"
             return
+
+        if self._closing:
+            return
+        if existing_marker and self._review_imported_notes is not None:
+            try:
+                warning = await self._maintenance_offload(self._review_imported_notes)
+                if type(warning) is not bool:
+                    raise TypeError("import review must return a boolean")
+                self._import_review_required = warning
+            except Exception as error:  # noqa: BLE001 - refusal must preserve existing sync roots
+                _log_bounded_failure("import candidate review", error)
+                self._import_review_required = True
+            if self._closing:
+                return
 
         try:
             self._coordinator = (
@@ -2582,31 +2601,28 @@ class NotesSyncRuntimeOwner:
     def _watch_lease(self, root_id: str, *, persisted: bool) -> None:
         """Start the watcher for a lease taken after start (TASK-34000.50).
 
-        Startup starts the watcher once, after its loop (admission is still
-        closed while it runs, so this is a no-op there). A lease acquired
-        LATER -- Review on a folder held at startup, Recovery, the released
-        pass, Resume, a migration activation -- used to leave the root leased
-        and healthy with nothing polling it, because only Check changes
-        called :meth:`_start_watcher`. Enforced here, at the one place leases
-        are made, the invariant is "a persisted root leased under open
-        admission has a running watcher", whoever took the lease.
+        Startup starts the watcher once, after its loop (admission is still closed while
+        it runs, so this is a no-op there). A lease acquired LATER -- Review on a folder
+        held at startup, Recovery, the released pass, Resume, a migration activation --
+        used to leave the root leased and healthy with nothing polling it, because only
+        Check changes called :meth:`_start_watcher`. Enforced here, at the one place
+        leases are made, the invariant is "a persisted root leased under open admission
+        has a running watcher", whoever took the lease.
 
-        Only a NEW lease starts one. A root already leased is either watched
-        (startup starts the watcher for every lease it took) or the runtime
-        is ``failed`` because its watcher died -- and a dead watcher is
-        restarted only by a Check changes whose check succeeds
-        (:meth:`request_sync_now`, which also resets the runtime status;
-        pinned by ``test_failed_sync_now_check_does_not_restart_the_watcher``),
-        so this also declines unless the runtime is ``active``: under
-        ``failed`` no hint is admitted anyway (:meth:`schedule_hint`) and the
-        rows already read "⚠ Sync stopped · Next: Check changes".
+        Only a NEW lease starts one. A root already leased is either watched (startup
+        starts the watcher for every lease it took) or the runtime is ``failed`` because
+        its watcher died -- and a dead watcher is restarted only by a Check changes
+        whose check succeeds (:meth:`request_sync_now`, which also resets the runtime
+        status; pinned by ``test_failed_sync_now_check_does_not_restart_the_watcher``),
+        so this also declines unless the runtime is ``active``: under ``failed`` no hint
+        is admitted anyway (:meth:`schedule_hint`) and the rows already read "⚠ Sync
+        stopped · Next: Check changes".
 
-        Not for a provisional lease (``persisted`` False: a setup review's
-        folder, which the store has never seen and a hint could only fail
-        on -- activation starts the watcher itself once the root exists), and
-        never for a root Pause is closing: its late lease is about to be
-        released, and :meth:`_resume_root` re-leases it when it comes back.
-        :meth:`_start_watcher` keeps its own guards (closing, maintenance
+        Not for a provisional lease (``persisted`` False: a setup review's folder, which
+        the store has never seen and a hint could only fail on -- activation starts the
+        watcher itself once the root exists), and never for a root Pause is closing: its
+        late lease is about to be released, and :meth:`_resume_root` re-leases it when
+        it comes back. :meth:`_start_watcher` keeps its own guards (closing, maintenance
         fence, admission, idempotent while a watcher task runs).
         """
 
@@ -3937,14 +3953,13 @@ class NotesSyncRuntimeOwner:
     async def note_changed(self, note_id: str) -> tuple[str, ...]:
         """Hint every admitted root that binds this note (task-32604).
 
-        The note side had no change producer at all: ``changed_root_ids``
-        signs filesystem metadata only, so the polling watcher was the sole
-        source of hints and a note edited in Chatbook left its root looking
-        unchanged -- the planner's pending ``update_file`` was never run and
-        the file kept its old bytes until something touched the disk. This
-        is the note-side producer for the SAME mechanism the watcher drives
-        (:meth:`schedule_hint`), so both sides converge on one automatic
-        pass with one set of gates.
+        The note side had no change producer at all: ``changed_root_ids`` signs
+        filesystem metadata only, so the polling watcher was the sole source of hints
+        and a note edited in Chatbook left its root looking unchanged -- the planner's
+        pending ``update_file`` was never run and the file kept its old bytes until
+        something touched the disk. This is the note-side producer for the SAME
+        mechanism the watcher drives (:meth:`schedule_hint`), so both sides converge on
+        one automatic pass with one set of gates.
 
         TASK-32633 (N-03): a root held by the planner's own classification --
         "needs attention" from an automatic pass, no Recovery entry behind
@@ -4106,17 +4121,16 @@ class NotesSyncRuntimeOwner:
     async def _run_released_pass(self, root_id: str) -> bool:
         """Lease a released root if needed, re-plan it, and start the watcher.
 
-        Startup publishes a persisted hold without leasing the root, so no
-        hint can reach it (before TASK-34000.50 a Review or Check changes on
-        that row leased it without starting the watcher, which left it just
-        as unreachable; a lease now starts the watcher, and this pass remains
-        the path for a root that is still unleased, or leased while the
-        watcher could not start). Once
-        :meth:`_release_planner_hold` has cleared the hold, the root takes
-        exactly the pass Recovery's settle takes (:meth:`_run_settled_pass`,
-        which does not depend on the watcher) and the watcher is started for
-        the lease it now holds. Runs inside the producer fence: maintenance
-        that closed admission meanwhile refuses it and the hold is put back.
+        Startup publishes a persisted hold without leasing the root, so no hint can
+        reach it (before TASK-34000.50 a Review or Check changes on that row leased it
+        without starting the watcher, which left it just as unreachable; a lease now
+        starts the watcher, and this pass remains the path for a root that is still
+        unleased, or leased while the watcher could not start). Once
+        :meth:`_release_planner_hold` has cleared the hold, the root takes exactly the
+        pass Recovery's settle takes (:meth:`_run_settled_pass`, which does not depend
+        on the watcher) and the watcher is started for the lease it now holds. Runs
+        inside the producer fence: maintenance that closed admission meanwhile refuses
+        it and the hold is put back.
 
         Returns:
             Whether a pass ran. A lease refusal has already published its own
@@ -5097,33 +5111,12 @@ class NotesSyncRuntimeOwner:
 def _receipt_ledger_reader(
     ledger_path: Path,
 ) -> Callable[[tuple[ImportSource, ...]], Mapping[str, "PriorImportObservation"]]:
-    """Read Import once's receipt ledger, importing it only on first use.
+    """Read Import once's receipt ledger, importing it only on first use."""
+    from . import notes_sync_legacy
 
-    ADR-097: this module is resident at ``_ui_ready``, so a module-level
-    import of ``note_import_receipts`` would drag it -- and the execution
-    models it pulls in -- onto the boot path for a read that only ever
-    happens during a sync pass.
-
-    Args:
-        ledger_path: Database file holding Import once's receipts.
-
-    Returns:
-        A callable mapping discovered sources to their prior-import
-        observations.
-    """
-
-    def _read(
-        sources: tuple[ImportSource, ...],
-    ) -> Mapping[str, "PriorImportObservation"]:
-        from tldw_chatbook.Notes.note_import_receipts import (
-            NoteImportReceiptRepository,
-        )
-
-        return NoteImportReceiptRepository(ledger_path).prior_imported_notes_read_only(
-            sources
-        )
-
-    return _read
+    return notes_sync_legacy._receipt_ledger_reader(
+        ledger_path,
+    )
 
 
 def build_notes_sync_runtime_owner(
@@ -5140,68 +5133,30 @@ def build_notes_sync_runtime_owner(
     local_user_id: str | None = None,
     recovery_capacity_bytes: int | None = None,
     start_evidence: Callable[[], bool] | None = None,
+    review_imported_notes: Callable[[], bool] | None = None,
     watcher_interval_seconds: float | None = None,
     watcher_max_interval_seconds: float | None = None,
 ) -> NotesSyncRuntimeOwner:
-    """Build the application-owned lasting-sync runtime.
+    """Build the application-owned lasting-sync runtime."""
+    from . import notes_sync_legacy
 
-    ``start_evidence`` (TASK-21112) gates the boot-time start: when it
-    reports False, :meth:`NotesSyncRuntimeOwner.start` defers inert without
-    creating the state database; first-time setup forces the start later.
-    ``watcher_interval_seconds`` / ``watcher_max_interval_seconds`` shape the
-    default polling watcher's idle backoff; ``None`` keeps its defaults.
-    """
-
-    if notes_scope_service is None:
-        raise ValueError("notes_scope_service is required.")
-    if migrate_legacy is None:
-        raise ValueError("the idempotent migrate_legacy callable is required.")
-    path = Path(database_path)
-    store = NotesDeviceStateStore(path)
-    if adapter is None:
-        if not isinstance(notes_scope_service, NotesScopeService):
-            raise TypeError("notes_scope_service must be a NotesScopeService.")
-        if type(local_user_id) is not str or not local_user_id:
-            raise ValueError("local_user_id is required for lasting sync.")
-        if type(recovery_capacity_bytes) is not int or recovery_capacity_bytes <= 0:
-            raise ValueError("recovery_capacity_bytes must be positive.")
-        adapter = _ProductionRuntimeAdapter(
-            store,
-            notes_scope_service,
-            local_user_id=local_user_id,
-            recovery_capacity_bytes=recovery_capacity_bytes,
-            # task-32605: Import once's receipt ledger is in this same file.
-            prior_imports=_receipt_ledger_reader(path),
-        )
-    selected_coordinator = coordinator or (
-        lambda: NotesSyncRootCoordinator(path.parent / "notes_sync_locks")
-    )
-    owner_holder: dict[str, NotesSyncRuntimeOwner] = {}
-    watcher_intervals: dict[str, float] = {}
-    if watcher_interval_seconds is not None:
-        watcher_intervals["interval_seconds"] = float(watcher_interval_seconds)
-    if watcher_max_interval_seconds is not None:
-        watcher_intervals["max_interval_seconds"] = float(watcher_max_interval_seconds)
-    selected_watcher_factory = watcher_factory or (
-        lambda schedule: PollingNotesSyncWatcher(
-            lambda: owner_holder["owner"]._changed_root_ids(),
-            schedule,
-            **watcher_intervals,
-        )
-    )
-    owner = NotesSyncRuntimeOwner(
-        store=store,
-        migrate_legacy=migrate_legacy,
-        coordinator=selected_coordinator,
-        adapter=adapter,
-        watcher_factory=selected_watcher_factory,
-        file_notes_binding=file_notes_binding or (lambda: None),
+    return notes_sync_legacy.build_notes_sync_runtime_owner(
+        notes_scope_service=notes_scope_service,
         cutover_admitted=cutover_admitted,
         profile_process_is_sole=profile_process_is_sole,
+        database_path=database_path,
+        migrate_legacy=migrate_legacy,
+        adapter=adapter,
+        coordinator=coordinator,
+        watcher_factory=watcher_factory,
+        file_notes_binding=file_notes_binding,
+        local_user_id=local_user_id,
+        recovery_capacity_bytes=recovery_capacity_bytes,
         start_evidence=start_evidence,
+        review_imported_notes=review_imported_notes,
+        watcher_interval_seconds=watcher_interval_seconds,
+        watcher_max_interval_seconds=watcher_max_interval_seconds,
     )
-    owner_holder["owner"] = owner
-    return owner
 
 
 def build_notes_sync_legacy_migrator(
@@ -5214,25 +5169,36 @@ def build_notes_sync_legacy_migrator(
     private_paths: Iterable[Path | str],
 ) -> Callable[[], object]:
     """Compose TASK-19008's exact idempotent migration for app startup."""
+    from . import notes_sync_legacy
 
-    store = NotesDeviceStateStore(database_path)
-    selected_private_paths = tuple(private_paths)
+    return notes_sync_legacy.build_notes_sync_legacy_migrator(
+        database_path=database_path,
+        legacy_connection=legacy_connection,
+        settings=settings,
+        note_scope_id=note_scope_id,
+        file_notes_binding=file_notes_binding,
+        private_paths=private_paths,
+    )
 
-    def migrate() -> object:
-        binding = file_notes_binding()
-        root_key = getattr(binding, "root_key", None)
-        file_notes_roots = (root_key,) if isinstance(root_key, str) else ()
-        snapshot = snapshot_legacy_notes_sync(
-            legacy_connection(),
-            settings,
-            note_scope_id=note_scope_id,
-            file_notes_roots=file_notes_roots,
-            private_paths=selected_private_paths,
-        )
-        plan = plan_legacy_notes_sync_migration(snapshot)
-        return persist_legacy_notes_sync_migration(store, plan)
 
-    return migrate
+def build_notes_sync_import_reviewer(
+    *,
+    database_path: Path | str,
+    core: CharactersRAGDB,
+    note_scope_id: str,
+    file_notes_binding: Callable[[], object | None],
+    private_paths: Iterable[Path | str],
+) -> Callable[[], bool]:
+    """Build receipt-backed candidate review without opening either store."""
+    from . import notes_sync_legacy
+
+    return notes_sync_legacy.build_notes_sync_import_reviewer(
+        database_path=database_path,
+        core=core,
+        note_scope_id=note_scope_id,
+        file_notes_binding=file_notes_binding,
+        private_paths=private_paths,
+    )
 
 
 __all__ = [
@@ -5249,5 +5215,6 @@ __all__ = [
     "NotesSyncRuntimeOwner",
     "NotesSyncRuntimeSnapshot",
     "build_notes_sync_legacy_migrator",
+    "build_notes_sync_import_reviewer",
     "build_notes_sync_runtime_owner",
 ]

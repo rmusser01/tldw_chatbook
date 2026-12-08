@@ -2148,9 +2148,20 @@ CHACHANOTES_V100_SCHEMAS = tuple(
     tuple(sorted(schema + CHACHANOTES_CHAT_DETAILS_SQL, key=_installed_schema_order))
     for schema in CHACHANOTES_V99_SCHEMAS
 )
-CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V100_SCHEMAS[1]
+# ADR-244 consolidation receipts follow both converged schema histories.
+CHACHANOTES_MOBILE_SQL = _installed_file_migration(
+    Path(__file__).with_name("migrations") / "chachanotes_v100_to_v101_mobile_consolidation.sql"
+)
+CHACHANOTES_V101_SCHEMAS = tuple(
+    tuple(sorted(schema + CHACHANOTES_MOBILE_SQL, key=_installed_schema_order))
+    for schema in CHACHANOTES_V100_SCHEMAS
+)
+CHACHANOTES_MOBILE_V100_TO_V101_SQL = CHACHANOTES_MOBILE_SQL + (
+    "UPDATE db_schema_version SET version=101 WHERE schema_name='rag_char_chat_schema' AND version=100",
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V101_SCHEMAS[1]
 CORE_SCHEMAS = tuple(
-    (owner, 100, CHACHANOTES_V100_SCHEMAS[0]) if owner == "db.chachanotes.primary" else
+    (owner, 101, CHACHANOTES_V101_SCHEMAS[0]) if owner == "db.chachanotes.primary" else
     (owner, 7, PROMPTS_V7_SCHEMA) if owner == "db.prompts.primary" else
     (owner, 10, MEDIA_V10_SCHEMA) if owner == "db.media.primary" else (owner, version, sql)
     for owner, version, sql in CORE_SCHEMAS
@@ -2209,6 +2220,8 @@ def chachanotes_history(version: int, catalog: tuple[str, ...]) -> str | None:
     if version == 99 and catalog in CHACHANOTES_V99_SCHEMAS:
         return "merged"
     if version == 100 and catalog in CHACHANOTES_V100_SCHEMAS:
+        return "merged"
+    if version == 101 and catalog in CHACHANOTES_V101_SCHEMAS:
         return "merged"
     if version == 98 and catalog in CHACHANOTES_V98_SCHEMAS:
         return "merged"

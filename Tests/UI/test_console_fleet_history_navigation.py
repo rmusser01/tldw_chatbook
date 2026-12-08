@@ -12,6 +12,7 @@ from dataclasses import replace
 import pytest
 from textual.widgets import Button, DataTable, Static
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.private_profile import private_profile_test
 from Tests.UI.test_console_fleet_budget_history import _bridge, _painted_text
 from Tests.UI.test_console_fleet_historical_detail import _StyledConsoleHarness
@@ -23,7 +24,6 @@ from Tests.UI.test_console_internals_decomposition import (
 from Tests.UI.test_console_parallel_runs import _assert_painted_at_own_region
 from Tests.UI.test_destination_shells import _build_test_app
 from tldw_chatbook.Chat.console_runtime import ensure_console_runtime
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.Widgets.Console.console_inspector_section import (
     ConsoleInspectorSection,
     ConsoleInspectorSectionRow,
@@ -104,7 +104,7 @@ async def _loaded(pilot, modal):
 @pytest.mark.parametrize("size", [(180, 48), (120, 35)])
 @private_profile_test
 async def test_view_all_pages_to_old_child_and_drills_into_it(tmp_path, size, request):
-    db = AgentRunsDB(tmp_path / "runs.db", client_id="history")
+    db = owned_agent_runs_db(tmp_path / "runs.db", client_id="history")
     try:
         parent = db.create_run(conversation_id="conv-A", agent_kind="primary")
         for index in range(55):
@@ -268,7 +268,7 @@ async def test_history_error_is_recoverable_and_dismissed_load_is_safe():
 async def test_history_remains_reachable_after_a_childless_primary_run(
     tmp_path, request
 ):
-    db = AgentRunsDB(tmp_path / "runs.db", client_id="history")
+    db = owned_agent_runs_db(tmp_path / "runs.db", client_id="history")
     try:
         parent = db.create_run(conversation_id="conv-A", agent_kind="primary")
         child = db.create_run(
@@ -333,7 +333,7 @@ async def test_empty_history_paints_recovery_controls():
 async def test_history_selection_rechecks_conversation_and_agent_kind(
     tmp_path, monkeypatch, request
 ):
-    db = AgentRunsDB(tmp_path / "runs.db", client_id="history")
+    db = owned_agent_runs_db(tmp_path / "runs.db", client_id="history")
     try:
         parent = db.create_run(conversation_id="conv-A", agent_kind="primary")
         child = db.create_run(
@@ -384,7 +384,7 @@ async def test_a_config_write_keeps_a_collapsed_fleet_collapsed_with_its_rows(
 
     from tldw_chatbook import config
 
-    db = AgentRunsDB(tmp_path / "runs.db", client_id="history")
+    db = owned_agent_runs_db(tmp_path / "runs.db", client_id="history")
     try:
         parent = db.create_run(conversation_id="conv-A", agent_kind="primary")
         for index in range(6):

@@ -715,8 +715,11 @@ class LibraryNotesLastingSyncSnapshot:
     """TASK-34000.30 (N-19): whether Receipts has been read at least once.
     Until then the section says it is reading -- "No writes yet" claims a
     read that has not happened (the list composes before its first read)."""
+    import_review_required: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.import_review_required) is not bool:
+            raise TypeError("import_review_required must be a boolean")
         if self.phase not in _PHASES:
             raise ValueError("unknown lasting-sync phase")
         if (

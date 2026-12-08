@@ -217,6 +217,10 @@ def resolve_turn_persona_policy_rules(
     return ()
 
 
+if TYPE_CHECKING:
+    from .console_received_intent import ConsoleSessionInputSnapshot
+
+
 @dataclass(frozen=True, slots=True)
 class ConsoleProjectBindingSnapshot:
     """Detached local-folder authority for one accepted turn."""
@@ -634,6 +638,10 @@ class ConsoleTurnCustodyRequest:
         default=None,
         repr=False,
     )
+    # Command origin survives native queue custody; it grants no tool authority.
+    input_origin: Literal["composer", "command"] = "composer"
+    command_id: str | None = None
+    command_inputs: ConsoleSessionInputSnapshot | None = field(default=None, repr=False)
     # Optional exact UI capture witness; detached/custom callers retain None.
     draft_revision: int | None = field(default=None, repr=False)
     _pressed_inputs: Any | None = field(default=None, repr=False)

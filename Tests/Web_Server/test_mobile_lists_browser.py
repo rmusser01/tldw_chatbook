@@ -47,29 +47,38 @@ async def test_mobile_list_offers_named_keyboard_and_pointer_actions(
 async def test_all_71_chats_remain_reachable_after_return_and_refresh(mobile_browser):
     mobile, page = mobile_browser, mobile_browser.page
     rows = [{"id": str(i), "title": f"Chat {i}"} for i in range(1, 72)]
-    for path in ("/conversations", "/conversations?page=1"):
-        mobile.responses["GET", path] = {
-            "items": rows[:50],
-            "page": 1,
-            "has_more": True,
-        }
-    mobile.responses["GET", "/conversations?page=2"] = {
+    mobile.responses["GET", "/conversations?page=1&per_page=50"] = {
+        "items": rows[:50],
+        "page": 1,
+        "has_more": True,
+    }
+    mobile.responses["GET", "/conversations?page=2&per_page=50"] = {
         "items": rows[50:],
         "page": 2,
         "has_more": False,
     }
-    await page.locator("#tab-chats").click()
+    mobile.responses[
+        "GET",
+        "/conversations/71/messages?message_offset=0&message_limit=1&max_chars=2000&char_start=0",
+    ] = {
+        "version": 1,
+        "message_epoch": 1,
+        "messages": [],
+        "has_more": False,
+        "message_total": 0,
+    }
+    await page.goto("http://mobile.test/m")
     await page.get_by_text("Chat 50", exact=True).wait_for()
-    more = page.get_by_role("button", name="Load more")
+    more = page.get_by_role("button", name="Load more saved chats")
     assert await more.count() == 1
     await more.click()
     await page.get_by_text("Chat 71", exact=True).click()
     assert await page.locator("#chat-title").inner_text() == "Chat 71"
     await page.locator("#back-button").click()
     await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-    await page.get_by_role("button", name="Chat 71", exact=True).wait_for()
-    assert await page.locator("#session-list li").count() == 71
-    assert await page.locator("#session-list .session-title").all_text_contents() == [
+    await page.get_by_role("button", name="Chat 71", exact=False).wait_for()
+    assert await page.locator("#chat-list li").count() == 71
+    assert await page.locator("#chat-list li strong").all_text_contents() == [
         row["title"] for row in rows
     ]
     assert await more.count() == 0
