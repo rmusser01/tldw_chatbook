@@ -99,7 +99,8 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/UI/Library_Modules/prompt_save_ack.py": 548,
     # 2026-11-20, TASK-42012 (owner rule: raise by the change's own lines):
     # 401 -> 403 (+2) -- the is-current helper is False past the exit fence.
-    "tldw_chatbook/UI/Library_Modules/screen_helpers.py": 403,
+    # 2026-12-07, TASK-40969/40970/40971 (PR #3610 rebased onto dev): 403 -> 445 (+42).
+    "tldw_chatbook/UI/Library_Modules/screen_helpers.py": 445,
     "tldw_chatbook/UI/Console_Modules/command_handoff.py": 322,
     # 2026-11-19, TASK-41904 (owner rule: raise by the change's own lines):
     # 1567 -> 1571 (+4) -- a Send pressed during the first-send save waits.
@@ -111,7 +112,8 @@ _BUDGETS: dict[str, int] = {
     # 1568 -> 1571 (+3), a send the tools check outlasts says so by name.
     # 2026-12-07, TASK-33621.4 / TASK-33620.1 (PR #3739 rebased onto dev 6c52973283):
     # 1571 -> 1578 (+7), exact measurement.
-    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1578,
+    # 2026-12-09, TASK-33621.79 (PR #3610 rebased onto dev): 1578 -> 1579 (+1).
+    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1579,
     # 2026-11-05, rebased onto dev 29592ecc9b: 1314 -> 1330 (polish-1b's
     # own +16; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 1314 -> 1330 (polish-1b's
@@ -2028,7 +2030,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-19, rebased onto dev a6df4d8d48: 5167 -> 5220 (polish-1b's
     # own +53; same owner decision: expand limits, don't contort code).
     # 2026-12-03, dev ratchet catch-up after 1765b512b2 (+33): 5,220 -> 5,253.
-    "tldw_chatbook/Notes/notes_sync_runtime.py": 5253,
+    # 2026-12-07, TASK-41605 (PR #3610 extracts notes_sync_models.py): 5,253 -> 5,119.
+    "tldw_chatbook/Notes/notes_sync_runtime.py": 5119,
     # 2026-12-03, dev ratchet catch-up after 4d53af8742 (+6): 4,997 -> 5,003.
     "tldw_chatbook/Personal_Context/repository.py": 5003,
     # owner decision 2026-11-06 (expand limits, never contort code): TASK-39040
@@ -2133,7 +2136,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-02, TASK-37655 review (owner rule: a fix over a size ratchet
     # raises the row with a dated comment): dev 88af9f9379's 4,304 + 1 = 4,305. The
     # exclusion dedupe/remove import the shared fold_path_part.
-    "tldw_chatbook/Workspaces/registry_service.py": 4360,
+    # 2026-12-07, TASK-40969 (PR #3610 rebased onto dev): 4,360 -> 4,411 (+51) for batched item membership reads.
+    "tldw_chatbook/Workspaces/registry_service.py": 4411,
     # 2026-11-03, TASK-36527 review round 3, under the owner's 2026-10-31 size
     # waiver: each workspace-reachable entry point and call_after_refresh
     # target opens with the two-line `_going_away()` guard: 4207 -> 4253.
