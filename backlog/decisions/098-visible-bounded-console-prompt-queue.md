@@ -2,6 +2,7 @@
 
 Status: Accepted
 Amended by: [ADR-210](210-console-region-ownership.md) (accepted 2026-10-01)
+Amended by: [ADR-376](376-console-composer-bounded-command-deck.md)
 Date: 2026-08-09
 Related Spec: [Console Prompt Queue Design](../../Docs/superpowers/specs/2026-08-09-console-prompt-queue-design.md)
 Supersedes: N/A

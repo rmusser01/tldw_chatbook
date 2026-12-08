@@ -14,7 +14,11 @@ import pytest
 from Tests.UI.test_console_dictation import FakeDictationSession, _mounted_console
 from Tests.UI.test_console_hands_free_wiring import _ready_host
 from Tests.UI.test_console_native_chat_flow import _ReadyResolutionGateway
-from Tests.UI.hands_free_consent_support import accept_hands_free_consent
+from Tests.UI.hands_free_consent_support import (
+    accept_hands_free_consent,
+    is_hands_free_popover_active,
+    toggle_hands_free_via_popover,
+)
 
 from tldw_chatbook.Chat.console_hands_free import HandsFreeController
 from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
@@ -26,7 +30,6 @@ from tldw_chatbook.Widgets.Console import (
     ConsoleTranscript,
     VoicePreviewProjection,
 )
-from textual.widgets import Switch
 
 
 @pytest.mark.asyncio
@@ -74,7 +77,7 @@ async def test_visible_default_factory_selects_attested_private_process(
     try:
         async with host.run_test(size=(140, 42)) as pilot:
             console = await _mounted_console(host, pilot)
-            assert await pilot.click("#console-hands-free-switch")
+            assert await toggle_hands_free_via_popover(pilot)
             await accept_hands_free_consent(host, pilot)
             async with asyncio.timeout(5):
                 while console._console_hands_free is None:
@@ -100,7 +103,7 @@ async def test_visible_default_factory_selects_attested_private_process(
                 Path(engine._gate.identity.root) == Path(__file__).resolve().parents[2]
             )
             if exit_kind == "toggle":
-                assert await pilot.click("#console-hands-free-switch")
+                assert await toggle_hands_free_via_popover(pilot)
             elif exit_kind == "navigation":
                 assert await console.confirm_navigation()
             elif exit_kind == "suspend":
@@ -112,11 +115,11 @@ async def test_visible_default_factory_selects_attested_private_process(
             assert engine.snapshot.phase == "off"
             assert engine.snapshot.fenced
             if exit_kind != "unmount":
-                assert not console.query_one("#console-hands-free-switch", Switch).value
+                assert not is_hands_free_popover_active(console)
             if exit_kind == "toggle":
                 original = engine
                 await pilot.pause()
-                assert await pilot.click("#console-hands-free-switch")
+                assert await toggle_hands_free_via_popover(pilot)
                 await accept_hands_free_consent(host, pilot)
                 async with asyncio.timeout(8):
                     while len(created) != 2 or not created[-1].ready:
@@ -127,7 +130,7 @@ async def test_visible_default_factory_selects_attested_private_process(
                     and engine.process.pid != original.process.pid
                 )
                 assert engine.device_lease is original.device_lease
-                assert await pilot.click("#console-hands-free-switch")
+                assert await toggle_hands_free_via_popover(pilot)
                 await engine.close()
                 await engine.wait_effects_closed()
     finally:
@@ -147,12 +150,12 @@ async def test_qualified_entry_refuses_existing_legacy_capture(monkeypatch, stat
     async with host.run_test(size=(140, 42)) as pilot:
         console = await _mounted_console(host, pilot)
         console._console_dictation_state = state
-        await pilot.click("#console-hands-free-switch")
+        assert await toggle_hands_free_via_popover(pilot)
         await pilot.pause()
         assert launches == []
         assert console._console_dictation_state == state
         assert console._console_hands_free is None
-        assert not console.query_one("#console-hands-free-switch", Switch).value
+        assert not is_hands_free_popover_active(console)
 
 
 @pytest.fixture(autouse=True)
@@ -360,8 +363,7 @@ async def test_cold_default_factory_load_keeps_visible_toggle_responsive(monkeyp
             assert await asyncio.to_thread(load_started.wait, 1)
             await pilot.pause()
 
-            switch = console.query_one("#console-hands-free-switch", Switch)
-            assert switch.value is True
+            assert is_hands_free_popover_active(console) is True
             assert console._console_hands_free is None
             startup_preview = console.query_one(ConsoleTranscript).query_one(
                 "#console-voice-preview"
@@ -555,7 +557,7 @@ async def test_qualified_runtime_failure_closes_session_and_switch(monkeypatch):
 
         assert console._console_hands_free is None
         assert session.close_reasons == [ControlKind.TEARDOWN]
-        assert console.query_one("#console-hands-free-switch", Switch).value is False
+        assert is_hands_free_popover_active(console) is False
 
 
 @pytest.mark.asyncio

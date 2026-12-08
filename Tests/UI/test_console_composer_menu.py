@@ -18,12 +18,19 @@ import asyncio
 
 from textual import on
 from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
+    ACTION_ATTACH_CONTEXT,
+    ACTION_BUDDY,
     ACTION_GENERATE_CAPTION,
     ACTION_GENERATE_IMAGE,
-    ACTION_ATTACH_CONTEXT,
-    ACTION_LIBRARY_ACCESS,
+    ACTION_GENERATE_VIDEO,
     ACTION_IMPERSONATE,
+    ACTION_IMPROVE_CURRENT_DRAFT,
+    ACTION_LIBRARY_ACCESS,
+    ACTION_PASTE_IMAGE,
+    ACTION_PROMPTS,
     ACTION_SAVE_CHATBOOK,
+    ACTION_SAVE_PROMPT_DRAFT,
+    ACTION_SEARCH_LIBRARY,
     build_composer_menu_entries,
 )
 from tldw_chatbook.Widgets.Console.console_generate_image_modal import (
@@ -38,23 +45,22 @@ from Tests.UI.consolidated_css import ConsolidatedCSSApp
 
 @pytest.mark.unit
 def test_menu_lists_the_requested_actions_in_order():
-    """task-1680: the menu carries exactly the requested entries.
-
-    Attach and Save Chatbook lead because they moved here from the
-    composer's action row and are the two a user previously reached with
-    one click; the generative actions keep their original relative order
-    below them.
-    """
+    """Grouped drawer IA keeps every action stable and ordered within sections."""
     ids = [e.action_id for e in build_composer_menu_entries()]
     assert ids == [
-        "prompts",
         ACTION_ATTACH_CONTEXT,
-        ACTION_LIBRARY_ACCESS,
-        ACTION_SAVE_CHATBOOK,
+        ACTION_PASTE_IMAGE,
+        ACTION_SEARCH_LIBRARY,
+        ACTION_IMPROVE_CURRENT_DRAFT,
+        ACTION_PROMPTS,
+        ACTION_SAVE_PROMPT_DRAFT,
         ACTION_GENERATE_IMAGE,
         ACTION_GENERATE_CAPTION,
+        ACTION_GENERATE_VIDEO,
         ACTION_IMPERSONATE,
-        "buddy",
+        ACTION_BUDDY,
+        ACTION_LIBRARY_ACCESS,
+        ACTION_SAVE_CHATBOOK,
     ]
 
 
@@ -90,10 +96,11 @@ def test_prompts_entry_is_stable_visible_and_descriptive():
     """Library discovery remains explicit when no draft can be improved."""
     entries = build_composer_menu_entries()
 
-    prompts = entries[0]
+    prompts = next(e for e in entries if e.action_id == ACTION_PROMPTS)
     assert prompts.action_id == "prompts"
     assert prompts.label == "Prompts · 0 mix-ins…"
     assert prompts.enabled is True
+    assert prompts.group == "Draft"
     assert (
         prompts.description
         == "Browse saved Prompts and Recipes; manage enabled mix-ins for this chat"
@@ -102,51 +109,57 @@ def test_prompts_entry_is_stable_visible_and_descriptive():
 
 @pytest.mark.unit
 def test_nonblank_draft_adds_a_direct_improve_destination_before_library():
-    """Draft improvement and Library browsing remain separate destinations."""
-    empty = build_composer_menu_entries(draft_available=False)
-    drafted = build_composer_menu_entries(draft_available=True)
+    """Draft actions explain when draft is empty and enable when nonblank."""
+    empty = [e for e in build_composer_menu_entries(draft_available=False) if e.group == "Draft"]
+    drafted = [e for e in build_composer_menu_entries(draft_available=True) if e.group == "Draft"]
 
-    assert "improve-current-draft" not in {entry.action_id for entry in empty}
-    assert [entry.action_id for entry in drafted[:3]] == [
-        "improve-current-draft",
-        "save-prompt-draft",
-        "prompts",
+    assert [e.action_id for e in empty] == [
+        ACTION_IMPROVE_CURRENT_DRAFT,
+        ACTION_PROMPTS,
+        ACTION_SAVE_PROMPT_DRAFT,
+    ]
+    assert empty[0].enabled is False
+    assert empty[0].description == "Type a draft first"
+    assert empty[1].enabled is True
+    assert empty[2].enabled is False
+    assert empty[2].description == "Type a draft first"
+
+    assert [e.action_id for e in drafted] == [
+        ACTION_IMPROVE_CURRENT_DRAFT,
+        ACTION_PROMPTS,
+        ACTION_SAVE_PROMPT_DRAFT,
     ]
     assert drafted[0].label == "Improve current draft…"
     assert drafted[0].enabled is True
-    assert drafted[1].label == "Save draft to shelf…"
-    assert drafted[2].label == "Prompts · 0 mix-ins…"
+    assert drafted[1].label == "Prompts · 0 mix-ins…"
+    assert drafted[2].label == "Save draft to shelf…"
+    assert drafted[2].enabled is True
 
 
 @pytest.mark.unit
 def test_prompts_preserves_normal_and_temporary_menu_prefixes():
-    """Temporary Save may prepend, but never displaces the normal order."""
-    normal = build_composer_menu_entries(can_save_chatbook=False)
-    temporary = build_composer_menu_entries(
+    """Temporary Save sits inside Chat & Authority without disturbing other groups."""
+    normal = {
+        e.action_id: e for e in build_composer_menu_entries(can_save_chatbook=False)
+    }
+    temporary_list = build_composer_menu_entries(
         ephemeral=True,
         can_save_chatbook=False,
     )
+    temporary = {e.action_id: e for e in temporary_list}
 
-    assert [entry.action_id for entry in normal[:4]] == [
-        "prompts",
-        ACTION_ATTACH_CONTEXT,
+    assert [e.action_id for e in temporary_list if e.group == "Chat & Authority"] == [
         ACTION_LIBRARY_ACCESS,
-        ACTION_SAVE_CHATBOOK,
-    ]
-    assert [entry.action_id for entry in temporary[:5]] == [
         ACTION_SAVE_CHAT,
-        "prompts",
-        ACTION_ATTACH_CONTEXT,
-        ACTION_LIBRARY_ACCESS,
         ACTION_SAVE_CHATBOOK,
     ]
-    assert [entry.action_id for entry in normal[1:]] == [
-        entry.action_id for entry in temporary[2:]
-    ]
+    assert [
+        e.action_id
+        for e in build_composer_menu_entries(can_save_chatbook=False)
+    ] == [e.action_id for e in temporary_list if e.action_id != ACTION_SAVE_CHAT]
     # Existing temporary-chat policy still changes Save Chatbook's visible
-    # disabled reason; the new rows (Library access included) must not
-    # flatten that distinction.
-    assert normal[3].description != temporary[4].description
+    # disabled reason; the new rows must not flatten that distinction.
+    assert normal[ACTION_SAVE_CHATBOOK].description != temporary[ACTION_SAVE_CHATBOOK].description
 
 
 @pytest.mark.unit
@@ -162,14 +175,14 @@ def test_prompt_improvement_undo_is_conditional_and_stays_in_hamburger_menu():
     actionable = build_composer_menu_entries(improvement_undo_available=True)
 
     assert action_undo not in {entry.action_id for entry in idle}
-    assert [entry.action_id for entry in actionable[:5]] == [
-        "prompts",
-        ACTION_ATTACH_CONTEXT,
-        ACTION_LIBRARY_ACCESS,
-        ACTION_SAVE_CHATBOOK,
+    draft_actionable = [entry for entry in actionable if entry.group == "Draft"]
+    assert [entry.action_id for entry in draft_actionable] == [
+        ACTION_IMPROVE_CURRENT_DRAFT,
+        ACTION_PROMPTS,
+        ACTION_SAVE_PROMPT_DRAFT,
         action_undo,
     ]
-    undo = actionable[4]
+    undo = draft_actionable[3]
     assert undo.label == "Undo Prompt change"
     assert undo.description == (
         "Restore the draft captured before the latest Prompt change."
@@ -180,14 +193,8 @@ def test_prompt_improvement_undo_is_conditional_and_stays_in_hamburger_menu():
         ephemeral=True,
         improvement_undo_available=True,
     )
-    assert [entry.action_id for entry in temporary[:6]] == [
-        ACTION_SAVE_CHAT,
-        "prompts",
-        ACTION_ATTACH_CONTEXT,
-        ACTION_LIBRARY_ACCESS,
-        ACTION_SAVE_CHATBOOK,
-        action_undo,
-    ]
+    assert ACTION_SAVE_CHAT in {e.action_id for e in temporary}
+    assert action_undo in {e.action_id for e in temporary}
 
 
 @pytest.mark.unit
@@ -205,12 +212,13 @@ def test_attach_and_save_chatbook_left_the_action_row_for_the_menu():
     source = inspect.getsource(console_composer_bar.ConsoleComposerBar.compose)
     assert 'id="console-attach-context"' not in source
     assert 'id="console-save-chatbook"' not in source
-    # The controls that stay: Send and Mic always, plus the two conditional
-    # ones whose whole point is that they appear only when actionable.
+    # The controls that stay: Send and Mic always, plus the conditional Stop
+    # button whose whole point is that it appears only when actionable.
+    # Bulk #console-clear-attachment retired in favor of per-item ConsoleDeckTray chips.
     assert 'id="console-send-message"' in source
     assert 'id="console-dictation"' in source
     assert 'id="console-stop-generation"' in source
-    assert 'id="console-clear-attachment"' in source
+    assert 'id="console-clear-attachment"' not in source
 
 
 @pytest.mark.unit
@@ -438,7 +446,7 @@ async def test_menu_opens_from_the_composer_button_and_returns_an_action():
 
     received: list[str | None] = []
     app = _Host()
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(120, 60)) as pilot:
         await app.push_screen(
             ConsoleComposerMenuModal(attachment_kind="none"), callback=received.append
         )
@@ -471,7 +479,7 @@ async def test_generate_image_modal_returns_the_composed_command():
 
     received: list[str | None] = []
     app = _Host()
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(120, 60)) as pilot:
         await app.push_screen(
             ConsoleGenerateImageModal(backends=("swarmui",), styles={"anime": "Anime"}),
             callback=received.append,
@@ -1064,9 +1072,8 @@ def test_save_this_chat_appears_only_in_a_temporary_chat():
     assert ACTION_SAVE_CHAT not in normal
 
     temporary = build_composer_menu_entries(ephemeral=True)
-    ids = [e.action_id for e in temporary]
-    assert ids[0] == ACTION_SAVE_CHAT, "the escape hatch goes first"
-    entry = temporary[0]
+    entry = next(e for e in temporary if e.action_id == ACTION_SAVE_CHAT)
+    assert entry.group == "Chat & Authority"
     assert entry.enabled is True
     assert "not saved" in entry.description.lower()
 
@@ -1090,8 +1097,11 @@ def test_save_chat_row_promises_capture_only_when_saving_turns_it_on():
     assert saved_chat_capture(True, global_enabled=False) is True
 
     def save_row(**kwargs):
-        entry = build_composer_menu_entries(ephemeral=True, **kwargs)[0]
-        assert entry.action_id == ACTION_SAVE_CHAT
+        entry = next(
+            e
+            for e in build_composer_menu_entries(ephemeral=True, **kwargs)
+            if e.action_id == ACTION_SAVE_CHAT
+        )
         return entry.label, entry.description
 
     enables = (
@@ -1148,7 +1158,9 @@ def test_menu_state_opens_without_a_capture_claim_when_policy_is_unreadable():
     state = composer_menu_state(screen)
 
     assert (state["save_enables_capture"], state["next_send_capture"]) == (None, None)
-    entry = build_composer_menu_entries(**state)[0]
+    entry = next(
+        e for e in build_composer_menu_entries(**state) if e.action_id == ACTION_SAVE_CHAT
+    )
     assert (entry.action_id, entry.label, entry.description) == (
         ACTION_SAVE_CHAT,
         "Save chat",

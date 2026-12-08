@@ -165,19 +165,16 @@ from ...Chat.provider_usage import ProviderUsage
 from ...Video_Generation.video_metadata import VideoGenerationMetadata
 from ...config import get_cli_setting
 from ...Notes.notes_scope_service import ScopeType
-from ...Widgets.Console import (
-    ConsoleEditMessageModal,
-    ConsoleEditResult,
-    ConsoleEditThinkingModal,
-    ConsoleSaveAsModal,
-    ConsoleThinkingEditResult,
-)
 
 if TYPE_CHECKING:
     from tldw_chatbook.Audio.speech_presentation import SpeechPresentation
 
     from ..Screens.chat_screen import ChatScreen
     from ...Chat.console_message_delete import ConsoleDeleteScope
+    from ...Widgets.Console.console_edit_message_modal import (
+        ConsoleEditResult,
+        ConsoleThinkingEditResult,
+    )
     from ...Widgets.Console.console_transcript import ConsoleThinkingEditRequested
 
 #: Actions the message Delete flow (``message_delete``) owns end to end; the
@@ -1571,6 +1568,8 @@ class ConsoleMessageController:
                         saver(message_id), exclusive=True, group="console-save-as"
                     )
 
+            from ...Widgets.Console.console_save_as_modal import ConsoleSaveAsModal
+
             await self.push_screen(
                 ConsoleSaveAsModal(
                     destinations=destinations,
@@ -2918,6 +2917,8 @@ class ConsoleMessageController:
                 group=f"console-run-{target_session_id}",
             )
 
+        from ...Widgets.Console.console_edit_message_modal import ConsoleEditMessageModal
+
         await self.push_screen(
             ConsoleEditMessageModal(
                 content=content,
@@ -3022,6 +3023,8 @@ class ConsoleMessageController:
             self.app_instance.notify(
                 "Edited thinking block.", severity="information"
             )
+
+        from ...Widgets.Console.console_edit_message_modal import ConsoleEditThinkingModal
 
         await self.push_screen(
             ConsoleEditThinkingModal(text=text),

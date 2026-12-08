@@ -27,14 +27,14 @@ from tldw_chatbook.Widgets.Console.console_prompt_draft_save_dialog import (
 
 def test_nonblank_draft_exposes_one_shared_save_destination_in_menu_and_palette():
     entries = build_composer_menu_entries(draft_available=True)
-    ids = [entry.action_id for entry in entries]
+    draft_entries = [entry for entry in entries if entry.group == "Draft"]
 
-    assert ids[:3] == [
+    assert [entry.action_id for entry in draft_entries] == [
         "improve-current-draft",
-        ACTION_SAVE_PROMPT_DRAFT,
         "prompts",
+        ACTION_SAVE_PROMPT_DRAFT,
     ]
-    save = entries[1]
+    save = draft_entries[2]
     assert save.label == "Save draft to shelf…"
     assert save.description == "Save the unsent message without sending it"
 

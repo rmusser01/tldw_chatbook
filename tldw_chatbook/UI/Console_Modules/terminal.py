@@ -681,7 +681,6 @@ def sync_terminal_center_chrome(screen: Any) -> None:
         composer.display = not terminal_open
         composer.can_focus = (
             not terminal_open
-            and not screen._console_composer_collapsed
             and not screen._console_setup_modal_blocking()
         )
     screen._register_console_footer_shortcuts()

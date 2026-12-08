@@ -111,7 +111,8 @@ _BUDGETS: dict[str, int] = {
     # 1568 -> 1571 (+3), a send the tools check outlasts says so by name.
     # 2026-12-07, TASK-33621.4 / TASK-33620.1 (PR #3739 rebased onto dev 6c52973283):
     # 1571 -> 1578 (+7), exact measurement.
-    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1578,
+    # 2026-12-08, ADR-376 (PR #4010 rebased onto dev): 1578 -> 1521, exact.
+    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1521,
     # 2026-11-05, rebased onto dev 29592ecc9b: 1314 -> 1330 (polish-1b's
     # own +16; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 1314 -> 1330 (polish-1b's
@@ -164,7 +165,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-22, TASK-33621.4 (same rule): 2894 -> 2895 (+1), the Inspect
     # field carries the forecast note ("May pause to compact" / "won't fit").
     # 2026-11-24 rebase onto dev 9fa2bf1b1d: exact measurement.
-    "tldw_chatbook/Chat/console_display_state.py": 2926,
+    # 2026-12-08, ADR-376 (PR #4010 rebased onto dev): 2926 -> 2928 (+2), exact.
+    "tldw_chatbook/Chat/console_display_state.py": 2928,
     "tldw_chatbook/Widgets/Console/console_selection.py": 379,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 244 -> 257 (+13), TASK-38585 renders labels literally, not as markup.
@@ -1582,7 +1584,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-19: re-measured after rebasing onto dev a6df4d8d48 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 9231 -> 9230.
     # 2026-11-20: re-measured after rebasing onto dev d85e90bc9e (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 9230 -> 9233.
     # 2026-11-22: re-measured after rebasing onto dev 2f7790873a (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8958 -> 9230.
-    "tldw_chatbook/UI/Console_Modules/workspace.py": 9230,
+    "tldw_chatbook/UI/Console_Modules/workspace.py": 9233,
     # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement.
     # The ordinary send route captures the chat's mix-ins and their revision
@@ -1593,7 +1595,8 @@ _BUDGETS: dict[str, int] = {
     # revision, and a chat closed before preparation refuses as closed.
     # 2026-12-07, TASK-33620.1 (PR #3739 rebased onto dev 6c52973283):
     # 4007 -> 4008 (+1), exact measurement.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4008,
+    # 2026-12-08, ADR-376 (PR #4010 rebased onto dev): 4008 -> 4061, exact.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4061,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1675,7 +1678,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-23, TASK-33620.1 (owner rule: raise by the change's own lines):
     # 7214 -> 7217 (+3), the stop holds raw CLI drafts too (owner decision).
     # 2026-11-24 rebase onto dev 9fa2bf1b1d: exact measurement.
-    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7253,
+    # 2026-12-08, ADR-376 (PR #4010 rebased onto dev): 7253 -> 7140, exact.
+    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7140,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
     # PR3312 integration: explicit user size waiver; measured 2026-11-01.
@@ -1711,7 +1715,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-43744 review (same owner rule; dev 6b4da075a2 measures
     # exactly its row): "Save this chat" runs its promotion through
     # run_owned_db_call so the worker handle retires: 7012 + 6 = 7018.
-    "tldw_chatbook/UI/Console_Modules/session.py": 6980,
+    # 2026-12-08, PR #4010 (ADR-376 bounded command deck): +8 -> 6,988.
+    "tldw_chatbook/UI/Console_Modules/session.py": 6988,
     "tldw_chatbook/DB/Subscriptions_DB.py": 6996,
     # 2026-12-07, PR #3890 (RAG keyword evidence plumbing): +10 -> 6,849.
     "tldw_chatbook/Media/local_media_reading_service.py": 6849,

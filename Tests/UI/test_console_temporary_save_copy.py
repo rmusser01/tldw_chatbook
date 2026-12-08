@@ -22,7 +22,6 @@ the 30 s per-entry budget.
 from __future__ import annotations
 
 import pytest
-from textual.widgets import Button
 
 from Tests.UI.test_console_received_intent_feedback import (
     _received_console_case,
@@ -36,19 +35,18 @@ from Tests.UI.test_console_temporary_capture_flow import (
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
-async def _menu_save_row(case) -> Button:
-    """Open the composer Menu the way its button does; return its Save row."""
+async def _menu_save_row(case):
+    """Open the composer drawer the way its button does; return its Save row."""
     from tldw_chatbook.Chat.console_ephemeral import ACTION_SAVE_CHAT
-    from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
-        ConsoleComposerMenuModal,
+    from tldw_chatbook.Widgets.Console.console_command_drawer import (
+        ConsoleCommandDrawer,
     )
 
     await case.console._open_console_composer_menu()
-    assert await _until(
-        lambda: isinstance(case.host.screen, ConsoleComposerMenuModal), 5
-    )
-    return case.host.screen.query_one(
-        f"#console-composer-menu-{ACTION_SAVE_CHAT}", Button
+    drawer = case.console.query_one("#console-command-drawer", ConsoleCommandDrawer)
+    assert await _until(lambda: drawer.is_open, 5)
+    return drawer.query_one(
+        f"#console-command-drawer-row-{ACTION_SAVE_CHAT}"
     )
 
 

@@ -238,6 +238,31 @@ class ConsoleSendPriceController:
         presentation = self.presentation_for_draft(draft_text)
         return presentation.tooltip if presentation is not None else None
 
+    def chip_estimate_from_tokens(
+        self,
+        *,
+        provider: str,
+        model: str,
+        input_tokens: int | None,
+        has_media: bool = False,
+    ) -> str:
+        """Return a zero-projection Slot 3 next-send estimate from already-derived tokens."""
+        try:
+            prov = str(provider or "").strip()
+            mod = str(model or "").strip()
+            if not prov or prov.lower() == "not selected" or not mod or mod.lower() == "not selected":
+                return ""
+            if has_media or input_tokens is None:
+                return "est. n/a"
+            pricing = self._pricing_catalog_accessor().get_pricing(prov, mod)
+            if pricing is None:
+                return "est. n/a"
+            tokens = max(0, int(input_tokens))
+            cost = round(tokens * pricing.input_per_mtok / 1_000_000, 6)
+            return f"~${format_cost_amount(cost)}"
+        except Exception:  # noqa: BLE001 -- display-only estimate never raises
+            return "est. n/a"
+
 
 def _format_input_line(
     tokens: int | None, pricing: ModelPricing | None, label: str

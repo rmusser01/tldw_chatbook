@@ -47,10 +47,16 @@ ASCII_GLYPH_FALLBACKS: dict[str, str] = {
     "◉": "(rec)",  # voice capture live
     "◐": "(~)",  # voice pipeline working
     "✕": "x",  # close/clear buttons
-    # Geometric affordances: disclosure and direction.
+    # Geometric affordances: disclosure, direction, and status shapes.
     "▸": ">",  # collapsed / active / collapse-right
     "◂": "<",  # collapse-left
     "▾": "v",  # expanded
+    "▼": "v",  # overflow / more below
+    "▴": "^",  # expand-up toggle
+    "◀": "<",  # scroll-left arrow
+    "▶": ">",  # scroll-right arrow
+    "■": "#",  # stop square
+    "▲": "^",  # deck/up triangle
     "▢": "+",  # unset conversation-appearance slot (task-31207)
     # RAG scope source types.
     "▦": "[M]",  # media
@@ -58,6 +64,8 @@ ASCII_GLYPH_FALLBACKS: dict[str, str] = {
     # Composer furniture.
     "▌": "|",  # draft caret
     "📎": "[+]",  # staged attachment indicator
+    "📋": "[P]",  # prompt / paste marker
+    "📄": "[F]",  # inserted / staged file marker
 }
 
 #: Roleplay frame vocabulary (spec section 4.12; frame slice B1). Resolved
@@ -150,3 +158,14 @@ def resolve_glyph_text(text: str) -> str:
     if not _ASCII_MODE:
         return text
     return "".join(ASCII_GLYPH_FALLBACKS.get(char, char) for char in text)
+
+
+def resolve_chrome_glyphs(text: str) -> str:
+    """Map static UI chrome text through ``resolve_glyph`` (including ``·`` and ``…``).
+
+    Must be called ONLY on fixed UI chrome strings, never on user-supplied text
+    such as file names or character names.
+    """
+    if not _ASCII_MODE:
+        return text
+    return "".join(resolve_glyph(char) for char in text)

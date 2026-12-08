@@ -10,8 +10,8 @@ the Console crossed all fifteen app-navigation buttons mid-session. WCAG
 2.1.2 does not require Tab specifically -- it requires that focus can be
 moved away using the keyboard, and that when that needs more than Tab, the
 method is advised. F6 moves focus out in a single press, and the persistent
-footer advertises F6 at all times ("F6 next pane", or "Esc composer · F6
-panes" with focus in a rail). The criterion is met.
+footer advertises F6 at all times ("F6 pane", or "Esc composer · F6 panes"
+with focus in a rail). The criterion is met.
 
 What the audit was right about is the third test: the rail had no bindings
 of its own, so a user who wanted every section shut had to click seven
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import pytest
 
+from Tests.private_profile import private_profile_test
 from Tests.UI.test_console_left_rail import make_console_pilot
 
 
@@ -57,7 +58,8 @@ async def test_focus_can_leave_the_context_rail_with_the_keyboard_alone() -> Non
 
 
 @pytest.mark.asyncio
-async def test_the_way_out_is_advertised_on_screen() -> None:
+@private_profile_test
+async def test_the_way_out_is_advertised_on_screen(request) -> None:
     """WCAG 2.1.2's advisory clause: if it is not Tab, say so, always."""
     async with make_console_pilot(size=(160, 48), production_styles=True) as pilot:
         painted = " ".join(
@@ -70,7 +72,8 @@ async def test_the_way_out_is_advertised_on_screen() -> None:
             "the escape key is not advertised anywhere on screen, which is what "
             "would make the scoped Tab an actual keyboard trap"
         )
-        assert "next pane" in painted.lower()
+        lowered = painted.lower()
+        assert "f6 pane" in lowered or "f6 panes" in lowered, painted
 
 
 @pytest.mark.asyncio

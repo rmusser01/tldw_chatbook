@@ -853,10 +853,11 @@ async def import_character_and_start_chat(app, character_png: Path) -> None:
 async def enable_speak_replies_and_confirm(app) -> None:
     context = _journey()
     chat_screen = context.chat_screen
-    toggle = chat_screen.query_one("#console-auto-speak", Switch)
-    assert toggle.value is False
-    assert toggle.disabled is False
-    toggle.action_toggle_switch()
+    voice_pop = chat_screen.query_one("#console-voice-popover")
+    row = voice_pop.query_one("#console-voice-popover-auto-speak", Button)
+    assert "Speak replies: Off" in str(row.label)
+    assert row.disabled is False
+    row.press()
 
     modal = await _wait_for(
         app,

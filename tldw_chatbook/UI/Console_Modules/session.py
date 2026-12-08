@@ -232,9 +232,6 @@ from ...Widgets.Console.console_composer_bar import ComposerDraftSnapshot
 from ...Widgets.Console import (
     ConsoleComposerUndoHistory,
     ConsoleProjectInstructionStatusRow,
-    ConsoleForkChatModal,
-    ConsoleForkDialogSummary,
-    ConsoleForkSubmitResult,
     ProjectInstructionBindingOption,
     ProjectInstructionNoticeModal,
     ProjectInstructionSetupModal,
@@ -258,7 +255,9 @@ from .transcript import project_tab_before_scope
 if TYPE_CHECKING:
     from textual.timer import Timer
     from textual.worker import Worker
-
+    from ...Widgets.Console.console_fork_chat_modal import (
+        ConsoleForkChatModal, ConsoleForkDialogSummary, ConsoleForkSubmitResult,
+    )
     from ...Chat.console_conversation_activation import (
         CharacterConversationActivationRequest,
     )
@@ -2581,6 +2580,7 @@ class ConsoleSessionController:
                 "Saved chat · "
                 f"{self._workspace_display_name_fn(source_session.workspace_id)}"
             )
+        from ...Widgets.Console.console_fork_chat_modal import ConsoleForkDialogSummary
         return ConsoleForkDialogSummary(
             default_title=default_fork_title(fence.source_title),
             boundary_label=boundary_label,
@@ -2623,6 +2623,7 @@ class ConsoleSessionController:
             self.app_instance.notify(str(exc), severity="warning")
             return
 
+        from ...Widgets.Console.console_fork_chat_modal import ConsoleForkChatModal
         modal: ConsoleForkChatModal
 
         def submit(result: ConsoleForkSubmitResult) -> None:
@@ -3181,6 +3182,9 @@ class ConsoleSessionController:
         controller = self._ensure_console_chat_controller()
         switching = controller.store.active_session_id != session_id
         if switching:
+            from .action_popovers import dismiss_action_popovers
+
+            dismiss_action_popovers(self._screen, restore_focus=False)
             self._hide_console_activity_notice()
             if (
                 click_record is not None
@@ -5643,11 +5647,15 @@ class ConsoleSessionController:
         if typed_suffix:
             composer.insert_text(typed_suffix)
         self._sync_console_command_popup()
-        if (
-            self._console_visible_draft_session_id != active_session_id
-            and self._on_draft_session_changed is not None
-        ):
-            self._on_draft_session_changed()
+        if self._console_visible_draft_session_id != active_session_id:
+            if self._console_visible_draft_session_id is not None:
+                from tldw_chatbook.Widgets.Console.console_deck_tray import (
+                    clear_deck_attachment_undo,
+                )
+
+                clear_deck_attachment_undo(self._screen)
+            if self._on_draft_session_changed is not None:
+                self._on_draft_session_changed()
         self._console_visible_draft_session_id = active_session_id
         self._initial_composer_sync_pending = False
         composer._authored_draft_observer = observer

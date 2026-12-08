@@ -921,16 +921,65 @@ def _no_real_audio_device(
     # device -- so stubbing the loop is the single chokepoint. Tests that
     # exercise `_pyaudio_recording_loop` / `_sounddevice_recording_loop`
     # directly with mocked backends are unaffected.
-    import tldw_chatbook.Audio.recording_service as recording_service
+    #
+    # Keep the guard lazy: importing `recording_service` eagerly triggers
+    # `import sounddevice` -> `Pa_Initialize()` (CoreAudio/ALSA HAL) on every
+    # test in the repo, hanging headless/non-audio runs when the host audio
+    # daemon is unavailable. Patch immediately if already imported, else
+    # intercept the module's first load during this test.
+    recording_module_name = "tldw_chatbook.Audio.recording_service"
 
     def _guarded_recording_loop(self) -> None:
         self.is_recording = False
 
-    monkeypatch.setattr(
-        recording_service.AudioRecordingService,
-        "_recording_loop",
-        _guarded_recording_loop,
-    )
+    def _patch_recording_module(recording_module: object) -> None:
+        monkeypatch.setattr(
+            recording_module.AudioRecordingService,
+            "_recording_loop",
+            _guarded_recording_loop,
+        )
+
+    existing_recording = sys.modules.get(recording_module_name)
+    if existing_recording is not None:
+        _patch_recording_module(existing_recording)
+    else:
+        import importlib.abc
+
+        class _LazyRecordingGuardFinder(importlib.abc.MetaPathFinder):
+            def find_spec(self, fullname, path, target=None):
+                if fullname != recording_module_name:
+                    return None
+                try:
+                    start = sys.meta_path.index(self) + 1
+                except ValueError:
+                    return None
+                for finder in sys.meta_path[start:]:
+                    find_spec = getattr(finder, "find_spec", None)
+                    if find_spec is None:
+                        continue
+                    spec = find_spec(fullname, path, target)
+                    if spec is not None and spec.loader is not None:
+                        original_loader = spec.loader
+
+                        class _GuardedRecordingLoader(importlib.abc.Loader):
+                            def create_module(self, mod_spec):
+                                create = getattr(original_loader, "create_module", None)
+                                return create(mod_spec) if create is not None else None
+
+                            def exec_module(self, module):
+                                original_loader.exec_module(module)
+                                _patch_recording_module(module)
+
+                            def __getattr__(self, name: str):
+                                return getattr(original_loader, name)
+
+                        spec.loader = _GuardedRecordingLoader()
+                        return spec
+                return None
+
+        monkeypatch.setattr(
+            sys, "meta_path", [_LazyRecordingGuardFinder(), *sys.meta_path]
+        )
 
 
 @pytest.fixture(autouse=True)

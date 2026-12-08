@@ -85,7 +85,7 @@ SampleRegion TextArea { height: 1fr; min-height: 4; }
 ConsoleDispatchRecoveryRegion {
     display: none;
     height: auto;
-    max-height: 8;
+    max-height: 3;
     padding: 0 1;
     overflow-y: auto;
 }
@@ -100,16 +100,18 @@ ConsoleDispatchRecoveryRegion Static {
 }
 
 ConsoleDispatchRecoveryRegion #console-dispatch-recovery-warning {
-    color: $warning;
+    color: $text-warning;
 }
 
 ConsoleDispatchRecoveryRegion #console-dispatch-recovery-actions {
-    height: 3;
+    height: 1;
     width: 1fr;
 }
 
 ConsoleDispatchRecoveryRegion Button {
-    min-width: 16;
+    height: 1;
+    min-height: 1;
+    min-width: 10;
     margin-right: 1;
 }
 

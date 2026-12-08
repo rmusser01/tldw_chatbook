@@ -86,9 +86,9 @@ async def test_mounted_recovery_is_literal_actionable_and_owns_send_with_empty_q
         )
         console._sync_console_composer_action_state(can_save_chatbook=False)
         await pilot.pause()
-        region = console.query_one(
-            "#console-dispatch-recovery", ConsoleDispatchRecoveryRegion
-        )
+        from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+        region = console.query_one("#console-deck-tray", ConsoleDeckTray)
         send = composer.query_one("#console-send-message", Button)
         assert region.display is False
         assert send.disabled is False
@@ -109,11 +109,10 @@ async def test_mounted_recovery_is_literal_actionable_and_owns_send_with_empty_q
 
         assert region.display is True
         copy = region.query_one("#console-dispatch-recovery-copy", Static)
-        warning = region.query_one("#console-dispatch-recovery-warning", Static)
         assert copy._render_markup is False
-        assert warning._render_markup is False
-        assert str(copy.render()) == untrusted_copy
-        assert str(warning.render()) == untrusted_warning
+        rendered_copy = str(copy.render())
+        assert untrusted_copy in rendered_copy
+        assert untrusted_warning in rendered_copy
         assert send.disabled is True
         assert controller.prompt_queue_registry.snapshot(session.id).total_count == 0
 
@@ -229,38 +228,34 @@ async def test_mounted_queued_recovery_has_one_action_surface_and_drains_exact_o
         console._sync_console_composer_action_state(can_save_chatbook=False)
         await pilot.pause()
 
-        recovery_region = console.query_one(
-            "#console-dispatch-recovery", ConsoleDispatchRecoveryRegion
-        )
-        queue_region = console.query_one(
-            "#console-prompt-queue", ConsolePromptQueueRegion
-        )
-        assert recovery_region.display is True
-        assert queue_region.display is True
-        assert [str(button.label) for button in recovery_region.query(Button)] == [
+        from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+        assert tray.display is True
+        assert [str(button.label) for button in tray.query(".console-deck-tray-action")] == [
             "Retry response",
             "Discard",
         ]
-        assert [str(button.label) for button in queue_region.query(Button)] == [
-            "Manage",
-            "Resume",
-        ]
+        # Expand tray via Alt+D so the lower-priority queue item row is rendered alongside recovery.
+        await pilot.press("alt+d")
+        await pilot.pause()
         assert (
-            queue_region.query_one("#console-prompt-queue-manage", Button).disabled
+            tray.query_one("#console-prompt-queue-manage", Button).disabled
             is False
         )
         assert (
-            queue_region.query_one("#console-prompt-queue-pause", Button).disabled
+            tray.query_one("#console-prompt-queue-pause", Button).disabled
             is True
         )
+        assert str(tray.query_one("#console-prompt-queue-pause", Button).label) == "Resume"
         assert "Paused for response recovery" in str(
-            queue_region.query_one("#console-prompt-queue-summary", Static).render()
+            tray.query_one("#console-prompt-queue-summary", Static).render()
         )
         snapshot = registry.snapshot(session.id)
         assert snapshot.total_count == 1
         assert snapshot.mode is PromptQueueMode.PAUSED
 
-        recovery_region.query_one("#console-dispatch-recovery-discard", Button).press()
+        tray.query_one("#console-dispatch-recovery-discard", Button).press()
         for _ in range(30):
             if drained:
                 break
@@ -318,9 +313,9 @@ async def test_mounted_recovery_action_is_pinned_to_the_displayed_session(reques
         store._activate_session(first_session)
         console._sync_console_composer_action_state(can_save_chatbook=False)
         await pilot.pause()
-        region = console.query_one(
-            "#console-dispatch-recovery", ConsoleDispatchRecoveryRegion
-        )
+        from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+        region = console.query_one("#console-deck-tray", ConsoleDeckTray)
 
         # Simulate navigation winning after paint but before Button.Pressed runs.
         store._activate_session(second_session)

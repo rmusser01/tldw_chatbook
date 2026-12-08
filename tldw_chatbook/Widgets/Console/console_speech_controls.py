@@ -11,43 +11,26 @@ from textual.containers import Horizontal
 from textual.content import Content
 from textual.css.query import NoMatches
 from textual.geometry import Size
-from textual.message import Message
 from textual.reactive import reactive
 from textual.widgets import Static, Switch
+
+from ..glyph_fallback import resolve_chrome_glyphs
+from .console_control_bar import (
+    AUTO_SPEAK_SWITCH_TOOLTIP,
+    HANDS_FREE_STARTING_TOOLTIP,
+    HANDS_FREE_SWITCH_TOOLTIP,
+    STATE_OFF,
+    STATE_ON,
+    STATE_PAUSED,
+    STATE_STARTING,
+    ConsoleAutoSpeakChanged,
+    ConsoleHandsFreeToggleRequested,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from textual.app import RenderResult
 
     from .console_composer_bar import ConsoleComposerBar
-
-#: TASK-32015: the two voice switches sit side by side with no other
-#: affordance explaining them, so each tooltip carries the three facts a
-#: first-time user cannot discover elsewhere: scope (per-conversation),
-#: the relationship between the features (hands-free owns reply speech
-#: while it runs -- the two never double-speak), and the interrupt/exit
-#: keys that need no voice round-trip. Pinned by
-#: `test_voice_switch_tooltips_state_relationship_and_interrupts`.
-AUTO_SPEAK_SWITCH_TOOLTIP = (
-    "Speak new assistant replies in this conversation (per-conversation, "
-    "consent-gated). While Hands-free is on, that mode speaks replies."
-)
-HANDS_FREE_SWITCH_TOOLTIP = (
-    "Voice conversation loop: speak, auto-send after a pause, hear the "
-    "reply (Ctrl+Shift+H). Type to interrupt a spoken reply; Esc exits."
-)
-#: TASK-33626.1: shown while the loop waits on the speech model.
-HANDS_FREE_STARTING_TOOLTIP = (
-    "Hands-free is starting: the speech model is loading. Press Enter or Esc "
-    "to cancel."
-)
-
-#: TASK-33626.1 (DESIGN.md: a toggle is paired with a text-state word). The
-#: header read "Speak replies ▌  Hands-free ▌" for both Off and On; the word
-#: is now the state, so the row's text differs between them.
-STATE_OFF = "Off"
-STATE_ON = "On"
-STATE_PAUSED = "Paused"
-STATE_STARTING = "Starting…"
 
 
 class ConsoleStateToggle(Switch):
@@ -64,11 +47,11 @@ class ConsoleStateToggle(Switch):
 
     def render(self) -> "RenderResult":
         """Paint the state word."""
-        return Content(self.state_word)
+        return Content(resolve_chrome_glyphs(self.state_word))
 
     def get_content_width(self, container: Size, viewport: Size) -> int:
         """Size to the word, so Paused and Starting… are never clipped."""
-        return cell_len(self.state_word)
+        return cell_len(resolve_chrome_glyphs(self.state_word))
 
     def show_state(self, word: str, *, paused: bool = False, starting: bool = False) -> None:
         """Set the word and the state classes the stylesheet colours.
@@ -78,35 +61,9 @@ class ConsoleStateToggle(Switch):
             paused: Auto-speak is on but paused after a failure.
             starting: Hands-free is on but waiting for the speech model.
         """
-        self.state_word = word
+        self.state_word = resolve_chrome_glyphs(word)
         self.set_class(paused, "-paused")
         self.set_class(starting, "-starting")
-
-
-class ConsoleHandsFreeToggleRequested(Message):
-    """User requested a visible Hands-free state change."""
-
-    def __init__(self, enabled: bool) -> None:
-        """Initialize the request.
-
-        Args:
-            enabled: Requested Hands-free state.
-        """
-        super().__init__()
-        self.enabled = enabled
-
-
-class ConsoleAutoSpeakChanged(Message):
-    """User requested a durable Speak replies state change."""
-
-    def __init__(self, enabled: bool) -> None:
-        """Initialize the request.
-
-        Args:
-            enabled: Requested automatic-reply-speech state.
-        """
-        super().__init__()
-        self.enabled = enabled
 
 
 class ConsoleSpeechControls(Horizontal):
@@ -333,7 +290,8 @@ def composer_voice_chip_width_cap(self: ConsoleComposerBar) -> int:
         + self._actions_row_width()
         + self.ADVISORY_MARGIN_ALLOWANCE
     )
-    budget = row_width - reserved - self.DRAFT_MIN_RENDER_WIDTH
+    required_draft_box = max(int(row_width * 0.55), self.DRAFT_MIN_RENDER_WIDTH) + 2
+    budget = row_width - reserved - required_draft_box
     if budget < self.VOICE_CHIP_MIN_LEGIBLE_WIDTH:
         return 0
     return min(self.VOICE_CHIP_MAX_WIDTH, budget)
@@ -425,10 +383,10 @@ def set_composer_voice_status(
     # final width to the message's own length, so short preparing copy
     # does not balloon.
     if state == _owner.STATE_PREPARING:
-        total_width = self.size.width or self.VOICE_CHIP_MAX_WIDTH * 2
+        row_total = int(self.content_region.width) or self.size.width or self.VOICE_CHIP_MAX_WIDTH * 2
         width = min(
             self.VOICE_CHIP_MAX_WIDTH,
-            max(0, total_width - self.VOICE_CHIP_MIN_WIDTH),
+            max(0, row_total - 2),
         )
     else:
         # The chip's width is a live-row budget like the send-disabled
@@ -448,8 +406,10 @@ def set_composer_voice_status(
         return
 
     if state == "listening":
+        chip.remove_class("p-left-1")
         head = f"{_owner.resolve_glyph(_owner.GLYPH_VOICE_RECORDING)} {elapsed_seconds // 60}:{elapsed_seconds % 60:02d}"
-        room = width - len(head) - 3
+        pad_x = int(chip.styles.padding.left) + int(chip.styles.padding.right)
+        room = width - len(head) - 2 - max(pad_x, 1)
         if segment_transcribing and room > 8:
             # A right-truncating `[-room:]` slice (as used for `partial`
             # just below, correctly -- the newest recognizer words are
@@ -462,11 +422,12 @@ def set_composer_voice_status(
             # replace the cut-off end with an explicit ellipsis of our
             # own when the label doesn't fit whole -- the label's own
             # trailing "…" only ever survives when nothing was cut.
-            label = _owner.resolve_glyph_text(self.VOICE_CHIP_TRANSCRIBING_LABEL)
+            label = _owner.resolve_chrome_glyphs(self.VOICE_CHIP_TRANSCRIBING_LABEL)
             if len(label) <= room:
                 tail = label
             else:
-                tail = f"{label[: max(room - 1, 0)]}…"
+                ellipsis = _owner.resolve_glyph("…")
+                tail = f"{label[: max(room - len(ellipsis), 0)]}{ellipsis}"
             body = f"{head}  {tail}"
         elif partial and room > 8:
             tail = partial[-room:]
@@ -486,19 +447,27 @@ def set_composer_voice_status(
         and _owner.cell_len(body) + 2 >= self.VOICE_CHIP_MAX_WIDTH
     )
     if full_width_preparing:
+        row_total = int(self.content_region.width) or self.size.width or self.VOICE_CHIP_MAX_WIDTH * 2
         width = min(
             width,
             max(
                 1,
-                total_width - self._actions_row_width(attachment_visible=False) - 3,
+                row_total - self._actions_row_width(attachment_visible=False) - 2,
             ),
         )
+        busy_full = (
+            f"Local transcription busy {_owner.resolve_glyph('—')} "
+            "dictation will run next."
+        )
+        is_busy_copy = body in {
+            "Local transcription busy — dictation will run next.",
+            busy_full,
+        }
+        if is_busy_copy:
+            body = busy_full
         chip.tooltip = body
-        if (
-            _owner.cell_len(body) + 1 > width
-            and body == "Local transcription busy — dictation will run next."
-        ):
-            compact = "Local transcription busy — queued."
+        if _owner.cell_len(body) + 1 > width and is_busy_copy:
+            compact = f"Local transcription busy {_owner.resolve_glyph('—')} queued."
             body = compact if _owner.cell_len(compact) + 1 <= width else "Queued"
     else:
         chip.tooltip = None
@@ -541,28 +510,54 @@ def sync_full_width_composer_voice_presentation(
     self._voice_full_width_preparing = active
     try:
         controls = (
-            self.query_one("#console-composer-collapse", _owner.Button),
             self.query_one("#console-composer-menu", _owner.Button),
             self.query_one("#console-command-visible-text", _owner.Static),
         )
         attachment_indicator = self.query_one(
             "#console-attachment-indicator", _owner.Static
         )
-        clear_attachment = self.query_one("#console-clear-attachment", _owner.Button)
         actions = self.query_one("#console-composer-actions", _owner.Horizontal)
     except _owner.NoMatches:
         return
 
     for control in controls:
         control.styles.display = "none" if active else "block"
-    attachment_visible = not active and self._pending_attachment_label is not None
-    attachment_indicator.styles.display = "block" if attachment_visible else "none"
-    clear_attachment.styles.display = "block" if attachment_visible else "none"
+    deck_owned = (
+        self._deck_tray_owns_attachments()
+        if hasattr(self, "_deck_tray_owns_attachments")
+        else False
+    )
+    attachment_visible = (
+        not active
+        and self._pending_attachment_label is not None
+        and not deck_owned
+    )
+    raw_active_label = ""
+    if (
+        not active
+        and getattr(self, "_raw_cli_prefix_typed", False)
+        and self.draft_text().startswith("! ")
+    ):
+        raw_active_label = self._raw_cli_status_label()
+    if attachment_visible and hasattr(self, "_inline_advisory_caps"):
+        _show_raw, show_att, att_cap = self._inline_advisory_caps(
+            active_raw_label=raw_active_label,
+            has_attachment=True,
+        )
+    else:
+        show_att = attachment_visible
+        att_cap = getattr(self, "ATTACHMENT_INDICATOR_MAX_WIDTH", 28) if show_att else 0
+    attachment_indicator.styles.display = "block" if (attachment_visible and show_att) else "none"
+    _owner._swap_size_class(
+        attachment_indicator, "w-", "w-auto" if (attachment_visible and show_att) else "w-0"
+    )
+    attachment_indicator.styles.max_width = att_cap
     self._set_actions_row_width(
         actions,
-        self._actions_row_width(attachment_visible=attachment_visible),
+        self._actions_row_width(),
     )
-    self._sync_collapsed_presentation()
+    if not active and hasattr(self, "_sync_raw_cli_state"):
+        self._sync_raw_cli_state()
     self._sync_send_disabled_reason(
         self._send_disabled_reason,
         muted=not self._send_blocked,

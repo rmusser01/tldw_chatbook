@@ -74,7 +74,7 @@ class ConsoleDispatchRecoveryRegion(Widget):
     ConsoleDispatchRecoveryRegion {
         display: none;
         height: auto;
-        max-height: 8;
+        max-height: 3;
         padding: 0 1;
         overflow-y: auto;
     }
@@ -89,16 +89,18 @@ class ConsoleDispatchRecoveryRegion(Widget):
     }
 
     ConsoleDispatchRecoveryRegion #console-dispatch-recovery-warning {
-        color: $warning;
+        color: $ds-status-warning-readable;
     }
 
     ConsoleDispatchRecoveryRegion #console-dispatch-recovery-actions {
-        height: 3;
+        height: 1;
         width: 1fr;
     }
 
     ConsoleDispatchRecoveryRegion Button {
-        min-width: 16;
+        height: 1;
+        min-height: 1;
+        min-width: 10;
         margin-right: 1;
     }
     """
@@ -140,6 +142,8 @@ class ConsoleDispatchRecoveryRegion(Widget):
             button = Button(
                 action.label,
                 id=f"console-dispatch-recovery-{action.action_id}",
+                classes="console-dispatch-recovery-action",
+                compact=True,
                 disabled=not action.enabled,
             )
             button.tooltip = action.disabled_reason or action.label

@@ -120,7 +120,10 @@ async def _wait_for_focused_id(app, pilot, widget_id: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_console_f6_cycles_wraps_backward_and_targets_expand_when_collapsed():
+@private_profile_test
+async def test_console_f6_cycles_wraps_backward_and_top_bar_lands_on_control_bar(
+    request,
+):
     app = _build_test_app()
     app.app_config["_first_run"] = False
     app._initial_tab_value = "chat"
@@ -137,9 +140,12 @@ async def test_console_f6_cycles_wraps_backward_and_targets_expand_when_collapse
         await pilot.pause()
         console.query_one("#console-native-composer").focus()
 
-        # TASK-32321: F6 now lands each rail on its first CONTENT control,
-        # not the collapse button (a reflexive Enter used to hide the pane
-        # the user just entered).
+        # TASK-32321 / ADR-376 / ADR-210 Step 1: F6 cycles the 5 reading-order Console regions
+        # (Top Bar -> Left Rail -> Transcript -> Right Rail -> Control Deck),
+        # landing each rail on its first CONTENT control, not the collapse button.
+        await pilot.press("f6")
+        await _wait_for_focused_id(app, pilot, "console-control-new-tab")
+
         await pilot.press("f6")
         await _wait_for_focused_id(app, pilot, "console-terminal-open")
 
@@ -155,14 +161,11 @@ async def test_console_f6_cycles_wraps_backward_and_targets_expand_when_collapse
         await pilot.press("shift+f6")
         await _wait_for_focused_id(app, pilot, "console-send-authority-summary")
 
-        console._set_console_composer_collapsed(True)
-        await pilot.pause()
+        assert list(console.query("#console-composer-expand")) == []
         console.query_one("#console-inspector-rail-collapse").focus()
         await pilot.press("f6")
-        await _wait_for_focused_id(app, pilot, "console-composer-expand")
-        assert console.query_one("#console-native-composer").can_focus is False
-        console._ensure_console_workbench_targets_focusable()
-        assert console.query_one("#console-native-composer").can_focus is False
+        await _wait_for_focused_id(app, pilot, "console-native-composer")
+        assert console.query_one("#console-native-composer").can_focus is True
 
 
 @pytest.mark.asyncio
