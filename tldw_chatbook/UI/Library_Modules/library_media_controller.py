@@ -776,7 +776,10 @@ from .library_media_state import (
     LibraryMediaFormFocusTarget,
     LibraryMediaLinkReceipt,
     LibraryMediaState,
+    build_emptied_page_focus_callback,
+    clear_closed_chooser_focus,
     media_state_shim_attr,
+    restore_preserved_media_control,
 )
 from .screen_constants import (
     _ANALYZE_AUTO_SKIP_REASON,
@@ -3209,12 +3212,7 @@ class LibraryMediaController:
             return
         requested = str(getattr(event.option, "choice_value", "") or "")
         self._library_media_sort_choices_visible = False
-        if (
-            getattr(getattr(self, "focused", None), "id", None)
-            == "library-media-sort-choices"
-            and callable(set_focus := getattr(self, "set_focus", None))
-        ):
-            set_focus(None)
+        clear_closed_chooser_focus(self, "library-media-sort-choices")
         current = self._library_media_browse_controller.mutation_refresh_scope.sort_by
         valid = {value for value, _ in MEDIA_SORT_CHOICES}
         if requested not in valid or requested == current:
@@ -8428,6 +8426,7 @@ class LibraryMediaController:
             (focused_id == "library-media-type-choices" and not self._media_state.type_choices_visible)
             or (focused_id == "library-media-sort-choices" and not self._media_state.sort_choices_visible)
         )
+        preserved_focus = False
         if (
             not exact_pending_return
             and pending_entry_focus_generation is None
@@ -8440,6 +8439,7 @@ class LibraryMediaController:
             focus_identity = f"#{focused_id}"
             focused_media_id = getattr(focused, "media_id", None)
             restores_focused_control = True
+            preserved_focus = True
         if exact_pending_return:
             exact_generation = self._library_list_entry_focus_generation
 
@@ -8471,7 +8471,12 @@ class LibraryMediaController:
             def focus_retained_row() -> None:
                 row = _media_row_by_id(self.query(".library-media-row"), focused_media_id)
                 if row is not None:
-                    row.focus()
+                    if preserved_focus and row.id:
+                        restore_preserved_media_control(self, f"#{row.id}")
+                    else:
+                        row.focus()
+                elif preserved_focus:
+                    restore_preserved_media_control(self, focus_identity)
                 else:
                     self._focus_library_control(focus_identity)
 
@@ -8514,14 +8519,9 @@ class LibraryMediaController:
 
             then = focus_first_row_or_arm_entry
         else:
-            then = (
-                (lambda: self._focus_library_control(focus_identity))
-                if focus_identity
-                else None
-            )
+            focus_fn = restore_preserved_media_control if preserved_focus else lambda o, s: o._focus_library_control(s)
+            then = (lambda fn=focus_fn, sel=focus_identity: fn(self, sel)) if focus_identity else None
             if then is None and reader_was_reset:
-                from .library_media_state import build_emptied_page_focus_callback
-
                 then = build_emptied_page_focus_callback(
                     self, controller, applied, focused, LIBRARY_ADAPTIVE_READER_GRIP_CLASS
                 )
@@ -8671,12 +8671,7 @@ class LibraryMediaController:
         if requested is not None and type(requested) is not str:
             return
         self._media_state.type_choices_visible = False
-        if (
-            getattr(getattr(self, "focused", None), "id", None)
-            == "library-media-type-choices"
-            and callable(set_focus := getattr(self, "set_focus", None))
-        ):
-            set_focus(None)
+        clear_closed_chooser_focus(self, "library-media-type-choices")
         type_options = self._library_media_type_options()
         if requested in type_options and requested != self._media_state.type_filter:
             self._media_state.type_filter = requested
