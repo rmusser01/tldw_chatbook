@@ -32,7 +32,7 @@ from tldw_chatbook.UI.Watchlists_Modules.watchlists_workbench import (
     WatchlistsWorkbench,
 )
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 #: Read mode all-open requirement: RIGHT_RAIL collapses below this.
 READ_BOUNDARY_WIDTH = 155

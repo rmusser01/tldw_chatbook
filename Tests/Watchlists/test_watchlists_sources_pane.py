@@ -27,6 +27,8 @@ from tldw_chatbook.UI.Watchlists_Modules.sources_pane import (
 )
 from tldw_chatbook.UI.Watchlists_Modules.table_selection import IdSelectionModel
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def test_id_selection_model_keeps_filtered_and_sorted_selection_by_id():
     """Catches row-index selection moving to a different source after sorting."""

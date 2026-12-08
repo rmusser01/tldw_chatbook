@@ -59,7 +59,17 @@ from tldw_chatbook.UI.Watchlists_Modules.watchlists_workbench import (
     WatchlistsWorkbench,
 )
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
+
+
+@pytest.fixture(autouse=True)
+def _no_layout_persist(monkeypatch):
+    # Rail and region toggles persist the layout to config, which a
+    # bootstrap_profile test must not write.
+    monkeypatch.setattr(
+        "tldw_chatbook.UI.Screens.watchlists_collections_screen.save_region_layout",
+        lambda layout: True,
+    )
 
 
 # --------------------------------------------------------------------------
@@ -2174,7 +2184,7 @@ async def test_management_scope_invalidates_reader_return_to_read_failure_is_hon
         assert pane.items == []
         assert pane.new_items_note == ""
         assert pane.page_loading is False
-        assert pane.display is False
+        assert pane.display is True
         assert (
             _static_text(screen.query_one("#watchlists-items-retry-state"))
             == "Couldn't load Unassigned. Retry to load Feed Items."

@@ -12,6 +12,9 @@ import pytest
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import DestinationHarness, _static_text
+from Tests.Watchlists.test_watchlists_collections_screen import (
+    _settle_mount_items_load,
+)
 from tldw_chatbook.Subscriptions.watchlist_item_page import (
     WatchlistItemCursor,
     WatchlistItemPage,
@@ -43,6 +46,8 @@ from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
     TreeScopeChanged,
     WatchlistTree,
 )
+
+pytestmark = pytest.mark.bootstrap_profile
 
 
 def _item(index: int, *, day: int = 13, status: str = "new") -> dict[str, object]:
@@ -93,6 +98,24 @@ async def _open_screen(controller: AsyncMock):
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
         assert isinstance(screen, WatchlistsCollectionsScreen)
+        # Let the mount-time workers (items, snapshot, tree, overview) finish
+        # against the real controller before the mock goes in; otherwise they
+        # would join or overwrite seeded test state after yield.
+        await _settle_mount_items_load(screen, pilot)
+        mount_groups = {"wc_items", "wc_snapshot", "wc_tree", "wc_overview"}
+
+        def mount_workers_busy() -> bool:
+            return any(
+                worker.group in mount_groups and not worker.is_finished
+                for worker in list(host.workers)
+            )
+
+        for _ in range(200):
+            if not mount_workers_busy():
+                break
+            await pilot.pause(0.025)
+        if mount_workers_busy():
+            raise AssertionError("mount-time workers did not settle")
         controller.get_overview_data.return_value = {}
         screen._controller = controller
         yield screen, pilot

@@ -54,7 +54,7 @@ from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 # the UI job runs `Tests/UI` plus `Tests -m ui --ignore=Tests/UI`, so an
 # unmarked test in `Tests/Watchlists` is collected by nothing (matches
 # `test_watchlists_artifacts_pane.py`'s own header note).
-pytestmark = pytest.mark.ui
+pytestmark = [pytest.mark.ui, pytest.mark.bootstrap_profile]
 
 
 def _db(tmp_path) -> SubscriptionsDB:
@@ -80,7 +80,8 @@ async def _wait_until(pilot, predicate, *, ticks: int = 80) -> bool:
 async def _wait_for_screen_type(host, screen_type, pilot, *, ticks: int = 80):
     for _ in range(ticks):
         await pilot.pause()
-        if isinstance(host.screen, screen_type):
+        if isinstance(host.screen, screen_type) and host.screen.is_mounted:
+            await pilot.pause()
             return host.screen
     raise AssertionError(f"{screen_type.__name__} never opened")
 

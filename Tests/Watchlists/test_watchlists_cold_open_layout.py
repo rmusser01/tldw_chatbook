@@ -34,9 +34,13 @@ this would silently measure the conftest stub, not this task's fix.
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import pytest
 import tomllib
 
+from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_destination_shells import DestinationHarness
 from tldw_chatbook.config import get_cli_setting, save_setting_to_cli_config
@@ -52,7 +56,7 @@ from tldw_chatbook.UI.Watchlists_Modules.watchlists_workbench import (
     WatchlistsWorkbench,
 )
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 _LOAD_REGION_LAYOUT_TARGET = (
     "tldw_chatbook.UI.Screens.watchlists_collections_screen.load_region_layout"
@@ -95,8 +99,9 @@ def _right_rail_is_collapsed(screen) -> bool:
 # ---------------------------------------------------------------------------
 
 
+@private_profile_test
 async def test_construction_seeds_region_layout_from_a_single_persisted_load(
-    monkeypatch,
+    monkeypatch, request: pytest.FixtureRequest
 ):
     """A fresh config's `region_layout` must already equal the persisted/
     first-run layout the instant `__init__` returns -- before
@@ -142,7 +147,10 @@ async def test_construction_seeds_region_layout_from_a_single_persisted_load(
     assert get_cli_setting("watchlists", "content_reader_migrated", None) is None
 
 
-async def test_construction_seeds_an_explicitly_saved_non_default_layout(monkeypatch):
+@private_profile_test
+async def test_construction_seeds_an_explicitly_saved_non_default_layout(
+    monkeypatch, request: pytest.FixtureRequest
+):
     """The same construction-time seed must reflect a REAL persisted choice,
     not just the first-run default -- proving the fix derives from
     `load_region_layout()` rather than hard-coding RIGHT_RAIL collapsed.
@@ -239,8 +247,9 @@ async def test_cold_open_honors_an_explicit_non_default_layout_with_no_swap(
     assert Region.LEFT_RAIL not in builds.regions
 
 
+@private_profile_test
 async def test_cold_open_with_a_fresh_real_config_shows_the_collapsed_rail_with_no_swap(
-    monkeypatch,
+    monkeypatch, request: pytest.FixtureRequest
 ):
     """End-to-end version of the two tests above: the REAL
     `load_region_layout`, reading the REAL (empty, per-test-sandboxed)
@@ -308,26 +317,15 @@ async def test_mount_schedules_no_persist_worker_when_nothing_changed(monkeypatc
         )
 
 
+@private_profile_test
 async def test_preferred_layout_survives_an_isolated_fresh_restart(
-    monkeypatch, tmp_path
+    monkeypatch, request: pytest.FixtureRequest
 ) -> None:
     """Only preferred side-pane state crosses a real config restart."""
-    profile = tmp_path / "restart-profile"
-    home = profile / "home"
-    config_home = profile / "config-home"
-    config_path = config_home / "tldw_cli" / "config.toml"
-    home.mkdir(parents=True)
-    config_path.parent.mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
-    for name in (
-        "_CONFIG_CACHE",
-        "_CONFIG_CACHE_SOURCE",
-        "_SETTINGS_CACHE",
-        "_SETTINGS_CACHE_SOURCE",
-    ):
-        monkeypatch.setattr(config_module, name, None)
+    # The private profile IS the isolated fresh profile: re-pointing config at a
+    # second path inside it raises RecoveryRequired (one profile per process).
+    config_path = Path(os.environ["TLDW_CONFIG_PATH"])
+    config_module._invalidate_config_caches()
     monkeypatch.setattr(
         _LOAD_REGION_LAYOUT_TARGET, region_layout_store.load_region_layout
     )

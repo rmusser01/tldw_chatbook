@@ -24,7 +24,7 @@ from tldw_chatbook.Subscriptions.startup_reconcile import (
     reconcile_interrupted_subscription_work,
 )
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
 @pytest.fixture
@@ -229,7 +229,9 @@ def test_a_row_created_after_the_boundary_is_never_swept(db):
 
     # Everything from here stands in for work this process starts after the
     # database was opened -- a scheduled check, a Check Now press, anything.
-    live = _run(db, source_id, "running")
+    # Distinct source_id respects uq_local_watchlist_runs_active_source (b40e4c60e0).
+    live_source_id = _source(db, "live")
+    live = _run(db, live_source_id, "running")
 
     reconciled = reconcile_interrupted_subscription_work(db, boundary)
 
@@ -250,8 +252,10 @@ def test_the_boundary_protects_every_table_the_sweep_touches(db):
     old_audio = _audio(db, old_script, "generating")
     boundary = capture_prior_process_boundary(db)
 
-    new_run = _run(db, source_id, "running")
-    new_briefing = _briefing(db, watchlist_id, "generating")
+    new_source_id = _source(db, "src2")
+    new_watchlist_id = _watchlist(db, "wl2")
+    new_run = _run(db, new_source_id, "running")
+    new_briefing = _briefing(db, new_watchlist_id, "generating")
     new_script = _script(db, new_briefing, "generating")
     new_audio = _audio(db, new_script, "generating")
 

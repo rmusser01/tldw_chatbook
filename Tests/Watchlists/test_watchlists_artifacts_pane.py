@@ -45,6 +45,7 @@ from rich.console import Console
 from rich.text import Text
 from textual.coordinate import Coordinate
 from textual.widgets import Button, DataTable, Select, Static
+from textual.worker import WorkerCancelled
 
 from Tests.UI.test_destination_shells import DestinationHarness, _static_text
 from Tests.UI.test_destination_visual_parity_correction import (
@@ -92,7 +93,7 @@ from tldw_chatbook.UI.Watchlists_Modules.watchlists_tab_strip import SECTIONS
 # Marked so CI actually runs this file: the unit job selects `-m unit` and
 # the UI job runs `Tests/UI` plus `Tests -m ui --ignore=Tests/UI`, so an
 # unmarked test in `Tests/Watchlists` is collected by nothing.
-pytestmark = pytest.mark.ui
+pytestmark = [pytest.mark.ui, pytest.mark.bootstrap_profile]
 
 
 CANNED_BODY = (
@@ -180,6 +181,35 @@ def _wire_schedule_command(app) -> None:
     app._wire_watchlists_command_service()
 
 
+#: Rounds `_settle_workers` allows for workers that start while it waits.
+_SETTLE_ROUNDS = 50
+
+
+async def _settle_workers(host) -> None:
+    """``host.workers.wait_for_complete()``, except for a superseded worker.
+
+    A newer Artifacts load cancels an older one, and Textual's wait raises
+    ``WorkerCancelled`` for the one replaced while the test waits (Linux CI,
+    TASK-45545). That one has settled. A worker that raised still fails the
+    test. Same helper as ``Tests/UI/test_console_agent_rail.py``, but it also
+    waits on workers started while it waits, for a bounded number of rounds:
+    a worker that keeps restarting fails here instead of hanging the test.
+    The waits themselves stay unbounded (see this module's note on waits).
+    """
+    for _ in range(_SETTLE_ROUNDS):
+        pending = [worker for worker in list(host.workers) if not worker.is_finished]
+        if not pending:
+            return
+        for worker in pending:
+            try:
+                await worker.wait()
+            except WorkerCancelled:
+                pass
+    still = sorted(w.name or repr(w) for w in host.workers if not w.is_finished)
+    if still:
+        raise AssertionError(f"workers kept restarting: {still}")
+
+
 @asynccontextmanager
 async def _open_artifacts(app, watchlist_id, *, size=(180, 50), visual=False):
     """Open the Watchlists screen on Artifacts, scoped to one watchlist."""
@@ -205,7 +235,7 @@ async def _open_artifacts(app, watchlist_id, *, size=(180, 50), visual=False):
             raise AssertionError("Artifacts table did not mount within 10 seconds")
 
         remaining = max(0.01, deadline - time.monotonic())
-        await asyncio.wait_for(host.workers.wait_for_complete(), timeout=remaining)
+        await asyncio.wait_for(_settle_workers(host), timeout=remaining)
         expected_rows = (
             len(app.watchlist_bundle_service.db.list_briefings(watchlist_id))
             if watchlist_id is not None
@@ -256,11 +286,16 @@ async def _press_generate(screen, pilot, app, watchlist_id, *, timeout: float = 
         await pilot.pause(0.02)
     while time.monotonic() < deadline:
         await pilot.pause(0.02)
-        table = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane).query_one(
-            "#artifacts-table", DataTable
-        )
-        if table.row_count == len(db.list_briefings(watchlist_id)):
+        # The pane recomposes after a write; between the old table's removal
+        # and the new one's mount the lookup is empty, which is "not yet",
+        # not a failure -- the deadline still bounds it.
+        panes = screen.query("#watchlists-artifacts-pane")
+        tables = panes.first(ArtifactsPane).query("#artifacts-table") if panes else ()
+        if tables and tables.first(DataTable).row_count == len(
+            db.list_briefings(watchlist_id)
+        ):
             return
+    raise AssertionError("Artifacts table did not converge after Generate press")
 
 
 def _briefing_rows(app, watchlist_id) -> list[dict]:
@@ -343,10 +378,17 @@ async def _press_cast(screen, pilot, app, briefing_id, *, timeout: float = 20.0)
         await pilot.pause(0.02)
     while time.monotonic() < deadline:
         await pilot.pause(0.02)
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        table = pane.query_one("#artifacts-scripts-table", DataTable)
-        if table.row_count == len(db.list_briefing_scripts(briefing_id)):
+        panes = screen.query("#watchlists-artifacts-pane")
+        tables = (
+            panes.first(ArtifactsPane).query("#artifacts-scripts-table")
+            if panes
+            else ()
+        )
+        if tables and tables.first(DataTable).row_count == len(
+            db.list_briefing_scripts(briefing_id)
+        ):
             return
+    raise AssertionError("Artifacts scripts table did not converge after Cast press")
 
 
 def _render_to_console(renderable, *, width: int = 100) -> tuple[str, str]:
@@ -625,7 +667,7 @@ async def test_generation_refresh_cannot_overwrite_newer_artifacts_refresh(monke
 
         release_load[0].set()
         async with asyncio.timeout(5):
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         recorded = real_list_briefings(watchlist_id)
@@ -1641,18 +1683,19 @@ async def _press_generate_button_and_wait_for_a_call(
     screen, pilot, host, calls: list
 ) -> None:
     """Press Generate and wait for the whole `wl-briefing` worker to finish
-    (real completion via `host.workers.wait_for_complete()`, not a
+    (real completion via `_settle_workers(host)`, not a
     wall-clock poll -- see this section's own note on why).
     """
     pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
     pane.query_one("#artifacts-generate-button", Button).press()
     await pilot.pause()
-    await host.workers.wait_for_complete()
+    await _settle_workers(host)
     await pilot.pause()
 
 
-# Every wait in this section uses `host.workers.wait_for_complete()`
-# (already established by `test_destination_shells.py`'s
+# Every wait in this section awaits the workers themselves (now through
+# `_settle_workers`; first `host.workers.wait_for_complete()`,
+# as established by `test_destination_shells.py`'s
 # `test_mcp_destination_add_server_binding_opens_real_form_end_to_end`)
 # rather than a wall-clock poll loop. `_load_briefings` now runs one more
 # `to_thread` hop for the picker state on top of its existing zombie-sweep
@@ -1661,7 +1704,7 @@ async def _press_generate_button_and_wait_for_a_call(
 # a sufficiently busy machine (this repo's own test suite plus whatever
 # else is running on the same host) can push past any fixed bound, MEASURED
 # during this task's own verification (a 20s poll still missed, consistently,
-# under heavy concurrent load). `wait_for_complete()` has no such bound: it
+# under heavy concurrent load). Awaiting the workers has no such bound: it
 # awaits the dispatched worker(s) to actual completion, however long that
 # takes, so it cannot flake on host speed the way a deadline can.
 
@@ -1692,7 +1735,7 @@ async def test_toolbar_pickers_render_only_when_a_watchlist_is_in_scope():
 
         screen.tree_scope = TreeScope(kind="all")
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
@@ -1717,7 +1760,7 @@ async def test_mode_select_shows_the_watchlists_stored_mode_on_load():
     db.set_watchlist_briefing_settings(watchlist_id, selection_mode="curated")
 
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
@@ -1745,7 +1788,7 @@ async def test_changing_mode_writes_off_loop_and_does_not_rebuild_the_screen():
 
     db.set_watchlist_briefing_settings = _spy
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         pane_before = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         select = pane_before.query_one("#artifacts-mode-select", Select)
         # The fresh-watchlist default, confirmed by the read path above --
@@ -1754,7 +1797,7 @@ async def test_changing_mode_writes_off_loop_and_does_not_rebuild_the_screen():
 
         select.value = "curated"
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         assert write_thread_ids, "set_watchlist_briefing_settings must have run"
@@ -1786,7 +1829,7 @@ async def test_preset_select_lists_presets_and_persists_a_choice():
     preset_id = db.insert_briefing_preset("Evening Digest", roster_json="[]")
 
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         assert screen._loaded_briefing_presets, "the presets read must have run"
 
@@ -1805,7 +1848,7 @@ async def test_preset_select_lists_presets_and_persists_a_choice():
 
         preset_select.value = preset_id
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         row = db.conn.execute(
@@ -1834,7 +1877,7 @@ async def test_generate_casts_the_die_with_the_stored_default_preset(monkeypatch
     calls = _capture_generate_calls(monkeypatch)
 
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         assert screen._briefing_default_preset_id == preset_id
 
@@ -1888,7 +1931,7 @@ async def test_setting_curated_via_the_picker_then_generating_records_it_on_the_
 
         select.value = "curated"
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         assert screen._briefing_selection_mode == "curated"
 
@@ -1922,7 +1965,7 @@ async def test_presets_button_opens_the_preset_manager(monkeypatch):
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-presets-button", Button).press()
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
     assert calls, "the Presets… button must open the preset manager"
@@ -1961,7 +2004,7 @@ async def test_switching_watchlists_mid_write_does_not_let_the_stale_write_clobb
     db.set_watchlist_briefing_settings(watchlist_b, default_preset_id=preset_b)
 
     async with _open_artifacts(app, watchlist_a) as (screen, pilot, host):
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         release_write = threading.Event()
@@ -2004,7 +2047,7 @@ async def test_switching_watchlists_mid_write_does_not_let_the_stale_write_clobb
 
         # NOW release A's write and let it finish.
         release_write.set()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         # Still scoped to B: A's stale completion must not have clobbered
@@ -2047,7 +2090,7 @@ async def test_cadence_select_shows_the_watchlists_stored_cadence_on_load():
     db.set_watchlist_briefing_settings(watchlist_id, briefing_cadence_seconds=43_200)
 
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
@@ -2082,7 +2125,7 @@ async def test_changing_cadence_writes_off_loop_and_does_not_rebuild_the_screen(
     _wire_schedule_command(app)
 
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         pane_before = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         select = pane_before.query_one("#artifacts-cadence-select", Select)
         # The fresh-watchlist default, confirmed by the read path above --
@@ -2094,7 +2137,7 @@ async def test_changing_cadence_writes_off_loop_and_does_not_rebuild_the_screen(
 
         select.value = 86_400
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         assert write_thread_ids, "set_watchlist_briefing_settings must have run"
@@ -2150,7 +2193,7 @@ async def test_rapid_cadence_changes_commit_and_publish_in_dispatch_order():
         select.value = 86_400
         await asyncio.to_thread(second_started.wait, 0.1)
         release_first.set()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         row = app.subscriptions_db.conn.execute(
@@ -2176,7 +2219,7 @@ async def test_choosing_off_clears_the_stored_cadence():
     _wire_schedule_command(app)
 
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
@@ -2185,7 +2228,7 @@ async def test_choosing_off_clears_the_stored_cadence():
 
         select.value = None  # "Off"
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         row = db.conn.execute(
@@ -2212,7 +2255,7 @@ async def test_the_scope_label_states_on_request_or_the_actual_schedule_honestly
     _wire_schedule_command(app)
 
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
@@ -2222,7 +2265,7 @@ async def test_the_scope_label_states_on_request_or_the_actual_schedule_honestly
         select = pane.query_one("#artifacts-cadence-select", Select)
         select.value = 43_200  # "Every 12h"
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
@@ -2253,7 +2296,7 @@ async def test_an_out_of_catalog_cadence_gets_a_synthetic_select_option_and_an_h
     db.set_watchlist_briefing_settings(watchlist_id, briefing_cadence_seconds=3_600)
 
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
@@ -2311,7 +2354,7 @@ async def test_the_kill_switch_off_disables_the_cadence_select_and_states_schedu
     monkeypatch.setattr(screen_module, "get_cli_setting", _fake_get_cli_setting)
 
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
@@ -2353,7 +2396,7 @@ async def test_the_kill_switch_on_leaves_the_cadence_picker_unchanged(monkeypatc
     monkeypatch.setattr(screen_module, "get_cli_setting", _fake_get_cli_setting)
 
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
@@ -2371,7 +2414,7 @@ async def test_the_cadence_pickers_tooltip_states_immediate_reload_and_app_open_
     watchlist_id = _seed_watchlist(app)
 
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
@@ -2413,7 +2456,7 @@ async def test_every_24_hours_receipt_is_painted_in_each_attention_state(
         pilot,
         host,
     ):
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         payload = {
@@ -2594,7 +2637,7 @@ async def test_casting_a_non_complete_briefing_refuses_naming_the_status():
     db.set_watchlist_briefing_settings(watchlist_id, default_preset_id=preset_id)
 
     async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.select_briefing_by_id(str(briefing_id))
@@ -3172,7 +3215,7 @@ async def test_switching_the_selected_briefing_clears_stale_scripts_before_the_r
         db.update_briefing(second_id, status="complete", body_markdown="Second body")
         await screen._load_briefings()
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         second_row = next(
             row for row in _briefing_rows(app, watchlist_id) if row["id"] == second_id
@@ -3206,7 +3249,7 @@ async def test_switching_the_selected_briefing_clears_stale_scripts_before_the_r
         # And once the reload actually lands, the SECOND briefing's (empty)
         # scripts are what's shown -- not a stale carry-over.
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         assert pane.scripts == []
@@ -3771,12 +3814,12 @@ async def _select_briefing_and_script(
     pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
     pane.select_briefing_by_id(str(briefing_id))
     await pilot.pause()
-    await host.workers.wait_for_complete()
+    await _settle_workers(host)
     await pilot.pause()
     pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
     pane.select_script_by_id(str(script_id))
     await pilot.pause()
-    await host.workers.wait_for_complete()
+    await _settle_workers(host)
     await pilot.pause()
 
 
@@ -4305,7 +4348,7 @@ async def test_the_scripts_table_shows_an_audio_indicator_for_every_row_with_a_r
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.select_briefing_by_id(str(briefing_id))
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
@@ -4396,7 +4439,7 @@ async def _load_scripts_table(app, watchlist_id, script_states) -> DataTable:
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.select_briefing_by_id(str(script_states["briefing_id"]))
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         table = pane.query_one("#artifacts-scripts-table", DataTable)
@@ -4942,7 +4985,7 @@ async def test_export_button_is_disabled_without_a_complete_selection():
         )
 
         pane.select_briefing_by_id(str(failed_id))
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         assert pane.query_one("#artifacts-export-button", Button).disabled is True, (
@@ -4950,7 +4993,7 @@ async def test_export_button_is_disabled_without_a_complete_selection():
         )
 
         pane.select_briefing_by_id(str(complete_id))
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         assert pane.query_one("#artifacts-export-button", Button).disabled is False
@@ -4984,13 +5027,13 @@ async def test_pressing_export_pushes_a_file_save_dialog_seeded_with_the_default
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.select_briefing_by_id(str(briefing_id))
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-export-button", Button).press()
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
     assert push_screen_mock.await_count == 1, "Export must push exactly one dialog"
@@ -5038,7 +5081,7 @@ async def test_a_second_export_press_while_the_dialog_is_open_is_refused_then_re
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.select_briefing_by_id(str(briefing_id))
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         # Two presses in the same tick: `Button.press()` only POSTS
@@ -5053,7 +5096,7 @@ async def test_a_second_export_press_while_the_dialog_is_open_is_refused_then_re
         export_button.press()
         export_button.press()
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         assert push_screen_mock.await_count == 1, (
@@ -5082,7 +5125,7 @@ async def test_a_second_export_press_while_the_dialog_is_open_is_refused_then_re
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-export-button", Button).press()
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         assert push_screen_mock.await_count == 1, (
@@ -5418,6 +5461,9 @@ async def test_a_workbench_rebuild_does_not_reset_has_audio_episodes(
     unmounted factory call.
     """
     _patch_audio_dir(monkeypatch, tmp_path)
+    # The rail toggles only force a rebuild; their layout save would write the
+    # shared bootstrap profile's config, which this file's marker forbids.
+    monkeypatch.setattr(screen_module, "save_region_layout", lambda layout: True)
     app = _build_test_app()
     watchlist_id = _seed_watchlist(app)
     briefing_id, script_id, _audio_id, _audio_file = _seed_exportable_audio_episode(
@@ -5468,7 +5514,7 @@ async def test_pressing_export_feed_pushes_a_select_directory_dialog(
         assert pane.has_audio_episodes, "the fixture needs an exportable episode"
         pane.query_one("#artifacts-export-feed-button", Button).press()
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
     assert push_screen_mock.await_count == 1, "Export Feed must push exactly one dialog"
@@ -5518,7 +5564,7 @@ async def test_a_second_export_feed_press_while_the_dialog_is_open_is_refused_th
         export_feed_button.press()
         export_feed_button.press()
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         assert push_screen_mock.await_count == 1, (
@@ -5547,7 +5593,7 @@ async def test_a_second_export_feed_press_while_the_dialog_is_open_is_refused_th
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-export-feed-button", Button).press()
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         assert push_screen_mock.await_count == 1, (
@@ -5795,7 +5841,7 @@ async def test_export_feed_press_survives_an_os_error_from_the_service(
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-export-feed-button", Button).press()
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         assert isinstance(host.screen_stack[-1], SelectDirectory), (
@@ -5803,7 +5849,7 @@ async def test_export_feed_press_survives_an_os_error_from_the_service(
         )
         host.screen_stack[-1].dismiss(destination)
         await pilot.pause()
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
 
         assert host.is_running, "a callback failure must not exit the application"
@@ -6149,7 +6195,7 @@ async def test_keep_button_disabled_without_a_complete_selection_or_chachanotes(
         assert keep_button.compact, "a bordered button costs 3 rows in a height:1 strip"
 
         pane.select_briefing_by_id(str(failed_id))
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         assert pane.query_one("#artifacts-keep-button", Button).disabled is True, (
@@ -6157,7 +6203,7 @@ async def test_keep_button_disabled_without_a_complete_selection_or_chachanotes(
         )
 
         pane.select_briefing_by_id(str(complete_id))
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         assert pane.query_one("#artifacts-keep-button", Button).disabled is True, (
@@ -6210,13 +6256,13 @@ async def test_pressing_keep_creates_a_kept_row_and_toasts_created_with_scripts(
         async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
             pane.select_briefing_by_id(str(briefing_id))
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             await pilot.pause()
 
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
             pane.query_one("#artifacts-keep-button", Button).press()
             await pilot.pause()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             await pilot.pause()
 
         kept = chacha_db.get_kept_briefing_by_source(briefing_id)
@@ -6252,13 +6298,13 @@ async def test_pressing_keep_again_reports_already_kept_and_the_new_count(tmp_pa
         async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
             pane.select_briefing_by_id(str(briefing_id))
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             await pilot.pause()
 
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
             pane.query_one("#artifacts-keep-button", Button).press()
             await pilot.pause()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             await pilot.pause()
             app.notify.reset_mock()
 
@@ -6279,7 +6325,7 @@ async def test_pressing_keep_again_reports_already_kept_and_the_new_count(tmp_pa
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
             pane.query_one("#artifacts-keep-button", Button).press()
             await pilot.pause()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             await pilot.pause()
 
         args, kwargs = app.notify.call_args
@@ -6322,7 +6368,7 @@ async def test_the_keep_guard_is_claimed_before_the_worker_runs(tmp_path):
         async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
             pane.select_briefing_by_id(str(briefing_id))
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             await pilot.pause()
             assert screen._selected_briefing is not None
 
@@ -6387,13 +6433,13 @@ async def test_keep_guard_rearms_after_a_database_error(monkeypatch, tmp_path):
         async with _open_artifacts(app, watchlist_id) as (screen, pilot, host):
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
             pane.select_briefing_by_id(str(briefing_id))
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             await pilot.pause()
 
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
             pane.query_one("#artifacts-keep-button", Button).press()
             await pilot.pause()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             await pilot.pause()
 
             assert screen._keep_in_flight is False, "a failure must re-arm the guard"
@@ -6468,7 +6514,7 @@ async def test_kept_briefings_button_opens_the_modal(monkeypatch, tmp_path):
             pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
             pane.query_one("#artifacts-kept-briefings-button", Button).press()
             await pilot.pause()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             await pilot.pause()
 
         assert calls == [chacha_db]

@@ -55,6 +55,8 @@ from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
 )
 from tldw_chatbook.Utils.input_validation import validate_url as real_validate_url
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class BundledWatchlistsDestinationHarness(DestinationHarness):
     """Destination host with the same app-tier stylesheet as production."""
@@ -827,7 +829,7 @@ async def test_same_tab_switch_to_server_replaces_local_reader_without_queries(
         assert bundle.list_source_rows(watchlist["id"])[0]["name"] == (
             "Same-tab local source"
         )
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         screen.post_message(ItemSelected(local_row))
         assert await _wait_until(
             pilot, lambda: screen._selected_content_item is local_row
@@ -933,7 +935,7 @@ async def test_entering_server_read_hides_local_reader_navigation_without_querie
         assert service.list_source_rows(watchlist["id"])[0]["name"] == (
             "Local counted feed"
         )
-        assert await screen._replace_items_snapshot(reason="initial")
+        assert await _initial_snapshot_after_mount(screen, pilot)
         local_row = screen._loaded_items[0]
         screen.post_message(ItemSelected(local_row))
         assert await _wait_until(
@@ -1117,27 +1119,21 @@ async def test_scoped_source_rows_narrows_by_watchlist_and_unassigned():
         service.add_source(security["id"], b)
         await screen._load_tree_data().wait()
 
-        screen.post_message(TreeScopeChanged(TreeScope(kind="all")))
-        await pilot.pause()
-        assert {row["id"] for row in screen.scoped_source_rows()} == {a, b, c}
-
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=morning["id"]))
-        )
-        await pilot.pause()
-        assert [row["id"] for row in screen.scoped_source_rows()] == [a]
-
-        screen.post_message(TreeScopeChanged(TreeScope(kind="unassigned")))
-        await pilot.pause()
-        assert [row["id"] for row in screen.scoped_source_rows()] == [c]
-
-        screen.post_message(
-            TreeScopeChanged(
-                TreeScope(kind="source", watchlist_id=security["id"], source_id=b)
+        for scope, expected_ids in (
+            (TreeScope(kind="all"), {a, b, c}),
+            (TreeScope(kind="watchlist", watchlist_id=morning["id"]), [a]),
+            (TreeScope(kind="unassigned"), [c]),
+            (TreeScope(kind="source", watchlist_id=security["id"], source_id=b), [b]),
+        ):
+            screen.post_message(TreeScopeChanged(scope))
+            assert await _wait_until(
+                pilot, lambda s=scope: screen.tree_scope == s
             )
-        )
-        await pilot.pause()
-        assert [row["id"] for row in screen.scoped_source_rows()] == [b]
+            ids = [row["id"] for row in screen.scoped_source_rows()]
+            if isinstance(expected_ids, set):
+                assert set(ids) == expected_ids
+            else:
+                assert ids == expected_ids
 
 
 @pytest.mark.asyncio
@@ -1585,7 +1581,7 @@ async def test_items_reload_scopes_to_watchlist():
         screen._apply_tree_scope(
             TreeScope(kind="watchlist", watchlist_id=watchlist["id"])
         )
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
 
         assert screen._loaded_items, "precondition: the watchlist's source has items"
         # `source_id` is the normalized item dict's own key for the
@@ -1616,7 +1612,7 @@ async def test_items_reload_scopes_to_unassigned():
         _seed_item(db, loose, "Loose item")
 
         screen._apply_tree_scope(TreeScope(kind="unassigned"))
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
 
         assert screen._loaded_items, "precondition: the unassigned source has items"
         assert {item["source_id"] for item in screen._loaded_items} == {loose}
@@ -1649,7 +1645,7 @@ async def test_items_reload_scopes_to_source():
         screen._apply_tree_scope(
             TreeScope(kind="source", watchlist_id=watchlist["id"], source_id=krebs)
         )
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
 
         assert screen._loaded_items, "precondition: the scoped source has items"
         assert {item["source_id"] for item in screen._loaded_items} == {krebs}
@@ -1681,7 +1677,7 @@ async def test_items_reload_scopes_to_starred():
         db.set_item_flagged(starred_b, True)
 
         screen._apply_tree_scope(TreeScope(kind="starred"))
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
 
         assert screen._loaded_items, "precondition: two items are starred"
         assert {item["title"] for item in screen._loaded_items} == {
@@ -1714,7 +1710,7 @@ async def test_items_reload_scopes_to_all_unread():
         db.mark_item_status(read_id, "reviewed")
 
         screen._apply_tree_scope(TreeScope(kind="unread"))
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
 
         assert {item["title"] for item in screen._loaded_items} == {
             "Unread from ArXiv",
@@ -1745,7 +1741,7 @@ async def test_all_unread_scope_wins_over_the_all_filter():
         # The pane's "All" filter would normally widen the query to the
         # reader statuses; under the All Unread scope it must not.
         pane.status_filter = "all"
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
 
         assert [item["title"] for item in screen._loaded_items] == ["Still unread"]
 
@@ -1778,7 +1774,7 @@ async def test_items_reload_scopes_to_today():
             )
 
         screen._apply_tree_scope(TreeScope(kind="today"))
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
 
         assert [item["title"] for item in screen._loaded_items] == ["Fresh today"]
 
@@ -1835,7 +1831,7 @@ async def test_m_toggles_read_state_on_open_item():
             name="ArXiv", type="rss", source="https://a.example/f"
         )
         item_id = _seed_item(db, source_id, "Toggle me")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
         assert pane.items, "precondition: the seeded item reaches the pane"
@@ -1960,7 +1956,7 @@ async def test_m_refuses_on_ingested_item():
         )
         item_id = _seed_item(db, source_id, "Ingested one")
         db.mark_item_status(item_id, "ingested")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
         assert pane.items, "precondition: the ingested item is listed (filter: all)"
@@ -2010,7 +2006,7 @@ async def test_s_toggles_star_on_the_open_item():
             name="ArXiv", type="rss", source="https://a.example/f"
         )
         item_id = _seed_item(db, source_id, "Star me")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
 
@@ -2068,7 +2064,7 @@ async def test_s_with_no_open_item_is_a_noop():
             name="ArXiv", type="rss", source="https://a.example/f"
         )
         item_id = _seed_item(db, source_id, "Never opened")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         assert screen._selected_content_item is None, "precondition: nothing open"
 
         await pilot.press("s")
@@ -2091,7 +2087,7 @@ async def test_star_toggle_requested_toggles_the_same_path():
             name="ArXiv", type="rss", source="https://a.example/f"
         )
         item_id = _seed_item(db, source_id, "Button-starred")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
 
@@ -2122,7 +2118,7 @@ async def _open_item_and_get_url(pilot, screen, db, title: str, url: str) -> int
         conn.execute(
             "UPDATE subscription_items SET url = ? WHERE id = ?", (url, item_id)
         )
-    await screen._replace_items_snapshot(reason="initial")
+    await _initial_snapshot_after_mount(screen, pilot)
     pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
     await _wait_for_items(pilot, pane)
     pane.select_item_by_id(str(pane.items[0]["id"]))
@@ -2235,7 +2231,7 @@ async def test_o_with_no_open_item_is_a_noop(monkeypatch):
             name="ArXiv", type="rss", source="https://a.example/f"
         )
         _seed_item(db, source_id, "Never opened")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         assert screen._selected_content_item is None, "precondition: nothing open"
 
         await pilot.press("o")
@@ -2345,7 +2341,7 @@ async def test_the_reader_footer_numbers_the_open_item():
         _seed_item(db, source_id, "a", created_at="2026-08-06 09:00:00")
         _seed_item(db, source_id, "b", created_at="2026-08-06 09:01:00")
         _seed_item(db, source_id, "c", created_at="2026-08-06 09:02:00")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
         assert len(pane.displayed_items()) == 3, "precondition: all three listed"
@@ -2398,7 +2394,7 @@ async def test_the_next_unread_footer_button_opens_the_next_unread():
         _seed_item(db, source_id, "c", created_at="2026-08-06 09:02:00")
         db.mark_item_status(b_id, "reviewed")
         # Nothing open yet, so no footer exists -- open any item first.
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
         pane.select_item_by_id(str(pane.displayed_items()[1]["id"]))
@@ -2461,7 +2457,7 @@ async def test_a_hostile_item_stars_queues_and_still_renders_inert():
                 run_id=None,
                 now="2026-08-06T09:00:00+00:00",
             )
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
 
@@ -2541,7 +2537,7 @@ async def test_space_opens_next_unread():
         b_id = _seed_item(db, source_id, "b", created_at="2026-08-06 09:01:00")
         _seed_item(db, source_id, "c", created_at="2026-08-06 09:02:00")
         db.mark_item_status(b_id, "reviewed")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
         assert len(pane.displayed_items()) == 3, "precondition: all three listed"
@@ -2581,7 +2577,7 @@ async def test_space_at_end_notifies_all_caught_up():
             name="ArXiv", type="rss", source="https://a.example/f"
         )
         _seed_item(db, source_id, "only one")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
         pane.select_item_by_id(str(pane.items[0]["id"]))
@@ -2619,7 +2615,7 @@ async def test_space_with_rail_focused_does_not_navigate():
             name="ArXiv", type="rss", source="https://a.example/f"
         )
         _seed_item(db, source_id, "unread one")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
         screen.query_one("#wl-tree-node-all", Button).focus()
@@ -2651,7 +2647,7 @@ async def test_space_in_items_search_input_still_types():
             name="ArXiv", type="rss", source="https://a.example/f"
         )
         _seed_item(db, source_id, "f o matcher")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
         pane.query_one("#items-search-input", Input).focus()
@@ -2763,7 +2759,7 @@ async def test_mark_all_read_then_undo_roundtrip():
                 f"item {minute}",
                 created_at=f"2026-08-06 09:0{minute}:00",
             )
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
         assert len(pane.displayed_items()) == 3, "precondition"
@@ -2805,7 +2801,7 @@ async def test_undo_failure_keeps_the_batch_for_retry(monkeypatch):
             name="ArXiv", type="rss", source="https://a.example/f"
         )
         _seed_item(db, source_id, "item 0", created_at="2026-08-06 09:00:00")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
 
@@ -2918,7 +2914,7 @@ async def test_verbs_noop_off_read_tab():
             name="ArXiv", type="rss", source="https://a.example/f"
         )
         _seed_item(db, source_id, "untouched")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         screen.active_section = "sources"
         await pilot.pause(0.3)
 
@@ -3063,10 +3059,9 @@ async def test_staged_console_payload_follows_the_tree_scope():
         service.add_source(morning["id"], arxiv)
         await screen._load_tree_data().wait()
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=morning["id"]))
-        )
-        await pilot.pause()
+        target_scope = TreeScope(kind="watchlist", watchlist_id=morning["id"])
+        screen.post_message(TreeScopeChanged(target_scope))
+        assert await _wait_until(pilot, lambda: screen.tree_scope == target_scope)
 
         body = screen._snapshot_body()
         metadata = screen._snapshot_metadata()
@@ -3332,13 +3327,21 @@ async def test_breadcrumb_promotion_moves_the_tree_highlight_same_as_a_click():
 
 
 @pytest.mark.asyncio
-async def test_tree_highlight_survives_a_section_switch_and_a_rail_toggle():
+async def test_tree_highlight_survives_a_section_switch_and_a_rail_toggle(
+    monkeypatch,
+):
     """Both a section switch (`watch_active_section`) and a rail toggle
     (`action_toggle_left_rail`) rebuild the whole workbench, constructing a
     brand new `WatchlistTree` -- the same class of bug Phase C already fixed
     once for `expanded`/`active_tag`. Do not assume the fix generalizes;
     test it (task-876, AC #3).
     """
+    # The rail toggle persists the layout; stub the writer, since a
+    # bootstrap_profile test must not write config.
+    monkeypatch.setattr(
+        "tldw_chatbook.UI.Screens.watchlists_collections_screen.save_region_layout",
+        lambda layout: True,
+    )
     app = _build_test_app()
     morning = app.watchlist_bundle_service.create("Morning AI Brief")
     host = DestinationHarness(app, "watchlists_collections")
@@ -3609,6 +3612,27 @@ async def _wait_until(pilot, predicate, *, ticks: int = 80) -> bool:
     return False
 
 
+async def _settle_mount_items_load(screen, pilot) -> None:
+    """Wait for the mount-time `wc_items` load to finish.
+
+    The mount worker is queued before the first pause, so "no unfinished
+    wc_items worker and no in-flight replacement" proves it ran and ended.
+    Without this a test's own snapshot joins the mount load (stale rows).
+    """
+    for _ in range(200):
+        if screen._items_inflight_replacement is None and not any(
+            w.group == "wc_items" and not w.is_finished for w in screen.workers
+        ):
+            return
+        await pilot.pause(0.025)
+    raise AssertionError("mount-time wc_items load did not settle")
+
+
+async def _initial_snapshot_after_mount(screen, pilot) -> bool:
+    await _settle_mount_items_load(screen, pilot)
+    return await screen._replace_items_snapshot(reason="initial")
+
+
 def _label_plain(widget) -> str:
     """The text a markup-rendering label actually paints.
 
@@ -3819,15 +3843,13 @@ async def test_deleting_a_watchlist_says_what_happens_to_its_sources_first():
         screen = host.screen_stack[-1]
         assert await _wait_until(pilot, lambda: bool(screen._tree_watchlists))
 
-        screen.post_message(
-            TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=watchlist["id"]))
-        )
-        await pilot.pause()
-        await pilot.pause()
+        target_scope = TreeScope(kind="watchlist", watchlist_id=watchlist["id"])
+        screen.post_message(TreeScopeChanged(target_scope))
+        assert await _wait_until(pilot, lambda: screen.tree_scope == target_scope)
         screen.query_one("#wl-tree-delete", Button).press()
 
         dialog = await _wait_for_dialog(host, ConfirmationDialog, pilot)
-        message = Text.from_markup(dialog.message).plain
+        message = dialog.query_one(".dialog-message").render().plain
         assert "[bold]Danger[/bold]" in message, (
             "the watchlist name must reach the prompt as literal text"
         )
@@ -4069,6 +4091,8 @@ def test_every_watchlist_bundle_service_method_has_a_production_caller():
     `watchlist_bundle_service` attribute on the app) plus any local bound to
     one of them, so `self._controller.list_sources(...)` -- a different
     object with a colliding method name, in the same file -- is not counted.
+    A bound method passed to a call as an argument counts as a caller; a
+    bare attribute read does not.
     """
     import ast
     import inspect
@@ -4102,6 +4126,15 @@ def test_every_watchlist_bundle_service_method_has_a_production_caller():
                 and node.attr == "watchlist_bundle_service"
             ):
                 return True
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "getattr"
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value == "watchlist_bundle_service"
+            ):
+                return True
             return isinstance(node, ast.Name) and node.id in self.aliases
 
         def visit_Assign(self, node: ast.Assign) -> None:
@@ -4122,10 +4155,18 @@ def test_every_watchlist_bundle_service_method_has_a_production_caller():
             self.generic_visit(node)
 
         def visit_Call(self, node: ast.Call) -> None:
-            if isinstance(node.func, ast.Attribute) and self._is_service(
-                node.func.value
+            # A call, or a bound method handed to a call as an argument
+            # (`run_db_off_loop(db, service.export_opml)`, a wiring kwarg).
+            # A bare attribute read elsewhere is not a caller.
+            for reference in (
+                node.func,
+                *node.args,
+                *(keyword.value for keyword in node.keywords),
             ):
-                self.called.add(node.func.attr)
+                if isinstance(reference, ast.Attribute) and self._is_service(
+                    reference.value
+                ):
+                    self.called.add(reference.attr)
             self.generic_visit(node)
 
     service_file = Path(inspect.getfile(WatchlistBundleService)).resolve()
@@ -4268,7 +4309,7 @@ async def test_a_search_reaches_beyond_the_first_page():
                 created_at=f"2026-08-0{day} {hour:02d}:00:00",
             )
         _seed_item(db, source_id, "zzqtoken oldest", created_at="2026-08-01 00:00:00")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
         assert len(pane.displayed_items()) == 50, "precondition: page is capped"
@@ -4304,7 +4345,7 @@ async def test_clearing_the_search_restores_the_unsearched_page():
         )
         _seed_item(db, source_id, "alpha post")
         _seed_item(db, source_id, "beta post")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
         assert len(pane.displayed_items()) == 2, "precondition"
@@ -4367,7 +4408,7 @@ async def test_search_keeps_the_open_item_pinned():
         )
         _seed_item(db, source_id, "aaa keepme", created_at="2026-08-06 09:00:00")
         _seed_item(db, source_id, "bbb findme", created_at="2026-08-06 09:01:00")
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
 
@@ -4498,7 +4539,7 @@ async def test_refresh_all_pill_uses_arrivals_not_the_unread_delta():
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
         screen = await _screen_with_sources(pilot, host)
-        assert await screen._replace_items_snapshot(reason="initial") is True
+        assert await _initial_snapshot_after_mount(screen, pilot) is True
 
         async def _check(*, runtime_backend=None, source_id):
             db.mark_item_status(old_id, "reviewed")
@@ -4551,7 +4592,7 @@ async def test_arrivals_respect_scope_and_stay_outside_the_cached_snapshot():
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
         screen._apply_tree_scope(TreeScope(kind="source", source_id=active))
-        assert await screen._replace_items_snapshot(reason="initial") is True
+        assert await _initial_snapshot_after_mount(screen, pilot) is True
         snapshot = screen._items_snapshot
         rows = screen._loaded_items
         content = screen.query_one("#watchlists-content-pane", ContentPane)
@@ -4761,7 +4802,7 @@ async def test_a_hostile_search_query_renders_inert_and_never_raises():
             name="[bold red]Evil Feed[/]", type="rss", source="https://evil.example/f"
         )
         _seed_item(db, source_id, '[script]alert("x")[/script] daily')
-        await screen._replace_items_snapshot(reason="initial")
+        await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
         assert pane.displayed_items(), "precondition"

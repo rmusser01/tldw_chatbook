@@ -50,7 +50,7 @@ from tldw_chatbook.UI.Watchlists_Modules.artifacts_pane import ArtifactsPane
 # Same reason as the sibling files' own mark: the unit CI job selects
 # `-m unit` and the UI job runs `Tests -m ui`, so an unmarked test in
 # `Tests/Watchlists` is collected by nothing.
-pytestmark = pytest.mark.ui
+pytestmark = [pytest.mark.ui, pytest.mark.bootstrap_profile]
 
 
 def _seed_briefing_with_scripts(app, watchlist_id: int, *, count: int) -> int:
