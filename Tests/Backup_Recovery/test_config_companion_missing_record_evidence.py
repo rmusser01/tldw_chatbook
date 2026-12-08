@@ -119,9 +119,7 @@ def _companion_record_calls(source):
         expected_code.co_exceptiontable,
         expected_code.co_stacksize,
     )
-    assert records.__defaults__ is None
-    assert records.__kwdefaults__ == {"_budget": None, "_custody": None}
-    records_keywords = records.__kwdefaults__
+    assert records.__defaults__ is None and records.__kwdefaults__ is None
     assert records.__closure__ is None
     assert records_globals is vars(bootstrap)
     guard = config_participants.companion_guard
@@ -157,9 +155,7 @@ def _companion_record_calls(source):
         sys.setprofile(previous)
         assert bootstrap._records is records and records.__code__ is records_code
         assert records.__globals__ is records_globals
-        assert records.__defaults__ is None
-        assert records.__kwdefaults__ is records_keywords
-        assert records.__kwdefaults__ == {"_budget": None, "_custody": None}
+        assert records.__defaults__ is None and records.__kwdefaults__ is None
         assert records.__closure__ is None
         assert defining_path.read_bytes() == defining_source
         assert (

@@ -171,47 +171,50 @@ async def test_owned_call_to_end_raises_one_cancel_after_its_callback_ends(
 
     from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.DB.base_db import run_owned_db_call_to_end
+    from tldw_chatbook.DB.console_execution_owner import ConsoleExecutionOwner
 
-    db = AgentRunsDB(tmp_path / "runs.db")
-    loop = asyncio.get_running_loop()
-    previous_handler = loop.get_exception_handler()
-    reported = []
-    loop.set_exception_handler(lambda _loop, context: reported.append(context))
-    entered, finish, exited = (threading.Event() for _ in range(3))
+    runs_path = tmp_path / "runs.db"
+    with ConsoleExecutionOwner.acquire(runs_path) as owner:
+        db = AgentRunsDB(runs_path, execution_owner=owner)
+        loop = asyncio.get_running_loop()
+        previous_handler = loop.get_exception_handler()
+        reported = []
+        loop.set_exception_handler(lambda _loop, context: reported.append(context))
+        entered, finish, exited = (threading.Event() for _ in range(3))
 
-    def body():
+        def body():
+            try:
+                result = db.pending_wake_conversation_ids()
+                entered.set()
+                assert finish.wait(5)
+                if outcome == "raises":
+                    raise ValueError("raised after the cancel")
+                return result
+            finally:
+                exited.set()
+
+        task = asyncio.create_task(run_owned_db_call_to_end(db, body))
         try:
-            result = db.pending_wake_conversation_ids()
-            entered.set()
-            assert finish.wait(5)
-            if outcome == "raises":
-                raise ValueError("raised after the cancel")
-            return result
+            assert await asyncio.to_thread(entered.wait, 5)
+            for _ in range(3):
+                task.cancel()
+                await asyncio.sleep(0.02)
+            assert not task.done(), "the awaiter ended while its callback ran"
+            assert worker_leases(db)
+            finish.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert task.cancelled() and exited.is_set() and not worker_leases(db)
+            del task
+            gc.collect()
+            await asyncio.sleep(0)
+            assert reported == [], reported
         finally:
-            exited.set()
-
-    task = asyncio.create_task(run_owned_db_call_to_end(db, body))
-    try:
-        assert await asyncio.to_thread(entered.wait, 5)
-        for _ in range(3):
-            task.cancel()
-            await asyncio.sleep(0.02)
-        assert not task.done(), "the awaiter ended while its callback ran"
-        assert worker_leases(db)
-        finish.set()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        assert task.cancelled() and exited.is_set() and not worker_leases(db)
-        del task
-        gc.collect()
-        await asyncio.sleep(0)
-        assert reported == [], reported
-    finally:
-        finish.set()
-        if entered.is_set():
-            assert await asyncio.to_thread(exited.wait, 5)
-        loop.set_exception_handler(previous_handler)
-        db.close()
+            finish.set()
+            if entered.is_set():
+                assert await asyncio.to_thread(exited.wait, 5)
+            loop.set_exception_handler(previous_handler)
+            db.close()
 
 
 @pytest.mark.asyncio
@@ -220,23 +223,26 @@ async def test_owned_call_to_end_passes_an_uncancelled_result_and_error_through(
 ):
     from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.DB.base_db import run_owned_db_call_to_end
+    from tldw_chatbook.DB.console_execution_owner import ConsoleExecutionOwner
 
-    db = AgentRunsDB(tmp_path / "runs.db")
-    error = ValueError("callback failed")
+    runs_path = tmp_path / "runs.db"
+    with ConsoleExecutionOwner.acquire(runs_path) as owner:
+        db = AgentRunsDB(runs_path, execution_owner=owner)
+        error = ValueError("callback failed")
 
-    def fail():
-        raise error
+        def fail():
+            raise error
 
-    try:
-        with pytest.raises(ValueError) as caught:
-            await run_owned_db_call_to_end(db, fail)
-        assert caught.value is error
-        assert await run_owned_db_call_to_end(
-            db, db.pending_wake_conversation_ids, _read_only=True
-        ) == db.pending_wake_conversation_ids()
-        assert not worker_leases(db)
-    finally:
-        db.close()
+        try:
+            with pytest.raises(ValueError) as caught:
+                await run_owned_db_call_to_end(db, fail)
+            assert caught.value is error
+            assert await run_owned_db_call_to_end(
+                db, db.pending_wake_conversation_ids, _read_only=True
+            ) == db.pending_wake_conversation_ids()
+            assert not worker_leases(db)
+        finally:
+            db.close()
 
 
 @pytest.mark.asyncio
