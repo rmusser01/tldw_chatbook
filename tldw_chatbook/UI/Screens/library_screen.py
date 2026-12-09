@@ -506,7 +506,7 @@ from ..Library_Modules.library_conversations_state import LibraryConversationsSt
 from ..Library_Modules.library_export_controller import LibraryExportController
 from ..Library_Modules.library_export_state import LibraryExportState
 from ..Library_Modules.library_ingest_state import LibraryIngestState
-from ..Library_Modules.library_media_state import LibraryMediaState
+from ..Library_Modules.library_media_state import LibraryMediaState, MEDIA_RETAINED_CHROME_RESET_IDS
 from ..Library_Modules.library_notes_state import LibraryNotesState
 from ..Library_Modules import library_notes_sync_attention as notes_sync_attention
 from ..Library_Modules.library_notes_work_session import (
@@ -10925,18 +10925,21 @@ class LibraryScreen(BaseAppScreen):
             or self._notes_state.resize_settling
         )
         # TASK-42473: a grip landing in an entry window is Textual's reset on
-        # Notes (a click or key disarms first). On Media, which focuses grips
-        # itself, only Textual's reset counts, and only before the entry has
-        # landed a row: after that, repaints restore focus by identity.
-        grip_reset = (
-            focused is not None
-            and focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
-            and (
+        # Notes (a click or key disarms first). On Media, only Textual's reset
+        # counts (a grip or retained filter chrome before the entry row lands):
+        # after that, repaints restore focus by identity.
+        grip_reset = focused is not None and (
+            (
                 self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
-                or (
-                    self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
-                    and focused is reset_landing
-                    and not self._library_entry_row_landed
+                and focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            )
+            or (
+                self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
+                and focused is reset_landing
+                and not self._library_entry_row_landed
+                and (
+                    focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+                    or focused.id in MEDIA_RETAINED_CHROME_RESET_IDS
                 )
             )
         )
