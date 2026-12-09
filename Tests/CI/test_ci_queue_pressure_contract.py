@@ -950,6 +950,12 @@ RECOVERED_SUITES_TARGETS = (
     "Tests/Chat/test_console_fleet_wake.py::test_a_wake_takes_no_mixin_anchor_from_an_earlier_unsaved_user_row",
     "Tests/Chat/test_console_fleet_wake.py::test_a_failed_wake_reply_is_saved_as_failed",
     "Tests/Chat/test_console_fleet_wake.py::test_a_wake_reply_is_the_durable_active_leaf",
+    # TASK-45343: TASK-44744's wake dispose, mount seed and settlement pins
+    # (private-profile children, like the three above), on no lane before.
+    "Tests/Chat/test_console_fleet_wake.py::test_dispose_retires_agent_runs_after_a_cancelled_deliverys_read_ends",
+    "Tests/Chat/test_console_fleet_wake.py::test_a_cancelled_mount_seed_ends_only_after_its_agent_runs_read",
+    "Tests/Chat/test_console_fleet_wake.py::test_a_cancel_while_joining_the_deadline_watcher_still_settles_the_wake",
+    "Tests/Chat/test_console_fleet_wake.py::test_a_refusal_ready_when_the_turn_completes_does_not_stop_the_session",
     # TASK-41138's refused-wake retry file (3 private-profile tests), on no
     # lane before TASK-41516.
     "Tests/Chat/test_fleet_wake_retry.py",
@@ -1188,6 +1194,11 @@ ADMISSION_TARGETS = (
     "Tests/Workspaces/test_native_confirmed_undo.py",
     # TASK-42344: exercise the legacy and native lifecycle paths on Linux.
     "Tests/Chat/test_hooks_v2_lifecycle.py",
+    # TASK-45343: TASK-44744's review-admission pin (a cancelled admission
+    # ends only after its AgentRuns read), beside the owned-connection
+    # retirement suites above. Last: it leaves a WorkspaceDB lease, which the
+    # lease-guarded jobs refuse.
+    "Tests/Agents/test_code_review_boundary_ledger.py::test_cancelled_review_admission_ends_only_after_its_agent_runs_read",
 )
 
 #: The second admission-sensitive job's invocation, exactly, in order

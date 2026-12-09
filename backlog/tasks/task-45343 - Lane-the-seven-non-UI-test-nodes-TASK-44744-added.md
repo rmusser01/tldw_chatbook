@@ -1,8 +1,11 @@
 ---
 id: TASK-45343
 title: Lane the seven non-UI test nodes TASK-44744 added
-status: To Do
+status: Done
+assignee:
+- '@claude'
 created_date: 2026-12-06 23:26
+updated_date: 2026-12-09 22:52
 labels:
 - follow-up
 ---
@@ -15,15 +18,52 @@ TASK-44744 added regression tests for AgentRuns calls that outlived a cancelled 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each listed node runs in a named PR lane, or the lane census records why it should not
-- [ ] #2 The chosen lanes keep their margins, with measured serial seconds recorded
-- [ ] #3 Each newly laned node is shown collected by its lane's exact argv
+- [x] #1 Each listed node runs in a named PR lane, or the lane census records why it should not
+- [x] #2 The chosen lanes keep their margins, with measured serial seconds recorded
+- [x] #3 Each newly laned node is shown collected by its lane's exact argv
 <!-- AC:END -->
+
+## Implementation Plan
+
+1. Find where each node's file or subsystem already runs (derived-artifacts.yml PR lanes, Tests/CI target tuples), and each lane's recent CI job times from the Actions API.
+2. Measure each node's serial seconds (`-p no:xdist`, the lane's flags) through run.sh.
+3. Add the nodes that run in no lane to the lane that fits, with a budget comment in the precedent's form and the matching Tests/CI target tuple entries; nodes a whole-file entry already runs get a note, not a second entry.
+4. Show each node collected by its lane's exact argv (`--collect-only -q`).
+5. Tests/CI (-n 4), preflight, ruff gates; commit with the task id.
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Five of the seven nodes were on no PR lane and now are; the two finite-retirement nodes already ran on one. Budget comments in `.github/workflows/derived-artifacts.yml` and the matching `Tests/CI/test_ci_queue_pressure_contract.py` target tuples changed together.
 
+- **Four fleet-wake nodes, in `recovered-suites` (PR lane (recovered suites)).** They follow TASK-39119's three fleet-wake nodes, which come from the same file and are also private-profile tests (each body runs in a child process). They pass under that step's `--storage-lease-guard`. `pr-fast-lane`, the other lane that runs this file by node, ran up to 32.7 of its 35 min.
+- **Review-admission node, last in `pr-fast-lane-admission` (admission-sensitive).** That step holds the owned-connection retirement suites (operation-owned connection retirement, run-log connection ownership) and two other bootstrap_profile Tests/Agents files. The node's file is bootstrap_profile, and the node leaves a WorkspaceDB lease (`left 1 new live storage lease(s) open: ... tldw_chatbook_workspaces.db`). The lease-guarded jobs, `recovered-suites` and `dreams-boundary`, refuse that lease. In `dreams-tracking`, run ahead of the finite-retirement file in one process, it gave 18 failed, 49 passed ("a backup's local pause could not drain"). `pr-fast-lane-admission-4`, which runs the Console wake files, hit its 35-min cap twice (runs 47878425919 and 47405252134).
+- **Two finite-retirement nodes (3 cases): no new entry.** `dreams-tracking` has run `Tests/Backup_Recovery/test_finite_db_retirement.py` whole since round 24 (2026-11-23), so the description's "no PR lane runs" is wrong for them. A step comment records that they run there and must run once.
+- **Serial seconds** (`-p no:xdist`, the steps' flags, through run.sh):
+  - the four wake nodes: 16.4 s for the four (calls 3.2-3.9 s) at load 15-17, and 5.0-5.4 s each at load 55-57;
+  - the review node: 2.3-2.7 s at load 16;
+  - the three finite cases: 1.8-1.9 s.
+- **Margins.** Job times are the 24 completed runs from 2026-12-04 to 12-09 (Actions API):
+  - `recovered-suites`: median 29.2 / max 33.0 of 40 min. At 2.6x the four add about 0.7 min, so about 33.7 at worst and 6.3 left.
+  - `pr-fast-lane-admission`: median 24.2 / max 30.8 of 35 min. The node adds about 6 s, so about 4.1 min left.
+  - `dreams-tracking`: unchanged (max 23.6 of 30).
+- **Collected by each lane's exact argv** (`--collect-only -q` appended, through run.sh):
+  - `recovered-suites`: 2278/2279 collected, the four ids right after `test_a_wake_reply_is_the_durable_active_leaf[True]`;
+  - `pr-fast-lane-admission`: 800 collected, the review node the 800th;
+  - `dreams-tracking`: 1767 collected, including `test_owned_call_to_end_raises_one_cancel_after_its_callback_ends[returns]`, `[raises]` and `test_owned_call_to_end_passes_an_uncancelled_result_and_error_through`.
+  - `pr-fast-lane-arch` is unchanged (1609).
+- **Checks run:**
+  - the recovered-suites fleet-wake neighbourhood with that step's flags: 11 passed;
+  - the admission step's last two files plus the node: 85 passed;
+  - `Tests/CI` plus `Tests/Packaging/test_python_runtime_floor.py` at `-n 4`: 2451 passed, 2 skipped;
+  - the preflight job's lane-target overlap and resolve check: 2 passed;
+  - preflight (Python 3.12), `ruff --select F` and `Tests/lint/ruff_gate.py`: all pass;
+  - `Tests/Architecture` serially: 1609 passed, 5 skipped.
+- **Red evidence:** with the five tuple entries removed and the workflow kept, `test_recovered_suites_lane_is_one_serial_guarded_minimal_python_312_job` and `test_admission_target_set_is_exact` failed on their argv assertions. Both were green again after the restore.
+- **Light-tier side effect:** after this change, a light-tier PR that edits the review ledger file runs only the laned node, not the whole file. `scripts/ci/tier_policy.py` runs a file the lanes name only by node "never whole".
+- **Files changed:**
+  - `.github/workflows/derived-artifacts.yml`
+  - `Tests/CI/test_ci_queue_pressure_contract.py`
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
