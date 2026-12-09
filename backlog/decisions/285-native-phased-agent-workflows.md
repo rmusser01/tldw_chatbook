@@ -283,8 +283,9 @@ run on unqualified platforms, including Windows. The app's published Console
 runtime attaches native legacy-hook custody on every platform (since 39231aac3e,
 2026-11-07, which replaced the qualification condition on attachment without
 recording a reason), and custody refuses to launch without POSIX process groups:
-`PreToolUse` fails closed, so every tool call is refused while one is configured
-and approved, and other events skip their hooks. Asked on 2026-11-29 whether to
+`PreToolUse` fails closed, so tool calls matching an approved `PreToolUse` hook
+(or every tool call when a hook has no matcher) are refused, and other events
+skip their hooks. Asked on 2026-11-29 whether to
 restore the sentence struck above or keep the refusal, and told that this
 sentence and the 2026-11-04 D2B1 review's finding I1 both called the refusal a
 regression, the owner chose to keep the refusal: without process groups there is

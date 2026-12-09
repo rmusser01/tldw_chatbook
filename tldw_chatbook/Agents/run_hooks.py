@@ -199,7 +199,8 @@ UNSUPPORTED_PLATFORM_REASON = (
 )
 UNSUPPORTED_PLATFORM_NOTICE = (
     "Run hooks cannot run on this platform (unsupported_platform). An enabled "
-    "PreToolUse hook refuses every tool call; other hooks are skipped."
+    "PreToolUse hook refuses matching tool calls (every tool call if it has no "
+    "matcher); other hooks are skipped."
 )
 
 
@@ -214,7 +215,12 @@ class HookPlatformUnsupported(RuntimeError):
 
 
 def native_hook_launch_supported() -> bool:
-    """Whether attached (app) hooks may launch: native process groups exist."""
+    """Whether attached (app) hooks may launch on this platform.
+
+    Returns:
+        True when native process groups are available and attached (app) hooks
+        may launch; False otherwise.
+    """
     from tldw_chatbook.Utils.platform_files import supports_native_process_groups
 
     return supports_native_process_groups()

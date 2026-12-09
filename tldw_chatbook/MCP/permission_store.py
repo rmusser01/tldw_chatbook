@@ -2974,6 +2974,18 @@ _CONSOLE_OWNED_LOAD_MEMBERS = tuple(
     _capture_controller_permission_member("_backup_corrupt_file"),
 )
 
+from tldw_chatbook.Backup_Recovery import raw_participants as raw_participants_module
+
+_CONSOLE_OWNED_LOAD_RAW_MODULE = raw_participants_module
+_CONSOLE_OWNED_LOAD_RAW_GUARDS_ACCESSOR = (
+    raw_participants_module.console_permission_load_guards,
+    raw_participants_module.console_permission_load_guards.__code__,
+    raw_participants_module.console_permission_load_guards.__globals__,
+    _capture_controller_inputs(raw_participants_module.console_permission_load_guards),
+    raw_participants_module.console_permission_load_guards(),
+)
+del raw_participants_module
+
 
 def _console_owned_load_current(source, captured) -> bool:
     """Check captured stock inputs without filesystem or permission reads."""
@@ -3043,15 +3055,26 @@ def _console_owned_load_current(source, captured) -> bool:
     raw = sys.modules.get("tldw_chatbook.Backup_Recovery.raw_participants")
     package = sys.modules.get("tldw_chatbook.Backup_Recovery")
     if (
-        raw is None
+        raw is not _CONSOLE_OWNED_LOAD_RAW_MODULE
         or package is None
         or vars(package).get("raw_participants") is not raw
     ):
         return False
-    guards = getattr(raw, "console_permission_load_guards", None)
-    if guards is None:
+    guards_fn, guards_code, guards_namespace, guards_inputs, expected_guards = (
+        _CONSOLE_OWNED_LOAD_RAW_GUARDS_ACCESSOR
+    )
+    if (
+        vars(raw).get("console_permission_load_guards") is not guards_fn
+        or guards_fn.__code__ is not guards_code
+        or guards_fn.__globals__ is not guards_namespace
+        or vars(raw) is not guards_namespace
+        or not inputs_current(guards_fn, guards_inputs)
+    ):
         return False
-    for name, callback, bodies in guards():
+    actual_guards = guards_fn()
+    if actual_guards is not expected_guards:
+        return False
+    for name, callback, bodies in actual_guards:
         if (
             vars(raw).get(name) is not callback
             or name == "scope"

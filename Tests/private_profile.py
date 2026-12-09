@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET  # nosec B405
 from functools import partial, wraps
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Any, Generator
 
 import pytest
 from pytest_timeout import _get_item_settings, get_env_settings, is_debugging
@@ -482,7 +483,38 @@ def pytest_exception_interact(node, call, report):
 _BACKSTOP_TIMEOUTS = 2.5
 
 
-def _end_the_hung_test(item: pytest.Item, settings, after: float) -> None:
+def _is_main_thread_debugging() -> bool:
+    """Return True when a debugger is active process-wide or tracing MainThread.
+
+    ``pytest_timeout.is_debugging()`` checks ``sys.gettrace()`` on the calling
+    thread, which misses a debugger trace function installed only on the test's
+    main thread when called from the backstop timer thread.
+
+    Returns:
+        True if process-wide debugger detection fires or any frame on the main
+        thread has an active debugger ``f_trace`` callback (as recognized by
+        ``pytest_timeout.is_debugging``); False otherwise.
+    """
+    if is_debugging():
+        return True
+    main_ident = threading.main_thread().ident
+    if main_ident is None:
+        return False
+    frame = sys._current_frames().get(main_ident)
+    while frame is not None:
+        if frame.f_trace is not None and is_debugging(frame.f_trace):
+            return True
+        frame = frame.f_back
+    return False
+
+
+def _end_the_hung_test(
+    item: pytest.Item,
+    settings: Any,
+    after: float,
+    state_lock: Any = None,
+    state: dict[str, bool] | None = None,
+) -> None:
     """Last resort for a test its SIGALRM failures did not end (TASK-41029).
 
     Runs on a timer thread, so it needs nothing from the blocked main thread.
@@ -507,25 +539,45 @@ def _end_the_hung_test(item: pytest.Item, settings, after: float) -> None:
         item: The test still running.
         settings: Its pytest-timeout settings.
         after: Seconds since its timeout was first armed.
+        state_lock: Optional lock shared with ``cancel_both`` to serialize
+            cancellation against committing to process exit.
+        state: Optional mutable dict carrying ``{"cancelled": bool}`` guarded
+            by ``state_lock``.
     """
-    if not settings.disable_debugger_detection and is_debugging():
+    if not settings.disable_debugger_detection and _is_main_thread_debugging():
         return
-    with contextlib.suppress(Exception):
-        capture = item.config.pluginmanager.getplugin("capturemanager")
-        if capture is not None:
-            capture.suspend_global_capture(in_=True)
+    if state_lock is not None and state is not None:
+        with state_lock:
+            if state["cancelled"]:
+                return
     text = (
         f"\n+++ Timeout backstop: {item.nodeid} still running {after:.0f}s after "
         f"its {settings.timeout:g}s timeout was first armed; its SIGALRM failures "
         "did not end it (TASK-41029)\n" + _stacks_text("at the timeout backstop")
     )
-    with contextlib.suppress(OSError):
-        os.write(2, text.encode("utf-8", "replace"))
-    os._exit(1)
+
+    def _commit_exit() -> None:
+        with contextlib.suppress(Exception):
+            capture = item.config.pluginmanager.getplugin("capturemanager")
+            if capture is not None:
+                capture.suspend_global_capture(in_=True)
+        with contextlib.suppress(OSError):
+            os.write(2, text.encode("utf-8", "replace"))
+        os._exit(1)
+
+    if state_lock is not None and state is not None:
+        with state_lock:
+            if state["cancelled"]:
+                return
+            _commit_exit()
+    else:
+        _commit_exit()
 
 
 @pytest.hookimpl(wrapper=True, optionalhook=True)
-def pytest_timeout_set_timer(item, settings):
+def pytest_timeout_set_timer(
+    item: pytest.Item, settings: Any
+) -> Generator[None, object, object]:
     """Repeat the SIGALRM failure, and back it with a thread (TASK-41029).
 
     pytest-timeout's signal method raises its failure once, wherever the main
@@ -542,6 +594,11 @@ def pytest_timeout_set_timer(item, settings):
     ends the process itself at the timeout and is left alone. It acts wherever
     this module is a plugin: ``-p Tests.private_profile``, or the import in
     ``Tests/conftest.py``. ``Tests/CI/test_pytest_timeout_rearm.py`` pins it.
+
+    Args:
+        item: The pytest item whose timeout is being armed.
+        settings: pytest-timeout's resolved settings for ``item`` (``method``,
+            ``timeout``, ``disable_debugger_detection``).
     """
     armed = yield
     if (
@@ -559,15 +616,21 @@ def pytest_timeout_set_timer(item, settings):
     first = getattr(item, "_tldw_timeout_first_armed", None)
     if first is None or not getattr(item, "_tldw_timeout_rearm", False):
         first = item._tldw_timeout_first_armed = now
+    state_lock = threading.Lock()
+    state = {"cancelled": False}
     backstop = threading.Timer(
-        max(0.0, first + limit - now), _end_the_hung_test, (item, settings, limit)
+        max(0.0, first + limit - now),
+        _end_the_hung_test,
+        (item, settings, limit, state_lock, state),
     )
     backstop.daemon = True
     backstop.name = f"timeout backstop {item.nodeid}"
     backstop.start()
     cancel = getattr(item, "cancel_timeout", None)
 
-    def cancel_both():
+    def cancel_both() -> None:
+        with state_lock:
+            state["cancelled"] = True
         backstop.cancel()
         if cancel is not None:
             cancel()
