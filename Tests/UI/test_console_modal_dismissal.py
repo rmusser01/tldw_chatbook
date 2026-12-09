@@ -1145,12 +1145,13 @@ _CONSOLE_ROOT_SOURCE_PATHS = (
 # routing the composed feedback through the prompt queue).
 # TASK-33003.19: the root opens ConsoleLibrarySearchModal (its own task-3
 # row), so its ConsoleRagSettingsModal base keeps a contract row but is
-# launched by nothing. The root's restore flows open the workspace rename
-# modal itself.
+# launched by nothing. ADR-376 retired live ConsoleComposerMenuModal launches
+# from the Console root in favor of the non-modal ConsoleCommandDrawer overlay.
+# The root's restore flows open the workspace rename modal itself.
 _CONSOLE_DIRECT_MODAL_TYPES = tuple(
     contract.modal_type
     for contract in (*TASK2_MODAL_CONTRACTS, *TASK3_MODAL_CONTRACTS)
-    if contract.modal_type is not ConsoleRagSettingsModal
+    if contract.modal_type not in {ConsoleRagSettingsModal, ConsoleComposerMenuModal}
 ) + tuple(contract.modal_type for contract in TASK567_MODAL_CONTRACTS)
 _DIRECT_SHARED_MODAL_TYPES = tuple(
     contract.modal_type
@@ -1700,7 +1701,8 @@ def test_console_modal_inventory_matches_runtime_ast_and_transitive_launches() -
     # TASK-39147 adds the three safe-dismissal workflow dialogs.
     # TASK-41307 adds the held tool slots list (TASK-41730 names it).
     # TASK-33620.8.3 adds the citation-records question: 81 -> 82.
-    assert len(reachable_modal_types) == 82
+    # ADR-376 retires live ConsoleComposerMenuModal launches: 82 -> 81.
+    assert len(reachable_modal_types) == 81
     all_contract_types = (
         console_contract_types
         | {contract.modal_type for contract in TASK4_MODAL_CONTRACTS}
@@ -1713,7 +1715,10 @@ def test_console_modal_inventory_matches_runtime_ast_and_transitive_launches() -
         # widget package (UI/Console_Modules), so not inventory-only.
         | {CitationRecordsQuestionDialog}
     )
-    assert reachable_modal_types == all_contract_types - {ConsoleRagSettingsModal}
+    assert reachable_modal_types == all_contract_types - {
+        ConsoleRagSettingsModal,
+        ConsoleComposerMenuModal,
+    }
     assert {EnhancedFileOpen, EnhancedFileSave} <= reachable_modal_types
     assert CancelConfirmationDialog in reachable_modal_types
     assert ChangeRevertConfirmModal in reachable_modal_types

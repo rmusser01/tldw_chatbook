@@ -51,9 +51,7 @@ ConsoleSettingsModal Collapsible > Contents { padding: $ds-space-0; background: 
    (Sampling, Connection, Request estimate, name) keeps an auto width's first
    measure and paints cut short; each builder keeps it to one row (141 cells,
    owner ruling 2026-10-02), so nothing wraps. */
-#console-settings-provider-model-section,
-#console-settings-connection,
-ConsoleSettingsModal CollapsibleTitle { width: $ds-width-full; min-width: $ds-size-0; height: auto; }
+#console-settings-provider-model-section, #console-settings-connection, ConsoleSettingsModal CollapsibleTitle { width: $ds-width-full; min-width: $ds-size-0; height: auto; }
 
 .console-settings-modal-row { width: $ds-width-full; min-width: $ds-size-0; height: auto; min-height: $ds-size-1; }
 
@@ -69,16 +67,13 @@ ConsoleSettingsModal.-conversation-settings-compact .console-settings-modal-labe
 /* TASK-33003.2: one-row controls (the Input/Select rules live with the rest
    of the modal's field styling in components/_agentic_terminal.tcss). These
    moved here from the modal's DEFAULT_CSS, which loses to app CSS anyway. */
-ConsoleSettingsModal Button,
-ConsoleSettingsModal #console-settings-view-tabs,
-ConsoleSettingsModal #console-settings-default-recovery-actions { height: $ds-control-height-compact; min-height: $ds-control-height-compact; }
+ConsoleSettingsModal Button, ConsoleSettingsModal #console-settings-view-tabs, ConsoleSettingsModal #console-settings-default-recovery-actions { height: $ds-control-height-compact; min-height: $ds-control-height-compact; }
 
 ConsoleSettingsModal .console-context-action-row { height: auto; min-height: $ds-control-height-compact; }
 
 /* TASK-33007 capture finding 19 (round 2): a row shows two buttons (the
    second swaps with Undo or Confirm), so the first keeps one cell clear. */
-#console-context-compact-now,
-#console-context-reset-overrides { margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0; }
+#console-context-compact-now, #console-context-reset-overrides { margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0; }
 
 .console-settings-control { width: $ds-width-fill; min-width: $ds-size-0; max-width: $ds-percent-75; }
 
@@ -101,8 +96,7 @@ ConsoleSettingsModal .console-context-action-row { height: auto; min-height: $ds
    The subjects are the Chat settings types, not bare Input/Select: the CSS
    fast-path ratchet counts ancestor-scoped bare-type subjects, which every
    Input or Select in the app would be matched against. */
-.console-settings-field-row ConsoleSettingsInput,
-.console-settings-field-row ConsoleSettingsSelect { width: $ds-size-13; }
+.console-settings-field-row ConsoleSettingsInput, .console-settings-field-row ConsoleSettingsSelect { width: $ds-size-13; }
 
 #console-settings-context-view ConsoleSettingsInput { width: $ds-size-12; }
 
@@ -126,11 +120,9 @@ ConsoleSettingsModal .console-context-action-row { height: auto; min-height: $ds
    wider than that, in the middle. Below 100 columns: pair and Change. */
 #console-settings-model-summary { width: $ds-width-fill; text-wrap: nowrap; text-overflow: ellipsis; }
 
-#console-settings-model-source,
-#console-settings-model-status { width: auto; margin: $ds-space-0 $ds-space-1; }
+#console-settings-model-source, #console-settings-model-status { width: auto; margin: $ds-space-0 $ds-space-1; }
 
-ConsoleSettingsModal.-conversation-settings-compact #console-settings-model-source,
-ConsoleSettingsModal.-conversation-settings-compact #console-settings-model-status { display: none; }
+ConsoleSettingsModal.-conversation-settings-compact #console-settings-model-source, ConsoleSettingsModal.-conversation-settings-compact #console-settings-model-status { display: none; }
 
 #console-settings-base-url { max-width: $ds-size-64; }
 
@@ -147,20 +139,13 @@ ConsoleSettingsModal.-conversation-settings-compact #console-settings-actions Bu
 
 #console-settings-model-discover { width: $ds-size-31; min-width: $ds-size-31; max-width: $ds-size-31; }
 
-#console-settings-readiness-panel,
-#console-settings-model-discover-scope,
-#console-settings-model-discover-status,
-#console-settings-readiness,
-#console-settings-generation-confirmation,
-#console-settings-generation-consent-copy,
-#console-settings-generation-test-status { width: $ds-width-full; min-width: $ds-size-0; height: auto; text-wrap: wrap; }
+#console-settings-readiness-panel, #console-settings-model-discover-scope, #console-settings-model-discover-status, #console-settings-readiness, #console-settings-generation-confirmation, #console-settings-generation-consent-copy, #console-settings-generation-test-status { width: $ds-width-full; min-width: $ds-size-0; height: auto; text-wrap: wrap; }
 
 .console-settings-view-tab { background: $ds-surface-raised; color: $ds-text-muted; }
 
 .console-settings-view-tab.console-settings-view-active { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold; }
 
-.console-settings-action-scope,
-.console-settings-disabled-reason { height: auto; min-height: $ds-size-1; content-align: right middle; }
+.console-settings-action-scope, .console-settings-disabled-reason { height: auto; min-height: $ds-size-1; content-align: right middle; }
 
 .console-settings-action-scope { color: $ds-text-muted; }
 
@@ -168,14 +153,11 @@ ConsoleSettingsModal.-conversation-settings-compact #console-settings-actions Bu
 
 .console-settings-disabled-reason { color: $ds-status-warning; text-style: bold; }
 
-#console-settings-cancel,
-#console-settings-save,
-#console-settings-save-default { width: auto; min-width: $ds-size-12; height: $ds-size-1; min-height: $ds-size-1; }
+#console-settings-cancel, #console-settings-save, #console-settings-save-default { width: auto; min-width: $ds-size-12; height: $ds-size-1; min-height: $ds-size-1; }
 
 #console-settings-save-default { min-width: $ds-size-29; }
 
-ConsoleSettingsModal.-conversation-settings-compact #console-settings-connection-actions,
-ConsoleSettingsModal.-conversation-settings-compact #console-settings-actions { layout: vertical; height: auto; align-horizontal: left; }
+ConsoleSettingsModal.-conversation-settings-compact #console-settings-connection-actions, ConsoleSettingsModal.-conversation-settings-compact #console-settings-actions { layout: vertical; height: auto; align-horizontal: left; }
 
 ConsoleSettingsModal.-conversation-settings-compact #console-settings-connection-actions > .console-settings-modal-label { display: none; }
 
@@ -228,9 +210,7 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 
 #console-run-log-actions { height: $ds-size-3; min-height: $ds-size-3; align-horizontal: right; margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0; }
 
-#console-system-prompt-clear,
-#console-system-prompt-cancel,
-#console-system-prompt-apply { width: $ds-size-12; min-width: $ds-size-12; height: $ds-size-3; min-height: $ds-size-3; }
+#console-system-prompt-clear, #console-system-prompt-cancel, #console-system-prompt-apply { width: $ds-size-12; min-width: $ds-size-12; height: $ds-size-3; min-height: $ds-size-3; }
 
 #console-workbench-header {
     /* The destination identity header is the visible Console header (ADR-015);
@@ -263,25 +243,15 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 
 #console-workbench-header.console-header-inline .workbench-header-status { width: auto; height: $ds-size-1; min-height: $ds-size-1; }
 
-#console-workbench-mode-strip,
-#console-workbench-command-strip { display: none; height: $ds-size-0; min-height: $ds-size-0; max-height: $ds-size-0; padding: $ds-space-0; margin: $ds-space-0; border: none; }
+#console-workbench-mode-strip, #console-workbench-command-strip { display: none; height: $ds-size-0; min-height: $ds-size-0; max-height: $ds-size-0; padding: $ds-space-0; margin: $ds-space-0; border: none; }
 
-#console-staged-context-tray,
-#console-session-context,
-#console-workspaces-context,
-#console-workspace-context,
-#console-run-inspector { width: $ds-width-fill; min-width: $ds-size-0; height: $ds-height-full; min-height: $ds-size-0; }
+#console-staged-context-tray, #console-session-context, #console-workspaces-context, #console-workspace-context, #console-run-inspector { width: $ds-width-fill; min-width: $ds-size-0; height: $ds-height-full; min-height: $ds-size-0; }
 
-#console-staged-context-tray,
-#console-session-context,
-#console-workspaces-context,
-#console-workspace-context { width: $ds-width-full; min-width: $ds-size-0; }
+#console-staged-context-tray, #console-session-context, #console-workspaces-context, #console-workspace-context { width: $ds-width-full; min-width: $ds-size-0; }
 
 #console-staged-context-tray { height: auto; min-height: $ds-size-0; }
 
-#console-session-context,
-#console-workspaces-context,
-#console-workspace-context { height: auto; min-height: $ds-size-0; background: $ds-surface-panel; color: $ds-text-primary; }
+#console-session-context, #console-workspaces-context, #console-workspace-context { height: auto; min-height: $ds-size-0; background: $ds-surface-panel; color: $ds-text-primary; }
 
 .console-conversation-browser-section-header { width: $ds-width-full; min-width: $ds-size-0; height: $ds-size-1; min-height: $ds-size-1; layout: horizontal; align: left middle; }
 
@@ -302,21 +272,13 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
    theme polarity. See TASK-31663 notes. */
 #console-inspector-rail-body { width: $ds-width-full; min-width: $ds-size-0; height: $ds-height-fill; min-height: $ds-size-0; padding: $ds-space-0; overflow-y: auto; overflow-x: hidden; scrollbar-size: 1 1; scrollbar-background: $ds-surface-panel; scrollbar-color: $ds-text-muted; scrollbar-color-hover: $ds-text-muted; scrollbar-color-active: $ds-action-focus; }
 
-#console-inspector-more,
-#console-inspector-more-body { width: $ds-width-full; min-width: $ds-size-0; height: auto; min-height: $ds-size-0; }
+#console-inspector-more, #console-inspector-more-body { width: $ds-width-full; min-width: $ds-size-0; height: auto; min-height: $ds-size-0; }
 
 #console-inspector-more-toggle { width: $ds-width-full; min-width: $ds-size-0; height: $ds-size-1; min-height: $ds-size-1; margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0; padding: $ds-space-0 $ds-space-1; text-align: left; }
 
-#console-staged-context-tray,
-#console-session-context,
-#console-workspaces-context,
-#console-workspace-context,
-#console-run-inspector { border: solid $ds-column-line; background: $ds-surface-panel; }
+#console-staged-context-tray, #console-session-context, #console-workspaces-context, #console-workspace-context, #console-run-inspector { border: solid $ds-column-line; background: $ds-surface-panel; }
 
-#console-staged-context-tray.console-frame-quiet,
-#console-session-context.console-frame-quiet,
-#console-workspaces-context.console-frame-quiet,
-#console-workspace-context.console-frame-quiet { border: none; background: $ds-surface-panel; }
+#console-staged-context-tray.console-frame-quiet, #console-session-context.console-frame-quiet, #console-workspaces-context.console-frame-quiet, #console-workspace-context.console-frame-quiet { border: none; background: $ds-surface-panel; }
 
 #console-run-inspector { width: $ds-width-full; min-width: $ds-size-0; height: auto; min-height: $ds-size-0; border: none; }
 
@@ -333,21 +295,15 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 .console-switcher-result:focus { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
 /* Keep focused search one row. */
-#console-switcher-query,
-#console-switcher-query:focus { height: $ds-size-1; min-height: $ds-size-1; max-height: $ds-size-1; border: none; outline: none; padding: $ds-space-0; }
+#console-switcher-query, #console-switcher-query:focus { height: $ds-size-1; min-height: $ds-size-1; max-height: $ds-size-1; border: none; outline: none; padding: $ds-space-0; }
 
-#console-switcher-query:focus,
-.console-switcher-mode-current,
-.console-switcher-result-candidate { background: $ds-focus-bg; color: $ds-focus-fg; }
+#console-switcher-query:focus, .console-switcher-mode-current, .console-switcher-result-candidate { background: $ds-focus-bg; color: $ds-focus-fg; }
 
 #console-switcher-query:focus { border-left: thick $ds-active-fg; text-style: bold; }
 
 #console-switcher-modal { border: tall $ds-grid-line; border-title-color: $ds-text-primary; background: $ds-surface-panel; color: $ds-text-primary; }
 
-#console-switcher-scope,
-#console-switcher-selected-detail,
-#console-switcher-page-status,
-#console-switcher-hints { color: $ds-text-muted; }
+#console-switcher-scope, #console-switcher-selected-detail, #console-switcher-page-status, #console-switcher-hints { color: $ds-text-muted; }
 
 .console-switcher-result-error { border-left: solid $ds-status-error; }
 
@@ -362,25 +318,13 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 
 #console-character-search { width: $ds-width-full; min-width: $ds-size-0; height: $ds-size-3; min-height: $ds-size-3; max-height: $ds-size-3; }
 
-.console-character-group,
-.console-character-row,
-.console-character-action,
-#console-character-query-handoff,
-#console-character-retry,
-#console-character-open-roleplay { width: $ds-width-full; min-width: $ds-size-0; height: $ds-size-1; min-height: $ds-size-1; max-height: $ds-size-1; padding: $ds-space-0; text-align: left; content-align: left middle; text-overflow: ellipsis; }
+.console-character-group, .console-character-row, .console-character-action, #console-character-query-handoff, #console-character-retry, #console-character-open-roleplay { width: $ds-width-full; min-width: $ds-size-0; height: $ds-size-1; min-height: $ds-size-1; max-height: $ds-size-1; padding: $ds-space-0; text-align: left; content-align: left middle; text-overflow: ellipsis; }
 
-.console-character-group:focus,
-.console-character-row:focus,
-.console-character-action:focus,
-#console-character-retry:focus,
-#console-character-open-roleplay:focus { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
+.console-character-group:focus, .console-character-row:focus, .console-character-action:focus, #console-character-retry:focus, #console-character-open-roleplay:focus { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
 #console-character-context .console-character-search-row { height: $ds-size-3; min-height: $ds-size-3; max-height: $ds-size-3; }
 
-.console-character-empty,
-#console-character-loading,
-#console-character-error,
-#console-character-unavailable-reason { width: $ds-width-full; min-width: $ds-size-0; height: $ds-size-1; min-height: $ds-size-1; text-overflow: ellipsis; }
+.console-character-empty, #console-character-loading, #console-character-error, #console-character-unavailable-reason { width: $ds-width-full; min-width: $ds-size-0; height: $ds-size-1; min-height: $ds-size-1; text-overflow: ellipsis; }
 
 #console-character-context .console-character-row.-opening { text-style: italic; }
 
@@ -418,8 +362,7 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
       3.68:1). The rail is 33 columns at
       120 and narrower; a column is affordable where two of three rows is
       not. */
-#console-inspector-rail-body:focus,
-#console-right-rail:focus { outline-left: thick $ds-active-fg; }
+#console-inspector-rail-body:focus, #console-right-rail:focus { outline-left: thick $ds-active-fg; }
 
 /* The COLLAPSED rail's handle -- the shipping default state, and before this
    rule focusing it changed nothing at all. RIGHT edge, measured not
@@ -434,8 +377,7 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 
 .console-model-section-value { width: $ds-width-fill; min-width: $ds-size-10; color: $ds-value-fg; }
 
-#console-model-section-temperature .console-model-section-value,
-#console-model-section-max-tokens .console-model-section-value { text-wrap: nowrap; }
+#console-model-section-temperature .console-model-section-value, #console-model-section-max-tokens .console-model-section-value { text-wrap: nowrap; }
 
 /* TASK-33005.3: #console-model-section-recovery always shows the readiness
    word; Not ready takes .conversation-attention-error, the readable error
@@ -452,8 +394,7 @@ ConsoleSettingsModal.-conversation-settings-compact Button.console-settings-conn
 
 .console-agent-section-status-stuck { color: $ds-status-warning; }
 
-.console-agent-section-status-error,
-.console-agent-section-status-cancelled { color: $ds-status-error-readable; }
+.console-agent-section-status-error, .console-agent-section-status-cancelled { color: $ds-status-error-readable; }
 
 .console-agent-section-steps { height: auto; color: $ds-text-muted; text-style: dim; }
 
@@ -619,9 +560,7 @@ Button.console-inspector-action:disabled { color: $ds-text-primary; text-opacity
 
 .-light-mode .console-assistant-turn { border-left: tall $ds-chat-assistant-accent-light; }
 
-.console-assistant-turn > .console-message-header,
-.console-assistant-activity-stack,
-.console-assistant-adjunct-stack { width: $ds-width-full; height: auto; min-height: $ds-size-0; }
+.console-assistant-turn > .console-message-header, .console-assistant-activity-stack, .console-assistant-adjunct-stack { width: $ds-width-full; height: auto; min-height: $ds-size-0; }
 
 .console-assistant-turn > .console-message-header { height: $ds-size-1; min-height: $ds-size-1; }
 
@@ -648,8 +587,7 @@ Button.console-inspector-action:disabled { color: $ds-text-primary; text-opacity
    tint on purpose -- which authority refused is carried by the WORD, never
    by colour -- and each widens the standard nine-cell column to fit that
    word, the same way the proprietary-thinking state below already does. */
-.console-activity-status-denied,
-.console-activity-status-blocked_off { background: $ds-status-blocked 16%; color: $ds-text-primary; width: $ds-size-15; min-width: $ds-size-15; max-width: $ds-size-15; }
+.console-activity-status-denied, .console-activity-status-blocked_off { background: $ds-status-blocked 16%; color: $ds-text-primary; width: $ds-size-15; min-width: $ds-size-15; max-width: $ds-size-15; }
 
 .console-activity-status-blocked_kill_switch { background: $ds-status-blocked 16%; color: $ds-text-primary; width: $ds-size-23; min-width: $ds-size-23; max-width: $ds-size-23; }
 
@@ -659,8 +597,7 @@ Button.console-inspector-action:disabled { color: $ds-text-primary; text-opacity
 
 .console-activity-status-live { background: $ds-status-running 12%; color: $ds-text-primary; }
 
-.console-activity-status-stopped,
-.console-activity-status-unavailable { background: $ds-status-warning 12%; color: $ds-text-primary; }
+.console-activity-status-stopped, .console-activity-status-unavailable { background: $ds-status-warning 12%; color: $ds-text-primary; }
 
 /* The proprietary-thinking state is the only status longer than the
    standard nine-cell column. Preserve its literal non-color cue instead of
@@ -674,8 +611,7 @@ Button.console-inspector-action:disabled { color: $ds-text-primary; text-opacity
 
 .console-activity-header-selected { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold; }
 
-.console-activity-header:focus > .console-activity-status,
-.console-activity-header-selected > .console-activity-status { background: $ds-surface-panel; color: $ds-text-primary; text-style: bold underline; }
+.console-activity-header:focus > .console-activity-status, .console-activity-header-selected > .console-activity-status { background: $ds-surface-panel; color: $ds-text-primary; text-style: bold underline; }
 
 .console-activity-disclosure-selected > .console-activity-action-stack { background: $ds-focus-bg; color: $ds-focus-fg; }
 
@@ -699,9 +635,7 @@ ChatScreen.-focus #console-workbench-header { display: none; }
 
 .console-action-disabled { border: none; height: $ds-size-1; min-height: $ds-size-1; background: $ds-surface-panel; color: $ds-text-disabled; text-style: none; }
 
-.console-action-disabled:hover,
-.console-action-disabled:focus,
-.console-action-disabled:hover:focus { border: none; background: $ds-surface-panel; color: $ds-text-disabled; text-style: none; outline: none; }
+.console-action-disabled:hover, .console-action-disabled:focus, .console-action-disabled:hover:focus { border: none; background: $ds-surface-panel; color: $ds-text-disabled; text-style: none; outline: none; }
 
 .console-staged-context-header { height: auto; min-height: $ds-size-1; }
 #console-staged-context-title { width: $ds-width-fill; height: $ds-size-1; min-height: $ds-size-1; text-style: bold; }
