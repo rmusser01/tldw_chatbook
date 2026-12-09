@@ -1,34 +1,102 @@
 """Kanban board view-models (TASK-18934, ADR-237).
 
 Pure logic, no Textual and no store imports: adapted from backlog-md-py's
-``tui/models.py`` (filtering, refresh-stable selection) with the
-markdown-project fields (file paths, orchestration queue, run history)
-replaced by kanban card fields. The screen's snapshot loader is the only
-code that maps store rows onto these models.
+``tui/models.py`` (filtering, refresh-stable selection) with unified
+local-store and backlog-md view-model fields. Source adapters are the only
+code that maps backend rows/files onto these models.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from typing import Literal
+
+
+@dataclass(frozen=True)
+class BoardRef:
+    """Canonical reference to a Kanban board from any source."""
+
+    board_key: str
+    source_kind: Literal["local", "backlog_md"]
+    name: str
+    read_only: bool = False
+    origin: Literal["local_db", "config", "workspace"] = "local_db"
+    project_root: str | None = None
+
+
+@dataclass(frozen=True)
+class BoardCapabilities:
+    """Feature and mutation capabilities supported by a board snapshot."""
+
+    can_manage_columns: bool = True
+    can_edit_due_date: bool = True
+    can_edit_assignees: bool = False
+    can_edit_milestone: bool = False
+    can_reorder_cards: bool = True
+    can_delete_cards: bool = True
+    can_add_checklist_items: bool = True
+    read_only: bool = False
+
+    @classmethod
+    def local_default(cls) -> BoardCapabilities:
+        """Return default capabilities for a writable local SQLite board."""
+        return cls()
+
+    @classmethod
+    def backlog_md(cls, *, read_only: bool = False) -> BoardCapabilities:
+        """Return capabilities for a Backlog.md board."""
+        return cls(
+            can_manage_columns=False,
+            can_edit_due_date=False,
+            can_edit_assignees=not read_only,
+            can_edit_milestone=not read_only,
+            can_reorder_cards=not read_only,
+            can_delete_cards=False,
+            can_add_checklist_items=not read_only,
+            read_only=read_only,
+        )
+
+
+@dataclass(frozen=True)
+class ChecklistItemView:
+    """One checklist / acceptance-criteria / DoD item on a card."""
+
+    checklist_id: str
+    checklist_name: str
+    item_id: str
+    text: str
+    checked: bool
 
 
 @dataclass(frozen=True)
 class CardView:
     """One kanban card as the board renders it."""
 
-    id: int
-    list_id: int
+    id: str
+    list_id: int | str
     title: str
     status: str
     description: str = ""
     priority: str | None = None
     due_date: str | None = None
+    labels: tuple[str, ...] = ()
+    assignees: tuple[str, ...] = ()
+    milestone: str | None = None
+    checklists: tuple[ChecklistItemView, ...] = ()
+    checklist_done: int = 0
+    checklist_total: int = 0
+    position: float = 0.0
     updated_at: str | None = None
+    source_path: str | None = None
+    details_loaded: bool = True
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "id", str(self.id))
 
     @property
     def display_id(self) -> str:
-        return f"#{self.id}"
+        return f"#{self.id}" if self.id.isdigit() else self.id
 
 
 @dataclass(frozen=True)
@@ -45,42 +113,79 @@ class BoardSnapshot:
     statuses: tuple[str, ...]
     columns: Mapping[str, tuple[CardView, ...]]
     list_ids: Mapping[str, int] = field(default_factory=dict)
+    board_ref: BoardRef | None = None
+    column_ids: Mapping[str, str] = field(default_factory=dict)
+    available_labels: tuple[str, ...] = ()
+    available_priorities: tuple[str, ...] = ("low", "medium", "high", "urgent")
+    capabilities: BoardCapabilities = field(
+        default_factory=BoardCapabilities.local_default
+    )
+    parse_warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class FilterState:
-    """The board's free-text filter (the only filter v1 ships)."""
+    """The board's active filters (text search, exact priority, exact label)."""
 
     text: str = ""
+    priority: str = ""
+    label: str = ""
 
 
 @dataclass(frozen=True)
 class SelectionState:
     """The board's cursor: which card, in which column, at which row."""
 
-    card_id: int | None = None
+    card_id: str | None = None
     status: str | None = None
     row: int = 0
 
+    def __post_init__(self) -> None:
+        if self.card_id is not None:
+            object.__setattr__(self, "card_id", str(self.card_id))
+
 
 def filter_snapshot(snapshot: BoardSnapshot, filters: FilterState) -> BoardSnapshot:
-    """Return ``snapshot`` with each column narrowed by the text filter."""
+    """Return ``snapshot`` with each column narrowed by active filters."""
     needle = filters.text.strip().casefold()
-    if not needle:
+    priority = filters.priority.strip().casefold()
+    label = filters.label.strip().casefold()
+    if not needle and not priority and not label:
         return snapshot
     columns = {
-        status: tuple(card for card in cards if _matches(card, needle))
+        status: tuple(
+            card
+            for card in cards
+            if _matches(card, needle=needle, priority=priority, label=label)
+        )
         for status, cards in snapshot.columns.items()
     }
     return replace(snapshot, columns=columns)
 
 
-def _matches(card: CardView, needle: str) -> bool:
-    return any(
-        needle in value.casefold()
-        for value in (str(card.id), card.title, card.description)
-        if value
+def _matches(
+    card: CardView,
+    *,
+    needle: str,
+    priority: str,
+    label: str,
+) -> bool:
+    if priority and (card.priority or "").casefold() != priority:
+        return False
+    if label and not any(item.casefold() == label for item in card.labels):
+        return False
+    if not needle:
+        return True
+    haystacks = (
+        card.id,
+        card.display_id,
+        card.title,
+        card.description,
+        card.milestone,
+        *card.labels,
+        *card.assignees,
     )
+    return any(needle in value.casefold() for value in haystacks if value)
 
 
 def select_after_refresh(
@@ -103,7 +208,9 @@ def select_after_refresh(
         cards = current.columns[old_selection.status]
         if cards:
             row = _bounded_row(old_selection.row, len(cards))
-            return SelectionState(card_id=cards[row].id, status=old_selection.status, row=row)
+            return SelectionState(
+                card_id=cards[row].id, status=old_selection.status, row=row
+            )
 
     if old_selection.status in previous.statuses:
         start = previous.statuses.index(old_selection.status)
@@ -124,11 +231,12 @@ def select_after_refresh(
 
 
 def _find_card_selection(
-    snapshot: BoardSnapshot, card_id: int
+    snapshot: BoardSnapshot, card_id: str | int
 ) -> SelectionState | None:
+    target = str(card_id)
     for status in snapshot.statuses:
         for row, card in enumerate(snapshot.columns.get(status, ())):
-            if card.id == card_id:
+            if card.id == target:
                 return SelectionState(card_id=card.id, status=status, row=row)
     return None
 

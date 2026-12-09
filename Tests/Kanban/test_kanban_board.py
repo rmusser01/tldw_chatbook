@@ -17,8 +17,11 @@ from textual.widgets import Input
 from Tests.private_profile import private_profile_test
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from tldw_chatbook.UI.Kanban.board_models import (
+    BoardCapabilities,
+    BoardRef,
     BoardSnapshot,
     CardView,
+    ChecklistItemView,
     FilterState,
     SelectionState,
     filter_snapshot,
@@ -74,7 +77,7 @@ async def test_default_snapshot_only_loads_the_selected_boards_children(
     assert (summary["list_count"], summary["card_count"]) == (1, 1)
 
 
-def _card(card_id: str, title: str = "Card", description: str = "") -> CardView:
+def _card(card_id: int | str, title: str = "Card", description: str = "") -> CardView:
     return CardView(
         id=card_id, list_id=0, title=title, status="", description=description
     )
@@ -122,6 +125,150 @@ class TestFilterSnapshot:
         visible = filter_snapshot(snapshot, FilterState())
 
         assert visible.columns == snapshot.columns
+
+    def test_filter_snapshot_narrows_by_priority_label_assignee_milestone_and_display_id(
+        self,
+    ) -> None:
+        c1 = CardView(
+            id="TASK-1",
+            list_id="To Do",
+            title="Auth fix",
+            status="To Do",
+            priority="High",
+            labels=("Security", "Backend"),
+            assignees=("@alice",),
+            milestone="v1.2",
+        )
+        c2 = CardView(
+            id=42,
+            list_id=1,
+            title="Docs",
+            status="To Do",
+            priority="low",
+            labels=("docs",),
+        )
+        snap = _snapshot({"To Do": (c1, c2)})
+
+        by_prio = filter_snapshot(snap, FilterState(priority="high"))
+        assert [c.id for c in by_prio.columns["To Do"]] == ["TASK-1"]
+
+        by_label = filter_snapshot(snap, FilterState(label="DOCS"))
+        assert [c.id for c in by_label.columns["To Do"]] == ["42"]
+
+        by_assignee = filter_snapshot(snap, FilterState(text="@ALICE"))
+        assert [c.id for c in by_assignee.columns["To Do"]] == ["TASK-1"]
+
+        by_milestone = filter_snapshot(snap, FilterState(text="V1.2"))
+        assert [c.id for c in by_milestone.columns["To Do"]] == ["TASK-1"]
+
+        by_display_id = filter_snapshot(snap, FilterState(text="#42"))
+        assert [c.id for c in by_display_id.columns["To Do"]] == ["42"]
+
+        combined = filter_snapshot(
+            snap, FilterState(text="auth", priority="high", label="backend")
+        )
+        assert [c.id for c in combined.columns["To Do"]] == ["TASK-1"]
+
+        mismatch = filter_snapshot(
+            snap, FilterState(text="auth", priority="low")
+        )
+        assert mismatch.columns["To Do"] == ()
+
+
+class TestViewModels:
+    def test_card_view_normalizes_int_and_string_ids(self) -> None:
+        local_card = CardView(id=42, list_id=1, title="Local", status="To Do")
+        md_card = CardView(id="TASK-38697", list_id="To Do", title="MD", status="To Do")
+        assert local_card.id == "42"
+        assert local_card.display_id == "#42"
+        assert md_card.id == "TASK-38697"
+        assert md_card.display_id == "TASK-38697"
+
+    def test_selection_state_normalizes_non_none_card_id_to_str(self) -> None:
+        sel = SelectionState(card_id=42, status="To Do", row=0)
+        assert sel.card_id == "42"
+        empty = SelectionState()
+        assert empty.card_id is None
+
+    def test_board_capabilities_local_default_vs_backlog_md(self) -> None:
+        local_caps = BoardCapabilities.local_default()
+        assert local_caps.can_manage_columns is True
+        assert local_caps.can_edit_due_date is True
+        assert local_caps.can_edit_assignees is False
+        assert local_caps.can_edit_milestone is False
+        assert local_caps.can_reorder_cards is True
+        assert local_caps.can_delete_cards is True
+        assert local_caps.can_add_checklist_items is True
+        assert local_caps.read_only is False
+
+        md_rw = BoardCapabilities.backlog_md()
+        assert md_rw.can_manage_columns is False
+        assert md_rw.can_edit_due_date is False
+        assert md_rw.can_edit_assignees is True
+        assert md_rw.can_edit_milestone is True
+        assert md_rw.can_reorder_cards is True
+        assert md_rw.can_delete_cards is False
+        assert md_rw.can_add_checklist_items is True
+        assert md_rw.read_only is False
+
+        md_ro = BoardCapabilities.backlog_md(read_only=True)
+        assert md_ro.can_manage_columns is False
+        assert md_ro.can_edit_due_date is False
+        assert md_ro.can_edit_assignees is False
+        assert md_ro.can_edit_milestone is False
+        assert md_ro.can_reorder_cards is False
+        assert md_ro.can_delete_cards is False
+        assert md_ro.can_add_checklist_items is False
+        assert md_ro.read_only is True
+
+    def test_board_ref_checklist_item_and_snapshot_defaults(self) -> None:
+        ref = BoardRef(board_key="local:1", source_kind="local", name="Personal")
+        assert ref.read_only is False
+        assert ref.origin == "local_db"
+        assert ref.project_root is None
+
+        item = ChecklistItemView(
+            checklist_id="AC",
+            checklist_name="Acceptance Criteria",
+            item_id="#1",
+            text="Works",
+            checked=True,
+        )
+        card = CardView(
+            id="TASK-1",
+            list_id="To Do",
+            title="Test",
+            status="To Do",
+            checklists=(item,),
+            checklist_done=1,
+            checklist_total=1,
+            position=1.5,
+            source_path="backlog/tasks/task-1.md",
+            details_loaded=False,
+        )
+        snap = BoardSnapshot(
+            board_id=None,
+            board_name="Repo",
+            statuses=("To Do",),
+            columns={"To Do": (card,)},
+            board_ref=ref,
+        )
+        assert snap.column_ids == {}
+        assert snap.available_labels == ()
+        assert snap.available_priorities == ("low", "medium", "high", "urgent")
+        assert snap.capabilities == BoardCapabilities.local_default()
+        assert snap.parse_warnings == ()
+
+    def test_kanban_nav_context_constants_exist(self) -> None:
+        from tldw_chatbook.Constants import (
+            KANBAN_NAV_CONTEXT_BOARD_KEY,
+            KANBAN_NAV_CONTEXT_CARD_ID,
+            KANBAN_NAV_CONTEXT_COLUMN,
+        )
+
+        assert KANBAN_NAV_CONTEXT_BOARD_KEY == "kanban_board_key"
+        assert KANBAN_NAV_CONTEXT_COLUMN == "kanban_column"
+        assert KANBAN_NAV_CONTEXT_CARD_ID == "kanban_card_id"
 
 
 class TestSelectAfterRefresh:
@@ -286,18 +433,18 @@ async def test_board_screen_renders_columns_and_navigates_by_keyboard(
         assert len(columns) == 3
 
         # Selection starts on the first card of the first column.
-        assert screen.selection.card_id == 1
+        assert screen.selection.card_id == "1"
 
         screen.action_cursor_down()
         await pilot.pause()
-        assert screen.selection.card_id == 2
+        assert screen.selection.card_id == "2"
 
         # "Doing" is empty: moving right skips it to "Done".
         screen.action_cursor_right()
         await pilot.pause()
         await pilot.pause()
         assert screen.selection.status == "Done"
-        assert screen.selection.card_id == 3
+        assert screen.selection.card_id == "3"
 
         inspector_text = str(
             app.query_one("#kanban-card-inspector-text", Static).renderable
@@ -356,7 +503,7 @@ async def test_board_screen_moves_card_to_adjacent_column_via_store(
             await pilot.pause(0.05)
         # Swap in the recording service for the mutation path.
         screen.app_instance.local_kanban_service = service
-        assert screen.selection.card_id == 1
+        assert screen.selection.card_id == "1"
 
         screen.action_move_card_right()
         await pilot.pause(0.2)
@@ -506,7 +653,7 @@ async def test_real_store_columns_keep_cards_when_names_and_suffixes_collide(tmp
     assert len(snapshot.statuses) == len(stored_lists)
     assert list(snapshot.list_ids.values()) == [column["id"] for column in stored_lists]
     assert [snapshot.columns[label][0].id for label in snapshot.statuses] == [
-        card["id"] for card in stored_cards
+        str(card["id"]) for card in stored_cards
     ]
     # A generated label cannot take a literal name owned by a later list.
     assert snapshot.list_ids["Done (2)"] == stored_lists[2]["id"]
@@ -628,7 +775,7 @@ async def test_overflow_arrows_navigate_without_stealing_input_keys(request):
         screen = app.screen
         await screen.workers.wait_for_complete()
         await pilot.press("right")
-        assert screen.selection.card_id == 2
+        assert screen.selection.card_id == "2"
         search = screen.query_one(Input)
         search.focus()
         search.value = "abcdef"
@@ -685,9 +832,9 @@ async def test_focused_inspector_scrolls_to_last_description_line(request):
         assert inspector.scroll_y > 0
         assert inspector.scroll_y == inspector.max_scroll_y
         await pilot.press("up")
-        assert screen.selection.card_id == 1
+        assert screen.selection.card_id == "1"
         await pilot.press("escape", "down")
-        assert screen.selection.card_id == 2
+        assert screen.selection.card_id == "2"
 
 
 @pytest.mark.asyncio

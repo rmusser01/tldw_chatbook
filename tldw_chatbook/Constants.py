@@ -86,6 +86,11 @@ WATCHLISTS_SECTION_RUNS = "runs"
 MEDIA_NAV_CONTEXT_BROWSE_SUBVIEW = "browse_subview"
 MEDIA_BROWSE_SUBVIEW_READ_IT_LATER = "read-it-later"
 
+# Kanban navigation-context contract keys.
+KANBAN_NAV_CONTEXT_BOARD_KEY = "kanban_board_key"
+KANBAN_NAV_CONTEXT_COLUMN = "kanban_column"
+KANBAN_NAV_CONTEXT_CARD_ID = "kanban_card_id"
+
 ALL_TABS = [
     TAB_CHAT,
     TAB_CCP,
