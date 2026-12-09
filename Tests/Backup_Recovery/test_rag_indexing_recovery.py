@@ -139,6 +139,9 @@ def test_indexing_catalog_from_before_the_embedding_cache_is_accepted(tmp_path):
     owner = RAGIndexingDB(path)
     with owner.connection() as connection:
         connection.execute("DROP TABLE embedding_cache")
+        # Such an index also predates projection_items and schema 1 (20f8c20934).
+        connection.execute("DROP TABLE projection_items")
+        connection.execute("PRAGMA user_version = 0")
     owner.close()
     assert recovery_adapters()[0].validate(path) == ()
 

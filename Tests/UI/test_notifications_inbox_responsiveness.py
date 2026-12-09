@@ -24,6 +24,12 @@ async def until(predicate):
             await asyncio.sleep(0.01)
 
 
+async def press(screen, selector):
+    """Press the control now under `selector`; a recompose can briefly remove it."""
+    await until(lambda: bool(screen.query(selector)))
+    screen.query_one(selector, Button).press()
+
+
 @asynccontextmanager
 async def inbox(tmp_path):
     app = _build_test_app()
@@ -36,7 +42,19 @@ async def inbox(tmp_path):
         async with host.run_test(size=(180, 50)) as pilot:
             screen = host.screen_stack[-1]
             await until(lambda: bool(screen.query("#wl-tab-notifications")))
-            screen.query_one("#wl-tab-notifications", Button).press()
+            # A press can be lost: the 12-07 nightly and 4 of 7 local runs
+            # timed out here, and the one captured showed the section still
+            # "items", the tab strip rebuilt and no inbox load started. Press
+            # the current tab until the section switches.
+            try:
+                async with asyncio.timeout(15):
+                    while screen.active_section != "notifications":
+                        await press(screen, "#wl-tab-notifications")
+                        await pilot.pause()
+            except TimeoutError:
+                raise AssertionError(
+                    f"tab presses never switched the section ({screen.active_section!r})"
+                ) from None
             await until(lambda: len(screen._loaded_notifications) == 1)
             await pilot.pause()
             yield app, screen, store, row, pilot
@@ -151,7 +169,7 @@ async def test_each_admitted_inbox_mutation_refreshes_after_its_native_commit(
         second = store.insert(
             category="research", title="Second", message="Later action"
         )
-        screen.query_one("#notifications-refresh-button", Button).press()
+        await press(screen, "#notifications-refresh-button")
         await until(lambda: len(screen._loaded_notifications) == 2)
         await until(
             lambda: bool(screen.query("#notifications-table"))
@@ -182,6 +200,9 @@ async def test_each_admitted_inbox_mutation_refreshes_after_its_native_commit(
         )
 
         async def activate(row):
+            # The pane recomposes on every reload and selection, so the button
+            # can be briefly absent (NoMatches, 12-07 local runs).
+            await until(lambda: bool(screen.query(selector)))
             pane = screen.query_one("#watchlists-notifications-pane", NotificationsPane)
             old_button = pane.query_one(selector, Button)
             pane.select_notification_by_id(str(row["id"]))
@@ -275,8 +296,7 @@ async def test_inbox_read_hold_leaves_ui_loop_responsive(
         monkeypatch.setattr(store, "_normalize_row", normalize)
         beat = asyncio.create_task(progress_during_hold(entered, release))
         try:
-            pane = screen.query_one("#watchlists-notifications-pane", NotificationsPane)
-            pane.query_one("#notifications-refresh-button", Button).press()
+            await press(screen, "#notifications-refresh-button")
             assert await beat >= 3, "UI loop made no progress during inbox read"
             await until(
                 lambda: not any(
@@ -304,8 +324,7 @@ async def test_inbox_corrupt_store_reports_load_failure(request, tmp_path):
         feedback = []
         app.notify = lambda message, **kwargs: feedback.append((message, kwargs))
         try:
-            pane = screen.query_one("#watchlists-notifications-pane", NotificationsPane)
-            pane.query_one("#notifications-refresh-button", Button).press()
+            await press(screen, "#notifications-refresh-button")
             await until(lambda: bool(feedback))
             assert feedback == [
                 ("Failed to load local notifications.", {"severity": "error"})
