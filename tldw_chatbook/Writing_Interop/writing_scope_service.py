@@ -57,7 +57,8 @@ def is_async_callable(candidate: Any) -> bool:
     """True when calling ``candidate`` returns an awaitable by contract."""
     if inspect.iscoroutinefunction(candidate):
         return True
-    return callable(candidate) and inspect.iscoroutinefunction(candidate.__call__)
+    call = getattr(candidate, "__call__", None)
+    return call is not None and inspect.iscoroutinefunction(call)
 
 
 _BACKEND_EXECUTOR: ThreadPoolExecutor | None = None
@@ -326,6 +327,9 @@ class WritingScopeService:
                         "list_versions" if action == "list" else f"{action}_version"
                     )
                     if not callable(getattr(service, version_method, None)):
+                        reason = REASON_VERSION_HISTORY
+                elif action in {"create_version", "restore_version"}:
+                    if not callable(getattr(service, action, None)):
                         reason = REASON_VERSION_HISTORY
         elif self.local_service is None:
             reason = "Local writing service is not configured."

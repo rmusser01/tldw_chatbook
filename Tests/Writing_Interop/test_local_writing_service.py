@@ -681,3 +681,42 @@ def test_local_writing_service_memory_mode_serves_multiple_threads(tmp_path):
         assert len(service.list_projects()) == 4
     finally:
         service.close()
+
+
+def test_local_writing_service_rejects_cross_project_and_invalid_reparenting(tmp_path):
+    service = LocalWritingService(tmp_path / "writing.db")
+    try:
+        proj_a = service.create_project(title="Project A")
+        proj_b = service.create_project(title="Project B")
+        ms_a = service.create_manuscript(project_id=proj_a["id"], title="MS A")
+        ms_b = service.create_manuscript(project_id=proj_b["id"], title="MS B")
+        chap_a = service.create_chapter(
+            project_id=proj_a["id"], manuscript_id=ms_a["id"], title="Ch A"
+        )
+        chap_b = service.create_chapter(
+            project_id=proj_b["id"], manuscript_id=ms_b["id"], title="Ch B"
+        )
+        scene_a = service.create_scene(chapter_id=chap_a["id"], title="Sc A")
+
+        with pytest.raises(ValueError, match="does not belong to this writing project"):
+            service.update_chapter(chap_a["id"], manuscript_id=ms_b["id"])
+
+        with pytest.raises(ValueError, match="does not belong to this writing project"):
+            service.update_scene(
+                scene_a["id"], chapter_id=chap_b["id"], manuscript_id=None
+            )
+
+        with pytest.raises(ValueError, match="does not belong to this writing project"):
+            service.update_scene(
+                scene_a["id"], chapter_id=None, manuscript_id=ms_b["id"]
+            )
+
+        with pytest.raises(ValueError, match="exactly one chapter or manuscript"):
+            service.update_scene(
+                scene_a["id"], chapter_id=chap_a["id"], manuscript_id=ms_a["id"]
+            )
+
+        with pytest.raises(ValueError, match="exactly one chapter or manuscript"):
+            service.update_scene(scene_a["id"], chapter_id=None, manuscript_id=None)
+    finally:
+        service.close()
