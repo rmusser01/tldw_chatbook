@@ -109,7 +109,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-20: re-measured after rebasing onto dev d85e90bc9e (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 1564 -> 1568.
     # 2026-12-03, TASK-43755 (owner rule: raise by the change's own lines):
     # 1568 -> 1571 (+3), a send the tools check outlasts says so by name.
-    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1571,
+    # 2026-12-07, TASK-33621.4 / TASK-33620.1 (PR #3739 rebased onto dev 6c52973283):
+    # 1571 -> 1578 (+7), exact measurement.
+    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1578,
     # 2026-11-05, rebased onto dev 29592ecc9b: 1314 -> 1330 (polish-1b's
     # own +16; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 1314 -> 1330 (polish-1b's
@@ -148,7 +150,16 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-23, PR #3517's port onto dev b31e3e9241 (round 24; owner decision
     # 2026-10-04, expand limits): dev measures 2,884, plus this branch's
     # +31, exact: 2,915.
-    "tldw_chatbook/Chat/console_display_state.py": 2915,
+    # 2026-11-21, TASK-33620.1 AC#3 (owner rule: raise by the change's own
+    # lines): 2884 -> 2886 (+2), Send's "Held" label (owner decision 2026-11-20).
+    # 2026-11-24 rebase onto dev 9fa2bf1b1d: dev's 2,915 plus this branch's +2, exact.
+    # 2026-11-22, same task and rule: 2886 -> 2894 (+8), the Held Send's tooltip
+    # says how to resume, and its reason names the stop over other blockers.
+    # 2026-11-24 rebase onto dev 9fa2bf1b1d: exact measurement.
+    # 2026-11-22, TASK-33621.4 (same rule): 2894 -> 2895 (+1), the Inspect
+    # field carries the forecast note ("May pause to compact" / "won't fit").
+    # 2026-11-24 rebase onto dev 9fa2bf1b1d: exact measurement.
+    "tldw_chatbook/Chat/console_display_state.py": 2926,
     "tldw_chatbook/Widgets/Console/console_selection.py": 379,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 244 -> 257 (+13), TASK-38585 renders labels literally, not as markup.
@@ -561,7 +572,9 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): TASK-34100.5.3.2.2 +31
     # (code review I1, 2026-11-28): the phone's refused-drafts extension of
     # that predicate and its row rule; 22,350 + 31 = 22,381, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22381,
+    # 2026-12-08, TASK-33620.1.10 (PR #3739 rebased onto dev 4308b60ca6):
+    # +27, a raw command anchors past unsaved System rows -> 22,408.
+    "tldw_chatbook/Chat/console_chat_store.py": 22408,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1566,7 +1579,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-43746/43748 (owner rule: raise by the change's own
     # lines): 4000 -> 4007 (+7). A Send's draft mirror records the visible
     # revision, and a chat closed before preparation refuses as closed.
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4007,
+    # 2026-12-07, TASK-33620.1 (PR #3739 rebased onto dev 6c52973283):
+    # 4007 -> 4008 (+1), exact measurement.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4008,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1641,7 +1656,14 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-23, PR #3517's port onto dev b31e3e9241 (round 24; owner decision
     # 2026-10-04, expand limits): dev measures 7,208, plus this branch's
     # +35, exact: 7,243.
-    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7243,
+    # 2026-11-22, TASK-33620.1 (owner rule: raise by the change's own lines):
+    # 7213 -> 7214, a Held Send's tooltip and setup link follow the stop (+6
+    # lines over dev's 7208, 5 of them inside the row's existing headroom).
+    # 2026-11-24 rebase onto dev 9fa2bf1b1d: exact measurement.
+    # 2026-11-23, TASK-33620.1 (owner rule: raise by the change's own lines):
+    # 7214 -> 7217 (+3), the stop holds raw CLI drafts too (owner decision).
+    # 2026-11-24 rebase onto dev 9fa2bf1b1d: exact measurement.
+    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7253,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
     # PR3312 integration: explicit user size waiver; measured 2026-11-01.

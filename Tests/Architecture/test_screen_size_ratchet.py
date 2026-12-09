@@ -417,7 +417,9 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     # exact measurement; the visible send holds for the tools check.
     # 2026-12-04, TASK-43755 review round 4 (growth only): 24665 -> 24682 (+17),
     # exact measurement; the hold moved into the raw-CLI branch.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24682, 744),
+    # 2026-12-07, TASK-33621.4 / TASK-33620.1 (PR #3739 rebased onto dev 6c52973283):
+    # 24682 -> 24686 (+4), exact measurement.
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24686, 744),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.
