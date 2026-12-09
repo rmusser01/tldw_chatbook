@@ -245,6 +245,17 @@ MEDIA_UNPREFIXED_STATE_FIELDS: frozenset[str] = frozenset(
     {"selected_media_id", "review_done_map_cache"}
 )
 
+#: Retained focusable Media chrome controls outside ``LibraryMediaResults`` that
+#: can receive Textual's ``_reset_focus`` when results recompose prunes a row.
+MEDIA_RETAINED_CHROME_RESET_IDS: frozenset[str] = frozenset(
+    {
+        "library-media-filter",
+        "library-media-filter-clear",
+        "library-media-scope-clear",
+        "library-media-review-sets",
+    }
+)
+
 
 def media_state_shim_attr(field_name: str) -> str:
     """The original ``LibraryScreen`` attribute name for a state field.

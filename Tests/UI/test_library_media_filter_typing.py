@@ -532,3 +532,46 @@ async def test_zero_result_reset_at_compact_width_reopens_items_stage():
         await _settled(screen, pilot, "zzz-no-match")
         assert not screen._media_state.reader_session.loaded_id
         assert screen._media_state.reader_layout.items_open is True
+
+
+@pytest.mark.parametrize("query", ["", "P"], ids=["empty-filter", "active-filter"])
+async def test_reset_focus_onto_retained_filter_does_not_disarm_pending_entry_focus(
+    query: str,
+):
+    """Pruning a focused row during pending Media entry must not disarm on chrome reset."""
+    host, _app, _service = _host()
+    async with host.run_test(size=(160, 44)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_row_1(screen, pilot)
+        await _settled(screen, pilot, "")
+        if query:
+            await pilot.click("#library-media-filter")
+            await pilot.press(*query)
+            await _settled(screen, pilot, query)
+            assert not screen.query_one("#library-media-filter-clear", Button).disabled
+        row0 = screen.query_one("#library-media-row-0")
+        row0.focus()
+        await pilot.pause()
+        assert screen.focused is row0
+
+        # Arm pending list-entry focus (same state as resident Media switch / return),
+        # then force a results recompose whose removal triggers Textual _reset_focus
+        # onto the retained filter bar (filter input or Clear filter button).
+        screen._arm_library_list_entry_focus()
+        assert screen._library_pending_list_entry_focus is True
+        assert screen._library_entry_row_landed is False
+
+        screen._media_controller._sync_library_media_browse_state(None)
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                screen.query_one("#library-media-row-0") is not row0
+                and screen.focused is screen.query_one("#library-media-row-0")
+            ),
+            message=lambda: f"focus did not land on rebuilt row 0: {screen.focused!r}",
+        )
+        assert screen.focused.id not in {
+            "library-media-filter",
+            "library-media-filter-clear",
+        }
