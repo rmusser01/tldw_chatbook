@@ -30,13 +30,9 @@ from ..tldw_api.skills_schemas import (
     render_skill_markdown,
     validate_supporting_file_path,
 )
-from .agent_models import ToolResult
+from .agent_models import PROPOSE_NEW_SKILL_TOOL_NAME, ToolResult
 from .mcp_tool_provider import MCPPendingCall
 from .run_context import current_run_actor, current_tool_call_id
-
-# Task 5 will swap this literal to importing PROPOSE_NEW_SKILL_TOOL_NAME from
-# agent_models once the runtime tool constant is registered there.
-PROPOSE_NEW_SKILL_TOOL_NAME_LITERAL = "propose_new_skill"
 
 MAX_PROPOSED_BODY_BYTES = 64 * 1024
 MAX_PROPOSED_SUPPORTING_FILES = 10
@@ -172,7 +168,7 @@ def _parse_new_skill_request(args: object) -> _ParsedNewSkillProposal:
     candidate_name = raw_name.strip().lower()
     if (
         candidate_name in _SHADOWED_BUILTIN_NAMES
-        or candidate_name == PROPOSE_NEW_SKILL_TOOL_NAME_LITERAL
+        or candidate_name == PROPOSE_NEW_SKILL_TOOL_NAME
     ):
         raise _SkillProposalValidationError(
             "shadows_builtin",
@@ -187,7 +183,7 @@ def _parse_new_skill_request(args: object) -> _ParsedNewSkillProposal:
         ) from exc
     if (
         normalized_name in _SHADOWED_BUILTIN_NAMES
-        or normalized_name == PROPOSE_NEW_SKILL_TOOL_NAME_LITERAL
+        or normalized_name == PROPOSE_NEW_SKILL_TOOL_NAME
     ):
         raise _SkillProposalValidationError(
             "shadows_builtin",
@@ -510,7 +506,7 @@ class NewSkillProposalGate:
         call_id: str,
     ) -> MCPPendingCall | None:
         """Validate a proposal and build one approve-once card, or record refusal."""
-        if name != PROPOSE_NEW_SKILL_TOOL_NAME_LITERAL:
+        if name != PROPOSE_NEW_SKILL_TOOL_NAME:
             return None
 
         actor = current_run_actor()
@@ -625,7 +621,7 @@ class NewSkillProposalGate:
                 key: value for key, value in self._stamps.items() if key[0] != run_id
             }
             for call in calls:
-                if getattr(call, "name", None) != PROPOSE_NEW_SKILL_TOOL_NAME_LITERAL:
+                if getattr(call, "name", None) != PROPOSE_NEW_SKILL_TOOL_NAME:
                     continue
                 call_id = getattr(call, "call_id", "") or ""
                 if not call_id:
@@ -757,5 +753,4 @@ __all__ = [
     "MAX_PROPOSED_SUPPORTING_FILES",
     "MAX_PROPOSED_TOTAL_BYTES",
     "NewSkillProposalGate",
-    "PROPOSE_NEW_SKILL_TOOL_NAME_LITERAL",
 ]
