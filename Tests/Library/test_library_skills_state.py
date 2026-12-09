@@ -547,3 +547,346 @@ def test_plugin_owned_editor_preserves_typed_owner_and_unknown_trust():
     standalone = build_skill_editor_state({"name": "normal"})
     assert not standalone.plugin_owned
     assert standalone.trust_status == "trusted"
+
+
+def test_editor_state_populates_supporting_file_contents_and_filters_non_str():
+    from types import MappingProxyType
+
+    import pytest
+
+    detail = {
+        "name": "demo",
+        "content": "---\nname: demo\ndescription: d\n---\nbody",
+        "supporting_files": {
+            "references/api.md": "# api\n",
+            "scripts/helper.py": "print('ok')\n",
+            123: "non-str-key",
+            "bad-val.txt": b"bytes-not-str",
+            "none-val.txt": None,
+        },
+        "bundle_files": [
+            {"path": "references/api.md", "size": 6, "is_text": True},
+            {"path": "scripts/helper.py", "size": 12, "is_text": True},
+            {"path": "assets/logo.png", "size": 2048, "is_text": False},
+        ],
+    }
+    state = build_skill_editor_state(detail)
+    assert isinstance(state.supporting_file_contents, MappingProxyType)
+    assert dict(state.supporting_file_contents) == {
+        "references/api.md": "# api\n",
+        "scripts/helper.py": "print('ok')\n",
+    }
+    with pytest.raises(TypeError):
+        state.supporting_file_contents["extra.md"] = "nope"  # type: ignore[index]
+
+    empty_state = build_skill_editor_state({"name": "empty", "supporting_files": None})
+    assert isinstance(empty_state.supporting_file_contents, MappingProxyType)
+    assert dict(empty_state.supporting_file_contents) == {}
+
+    malformed_state = build_skill_editor_state({"name": "bad", "supporting_files": ["not-a-dict"]})
+    assert dict(malformed_state.supporting_file_contents) == {}
+
+
+def test_build_supporting_file_draft_separates_text_and_binary():
+    from types import MappingProxyType
+
+    from tldw_chatbook.Library.library_skills_state import (
+        SkillSupportingFileDraft,
+        build_supporting_file_draft,
+    )
+
+    state = build_skill_editor_state(
+        {
+            "name": "demo",
+            "content": "body",
+            "supporting_files": {"references/api.md": "# api\n"},
+            "bundle_files": [
+                {"path": "references/api.md", "size": 6, "is_text": True},
+                {"path": "assets/logo.png", "size": 2048, "is_text": False},
+            ],
+        }
+    )
+    draft = build_supporting_file_draft(state)
+    assert isinstance(draft, SkillSupportingFileDraft)
+    assert isinstance(draft.baseline, MappingProxyType)
+    assert isinstance(draft.staged_contents, MappingProxyType)
+    assert dict(draft.baseline) == {"references/api.md": "# api\n"}
+    assert dict(draft.staged_contents) == {"references/api.md": "# api\n"}
+    assert draft.deleted_paths == frozenset()
+    assert draft.binary_files == (
+        SkillEditorSupportingFile(name="assets/logo.png", size=2048, is_text=False),
+    )
+    assert draft.selected_path == ""
+
+
+def test_stage_add_supporting_file_validates_and_checks_collisions():
+    import pytest
+
+    from tldw_chatbook.Library.library_skills_state import (
+        build_supporting_file_draft,
+        stage_add_supporting_file,
+        stage_remove_supporting_file,
+    )
+
+    state = build_skill_editor_state(
+        {
+            "name": "demo",
+            "content": "body",
+            "supporting_files": {"scripts/Tool.py": "print(1)\n"},
+            "bundle_files": [
+                {"path": "scripts/Tool.py", "size": 9, "is_text": True},
+                {"path": "assets/Logo.png", "size": 100, "is_text": False},
+            ],
+        }
+    )
+    draft = build_supporting_file_draft(state)
+
+    # Strips whitespace and sets selected_path
+    added = stage_add_supporting_file(draft, "  references/guide.md  ", "# Guide\n")
+    assert added.selected_path == "references/guide.md"
+    assert added.staged_contents["references/guide.md"] == "# Guide\n"
+    assert "references/guide.md" not in draft.staged_contents  # pure/immutable
+
+    # Rejects invalid paths and SKILL.md (any case)
+    for bad_path in ("", "../escape.txt", "/abs/path.txt", "a\\b.txt", "SKILL.md", "sub/skill.MD"):
+        with pytest.raises(ValueError):
+            stage_add_supporting_file(draft, bad_path, "x")
+
+    # Rejects NUL bytes
+    with pytest.raises(ValueError, match="NUL"):
+        stage_add_supporting_file(draft, "references/null.txt", "abc\x00def")
+
+    # Rejects case-folded duplicate against active text or binary files
+    with pytest.raises(ValueError):
+        stage_add_supporting_file(draft, "scripts/Tool.py", "dup")
+    with pytest.raises(ValueError):
+        stage_add_supporting_file(draft, "scripts/tool.py", "case-dup")
+    with pytest.raises(ValueError):
+        stage_add_supporting_file(draft, "assets/logo.png", "bin-case-dup")
+
+    # Deleting a baseline file then re-adding exact path un-deletes it;
+    # re-adding with different casing is rejected as colliding with the deleted baseline path.
+    removed = stage_remove_supporting_file(draft, "scripts/Tool.py")
+    assert "scripts/Tool.py" in removed.deleted_paths
+    with pytest.raises(ValueError):
+        stage_add_supporting_file(removed, "scripts/tool.py", "wrong-case")
+    restored = stage_add_supporting_file(removed, "scripts/Tool.py", "print(2)\n")
+    assert "scripts/Tool.py" not in restored.deleted_paths
+    assert restored.staged_contents["scripts/Tool.py"] == "print(2)\n"
+    assert restored.selected_path == "scripts/Tool.py"
+
+
+def test_stage_add_and_update_enforce_utf8_byte_and_count_limits(monkeypatch):
+    import pytest
+
+    from tldw_chatbook.Library import library_skills_state as state_mod
+    from tldw_chatbook.Library.library_skills_state import (
+        build_supporting_file_draft,
+        stage_add_supporting_file,
+        stage_update_supporting_file,
+    )
+
+    state = build_skill_editor_state(
+        {
+            "name": "demo",
+            "content": "body",
+            "supporting_files": {"a.txt": "hi"},
+            "bundle_files": [
+                {"path": "a.txt", "size": 2, "is_text": True},
+                {"path": "b.bin", "size": 10, "is_text": False},
+            ],
+        }
+    )
+    draft = build_supporting_file_draft(state)
+
+    # Multi-byte UTF-8 check: 4 chars * 3 bytes = 12 bytes
+    monkeypatch.setattr(state_mod, "MAX_SUPPORTING_FILE_BYTES", 10)
+    with pytest.raises(ValueError):
+        stage_add_supporting_file(draft, "u.txt", "\u2603" * 4)
+    with pytest.raises(ValueError):
+        stage_update_supporting_file(draft, "a.txt", "\u2603" * 4)
+
+    monkeypatch.setattr(state_mod, "MAX_SUPPORTING_FILE_BYTES", 100)
+    monkeypatch.setattr(state_mod, "MAX_SUPPORTING_FILES_TOTAL_BYTES", 15)
+    # 2 ("hi") + 10 (binary) + 4 ("abcd") = 16 > 15
+    with pytest.raises(ValueError):
+        stage_add_supporting_file(draft, "c.txt", "abcd")
+    # Updating a.txt to 6 bytes -> 6 + 10 = 16 > 15
+    with pytest.raises(ValueError):
+        stage_update_supporting_file(draft, "a.txt", "123456")
+
+    monkeypatch.setattr(state_mod, "MAX_SUPPORTING_FILES_TOTAL_BYTES", 1000)
+    monkeypatch.setattr(state_mod, "MAX_SUPPORTING_FILES_COUNT", 2)
+    # Currently 1 text + 1 binary = 2 -> adding another exceeds 2
+    with pytest.raises(ValueError):
+        stage_add_supporting_file(draft, "c.txt", "ok")
+
+
+def test_stage_update_remove_select_and_delta_transitions():
+    import pytest
+
+    from tldw_chatbook.Library.library_skills_state import (
+        build_supporting_file_draft,
+        stage_add_supporting_file,
+        stage_remove_supporting_file,
+        stage_select_supporting_file,
+        stage_update_supporting_file,
+        supporting_file_delta,
+        supporting_file_draft_dirty,
+    )
+
+    state = build_skill_editor_state(
+        {
+            "name": "demo",
+            "content": "body",
+            "supporting_files": {
+                "a.md": "alpha",
+                "b.md": "bravo",
+                "c.md": "charlie",
+            },
+        }
+    )
+    draft = build_supporting_file_draft(state)
+    assert supporting_file_delta(draft) == {}
+    assert supporting_file_draft_dirty(draft) is False
+
+    # Select transitions
+    with pytest.raises(ValueError):
+        stage_select_supporting_file(draft, "missing.md")
+    draft = stage_select_supporting_file(draft, "b.md")
+    assert draft.selected_path == "b.md"
+    assert stage_select_supporting_file(draft, "").selected_path == ""
+
+    # Update transitions + NUL/missing checks
+    with pytest.raises(ValueError):
+        stage_update_supporting_file(draft, "missing.md", "x")
+    with pytest.raises(ValueError, match="NUL"):
+        stage_update_supporting_file(draft, "b.md", "bad\x00")
+
+    updated = stage_update_supporting_file(draft, "b.md", "bravo-2")
+    assert updated.selected_path == "b.md"
+    assert supporting_file_delta(updated) == {"b.md": "bravo-2"}
+    assert supporting_file_draft_dirty(updated) is True
+
+    # Reverting back to baseline makes delta empty and dirty False
+    reverted = stage_update_supporting_file(updated, "b.md", "bravo")
+    assert supporting_file_delta(reverted) == {}
+    assert supporting_file_draft_dirty(reverted) is False
+
+    # Remove non-selected preserves selection
+    rem_c = stage_remove_supporting_file(updated, "c.md")
+    assert rem_c.selected_path == "b.md"
+    assert rem_c.deleted_paths == frozenset({"c.md"})
+    assert supporting_file_delta(rem_c) == {"b.md": "bravo-2", "c.md": None}
+
+    # Remove selected moves to next sorted remaining path (or previous if last)
+    rem_b = stage_remove_supporting_file(draft, "b.md")
+    assert rem_b.selected_path == "c.md"
+    rem_c_last = stage_remove_supporting_file(rem_b, "c.md")
+    assert rem_c_last.selected_path == "a.md"
+    rem_a_empty = stage_remove_supporting_file(rem_c_last, "a.md")
+    assert rem_a_empty.selected_path == ""
+
+    # Adding then removing a new file does not mark it in deleted_paths or dirty
+    with_new = stage_add_supporting_file(draft, "new.md", "hello")
+    assert supporting_file_delta(with_new) == {"new.md": "hello"}
+    after_rem_new = stage_remove_supporting_file(with_new, "new.md")
+    assert "new.md" not in after_rem_new.deleted_paths
+    assert supporting_file_delta(after_rem_new) == {}
+    assert supporting_file_draft_dirty(after_rem_new) is False
+
+    with pytest.raises(ValueError):
+        stage_remove_supporting_file(draft, "nonexistent.md")
+
+
+def test_next_starter_file_path_avoids_active_binary_and_deleted_collisions():
+    import ast
+    import pytest
+
+    from tldw_chatbook.Library.library_skills_state import (
+        build_supporting_file_draft,
+        next_starter_file_path,
+        stage_add_supporting_file,
+        stage_remove_supporting_file,
+    )
+
+    state = build_skill_editor_state(
+        {
+            "name": "demo",
+            "content": "body",
+            "supporting_files": {
+                "scripts/TOOL.py": "print('baseline')\n",
+                "references/guide.md": "# existing\n",
+            },
+            "bundle_files": [
+                {"path": "scripts/TOOL.py", "size": 18, "is_text": True},
+                {"path": "scripts/tool-2.py", "size": 10, "is_text": False},
+                {"path": "references/guide.md", "size": 11, "is_text": True},
+            ],
+        }
+    )
+    draft = build_supporting_file_draft(state)
+    # Delete scripts/TOOL.py -> still collides via deleted_paths
+    draft = stage_remove_supporting_file(draft, "scripts/TOOL.py")
+    # Add scripts/tool-3.py in staged_contents
+    draft = stage_add_supporting_file(draft, "scripts/tool-3.py", "x")
+
+    py_path, py_body = next_starter_file_path(draft, "python")
+    assert py_path == "scripts/tool-4.py"
+    assert py_body.startswith("#!/usr/bin/env python3\n")
+    assert "sys.argv[1:]" in py_body
+    ast.parse(py_body)
+
+    sh_path, sh_body = next_starter_file_path(draft, "shell")
+    assert sh_path == "scripts/tool.sh"
+    assert sh_body.startswith("#!/bin/sh\nset -eu\n")
+
+    draft_with_sh = stage_add_supporting_file(draft, sh_path, sh_body)
+    sh_path_2, _ = next_starter_file_path(draft_with_sh, "shell")
+    assert sh_path_2 == "scripts/tool-2.sh"
+
+    ref_path, ref_body = next_starter_file_path(draft, "reference")
+    assert ref_path == "references/guide-2.md"
+    assert ref_body.strip().startswith("#")
+
+    with pytest.raises(ValueError):
+        next_starter_file_path(draft, "unknown")  # type: ignore[arg-type]
+
+
+def test_compose_skill_markdown_matches_render_skill_markdown():
+    from tldw_chatbook.tldw_api.skills_schemas import render_skill_markdown
+
+    detail = {
+        "name": "code-review",
+        "description": "Review code",
+        "argument_hint": "[path]",
+        "allowed_tools": ["calculator", "fs_read"],
+        "user_invocable": False,
+        "disable_model_invocation": True,
+        "context": "fork",
+        "model": "gpt-4o",
+        "version": 2,
+        "content": "---\nname: code-review\ndescription: Review code\n---\nOld body",
+    }
+    state = build_skill_editor_state(detail)
+    composed = compose_skill_markdown(state, body="New body\n")
+    rendered = render_skill_markdown(
+        name="code-review",
+        description="Review code",
+        body="New body\n",
+        argument_hint="[path]",
+        allowed_tools=["calculator", "fs_read"],
+        user_invocable=False,
+        disable_model_invocation=True,
+        context="fork",
+        model="gpt-4o",
+    )
+    assert composed == rendered
+
+    minimal_state = build_skill_editor_state({"name": "mini", "content": "body"})
+    assert compose_skill_markdown(minimal_state, body="B") == render_skill_markdown(
+        name="mini",
+        description="",
+        body="B",
+    )
+
