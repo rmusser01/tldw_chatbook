@@ -768,6 +768,7 @@ from .library_media_state import (
     build_emptied_page_focus_callback,
     clear_closed_chooser_focus,
     media_state_shim_attr,
+    resolve_preserved_media_row_focus,
     restore_preserved_media_control,
     restore_preserved_media_row,
 )
@@ -2607,6 +2608,7 @@ class LibraryMediaController:
     @on(Input.Changed, "#library-media-filter")
     def handle_library_media_filter_changed(self, event: Input.Changed) -> None:
         """Debounce Media search through the authoritative browse controller."""
+        self._media_state.clear_pending_row_focus()
         self._stop_library_media_filter_timer()
         self._library_media_filter_timer = self.set_timer(
             MEDIA_FILTER_DEBOUNCE_SECONDS,
@@ -7604,6 +7606,9 @@ class LibraryMediaController:
             focus_identity = f"#{focused_id}"
             focused_media_id = getattr(focused, "media_id", None)
             preserved_focus = True
+        focus_identity, focused_media_id, preserved_focus = resolve_preserved_media_row_focus(
+            self, focused, focus_identity, focused_media_id, preserved_focus
+        )
         if exact_pending_return:
             exact_generation = self._library_list_entry_focus_generation
 
@@ -7719,6 +7724,7 @@ class LibraryMediaController:
         # unsaved text -- then the Reader's item is pinned, the hold stays,
         # the selection keeps naming that item (so its keys stay live) and
         # Task 1's rule paints no row when it is off the filtered page.
+        self._media_state.clear_pending_row_focus()
         if not self._library_media_editor_dirty():
             self._media_state.highlight_held_by_reader = False
         changed = (
