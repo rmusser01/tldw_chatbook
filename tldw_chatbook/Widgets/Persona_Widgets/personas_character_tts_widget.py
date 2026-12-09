@@ -474,9 +474,7 @@ class PersonasCharacterTTSWidget(Container):
             else:
                 reason = "Cannot assign the selected voice profile."
             self.query_one(".personas-character-tts-status", Static).update(reason)
-            notifier = getattr(self.app, "notify", None)
-            if callable(notifier):
-                notifier(reason, severity="warning", markup=False)
+            self.notify(reason, severity="warning", markup=False)
             return
         self.post_message(CharacterTTSActionRequested("assign", profile_id))
 
