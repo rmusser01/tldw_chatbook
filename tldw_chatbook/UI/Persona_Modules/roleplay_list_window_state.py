@@ -10,7 +10,7 @@ from typing import Literal
 
 from rich.cells import cell_len
 
-from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
+from tldw_chatbook.Widgets.glyph_fallback import ascii_glyph_mode, resolve_glyph
 
 
 @dataclass(frozen=True)
@@ -442,6 +442,9 @@ DELETE_MODAL_MAX_NAMES = 5
 #: and the first real width rebuilds only the prompts it cuts.
 UNMEASURED_WIDTH = 10_000
 
+#: Below this inner width, book on/off state uses a 1-cell glyph instead of
+#: ``· on`` / ``· off`` so titles stay readable at 80x24 (RP-13).
+COMPACT_STATE_BELOW_WIDTH = 22
 _LOADED_GLYPH = "▸"
 _MARK_GLYPH = "✓"
 
@@ -556,9 +559,8 @@ def item_gutter(*, loaded: bool, marked: bool) -> str:
 
 
 def gutter_mark_columns() -> range:
-    """The content columns of the mark cell: a click there toggles the mark (spec 4.10)."""
-    start = cell_len(resolve_glyph(_LOADED_GLYPH))
-    return range(start, start + cell_len(resolve_glyph(_MARK_GLYPH)))
+    """The content columns of the gutter mark zone: a click there toggles the mark (RP-24)."""
+    return range(0, cell_len(item_gutter(loaded=False, marked=False)))
 
 
 def item_density(*, inner_width: int, kind_total: int) -> int:
@@ -633,7 +635,16 @@ def build_item_prompt(
     gutter = item_gutter(loaded=loaded, marked=marked)
     separator = f" {resolve_glyph(_SEPARATOR)} "
     clean_name = _one_line(name)
-    state_tail = f"{separator}{state}" if state else ""
+    compact_state = state in ("on", "off") and width < COMPACT_STATE_BELOW_WIDTH
+    if compact_state:
+        glyph = (
+            ("+" if state == "on" else "-")
+            if ascii_glyph_mode()
+            else ("●" if state == "on" else "○")
+        )
+        state_tail = f" {glyph}"
+    else:
+        state_tail = f"{separator}{state}" if state else ""
     short_tail = f"{separator}{short}" if density == 1 and short else ""
     full_cells = cell_len(gutter + clean_name + short_tail + state_tail)
     if full_cells <= width:
@@ -643,7 +654,7 @@ def build_item_prompt(
         room = max(0, width - cell_len(gutter) - cell_len(tail))
         shown = middle_ellipsize_cells(clean_name, room)
         name_cut = shown != clean_name
-    cut = name_cut or (short_tail != "" and short_tail not in tail)
+    cut = name_cut or compact_state or (short_tail != "" and short_tail not in tail)
     name_style = "bold" if loaded else ("dim" if state == "off" else "")
     lines: list[tuple[tuple[str, str], ...]] = [
         ((gutter, ""), (shown, name_style), (tail, ""))
@@ -656,7 +667,9 @@ def build_item_prompt(
         if cell_len(scent) > room:
             scent = ellipsize_cells(scent, room)
             cut = True
-        lines.append(((blank, ""), (scent, "dim")) if scent else ((blank, ""),))
+        # RP-19: use italic instead of dim so focused highlighted rows keep
+        # >=4.5:1 contrast over $ds-focus-bg on light and high-contrast themes.
+        lines.append(((blank, ""), (scent, "italic")) if scent else ((blank, ""),))
     return ItemPrompt(tuple(lines), full_cells, cut, name_cut, width, density)
 
 
@@ -795,12 +808,14 @@ def marks_bar_view(
     dot = f" {resolve_glyph(_SEPARATOR)} "
     hidden_part = f" ({hidden} hidden)" if hidden else ""
     actions = ("export", "delete", "clear") if can_export else ("delete", "clear")
+    ellipsis = resolve_glyph(_ELLIPSIS)
     long_labels = {
-        "export": "Export…",
-        "delete": "Delete…",
+        "export": f"Export{ellipsis}",
+        "delete": f"Delete{ellipsis}",
         "clear": "Clear" if filtered else "Clear esc",
     }
     short_labels = {"export": "Export", "delete": "Delete", "clear": "Clear"}
+    compact_labels = {"export": "Exp", "delete": "Del", "clear": "Clear"}
     tooltip = f"{count} marked" + (
         f", {hidden} hidden by the search or tag" if hidden else ""
     )
@@ -810,6 +825,8 @@ def marks_bar_view(
         (f"{short} marked{hidden_part}", actions, short_labels, " "),
         (f"{short}{hidden_part}", actions, short_labels, " "),
         (short, actions, short_labels, " "),
+        # RP-24: keep Clear reachable at 100-120 cols (width >= 20) via compact labels.
+        (short, actions, compact_labels, " "),
         (short, tuple(a for a in actions if a != "clear"), short_labels, " "),
         (short, ("delete",), short_labels, " "),
     )

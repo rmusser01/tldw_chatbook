@@ -3269,7 +3269,7 @@ ChatScreen.-focus MainNavigationBar {
   margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
   background: $ds-surface-raised;
 
-  color: $accent;
+  color: $ds-active-fg;
   text-style: bold;
 }
 
@@ -3294,7 +3294,7 @@ _CredentialClearModal {
   border: none;
   background: $ds-focus-bg;
   color: $ds-focus-fg;
-  text-style: bold underline;
+  text-style: bold reverse;
 }
 
 .personas-mode-chip.is-active:focus {
@@ -3302,7 +3302,7 @@ _CredentialClearModal {
   border: none;
   background: $ds-focus-bg;
   color: $ds-focus-fg;
-  text-style: bold underline;
+  text-style: bold reverse underline;
 }
 
 

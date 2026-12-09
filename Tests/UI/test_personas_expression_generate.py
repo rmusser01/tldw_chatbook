@@ -755,7 +755,7 @@ async def test_avatar_generate_worker_shows_and_clears_generating_status(
     await screen._generate_expression_image_worker(char_id, "avatar")
 
     assert seen["during"] == "Avatar: generating…"
-    assert str(status.renderable) == "Avatar: embedded"
+    assert str(status.renderable) == "Avatar: staged (save to persist)"
 
 
 async def test_generate_worker_does_not_clear_generating_hint_of_switched_to_character(

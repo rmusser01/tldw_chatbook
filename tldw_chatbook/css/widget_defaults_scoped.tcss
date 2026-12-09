@@ -1552,134 +1552,27 @@ ModelCatalogConsentModal #model-catalog-consent-actions Button {
 /* ===== WIDGET: PersonasScreen (UI/Screens/personas_screen.py) ===== */
 
 
-
-PersonasScreen #personas-mode-strip {
-    height: 1;
-    min-height: 1;
-    padding: 0 1;
-    overflow: hidden;
-}
-
-PersonasScreen #personas-mode-label {
-    width: 8;
-    min-width: 8;
-    height: 1;
-    min-height: 1;
-}
-
-PersonasScreen Button.personas-mode-chip {
-    width: auto;
-    min-width: 0;
-    height: 1;
-    min-height: 1;
-    padding: 0 1;
-    border: none;
-}
-
-PersonasScreen .personas-mode-chip.is-active {
-    border: none;
-    text-style: bold underline;
-}
-
-PersonasScreen #personas-workbench {
-    height: 1fr;
-
-    min-height: 10;
-    padding: 1;
-}
-
-PersonasScreen #personas-workbench .destination-workbench-pane {
-    min-width: 0;
-    height: 100%;
-    min-height: 6;
-    padding: 0 1;
-}
-
-PersonasScreen #personas-library-pane {
-    width: 2fr;
-}
-
-PersonasScreen #personas-work-area {
-    width: 4fr;
-
-    min-width: 40;
-}
-
-PersonasScreen #personas-inspector-pane {
-    width: 2fr;
-}
-
-PersonasScreen #personas-workbench.personas-workbench-compact {
-    padding: 0;
-}
-
-PersonasScreen #personas-library-pane.personas-workbench-compact-pane {
-    width: 1fr;
-    min-width: 16;
-    padding: 0 1;
-}
-
-PersonasScreen #personas-work-area.personas-workbench-compact-pane {
-    width: 3fr;
-    min-width: 34;
-    padding: 0 1;
-}
-
-PersonasScreen #personas-inspector-pane.personas-workbench-compact-pane {
-    width: 1fr;
-    min-width: 22;
-    padding: 0 1;
-}
-
-PersonasScreen #personas-detail-stack {
-    width: 100%;
-    height: 1fr;
-    min-height: 0;
-}
-
-PersonasScreen #personas-characters-empty {
-    width: 1fr;
-    height: 1fr;
-
-    content-align: left top;
-    text-align: left;
-    padding: 1 2;
-    color: $text-muted;
-}
-
-PersonasScreen #personas-library-rows {
-    height: 1fr;
-    min-height: 1;
-}
-
-PersonasScreen #personas-conversation-actions {
-    height: 9;
-    min-height: 9;
-    width: 100%;
-}
-
-PersonasScreen #personas-conversation-actions Button {
-    min-width: 0;
-    height: 3;
-    margin: 0;
-}
-
-PersonasScreen #personas-conversation-resume,
-PersonasScreen #personas-conversation-continue-console,
-PersonasScreen #personas-conversation-navigation-actions {
-    width: 100%;
-    height: 3;
-}
-
-PersonasScreen #personas-conversation-navigation-actions Button {
-    width: 1fr;
-}
-
-
-PersonasScreen #personas-character-attachments {
-    height: auto;
-    width: 100%;
-}
+PersonasScreen #personas-mode-strip { height: 1; min-height: 1; padding: 0 1; overflow: hidden; }
+PersonasScreen #personas-mode-label { width: 8; min-width: 8; height: 1; min-height: 1; }
+PersonasScreen Button.personas-mode-chip { width: auto; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
+PersonasScreen .personas-mode-chip.is-active { border: none; text-style: bold reverse; }
+PersonasScreen #personas-workbench { height: 1fr; min-height: 10; padding: 1; }
+PersonasScreen #personas-workbench .destination-workbench-pane { min-width: 0; height: 100%; min-height: 6; padding: 0 1; }
+PersonasScreen #personas-library-pane, PersonasScreen #personas-inspector-pane { width: 2fr; }
+PersonasScreen #personas-work-area { width: 4fr; min-width: 40; }
+PersonasScreen #personas-workbench.personas-workbench-compact { padding: 0; }
+PersonasScreen #personas-library-pane.personas-workbench-compact-pane { width: 1fr; min-width: 16; padding: 0 1; }
+PersonasScreen #personas-work-area.personas-workbench-compact-pane { width: 3fr; min-width: 34; padding: 0 1; }
+PersonasScreen #personas-inspector-pane.personas-workbench-compact-pane { width: 1fr; min-width: 22; padding: 0 1; }
+PersonasScreen #personas-detail-stack { width: 100%; height: 1fr; min-height: 0; }
+PersonasScreen #personas-character-editor-slot, PersonasScreen #personas-persona-editor-slot, PersonasScreen #personas-dictionary-detail-slot, PersonasScreen #personas-lore-detail-slot { width: 100%; height: 100%; min-height: 6; }
+PersonasScreen #personas-characters-empty { width: 1fr; height: 1fr; content-align: left top; text-align: left; padding: 1 2; color: $text-muted; }
+PersonasScreen #personas-library-rows { height: 1fr; min-height: 1; }
+PersonasScreen #personas-conversation-actions { height: auto; min-height: 0; width: 100%; }
+PersonasScreen #personas-conversation-actions Button { min-width: 0; height: 3; margin: 0; }
+PersonasScreen #personas-conversation-resume, PersonasScreen #personas-conversation-continue-console, PersonasScreen #personas-conversation-navigation-actions { width: 100%; height: 3; }
+PersonasScreen #personas-conversation-navigation-actions Button { width: 1fr; }
+PersonasScreen #personas-character-attachments { height: auto; width: 100%; }
 
 /* ===== WIDGET: ConflictsTab (UI/Screens/scheduling/conflicts_tab.py) ===== */
 
@@ -2940,7 +2833,7 @@ NotesRecoveryDialog #notes-recovery-dialog Static.notes-recovery-dialog-static {
 
 
 BuddyConversationModal #buddy-conversation { width: 90; max-width: 96%; height: 90%; max-height: 52;
-    border: round $accent; background: $panel; padding: 0 1; }
+    border: round $primary; background: $panel; padding: 0 1; }
 BuddyConversationModal #buddy-conversation-title { height: 2; text-style: bold; }
 BuddyConversationModal #buddy-activity, BuddyConversationModal #buddy-reply-notice { height: auto; }
 BuddyConversationModal #buddy-conversation-body { height: 1fr; min-height: 2; }
@@ -2953,14 +2846,12 @@ BuddyConversationModal #buddy-reply { height: 5; min-height: 3; }
 BuddyConversationModal #buddy-actions { height: 3; align-horizontal: right; }
 BuddyConversationModal #buddy-actions Button.buddy-conversation-modal-button { min-width: 8; width: auto; margin-left: 1; }
 BuddyConversationModal #buddy-reply-notice { color: $text-muted; }
+BuddyConversationModal #buddy-reply-notice.-error { color: $text-error; }
 
 /* ===== WIDGET: BuddyManagementModal (Widgets/Persona_Widgets/buddy_management_modal.py) ===== */
 
 
-BuddyManagementModal #buddy-management {
-    width: 78; max-width: 96%; height: 90%; max-height: 48;
-    border: round $accent; background: $panel; padding: 0 1;
-}
+BuddyManagementModal #buddy-management { width: 78; max-width: 96%; height: 90%; max-height: 48; border: round $primary; background: $panel; padding: 0 1; }
 BuddyManagementModal #buddy-management-title { height: 2; text-style: bold; padding-top: 1; }
 BuddyManagementModal #buddy-management-body { height: 1fr; padding-right: 1; }
 BuddyManagementModal .buddy-section { height: auto; margin-top: 1; text-style: bold; }
@@ -2969,34 +2860,34 @@ BuddyManagementModal #buddy-management-body Select.buddy-management-modal-select
 BuddyManagementModal .buddy-toggle-row { height: 3; align-vertical: middle; }
 BuddyManagementModal .buddy-toggle-row Static.buddy-management-modal-static { width: 1fr; height: auto; }
 BuddyManagementModal .buddy-toggle-row Switch { width: auto; }
-BuddyManagementModal #buddy-size { height: 3; }
+BuddyManagementModal #buddy-import-row, BuddyManagementModal #buddy-size, BuddyManagementModal #buddy-artwork-pages, BuddyManagementModal #buddy-preview-actions { height: 3; }
+BuddyManagementModal #buddy-management-body #buddy-import { width: 1fr; }
+BuddyManagementModal #buddy-import-browse, BuddyManagementModal #buddy-management-actions Button.buddy-management-modal-button { width: auto; min-width: 10; margin-left: 1; }
 BuddyManagementModal #buddy-management-body #buddy-size Input.buddy-management-modal-input { width: 1fr; min-width: 4; }
 BuddyManagementModal #buddy-size Static.buddy-management-modal-static { width: 9; height: 3; content-align: left middle; }
 BuddyManagementModal #buddy-size #buddy-height-label { width: 10; padding-left: 1; }
 BuddyManagementModal #buddy-preview { height: auto; max-height: 12; content-align: center middle; }
-BuddyManagementModal #buddy-artwork-pages { height: 3; }
 BuddyManagementModal #buddy-artwork-pages Button.buddy-management-modal-button { width: auto; min-width: 10; }
 BuddyManagementModal #buddy-artwork-page { width: 1fr; content-align: center middle; }
-BuddyManagementModal #buddy-preview-actions { height: 3; }
 BuddyManagementModal #buddy-management-body #buddy-preview-state { width: 1fr; min-width: 10; }
 BuddyManagementModal #buddy-preview-button { width: auto; min-width: 11; }
-BuddyManagementModal #buddy-form-error, BuddyManagementModal #buddy-import-error { height: auto; color: $error; }
+BuddyManagementModal #buddy-form-error, BuddyManagementModal #buddy-import-error { height: auto; color: $text-error; }
+BuddyManagementModal #buddy-form-error.-info { color: $text-muted; }
 BuddyManagementModal #buddy-advanced { height: auto; padding: 0; }
-BuddyManagementModal #buddy-preview-button:focus { text-style: bold reverse; }
+BuddyManagementModal #buddy-preview-button:focus { background: $block-cursor-blurred-background; color: $text; text-style: bold underline; }
 BuddyManagementModal #buddy-management-actions { height: 3; min-height: 3; align-horizontal: right; }
-BuddyManagementModal #buddy-management-actions Button.buddy-management-modal-button { width: auto; min-width: 10; margin-left: 1; }
 
 /* ===== WIDGET: BuddyWorkspaceModal (Widgets/Persona_Widgets/buddy_workspace_modal.py) ===== */
 
 
 BuddyWorkspaceModal #buddy-inbox {
     width: 82; max-width: 96%; height: 85%; max-height: 42;
-    border: round $accent; background: $panel; padding: 0 1;
+    border: round $primary; background: $panel; padding: 0 1;
 }
 BuddyWorkspaceModal #buddy-inbox-title { height: 2; text-style: bold; padding-top: 1; }
 BuddyWorkspaceModal #buddy-inbox-help { height: auto; color: $text-muted; }
 BuddyWorkspaceModal #buddy-inbox-list { height: 1fr; margin-top: 1; }
-BuddyWorkspaceModal #buddy-inbox-error { height: auto; color: $error; }
+BuddyWorkspaceModal #buddy-inbox-error { height: auto; color: $text-error; }
 BuddyWorkspaceModal #buddy-inbox-actions { height: 3; min-height: 3; align-horizontal: right; }
 BuddyWorkspaceModal #buddy-inbox-actions Button.buddy-workspace-modal-button { width: auto; min-width: 8; margin-left: 1; }
 
@@ -3143,4 +3034,4 @@ WorkspacePersonaDefaultModal #workspace-default-dialog { width: 68; max-width: 9
     background: $surface; border: tall $primary; padding: 1 2; }
 WorkspacePersonaDefaultModal #workspace-default-form { height: 1fr; max-height: 17; }
 WorkspacePersonaDefaultModal #workspace-default-actions { height: 3; align-horizontal: right; }
-WorkspacePersonaDefaultModal #workspace-default-error { height: auto; color: $error; }
+WorkspacePersonaDefaultModal #workspace-default-error { height: auto; color: $text-error; }

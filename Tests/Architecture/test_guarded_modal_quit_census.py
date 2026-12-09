@@ -97,7 +97,7 @@ GUARDED_CLOSE_DECISIONS: dict[str, str] = {
     "tldw_chatbook/Widgets/Console/console_goal_setup_modal.py:"
     "ConsoleGoalSetupModal.action_cancel": CONFIRM_QUIT,
     "tldw_chatbook/Widgets/Persona_Widgets/portrait_region_editor.py:"
-    "PortraitRegionEditor.action_cancel": CONFIRM_QUIT,
+    "PortraitRegionEditor._perform_safe_cancel": CONFIRM_QUIT,
     # --- Ask before Escape discards something: Ctrl+Q asks the same
     # (confirm_quit_discarding_edits, TASK-33622.10 / .14 / .15).
     "tldw_chatbook/UI/Screens/scheduling/forms/reminder_form.py:"
@@ -154,7 +154,7 @@ GUARDED_CLOSE_DECISIONS: dict[str, str] = {
         "nothing Escape keeps"
     ),
     "tldw_chatbook/Widgets/Persona_Widgets/portrait_composition_review.py:"
-    "PortraitCompositionReview.action_close": (
+    "PortraitCompositionReview._perform_safe_cancel": (
         "a read-only review of a draft's candidate frames (the draft stays "
         "with the Personas screen); Escape always retires and closes it once "
         "mounted, and it holds no edit or write"

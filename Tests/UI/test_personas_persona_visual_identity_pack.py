@@ -42,6 +42,8 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_visual_identity_pack_widget 
     PersonasVisualIdentityPackWidget,
 )
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _pack(*, bound: bool = True) -> VisualIdentityPackMetadata:
     return VisualIdentityPackMetadata(
@@ -223,7 +225,7 @@ async def test_persona_editor_keeps_shared_identity_and_persona_visual_as_separa
         assert "Shared Visual Identity reactions" in str(
             shared.query_one("#personas-visual-identity-title", Static).renderable
         )
-        assert "Persona Visual operational states" in str(
+        assert "Buddy Operational States (Persona Visual)" in str(
             editor.query_one("#personas-editor-persona-visual-title", Static).renderable
         )
 
@@ -611,7 +613,6 @@ async def test_duplicate_persona_save_is_rejected_until_first_publish_drains(
         await release.wait()
         return personas_screen_module._DrainedTaskResult(completed=True, value=result)
 
-    monkeypatch.setattr(personas_screen_module, "_drain_to_thread", blocked_publish)
     app = PersonasTestApp(mock_app_instance)
 
     async with app.run_test() as pilot:
@@ -622,6 +623,7 @@ async def test_duplicate_persona_save_is_rejected_until_first_publish_drains(
         )
         screen._invalidate_visual_identity_publication = AsyncMock()
         screen._configure_persona_shared_visual_identity = AsyncMock()
+        monkeypatch.setattr(personas_screen_module, "_drain_to_thread", blocked_publish)
 
         first = asyncio.create_task(screen._save_persona_shared_visual_identity_pack())
         await wait_for_signal(started, what="persona visual pack publish start")

@@ -147,13 +147,14 @@ def test_middle_ellipsis_uses_the_ascii_marker_in_ascii_mode(ascii_mode):
 def test_unicode_gutter_is_three_cells_and_marks_column_two():
     assert frame_state.item_gutter(loaded=True, marked=True) == "▸✓ "
     assert frame_state.item_gutter(loaded=False, marked=False) == "   "
-    assert frame_state.gutter_mark_columns() == range(1, 2)
+    # RP-24: widened 3-cell gutter click zone for marking.
+    assert frame_state.gutter_mark_columns() == range(0, 3)
 
 
 def test_ascii_mode_gutter_is_five_cells_and_the_mark_column_moves(ascii_mode):
     assert frame_state.item_gutter(loaded=True, marked=True) == ">[x] "
     assert frame_state.item_gutter(loaded=False, marked=False) == "     "
-    assert frame_state.gutter_mark_columns() == range(1, 4)
+    assert frame_state.gutter_mark_columns() == range(0, 5)
 
 
 @pytest.mark.parametrize(
@@ -228,7 +229,8 @@ def test_two_line_rows_carry_a_dim_scent_and_a_blank_second_line_without_one():
         density=2,
     )
     assert _plain(with_scent) == ["   Medical Abbrev · on", "   2 rules"]
-    assert with_scent.lines[1][-1] == ("2 rules", "dim")
+    # RP-19: italic keeps >=4.5:1 contrast over $ds-focus-bg on focused rows.
+    assert with_scent.lines[1][-1] == ("2 rules", "italic")
     without = frame_state.build_item_prompt(
         name="Detective Sam",
         state=None,
@@ -240,6 +242,63 @@ def test_two_line_rows_carry_a_dim_scent_and_a_blank_second_line_without_one():
         density=2,
     )
     assert _plain(without) == ["   Detective Sam", "   "]
+
+
+def test_narrow_book_rows_use_compact_one_cell_status_glyph():
+    """RP-13: inner width < 22 uses ●/○ (Unicode) so book titles stay readable."""
+    on_prompt = frame_state.build_item_prompt(
+        name="Medical Abbrev",
+        state="on",
+        meta="2 rules",
+        short="2",
+        loaded=False,
+        marked=False,
+        width=16,
+        density=1,
+    )
+    (on_line,) = _plain(on_prompt)
+    assert on_line.endswith(" ●") and " · on" not in on_line
+    assert cell_len(on_line) <= 16
+    assert on_prompt.needs_rebuild(width=30, density=1) is True
+
+    off_prompt = frame_state.build_item_prompt(
+        name="Medical Abbrev",
+        state="off",
+        meta="2 rules",
+        short="2",
+        loaded=False,
+        marked=False,
+        width=16,
+        density=1,
+    )
+    (off_line,) = _plain(off_prompt)
+    assert off_line.endswith(" ○") and " · off" not in off_line
+
+
+def test_narrow_book_rows_use_ascii_status_glyphs_in_ascii_mode(ascii_mode):
+    """RP-13 / RP-32: inner width < 22 in ASCII mode uses +/-."""
+    on_prompt = frame_state.build_item_prompt(
+        name="Atlas",
+        state="on",
+        meta=None,
+        short=None,
+        loaded=False,
+        marked=False,
+        width=16,
+        density=1,
+    )
+    off_prompt = frame_state.build_item_prompt(
+        name="Atlas",
+        state="off",
+        meta=None,
+        short=None,
+        loaded=False,
+        marked=False,
+        width=16,
+        density=1,
+    )
+    assert _plain(on_prompt)[0].endswith(" +")
+    assert _plain(off_prompt)[0].endswith(" -")
 
 
 def test_an_off_book_paints_its_name_muted():
@@ -429,7 +488,9 @@ def test_hidden_marks_count_only_while_a_filter_narrows_the_list():
         (41, "✓ 3 marked (2 hidden)", ("Export", "Delete", "Clear"), " "),
         (35, "✓ 3 (2 hidden)", ("Export", "Delete", "Clear"), " "),
         (24, "✓ 3", ("Export", "Delete", "Clear"), " "),
-        (22, "✓ 3", ("Export", "Delete"), " "),
+        # RP-24: at 100-120 cols (width 20-22), compact labels keep Clear visible.
+        (22, "✓ 3", ("Exp", "Del", "Clear"), " "),
+        (20, "✓ 3", ("Exp", "Del", "Clear"), " "),
         (12, "✓ 3", ("Delete",), " "),
         (9, "", ("Delete",), ""),
     ],
@@ -443,8 +504,13 @@ def test_marks_bar_degrades_in_a_fixed_order(
         expected_labels,
         expected_separator,
     )
+    action_by_prefix = {"exp": "export", "del": "delete", "clear": "clear"}
     assert view.actions == tuple(
-        label.split()[0].rstrip("…").lower() for label in expected_labels
+        action_by_prefix.get(
+            label.split()[0].rstrip("…").lower(),
+            label.split()[0].rstrip("…").lower(),
+        )
+        for label in expected_labels
     )
     assert view.count_tooltip == "3 marked, 2 hidden by the search or tag"
 
@@ -1416,12 +1482,41 @@ async def test_tag_button_hidden_for_personas_visible_for_characters():
 
 
 async def test_sort_and_tag_hidden_for_lore():
+    """RP-27: Sort is enabled for Lore and Dictionaries; Tag stays Characters-only."""
     app = _ToolbarHost()
     async with app.run_test():
         pane = app.query_one(PersonasLibraryPane)
-        pane.set_mode("lore")
-        assert app.query_one("#personas-library-sort").display is False
-        assert app.query_one("#personas-library-tag").display is False
+        for mode in ("lore", "dictionaries"):
+            pane.set_mode(mode)
+            assert app.query_one("#personas-library-sort").display is True
+            assert app.query_one("#personas-library-tag").display is False
+
+
+async def test_gutter_hover_tooltip_flips_between_mark_and_unmark():
+    """RP-24: hovering a marked row's gutter reads 'Click to unmark'."""
+    async with _PaneHost().run_test(size=(120, 36)) as pilot:
+        _pane, item_list = await _host(pilot, _rows(1, 3))
+        x = item_list.gutter.left + 1
+        y = item_list.gutter.top
+        move = events.MouseMove(
+            item_list,
+            x,
+            y,
+            0,
+            0,
+            0,
+            False,
+            False,
+            False,
+            screen_x=item_list.region.x + x,
+            screen_y=item_list.region.y + y,
+            style=Style(meta={"option": 0}),
+        )
+        item_list.on_mouse_move(move)
+        assert str(item_list.tooltip) == "Click to mark"
+        item_list.toggle_mark("character:1")
+        item_list.on_mouse_move(move)
+        assert str(item_list.tooltip) == "Click to unmark"
 
 
 def _painted_label(app, selector: str) -> str:

@@ -198,6 +198,7 @@ async def save_regions(
             draft.replace_composition(
                 PortraitCompositionCandidate(recipe, revision, (), frames)
             )
+            controller._sync_persisted_baseline()
             await view.show_draft(draft, current, motion=False)
         view.status(
             "Regions saved. Generate a fresh component batch; currently applied artwork kept."

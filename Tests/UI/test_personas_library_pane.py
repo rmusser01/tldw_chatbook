@@ -591,13 +591,126 @@ async def test_s_key_cycles_sort_only_when_sort_applies():
         await pilot.press("s")
         await pilot.pause()
         assert len(received) == 1
-        # Dictionaries mode has no sort control - the key is a no-op there.
+        # RP-27: Dictionaries and Lore now support sort as well.
         pane.set_mode("dictionaries")
         await pilot.pause()
         await pilot.press("s")
         await pilot.pause()
-        assert len(received) == 1
+        assert len(received) == 2
+        pane.set_mode("lore")
+        await pilot.pause()
+        await pilot.press("s")
+        await pilot.pause()
+        assert len(received) == 3
+        # Modes without a sort control remain a no-op.
+        pane.set_mode("prompts")
+        await pilot.pause()
+        await pilot.press("s")
+        await pilot.pause()
+        assert len(received) == 3
         # The sort button discloses the key.
         assert "(s)" in str(
             pilot.app.query_one("#personas-library-sort", Button).tooltip
         )
+
+
+async def test_tag_button_toggles_active_visual_class():
+    """RP-24: #personas-library-tag carries an active CSS class when filtered."""
+    app = LibraryPaneApp()
+    async with app.run_test() as pilot:
+        pane = pilot.app.query_one(PersonasLibraryPane)
+        tag_btn = pilot.app.query_one("#personas-library-tag", Button)
+        assert not tag_btn.has_class("roleplay-items-tag-active")
+        pane.set_tag_active(True)
+        assert tag_btn.has_class("roleplay-items-tag-active")
+        pane.set_tag_active(False)
+        assert not tag_btn.has_class("roleplay-items-tag-active")
+
+
+async def test_finish_dictionary_settings_save_guards_current_and_preserves_cursor():
+    """RP-18: dictionary save completion checks is_current() and never moves search cursor."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Persona_Modules.persona_save_completion import (
+        finish_dictionary_settings_save,
+    )
+
+    mark_calls: list[tuple] = []
+    notifications: list[tuple[str, str]] = []
+    inspector_calls: list[tuple[str, str]] = []
+    statuses: list[str] = []
+
+    class _FakeLibrary:
+        def mark_active_row(self, kind, item_id, *, move_cursor=True, load_through=True):
+            mark_calls.append((kind, item_id, move_cursor, load_through))
+            return True
+
+    class _FakeInspector:
+        def show_selection(self, *, name, kind):
+            inspector_calls.append((name, kind))
+
+    class _FakeDetail:
+        is_attached = True
+        _pruning = False
+
+        def mark_settings_saved(self, _snapshot):
+            return False
+
+        def set_status(self, text):
+            statuses.append(text)
+
+    detail = _FakeDetail()
+    library = _FakeLibrary()
+    inspector = _FakeInspector()
+    state = SimpleNamespace(
+        active_mode="dictionaries",
+        selected_entity_kind="dictionary",
+        selected_entity_id="42",
+        selected_entity_name="Old",
+        search_query="term",
+        has_unsaved_changes=True,
+    )
+
+    async def _noop(*_a, **_k):
+        return None
+
+    screen = SimpleNamespace(
+        is_attached=True,
+        _pruning=False,
+        state=state,
+        _selected_dictionary_version=1,
+        _ready_center_view=lambda key: detail if key == "dictionary-detail" else None,
+        _notify=lambda msg, severity="information": notifications.append((msg, severity)),
+        query_one=lambda _cls: inspector,
+        query=lambda _cls: [library],
+        _refresh_dictionary_statistics=_noop,
+        _update_title=lambda: None,
+        _render_dictionary_rows=_noop,
+        _sync_inspector_console_actions=lambda: None,
+        _refresh_dictionary_versions=_noop,
+    )
+
+    await finish_dictionary_settings_save(
+        screen,
+        detail,
+        {"name": "Glossary", "version": 3},
+        {"name": "Glossary"},
+        "42",
+    )
+    assert screen._selected_dictionary_version == 3
+    assert mark_calls == [("dictionary", "42", False, False)]
+    assert statuses == ["Saved."]
+    assert inspector_calls == [("Glossary", "dictionary")]
+
+    # Retired selection notifies without mutating the replacement selection.
+    state.selected_entity_id = "99"
+    await finish_dictionary_settings_save(
+        screen,
+        detail,
+        {"name": "Glossary", "version": 4},
+        {"name": "Glossary"},
+        "42",
+    )
+    assert screen._selected_dictionary_version == 3
+    assert len(mark_calls) == 1
+    assert notifications and "Glossary" in notifications[-1][0]

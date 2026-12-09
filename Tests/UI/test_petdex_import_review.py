@@ -504,3 +504,39 @@ def test_preview_closes_cropped_frames_when_encoding_fails(monkeypatch):
     for frame in frames:
         with pytest.raises(ValueError, match="closed image"):
             frame.getpixel((0, 0))
+
+
+@pytest.mark.asyncio
+async def test_petdex_review_ux_audit_collapsible_status_outside_scroll_and_choose_populates_source(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    from textual.containers import VerticalScroll
+    from textual.widgets import Collapsible, Input, Static
+
+    from tldw_chatbook.Petdex import sources
+    from tldw_chatbook.Widgets.Persona_Widgets.petdex_import_review import (
+        PetdexImportReviewDialog,
+    )
+
+    source = _source()
+    monkeypatch.setattr(sources, "read_local_package", lambda _path: source)
+    dialog = PetdexImportReviewDialog(authority_guard=lambda: True, config={})
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.push_screen(dialog)
+        await pilot.pause()
+        advanced = dialog.query_one("#petdex-advanced-states", Collapsible)
+        assert advanced.collapsed is True
+        status = dialog.query_one("#petdex-status", Static)
+        assert not isinstance(status.parent, VerticalScroll)
+        assert dialog.query_one("#petdex-prepare", Button).tooltip
+        assert dialog.query_one("#petdex-accept", Button).tooltip
+
+        monkeypatch.setattr(
+            app, "push_screen_wait", AsyncMock(return_value="/tmp/sample-pet.zip")
+        )
+        await dialog._load("petdex-choose")
+        assert dialog.query_one("#petdex-source", Input).value == "/tmp/sample-pet.zip"
+        await pilot.press("escape")

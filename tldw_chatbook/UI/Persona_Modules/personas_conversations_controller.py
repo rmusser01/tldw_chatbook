@@ -763,6 +763,8 @@ class PersonasConversationsController:
                 inspector.set_conversation_total(total)
                 if keyword_snapshot is not None:
                     inspector.set_conversation_snapshot(keyword_snapshot.completed_at)
+                else:
+                    inspector.set_conversation_snapshot("")
             except QueryError:
                 pass
         visible_total = total if total is not None else len(proposed_rows)
@@ -894,6 +896,31 @@ class PersonasConversationsController:
         request: CharacterConversationActivationRequest | None,
     ) -> None:
         """Fetch and shape the conversation's messages off the UI thread."""
+        configured_user_name: str | None = None
+        try:
+            from collections.abc import Mapping as _Mapping
+
+            from ...app_services import read_app_config
+            from ...Chat.console_roleplay_identity import normalize_chat_display_name
+
+            raw_config = read_app_config(self.screen.app_instance) or {}
+            chat_defaults = (
+                raw_config.get("chat_defaults", {})
+                if isinstance(raw_config, _Mapping)
+                else {}
+            )
+            raw_user_name = (
+                chat_defaults.get("user_display_name")
+                if isinstance(chat_defaults, _Mapping)
+                else None
+            )
+            configured_user_name = normalize_chat_display_name(
+                raw_user_name, blank_means_none=True
+            )
+        except Exception:
+            configured_user_name = None
+        transcript_user_label = configured_user_name or "User"
+        speaker_user_label = configured_user_name or "You"
         try:
             db = self.screen._character_db()
             if request is not None:
@@ -914,14 +941,18 @@ class PersonasConversationsController:
                 history = process_db_messages_to_ui_history(
                     list(raw_messages),
                     char_name_from_card=character_name,
-                    user_name_for_placeholders=None,
+                    user_name_for_placeholders=configured_user_name,
                     actual_user_sender_id_in_db="User",
                     actual_char_sender_id_in_db=character_name,
                 )
             elif not hasattr(db, "get_local_authority_id"):
                 history = (
                     retrieve_conversation_messages_for_ui(
-                        db, conversation_id, character_name, None, limit=200
+                        db,
+                        conversation_id,
+                        character_name,
+                        configured_user_name,
+                        limit=200,
                     )
                     or []
                 )
@@ -945,7 +976,7 @@ class PersonasConversationsController:
         for user_message, bot_message in history:
             if user_message:
                 messages.append({"role": "user", "content": user_message})
-                transcript_lines.append(f"User: {user_message}")
+                transcript_lines.append(f"{transcript_user_label}: {user_message}")
             if bot_message:
                 messages.append({"role": "assistant", "content": bot_message})
                 transcript_lines.append(f"{character_name}: {bot_message}")
@@ -959,9 +990,9 @@ class PersonasConversationsController:
             transcript,
             truncated,
             preview_attempt,
-            # The on-screen transcript names speakers ("You"/the character),
-            # matching the staged handoff body built above.
-            {"user": "You", "assistant": character_name},
+            # The on-screen transcript names speakers (configured display name
+            # or "You" / the character), matching the staged handoff body above.
+            {"user": speaker_user_label, "assistant": character_name},
         )
 
     async def show_conversation_view(

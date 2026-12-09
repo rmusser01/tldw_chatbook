@@ -61,13 +61,17 @@ from pydantic_core import from_json
 
 from tldw_chatbook.Utils.path_validation import validate_path_simple
 
-ImportKind = Literal["character", "lore", "dictionary", "actor_pack", "buddy"]
+ImportKind = Literal[
+    "character", "persona", "lore", "dictionary", "actor_pack", "buddy"
+]
 Verdict = Literal["decided", "ask", "not_roleplay", "too_large"]
 
 #: The most the sniff ever reads of one file.
 SNIFF_MAX_BYTES = 65_536
 
 #: Archive formats, routed by extension before any cap or read.
+#: ``.tldw-persona-vpack`` stays identifiable as ``"buddy"`` so the screen can
+#: disambiguate Persona Visual Pack import vs Buddy->Character conversion (RP-17).
 PACK_SUFFIXES: dict[str, ImportKind] = {
     ".tldw-actor-pack": "actor_pack",
     ".tldw-persona-vpack": "buddy",
@@ -76,7 +80,7 @@ JSON_SUFFIXES = frozenset({".json"})
 MARKDOWN_SUFFIXES = frozenset({".md", ".markdown"})
 IMAGE_SUFFIXES = frozenset({".png", ".webp"})
 #: The kinds a JSON or Markdown file can be ("Import as:"), in that order.
-TEXT_KINDS: tuple[ImportKind, ...] = ("character", "lore", "dictionary")
+TEXT_KINDS: tuple[ImportKind, ...] = ("character", "persona", "lore", "dictionary")
 
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _UTF8_BOM = b"\xef\xbb\xbf"
@@ -100,6 +104,10 @@ _CARD_KEYS = frozenset(
         "external_id",
         "world_scenario",
     }
+)
+#: Root keys of exported Persona JSON payloads (RP-17).
+_PERSONA_KEYS = frozenset(
+    {"persona_mode", "policy_rules", "personality_traits", "persona_memory_mode"}
 )
 #: Root keys of tldw's lore export.
 _LORE_KEYS = frozenset({"scan_depth", "token_budget", "recursive_scanning"})
@@ -199,6 +207,16 @@ def _object_kinds(obj: Mapping[str, object]) -> set[ImportKind]:
     keys = set(obj)
     if keys & _CARD_KEYS:
         found.add("character")
+    if keys & _PERSONA_KEYS:
+        found.add("persona")
+    elif (
+        "system_prompt" in keys
+        and ("is_active" in keys or "mode" in keys)
+        and not (keys & _CARD_KEYS)
+        and not (keys & _LORE_KEYS)
+        and not (keys & _DICTIONARY_KEYS)
+    ):
+        found.add("persona")
     if keys & _LORE_KEYS:
         found.add("lore")
     if keys & _DICTIONARY_KEYS:

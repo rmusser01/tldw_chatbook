@@ -9,7 +9,7 @@ from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Vertical, VerticalScroll
 from textual.message import Message
 from textual.widgets import Button, Static, TextArea
 
@@ -73,57 +73,110 @@ class PersonasDictionaryTryItWidget(Vertical):
     ]
 
     BUNDLED_CSS = """
-    PersonasDictionaryTryItWidget {
-        height: auto;
-        max-height: 60%;
-    }
-    PersonasDictionaryTryItWidget #personas-dict-tryit-sample {
-        height: 4;
-    }
-    PersonasDictionaryTryItWidget #personas-dict-tryit-original,
-    PersonasDictionaryTryItWidget #personas-dict-tryit-processed {
-        height: auto;
-        max-height: 8;
-    }
-    PersonasDictionaryTryItWidget #personas-dict-tryit-status {
-        height: 1;
-    }
-    PersonasDictionaryTryItWidget #personas-dict-tryit-summary {
-        height: 1;
-    }
-    PersonasDictionaryTryItWidget #personas-dict-tryit-details {
-        height: auto;
-        max-height: 12;
-        overflow-y: auto;
-    }
-    PersonasDictionaryTryItWidget #personas-dict-tryit-fired,
-    PersonasDictionaryTryItWidget #personas-dict-tryit-nearmiss {
-        height: auto;
-    }
+    PersonasDictionaryTryItWidget { height: auto; max-height: 45%; }
+    PersonasDictionaryTryItWidget #personas-dict-tryit-toggle { width: 100%; min-width: 0; height: 1; min-height: 1; padding: 0 1; border: none; }
+    PersonasDictionaryTryItWidget #personas-dict-tryit-body { height: auto; max-height: 1fr; }
+    PersonasDictionaryTryItWidget #personas-dict-tryit-unsaved { height: auto; color: $ds-status-warning-readable; }
+    PersonasDictionaryTryItWidget #personas-dict-tryit-sample { height: 3; }
+    PersonasDictionaryTryItWidget .personas-dict-tryit-section-label { height: 1; color: $ds-text-muted; text-style: bold; }
+    PersonasDictionaryTryItWidget #personas-dict-tryit-original, PersonasDictionaryTryItWidget #personas-dict-tryit-processed, PersonasDictionaryTryItWidget #personas-dict-tryit-status, PersonasDictionaryTryItWidget #personas-dict-tryit-summary, PersonasDictionaryTryItWidget #personas-dict-tryit-details, PersonasDictionaryTryItWidget #personas-dict-tryit-fired, PersonasDictionaryTryItWidget #personas-dict-tryit-nearmiss { height: auto; }
     """
 
-    def compose(self) -> ComposeResult:
-        yield Static("Try it — substitution preview", markup=False)
-        yield TextArea(id="personas-dict-tryit-sample")
-        yield Button(
-            "Run preview",
-            id="personas-dict-tryit-run",
-            classes="console-action-secondary",
-            disabled=True,
-            tooltip="Run the selected dictionary against the sample text (Ctrl+Enter).",
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._collapsed: bool = False
+
+    def _toggle_label(self) -> str:
+        return (
+            "▸ Try it — substitution preview"
+            if self._collapsed
+            else "▾ Try it — substitution preview"
         )
-        yield Static("", id="personas-dict-tryit-status", markup=False)
-        yield Static("", id="personas-dict-tryit-original")
-        yield Static("", id="personas-dict-tryit-processed")
-        yield Static("", id="personas-dict-tryit-summary", markup=False)
-        with Vertical(id="personas-dict-tryit-details"):
-            yield Static("", id="personas-dict-tryit-fired")
-            yield Static("", id="personas-dict-tryit-nearmiss")
+
+    def compose(self) -> ComposeResult:
+        yield Button(
+            self._toggle_label(),
+            id="personas-dict-tryit-toggle",
+            classes="console-action-subdued",
+            tooltip="Expand or collapse the substitution preview pane.",
+        )
+        with VerticalScroll(id="personas-dict-tryit-body"):
+            unsaved = Static(
+                "Previewing last saved state — save settings to include changes",
+                id="personas-dict-tryit-unsaved",
+                markup=False,
+            )
+            unsaved.display = False
+            yield unsaved
+            yield TextArea(id="personas-dict-tryit-sample")
+            yield Button(
+                "Run preview",
+                id="personas-dict-tryit-run",
+                classes="console-action-secondary",
+                disabled=True,
+                tooltip="Select a dictionary first.",
+            )
+            yield Static("", id="personas-dict-tryit-status", markup=False)
+            before_label = Static(
+                "Before:",
+                id="personas-dict-tryit-original-label",
+                markup=False,
+                classes="personas-dict-tryit-section-label",
+            )
+            before_label.display = False
+            yield before_label
+            yield Static("", id="personas-dict-tryit-original")
+            after_label = Static(
+                "After:",
+                id="personas-dict-tryit-processed-label",
+                markup=False,
+                classes="personas-dict-tryit-section-label",
+            )
+            after_label.display = False
+            yield after_label
+            yield Static("", id="personas-dict-tryit-processed")
+            yield Static("", id="personas-dict-tryit-summary", markup=False)
+            with Vertical(id="personas-dict-tryit-details"):
+                fired_label = Static(
+                    "Fired",
+                    id="personas-dict-tryit-fired-label",
+                    markup=False,
+                    classes="personas-dict-tryit-section-label",
+                )
+                fired_label.display = False
+                yield fired_label
+                yield Static("", id="personas-dict-tryit-fired")
+                nearmiss_label = Static(
+                    "Near-misses (not applied)",
+                    id="personas-dict-tryit-nearmiss-label",
+                    markup=False,
+                    classes="personas-dict-tryit-section-label",
+                )
+                nearmiss_label.display = False
+                yield nearmiss_label
+                yield Static("", id="personas-dict-tryit-nearmiss")
+
+    def on_mount(self) -> None:
+        body = self.query_one("#personas-dict-tryit-body", VerticalScroll)
+        body.add_class("h-auto")
+        body.styles.max_height = "1fr"
 
     def set_ready(self, ready: bool, hint: str = "") -> None:
-        self.query_one("#personas-dict-tryit-run", Button).disabled = not ready
+        run_btn = self.query_one("#personas-dict-tryit-run", Button)
+        run_btn.disabled = not ready
+        run_btn.tooltip = (
+            "Run the selected dictionary against the sample text (Ctrl+Enter)."
+            if ready
+            else "Select a dictionary first."
+        )
+        if not ready:
+            self.set_unsaved_warning(False)
         if hint:
             self.query_one("#personas-dict-tryit-status", Static).update(hint)
+
+    def set_unsaved_warning(self, dirty: bool) -> None:
+        """Show a notice when previewing last-saved settings over an unsaved draft."""
+        self.query_one("#personas-dict-tryit-unsaved", Static).display = bool(dirty)
 
     def sample_text(self) -> str:
         return self.query_one("#personas-dict-tryit-sample", TextArea).text
@@ -142,20 +195,26 @@ class PersonasDictionaryTryItWidget(Vertical):
         left, right = word_diff(original, processed)
         status = self.query_one("#personas-dict-tryit-status", Static)
         if original == processed:
-            status.update("No differences - no entry changed the sample.")
+            status.update("No differences — no entry changed the sample.")
         else:
             status.update("Changed spans highlighted below.")
+        self.query_one("#personas-dict-tryit-original-label", Static).display = True
+        self.query_one("#personas-dict-tryit-processed-label", Static).display = True
         self.query_one("#personas-dict-tryit-original", Static).update(left)
         self.query_one("#personas-dict-tryit-processed", Static).update(right)
         self._render_diagnostics(diagnostics)
 
     def _render_diagnostics(self, diagnostics: dict | None) -> None:
         summary = self.query_one("#personas-dict-tryit-summary", Static)
+        fired_label = self.query_one("#personas-dict-tryit-fired-label", Static)
         fired_area = self.query_one("#personas-dict-tryit-fired", Static)
+        nearmiss_label = self.query_one("#personas-dict-tryit-nearmiss-label", Static)
         nearmiss_area = self.query_one("#personas-dict-tryit-nearmiss", Static)
         if not isinstance(diagnostics, dict):
             summary.update(Text("diagnostics unavailable", style="dim"))
+            fired_label.display = False
             fired_area.update("")
+            nearmiss_label.display = False
             nearmiss_area.update("")
             return
         # Each section guards independently: render what parses, skip what doesn't.
@@ -189,8 +248,10 @@ class PersonasDictionaryTryItWidget(Vertical):
                     f" · ×{int(record.get('replacements') or 0)}"
                     f" · {int(record.get('token_cost') or 0)} tok\n"
                 )
+            fired_label.display = bool(fired)
             fired_area.update(fired_text)
         except Exception:
+            fired_label.display = False
             fired_area.update("")
         try:
             misses = sorted(
@@ -203,8 +264,10 @@ class PersonasDictionaryTryItWidget(Vertical):
                     str(record.get("status")), str(record.get("status"))
                 )
                 miss_text.append(f"{record.get('pattern')} — {reason}\n", style="dim")
+            nearmiss_label.display = bool(misses)
             nearmiss_area.update(miss_text)
         except Exception:
+            nearmiss_label.display = False
             nearmiss_area.update("")
 
     def show_error(self, message: str) -> None:
@@ -220,6 +283,15 @@ class PersonasDictionaryTryItWidget(Vertical):
     def action_run_preview(self) -> None:
         if not self.query_one("#personas-dict-tryit-run", Button).disabled:
             self._post_run()
+
+    @on(Button.Pressed, "#personas-dict-tryit-toggle")
+    def _toggle_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._collapsed = not self._collapsed
+        self.query_one("#personas-dict-tryit-body").display = not self._collapsed
+        self.query_one("#personas-dict-tryit-toggle", Button).label = (
+            self._toggle_label()
+        )
 
     @on(Button.Pressed, "#personas-dict-tryit-run")
     def _run_pressed(self, event: Button.Pressed) -> None:

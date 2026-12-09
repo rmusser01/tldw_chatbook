@@ -124,7 +124,11 @@ class PersonaBuddyWidget(Widget, can_focus=True):
         Binding("x", "close", "Close", show=False),
         Binding("m", "manage", "Manage Buddy", show=False),
         Binding("enter", "interact", "Open Buddy conversation", show=False),
+        Binding("escape", "blur_buddy", "Release focus", show=False),
     ]
+    _BOUND_SINGLE_LETTERS = frozenset(
+        {"h", "j", "k", "l", "H", "J", "K", "L", "c", "x", "m"}
+    )
 
     BUNDLED_CSS = """
     PersonaBuddyWidget {
@@ -164,7 +168,7 @@ class PersonaBuddyWidget(Widget, can_focus=True):
 
     PersonaBuddyWidget .persona-buddy-control:focus {
         background: $accent;
-        color: $text;
+        color: $ds-focus-fg;
         text-style: bold underline;
         outline: none;
     }
@@ -277,6 +281,9 @@ class PersonaBuddyWidget(Widget, can_focus=True):
     def on_mount(self) -> None:
         """Start bounded snapshot and frame polling without changing focus."""
 
+        self.tooltip = (
+            "Enter: chat · hjkl: move · HJKL: resize · c: fold · m: manage · Esc: unfocus"
+        )
         self.snapshot_polling_active = True
         self._apply_geometry(self._working_preferences.geometry)
         self.refresh_from_controller(schedule_resolution=False)
@@ -793,6 +800,7 @@ class PersonaBuddyWidget(Widget, can_focus=True):
 
         collapse = self.query_one("#persona-buddy-collapse", Button)
         close = self.query_one("#persona-buddy-close", Button)
+        settings = self.query_one("#persona-buddy-settings", Button)
         collapse_action = "Open" if collapsed else "Fold"
         compact = self.has_class("persona-buddy-compact")
         if collapse.tooltip != collapse_action:
@@ -803,6 +811,9 @@ class PersonaBuddyWidget(Widget, can_focus=True):
             else ("▴" if collapsed else "▾")
         )
         close.label = "Close" if not compact and self.app.focused is close else "×"
+        settings.label = (
+            "Manage" if not compact and self.app.focused is settings else "⚙"
+        )
 
     def on_descendant_focus(self, _event: events.DescendantFocus) -> None:
         snapshot = self._snapshot
@@ -941,9 +952,18 @@ class PersonaBuddyWidget(Widget, can_focus=True):
             max(0, content_width - close_width - resize_grip_width), 0
         )
         settings = self.query_one("#persona-buddy-settings", Button)
+        settings_width = len(str(settings.label)) + 2
+        if (
+            settings_width > 3
+            and content_width < collapse_width + close_width + settings_width
+        ):
+            settings.label = "⚙"
+            settings_width = 3
+        settings.remove_class("w-3", "w-8")
+        settings.add_class("w-8" if settings_width > 3 else "w-3")
         settings.display = (
             not self.has_class("persona-buddy-compact")
-            and content_width >= collapse_width + close_width + 3
+            and content_width >= collapse_width + close_width + settings_width
         )
         settings.styles.offset = Offset(collapse_width, 0)
 
@@ -1166,6 +1186,20 @@ class PersonaBuddyWidget(Widget, can_focus=True):
             from ...UI.Navigation.buddy_management import open_buddy_interaction
 
             open_buddy_interaction(self.app)
+
+    def action_blur_buddy(self) -> None:
+        """Release keyboard focus from Buddy or its controls cleanly."""
+        if self.is_attached and (self.has_focus or self.has_focus_within):
+            self.screen.set_focus(None)
+
+    def on_key(self, event: events.Key) -> None:
+        """Contain unhandled single-letter hotkeys while Buddy holds focus."""
+        if (
+            len(event.key) == 1
+            and event.key.isalpha()
+            and event.key not in self._BOUND_SINGLE_LETTERS
+        ):
+            event.stop()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if not self._is_current_view():

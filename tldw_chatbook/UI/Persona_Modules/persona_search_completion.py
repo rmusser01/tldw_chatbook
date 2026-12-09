@@ -88,3 +88,6 @@ def publish_first_match(
     ):
         return
     land_first_match(screen, fence)
+    item_list = library.item_list
+    if item_list.option_count > 0 and item_list.highlighted is None:
+        item_list.highlighted = 0

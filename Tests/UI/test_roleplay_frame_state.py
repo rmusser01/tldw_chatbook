@@ -326,10 +326,34 @@ def test_a_name_with_a_line_break_or_tab_paints_on_one_row(name):
 
 
 def test_purpose_line_keeps_the_pre_move_copy():
-    """Moved verbatim from the screen in B1 (F-033); B6 retires it."""
+    """Descriptor and count copy (F-033, RP-03 / ADR-037)."""
     assert fs.purpose_line("characters", 2) == "Characters — who the AI plays · 2"
-    assert fs.purpose_line("personas", None) == "Personas — who you play in the chat."
+    assert (
+        fs.purpose_line("personas", None)
+        == "Personas — assistant profiles, workspace defaults, and tool rules."
+    )
     assert fs.mode_descriptor("unknown") == "unknown"
+
+
+def test_purpose_line_and_descriptors_honor_ascii_glyph_mode(ascii_mode):
+    """RP-32: ASCII glyph mode replaces Unicode em-dash and middle-dot."""
+    line = fs.purpose_line("characters", 2)
+    assert line == "Characters - who the AI plays - 2"
+    assert "—" not in line and "·" not in line
+    persona_line = fs.purpose_line("personas", None)
+    assert (
+        persona_line
+        == "Personas - assistant profiles, workspace defaults, and tool rules."
+    )
+    assert "—" not in persona_line
+
+
+def test_toolbar_controls_enable_sort_for_lore_and_dictionaries():
+    """RP-27: Sort is available in Characters, Personas, Lore, and Dictionaries."""
+    assert "sort" in fs.toolbar_controls("lore")
+    assert "sort" in fs.toolbar_controls("dictionaries")
+    assert "sort" in fs.toolbar_controls("characters")
+    assert "sort" in fs.toolbar_controls("personas")
 
 
 def test_the_pane_class_names_are_the_shell_parts_in_field_order():

@@ -14,6 +14,7 @@ from textual.widgets import (
     Button,
     DataTable,
     Input,
+    Label,
     OptionList,
     Select,
     Static,
@@ -26,7 +27,27 @@ from textual.widgets.option_list import Option
 
 from .personas_dictionary_validation import validate_entries
 
-STRATEGIES = ("sorted_evenly", "character_lore_first", "global_lore_first")
+STRATEGIES = (
+    "sorted_evenly",
+    "list_order",
+    "character_lore_first",
+    "global_lore_first",
+)
+
+STRATEGY_LABELS: dict[str, str] = {
+    "sorted_evenly": "Balanced (even)",
+    "list_order": "Stored list order",
+    "character_lore_first": "Character entries first",
+    "global_lore_first": "Global entries first",
+}
+
+_VALIDATION_CODE_LABELS: dict[str, str] = {
+    "invalid_regex": "Regex",
+    "case_flag_on_regex": "Warning",
+    "duplicate_pattern": "Duplicate",
+    "probability_zero": "Warning",
+    "malformed_probability": "Warning",
+}
 
 
 def _prob_pct(value: Any) -> int:
@@ -138,46 +159,17 @@ class PersonasDictionaryDetailWidget(Vertical):
     """Entries + Settings tabs for one dictionary. Emits intents; owns no I/O."""
 
     BUNDLED_CSS = """
-    PersonasDictionaryDetailWidget {
-        height: 1fr;
-        min-height: 0;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-entries-scroll {
-        height: 1fr;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-entries-table {
-        min-height: 6;
-        max-height: 12;
-    }
-    PersonasDictionaryDetailWidget .personas-dict-form-row {
-        height: auto;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-entry-replacement,
-    PersonasDictionaryDetailWidget #personas-dict-description {
-        height: 4;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-entry-error,
-    PersonasDictionaryDetailWidget #personas-dict-status {
-        height: 1;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-validation {
-        height: auto;
-        max-height: 5;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-stats-body {
-        height: auto;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-versions-table {
-        height: auto;
-        max-height: 8;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-version-snapshot {
-        height: auto;
-    }
-    PersonasDictionaryDetailWidget #personas-dict-attachments-table {
-        height: auto;
-        max-height: 8;
-    }
+    PersonasDictionaryDetailWidget { height: 1fr; min-height: 0; }
+    PersonasDictionaryDetailWidget #personas-dict-entries-scroll, PersonasDictionaryDetailWidget #personas-dict-settings-scroll { height: 1fr; }
+    PersonasDictionaryDetailWidget #personas-dict-entries-table { min-height: 6; max-height: 12; }
+    PersonasDictionaryDetailWidget .personas-dict-form-row, PersonasDictionaryDetailWidget #personas-dict-stats-body, PersonasDictionaryDetailWidget #personas-dict-version-snapshot { height: auto; }
+    PersonasDictionaryDetailWidget .personas-dict-field-label { width: auto; height: 1; color: $ds-text-muted; }
+    PersonasDictionaryDetailWidget #personas-dict-entry-pattern { width: 1fr; }
+    PersonasDictionaryDetailWidget #personas-dict-entry-replacement, PersonasDictionaryDetailWidget #personas-dict-description { height: 4; }
+    PersonasDictionaryDetailWidget #personas-dict-entry-error { width: 1fr; height: auto; color: $ds-status-error-readable; padding-left: 1; }
+    PersonasDictionaryDetailWidget #personas-dict-status { height: 1; }
+    PersonasDictionaryDetailWidget #personas-dict-validation { height: auto; max-height: 5; }
+    PersonasDictionaryDetailWidget #personas-dict-versions-table, PersonasDictionaryDetailWidget #personas-dict-attachments-table { height: auto; max-height: 8; }
     """
 
     def __init__(self, **kwargs: Any) -> None:
@@ -189,6 +181,8 @@ class PersonasDictionaryDetailWidget(Vertical):
         self._last_dirty_sent: bool = (
             False  # last dirty state posted via DictionarySettingsEdited
         )
+        self._loaded_entry_snapshot: dict | None = None
+        self._loaded_entry_id: str | None = None
         self._validation_findings: list = []  # index-aligned with the validation OptionList's options
         self._attachment_rows: list[dict] = []
 
@@ -205,43 +199,66 @@ class PersonasDictionaryDetailWidget(Vertical):
             with TabPane("Entries", id="personas-dict-tab-entries"):
                 with VerticalScroll(id="personas-dict-entries-scroll"):
                     yield DataTable(id="personas-dict-entries-table", cursor_type="row")
-                    yield Static("", id="personas-dict-entry-error", markup=False)
                     with Horizontal(classes="personas-dict-form-row"):
-                        yield Input(
-                            placeholder="Pattern", id="personas-dict-entry-pattern"
-                        )
-                        yield Switch(
-                            value=False,
-                            id="personas-dict-entry-regex",
-                            tooltip="Regex pattern",
+                        yield Label(
+                            "Pattern",
+                            id="personas-dict-entry-pattern-label",
+                            markup=False,
+                            classes="personas-dict-field-label",
                         )
                         yield Input(
-                            placeholder="Probability %",
-                            id="personas-dict-entry-probability",
-                            value="100",
+                            placeholder="Pattern (literal or /regex/flags)",
+                            id="personas-dict-entry-pattern",
                         )
-                        yield Input(placeholder="Group", id="personas-dict-entry-group")
-                        yield Input(
-                            placeholder="Max repl.",
-                            id="personas-dict-entry-max-repl",
-                            value="1",
+                    with Horizontal(classes="personas-dict-form-row"):
+                        yield Label(
+                            "Replacement",
+                            id="personas-dict-entry-replacement-label",
+                            markup=False,
+                            classes="personas-dict-field-label",
                         )
+                        yield Static("", id="personas-dict-entry-error", markup=False)
+                    yield TextArea(id="personas-dict-entry-replacement")
+                    with Horizontal(classes="personas-dict-form-row"):
+                        yield Label("Enabled", markup=False)
                         yield Switch(
                             value=True,
                             id="personas-dict-entry-enabled",
                             tooltip="Entry enabled",
                         )
+                        yield Label("Regex", markup=False)
+                        yield Switch(
+                            value=False,
+                            id="personas-dict-entry-regex",
+                            tooltip="Regex pattern",
+                        )
+                        yield Label("Case-sensitive", markup=False)
                         yield Switch(
                             value=False,
                             id="personas-dict-entry-case",
                             tooltip="Case-sensitive (literal keys)",
                         )
+                    with Horizontal(classes="personas-dict-form-row"):
+                        yield Label("Priority", markup=False)
                         yield Input(
                             placeholder="Priority",
                             id="personas-dict-entry-priority",
                             value="0",
                         )
-                    yield TextArea(id="personas-dict-entry-replacement")
+                        yield Label("Probability %", markup=False)
+                        yield Input(
+                            placeholder="0–100",
+                            id="personas-dict-entry-probability",
+                            value="100",
+                        )
+                        yield Label("Max repl.", markup=False)
+                        yield Input(
+                            placeholder="Max repl.",
+                            id="personas-dict-entry-max-repl",
+                            value="1",
+                        )
+                        yield Label("Group", markup=False)
+                        yield Input(placeholder="Group", id="personas-dict-entry-group")
                     with Horizontal(classes="personas-dict-form-row"):
                         yield Button(
                             "Add",
@@ -252,62 +269,103 @@ class PersonasDictionaryDetailWidget(Vertical):
                             "Update",
                             id="personas-dict-entry-update",
                             classes="console-action-secondary",
+                            disabled=True,
+                            tooltip="Select an entry row first.",
                         )
                         yield Button(
                             "Delete",
                             id="personas-dict-entry-delete",
-                            classes="console-action-secondary",
+                            classes="console-action-secondary personas-destructive",
+                            disabled=True,
+                            tooltip="Select an entry row first.",
                         )
                         yield Button(
                             "Move up",
                             id="personas-dict-entry-up",
                             classes="console-action-secondary",
+                            disabled=True,
+                            tooltip="Select an entry row first.",
                         )
                         yield Button(
                             "Move down",
                             id="personas-dict-entry-down",
                             classes="console-action-secondary",
+                            disabled=True,
+                            tooltip="Select an entry row first.",
                         )
                     yield OptionList(id="personas-dict-validation")
             with TabPane("Settings", id="personas-dict-tab-settings"):
-                yield Input(placeholder="Name", id="personas-dict-name")
-                yield TextArea(id="personas-dict-description")
-                yield Select(
-                    ((s, s) for s in STRATEGIES),
-                    id="personas-dict-strategy",
-                    value="sorted_evenly",
-                    allow_blank=False,
-                )
-                yield Input(
-                    placeholder="Token budget",
-                    id="personas-dict-max-tokens",
-                    value="1000",
-                )
-                with Horizontal(classes="personas-dict-form-row"):
-                    yield Static("Enabled", markup=False)
-                    yield Switch(value=True, id="personas-dict-enabled")
-                yield Button(
-                    "Save settings",
-                    id="personas-dict-settings-save",
-                    classes="console-action-secondary",
-                )
-                with Horizontal(classes="personas-dict-form-row"):
-                    yield Button(
-                        "Export JSON",
-                        id="personas-dict-export-json",
-                        classes="console-action-secondary",
+                with VerticalScroll(id="personas-dict-settings-scroll"):
+                    yield Static(
+                        "Name",
+                        id="personas-dict-name-label",
+                        markup=False,
+                        classes="personas-dict-field-label",
                     )
-                    yield Button(
-                        "Export Markdown",
-                        id="personas-dict-export-md",
-                        classes="console-action-secondary",
+                    yield Input(placeholder="Name", id="personas-dict-name")
+                    yield Static(
+                        "Description",
+                        id="personas-dict-description-label",
+                        markup=False,
+                        classes="personas-dict-field-label",
                     )
-                yield Static(
-                    "Exports read the last saved state.",
-                    id="personas-dict-export-note",
-                    markup=False,
-                    classes="destination-purpose",
-                )
+                    yield TextArea(id="personas-dict-description")
+                    yield Static(
+                        "Strategy",
+                        id="personas-dict-strategy-label",
+                        markup=False,
+                        classes="personas-dict-field-label",
+                    )
+                    yield Select(
+                        ((STRATEGY_LABELS[s], s) for s in STRATEGIES),
+                        id="personas-dict-strategy",
+                        value="sorted_evenly",
+                        allow_blank=False,
+                    )
+                    yield Static(
+                        "Token budget",
+                        id="personas-dict-max-tokens-label",
+                        markup=False,
+                        classes="personas-dict-field-label",
+                    )
+                    yield Input(
+                        placeholder="Token budget",
+                        id="personas-dict-max-tokens",
+                        value="1000",
+                    )
+                    with Horizontal(classes="personas-dict-form-row"):
+                        yield Label("Enabled", markup=False)
+                        yield Switch(value=True, id="personas-dict-enabled")
+                    with Horizontal(classes="personas-dict-form-row"):
+                        yield Button(
+                            "Save settings",
+                            id="personas-dict-settings-save",
+                            classes="console-action-primary",
+                        )
+                        yield Button(
+                            "Discard",
+                            id="personas-dict-settings-discard",
+                            classes="console-action-secondary",
+                            disabled=True,
+                            tooltip="No unsaved settings changes to discard.",
+                        )
+                    with Horizontal(classes="personas-dict-form-row"):
+                        yield Button(
+                            "Export JSON",
+                            id="personas-dict-export-json",
+                            classes="console-action-secondary",
+                        )
+                        yield Button(
+                            "Export Markdown",
+                            id="personas-dict-export-md",
+                            classes="console-action-secondary",
+                        )
+                    yield Static(
+                        "Exports read the last saved state.",
+                        id="personas-dict-export-note",
+                        markup=False,
+                        classes="destination-purpose",
+                    )
             with TabPane("Stats", id="personas-dict-tab-stats"):
                 yield Static("", id="personas-dict-stats-body", markup=False)
             with TabPane("Versions", id="personas-dict-tab-versions"):
@@ -317,11 +375,15 @@ class PersonasDictionaryDetailWidget(Vertical):
                         "View",
                         id="personas-dict-version-view",
                         classes="console-action-secondary",
+                        disabled=True,
+                        tooltip="Select a version row first.",
                     )
                     yield Button(
                         "Revert…",
                         id="personas-dict-version-revert",
                         classes="console-action-secondary",
+                        disabled=True,
+                        tooltip="Select a version row first.",
                     )
                 yield Static("", id="personas-dict-version-snapshot", markup=False)
             with TabPane("Attachments", id="personas-dict-tab-attachments"):
@@ -341,6 +403,8 @@ class PersonasDictionaryDetailWidget(Vertical):
                         "Detach",
                         id="personas-dict-attach-detach",
                         classes="console-action-secondary",
+                        disabled=True,
+                        tooltip="Select an attached conversation first.",
                     )
         yield Static("", id="personas-dict-status", markup=False)
 
@@ -351,12 +415,104 @@ class PersonasDictionaryDetailWidget(Vertical):
             None.
         """
         table = self.query_one("#personas-dict-entries-table", DataTable)
-        table.add_columns("pattern", "replacement", "type", "prob %", "group", "pri")
+        table.add_columns("Pattern", "Replacement", "Type", "Prob %", "Group", "Priority")
         versions_table = self.query_one("#personas-dict-versions-table", DataTable)
-        versions_table.add_columns("rev", "action", "name", "created")
+        versions_table.add_columns("Rev", "Action", "Name", "Created")
         self.query_one("#personas-dict-attachments-table", DataTable).add_columns(
-            "conversation", "id"
+            "Conversation", "ID"
         )
+        self._loaded_entry_snapshot = self._entry_form_snapshot()
+        self._sync_entry_action_buttons()
+        self._sync_version_action_buttons()
+        self._sync_attachment_action_buttons()
+        self._sync_discard_button()
+
+    def _sync_entry_action_buttons(self) -> None:
+        has_selection = self.selected_entry_id is not None
+        for button_id, enabled_tip in (
+            ("#personas-dict-entry-update", "Update the selected entry."),
+            ("#personas-dict-entry-delete", "Delete the selected entry."),
+            ("#personas-dict-entry-up", "Move the selected entry up."),
+            ("#personas-dict-entry-down", "Move the selected entry down."),
+        ):
+            btn = self.query_one(button_id, Button)
+            btn.disabled = not has_selection
+            btn.tooltip = enabled_tip if has_selection else "Select an entry row first."
+
+    def _sync_version_action_buttons(self) -> None:
+        has_selection = self._selected_revision() is not None
+        for button_id, enabled_tip in (
+            ("#personas-dict-version-view", "Inspect the selected version snapshot."),
+            ("#personas-dict-version-revert", "Revert to the selected version."),
+        ):
+            btn = self.query_one(button_id, Button)
+            btn.disabled = not has_selection
+            btn.tooltip = enabled_tip if has_selection else "Select a version row first."
+
+    def _sync_attachment_action_buttons(self) -> None:
+        has_selection = self._selected_attachment_id() is not None
+        btn = self.query_one("#personas-dict-attach-detach", Button)
+        btn.disabled = not has_selection
+        btn.tooltip = (
+            "Detach from the selected conversation."
+            if has_selection
+            else "Select an attached conversation first."
+        )
+
+    def _sync_discard_button(self) -> None:
+        dirty = self.has_unsaved_settings
+        btn = self.query_one("#personas-dict-settings-discard", Button)
+        btn.disabled = not dirty
+        btn.tooltip = (
+            "Discard unsaved settings changes."
+            if dirty
+            else "No unsaved settings changes to discard."
+        )
+
+    def _entry_form_snapshot(self) -> dict:
+        """Capture raw entry-form values for dirty tracking."""
+        return {
+            "pattern": self.query_one("#personas-dict-entry-pattern", Input).value,
+            "replacement": self.query_one(
+                "#personas-dict-entry-replacement", TextArea
+            ).text,
+            "regex": bool(self.query_one("#personas-dict-entry-regex", Switch).value),
+            "probability": self.query_one(
+                "#personas-dict-entry-probability", Input
+            ).value,
+            "group": self.query_one("#personas-dict-entry-group", Input).value,
+            "max_replacements": self.query_one(
+                "#personas-dict-entry-max-repl", Input
+            ).value,
+            "enabled": bool(
+                self.query_one("#personas-dict-entry-enabled", Switch).value
+            ),
+            "case_sensitive": bool(
+                self.query_one("#personas-dict-entry-case", Switch).value
+            ),
+            "priority": self.query_one("#personas-dict-entry-priority", Input).value,
+        }
+
+    def clear_entry_form(self) -> None:
+        """Reset all entry-form controls and clear entry dirty state."""
+        self.query_one("#personas-dict-entry-pattern", Input).value = ""
+        self.query_one("#personas-dict-entry-replacement", TextArea).text = ""
+        self.query_one("#personas-dict-entry-regex", Switch).value = False
+        self.query_one("#personas-dict-entry-probability", Input).value = "100"
+        self.query_one("#personas-dict-entry-group", Input).value = ""
+        self.query_one("#personas-dict-entry-max-repl", Input).value = "1"
+        self.query_one("#personas-dict-entry-enabled", Switch).value = True
+        self.query_one("#personas-dict-entry-case", Switch).value = False
+        self.query_one("#personas-dict-entry-priority", Input).value = "0"
+        self.query_one("#personas-dict-entry-error", Static).update("")
+        self._loaded_entry_id = None
+        self._loaded_entry_snapshot = self._entry_form_snapshot()
+
+    def has_unsaved_entry_edits(self) -> bool:
+        """Return whether the entry form has unsubmitted edits."""
+        if self._loaded_entry_snapshot is None:
+            return False
+        return self._entry_form_snapshot() != self._loaded_entry_snapshot
 
     # ----- public API -----
 
@@ -370,6 +526,7 @@ class PersonasDictionaryDetailWidget(Vertical):
         Returns:
             None.
         """
+        self.clear_entry_form()
         self.query_one("#personas-dict-name", Input).value = str(
             record.get("name") or ""
         )
@@ -389,6 +546,7 @@ class PersonasDictionaryDetailWidget(Vertical):
         self.query_one("#personas-dict-status", Static).update("")
         self._loaded_settings = self._settings_snapshot()
         self._last_dirty_sent = False
+        self._sync_discard_button()
 
     def update_entries(self, entries: list[dict]) -> None:
         """Re-render the entries table from a fresh service response.
@@ -416,7 +574,12 @@ class PersonasDictionaryDetailWidget(Vertical):
                 Text(str(int(entry.get("priority") or 0)), style=style),
                 key=str(entry.get("id")),
             )
-        self.query_one("#personas-dict-entry-error", Static).update("")
+        if not self._entries:
+            self.clear_entry_form()
+        else:
+            self._loaded_entry_id = None
+            self.query_one("#personas-dict-entry-error", Static).update("")
+        self._sync_entry_action_buttons()
         self._refresh_validation()
 
     def load_statistics(self, stats: dict | None, entries: list[dict]) -> None:
@@ -463,6 +626,7 @@ class PersonasDictionaryDetailWidget(Vertical):
                 key=str(record.get("revision")),
             )
         self.query_one("#personas-dict-version-snapshot", Static).update("")
+        self._sync_version_action_buttons()
 
     def show_version_snapshot(self, record: dict) -> None:
         """Render a get_version() record as a summary line block.
@@ -512,6 +676,7 @@ class PersonasDictionaryDetailWidget(Vertical):
         empty = self.query_one("#personas-dict-attachments-empty", Static)
         empty.display = not self._attachment_rows
         table.display = bool(self._attachment_rows)
+        self._sync_attachment_action_buttons()
 
     def _selected_attachment_id(self) -> str | None:
         table = self.query_one("#personas-dict-attachments-table", DataTable)
@@ -554,8 +719,9 @@ class PersonasDictionaryDetailWidget(Vertical):
                 ),
                 "",
             )
+            label = _VALIDATION_CODE_LABELS.get(finding.code, "Warning")
             panel.add_option(
-                Option(Text(f"[{finding.code}] {pattern} — {finding.message}"))
+                Option(Text(f"{label}: {pattern} — {finding.message}"))
             )
 
     def apply_enabled(self, enabled: bool) -> None:
@@ -583,13 +749,20 @@ class PersonasDictionaryDetailWidget(Vertical):
         self._last_dirty_sent = False
         self._validation_findings = []
         self._attachment_rows = []
+        self.clear_entry_form()
         self.query_one("#personas-dict-entries-table", DataTable).clear()
+        self.query_one("#personas-dict-versions-table", DataTable).clear()
+        self.query_one("#personas-dict-version-snapshot", Static).update("")
         attachments_table = self.query_one(
             "#personas-dict-attachments-table", DataTable
         )
         attachments_table.clear()
         attachments_table.display = False
         self.query_one("#personas-dict-attachments-empty", Static).display = True
+        self._sync_entry_action_buttons()
+        self._sync_version_action_buttons()
+        self._sync_attachment_action_buttons()
+        self._sync_discard_button()
         try:
             panel = self.query_one("#personas-dict-validation", OptionList)
         except Exception:
@@ -706,6 +879,7 @@ class PersonasDictionaryDetailWidget(Vertical):
         """
         self._loaded_settings = dict(submitted_snapshot)
         self._last_dirty_sent = self.has_unsaved_settings
+        self._sync_discard_button()
         return self._last_dirty_sent
 
     def settings_payload(self) -> dict:
@@ -734,6 +908,14 @@ class PersonasDictionaryDetailWidget(Vertical):
         entry = next((e for e in self._entries if str(e.get("id")) == entry_id), None)
         if entry is None:
             return
+        if (
+            self._loaded_entry_id is not None
+            and self._loaded_entry_id != entry_id
+            and self.has_unsaved_entry_edits()
+        ):
+            self.set_status(
+                "Unsaved entry edits were replaced — press Update to save before switching rows."
+            )
         self.query_one("#personas-dict-entry-pattern", Input).value = str(
             entry.get("pattern") or ""
         )
@@ -761,11 +943,14 @@ class PersonasDictionaryDetailWidget(Vertical):
         self.query_one("#personas-dict-entry-priority", Input).value = str(
             int(entry.get("priority") or 0)
         )
+        self._loaded_entry_id = entry_id
+        self._loaded_entry_snapshot = self._entry_form_snapshot()
 
     @on(DataTable.RowSelected, "#personas-dict-entries-table")
     def _row_selected(self, event: DataTable.RowSelected) -> None:
         event.stop()
         self._fill_form_from_entry(str(event.row_key.value))
+        self._sync_entry_action_buttons()
 
     @on(DataTable.RowHighlighted, "#personas-dict-entries-table")
     def _row_highlighted(self, event: DataTable.RowHighlighted) -> None:
@@ -778,6 +963,19 @@ class PersonasDictionaryDetailWidget(Vertical):
         event.stop()
         if event.row_key is not None and event.row_key.value is not None:
             self._fill_form_from_entry(str(event.row_key.value))
+        self._sync_entry_action_buttons()
+
+    @on(DataTable.RowSelected, "#personas-dict-versions-table")
+    @on(DataTable.RowHighlighted, "#personas-dict-versions-table")
+    def _version_row_changed(self, event: Message) -> None:
+        event.stop()
+        self._sync_version_action_buttons()
+
+    @on(DataTable.RowSelected, "#personas-dict-attachments-table")
+    @on(DataTable.RowHighlighted, "#personas-dict-attachments-table")
+    def _attachment_row_changed(self, event: Message) -> None:
+        event.stop()
+        self._sync_attachment_action_buttons()
 
     @on(OptionList.OptionSelected, "#personas-dict-validation")
     def _validation_selected(self, event: OptionList.OptionSelected) -> None:
@@ -856,6 +1054,42 @@ class PersonasDictionaryDetailWidget(Vertical):
             )
         )
 
+    def validation_counts(self) -> tuple[int, int]:
+        """Return ``(valid_count, invalid_count)`` for the loaded entries."""
+        invalid_ids = {str(finding.entry_id) for finding in self._validation_findings}
+        invalid_count = len(invalid_ids)
+        valid_count = max(0, len(self._entries) - invalid_count)
+        return valid_count, invalid_count
+
+    def discard_unsaved_settings(self) -> None:
+        """Restore the Settings tab controls from the last loaded snapshot."""
+        if self._loaded_settings is None:
+            return
+        snap = self._loaded_settings
+        self.query_one("#personas-dict-name", Input).value = str(snap.get("name") or "")
+        self.query_one("#personas-dict-description", TextArea).text = str(
+            snap.get("description") or ""
+        )
+        strategy = str(snap.get("strategy") or "sorted_evenly")
+        if strategy in STRATEGIES:
+            self.query_one("#personas-dict-strategy", Select).value = strategy
+        raw_max = snap.get("max_tokens")
+        self.query_one("#personas-dict-max-tokens", Input).value = (
+            "1000" if raw_max is None else str(raw_max)
+        )
+        self.query_one("#personas-dict-enabled", Switch).value = bool(
+            snap.get("enabled", True)
+        )
+        self._sync_dirty_state()
+
+    @on(Button.Pressed, "#personas-dict-settings-discard")
+    def _settings_discard_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        if self._loaded_settings is None:
+            return
+        self.discard_unsaved_settings()
+        self.set_status("Settings changes discarded.")
+
     @on(Button.Pressed, "#personas-dict-export-json")
     def _export_json_pressed(self, event: Button.Pressed) -> None:
         event.stop()
@@ -903,6 +1137,7 @@ class PersonasDictionaryDetailWidget(Vertical):
         if self._loaded_settings is None:
             return  # nothing loaded yet - mount-time Changed noise
         is_dirty = self.has_unsaved_settings
+        self._sync_discard_button()
         if is_dirty != self._last_dirty_sent:
             self._last_dirty_sent = is_dirty
             self.post_message(DictionarySettingsEdited(is_dirty))

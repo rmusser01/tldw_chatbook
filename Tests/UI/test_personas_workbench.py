@@ -818,7 +818,7 @@ class TestWorkbenchShell:
             assert "save" not in rendered.lower()
             # task-2232: the footer names the one secondary CTA verbatim.
             assert "attach" not in rendered.lower()
-            assert "ctrl+enter send to console draft" in rendered.lower()
+            assert "ctrl+enter to console" in rendered.lower()
             # F-038: the always-on accelerators are advertised, not hidden.
             assert "f6 pane" in rendered.lower()
             assert "c/p/d/l mode" in rendered.lower()
@@ -870,7 +870,10 @@ class TestWorkbenchShell:
             screen = await _mounted(pilot)
             expected = {
                 "characters": ("Characters — who the AI plays.", "(c)"),
-                "personas": ("Personas — who you play in the chat.", "(p)"),
+                "personas": (
+                    "Personas — assistant profiles, workspace defaults, and tool rules.",
+                    "(p)",
+                ),
                 "dictionaries": ("Dictionaries — text find/replace rules.", "(d)"),
                 "lore": ("Lore — world facts injected on keywords.", "(l)"),
             }
@@ -1011,7 +1014,7 @@ class TestWorkbenchShell:
             await pilot.pause()
             # F-033: the purpose line also carries the live count.
             assert str(screen.query_one("#personas-purpose", Static).renderable) == (
-                "Personas — who you play in the chat · 0"
+                "Personas — assistant profiles, workspace defaults, and tool rules · 0"
             )
 
 
@@ -1399,7 +1402,7 @@ class TestPersonasMode:
             # play) - and F-033 merged the live count into the same line.
             assert (
                 str(screen.query_one("#personas-purpose", Static).renderable)
-                == "Personas — who you play in the chat · 1"
+                == "Personas — assistant profiles, workspace defaults, and tool rules · 1"
             )
             visible_copy = "\n".join(
                 [
@@ -2631,7 +2634,7 @@ class TestImportExport:
                         "#personas-char-editor-avatar-status", Static
                     ).renderable
                 )
-                == "Avatar: embedded"
+                == "Avatar: staged (save to persist)"
             )
             assert screen.state.has_unsaved_changes is True
 
@@ -6584,7 +6587,7 @@ class TestConversationsPanel:
             await pilot.click("#personas-conversation-back")
             await pilot.pause()
             assert inspector_actions.display is True
-            assert "ctrl+enter send to console draft" in (
+            assert "ctrl+enter to console" in (
                 screen._shortcut_context().render().lower()
             )
 
@@ -8756,11 +8759,10 @@ class TestServerCharacterSourceIsolation:
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
 
-            # Import stays offered while browsing server characters (frame
-            # slice B2b, OQ14): a card is refused when picked, a lore book or
-            # a chat dictionary goes to the local store.
+            # RP-22: + New stays enabled so the New chooser's Server fallback
+            # (Personas/Lore/Dictionaries) works; local-only character actions stay gated.
+            assert screen.query_one("#personas-library-new", Button).disabled is False
             for control_id in (
-                "#personas-library-new",
                 "#personas-library-tag",
                 "#personas-card-edit-character",
                 "#personas-export-json",
@@ -8825,8 +8827,10 @@ class TestServerCharacterSourceIsolation:
             rendered = screen._shortcut_context().render().lower()
             footer_copy = footer.shortcut_text.lower()
 
-            assert "ctrl+n new" not in rendered
-            assert "ctrl+n new" not in footer_copy
+            # RP-22: Ctrl+N opens the New chooser in Server Characters mode
+            # (disabling Character variants while allowing Personas/Lore/Dictionaries).
+            assert "ctrl+n new" in rendered
+            assert "ctrl+n new" in footer_copy
 
     async def test_server_tag_request_does_not_schedule_local_worker(
         self, mock_app_instance
@@ -10669,7 +10673,7 @@ class TestPreviewIntegration:
             assert pane._character_label == "Detective Sam"
             await screen._apply_mode("personas")
             await pilot.pause()
-            assert pane._character_label == "character"
+            assert pane._character_label == "Character"
 
     async def test_delete_selected_character_resets_speaker_label(
         self, mock_app_instance, stub_characters, stub_conversations
@@ -10688,7 +10692,7 @@ class TestPreviewIntegration:
             assert pane._character_label == "Detective Sam"
             await screen._after_delete("character")
             await pilot.pause()
-            assert pane._character_label == "character"
+            assert pane._character_label == "Character"
 
     async def test_greeting_seeds_after_character_load(
         self, mock_app_instance, stub_characters, stub_conversations
@@ -12462,6 +12466,12 @@ class TestBulkLibraryActions:
             assert "s sort" in screen._shortcut_context().render().lower()
             await screen._apply_mode("dictionaries")
             await pilot.pause()
+            # RP-31 / RP-22: sort applies in dictionaries too when the list is focused.
+            screen.query_one("#personas-library-rows").focus()
+            await pilot.pause()
+            assert "s sort" in screen._shortcut_context().render().lower()
+            await screen._apply_mode("prompts")
+            await pilot.pause()
             assert "s sort" not in screen._shortcut_context().render().lower()
 
 
@@ -12953,14 +12963,16 @@ class TestCharactersEmptyStateGuidance:
             screen = await _mounted(pilot)
             await screen._apply_mode("lore")
             await pilot.pause()
-            assert (
-                screen.query_one("#personas-characters-empty", Static).display is False
-            )
+            # RP-14: live modes show mode-specific empty selection guidance.
+            empty = screen.query_one("#personas-characters-empty", Static)
+            assert empty.display is True
+            assert "lore book" in str(empty.renderable).lower()
+            await screen._apply_mode("prompts")
+            await pilot.pause()
+            assert empty.display is False
             await screen._apply_mode("characters")
             await pilot.pause()
-            assert (
-                screen.query_one("#personas-characters-empty", Static).display is True
-            )
+            assert empty.display is True
 
     async def test_guidance_returns_after_delete(
         self, mock_app_instance, stub_characters, stub_conversations, monkeypatch
@@ -13491,7 +13503,7 @@ class TestDirtyTracking:
             draft = next(
                 a
                 for a in screen._shortcut_context().actions
-                if a.label == "Send to Console draft"
+                if a.label == "to Console"
             )
             assert draft.available is False  # no prior selection
             # task-264: the registration lands on the SCREEN's own footer,
@@ -13499,9 +13511,7 @@ class TestDirtyTracking:
             footer = screen.query_one(AppFooterStatus)
             # task-445: unavailable hints are dropped entirely rather than
             # rendered with a literal "unavailable" suffix.
-            assert (
-                "ctrl+enter send to console draft" not in footer.shortcut_text.lower()
-            )
+            assert "ctrl+enter to console" not in footer.shortcut_text.lower()
             await screen._import_character_from_path(str(source))
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()
@@ -13681,14 +13691,11 @@ class TestImportExportFilters:
                 for name, filter_id in picker.filters.selections
             }
 
-            # Markdown stays importable via its own dedicated sub-filter, but
-            # is NOT part of the broad default (task-431 AC#1): a plain docs
-            # folder full of .md files should not read as a folder of
-            # character cards. Frame slice B2b: one picker for every kind,
-            # "Roleplay files" by default (owner decision D3).
+            # RP-17: Markdown cards and dictionaries are included in the default
+            # "Roleplay files" filter as well as the dedicated "Markdown" sub-filter.
             assert list(filter_by_name) == ["Roleplay files", "Markdown", "All Files"]
-            assert filter_by_name["Roleplay files"](Path("character.md")) is False
-            assert filter_by_name["Roleplay files"](Path("character.markdown")) is False
+            assert filter_by_name["Roleplay files"](Path("character.md")) is True
+            assert filter_by_name["Roleplay files"](Path("character.markdown")) is True
             assert filter_by_name["Markdown"](Path("character.md")) is True
             assert filter_by_name["Markdown"](Path("character.markdown")) is True
             assert filter_by_name["Markdown"](Path("character.json")) is False
@@ -13720,8 +13727,8 @@ class TestImportExportFilters:
             assert roleplay_files(Path("x.json")) is True
             assert roleplay_files(Path("x.tldw-actor-pack")) is True
             assert roleplay_files(Path("x.tldw-persona-vpack")) is True
-            assert roleplay_files(Path("README.md")) is False
-            assert roleplay_files(Path("x.markdown")) is False
+            assert roleplay_files(Path("README.md")) is True
+            assert roleplay_files(Path("x.markdown")) is True
             assert roleplay_files(Path("x.txt")) is False
 
     async def test_export_json_filters_are_callable(
@@ -13809,8 +13816,8 @@ async def test_roleplay_import_filters_helper_accepts_webp_not_md():
     assert roleplay_files(Path("x.webp")) is True
     assert roleplay_files(Path("x.png")) is True
     assert roleplay_files(Path("x.json")) is True
-    assert roleplay_files(Path("README.md")) is False
-    assert roleplay_files(Path("x.markdown")) is False
+    assert roleplay_files(Path("README.md")) is True
+    assert roleplay_files(Path("x.markdown")) is True
 
 
 # --- Roleplay UAT: character rows were identified only by a date ---
@@ -14149,7 +14156,7 @@ async def test_character_tts_widget_renders_disabled_global_and_broken_assignmen
         widget.apply_state(CharacterTTSPresentationState.disabled())
         await pilot.pause()
         assert selector.disabled is True
-        assert "Save/reopen before assigning" in str(
+        assert "Save this character before assigning a voice." in str(
             widget.query_one(".personas-character-tts-status", Static).renderable
         )
 
@@ -15653,7 +15660,7 @@ async def test_floating_buddy_close_refreshes_active_personas_inspector(
         close = screen.query_one("#personas-buddy-close", Button)
         assert show.disabled is False
         assert close.disabled is True
-        assert close.tooltip == "Controls the current independent Buddy."
+        assert close.tooltip == "Buddy is already closed."
 
 
 async def test_stale_personas_screen_reconcile_skips_screen_local_buddy_hook(

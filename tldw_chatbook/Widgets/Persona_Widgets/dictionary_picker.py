@@ -11,7 +11,7 @@ from typing import Any
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.timer import Timer
 from textual.widgets import Button, Input, Label, ListItem, ListView, Static
@@ -37,12 +37,14 @@ class DictionaryPicker(SafeModalDismissMixin, ModalScreen[int | None]):
     SAFE_MODAL_CONTENT = "#dictionary-picker-dialog"
 
     DEFAULT_CSS = """
+    $ds-grid-line: $tldw-boundary;
     DictionaryPicker { align: center middle; }
     DictionaryPicker > Vertical {
         width: 60%; max-width: 80; height: auto; max-height: 80%;
-        padding: 1 2; border: round $panel;
+        padding: 1 2; border: round $ds-grid-line;
     }
     DictionaryPicker #dict-pick-list { height: auto; max-height: 16; }
+    DictionaryPicker #dict-pick-empty { height: auto; padding: 1 0; color: $text-muted; }
     """
 
     def __init__(
@@ -64,12 +66,21 @@ class DictionaryPicker(SafeModalDismissMixin, ModalScreen[int | None]):
         with Vertical(id="dictionary-picker-dialog"):
             yield Label(self._title, markup=False)
             yield Input(placeholder="Search dictionaries…", id="dict-pick-search")
+            empty = Static(
+                "No dictionaries available to attach.",
+                id="dict-pick-empty",
+                markup=False,
+            )
+            empty.display = False
+            yield empty
             yield ListView(id="dict-pick-list")
-            with Vertical(id="dict-pick-actions"):
+            with Horizontal(id="dict-pick-actions", classes="dialog-buttons"):
                 yield Button(
                     self._confirm_label,
                     id="dict-pick-confirm",
-                    classes="console-action-secondary",
+                    classes="console-action-primary",
+                    disabled=True,
+                    tooltip="Select an item to attach.",
                 )
                 yield Button(
                     "Cancel", id="dict-pick-cancel", classes="console-action-secondary"
@@ -78,7 +89,24 @@ class DictionaryPicker(SafeModalDismissMixin, ModalScreen[int | None]):
     def on_mount(self) -> None:
         self._populate(self._dictionaries)
 
-    def _populate(self, rows: list[dict[str, Any]]) -> None:
+    def _sync_confirm_button(self) -> None:
+        try:
+            confirm = self.query_one("#dict-pick-confirm", Button)
+        except Exception:
+            return
+        if not isinstance(confirm, Button):
+            return
+        has_selection = self._selected_id() is not None
+        confirm.disabled = not has_selection
+        confirm.tooltip = (
+            "Attach the selected dictionary."
+            if has_selection
+            else "Select an item to attach."
+        )
+
+    def _populate(
+        self, rows: list[dict[str, Any]], *, filtered: bool = False
+    ) -> None:
         listing = self.query_one("#dict-pick-list", ListView)
         listing.clear()
         self._row_ids = []
@@ -88,6 +116,20 @@ class DictionaryPicker(SafeModalDismissMixin, ModalScreen[int | None]):
             )
             self._row_ids.append(int(row.get("dictionary_id")))
         listing.index = None
+        if isinstance(listing, ListView):
+            listing.display = bool(rows)
+        try:
+            empty = self.query_one("#dict-pick-empty", Static)
+        except Exception:
+            empty = None
+        if isinstance(empty, Static):
+            empty.update(
+                "No matching dictionaries."
+                if filtered
+                else "No dictionaries available to attach."
+            )
+            empty.display = not rows
+        self._sync_confirm_button()
 
     @on(Input.Changed, "#dict-pick-search")
     def _filter(self, event: Input.Changed) -> None:
@@ -111,7 +153,7 @@ class DictionaryPicker(SafeModalDismissMixin, ModalScreen[int | None]):
             if needle
             else self._dictionaries
         )
-        self._populate(rows)
+        self._populate(rows, filtered=bool(needle))
 
     def _selected_id(self) -> int | None:
         listing = self.query_one("#dict-pick-list", ListView)
@@ -120,10 +162,24 @@ class DictionaryPicker(SafeModalDismissMixin, ModalScreen[int | None]):
             return None
         return self._row_ids[index]
 
+    @on(ListView.Highlighted, "#dict-pick-list")
+    def _highlighted(self, event: ListView.Highlighted) -> None:
+        event.stop()
+        self._sync_confirm_button()
+
+    @on(ListView.Selected, "#dict-pick-list")
+    def _selected(self, event: ListView.Selected) -> None:
+        event.stop()
+        selected = self._selected_id()
+        if selected is not None:
+            self.dismiss(selected)
+
     @on(Button.Pressed, "#dict-pick-confirm")
     def _confirm(self, event: Button.Pressed) -> None:
         event.stop()
-        self.dismiss(self._selected_id())
+        selected = self._selected_id()
+        if selected is not None:
+            self.dismiss(selected)
 
     @on(Button.Pressed, "#dict-pick-cancel")
     def _cancel(self, event: Button.Pressed) -> None:

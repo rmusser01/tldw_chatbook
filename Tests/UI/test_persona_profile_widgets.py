@@ -375,7 +375,9 @@ async def test_editor_save_with_empty_name_blocks_and_shows_error():
         await pilot.click("#personas-editor-save")
         await pilot.pause()
         validation = pilot.app.query_one("#personas-editor-validation", Static)
-        assert "name: required" in str(validation.renderable)
+        rendered = str(validation.renderable)
+        assert "Name: required" in rendered
+        assert "personas-editor-name" not in rendered
     assert received == []
 
 
@@ -398,3 +400,89 @@ async def test_long_system_prompt_keeps_edit_toolbar_visible():
         # system prompt filling the scrollable body above it.
         await pilot.click("#personas-card-edit")
         await pilot.pause()  # no exception means the button was reachable
+
+
+async def test_card_empty_state_traits_humanized_mode_status_and_edit_tooltip():
+    app = WidgetApp()
+    async with app.run_test() as pilot:
+        card = pilot.app.query_one(PersonaProfileCardWidget)
+        empty = card.query_one("#personas-card-empty", Static)
+        body = card.query_one("#personas-card-body")
+        edit = card.query_one("#personas-card-edit", Button)
+
+        assert empty.display is True
+        assert "No persona loaded. Select one from the library." in str(
+            empty.renderable
+        )
+        assert body.display is False
+        assert edit.disabled is True
+        assert edit.tooltip == "Select a persona to edit."
+
+        card.show_persona(
+            {
+                **PROFILE,
+                "personality_traits": "Calm, analytical",
+                "mode": "persistent_scoped",
+                "is_active": False,
+            }
+        )
+        await pilot.pause()
+        assert empty.display is False
+        assert body.display is True
+        assert edit.disabled is False
+        assert edit.tooltip is None
+        assert (
+            str(card.query_one("#personas-card-personality-traits", Static).renderable)
+            == "Personality traits: Calm, analytical"
+        )
+        assert (
+            str(card.query_one("#personas-card-mode", Static).renderable)
+            == "Mode: Persistent across sessions"
+        )
+        assert (
+            str(card.query_one("#personas-card-status", Static).renderable)
+            == "Status: Disabled"
+        )
+
+
+async def test_editor_humanized_mode_labels_visual_headings_and_server_policy_note():
+    app = EditorOnlyApp()
+    async with app.run_test() as pilot:
+        editor = pilot.app.query_one(PersonaProfileEditorWidget)
+        mode_select = editor.query_one("#personas-editor-mode", Select)
+        pairs = [
+            (str(label), value)
+            for label, value in mode_select._options
+            if value is not Select.NULL
+        ]
+        assert pairs == [
+            ("Session only", "session_scoped"),
+            ("Persistent across sessions", "persistent_scoped"),
+        ]
+
+        assert (
+            str(
+                editor.query_one(
+                    "#personas-editor-shared-visual-title", Static
+                ).renderable
+            )
+            == "Chat Reactions (Visual Identity)"
+        )
+        assert (
+            str(
+                editor.query_one(
+                    "#personas-editor-persona-visual-title", Static
+                ).renderable
+            )
+            == "Buddy Operational States (Persona Visual)"
+        )
+
+        # Local mode hides server policy note; server mode shows it clearly.
+        policy_note = editor.query_one(
+            "#personas-editor-policy-rules-server-note", Static
+        )
+        assert policy_note.display is False
+        editor.load_persona(PROFILE, runtime_source="server")
+        await pilot.pause()
+        assert policy_note.display is True
+        assert "local-only" in str(policy_note.renderable)

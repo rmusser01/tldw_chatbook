@@ -52,6 +52,7 @@ async def test_discard_restores_raw_baseline_without_reverting_synced_metadata()
             "personality": "Saved personality",
             "system_prompt": "Saved system",
             "scenario": "Saved scenario",
+            "message_example": "Saved example",
             "post_history_instructions": "Saved history",
             "creator_notes": "Saved notes",
             "creator": "Saved creator",
@@ -77,6 +78,7 @@ async def test_discard_restores_raw_baseline_without_reverting_synced_metadata()
             "personality",
             "system-prompt",
             "scenario",
+            "example-dialogue",
             "post-history",
             "creator-notes",
         ):

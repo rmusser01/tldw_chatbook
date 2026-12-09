@@ -66,3 +66,44 @@ async def test_picker_cancel_returns_none():
         await pilot.click("#dict-pick-cancel")
         await pilot.pause()
     assert app.result is None
+
+
+async def test_picker_enter_attaches_and_empty_state_disables_confirm():
+    from textual.containers import Horizontal
+    from textual.widgets import Button, Static
+
+    class _EmptyHost(App):
+        def __init__(self):
+            super().__init__()
+            self.result = "unset"
+
+        def on_mount(self):
+            self.run_worker(self._drive)
+
+        async def _drive(self):
+            self.result = await self.push_screen_wait(DictionaryPicker([]))
+
+    empty_app = _EmptyHost()
+    async with empty_app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        picker = empty_app.screen
+        assert isinstance(picker.query_one("#dict-pick-actions"), Horizontal)
+        assert picker.query_one("#dict-pick-actions").has_class("dialog-buttons")
+        confirm = picker.query_one("#dict-pick-confirm", Button)
+        assert confirm.has_class("console-action-primary")
+        assert confirm.disabled is True
+        assert picker.query_one("#dict-pick-empty", Static).display is True
+        await pilot.press("escape")
+        await pilot.pause()
+    assert empty_app.result is None
+
+    app = _Host()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        listing = app.screen.query_one("#dict-pick-list", ListView)
+        listing.index = 0
+        listing.focus()
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+    assert app.result == 3

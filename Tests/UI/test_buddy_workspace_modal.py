@@ -243,3 +243,45 @@ async def test_persistent_snapshot_failure_rewrites_the_error_only_once():
         await modal.refresh_inbox()
         assert len(error_calls) == 1, "the same failure message must not repaint"
         assert "storage is gone" in str(error.renderable)
+
+
+@pytest.mark.asyncio
+async def test_empty_inbox_hides_zero_count_headers_and_sets_disabled_tooltips():
+    from textual.widgets import OptionList
+
+    from tldw_chatbook.Widgets.Persona_Widgets.buddy_workspace_modal import (
+        BuddyWorkspaceModal,
+    )
+
+    running_only = BuddyInboxEntry(
+        "run-1",
+        "Analysis",
+        "running",
+        "Working…",
+        BuddyBinding(kind="conversation", target_id="live"),
+        (),
+    )
+    items: list[BuddyInboxEntry] = []
+
+    async def snapshot():
+        return "Research", tuple(items)
+
+    app = App()
+    async with app.run_test(size=(100, 30)) as pilot:
+        modal = BuddyWorkspaceModal(
+            snapshot=snapshot, open_entry=lambda _: None, acknowledge=lambda _: None
+        )
+        app.push_screen(modal)
+        await pilot.pause()
+        listing = modal.query_one("#buddy-inbox-list", OptionList)
+        assert listing.option_count == 1
+        assert "No active work" in str(listing.get_option_at_index(0).prompt)
+        assert modal.query_one("#buddy-inbox-open", Button).tooltip
+        assert modal.query_one("#buddy-inbox-seen", Button).tooltip
+
+        items.append(running_only)
+        await modal.refresh_inbox()
+        assert (
+            modal.query_one("#buddy-inbox-seen", Button).tooltip
+            == "Only completed results can be marked seen."
+        )
