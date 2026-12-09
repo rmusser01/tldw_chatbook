@@ -9758,7 +9758,7 @@ class TestServerCharacterSourceIsolation:
         release_fetch = asyncio.Event()
         dictionary_calls = 0
 
-        async def list_dictionaries(*, mode, include_inactive):
+        async def list_dictionaries(*, mode, include_inactive, **page):
             nonlocal dictionary_calls
             assert (mode, include_inactive) == ("local", True)
             dictionary_calls += 1
@@ -9922,7 +9922,7 @@ class TestServerCharacterSourceIsolation:
                 return [newer_x]
             raise AssertionError(f"Unexpected fetch call: {call_count}")
 
-        async def list_dictionaries(*, mode, include_inactive):
+        async def list_dictionaries(*, mode, include_inactive, **page):
             assert (mode, include_inactive) == ("local", True)
             return {"dictionaries": await fetch_records()}
 
@@ -10027,7 +10027,7 @@ class TestServerCharacterSourceIsolation:
                 return [newer_result]
             raise AssertionError(f"Unexpected fetch call: {call_count}")
 
-        async def list_dictionaries(*, mode, include_inactive):
+        async def list_dictionaries(*, mode, include_inactive, **page):
             assert (mode, include_inactive) == ("local", True)
             return {"dictionaries": await fetch_records()}
 
@@ -10144,7 +10144,7 @@ class TestServerCharacterSourceIsolation:
                 raise RuntimeError("accepted owner failed")
             return [owner_record]
 
-        async def list_dictionaries(*, mode, include_inactive):
+        async def list_dictionaries(*, mode, include_inactive, **page):
             assert (mode, include_inactive) == ("local", True)
             return {"dictionaries": await fetch_records()}
 

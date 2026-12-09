@@ -5987,3 +5987,58 @@ async def test_enter_on_also_in_switches_into_characters_by_relevance(
         assert highlighted_item_id(screen) == visible_item_ids(screen)[0]
         assert item_at(screen, 0).name == "Zed Kepler"
         assert screen.focused is item_list
+
+
+async def test_dictionary_window_reaches_last_of_two_thousand_and_counts_search(
+    mock_app_instance, volume_348
+):
+    from dataclasses import replace
+    from tldw_chatbook.Character_Chat.local_chat_dictionary_service import (
+        LocalChatDictionaryService,
+    )
+    from tldw_chatbook.Character_Chat.chat_dictionary_scope_service import (
+        ChatDictionaryScopeService,
+    )
+
+    with volume_348.transaction() as cursor:
+        cursor.executemany(
+            "INSERT INTO chat_dictionaries (name,client_id) VALUES (?,?)",
+            [(f"A{i:05}", volume_348.client_id) for i in range(1999)]
+            + [("ZZ Final dictionary", volume_348.client_id)],
+        )
+    mock_app_instance.chat_dictionary_scope_service = ChatDictionaryScopeService(
+        local_service=LocalChatDictionaryService(volume_348), server_service=None
+    )
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        item_list = screen.query_one(RoleplayItemList)
+        assert await pilot.click("#personas-mode-dictionaries")
+        await wait_until(
+            pilot,
+            lambda: any(
+                item.startswith("dictionary:") for item in item_list.loaded_ids()
+            ),
+            what="dictionary window",
+        )
+        assert len(item_list.loaded_ids()) == 200
+        assert item_list.more_available
+        assert await screen._count_kind_matches(
+            "dictionary", replace(screen._list_fence(), query="Final dictionary")
+        ) == (1, False)
+        item_list.focus()
+        await pilot.press("end")
+        await wait_until(
+            pilot,
+            lambda: item_list.highlighted_id() == item_list.loaded_ids()[-1],
+            what="final dictionary",
+        )
+        assert item_list.row(item_list.highlighted_id()).name == "ZZ Final dictionary"
+        assert len(set(item_list.loaded_ids())) == 2000
+        assert not item_list.more_available
+        await _search_settled(pilot, screen, "Final dictionary")
+        assert [item_list.row(key).name for key in item_list.loaded_ids()] == [
+            "ZZ Final dictionary"
+        ]
+        assert "2000" in str(screen.query_one(PersonasLibraryPane).border_title)

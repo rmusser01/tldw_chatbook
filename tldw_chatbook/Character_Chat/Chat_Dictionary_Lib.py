@@ -1804,6 +1804,9 @@ def list_chat_dictionaries(
     limit: int = 100,
     offset: int = 0,
     include_disabled: bool = False,
+    *,
+    name_query: str = "",
+    raise_on_error: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     List all chat dictionaries in the database.
@@ -1834,9 +1837,12 @@ def list_chat_dictionaries(
         if not include_disabled:
             query += " AND enabled = 1"
 
-        query += " ORDER BY name LIMIT ? OFFSET ?"
-
-        cursor.execute(query, (limit, offset))
+        parameters = []
+        if name_query:
+            query += " AND instr(tldw_dictionary_lower(name), ?) > 0"
+            parameters.append(name_query.lower())
+        query += " ORDER BY name, id LIMIT ? OFFSET ?"
+        cursor.execute(query, (*parameters, limit, offset))
 
         dictionaries = []
         for row in cursor.fetchall():
@@ -1860,6 +1866,8 @@ def list_chat_dictionaries(
         return dictionaries
 
     except Exception as e:
+        if raise_on_error:
+            raise
         logger.opt(exception=True).error(f"Error listing chat dictionaries: {e}")
         return []
 

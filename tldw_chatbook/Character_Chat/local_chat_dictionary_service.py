@@ -420,13 +420,48 @@ class LocalChatDictionaryService:
 
     @_chat_sources.guarded
     def list_dictionaries(
-        self, *, include_inactive: bool = False, include_usage: bool = False
+        self,
+        *,
+        include_inactive: bool = False,
+        include_usage: bool = False,
+        query: str = "",
+        limit: int = 1000,
+        offset: int = 0,
+        with_counts: bool = False,
     ) -> dict[str, Any]:
-        records = cdl.list_chat_dictionaries(
-            self._require_db(),
-            limit=1000,
-            include_disabled=include_inactive,
-        )
+        """Read one name-ordered page, optionally with exact catalog counts."""
+        db = self._require_db()
+        limit = max(0, min(limit, 1000))
+        counts = {}
+        with db.transaction() as cursor:
+            if with_counts:
+                where = (
+                    "WHERE deleted = 0"
+                    if include_inactive
+                    else "WHERE deleted = 0 AND enabled = 1"
+                )
+                match = (
+                    "COALESCE(SUM(instr(tldw_dictionary_lower(name), ?) > 0), 0)"
+                    if query
+                    else "COUNT(*)"
+                )
+                total, matched, enabled = cursor.execute(
+                    f"SELECT COUNT(*), {match}, COALESCE(SUM(enabled != 0), 0) FROM chat_dictionaries {where}",
+                    (query.lower(),) if query else (),
+                ).fetchone()
+                counts = {"total": total, "matched": matched, "enabled_count": enabled}
+            records = (
+                cdl.list_chat_dictionaries(
+                    db,
+                    limit=limit,
+                    offset=max(0, offset),
+                    include_disabled=include_inactive,
+                    name_query=query,
+                    raise_on_error=True,
+                )
+                if limit
+                else []
+            )
         dictionaries = []
         for record in records:
             normalized = self._normalize_dictionary(record)
@@ -442,7 +477,7 @@ class LocalChatDictionaryService:
                     "usage", {"conversation_count": conversation_count}
                 )
             dictionaries.append(normalized)
-        return {"dictionaries": dictionaries, "source": "local"}
+        return {"dictionaries": dictionaries, "source": "local", **counts}
 
     @_chat_sources.guarded
     def create_dictionary(self, request_data: Any) -> dict[str, Any]:

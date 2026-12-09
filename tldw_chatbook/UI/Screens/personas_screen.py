@@ -1082,6 +1082,8 @@ class PersonasScreen(BaseAppScreen):
         self._profiles: list[dict] = []
         self._profile_total: int = 0
         self._dictionaries_cache: list[dict] = []
+        self._dictionary_total = 0
+        self._dictionary_matched = 0
         self._selected_dictionary_version: int | None = None
         self._lore_books_cache: list[dict] = []
         self._dictionary_lore_request_generation: int = 0
@@ -3344,11 +3346,12 @@ class PersonasScreen(BaseAppScreen):
     def _handle_window_wanted(self, message: RoleplayItemList.WindowWanted) -> None:
         """The list wants the next window, the rest of the list, or a row past its end."""
         message.stop()
-        if self.state.active_mode != "characters":
+        mode = self.state.active_mode
+        if mode not in {"characters", "dictionaries"}:
             return
         target = message.target_id or ""
         kind, _, item_id = target.partition(":")
-        if message.reason == "id" and kind != "character":
+        if message.reason == "id" and kind != frame_state.KIND_FOR_MODE[mode]:
             return
         fence = self._list_fence()
         window = self._window_state
@@ -3365,7 +3368,7 @@ class PersonasScreen(BaseAppScreen):
         self._start_list_window(
             frame_state.ListWindowRequest(
                 fence=fence,
-                offset=len(self._characters),
+                offset=len(self._characters if mode == "characters" else self._dictionaries_cache),
                 replace=False,
                 target_id=item_id or None,
                 to_end=message.reason == "end",
@@ -3594,8 +3597,10 @@ class PersonasScreen(BaseAppScreen):
         if kind == "dictionary":
             service = self._dictionary_scope_service()
             response = await service.list_dictionaries(
-                mode="local", include_inactive=True
+                mode="local", include_inactive=True, query=query, limit=0, with_counts=True,
             )
+            if "matched" in response:
+                return response["matched"], False
             names = [r.get("name", "") for r in response.get("dictionaries") or []]
         else:
             manager = self._lore_manager()
@@ -3622,6 +3627,9 @@ class PersonasScreen(BaseAppScreen):
     async def _list_window(self, request: frame_state.ListWindowRequest) -> None:
         """One window run: fetch until the request is met, fence, apply once."""
         fence = request.fence
+        if fence.mode == "dictionaries":
+            await self._append_dictionary_window(request)
+            return
         if fence.mode != "characters":
             return
         if fence.runtime_source == "server":
@@ -4349,6 +4357,7 @@ class PersonasScreen(BaseAppScreen):
         request_generation = self._dictionary_lore_request_generation
 
         service = self._dictionary_scope_service()
+        response = {}
         recovery_copy: str | None = None
         if service is None:
             records: list[dict] = []
@@ -4358,7 +4367,11 @@ class PersonasScreen(BaseAppScreen):
         else:
             try:
                 response = await service.list_dictionaries(
-                    mode="local", include_inactive=True
+                    mode="local",
+                    include_inactive=True,
+                    query=expected_query,
+                    limit=PERSONAS_LIBRARY_PAGE_SIZE,
+                    with_counts=True,
                 )
                 records = list(response.get("dictionaries") or [])
             except Exception:
@@ -4373,7 +4386,11 @@ class PersonasScreen(BaseAppScreen):
             else records
         )
         rows = tuple(self._dictionary_row(r) for r in visible)
-        enabled = sum(1 for r in records if r.get("enabled", r.get("is_active", True)))
+        total = response.get("total", len(records))
+        matched = response.get("matched", len(visible))
+        enabled = response.get("enabled_count")
+        if enabled is None:
+            enabled = sum(1 for r in records if r.get("enabled", r.get("is_active", True)))
         async with self._render_lock:
             if (
                 request_generation != self._dictionary_lore_request_generation
@@ -4384,28 +4401,98 @@ class PersonasScreen(BaseAppScreen):
             ):
                 return
             if recovery_copy is None:
-                self._dictionaries_cache = records
+                self._dictionaries_cache = visible
+                self._dictionary_total = total
+                self._dictionary_matched = matched
+                self._window_state.landing(fence)
+                self._update_purpose_line()
             library = self.query_one(PersonasLibraryPane)
-            no_match = await library.update_rows(
-                rows,
-                total=len(records),
-                filtered=bool(needle),
-                matched=len(visible),
-                title=frame_state.items_border_title(
-                    "dictionary",
-                    total=len(records),
-                    matched=len(visible) if needle else None,
-                    enabled=enabled,
-                    failed=recovery_copy is not None,
-                ),
-                recovery_copy=recovery_copy,
-                query=expected_query,
-            )
+            with self._window_state.painting():
+                no_match = await library.update_rows(
+                    rows,
+                    total=total,
+                    filtered=bool(needle),
+                    matched=matched,
+                    title=frame_state.items_border_title(
+                        "dictionary",
+                        total=total,
+                        matched=matched if needle else None,
+                        enabled=enabled,
+                        failed=recovery_copy is not None,
+                    ),
+                    recovery_copy=recovery_copy,
+                    query=expected_query,
+                )
+            if not self._list_fence_is_current(fence):
+                return
             if no_match:
                 self._start_also_in(self._list_fence())
-            library.item_list.set_more_available(False)
+            library.item_list.set_more_available(len(visible) < matched)
             from ..Persona_Modules import persona_search_completion
             persona_search_completion.publish_first_match(self, library, fence, request_generation)
+            if (
+                recovery_copy is None
+                and (replay := self._window_state.take_replay(fence)) is not None
+            ):
+                library.item_list.ask_again(replay)
+
+    async def _append_dictionary_window(
+        self, request: frame_state.ListWindowRequest
+    ) -> None:
+        """Extend the current dictionary list through the requested cursor target."""
+        fence = request.fence
+        service = self._dictionary_scope_service()
+        offset = request.offset
+        records = []
+        last_count = 0
+        try:
+            while self._list_fence_is_current(fence):
+                response = await service.list_dictionaries(
+                    mode="local",
+                    include_inactive=True,
+                    query=fence.query.strip(),
+                    limit=PERSONAS_LIBRARY_PAGE_SIZE,
+                    offset=offset,
+                )
+                batch = response["dictionaries"]
+                records.extend(batch)
+                last_count = len(batch)
+                offset += last_count
+                found = request.target_id is None or any(
+                    str(row["id"]) == request.target_id for row in batch
+                )
+                if not frame_state.window_wants_more(
+                    loaded=offset,
+                    last_window=len(batch),
+                    window_rows=PERSONAS_LIBRARY_PAGE_SIZE,
+                    total=self._dictionary_matched,
+                    target_found=found,
+                    to_end=request.to_end,
+                ):
+                    break
+        except Exception:
+            if self._list_fence_is_current(fence):
+                self._window_read_failed(fence)
+                self._notify("Could not load more dictionaries.", "error")
+            return
+        async with self._render_lock:
+            if (
+                not self._window_state.rows_current(fence)
+                or not self._list_fence_is_current(fence)
+                or request.offset != len(self._dictionaries_cache)
+            ):
+                return
+            panes = self.query(PersonasLibraryPane)
+            if not panes:
+                return
+            self._dictionaries_cache.extend(records)
+            item_list = panes.first().item_list
+            item_list.append_rows(tuple(self._dictionary_row(row) for row in records))
+            item_list.set_more_available(
+                bool(last_count) and offset < self._dictionary_matched
+            )
+            if request.to_end and self._window_state.take_end():
+                item_list.move_to_end()
 
     def _lore_manager(self) -> Any:
         """A ``WorldBookManager`` bound to the app's local DB, or None when absent."""
@@ -4771,7 +4858,7 @@ class PersonasScreen(BaseAppScreen):
         elif mode == "personas":
             count = len(self._profiles)
         elif mode == "dictionaries":
-            count = len(self._dictionaries_cache)
+            count = self._dictionary_total
         elif mode == "lore":
             count = len(self._lore_books_cache)
         return frame_state.purpose_line(mode, count)
@@ -8327,9 +8414,29 @@ class PersonasScreen(BaseAppScreen):
             and editor.current_avatar_bytes() == portrait
         )
 
-    def _unique_dictionary_name(self, base: str) -> str:
-        """Disambiguate against the loaded list (name column is UNIQUE)."""
-        existing = {str(r.get("name") or "") for r in self._dictionaries_cache}
+    async def _dictionary_names_matching(self, query: str) -> set[str]:
+        """Find names for create/copy/import independently of the visible page."""
+        service = self._dictionary_scope_service()
+        offset = 0
+        names = set()
+        while True:
+            response = await service.list_dictionaries(
+                mode="local",
+                include_inactive=True,
+                query=query,
+                limit=PERSONAS_LIBRARY_PAGE_SIZE,
+                offset=offset,
+                with_counts=True,
+            )
+            records = response.get("dictionaries") or []
+            names.update(str(record.get("name") or "") for record in records)
+            offset += len(records)
+            if not records or offset >= response.get("matched", len(records)):
+                return names
+
+    async def _unique_dictionary_name(self, base: str) -> str:
+        """Disambiguate the proposed name across the catalog."""
+        existing = await self._dictionary_names_matching(base)
         if base not in existing:
             return base
         suffix = 2
@@ -8345,8 +8452,8 @@ class PersonasScreen(BaseAppScreen):
         detail = await self._ensure_center_view("dictionary-detail")
         if not isinstance(detail, PersonasDictionaryDetailWidget):
             return
-        name = self._unique_dictionary_name("Untitled dictionary")
         try:
+            name = await self._unique_dictionary_name("Untitled dictionary")
             record = await service.create_dictionary({"name": name}, mode="local")
         except ConflictError:
             self._notify("A dictionary with that name already exists.", "error")
@@ -8469,7 +8576,13 @@ class PersonasScreen(BaseAppScreen):
             self._notify(f"Duplicate failed: {exc}", "error")
             return
         base = f"{source.get('name') or 'Dictionary'} (copy)"
-        existing = {str(r.get("name") or "") for r in self._dictionaries_cache}
+        try:
+            existing = await self._dictionary_names_matching(
+                f"{source.get('name') or 'Dictionary'} (copy"
+            )
+        except Exception:
+            self._notify("Could not look up dictionary names.", "error")
+            return
         name = base
         suffix = 2
         while name in existing:
@@ -14939,9 +15052,9 @@ class PersonasScreen(BaseAppScreen):
         try:
             result = await importer(request, mode="local")
         except ConflictError:
-            renamed = self._unique_dictionary_name(f"{base_name} (imported)")
-            _rename(renamed)
             try:
+                renamed = await self._unique_dictionary_name(f"{base_name} (imported)")
+                _rename(renamed)
                 result = await importer(request, mode="local")
             except Exception as exc:
                 logger.opt(exception=True).warning("Dictionary import retry failed.")

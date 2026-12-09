@@ -2420,6 +2420,13 @@ def import_character_card_from_json_string(
     try:
         card_data_dict = json.loads(json_content_str.strip())
 
+        if isinstance(card_data_dict, dict) and _find_source_card_name(card_data_dict):
+            from .character_card_formats import CharacterCardFormatDetector
+
+            card_data_dict = CharacterCardFormatDetector().normalize_source_variant(
+                card_data_dict
+            )
+
         parsed_card: Optional[Dict[str, Any]] = None
 
         # Determine if V2 validation should be attempted
