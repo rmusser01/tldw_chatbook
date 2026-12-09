@@ -512,6 +512,13 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
+      "call_count": 3,
+      "diagnostic_digest": "0368c07ee66bb24d65a5",
+      "owner": "TASK-492",
+      "path": "tldw_chatbook/Chat/console_audio_notifications.py",
+      "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
+    },
+    {
       "call_count": 1,
       "diagnostic_digest": "1149ba66b2fd746f1fc5",
       "owner": "TASK-492",
@@ -754,6 +761,13 @@
       "diagnostic_digest": "1f6fe673857c5f88658f",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_prompt_mixin_service.py",
+      "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
+    },
+    {
+      "call_count": 2,
+      "diagnostic_digest": "f950f1ed478aa3ab32c5",
+      "owner": "TASK-492",
+      "path": "tldw_chatbook/Chat/console_prompt_queue_coordinator.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
@@ -4055,6 +4069,13 @@
     },
     {
       "call_count": 2,
+      "diagnostic_digest": "c3490034e6729c4b1de5",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Settings_Modules/console_audio_notifications.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 2,
       "diagnostic_digest": "5285bcfc629fb6b97665",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Settings_Modules/manual_sync.py",
@@ -4352,6 +4373,13 @@
       "diagnostic_digest": "19c50271d5c2e6d0c7ea",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Utils/atomic_file_ops.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 12,
+      "diagnostic_digest": "d007ba2c257a07e1f515",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/Utils/audio_notifications.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {

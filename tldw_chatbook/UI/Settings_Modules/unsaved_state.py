@@ -490,7 +490,15 @@ PANES: dict[SettingsCategoryId, Pane] = {
                 "settings-console-os-notifications-",
                 "enabled run-finished run-failed needs-approval",
             ),
+            *_ids(
+                "settings-console-audio-notifications-",
+                "enabled mode focus-policy volume cooldown suppress-speech "
+                "run-finished run-failed ask-user needs-approval custom-path "
+                "custom-run-finished custom-run-failed custom-ask-user "
+                "custom-needs-approval",
+            ),
         ),
+        view=_ids("settings-console-audio-notifications-", "test-kind"),
         check=_capture_controls,
     ),
     _C.HOOKS: Pane(

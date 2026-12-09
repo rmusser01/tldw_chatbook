@@ -144,7 +144,12 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleViewHookSlot as ConsoleViewHookSlot,
 )
 from tldw_chatbook.Chat.console_display_state import console_sent_source_count
-from tldw_chatbook.Chat.console_hook_review import HookReviewResult, screen_hook_review_projection
+from tldw_chatbook.Chat.console_hook_review import (
+    HookReviewResult,
+    await_hook_review_work,
+    is_hook_review_presentation_current,
+    screen_hook_review_projection,
+)
 from tldw_chatbook.Chat.console_library_policy import (
     ConsoleAssistantLibraryAccess,
     ConsoleAutoRetrieve,
@@ -832,11 +837,20 @@ __all__ = [
     "ConsoleViewHookSlot",
     "dispose_console_runtime",
     "ensure_console_runtime",
+    "is_console_audio_busy",  # noqa: F822 -- lazy PEP 562 __getattr__ re-export
     "leave_console_runtime",
     "viewless_conversation_in_view",
     "viewless_user_display_name",
     "viewless_user_priority_probe",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    if name == "is_console_audio_busy":
+        from .console_audio_notifications import is_console_audio_busy
+
+        return is_console_audio_busy
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def viewless_user_display_name() -> str:
@@ -1247,6 +1261,8 @@ class ConsoleRuntime:
         self._voice_promotion_pending_closes: dict[
             str, VoicePromotionSessionCloseToken | None
         ] = {}
+        self._audio_notification_dispatcher: Any | None = None
+        self._audio_notification_lock = Lock()
         self._persona_buddy_sink = PersonaBuddyConsoleAdapter(
             getattr(app, "persona_buddy_controller", None)
         )
@@ -2322,6 +2338,7 @@ class ConsoleRuntime:
             )
             value.set_pending_decision = self._project_pending_decision_to_attached_view
             value.on_console_attention_changed = self.request_console_attention_refresh
+            value.notify_audio_event = self.handle_console_audio_event
         coordinator = getattr(value, "prompt_queue_coordinator", None)
         bind_submitter = getattr(coordinator, "bind_runtime_submitter", None)
         if callable(bind_submitter):
@@ -5127,6 +5144,25 @@ class ConsoleRuntime:
         wake.start_recovery()
         return self._chat_controller
 
+    def ensure_audio_notification_dispatcher(self) -> Any:
+        from .console_audio_notifications import ensure_audio_notification_dispatcher
+
+        return ensure_audio_notification_dispatcher(self)
+
+    def handle_console_audio_event(self, kind: str, session_id: str | None = None) -> bool:
+        from .console_prompt_queue_coordinator import (
+            console_audio_enabled_fast,
+            target_is_headless,
+        )
+
+        if self._disposed or target_is_headless(self._app):
+            return False
+        if not console_audio_enabled_fast()[0]:
+            return False
+        from .console_audio_notifications import handle_console_audio_event
+
+        return handle_console_audio_event(self, kind, session_id)
+
     async def request_initial_hook_review(
         self,
         session_id: str,
@@ -5149,48 +5185,6 @@ class ConsoleRuntime:
             loop=asyncio.get_running_loop(),
         )
         return await asyncio.shield(answer)
-
-
-    def _hook_review_presentation_current(
-        self,
-        review_id: str,
-        generation: int,
-        token: object,
-    ) -> bool:
-        view = self.view
-        if self._disposed or view is None:
-            return False
-        # The owning modal suspends the Console and clears reconciliation.
-        # Its current token and attachment still identify an answerable review.
-        try:
-            projection = screen_hook_review_projection(view.app.screen)
-        except (AttributeError, RuntimeError):
-            return False
-        return bool(
-            projection is not None
-            and projection.review_id == review_id
-            and projection.generation == generation
-            and projection.presentation_token is token
-            and projection.attachment_generation == self._attached_generation
-        )
-
-
-    @staticmethod
-    async def _await_hook_review_work(task):
-        """Retain the original finite producer through repeated waiter cancellation."""
-        cancelled = None
-        while not task.done():
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError as error:
-                cancelled = error
-            except BaseException:  # noqa: BLE001 - continue owned shutdown and preserve its existing failure policy.
-                break
-        if cancelled is not None:
-            if not task.cancelled():
-                task.exception()
-            raise cancelled
-        return task.result()
 
 
     async def _execute_hook_review_operation(self, host, operation, expected, keys):
@@ -5236,7 +5230,7 @@ class ConsoleRuntime:
                 submit_resolved.set()
             # Keep the native Future private: cancelling all Tasks must not
             # turn cancellation of a to_thread wrapper into physical retirement.
-            snapshot = await self._await_hook_review_work(producer)
+            snapshot = await await_hook_review_work(producer)
             return snapshot
         except BaseException as failure:
             error = failure
@@ -5292,8 +5286,8 @@ class ConsoleRuntime:
             action in {"recover", "reset"} and keys
         ):
             raise ValueError("Invalid hook review selection.")
-        if not self._hook_review_presentation_current(
-            review_id, generation, presentation_token
+        if not is_hook_review_presentation_current(
+            self.view, self._disposed, review_id, generation, presentation_token, self._attached_generation
         ):
             raise RuntimeError("Hook review presentation changed.")
         host = self._chat_controller._interrupt_host
@@ -5303,7 +5297,7 @@ class ConsoleRuntime:
         if operation is None:
             raise RuntimeError("Hook review changed or is busy.")
         task = self._start_hook_review_operation(host, operation, expected, keys)
-        return await self._await_hook_review_work(task)
+        return await await_hook_review_work(task)
 
 
     def resolve_initial_hook_review(
@@ -5315,8 +5309,8 @@ class ConsoleRuntime:
         presentation_token: object,
     ) -> bool:
         """Treat Ready as a fresh verification intent; other answers settle exactly."""
-        if not self._hook_review_presentation_current(
-            review_id, generation, presentation_token
+        if not is_hook_review_presentation_current(
+            self.view, self._disposed, review_id, generation, presentation_token, self._attached_generation
         ):
             return False
         host = self._chat_controller._interrupt_host
@@ -5343,7 +5337,7 @@ class ConsoleRuntime:
         while completions := retirements(session_id):
             for completion in completions:
                 try:
-                    await self._await_hook_review_work(completion)
+                    await await_hook_review_work(completion)
                 except asyncio.CancelledError:
                     if completion.cancelled():
                         raise RuntimeError(
@@ -6556,6 +6550,10 @@ class ConsoleRuntime:
                     raise error from wake_fence_error
             raise
         finally:
+            if self._audio_notification_dispatcher is not None:
+                from .console_audio_notifications import shutdown_audio_notification_dispatcher
+
+                shutdown_audio_notification_dispatcher(self)
             cancelled = False
             cancelled |= await self._drain_change_review_initialization()
             if recovery_owner is not None:

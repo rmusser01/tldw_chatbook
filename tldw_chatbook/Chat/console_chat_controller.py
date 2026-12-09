@@ -419,6 +419,8 @@ from tldw_chatbook.Chat.console_prompt_queue import (
 from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
     ConsolePromptQueueCoordinator,
     QueueGenerationAuthorization,
+    notify_terminal_audio_event,
+    publish_queue_chain_terminal,
 )
 from tldw_chatbook.Chat.console_fleet_wake import (
     AgentWakeAuthorization,
@@ -4084,6 +4086,7 @@ class ConsoleChatController:
             read_controller_mcp_approval_timeout_seconds=lambda: (
                 self.mcp_approval_timeout_seconds
             ),
+            read_controller_notify_audio_event=lambda: self.notify_audio_event,
             read_controller_on_console_attention_changed=lambda: (
                 self.on_console_attention_changed
             ),
@@ -4632,6 +4635,8 @@ class ConsoleChatController:
         #: ``_ensure_console_chat_controller``. ``None`` in most
         #: controller-only tests, matching every other UI bridge slot here.
         self.notify_run_failure: Callable[[str], None] | None = None
+        #: ADR-375: runtime-owned Console audio notification callback ``(kind, session_id)``.
+        self.notify_audio_event: Callable[[str, str | None], Any] | None = None
         #: Optional override for how long ``request_mcp_approvals`` waits
         #: for a human decision before failing every undecided call to
         #: ``"timeout"``. Defaults to reading ``[mcp] approval_timeout_
@@ -15877,9 +15882,13 @@ class ConsoleChatController:
         """Forward to the documented InterruptRoundHost implementation."""
         return self._interrupt_host._approval_view_is_detached()
 
-    def on_pending_rounds_changed(self, total: int, kind: str, raised: bool) -> None:
+    def on_pending_rounds_changed(
+        self, total: int, kind: str, raised: bool, *, session_id: str | None = None, round_id: str | None = None
+    ) -> None:
         """Forward to the documented InterruptRoundHost implementation."""
-        return self._interrupt_host.on_pending_rounds_changed(total, kind, raised)
+        return self._interrupt_host.on_pending_rounds_changed(
+            total, kind, raised, session_id=session_id, round_id=round_id
+        )
 
     def _interrupt_bell_enabled(self) -> bool:
         """Forward to the documented InterruptRoundHost implementation."""
@@ -28705,6 +28714,14 @@ class ConsoleChatController:
             and self.notify_run_failure is not None
         ):
             self.notify_run_failure(run_state.visible_copy)
+        if (
+            terminal_notification_eligible
+            and self.notify_audio_event is not None
+            and run_state.status in (ConsoleRunStatus.COMPLETED, ConsoleRunStatus.FAILED)
+        ):
+            notify_terminal_audio_event(
+                self.notify_audio_event, target, run_state.status, previous_status
+            )
 
     def _publish_inactive_outcome(
         self,
@@ -28759,33 +28776,8 @@ class ConsoleChatController:
         # starve until an unrelated trigger. Before the status filters
         # below: the release happens for EVERY chain-terminal status.
         self._fleet_wake.retry_soon()
-        if status not in {ConsoleRunStatus.COMPLETED, ConsoleRunStatus.FAILED}:
-            return
-        if not self.activity_for(session_id).terminal_notification_eligible:
-            return
-        active_id = self.store.active_session_id or ""
-        if (
-            session_id != active_id or self._interrupt_host.view_visible is False
-        ) and logical_outcome_id:
-            self._publish_inactive_outcome(
-                session_id=session_id,
-                status=status,
-                logical_outcome_id=logical_outcome_id,
-                assistant_message_id=self._ordinary_outcome_assistant_ids.get(
-                    session_id
-                ),
-            )
-        if session_id != active_id:
-            marker = (
-                ConsoleRunMarker.FINISHED_OK
-                if status is ConsoleRunStatus.COMPLETED
-                else ConsoleRunMarker.FINISHED_FAILED
-            )
-            self._unvisited_outcomes[session_id] = marker
-            if self.notify_run_outcome is not None:
-                self.notify_run_outcome(session_id, status)
-        elif status is ConsoleRunStatus.FAILED and self.notify_run_failure is not None:
-            self.notify_run_failure(self.run_state_for(session_id).visible_copy)
+        if status in {ConsoleRunStatus.COMPLETED, ConsoleRunStatus.FAILED}:
+            publish_queue_chain_terminal(self, session_id, status, logical_outcome_id)
 
     def _clear_terminal_run_state(self, session_id: str | None = None) -> None:
         """Clear stale terminal status copy for ``session_id`` (default: active).

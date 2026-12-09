@@ -1,6 +1,6 @@
 # Notifications
 
-This document describes the client notification subsystem: the inbox dispatch path (persist + optional toast), the local inbox store and its Watchlists surface, the producer categories, the server parity feed, and the honest state of notification settings, and the separate opt-in Console desktop channel.
+This document describes the client notification subsystem: the inbox dispatch path (persist + optional toast), the local inbox store and its Watchlists surface, the producer categories, the server parity feed, the honest state of notification settings, and the separate opt-in Console desktop and audio channels.
 
 ## Authoritative files
 
@@ -113,3 +113,75 @@ fixed failure metadata and dropped, preserving the normal in-app toast without
 running the notifier synchronously. See [ADR-282](../../backlog/decisions/282-console-os-notification-dispatch.md)
 for the separation from the inbox and configurable run hooks, platform limits,
 and the shutdown tradeoff.
+
+## Console audio notification channel (ADR-375)
+
+`Utils/audio_notifications.py` (Rank 0 kernel, zero Textual/UI/Chat/TTS imports)
+owns `ConsoleAudioNotificationSettings`, `ConsoleAudioNotificationDispatcher`,
+stdlib PCM WAV chime synthesis, custom file validation, and bounded playback.
+`[console.audio_notifications]` defaults `enabled=false`, `mode="chime"`
+(`chime` | `bell` | `custom`), `focus_policy="unfocused"` (`unfocused` |
+`always`), `volume=0.6`, `cooldown_seconds=1.5`, `suppress_during_speech=true`,
+per-event toggles (`run_finished`, `run_failed`, `ask_user`, `needs_approval`)
+defaulting `true`, and `custom_sound_path` plus four `custom_sound_*` overrides
+defaulting `""`. `TLDW_CONSOLE_AUDIO_NOTIFICATIONS` overrides `enabled` via
+`env -> config -> default` precedence. Canonical Settings -> Console Behavior (implemented via
+`UI/Settings_Modules/console_audio_notifications.py`) stages flat
+`audio_notifications.*` draft keys, validates integer volume (`0`–`100`%, ASCII
+digits), cooldown (`0`–`30`s), and absolute custom sound paths (`.wav`, `.aiff`,
+`.aif`, `.flac`, `.ogg`, `.mp3`, `.m4a`, `<= 10 MiB`) on Save, and tests draft
+state in an exclusive `settings_audio_preview` worker calling
+`dispatcher.preview(...)` via `asyncio.to_thread` without substituting a
+built-in chime when a custom file is invalid; any temporary fallback dispatcher
+created when no runtime dispatcher exists is shut down on cancel, unmount, or
+leaving Console Behavior.
+
+`Chat/console_audio_notifications.py` (Rank 2 domain) owns the runtime gating,
+bell callback, terminal/queue-chain dispatch helpers, and interrupt-round
+attention hooks so `ConsoleRuntime` keeps only lazy entrypoint wiring and one
+runtime-owned `ConsoleAudioNotificationDispatcher`
+(`ensure_audio_notification_dispatcher()`), keeping cold boot and default
+disabled runs free of audio imports (`audio_notifications_enabled_fast()`) and
+binding `controller.notify_audio_event = self.handle_console_audio_event` in
+`ConsoleRuntime.set_chat_controller` so delivery survives `ChatScreen` detach;
+`ConsoleRuntime.dispose()` calls `dispatcher.shutdown()` and `bell_callback`
+guards against `runtime._disposed`. `is_console_audio_busy(runtime)` checks
+only already-loaded `sys.modules` entries (`TTS.audio_player._audio_player_instance`,
+`Audio.streaming_sink._LIVE_SINK`) and runtime view state
+(`_console_dictation_state`, `_console_realtime`) so speech suppression never
+lazily imports `sounddevice` or constructs singletons. Events hook into the
+existing once-guarded boundaries: `ConsoleChatController._set_run_state`
+(non-terminal `previous_status` excluding `BLOCKED`, `COMPLETED`, `FAILED`, and
+`STOPPED`, and requiring `terminal_notification_eligible`, transitioning into
+`COMPLETED`/`FAILED`), `_publish_queue_chain_terminal`
+(coalesced queued chains), `console_interrupt_rounds.py::on_pending_rounds_changed`
+(`ask_user` for `CONSOLE_PENDING_QUESTION_KIND`, `needs_approval` for approvals,
+confirmations, and `request_chat_create_confirm`), and
+`console_hook_review_host.py::begin_hook_review` (marshalling a live-checked
+`needs_approval` event onto `state["loop"]`). With `focus_policy="unfocused"`, notifications fire only when
+`session_id != active_session_id`, `interrupt_host.view_visible is False`,
+`runtime.view is None`, or `app.app_focus is False`. When
+`[console.audio_notifications] enabled = true`, legacy `[console] interrupt_bell`
+is suppressed across all interrupt rounds to prevent double beeps.
+
+`ConsoleAudioNotificationDispatcher.notify()` enforces priority-tiered
+cooldown (`run_finished` tier 1; `run_failed`/`ask_user`/`needs_approval` tier 2
+can bypass a tier-1 cooldown or occupy the 1-slot pending queue behind an active
+tier-1 cue). Built-in `chime` mode synthesizes 44.1 kHz 16-bit mono PCM WAV cues
+with 5%-quantized volume baked into samples and writes atomically (`tempfile` +
+`0o600` + `os.replace`) into `get_user_data_dir() / "cache" / "audio_notifications"`
+(`0o700` on POSIX), falling back to a UI-thread-safe `bell_callback` if the
+cache is unwritable. `select_audio_player` enforces strict per-player extension
+allowlists (`afplay`/`ffplay` on macOS; `pw-play`/`paplay`/`aplay`/`ffplay` on
+Linux; `winsound`/`ffplay` on Windows) with fixed argv (no shell) and
+`audio_subprocess_env()` scrubbing provider keys down to `PATH` plus minimal
+platform audio variables (`XDG_RUNTIME_DIR`, `PULSE_*`, `PIPEWIRE_REMOTE`,
+`ALSA_CONFIG_PATH`, `HOME` on Linux; `SYSTEMROOT`, `TEMP`, `TMP` on Windows).
+Non-daemon workers cap playback at `3.0s` (chimes) / `5.0s` (custom) and reap
+processes on timeout or shutdown via `start_new_session=True` +
+`os.killpg(..., SIGKILL)` + `proc.wait()` (or `winsound.PlaySound(None, SND_PURGE)`).
+Headless apps (`is_headless=True`) stay silent; `CHATBOOK_SERVED_CHILD=1` skips
+host audio (`chime`/`custom`) while permitting `bell`; SSH sessions
+(`SSH_CONNECTION`/`SSH_TTY`) and hosts without a compatible player fall back to
+`app.bell()`; debug logs record only event kind, mode, backend, return code, and
+exception type. See [ADR-375](../../backlog/decisions/375-console-audio-notifications.md).

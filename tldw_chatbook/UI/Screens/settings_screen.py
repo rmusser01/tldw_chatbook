@@ -287,7 +287,6 @@ from ...Utils.console_background_effects import (
     MIN_CONSOLE_BACKGROUND_FPS,
     normalize_console_background_effects,
 )
-from ...Utils.os_notifications import normalize_console_os_notifications
 from ...Utils.path_validation import validate_path_simple
 from ...Utils.timestamps import parse_utc, utc_now, utc_now_iso
 from ..Navigation.base_app_screen import BaseAppScreen
@@ -1594,25 +1593,6 @@ CONSOLE_BACKGROUND_EFFECT_SAVE_ORDER = (
 CONSOLE_BACKGROUND_WORKBENCH_UNAVAILABLE_COPY = (
     "Workbench scope is not available in this build; using Transcript scope."
 )
-# TASK-18925: opt-in OS notifications for background Console events. Dotted
-# draft keys staged exactly like the background-effects group; the master
-# ships OFF and the per-type toggles default ON (normalize_console_os_
-# notifications owns those defaults; these frozensets only drive staging/
-# save partitioning).
-CONSOLE_OS_NOTIFICATION_KEYS = frozenset(
-    {
-        "os_notifications.enabled",
-        "os_notifications.run_finished",
-        "os_notifications.run_failed",
-        "os_notifications.needs_approval",
-    }
-)
-CONSOLE_OS_NOTIFICATION_SAVE_ORDER = (
-    "os_notifications.enabled",
-    "os_notifications.run_finished",
-    "os_notifications.run_failed",
-    "os_notifications.needs_approval",
-)
 # Task 4 (SP3): shared honest re-index warning, appended to BOTH triggers that
 # can re-point the active profile at a fresh (empty) fingerprinted vector
 # collection -- saving an index-determining field (settings_rag_profile_adapter
@@ -1677,7 +1657,16 @@ CONSOLE_BEHAVIOR_SAVE_ORDER = (
     "thinking_effort",
     "thinking_budget_tokens",
     *CONSOLE_BACKGROUND_EFFECT_SAVE_ORDER,
-    *CONSOLE_OS_NOTIFICATION_SAVE_ORDER,
+    "os_notifications.enabled", "os_notifications.run_finished",
+    "os_notifications.run_failed", "os_notifications.needs_approval",
+    "audio_notifications.enabled", "audio_notifications.mode",
+    "audio_notifications.focus_policy", "audio_notifications.volume",
+    "audio_notifications.cooldown_seconds", "audio_notifications.suppress_during_speech",
+    "audio_notifications.run_finished", "audio_notifications.run_failed",
+    "audio_notifications.ask_user", "audio_notifications.needs_approval",
+    "audio_notifications.custom_sound_path", "audio_notifications.custom_sound_run_finished",
+    "audio_notifications.custom_sound_run_failed", "audio_notifications.custom_sound_ask_user",
+    "audio_notifications.custom_sound_needs_approval",
 )
 ADVANCED_CONFIG_GUIDED_PATHS = (
     # task-1565: labels mirror the sidebar's category names exactly so the
@@ -4050,6 +4039,12 @@ class SettingsScreen(BaseAppScreen):
         self._syncing_console_context_memory = False
         self._syncing_console_background_effects = False
         self._syncing_console_os_notifications = False
+        self._syncing_console_audio_notifications = False
+        self._audio_notification_preview_runner: Any | None = None
+        self._audio_notification_preview_result = ""
+        self._audio_notification_preview_kind = "run_finished"
+        self._audio_notification_preview_session = 0
+        self._audio_notification_preview_fallback_dispatcher: Any | None = None
         self._syncing_provider_context_window = False
         self._syncing_library_rag_defaults = False
         #: A profile id set by the "Save then switch" branch of the unsaved-
@@ -5272,6 +5267,7 @@ class SettingsScreen(BaseAppScreen):
             and self._web_search_settings.changed == self._web_search_changed
         ):
             self._web_search_settings.changed = lambda: None
+        self._cancel_audio_notification_preview()
         self._audio_cpp_result_cancellation.set()
         try:
             self._retry_audio_cpp_staged_request_cleanup()
@@ -7210,6 +7206,7 @@ class SettingsScreen(BaseAppScreen):
                     "console.sidechat_prompt_template",
                     "console.background_effects.*",
                     "console.os_notifications.*",
+                    "console.audio_notifications.*",
                     "console.conversation_budget_*",
                     "console.compaction_*",
                     "chat_defaults.streaming",
@@ -8150,33 +8147,14 @@ class SettingsScreen(BaseAppScreen):
     def _available_console_background_scope(scope: object) -> str:
         return "transcript" if str(scope) == "workbench" else str(scope or "transcript")
 
-    def _loaded_console_os_notifications(self) -> dict[str, object]:
-        """Normalized ``[console] os_notifications`` values (draft-agnostic)."""
-        return normalize_console_os_notifications(
-            self._console_settings().get("os_notifications")
-        ).to_config()
+    def _cancel_audio_notification_preview(self) -> None:
+        if (
+            self._audio_notification_preview_session
+            or self._audio_notification_preview_fallback_dispatcher is not None
+        ):
+            from ..Settings_Modules.console_audio_notifications import cancel_audio_notification_preview
 
-    def _console_os_notification_value(self, key: str) -> bool:
-        """Draft-first read backing the four OS-notification checkboxes."""
-        draft_key = f"os_notifications.{key}"
-        draft = self._settings_drafts.get(SettingsCategoryId.CONSOLE_BEHAVIOR)
-        if draft is not None and draft_key in draft.values:
-            return bool(draft.values[draft_key])
-        return bool(self._loaded_console_os_notifications().get(key, True))
-
-    def _stage_console_os_notification_value(self, key: str, value: bool) -> None:
-        """Stage one OS-notification toggle into the Console Behavior draft."""
-        category = SettingsCategoryId.CONSOLE_BEHAVIOR
-        draft = self._settings_drafts.setdefault(
-            category, SettingsDraft(category=category)
-        )
-        draft.set_value(
-            f"os_notifications.{key}",
-            self._loaded_console_os_notifications().get(key),
-            value,
-        )
-        if not draft.is_dirty:
-            self._settings_drafts.pop(category, None)
+            cancel_audio_notification_preview(self)
 
     def _console_behavior_result_text(self) -> str:
         has_unsaved_changes = self._category_has_unsaved_changes(
@@ -20270,35 +20248,15 @@ class SettingsScreen(BaseAppScreen):
                         f"{MAX_CONSOLE_BACKGROUND_FPS} FPS."
                     ),
                 )
-            yield Static("OS notifications", classes="destination-section")
-            yield StateCheckbox(
-                "Enable OS notifications",
-                value=self._console_os_notification_value("enabled"),
-                id="settings-console-os-notifications-enabled",
-                tooltip=(
-                    "Desktop notifications for background Console events when "
-                    "the terminal is buried. Off by default; the body carries "
-                    "only the conversation name and outcome category."
-                ),
+            from ..Settings_Modules.console_os_notifications import (
+                compose_console_os_notifications,
             )
-            yield StateCheckbox(
-                "Notify: run finished",
-                value=self._console_os_notification_value("run_finished"),
-                id="settings-console-os-notifications-run-finished",
-                tooltip="OS notification when a background run finishes.",
+            from ..Settings_Modules.console_audio_notifications import (
+                compose_console_audio_notifications,
             )
-            yield StateCheckbox(
-                "Notify: run failed",
-                value=self._console_os_notification_value("run_failed"),
-                id="settings-console-os-notifications-run-failed",
-                tooltip="OS notification when a run fails.",
-            )
-            yield StateCheckbox(
-                "Notify: needs approval",
-                value=self._console_os_notification_value("needs_approval"),
-                id="settings-console-os-notifications-needs-approval",
-                tooltip="OS notification when a background run parks an approval.",
-            )
+
+            yield from compose_console_os_notifications(self)
+            yield from compose_console_audio_notifications(self)
             yield SettingsResultLine(
                 self._console_behavior_result_text(),
                 id="settings-console-behavior-result",
@@ -25922,6 +25880,13 @@ class SettingsScreen(BaseAppScreen):
             self._settings_selected_workspace_id = None
             self._discard_workspace_memory_confirmation()
         if (
+            self._audio_notification_preview_session
+            or self._audio_notification_preview_fallback_dispatcher is not None
+        ):
+            from ..Settings_Modules.console_audio_notifications import cancel_audio_preview_for_category_leave
+
+            cancel_audio_preview_for_category_leave(self, category_value)
+        if (
             self.active_category == SettingsCategoryId.TOOLS.value
             and category_value != SettingsCategoryId.TOOLS.value
         ):
@@ -29036,45 +29001,54 @@ class SettingsScreen(BaseAppScreen):
         self._stage_console_background_effect_value("enabled", bool(event.value))
         self._mark_console_behavior_settings_staged()
 
-    @on(Checkbox.Changed, "#settings-console-os-notifications-enabled")
-    def handle_console_os_notifications_enabled_changed(
-        self, event: Checkbox.Changed
-    ) -> None:
-        event.stop()
-        if self._syncing_console_os_notifications:
-            return
-        self._stage_console_os_notification_value("enabled", bool(event.value))
-        self._mark_console_behavior_settings_staged()
+    @on(
+        Checkbox.Changed,
+        "#settings-console-os-notifications-enabled, #settings-console-os-notifications-run-finished, "
+        "#settings-console-os-notifications-run-failed, #settings-console-os-notifications-needs-approval",
+    )
+    def handle_console_os_notifications_changed(self, event: Checkbox.Changed) -> None:
+        from ..Settings_Modules.console_os_notifications import handle_os_notifications_checkbox_changed
 
-    @on(Checkbox.Changed, "#settings-console-os-notifications-run-finished")
-    def handle_console_os_notifications_run_finished_changed(
-        self, event: Checkbox.Changed
-    ) -> None:
-        event.stop()
-        if self._syncing_console_os_notifications:
-            return
-        self._stage_console_os_notification_value("run_finished", bool(event.value))
-        self._mark_console_behavior_settings_staged()
+        handle_os_notifications_checkbox_changed(self, event)
 
-    @on(Checkbox.Changed, "#settings-console-os-notifications-run-failed")
-    def handle_console_os_notifications_run_failed_changed(
-        self, event: Checkbox.Changed
-    ) -> None:
-        event.stop()
-        if self._syncing_console_os_notifications:
-            return
-        self._stage_console_os_notification_value("run_failed", bool(event.value))
-        self._mark_console_behavior_settings_staged()
+    @on(
+        Checkbox.Changed,
+        "#settings-console-audio-notifications-enabled, #settings-console-audio-notifications-suppress-speech, "
+        "#settings-console-audio-notifications-run-finished, #settings-console-audio-notifications-run-failed, "
+        "#settings-console-audio-notifications-ask-user, #settings-console-audio-notifications-needs-approval",
+    )
+    def handle_console_audio_notifications_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        from ..Settings_Modules.console_audio_notifications import handle_audio_checkbox_changed
 
-    @on(Checkbox.Changed, "#settings-console-os-notifications-needs-approval")
-    def handle_console_os_notifications_needs_approval_changed(
-        self, event: Checkbox.Changed
-    ) -> None:
-        event.stop()
-        if self._syncing_console_os_notifications:
-            return
-        self._stage_console_os_notification_value("needs_approval", bool(event.value))
-        self._mark_console_behavior_settings_staged()
+        handle_audio_checkbox_changed(self, event)
+
+    @on(
+        Select.Changed,
+        "#settings-console-audio-notifications-mode, #settings-console-audio-notifications-focus-policy, "
+        "#settings-console-audio-notifications-test-kind",
+    )
+    def handle_console_audio_notifications_select_changed(self, event: Select.Changed) -> None:
+        from ..Settings_Modules.console_audio_notifications import handle_audio_select_changed
+
+        handle_audio_select_changed(self, event)
+
+    @on(
+        Input.Changed,
+        "#settings-console-audio-notifications-volume, #settings-console-audio-notifications-cooldown, "
+        "#settings-console-audio-notifications-custom-path, #settings-console-audio-notifications-custom-run-finished, "
+        "#settings-console-audio-notifications-custom-run-failed, #settings-console-audio-notifications-custom-ask-user, "
+        "#settings-console-audio-notifications-custom-needs-approval",
+    )
+    def handle_console_audio_notifications_input_changed(self, event: Input.Changed) -> None:
+        from ..Settings_Modules.console_audio_notifications import handle_audio_input_changed
+
+        handle_audio_input_changed(self, event)
+
+    @on(Button.Pressed, "#settings-console-audio-notifications-test")
+    def handle_console_audio_notifications_test_pressed(self, event: Button.Pressed) -> None:
+        from ..Settings_Modules.console_audio_notifications import handle_audio_test_pressed
+
+        handle_audio_test_pressed(self, event)
 
     @on(Select.Changed, "#settings-console-background-effect-type")
     def handle_console_background_effect_type_changed(
@@ -29806,6 +29780,7 @@ class SettingsScreen(BaseAppScreen):
             self._discard_openai_reconnect_review()
         if not self._local_model_review_prompt_open:
             self._discard_local_model_review()
+        self._cancel_audio_notification_preview()
 
     def _discard_local_model_review(self) -> None:
         self._local_model_review_token = None
@@ -33166,6 +33141,8 @@ class SettingsScreen(BaseAppScreen):
                 for key in (*AGENT_SETTING_KEYS, *CONSOLE_BEHAVIOR_SAVE_ORDER)
                 if key in draft.dirty_keys
             }
+            validated_audio_notifications: dict[str, object] | None = None
+            audio_custom_fallback_note = False
             try:
                 for key in AGENT_SETTING_KEYS:
                     if key in dirty_values:
@@ -33305,6 +33282,14 @@ class SettingsScreen(BaseAppScreen):
                             dirty_values["background_effects.fps"]
                         )
                     )
+                if any(k.startswith("audio_notifications.") for k in dirty_values):
+                    from ..Settings_Modules.console_audio_notifications import (
+                        prepare_console_audio_notifications_save,
+                    )
+
+                    validated_audio_notifications, audio_custom_fallback_note = (
+                        prepare_console_audio_notifications_save(self, dirty_values)
+                    )
             except ValueError as exc:
                 self._console_behavior_result = str(exc)
                 self._set_static_text(
@@ -33345,23 +33330,16 @@ class SettingsScreen(BaseAppScreen):
                         merged_background_effects
                     ).to_config()
                 )
-            os_notifications_dirty = any(
-                key.startswith("os_notifications.")
-                and key in CONSOLE_OS_NOTIFICATION_KEYS
-                for key in dirty_values
-            )
-            if os_notifications_dirty:
-                merged_os_notifications = self._loaded_console_os_notifications()
-                for key in CONSOLE_OS_NOTIFICATION_SAVE_ORDER:
-                    if key in dirty_values:
-                        merged_os_notifications[
-                            key.removeprefix("os_notifications.")
-                        ] = bool(dirty_values[key])
-                console_values["os_notifications"] = (
-                    normalize_console_os_notifications(
-                        merged_os_notifications
-                    ).to_config()
+            if any(k.startswith("os_notifications.") for k in dirty_values):
+                from ..Settings_Modules.console_os_notifications import (
+                    prepare_console_os_notifications_save,
                 )
+
+                os_cfg = prepare_console_os_notifications_save(self, dirty_values)
+                if os_cfg is not None:
+                    console_values["os_notifications"] = os_cfg
+            if validated_audio_notifications is not None:
+                console_values["audio_notifications"] = validated_audio_notifications
             chat_default_values = {
                 key: value
                 for key, value in dirty_values.items()
@@ -33371,6 +33349,11 @@ class SettingsScreen(BaseAppScreen):
             self._set_static_text(
                 "#settings-console-behavior-result",
                 self._console_behavior_result,
+            )
+            worker_kwargs = (
+                {"audio_custom_fallback_note": True}
+                if audio_custom_fallback_note
+                else {}
             )
             self._settings_save_console_behavior_worker(
                 dict(console_values),
@@ -33382,6 +33365,7 @@ class SettingsScreen(BaseAppScreen):
                     if key in dirty_values
                 },
                 self._staged_save_snapshot(SettingsCategoryId.CONSOLE_BEHAVIOR),
+                **worker_kwargs,
             )
             return
 
@@ -34410,6 +34394,7 @@ class SettingsScreen(BaseAppScreen):
         workbench_scope_fallback: bool = False,
         agents_values: Mapping[str, object] | None = None,
         submitted: Mapping[str, object] | None = None,
+        audio_custom_fallback_note: bool = False,
     ) -> None:
         from ..Settings_Modules.staged_save_ack import (
             apply_console_behavior_save_result,
@@ -34424,6 +34409,11 @@ class SettingsScreen(BaseAppScreen):
             agents_values,
             submitted,
         )
+        if saved and audio_custom_fallback_note:
+            from ..Settings_Modules.console_audio_notifications import CONSOLE_AUDIO_CUSTOM_FALLBACK_NOTE
+
+            self._console_behavior_result = f"{self._console_behavior_result} {CONSOLE_AUDIO_CUSTOM_FALLBACK_NOTE}"
+            self._set_static_text("#settings-console-behavior-result", self._console_behavior_result_text())
 
     @work(exclusive=True, group="settings-save-console-behavior", thread=True)
     def _settings_save_console_behavior_worker(
@@ -34433,6 +34423,7 @@ class SettingsScreen(BaseAppScreen):
         workbench_scope_fallback: bool = False,
         agents_values: Mapping[str, object] | None = None,
         submitted: Mapping[str, object] | None = None,
+        audio_custom_fallback_note: bool = False,
     ) -> None:
         # An admitted write may finish after Settings has been unmounted.
         # Retain its host before blocking; the detached screen has no app parent.
@@ -34448,6 +34439,7 @@ class SettingsScreen(BaseAppScreen):
             workbench_scope_fallback,
             agents_values,
             submitted,
+            audio_custom_fallback_note,
         )
 
     def _sync_console_behavior_widgets(self) -> None:
@@ -34729,25 +34721,11 @@ class SettingsScreen(BaseAppScreen):
                 pass
         finally:
             self._syncing_console_background_effects = False
-        self._syncing_console_os_notifications = True
-        try:
-            for key, selector in (
-                ("enabled", "#settings-console-os-notifications-enabled"),
-                ("run_finished", "#settings-console-os-notifications-run-finished"),
-                ("run_failed", "#settings-console-os-notifications-run-failed"),
-                (
-                    "needs_approval",
-                    "#settings-console-os-notifications-needs-approval",
-                ),
-            ):
-                try:
-                    self.query_one(selector, Checkbox).value = (
-                        self._console_os_notification_value(key)
-                    )
-                except QueryError:
-                    pass
-        finally:
-            self._syncing_console_os_notifications = False
+        from ..Settings_Modules.console_os_notifications import sync_console_os_notifications
+        from ..Settings_Modules.console_audio_notifications import sync_console_audio_notifications
+
+        sync_console_os_notifications(self)
+        sync_console_audio_notifications(self)
         self._set_static_text(
             "#settings-console-behavior-result", self._console_behavior_result_text()
         )

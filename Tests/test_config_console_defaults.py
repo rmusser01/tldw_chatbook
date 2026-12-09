@@ -730,3 +730,55 @@ def test_load_settings_exposes_console_os_notifications_defaults(tmp_path, monke
         "run_failed": True,
         "needs_approval": True,
     }
+
+
+def test_console_audio_notifications_default_off():
+    """ADR-375: Audio notifications ship disabled (opt-in), with chime mode,
+    unfocused focus policy, and all four per-type toggles enabled."""
+    audio_notifications = config_module.DEFAULT_CONFIG_FROM_TOML["console"][
+        "audio_notifications"
+    ]
+
+    assert audio_notifications == {
+        "enabled": False,
+        "mode": "chime",
+        "focus_policy": "unfocused",
+        "volume": 0.6,
+        "cooldown_seconds": 1.5,
+        "suppress_during_speech": True,
+        "run_finished": True,
+        "run_failed": True,
+        "ask_user": True,
+        "needs_approval": True,
+        "custom_sound_path": "",
+        "custom_sound_run_finished": "",
+        "custom_sound_run_failed": "",
+        "custom_sound_ask_user": "",
+        "custom_sound_needs_approval": "",
+    }
+
+
+def test_load_settings_exposes_console_audio_notifications_defaults(
+    tmp_path, monkeypatch
+):
+    select_config_source(monkeypatch, str(tmp_path / "missing-config.toml"), globals())
+
+    settings = config_module.load_settings(force_reload=True)
+
+    assert settings["console"]["audio_notifications"] == {
+        "enabled": False,
+        "mode": "chime",
+        "focus_policy": "unfocused",
+        "volume": 0.6,
+        "cooldown_seconds": 1.5,
+        "suppress_during_speech": True,
+        "run_finished": True,
+        "run_failed": True,
+        "ask_user": True,
+        "needs_approval": True,
+        "custom_sound_path": "",
+        "custom_sound_run_finished": "",
+        "custom_sound_run_failed": "",
+        "custom_sound_ask_user": "",
+        "custom_sound_needs_approval": "",
+    }
