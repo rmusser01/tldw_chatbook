@@ -68,7 +68,6 @@ MODAL_WIDE_TIER_SKIPPED: dict[str, str] = {
     # -- inventory skip column (tiny-by-design / judgment) ------------------
     "PasswordDialog": "inventory #72: single-input dialog, scaling adds nothing",
     "PluginAuthorityDialog": "masked passphrase input, inherits compact PasswordDialog geometry",
-    "NewCardModal": "single-title input, compact confirmation without a content browser",
     "ConsoleCodeReviewModal": "95% of the viewport already, wider than the 85% tier",
     "PluginReviewModal": "shared plugin-review-shell is already 90% of the viewport",
     "PluginStatusModal": "shared plugin-review-shell is already 90% of the viewport",
@@ -136,6 +135,7 @@ MODAL_WIDE_TIER_SKIPPED: dict[str, str] = {
 #: that they never need scaling.
 MODAL_WIDE_TIER_SKIPPED_MODULES: dict[str, str] = {
     "UI/Chunking_Lab_Modules/dialogs.py": "chunking-lab dev dialogs -- follow-up wave",
+    "UI/Kanban/board_modals.py": "Kanban board modals (base widths 64-84) -- follow-up wave",
     "UI/Library_Modules/library_character_repair_controller.py": "repair dialog (base width 76) -- follow-up wave",
     "UI/Library_Modules/skill_import_choice_modal.py": "choice dialog (base width 88) -- follow-up wave",
     "UI/Navigation/character_conversation_navigation.py": "navigation dialogs (base 72) -- follow-up wave",
