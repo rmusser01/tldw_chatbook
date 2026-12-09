@@ -13,10 +13,12 @@ from tldw_chatbook.Agents.agent_models import (
     DIRECT_DISCLOSURE_CONTEXT_FRACTION,
     FORK_CHAT_TOOL_NAME,
     INSTALL_SKILL_TOOL_NAME,
+    LIST_PEER_AGENTS_TOOL_NAME,
     LOOP_DETECTION_N,
     MAX_RUN_CONTROL_STEPS,
     MERGE_AGENT_WORKTREE_TOOL_NAME,
     PREPARE_MANAGED_SKILL_PROMOTION_TOOL_NAME,
+    PROPOSE_NEW_SKILL_TOOL_NAME,
     NEW_CHAT_TOOL_NAME,
     READ_AGENT_MESSAGES_TOOL_NAME,
     REPORT_TO_SUPERVISOR_TOOL_NAME,
@@ -32,6 +34,7 @@ from tldw_chatbook.Agents.agent_models import (
     RUNTIME_TOOL_NAMES,
     SEARCH_RUN_LOG_TOOL_NAME,
     SEND_TO_AGENT_TOOL_NAME,
+    SEND_TO_PEER_TOOL_NAME,
     SPAWN_TOOL_NAME,
     TERMINAL_RUN_STATUSES,
     WAIT_AGENTS_TOOL_NAME,
@@ -99,6 +102,7 @@ def test_runtime_tool_names():
             # both sides but neither side's test listed it (baseline breakage,
             # fixed in the dev-merge of the hermes-parity branch).
             PREPARE_MANAGED_SKILL_PROMOTION_TOOL_NAME,
+            PROPOSE_NEW_SKILL_TOOL_NAME,
             RUN_SKILL_SCRIPT_TOOL_NAME,
             SEARCH_RUN_LOG_TOOL_NAME,
             RUN_LOG_STATS_TOOL_NAME,
@@ -115,6 +119,8 @@ def test_runtime_tool_names():
             NEW_CHAT_TOOL_NAME,
             REPORT_TO_SUPERVISOR_TOOL_NAME,
             READ_AGENT_MESSAGES_TOOL_NAME,
+            LIST_PEER_AGENTS_TOOL_NAME,
+            SEND_TO_PEER_TOOL_NAME,
         }
     )
     assert LOOP_DETECTION_N == 3

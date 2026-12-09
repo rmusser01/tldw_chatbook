@@ -61,6 +61,7 @@ from .agent_models import (  # noqa: F401  (PathAwareToolProvider, ToolPathTarge
     RUN_SKILL_SCRIPT_TOOL_NAME,
     SEARCH_RUN_LOG_TOOL_NAME,
     PREPARE_MANAGED_SKILL_PROMOTION_TOOL_NAME,
+    PROPOSE_NEW_SKILL_TOOL_NAME,
     SEND_TO_AGENT_TOOL_NAME,
     SKILL_FILE_TOOL_NAME,
     SPAWN_TOOL_NAME,
@@ -751,6 +752,95 @@ PREPARE_MANAGED_SKILL_PROMOTION_TOOL_SCHEMA = ToolSchema(
             "replacement_content",
             "evidence",
         ],
+    },
+)
+
+PROPOSE_NEW_SKILL_TOOL_SCHEMA = ToolSchema(
+    id="runtime:propose_new_skill",
+    name=PROPOSE_NEW_SKILL_TOOL_NAME,
+    description=(
+        "Propose a brand-new local skill (with optional text scripts or "
+        "reference files) for foreground user review. On user approval, the "
+        "skill is saved UNTRUSTED (trust_approved=False) — the user must "
+        "review and approve it in Library > Skills before it or its scripts "
+        "can execute. Scripts run via run_skill_script are POSIX-only and use "
+        "scrubbed-PATH interpreters (.py via /usr/bin/python3 stdlib, .sh via "
+        "/bin/sh, .bash via /bin/bash, .js only if node exists on "
+        "/usr/bin:/bin). Cannot overwrite existing skills (use "
+        "prepare_managed_skill_promotion for existing managed skills)."
+    ),
+    parameters={
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$",
+                "description": (
+                    "Lowercase hyphen-separated name for the brand-new local "
+                    "skill (cannot shadow built-in tools/commands or overwrite "
+                    "existing skills)."
+                ),
+            },
+            "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "description": (
+                    "Concise summary of what the skill does and when to use it."
+                ),
+            },
+            "body": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 65536,
+                "description": (
+                    "Markdown instructions body for SKILL.md (frontmatter is "
+                    "synthesized server-side; max 64 KiB)."
+                ),
+            },
+            "rationale": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000,
+                "description": "Why you are proposing this new skill.",
+            },
+            "argument_hint": {
+                "type": "string",
+                "maxLength": 500,
+                "description": (
+                    "Optional short hint describing expected slash-command arguments."
+                ),
+            },
+            "allowed_tools": {
+                "type": "array",
+                "items": {"type": "string", "minLength": 1, "maxLength": 128},
+                "maxItems": 50,
+                "description": (
+                    "Optional list of tool names this skill recommends allowing."
+                ),
+            },
+            "context": {
+                "type": "string",
+                "enum": ["inline", "fork"],
+                "description": (
+                    "Optional execution context ('inline' default, or 'fork')."
+                ),
+            },
+            "supporting_files": {
+                "type": "object",
+                "additionalProperties": {"type": "string"},
+                "maxProperties": 10,
+                "description": (
+                    "Optional mapping of relative POSIX paths (e.g. "
+                    "scripts/tool.py or references/guide.md) to UTF-8 text "
+                    "contents (max 10 files, 64 KiB each, 192 KiB total with body)."
+                ),
+            },
+        },
+        "required": ["name", "description", "body", "rationale"],
     },
 )
 
@@ -2009,6 +2099,31 @@ class ToolCatalogRegistry:
                 to disable cap enforcement on this registry.
         """
         self._run_tool_policy = policy
+
+    def allows_runtime_tool_disclosure(self, name: str) -> bool:
+        """Return False when ephemeral mode or a zero RunToolPolicy cap blocks disclosure."""
+        if self._ephemeral:
+            return False
+        policy = self._run_tool_policy
+        if policy is not None:
+            cap = policy._caps.get(name)
+            if cap is not None and cap <= 0:
+                return False
+        return True
+
+    def check_runtime_tool_policy(
+        self, name: str, *, run_id: str | None = None
+    ) -> ToolResult | None:
+        """Apply RunToolPolicy call cap to a native in-loop runtime tool."""
+        if self._run_tool_policy is None:
+            return None
+        effective_run_id = current_run_id() if run_id is None else run_id
+        allowed, refusal = self._run_tool_policy.check(effective_run_id, name)
+        if not allowed:
+            return ToolResult.blocked(
+                refusal or f"persona_policy_call_cap_reached: {name}"
+            )
+        return None
 
     def register_provider(self, provider: ToolProvider) -> None:
         # The append lives inside the lock too, alongside the three

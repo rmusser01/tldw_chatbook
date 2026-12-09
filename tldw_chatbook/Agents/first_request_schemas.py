@@ -24,6 +24,7 @@ from .tool_catalog import (
     NEW_CHAT_TOOL_SCHEMA,
     INSTALL_SKILL_TOOL_SCHEMA,
     PREPARE_MANAGED_SKILL_PROMOTION_TOOL_SCHEMA,
+    PROPOSE_NEW_SKILL_TOOL_SCHEMA,
     SKILL_FILE_TOOL_SCHEMA,
     RUN_SKILL_SCRIPT_TOOL_SCHEMA,
     SEARCH_RUN_LOG_TOOL_SCHEMA,
@@ -61,6 +62,7 @@ def build_runtime_schema_plan(
     run_log_active: bool,
     deferred_names: Callable[[], tuple[str, ...]],
     review_spawn_enabled: bool = False,
+    propose_new_skill_enabled: bool = False,
 ) -> FirstRequestSchemaPlan:
     """Compose only runtime schemas enabled for this run and agent kind."""
     runtime: list[ToolSchema] = []
@@ -133,6 +135,8 @@ def build_runtime_schema_plan(
         runtime.append(INSTALL_SKILL_TOOL_SCHEMA)
     if managed_skill_promotion_enabled and agent_kind == AGENT_KIND_PRIMARY:
         runtime.append(PREPARE_MANAGED_SKILL_PROMOTION_TOOL_SCHEMA)
+    if propose_new_skill_enabled and agent_kind == AGENT_KIND_PRIMARY:
+        runtime.append(PROPOSE_NEW_SKILL_TOOL_SCHEMA)
     if run_skill_script_enabled:
         runtime.append(RUN_SKILL_SCRIPT_TOOL_SCHEMA)
     if fork_chat_enabled:

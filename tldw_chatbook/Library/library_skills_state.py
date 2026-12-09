@@ -156,11 +156,16 @@ _SHADOWED_BUILTIN_NAMES = frozenset(
         "stop",
         "temp",
         "workspace",
+        # ConsoleCommandRegistry built-in slash commands synced for the
+        # four-source drift guard.
         "compact",
         "goal",
         "omfg",
         "rules",
         "workflow",
+        # ADR-376: primary-agent runtime tool for proposing a brand-new local
+        # skill for foreground user review.
+        "propose_new_skill",
     )
 )
 

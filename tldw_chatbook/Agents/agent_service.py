@@ -95,6 +95,7 @@ from .agent_models import (
     RUN_ERROR,
     RUN_STUCK,
     RUN_SUPERSEDED,
+    PROPOSE_NEW_SKILL_TOOL_NAME,
     SPAWN_TOOL_NAME,
     STEP_ERROR,
     STEP_AGENT_RUN_CANCELLED,
@@ -897,6 +898,7 @@ def build_first_request_schema_plan(
     skill_file_enabled: bool,
     install_skill_enabled: bool,
     managed_skill_promotion_enabled: bool = False,
+    propose_new_skill_enabled: bool = False,
     run_skill_script_enabled: bool,
     run_log_active: bool,
     agent_definitions: tuple[AgentDefinition, ...] | None = None,
@@ -932,6 +934,8 @@ def build_first_request_schema_plan(
         install_skill_enabled: Whether to disclose the skill installer.
         managed_skill_promotion_enabled: Whether the primary may prepare an
             exact, read-only managed-skill promotion proposal.
+        propose_new_skill_enabled: Whether the primary may propose a brand-new
+            local skill for foreground user review (ADR-376).
         run_skill_script_enabled: Whether to disclose the skill script runner.
         run_log_active: Whether run-log tools may be enabled for this run.
         agent_definitions: Named sub-agent definitions available to spawning.
@@ -974,9 +978,24 @@ def build_first_request_schema_plan(
 
     if config.review_binding is not None:
         skill_file_enabled = install_skill_enabled = run_skill_script_enabled = False
-        managed_skill_promotion_enabled = fork_chat_enabled = new_chat_enabled = False
+        managed_skill_promotion_enabled = propose_new_skill_enabled = False
+        fork_chat_enabled = new_chat_enabled = False
         reporting_available = peers_available = progress_available = False
         fleet_active = run_log_active = False
+    if propose_new_skill_enabled:
+        allows_disclosure = getattr(registry, "allows_runtime_tool_disclosure", None)
+        policy_allows = (
+            allows_disclosure(PROPOSE_NEW_SKILL_TOOL_NAME)
+            if callable(allows_disclosure)
+            else not getattr(registry, "_ephemeral", False)
+        )
+        if (
+            agent_kind != AGENT_KIND_PRIMARY
+            or not allow_discovery
+            or getattr(registry, "_ephemeral", False)
+            or not policy_allows
+        ):
+            propose_new_skill_enabled = False
     api_endpoint = config.execution_provider or api_endpoint
     direct_prompt = direct_system_prompt or config.system_prompt
     discovery_prompt = discovery_system_prompt or config.system_prompt
@@ -1015,6 +1034,7 @@ def build_first_request_schema_plan(
         skill_file_enabled=skill_file_enabled,
         install_skill_enabled=install_skill_enabled,
         managed_skill_promotion_enabled=managed_skill_promotion_enabled,
+        propose_new_skill_enabled=propose_new_skill_enabled,
         run_skill_script_enabled=run_skill_script_enabled,
         fork_chat_enabled=fork_chat_enabled,
         new_chat_enabled=new_chat_enabled,
@@ -2550,6 +2570,7 @@ class AgentService:
         prepare_managed_skill_promotion_tool: (
             Callable[[dict], ToolResult] | None
         ) = None,
+        propose_new_skill_tool: Callable[[dict], ToolResult] | None = None,
         run_skill_script_tool: (
             Callable[[str, str, list[str]], ToolResult] | None
         ) = None,
@@ -2748,6 +2769,7 @@ class AgentService:
         self._prepare_managed_skill_promotion_tool = (
             prepare_managed_skill_promotion_tool
         )
+        self._propose_new_skill_tool = propose_new_skill_tool
         # Agent-callable skill script execution (6th runtime tool). All-agents
         # scope (spec §4.3): NO agent_kind gate, unlike install_skill above --
         # see the schema-pin comment in _run_one for the rationale. `None`
@@ -5094,6 +5116,17 @@ class AgentService:
             **kwargs,
         )
 
+    def _invoke_propose_new_skill(self, args: dict, *, run_id: str) -> ToolResult:
+        """Apply per-run RunToolPolicy caps before invoking propose_new_skill."""
+        if self._propose_new_skill_tool is None:
+            return ToolResult.blocked("New skill proposals are unavailable.")
+        check_policy = getattr(self.registry, "check_runtime_tool_policy", None)
+        if callable(check_policy):
+            refusal = check_policy(PROPOSE_NEW_SKILL_TOOL_NAME, run_id=run_id)
+            if refusal is not None:
+                return refusal
+        return self._propose_new_skill_tool(args)
+
     @guarded
     def _run_one(
         self,
@@ -5376,6 +5409,30 @@ class AgentService:
                     if name not in RECOVERY_RESERVED_TOOL_NAMES
                 ),
             )
+        from .workflow_task_scope import current_planning_authorization
+
+        _initial_planning_auth = current_planning_authorization()
+        _allows_disclosure = getattr(
+            self.registry, "allows_runtime_tool_disclosure", None
+        )
+        _registry_allows_propose = (
+            _allows_disclosure(PROPOSE_NEW_SKILL_TOOL_NAME)
+            if callable(_allows_disclosure)
+            else not getattr(self.registry, "_ephemeral", False)
+        )
+        propose_new_skill_allowed = bool(
+            agent_kind == AGENT_KIND_PRIMARY
+            and self._propose_new_skill_tool is not None
+            and config.review_binding is None
+            and continuation_durability != "ephemeral"
+            and not getattr(self.registry, "_ephemeral", False)
+            and _registry_allows_propose
+            and self._automatic_work is None
+            and message_automatic is None
+            and self.work_origin is not WorkOrigin.AUTOMATIC
+            and task_authorization is None
+            and _initial_planning_auth is None
+        )
         schema_plan = first_request_schema_plan
         if schema_plan is None:
             # ADR-344 Task 7: the master sees provider/model override args
@@ -5408,6 +5465,7 @@ class AgentService:
                     agent_kind == AGENT_KIND_PRIMARY
                     and self._prepare_managed_skill_promotion_tool is not None
                 ),
+                propose_new_skill_enabled=propose_new_skill_allowed,
                 run_skill_script_enabled=self._run_skill_script_tool is not None,
                 fork_chat_enabled=bool(self._fork_chat_tool is not None),
                 new_chat_enabled=bool(self._new_chat_tool is not None),
@@ -5470,6 +5528,10 @@ class AgentService:
         # allow-list filter here without reading it (a caller narrowing
         # `allowed_tools` is NOT narrowing the runtime layer, by design).
         runtime_schemas = list(schema_plan.runtime_schemas)
+        if not propose_new_skill_allowed:
+            runtime_schemas = [
+                s for s in runtime_schemas if s.name != PROPOSE_NEW_SKILL_TOOL_NAME
+            ]
         if config.review_binding is not None:
             runtime_schemas = [
                 s for s in runtime_schemas if s.name in {"find_tools", "load_tools"}
@@ -6789,6 +6851,15 @@ class AgentService:
             prepare_managed_skill_promotion=(
                 self._prepare_managed_skill_promotion_tool
                 if agent_kind == AGENT_KIND_PRIMARY
+                else None
+            ),
+            propose_new_skill=(
+                (lambda args: self._invoke_propose_new_skill(args, run_id=run_id))
+                if propose_new_skill_allowed
+                and any(
+                    schema.name == PROPOSE_NEW_SKILL_TOOL_NAME
+                    for schema in runtime_schemas
+                )
                 else None
             ),
             run_skill_script=self._run_skill_script_tool,

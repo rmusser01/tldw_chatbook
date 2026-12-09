@@ -14,7 +14,12 @@ from typing import TYPE_CHECKING
 from tldw_chatbook.Utils.filesystem_identity import capture_directory_chain
 from tldw_chatbook.Workspaces.worktree_activity import WorktreeFootprint, WorktreeScope
 
-from .agent_models import ToolCall
+from .agent_models import (
+    INSTALL_SKILL_TOOL_NAME,
+    PROPOSE_NEW_SKILL_TOOL_NAME,
+    RUN_SKILL_SCRIPT_TOOL_NAME,
+    ToolCall,
+)
 from .run_context import current_planning_preparation, current_run_id
 
 if TYPE_CHECKING:
@@ -58,6 +63,13 @@ _GIT_READS = frozenset(
 )
 _DISCOVERY = frozenset({"find_tools", "load_tools"})
 _PURE_BUILTINS = frozenset({"calculator", "get_current_datetime"})
+_FORBIDDEN_WORKFLOW_TOOLS = frozenset(
+    {
+        INSTALL_SKILL_TOOL_NAME,
+        PROPOSE_NEW_SKILL_TOOL_NAME,
+        RUN_SKILL_SCRIPT_TOOL_NAME,
+    }
+)
 
 
 def _refuse(reason: str) -> None:
@@ -368,6 +380,8 @@ class WorkflowTaskAuthorization:
 
     def permits_name(self, name: str) -> bool:
         """Intersect immutable planned tools with their captured native owners."""
+        if name in _FORBIDDEN_WORKFLOW_TOOLS:
+            return False
         if name not in self.task.allowed_tools:
             return False
         if name in _DISCOVERY:
@@ -767,6 +781,8 @@ class WorkflowPlanningAuthorization:
         )
 
     def permits_name(self, name):
+        if name in _FORBIDDEN_WORKFLOW_TOOLS:
+            return False
         return name in self.allowed or name in _DISCOVERY
 
     def check_preparation(self):
@@ -851,15 +867,14 @@ def check_current_task_call(call: ToolCall, *, registry=None) -> None:
         from .automatic_work_runtime import current_automatic_work
 
         automatic = current_automatic_work()
-        if (
-            automatic is not None
-            and automatic.workflow is not None
-            and (
+        if automatic is not None and automatic.workflow is not None:
+            if (
                 automatic.workflow.attempt.purpose == "planning"
-                or call.name == "run_skill_script"
-            )
-        ):
-            _refuse("script_cleanup_unsupported")
+                or call.name == RUN_SKILL_SCRIPT_TOOL_NAME
+            ):
+                _refuse("script_cleanup_unsupported")
+            if call.name in _FORBIDDEN_WORKFLOW_TOOLS:
+                _refuse("tool_outside_scope")
 
 
 def check_task_provider(provider, tool_id: str, args: dict) -> None:
