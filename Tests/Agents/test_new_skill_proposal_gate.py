@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from typing import Any
 
 import pytest
@@ -543,3 +544,83 @@ def test_creator_race_and_error_return_clean_failures() -> None:
         res = gate.invoke(args, run_id="r1", call_id="c1")
     assert not res.ok
     assert "local_skill_exists:json-pretty" in res.error
+
+
+def test_concurrent_invoke_enforces_per_turn_cap_atomically() -> None:
+    entered = threading.Event()
+    release = threading.Event()
+    created: list[str] = []
+
+    def _blocking_creator(**kw: Any) -> dict[str, Any]:
+        if kw["name"] == "skill-one":
+            entered.set()
+            assert release.wait(timeout=5.0)
+        created.append(kw["name"])
+        return {"name": kw["name"], "trust_status": "quarantined_added"}
+
+    gate = _make_gate(creator=_blocking_creator)
+    a1 = _sample_args(name="skill-one")
+    a2 = _sample_args(name="skill-two")
+    gate.apply_decisions(
+        "r1",
+        [
+            ToolCall("propose_new_skill", a1, call_id="c1"),
+            ToolCall("propose_new_skill", a2, call_id="c2"),
+        ],
+        {"c1": "approve_once", "c2": "approve_once"},
+    )
+
+    results: dict[str, Any] = {}
+
+    def _run_call(key: str, args: dict[str, Any], call_id: str) -> None:
+        with use_run_actor(CurrentRunActor("primary", "r1", None)):
+            results[key] = gate.invoke(args, run_id="r1", call_id=call_id)
+
+    t1 = threading.Thread(target=_run_call, args=("first", a1, "c1"))
+    t1.start()
+    assert entered.wait(timeout=5.0)
+
+    t2 = threading.Thread(target=_run_call, args=("second", a2, "c2"))
+    t2.start()
+    t2.join(timeout=5.0)
+
+    release.set()
+    t1.join(timeout=5.0)
+
+    assert results["first"].ok
+    assert not results["second"].ok
+    assert "turn_creation_limit_reached" in results["second"].error
+    assert created == ["skill-one"]
+
+
+def test_failed_creator_rolls_back_reserved_turn_slot() -> None:
+    attempts: list[str] = []
+
+    def _flaky_creator(**kw: Any) -> dict[str, Any]:
+        attempts.append(kw["name"])
+        if kw["name"] == "skill-one":
+            raise RuntimeError("transient disk failure")
+        return {"name": kw["name"], "trust_status": "quarantined_added"}
+
+    gate = _make_gate(creator=_flaky_creator)
+    a1 = _sample_args(name="skill-one")
+    a2 = _sample_args(name="skill-two")
+
+    with use_run_actor(CurrentRunActor("primary", "r1", None)):
+        gate.apply_decisions(
+            "r1",
+            [
+                ToolCall("propose_new_skill", a1, call_id="c1"),
+                ToolCall("propose_new_skill", a2, call_id="c2"),
+            ],
+            {"c1": "approve_once", "c2": "approve_once"},
+        )
+        first = gate.invoke(a1, run_id="r1", call_id="c1")
+        assert not first.ok
+        assert "new_skill_creation_failed" in first.error
+
+        # Because c1 failed before creating, its reserved turn slot was rolled back.
+        second = gate.invoke(a2, run_id="r1", call_id="c2")
+        assert second.ok
+
+    assert attempts == ["skill-one", "skill-two"]

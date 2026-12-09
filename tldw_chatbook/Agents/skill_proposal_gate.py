@@ -640,6 +640,15 @@ class NewSkillProposalGate:
                     "approve_once"
                 )
 
+    def _release_turn_creation_slot(self, run_id: str) -> None:
+        with self._lock:
+            current = self._turn_creation_counts.get(run_id, 0)
+            remaining = max(0, current - 1)
+            if remaining == 0:
+                self._turn_creation_counts.pop(run_id, None)
+            else:
+                self._turn_creation_counts[run_id] = remaining
+
     def invoke(
         self,
         args: Mapping[str, Any],
@@ -682,10 +691,14 @@ class NewSkillProposalGate:
             )
             creator = self._creator
             on_created = self._on_created
-
-        if approved != "approve_once" or creator is None:
-            return ToolResult.blocked(
-                "new_skill_proposal_approval_required: a fresh exact approve_once approval is required; no skill was created."
+            if approved != "approve_once" or creator is None:
+                return ToolResult.blocked(
+                    "new_skill_proposal_approval_required: a fresh exact approve_once approval is required; no skill was created."
+                )
+            # Reserve the per-turn creation slot atomically before releasing
+            # the lock so concurrent invocations cannot bypass MAX_CREATIONS_PER_TURN.
+            self._turn_creation_counts[eff_run_id] = (
+                self._turn_creation_counts.get(eff_run_id, 0) + 1
             )
 
         try:
@@ -696,17 +709,14 @@ class NewSkillProposalGate:
                 trust_approved=False,
             )
         except ValueError as exc:
+            self._release_turn_creation_slot(eff_run_id)
             msg = str(exc)
             if msg.startswith("local_skill_exists:"):
                 return ToolResult.blocked(msg)
             return ToolResult(ok=False, error=f"new_skill_creation_failed: {msg}")
         except Exception as exc:  # noqa: BLE001
+            self._release_turn_creation_slot(eff_run_id)
             return ToolResult(ok=False, error=f"new_skill_creation_failed: {exc}")
-
-        with self._lock:
-            self._turn_creation_counts[eff_run_id] = (
-                self._turn_creation_counts.get(eff_run_id, 0) + 1
-            )
 
         created_map = created if isinstance(created, Mapping) else {}
         skill_name = str(created_map.get("name") or parsed.name)
