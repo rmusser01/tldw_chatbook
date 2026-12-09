@@ -579,7 +579,7 @@ async def test_reset_focus_onto_retained_filter_does_not_disarm_pending_entry_fo
 
 @pytest.mark.parametrize("has_id", [True, False], ids=["with-id", "no-id"])
 @pytest.mark.parametrize("preserved", [True, False], ids=["preserved", "explicit"])
-def test_restore_preserved_media_row_handles_rows_and_fallback(
+async def test_restore_preserved_media_row_handles_rows_and_fallback(
     has_id: bool, preserved: bool
 ):
     from types import SimpleNamespace
@@ -643,3 +643,135 @@ def test_restore_preserved_media_row_handles_rows_and_fallback(
         assert control_calls == []
     else:
         assert control_calls == ["#library-media-row-0"]
+
+
+async def test_preserved_media_row_focus_carries_across_loading_reset_onto_retained_chrome():
+    from types import SimpleNamespace
+    from tldw_chatbook.UI.Library_Modules.library_media_state import (
+        LibraryMediaState,
+        handle_library_focus_reset,
+        resolve_preserved_media_row_focus,
+        restore_preserved_media_row,
+    )
+
+    class _Widget:
+        def __init__(self, widget_id: str, media_id: str | None = None) -> None:
+            self.id = widget_id
+            self.media_id = media_id
+            self.focusable = True
+
+        def has_class(self, _name: str) -> bool:
+            return False
+
+    row15 = _Widget("library-media-row-15", media_id="local:media:15")
+    rebuilt15 = _Widget("library-media-row-2", media_id="local:media:15")
+    filter_input = _Widget("library-media-filter")
+    other_button = _Widget("library-other-btn")
+    focused_targets: list[object] = []
+
+    class _Owner:
+        def __init__(self) -> None:
+            self._media_state = LibraryMediaState()
+            self._library_selected_row_id = "media"
+            self._library_entry_row_landed = True
+            self._library_notes_programmatic_focus_target = None
+            self._library_reset_landing = None
+            self._library_pending_list_entry_focus = False
+            self._library_media_browse_controller = SimpleNamespace(loading=True)
+            self.focused = None
+            self._rows: list[_Widget] = []
+
+        def query(self, _selector: str):
+            return list(self._rows)
+
+        def set_focus(self, target, *, scroll_visible: bool = True) -> None:
+            self.focused = target
+            focused_targets.append((target, scroll_visible))
+
+    owner = _Owner()
+    # 1. Loading sync saves the focused Media row's stable identity.
+    assert resolve_preserved_media_row_focus(
+        owner, row15, "#library-media-row-15", "local:media:15", True
+    ) == ("#library-media-row-15", "local:media:15", True)
+    assert owner._media_state.pending_row_focus == (
+        "local:media:15",
+        "#library-media-row-15",
+        True,
+    )
+
+    # 2. Loading recompose prunes rows and Textual resets focus to retained filter chrome.
+    assert not handle_library_focus_reset(
+        owner,
+        filter_input,
+        filter_input,
+        browse_notes_id="notes",
+        browse_media_id="media",
+        grip_class="grip",
+    )
+    assert owner._media_state.pending_row_focus_reset_target is filter_input
+
+    # 3. Loading-state callback keeps saved identity while rows are pruned.
+    restore_preserved_media_row(
+        owner,
+        lambda rows, mid: next((r for r in rows if r.media_id == mid), None),
+        "local:media:15",
+        "#library-media-row-15",
+        True,
+    )
+    assert owner._media_state.pending_row_focus == (
+        "local:media:15",
+        "#library-media-row-15",
+        True,
+    )
+
+    # 4. Settled sync sees retained filter reset and carries the saved row identity.
+    owner._library_media_browse_controller.loading = False
+    owner._rows = [rebuilt15]
+    assert resolve_preserved_media_row_focus(
+        owner, filter_input, "#library-media-filter", None, True
+    ) == ("#library-media-row-15", "local:media:15", True)
+
+    # 5. Settled restore focuses rebuilt row and clears pending state.
+    restore_preserved_media_row(
+        owner,
+        lambda rows, mid: next((r for r in rows if r.media_id == mid), None),
+        "local:media:15",
+        "#library-media-row-15",
+        True,
+    )
+    assert focused_targets == [(rebuilt15, False)]
+    assert owner._media_state.pending_row_focus is None
+    assert owner._media_state.pending_row_focus_reset_target is None
+
+    # 6. Explicit focus elsewhere clears any pending carry.
+    resolve_preserved_media_row_focus(
+        owner, row15, "#library-media-row-15", "local:media:15", True
+    )
+    handle_library_focus_reset(
+        owner,
+        other_button,
+        None,
+        browse_notes_id="notes",
+        browse_media_id="media",
+        grip_class="grip",
+    )
+    assert owner._media_state.pending_row_focus is None
+    assert owner._media_state.pending_row_focus_reset_target is None
+
+    # 7. Withdrawing pending row focus (user click/key/Input.Changed in filter)
+    # prevents a settling refresh from stealing focus back to the row.
+    resolve_preserved_media_row_focus(
+        owner, row15, "#library-media-row-15", "local:media:15", True
+    )
+    handle_library_focus_reset(
+        owner,
+        filter_input,
+        filter_input,
+        browse_notes_id="notes",
+        browse_media_id="media",
+        grip_class="grip",
+    )
+    owner._media_state.clear_pending_row_focus()
+    assert resolve_preserved_media_row_focus(
+        owner, filter_input, "#library-media-filter", None, True
+    ) == ("#library-media-filter", None, True)

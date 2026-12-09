@@ -779,6 +779,7 @@ from .library_media_state import (
     build_emptied_page_focus_callback,
     clear_closed_chooser_focus,
     media_state_shim_attr,
+    resolve_preserved_media_row_focus,
     restore_preserved_media_control,
     restore_preserved_media_row,
 )
@@ -2766,6 +2767,7 @@ class LibraryMediaController:
     @on(Input.Changed, "#library-media-filter")
     def handle_library_media_filter_changed(self, event: Input.Changed) -> None:
         """Debounce Media search through the authoritative browse controller."""
+        self._media_state.clear_pending_row_focus()
         self._stop_library_media_filter_timer()
         self._library_media_filter_timer = self.set_timer(
             MEDIA_FILTER_DEBOUNCE_SECONDS,
@@ -8435,6 +8437,9 @@ class LibraryMediaController:
             focused_media_id = getattr(focused, "media_id", None)
             restores_focused_control = True
             preserved_focus = True
+        focus_identity, focused_media_id, preserved_focus = resolve_preserved_media_row_focus(
+            self, focused, focus_identity, focused_media_id, preserved_focus
+        )
         if exact_pending_return:
             exact_generation = self._library_list_entry_focus_generation
 
@@ -8579,6 +8584,8 @@ class LibraryMediaController:
         Focus 4) and the armed Skip/Overwrite choice (a pending action over
         ids the user can no longer see, final review I-1/M-3).
         """
+        # A scope change retires any row focus a loading recompose preserved.
+        self._media_state.clear_pending_row_focus()
         if not self._library_media_editor_dirty():
             self._media_state.highlight_held_by_reader = False
         self._media_state.confirming_bulk_delete = False
