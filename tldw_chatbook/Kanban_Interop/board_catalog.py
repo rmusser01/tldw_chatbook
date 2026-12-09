@@ -209,7 +209,7 @@ class KanbanBoardCatalog:
         app_config_getter: Callable[[], Any] | None = None,
         workspace_registry_getter: Callable[[], Any] | None = None,
         lock_dir: Path | str | None = None,
-        config_saver: Callable[[str, str, Any], None] | None = None,
+        config_saver: Callable[[str, str, Any], Any] | None = None,
         config_reader: Callable[[str], Any] | None = None,
     ) -> None:
         self._local_adapter = LocalKanbanBoardAdapter(
@@ -271,8 +271,25 @@ class KanbanBoardCatalog:
 
         return get_cli_setting(_KANBAN_CONFIG_SECTION, key, default)
 
-    def _persist_kanban_setting(self, key: str, value: Any) -> None:
+    def _persist_kanban_setting(self, key: str, value: Any) -> bool:
         persisted_value = list(value) if isinstance(value, list) else value
+        if self._config_saver is not None:
+            saved = self._config_saver(_KANBAN_CONFIG_SECTION, key, persisted_value)
+        else:
+            from tldw_chatbook.config import save_setting_to_cli_config
+
+            saved = save_setting_to_cli_config(
+                _KANBAN_CONFIG_SECTION, key, persisted_value
+            )
+
+        if saved is False:
+            logger.warning(
+                "Failed to persist [%s].%s to CLI config; leaving in-memory app_config unchanged",
+                _KANBAN_CONFIG_SECTION,
+                key,
+            )
+            return False
+
         app_config = self._get_app_config()
         if isinstance(app_config, dict):
             kanban_section = app_config.get(_KANBAN_CONFIG_SECTION)
@@ -284,14 +301,7 @@ class KanbanBoardCatalog:
                 if isinstance(persisted_value, list)
                 else persisted_value
             )
-
-        if self._config_saver is not None:
-            self._config_saver(_KANBAN_CONFIG_SECTION, key, persisted_value)
-            return
-
-        from tldw_chatbook.config import save_setting_to_cli_config
-
-        save_setting_to_cli_config(_KANBAN_CONFIG_SECTION, key, persisted_value)
+        return True
 
     def _read_configured_backlog_projects(self) -> list[str]:
         raw = self._read_kanban_setting(_BACKLOG_PROJECTS_KEY, [])
@@ -659,7 +669,10 @@ class KanbanBoardCatalog:
 
         if not already_present:
             updated = [*existing, canonical_str]
-            self._persist_kanban_setting(_BACKLOG_PROJECTS_KEY, updated)
+            if not self._persist_kanban_setting(_BACKLOG_PROJECTS_KEY, updated):
+                raise RuntimeError(
+                    f"Failed to persist Backlog.md project {canonical_str!r} to CLI config"
+                )
 
         adapter = self._get_or_create_backlog_adapter(resolved_root)
         return adapter.make_board_ref(read_only=False, origin="config")
@@ -698,7 +711,10 @@ class KanbanBoardCatalog:
         if not removed:
             return False
 
-        self._persist_kanban_setting(_BACKLOG_PROJECTS_KEY, remaining)
+        if not self._persist_kanban_setting(_BACKLOG_PROJECTS_KEY, remaining):
+            raise RuntimeError(
+                f"Failed to persist removal of Backlog.md project {raw_text!r} to CLI config"
+            )
 
         if target_root is not None and not self._is_workspace_referenced_root(
             target_root
