@@ -2945,6 +2945,17 @@ def _capture_controller_permission_member(name):
     )
 
 
+def _capture_function_body(function):
+    namespace = function.__globals__
+    return (
+        function,
+        function.__code__,
+        namespace,
+        sys.modules[namespace["__name__"]],
+        _capture_controller_inputs(function),
+    )
+
+
 _CONSOLE_CONTROLLER_PERMISSION_METHODS = tuple(
     _capture_controller_permission_member(name) for name in ("get_kill_switch", "load")
 )
@@ -2958,13 +2969,7 @@ _CONSOLE_OWNED_LOAD_MEMBERS = tuple(
         "mutation_fence",
         MCPPermissionStore.mutation_fence,
         tuple(
-            (
-                function,
-                function.__code__,
-                function.__globals__,
-                sys.modules[function.__globals__["__name__"]],
-                _capture_controller_inputs(function),
-            )
+            _capture_function_body(function)
             for function in (
                 MCPPermissionStore.mutation_fence,
                 MCPPermissionStore.mutation_fence.__wrapped__,
@@ -2978,10 +2983,7 @@ from tldw_chatbook.Backup_Recovery import raw_participants as raw_participants_m
 
 _CONSOLE_OWNED_LOAD_RAW_MODULE = raw_participants_module
 _CONSOLE_OWNED_LOAD_RAW_GUARDS_ACCESSOR = (
-    raw_participants_module.console_permission_load_guards,
-    raw_participants_module.console_permission_load_guards.__code__,
-    raw_participants_module.console_permission_load_guards.__globals__,
-    _capture_controller_inputs(raw_participants_module.console_permission_load_guards),
+    _capture_function_body(raw_participants_module.console_permission_load_guards),
     raw_participants_module.console_permission_load_guards(),
 )
 del raw_participants_module
@@ -3010,6 +3012,18 @@ def _console_owned_load_current(source, captured) -> bool:
                 )
             )
         )
+
+    def bodies_current(bodies) -> bool:
+        for function, code, namespace, module, inputs in bodies:
+            if (
+                function.__code__ is not code
+                or function.__globals__ is not namespace
+                or sys.modules.get(namespace["__name__"]) is not module
+                or vars(module) is not namespace
+                or not inputs_current(function, inputs)
+            ):
+                return False
+        return True
 
     if (
         type(captured) is not tuple  # exact internal metadata tuple.
@@ -3043,15 +3057,8 @@ def _console_owned_load_current(source, captured) -> bool:
             or callback.__self__ is not source
         ):
             return False
-        for function, code, namespace, module, inputs in bodies:
-            if (
-                function.__code__ is not code
-                or function.__globals__ is not namespace
-                or sys.modules.get(namespace["__name__"]) is not module
-                or vars(module) is not namespace
-                or not inputs_current(function, inputs)
-            ):
-                return False
+        if not bodies_current(bodies):
+            return False
     raw = sys.modules.get("tldw_chatbook.Backup_Recovery.raw_participants")
     package = sys.modules.get("tldw_chatbook.Backup_Recovery")
     if (
@@ -3060,15 +3067,12 @@ def _console_owned_load_current(source, captured) -> bool:
         or vars(package).get("raw_participants") is not raw
     ):
         return False
-    guards_fn, guards_code, guards_namespace, guards_inputs, expected_guards = (
-        _CONSOLE_OWNED_LOAD_RAW_GUARDS_ACCESSOR
-    )
+    guards_body, expected_guards = _CONSOLE_OWNED_LOAD_RAW_GUARDS_ACCESSOR
+    guards_fn = guards_body[0]
     if (
         vars(raw).get("console_permission_load_guards") is not guards_fn
-        or guards_fn.__code__ is not guards_code
-        or guards_fn.__globals__ is not guards_namespace
-        or vars(raw) is not guards_namespace
-        or not inputs_current(guards_fn, guards_inputs)
+        or guards_body[3] is not raw
+        or not bodies_current((guards_body,))
     ):
         return False
     actual_guards = guards_fn()
@@ -3081,15 +3085,8 @@ def _console_owned_load_current(source, captured) -> bool:
             and getattr(callback, "__wrapped__", None) is not bodies[1][0]
         ):
             return False
-        for function, code, namespace, module, inputs in bodies:
-            if (
-                function.__code__ is not code
-                or function.__globals__ is not namespace
-                or sys.modules.get(namespace["__name__"]) is not module
-                or vars(module) is not namespace
-                or not inputs_current(function, inputs)
-            ):
-                return False
+        if not bodies_current(bodies):
+            return False
     _, binding, selected, lock = captured
     if (
         binding is None

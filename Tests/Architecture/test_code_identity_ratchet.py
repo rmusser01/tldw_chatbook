@@ -70,6 +70,8 @@ PACKAGE = Path(__file__).resolve().parents[2] / "tldw_chatbook"
 # Integration of the TASK-41630..41655 burn-down (2026-11-19): TASK-41644's
 # removals (__func__ 4, __code__ 1, __globals__ 1) and TASK-41642/41643's,
 # re-measured together on the combined tree.
+# 2026-12-09 (post-PR #4045): deduplicated _capture_function_body / bodies_current
+# in MCP/permission_store.py (__code__ 363 -> 360, __globals__ 193 -> 189).
 PINS = {
     # caller frames, coroutine/generator implementation
     "_getframe": 14,
@@ -89,12 +91,12 @@ PINS = {
     "ag_frame": 0,
     # function, code, default and closure identity
     "__func__": 128,
-    "__code__": 361,
+    "__code__": 360,
     "__defaults__": 190,
     "__kwdefaults__": 283,
     "__closure__": 217,
     "cell_contents": 117,
-    "__globals__": 191,
+    "__globals__": 189,
     "__wrapped__": 197,
 }
 
