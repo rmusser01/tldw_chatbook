@@ -103,7 +103,14 @@ async def _wait_for_save_settle(screen, pilot) -> str:
             and bool(screen._skills_state.status)
             and screen._skills_state.editor_armed
         ),
-        message="Skill save did not settle",
+        message=lambda: (
+            "Skill save did not settle: "
+            f"in_flight={screen._skills_state.mutation_in_flight!r}, "
+            f"status={screen._skills_state.status!r}, "
+            f"armed={screen._skills_state.editor_armed!r}, "
+            f"dirty={screen._skills_state.dirty!r}, "
+            f"selected={screen._skills_state.selected_skill_name!r}"
+        ),
     )
     status_widget = await _wait_for_selector(screen, pilot, "#library-skill-save-status")
     return str(status_widget.renderable)
@@ -583,3 +590,138 @@ async def test_supporting_file_edits_typed_during_in_flight_save_are_preserved(
         assert (await local_service.get_skill("inflight-files"))["supporting_files"][
             "scripts/tool.py"
         ] == "print('v3-while-saving')\n"
+
+
+@pytest.mark.asyncio
+async def test_create_mode_supporting_file_edits_during_in_flight_save_survive_recompose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    app, local_service, _scope = _build_skills_app(tmp_path)
+    entered, release = threading.Event(), threading.Event()
+    orig_create = local_service.create_skill
+
+    async def held_create(*args, **kwargs):
+        entered.set()
+        await asyncio.to_thread(release.wait, 10)
+        return await orig_create(*args, **kwargs)
+
+    monkeypatch.setattr(local_service, "create_skill", held_create)
+    host = LibraryHarness(app)
+    app.notify = host.notify
+
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one(f"#library-row-{LIBRARY_ROW_CREATE_SKILL}").press()
+        await _wait_for_selector(screen, pilot, "#library-skill-name")
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._skills_state.editor_armed,
+            message="Create editor did not arm",
+        )
+
+        screen.query_one("#library-skill-name", Input).value = "create-inflight"
+        screen.query_one("#library-skill-description", Input).value = "Create race"
+        screen.query_one("#library-skill-body", TextArea).text = "Use tool.py."
+        await pilot.pause()
+
+        screen.query_one("#library-skill-file-new-py", Button).press()
+        await pilot.pause()
+        file_editor = screen.query_one("#library-skill-file-editor", TextArea)
+        file_editor.text = "print('v1-create')\n"
+        await pilot.pause()
+
+        screen.query_one("#library-skill-save", Button).press()
+        await _wait_for_condition(
+            pilot, entered.is_set, message="Create save did not start"
+        )
+        try:
+            file_editor.text = "print('v2-in-flight-create')\n"
+            await pilot.pause()
+        finally:
+            release.set()
+
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                not screen._skills_state.mutation_in_flight
+                and screen._skills_state.selected_skill_name == "create-inflight"
+                and screen._skills_state.editor_armed
+            ),
+            message="Create save and post-create recompose did not settle",
+        )
+        recomposed_editor = await _wait_for_selector(
+            screen, pilot, "#library-skill-file-editor"
+        )
+        assert screen._skills_state.dirty is True
+        assert recomposed_editor.display is True
+        assert recomposed_editor.text == "print('v2-in-flight-create')\n"
+        assert (
+            screen._skills_state.file_draft.staged_contents["scripts/tool.py"]
+            == "print('v2-in-flight-create')\n"
+        )
+        assert (
+            str(screen.query_one("#library-skill-save-status", Static).renderable)
+            == "Saved earlier changes. Newer edits are still unsaved."
+        )
+        assert (await local_service.get_skill("create-inflight"))["supporting_files"][
+            "scripts/tool.py"
+        ] == "print('v1-create')\n"
+
+        # A follow-up save commits the preserved in-flight edit
+        screen.query_one("#library-skill-save", Button).press()
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                not screen._skills_state.mutation_in_flight
+                and not screen._skills_state.dirty
+            ),
+            message="Follow-up save after create race did not settle",
+        )
+        assert (await local_service.get_skill("create-inflight"))["supporting_files"][
+            "scripts/tool.py"
+        ] == "print('v2-in-flight-create')\n"
+
+
+@pytest.mark.asyncio
+async def test_escape_from_supporting_file_editor_respects_dirty_state_guard(
+    tmp_path: Path,
+) -> None:
+    app, local_service, _scope = _build_skills_app(tmp_path)
+    await local_service.create_skill(
+        name="escape-guard-skill",
+        content="---\nname: escape-guard-skill\ndescription: Escape guard\n---\nBody.",
+        supporting_files={"scripts/tool.py": "print('orig')\n"},
+    )
+    host = LibraryHarness(app)
+    app.notify = host.notify
+
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_skill_in_edit_mode(screen, pilot, "escape-guard-skill")
+
+        screen.query_one("#library-skill-file-row-0", Button).press()
+        await pilot.pause()
+        file_editor = screen.query_one("#library-skill-file-editor", TextArea)
+        file_editor.focus()
+        file_editor.text = "print('unsaved-change')\n"
+        await pilot.pause()
+        assert screen._skills_state.dirty is True
+        assert screen.focused is file_editor
+
+        await pilot.press("escape")
+        await pilot.pause()
+
+        assert screen._skills_state.view == "editor"
+        assert screen._skills_state.dirty is True
+        assert file_editor.text == "print('unsaved-change')\n"
+        assert (
+            screen._skills_state.file_draft.staged_contents["scripts/tool.py"]
+            == "print('unsaved-change')\n"
+        )
+        assert (await local_service.get_skill("escape-guard-skill"))[
+            "supporting_files"
+        ]["scripts/tool.py"] == "print('orig')\n"
