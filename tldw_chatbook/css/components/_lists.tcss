@@ -8,38 +8,17 @@
    value-identically from the raw literals; comments stay load-bearing. */
 
 
-ListView ListItem {
-    padding: $ds-space-0 $ds-space-1;
-    height: auto;
-}
+ListView ListItem { padding: $ds-space-0 $ds-space-1; height: auto; }
 
-ListView ListItem:hover {
-    background: $surface-lighten-1;
-    color: $text;
-}
+ListView ListItem:hover { background: $surface-lighten-1; color: $text; }
 
-ListView ListItem.-highlight {
-    background: $surface;
-    color: $text;
-    text-style: bold underline;
-}
+ListView ListItem.-highlight { background: $surface; color: $text; text-style: bold underline; }
 
-DataTable > .datatable--cursor {
-    background: $surface;
-    color: $text;
-    text-style: bold underline;
-}
+DataTable > .datatable--cursor { background: $surface; color: $text; text-style: bold underline; }
 
-DataTable > .datatable--hover {
-    background: $surface-lighten-1;
-    color: $text;
-}
+DataTable > .datatable--hover { background: $surface-lighten-1; color: $text; }
 
-DataTable > .datatable--selected {
-    background: $surface;
-    color: $text;
-    text-style: bold underline;
-}
+DataTable > .datatable--selected { background: $surface; color: $text; text-style: bold underline; }
 
 /* TASK-1160. The app-wide keyboard-focus fallback in core/_reset.tcss
  *
@@ -93,21 +72,11 @@ DataTable > .datatable--selected {
  * TASK-1105's `.watchlists-region DataTable:focus` and TASK-1034's
  * `#evals-grid-table:focus`, both now removed from their feature modules.
  */
-DataTable:focus {
-    outline: none;
-}
+DataTable:focus { outline: none; }
 
-DataTable:focus > .datatable--cursor {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-}
+DataTable:focus > .datatable--cursor { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
-DataTable:focus > .datatable--header {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-}
+DataTable:focus > .datatable--header { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
 /* TASK-33003.17: `.selection-list--button-highlighted` is not in this rule.
    It is the UNCHECKED box under the cursor, not a selected state: listed
@@ -118,24 +87,14 @@ OptionList:focus > .option-list--option-highlighted,
 SelectionList > .selection-list--button-selected,
 SelectionList > .selection-list--button-selected-highlighted,
 Tree > .tree--cursor,
-Tree:focus > .tree--cursor {
-    background: $surface;
-    color: $text;
-    text-style: bold underline;
-}
+Tree:focus > .tree--cursor { background: $surface; color: $text; text-style: bold underline; }
 
 /* TASK-14879: File Notes Trees render entries on their perimeter cells, so
  * the app-wide outline obscures the first/last visible rows. The focused
  * cursor supplies the content-safe workbench cue instead. */
-LibraryFileNotesWorkspace Tree:focus {
-    outline: none;
-}
+LibraryFileNotesWorkspace Tree:focus { outline: none; }
 
-LibraryFileNotesWorkspace Tree:focus > .tree--cursor {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-}
+LibraryFileNotesWorkspace Tree:focus > .tree--cursor { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
 /* TASK-368: the discovered-model SelectionList checkbox glyph (▐X▌) must clearly
    distinguish selected from unselected. The shared native-choice contract above
@@ -147,27 +106,16 @@ LibraryFileNotesWorkspace Tree:focus > .tree--cursor {
    `-button-highlighted` (an unchecked row under the cursor) is that same
    empty box, so the cursor never shows an X the row does not have. */
 #settings-discovered-models-list .selection-list--button,
-#settings-discovered-models-list .selection-list--button-highlighted {
-    color: $ds-grid-line;
-    background: $ds-grid-line;
-}
+#settings-discovered-models-list .selection-list--button-highlighted { color: $ds-grid-line; background: $ds-grid-line; }
 #settings-discovered-models-list .selection-list--button-selected,
-#settings-discovered-models-list .selection-list--button-selected-highlighted {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-}
+#settings-discovered-models-list .selection-list--button-selected-highlighted { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
 /* TASK-430 AC#1: the file picker's list must show a clearly-visible selected
    row. The generic OptionList rule above paints $surface (≈ dialog
    background), which is near-invisible; scope a higher-contrast focus token
    to the picker list only, using the sanctioned non-obscuring focus color
    (TASK-345). */
-#file-list-pane .option-list--option-highlighted {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-}
+#file-list-pane .option-list--option-highlighted { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
 /* TASK-33003.6 (WCAG 1.4.11): on the model-configuration surfaces (Chat
    settings; Settings ▸ Providers & Models) the $surface highlight above
@@ -180,17 +128,10 @@ LibraryFileNotesWorkspace Tree:focus > .tree--cursor {
 ConsoleSettingsModal OptionList > .option-list--option-highlighted,
 ConsoleSettingsModal OptionList:focus > .option-list--option-highlighted,
 ConsoleModelPopover OptionList > .option-list--option-highlighted,
-#settings-providers-models-card OptionList > .option-list--option-highlighted {
-    background: $ds-active-fg;
-    color: $ds-surface-panel;
-    text-style: bold;
-}
+#settings-providers-models-card OptionList > .option-list--option-highlighted { background: $ds-active-fg; color: $ds-surface-panel; text-style: bold; }
 
 OptionList > .option-list--option-hover,
-Tree > .tree--highlight-line {
-    background: $surface-lighten-1;
-    color: $text;
-}
+Tree > .tree--highlight-line { background: $surface-lighten-1; color: $text; }
 
 /* TASK-2300. The same app-wide focus fallback TASK-1160 opted `DataTable`
  * out of, biting a second widget -- this time destroying content outright.
@@ -237,9 +178,7 @@ Tree > .tree--highlight-line {
  * table cursor -- recolour content the widget already draws, never overwrite
  * cells it needs.
  */
-SelectOverlay:focus {
-    outline: none;
-}
+SelectOverlay:focus { outline: none; }
 
 /* TASK-2300, second instance -- found in live verification, after the
  * overlay above was already fixed and the suite was green. The control
@@ -320,25 +259,11 @@ SelectOverlay:focus {
  * not by reading: `#settings-provider-value` focuses to #586d82 before and
  * after.
  */
-Select.-textual-compact:focus {
-    outline: none;
-}
+Select.-textual-compact:focus { outline: none; }
 
-Select.-textual-compact:focus > SelectCurrent {
-    background: $ds-input-focus-bg;
-}
+Select.-textual-compact:focus > SelectCurrent { background: $ds-input-focus-bg; }
 /* ADR-160: progressive file-picker controls, shared by plain/enhanced dialogs. */
-FileSystemPickerScreen #listing-controls {
-    height: $ds-control-height-compact;
-}
-FileSystemPickerScreen #listing-sort-label {
-    padding: $ds-space-0 $ds-space-inline;
-}
-FileSystemPickerScreen #listing-controls Select {
-    width: $ds-width-fill;
-    height: $ds-control-height-compact;
-}
-FileSystemPickerScreen #listing-progress {
-    min-height: $ds-control-height-compact;
-    color: $ds-text-muted;
-}
+FileSystemPickerScreen #listing-controls { height: $ds-control-height-compact; }
+FileSystemPickerScreen #listing-sort-label { padding: $ds-space-0 $ds-space-inline; }
+FileSystemPickerScreen #listing-controls Select { width: $ds-width-fill; height: $ds-control-height-compact; }
+FileSystemPickerScreen #listing-progress { min-height: $ds-control-height-compact; color: $ds-text-muted; }
