@@ -43,6 +43,12 @@ pytestmark = pytest.mark.bootstrap_profile
 def _count_builds(monkeypatch, console) -> list[int]:
     """Count real workspace-context builds: each one runs the browser pipeline once."""
     builds: list[int] = []
+    # These tests pin WHAT a reuse keys on, not how old it may be (the age
+    # limit has its own pin below). A loaded host stalling the explicit sync
+    # past the 0.4 s limit would otherwise read as a rebuild.
+    monkeypatch.setattr(
+        workspace_module, "CONSOLE_TICK_BUILD_CARRY_MAX_AGE_SECONDS", 3600.0
+    )
     controller = console._workspace
     original = controller._with_console_conversation_browser_state
 

@@ -383,8 +383,13 @@ async def test_real_textual_pilot_shows_explicit_repair_and_stale_refresh(
         apply_button = app.screen.query_one("#library-character-repair-apply", Button)
         assert str(apply_button.label) == "Confirm repair"
         apply_button.press()
-        await pilot.pause(0.05)
         refresh = app.screen.query_one("#library-character-repair-refresh", Button)
+        # The dialog restores focus from a 10 ms timer after the CAS worker
+        # finishes, so wait (bounded) for it instead of one fixed pause.
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if app.focused is refresh:
+                break
         assert app.focused is refresh, (
             controller.status_copy,
             str(status.renderable),
