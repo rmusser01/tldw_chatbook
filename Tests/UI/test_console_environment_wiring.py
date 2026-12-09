@@ -71,6 +71,24 @@ from tldw_chatbook.Widgets.Console.console_inspector_section import (
 )
 from tldw_chatbook.Workspaces.change_tracking import ChangedFile
 
+pytestmark = pytest.mark.bootstrap_profile
+
+
+@pytest.fixture(autouse=True)
+def _reset_console_rail_state():
+    """Reset persisted console.rail_state between tests under bootstrap_profile."""
+    from tldw_chatbook import config
+
+    try:
+        config.save_setting_to_cli_config("console", "rail_state", {})
+    except Exception:
+        pass
+    yield
+    try:
+        config.save_setting_to_cli_config("console", "rail_state", {})
+    except Exception:
+        pass
+
 _FLEET_BUSY_LINE = "1 other agents running, 0 waiting for approval."
 
 
@@ -285,6 +303,8 @@ async def test_tasks_add_row_inserts_branch_task_into_composer():
 async def test_row_activation_toggles_expansion_and_rerenders():
     """Activating an expandable row re-projects and re-renders the section."""
     async with _console_screen() as (pilot, screen):
+        screen._set_console_rail_preference(right_open=True)
+        await pilot.pause()
         snapshot = _snapshot(
             files=(
                 ChangedFile(path="a.py", status="M", adds=3, dels=1),
@@ -1299,6 +1319,8 @@ async def test_unbound_landing_replaces_the_previous_repos_paint():
     files". Drives the real sections through the real landing path.
     """
     async with _console_screen() as (pilot, screen):
+        screen._set_console_rail_preference(right_open=True)
+        await pilot.pause()
         bound = _snapshot(
             files=(ChangedFile(path="a.py", status="M", adds=3, dels=1),),
             branch="feat/previous-repo",

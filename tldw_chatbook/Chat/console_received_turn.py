@@ -22,6 +22,7 @@ if TYPE_CHECKING:
         ConsoleChatSession,
         ConsoleChatStore,
     )
+    from tldw_chatbook.Chat.console_tool_overrides import ConsoleSessionToolOverrides
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -39,6 +40,7 @@ class ConsoleReceivedTurnClaim:
     _ephemeral: bool = field(repr=False)
     _sealed: bool = field(default=False, repr=False)
     _mixin_revision: int | None = field(default=None, repr=False)
+    _tool_overrides: ConsoleSessionToolOverrides | None = field(default=None, repr=False)
     draft_revision: int | None = None
     _draft_transfer_revision: int | None = field(default=None, repr=False)
 
@@ -80,6 +82,10 @@ def _received_turn_is_current_locked(
             else None
         )
         == claim._mixin_revision
+        and (
+            claim._tool_overrides is None
+            or store._sessions[claim.session_id].tool_overrides == claim._tool_overrides
+        )
     )
 
 
@@ -148,6 +154,7 @@ class ConsoleReceivedTurnAdmissionMixin:
                     if session.prompt_mixin_preferences.preferences is not None
                     else None
                 ),
+                _tool_overrides=session.tool_overrides,
             )
             self._preparations_by_session[session_id] = claim
             return claim

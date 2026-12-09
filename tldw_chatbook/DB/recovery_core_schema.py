@@ -1477,3 +1477,34 @@ INGEST_JOBS_V7_TO_V8_SQL = (
     "DROP TABLE ingest_jobs_v7_transfer",
     "UPDATE schema_version SET version = 8",
 )
+
+
+# ADR-375: Local-only Console session tool override preferences (v92);
+# v91 stays historical.
+CHACHANOTES_V92_ADDITIONS = (
+    "CREATE TABLE console_tool_override_preferences (\n"
+    "    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,\n"
+    "    schema_version INTEGER NOT NULL CHECK(schema_version = 1),\n"
+    "    revision INTEGER NOT NULL CHECK(revision >= 0),\n"
+    "    overrides_json TEXT NOT NULL CHECK(length(CAST(overrides_json AS BLOB)) <= 131072)\n"
+    ")",
+)
+CHACHANOTES_V92_SCHEMAS = tuple(
+    tuple(
+        sorted(
+            schema + CHACHANOTES_V92_ADDITIONS,
+            key=_installed_schema_order,
+        )
+    )
+    for schema in CHACHANOTES_V91_SCHEMAS
+)
+CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V92_SCHEMAS[1]
+CORE_SCHEMAS = tuple(
+    (owner, 92, CHACHANOTES_V92_SCHEMAS[0])
+    if owner == "db.chachanotes.primary"
+    else (owner, version, sql)
+    for owner, version, sql in CORE_SCHEMAS
+)
+CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL = (
+    "UPDATE db_schema_version SET version=92 WHERE schema_name='rag_char_chat_schema' AND version=91",
+)

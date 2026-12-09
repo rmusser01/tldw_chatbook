@@ -138,6 +138,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleMessageFeedback,
     ConsoleMessageRole,
     ConsoleMessageStatus,
+    ConsoleSessionToolOverrides,
     ConsoleVariant,
     ConsoleVariantSet,
     ConsoleWorkspaceContext,
@@ -778,6 +779,8 @@ class ConsoleDurableTurnCommit:
     context_policy_durable_revision: int | None = None
     policy_failure_label: ConsoleSettingsPolicyFailureLabel | None = None
     roleplay_identity_revision: int = 0
+    tool_overrides: ConsoleSessionToolOverrides | None = None
+    tool_overrides_durable_revision: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -1479,6 +1482,9 @@ class ConsoleChatSession:
         default_factory=lambda: decode_mixin_preferences(None), repr=False
     )
     prompt_mixin_durable_revision: int = 0
+    tool_overrides: ConsoleSessionToolOverrides = field(default_factory=ConsoleSessionToolOverrides)
+    tool_overrides_durable_revision: int = 0
+    tool_overrides_persisted_revision: int = 0
     prompt_mixin_history: MixinForkState | None = field(default=None, repr=False)
     prompt_mixin_attempts: dict[str, MixinAttemptWrite] = field(
         default_factory=dict, repr=False
@@ -1710,6 +1716,9 @@ def is_untouched_default_session(
         or session.identity_revision != 0
         or session.ephemeral
         or session.todo_store.list_after(None)
+        or bool(session.tool_overrides.disabled_tools)
+        or session.tool_overrides.revision != 0
+        or session.tool_overrides.blocks_send
     )
 
 
@@ -3127,6 +3136,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         prepared_data: ConsoleConversationHydrationData | None = None,
         initial_project_instruction_state: ProjectInstructionControlState | None = None,
         prepare_progress: bool = True,
+        defer_tool_overrides_hydration: bool = False,
     ) -> ConsoleChatSession:
         """Create and activate a native session from persisted conversation data.
 
@@ -3347,6 +3357,12 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 session.prompt_mixin_preferences = mixin_reader(str(persisted_conversation_id))
             prefs = session.prompt_mixin_preferences.preferences
             session.prompt_mixin_durable_revision = prefs.revision if prefs is not None else 0
+            from .console_tool_override_store import hydrate_session_tool_overrides_on_open
+
+            hydrate_session_tool_overrides_on_open(
+                self, session, persisted_conversation_id, prepared_data,
+                defer=defer_tool_overrides_hydration,
+            )
             self._restore_speech_preferences(session)
             self._resolve_context_policy_on_resume(session.id)
             restored_nodes = self._hydrate_provider_continuations_from_persistence(
@@ -6390,7 +6406,12 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         policy_candidate: ConsoleLibraryPolicyCandidate,
         conversation_kwargs: Mapping[str, object],
         context_policy_overrides: ConsoleContextPolicyOverrides | None,
+        tool_overrides: ConsoleSessionToolOverrides | None = None,
     ) -> ConsoleDurableAcceptanceFingerprint:
+        extra_overrides = {}
+        if tool_overrides is not None:
+            from .console_tool_override_store import tool_overrides_fingerprint_dict
+            extra_overrides = tool_overrides_fingerprint_dict(tool_overrides)
         plan = {
             "preparation_id": acceptance.preparation_id,
             "attempt_id": acceptance.attempt_id,
@@ -6454,6 +6475,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 cls._contribution_fingerprint(contribution)
                 for contribution in acceptance.contributions
             ],
+            **extra_overrides,
         }
         encoded = json.dumps(
             plan,
@@ -6701,6 +6723,10 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                         session.speech_preferences
                     )
                 first_persist = session.persisted_conversation_id is None
+                from .console_tool_override_store import (
+                    select_commit_tool_overrides, verify_commit_tool_overrides_persistence,
+                )
+                tool_overrides = select_commit_tool_overrides(session, first_persist=first_persist)
                 project_state = session.project_instruction_state  # TASK-33621.13
                 roleplay_context = ConsoleRoleplayContext(
                     user_name_override=session.user_display_name_override,
@@ -6771,6 +6797,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 policy_candidate,
                 conversation_kwargs,
                 context_policy_overrides,
+                tool_overrides=tool_overrides,
             )
             with self._preparation_lock:
                 if reservation is None:
@@ -6842,6 +6869,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 raise RuntimeError(
                     "Durable Console persistence cannot store staged context settings."
                 )
+            verify_commit_tool_overrides_persistence(self, durable_commit, tool_overrides)
             # TASK-33621.13: a new chat's project controls commit with it, off-loop.
             project_stored = first_persist and self._persistence_accepts_kwarg(
                 durable_commit, "project_context_json"
@@ -6862,6 +6890,11 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     else {}
                 ),
                 **({"project_context_json": project_json} if project_stored else {}),
+                **(
+                    {"tool_overrides": tool_overrides}
+                    if tool_overrides is not None
+                    else {}
+                ),
             )
             with self._preparation_lock:
                 identity_reservation = self._first_identity_reservations.get(
@@ -6898,6 +6931,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 ),
                 policy_failure_label=policy_failure_label,
                 roleplay_identity_revision=roleplay_identity_revision,
+                tool_overrides=tool_overrides,
+                tool_overrides_durable_revision=1 if tool_overrides is not None else 0,
             )
             with self._preparation_lock:
                 if (
@@ -7299,6 +7334,18 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         generation_base_installed = False
         context_base_installed = False
         if commit.first_persist:
+            session.tool_overrides_durable_revision = (
+                commit.tool_overrides_durable_revision
+            )
+            session.tool_overrides_persisted_revision = (
+                commit.tool_overrides.revision
+                if commit.tool_overrides is not None
+                else (
+                    session.tool_overrides.revision
+                    if not session.tool_overrides.disabled_tools
+                    else 0
+                )
+            )
             lifecycle = self._settings_persistence_lifecycles.setdefault(
                 session_id, _ConsoleSettingsPersistenceLifecycle()
             )
@@ -7616,6 +7663,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         settings = session.settings
         if not isinstance(settings, ConsoleSessionSettings):
             raise ValueError("Console fork settings are unavailable.")
+        from .console_tool_override_store import validate_fork_source_tool_overrides
+
+        validate_fork_source_tool_overrides(session.tool_overrides)
         endpoint_policy = session.ephemeral_endpoint_policy
         persisted_settings = replace(
             settings,
@@ -7643,6 +7693,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             ),
             thinking_history_policy=session.thinking_history_policy,
             ephemeral_endpoint_policy=endpoint_policy,
+            tool_overrides=session.tool_overrides,
         )
 
     def _fork_configuration_fingerprint(
@@ -7927,6 +7978,10 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 False,
                 "Durable Console Library policy is not loaded.",
             )
+        from .console_tool_override_store import fork_tool_override_refusal
+
+        if (override_refusal := fork_tool_override_refusal(session.tool_overrides)) is not None:
+            return ConsoleForkEligibility(False, override_refusal)
         refusal = console_fork_prefix_refusal(
             prefix,
             nodes,
@@ -8768,6 +8823,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 source="temporary",
             )
         )
+        from .console_tool_override_store import fork_session_tool_overrides_kwargs
+
         session = ConsoleChatSession(
             id=snapshot.fork_session_id,
             title=snapshot.title,
@@ -8793,6 +8850,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             thinking_history_policy=configuration.thinking_history_policy,
             ephemeral=not snapshot.durable,
             prompt_mixin_history=history,
+            **fork_session_tool_overrides_kwargs(configuration, snapshot),
             fork_projection=True,
             fork_trace_boundary=(
                 snapshot.trace_boundary if not snapshot.durable else None
@@ -8911,6 +8969,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 session.prompt_mixin_preferences = decode_mixin_preferences(None)
                 session.prompt_mixin_durable_revision = 0
                 session.prompt_mixin_attempts.clear()
+                session.tool_overrides = ConsoleSessionToolOverrides()
+                session.tool_overrides_durable_revision = 0
+                session.tool_overrides_persisted_revision = 0
                 lifecycle = self._settings_persistence_lifecycles.get(session_id)
                 if lifecycle is not None:
                     lifecycle.component_revisions.clear()
@@ -9260,151 +9321,107 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             session.has_user_work = True
         return updated
 
-    def schedule_prompt_mixin_preferences_save(
-        self, session_id: str, *, owner=None, lease=None
-    ) -> None:
+    def set_tool_overrides(
+        self, session_id: str, overrides: ConsoleSessionToolOverrides, *, expected_revision: int | None = None,
+    ) -> ConsoleSessionToolOverrides:
+        """Validate and store per-session tool overrides under fork/prep fences."""
+        from .console_tool_override_store import set_tool_overrides
+        with self._fork_source_transition(session_id), self._preparation_lock:
+            return set_tool_overrides(self, session_id, overrides, expected_revision=expected_revision)
+
+    def reset_tool_overrides(self, session_id: str, *, expected_revision: int | None = None) -> ConsoleSessionToolOverrides:
+        """Explicit recovery action clearing disabled tools and corrupt status."""
+        from .console_tool_override_store import reset_tool_overrides
+        with self._fork_source_transition(session_id), self._preparation_lock:
+            return reset_tool_overrides(self, session_id, expected_revision=expected_revision)
+
+    async def hydrate_tool_overrides(self, session_id: str) -> ConsoleSessionToolOverrides:
+        """Hydrate one restored session's tool overrides off-loop when persisted."""
+        from .console_tool_override_store import apply_hydrate_tool_overrides, prepare_hydrate_tool_overrides
+        done, result = await prepare_hydrate_tool_overrides(self, session_id)
+        if done:
+            return result
+        with self._fork_source_transition(session_id), self._preparation_lock:
+            return apply_hydrate_tool_overrides(self, session_id, result)
+
+    def mark_tool_overrides_durable(
+        self, session_id: str, revision: int, *, expected_conversation_id: str | None = None,
+        expected_incarnation_id: str | None = None, expected_binding_revision: int | None = None,
+        persisted_revision: int | None = None,
+    ) -> bool:
+        """Record the confirmed durable override revision when identity still matches."""
+        from .console_tool_override_store import mark_tool_overrides_durable
+        return mark_tool_overrides_durable(
+            self, session_id, revision, expected_conversation_id=expected_conversation_id,
+            expected_incarnation_id=expected_incarnation_id, expected_binding_revision=expected_binding_revision,
+            persisted_revision=persisted_revision,
+        )
+
+    def schedule_prompt_mixin_preferences_save(self, session_id: str, *, owner=None, lease=None) -> None:
         """Retain an exact-origin save in the existing settings lifecycle."""
         from . import console_settings_persistence
+        return console_settings_persistence.schedule_prompt_mixin_preferences_save(self, session_id, owner=owner, lease=lease)
 
-        return console_settings_persistence.schedule_prompt_mixin_preferences_save(
-            self,
-            session_id,
-            owner=owner,
-            lease=lease,
-        )
-
-    async def persist_prompt_mixin_preferences(
-        self, session_id: str, *, _session=None, _origin=None
-    ) -> ConsoleSettingsPersistenceOutcome:
+    async def persist_prompt_mixin_preferences(self, session_id: str, *, _session=None, _origin=None) -> ConsoleSettingsPersistenceOutcome:
         """Join the existing bounded per-session settings drain."""
         from . import console_settings_persistence
-
-        return await console_settings_persistence.persist_prompt_mixin_preferences(
-            self,
-            session_id,
-            _session=_session,
-            _origin=_origin,
-        )
+        return await console_settings_persistence.persist_prompt_mixin_preferences(self, session_id, _session=_session, _origin=_origin)
 
     async def persist_console_settings_commit_serialized(
-        self,
-        commit: ConsoleSettingsLiveCommit,
-        *,
-        policy_failure_label: ConsoleSettingsPolicyFailureLabel | None = None,
+        self, commit: ConsoleSettingsLiveCommit, *, policy_failure_label: ConsoleSettingsPolicyFailureLabel | None = None,
     ) -> ConsoleSettingsPersistenceOutcome:
         """Join one session drain that converges durability to newest live state."""
         from . import console_settings_persistence
-
-        return await console_settings_persistence.persist_console_settings_commit_serialized(
-            self,
-            commit,
-            policy_failure_label=policy_failure_label,
-        )
+        return await console_settings_persistence.persist_console_settings_commit_serialized(self, commit, policy_failure_label=policy_failure_label)
 
     @staticmethod
-    def _console_settings_policy_failure_label(
-        surface: ConsoleSettingsSurface | None,
-    ) -> ConsoleSettingsPolicyFailureLabel:
+    def _console_settings_policy_failure_label(surface: ConsoleSettingsSurface | None) -> ConsoleSettingsPolicyFailureLabel:
         """Map an exact typed submission surface to durable failure copy."""
         from . import console_settings_persistence
-
-        return console_settings_persistence._console_settings_policy_failure_label(
-            surface,
-        )
+        return console_settings_persistence._console_settings_policy_failure_label(surface)
 
     async def retry_console_settings_persistence(
-        self,
-        *,
-        session_id: str,
-        component: ConsoleSettingsComponent,
-        revision: int,
+        self, *, session_id: str, component: ConsoleSettingsComponent, revision: int,
         _expected_failure: ConsoleSettingsPersistenceFailure | None = None,
     ) -> bool:
         """Retry one still-current failed component without advancing revisions."""
         from . import console_settings_persistence
-
         return await console_settings_persistence.retry_console_settings_persistence(
-            self,
-            session_id=session_id,
-            component=component,
-            revision=revision,
-            _expected_failure=_expected_failure,
+            self, session_id=session_id, component=component, revision=revision, _expected_failure=_expected_failure,
         )
 
     async def _join_console_settings_persistence_drain(
-        self,
-        *,
-        session_id: str,
-        persisted_conversation_id: str | None,
-        conversation_binding_revision: int,
-        generation_revision: int,
-        context_policy_revision: int,
-        generation_snapshot: ConsoleGenerationSettingsSnapshot | None,
-        context_policy_overrides: ConsoleContextPolicyOverrides | None,
-        policy_failure_label: ConsoleSettingsPolicyFailureLabel,
-        components: frozenset[ConsoleSettingsComponent],
-        retry_components: frozenset[ConsoleSettingsComponent] = frozenset(),
+        self, *, session_id: str, persisted_conversation_id: str | None, conversation_binding_revision: int,
+        generation_revision: int, context_policy_revision: int, generation_snapshot: ConsoleGenerationSettingsSnapshot | None,
+        context_policy_overrides: ConsoleContextPolicyOverrides | None, policy_failure_label: ConsoleSettingsPolicyFailureLabel,
+        components: frozenset[ConsoleSettingsComponent], retry_components: frozenset[ConsoleSettingsComponent] = frozenset(),
     ) -> ConsoleSettingsPersistenceOutcome:
         """Start or join the one in-flight durability drain for a live slot."""
         from . import console_settings_persistence
-
-        return (
-            await console_settings_persistence._join_console_settings_persistence_drain(
-                self,
-                session_id=session_id,
-                persisted_conversation_id=persisted_conversation_id,
-                conversation_binding_revision=conversation_binding_revision,
-                generation_revision=generation_revision,
-                context_policy_revision=context_policy_revision,
-                generation_snapshot=generation_snapshot,
-                context_policy_overrides=context_policy_overrides,
-                policy_failure_label=policy_failure_label,
-                components=components,
-                retry_components=retry_components,
-            )
+        return await console_settings_persistence._join_console_settings_persistence_drain(
+            self, session_id=session_id, persisted_conversation_id=persisted_conversation_id,
+            conversation_binding_revision=conversation_binding_revision, generation_revision=generation_revision,
+            context_policy_revision=context_policy_revision, generation_snapshot=generation_snapshot,
+            context_policy_overrides=context_policy_overrides, policy_failure_label=policy_failure_label,
+            components=components, retry_components=retry_components,
         )
 
     def _retire_console_settings_persistence_drain(
-        self,
-        session_id: str,
-        drain: _ConsoleSettingsPersistenceDrain,
-        lifecycle: _ConsoleSettingsPersistenceLifecycle,
-        task: asyncio.Task[ConsoleSettingsPersistenceOutcome],
+        self, session_id: str, drain: _ConsoleSettingsPersistenceDrain,
+        lifecycle: _ConsoleSettingsPersistenceLifecycle, task: asyncio.Task[ConsoleSettingsPersistenceOutcome],
     ) -> None:
         """Forget a completed drain only when it still owns the live registry."""
         from . import console_settings_persistence
-
-        return console_settings_persistence._retire_console_settings_persistence_drain(
-            self,
-            session_id,
-            drain,
-            lifecycle,
-            task,
-        )
+        return console_settings_persistence._retire_console_settings_persistence_drain(self, session_id, drain, lifecycle, task)
 
     async def _run_console_settings_persistence_drain(
-        self,
-        session_id: str,
-        drain: _ConsoleSettingsPersistenceDrain,
-        lifecycle: _ConsoleSettingsPersistenceLifecycle,
+        self, session_id: str, drain: _ConsoleSettingsPersistenceDrain, lifecycle: _ConsoleSettingsPersistenceLifecycle,
     ) -> ConsoleSettingsPersistenceOutcome:
         from . import console_settings_persistence
-
-        return (
-            await console_settings_persistence._run_console_settings_persistence_drain(
-                self,
-                session_id,
-                drain,
-                lifecycle,
-            )
-        )
+        return await console_settings_persistence._run_console_settings_persistence_drain(self, session_id, drain, lifecycle)
 
     async def _persist_console_settings_components_locked(
-        self,
-        *,
-        session_id: str,
-        drain: _ConsoleSettingsPersistenceDrain,
-        lifecycle: _ConsoleSettingsPersistenceLifecycle,
+        self, *, session_id: str, drain: _ConsoleSettingsPersistenceDrain, lifecycle: _ConsoleSettingsPersistenceLifecycle,
     ) -> ConsoleSettingsPersistenceOutcome:
         """Drain selected components to their newest live revisions.
 
@@ -9416,72 +9433,40 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         returns.
         """
         from . import console_settings_persistence
-
-        return await console_settings_persistence._persist_console_settings_components_locked(
-            self,
-            session_id=session_id,
-            drain=drain,
-            lifecycle=lifecycle,
-        )
+        return await console_settings_persistence._persist_console_settings_components_locked(self, session_id=session_id, drain=drain, lifecycle=lifecycle)
 
     @staticmethod
     def _context_write_result(result: object) -> tuple[bool, int | None]:
         from . import console_settings_persistence
-
-        return console_settings_persistence._context_write_result(
-            result,
-        )
+        return console_settings_persistence._context_write_result(result)
 
     def _console_settings_drain_identity_matches(
-        self,
-        session_id: str,
-        session: ConsoleChatSession | None,
-        drain: _ConsoleSettingsPersistenceDrain,
+        self, session_id: str, session: ConsoleChatSession | None, drain: _ConsoleSettingsPersistenceDrain,
     ) -> bool:
         """Require both scalar origin identity and store-private incarnation."""
         from . import console_settings_persistence
-
-        return console_settings_persistence._console_settings_drain_identity_matches(
-            self,
-            session_id,
-            session,
-            drain,
-        )
+        return console_settings_persistence._console_settings_drain_identity_matches(self, session_id, session, drain)
 
     @staticmethod
     def _console_settings_identity_matches(
-        session: ConsoleChatSession | None,
-        *,
-        persisted_conversation_id: str | None,
-        conversation_binding_revision: int,
+        session: ConsoleChatSession | None, *, persisted_conversation_id: str | None, conversation_binding_revision: int,
     ) -> bool:
         from . import console_settings_persistence
-
         return console_settings_persistence._console_settings_identity_matches(
-            session,
-            persisted_conversation_id=persisted_conversation_id,
-            conversation_binding_revision=conversation_binding_revision,
+            session, persisted_conversation_id=persisted_conversation_id, conversation_binding_revision=conversation_binding_revision,
         )
 
     @staticmethod
     def _record_console_settings_failure(
-        session: ConsoleChatSession,
-        *,
-        component: ConsoleSettingsComponent,
-        revision: int,
+        session: ConsoleChatSession, *, component: ConsoleSettingsComponent, revision: int,
         generation_snapshot: ConsoleGenerationSettingsSnapshot | None = None,
         context_policy_overrides: ConsoleContextPolicyOverrides | None = None,
         policy_failure_label: ConsoleSettingsPolicyFailureLabel | None = None,
     ) -> None:
         from . import console_settings_persistence
-
         return console_settings_persistence._record_console_settings_failure(
-            session,
-            component=component,
-            revision=revision,
-            generation_snapshot=generation_snapshot,
-            context_policy_overrides=context_policy_overrides,
-            policy_failure_label=policy_failure_label,
+            session, component=component, revision=revision, generation_snapshot=generation_snapshot,
+            context_policy_overrides=context_policy_overrides, policy_failure_label=policy_failure_label,
         )
 
     def set_auto_speak(
@@ -18916,6 +18901,10 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         if mixin_preferences.revision or mixin_preferences.entries:
             from .console_prompt_mixin_service import MixinPreferenceContribution
             contributions = (*contributions, MixinPreferenceContribution(mixin_preferences))
+        from .console_tool_override_store import (
+            check_promotion_tool_overrides, staged_promotion_tool_overrides,
+        )
+        check_promotion_tool_overrides(session)
         if self.persistence is None:
             raise RuntimeError("Console persistence is unavailable.")
         session_id = session.id
@@ -19135,6 +19124,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             session_id,
             (None, None),
         )
+        tool_overrides_to_promote = staged_promotion_tool_overrides(self, session)
         committed_policy = self.persistence.promote_console_conversation_bundle(
             conversation_id=identity.conversation_id,
             policy_candidate=ConsoleLibraryPolicyCandidate(
@@ -19160,6 +19150,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             context_policy_overrides=session.context_policy_overrides,
             contributions=contributions,
             trace_boundary=session.fork_trace_boundary,
+            **({"tool_overrides": tool_overrides_to_promote} if tool_overrides_to_promote is not None else {}),
             **({"rule_adoption_session_id": session_id} if self.response_rule_store is not None else {}),
         )
 
@@ -19179,6 +19170,11 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             session.ephemeral = False
             self.publish_committed_identity(session_id, identity)
             session.prompt_mixin_durable_revision = mixin_preferences.revision
+            if tool_overrides_to_promote is not None:
+                session.tool_overrides_durable_revision = 1
+                session.tool_overrides_persisted_revision = tool_overrides_to_promote.revision
+            elif not session.tool_overrides.disabled_tools:
+                session.tool_overrides_persisted_revision = session.tool_overrides.revision
             if staged_generation_snapshot is not None:
                 session.generation_durable_snapshot = staged_generation_snapshot
             session.library_policy_holder.snapshot = committed_policy

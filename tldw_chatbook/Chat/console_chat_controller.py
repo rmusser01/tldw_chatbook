@@ -19,7 +19,7 @@ import time
 import traceback
 from contextlib import nullcontext
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import Enum
@@ -6231,6 +6231,15 @@ class ConsoleChatController:
         from .console_automatic_submission import submission_hook_admission
         return await submission_hook_admission(self, session_id, shared)
 
+    def _invalid_queue_mutation(
+        self, session_id: str, detail: str
+    ) -> PromptQueueMutationResult:
+        return PromptQueueMutationResult(
+            QueueMutationStatus.INVALID,
+            self.prompt_queue_registry.snapshot(session_id),
+            detail=detail,
+        )
+
     async def queue_prompt(
         self,
         session_id: str,
@@ -6262,11 +6271,11 @@ class ConsoleChatController:
         async with scope:
             clean_text, validation_error = self._validated_draft(text)
             if validation_error is not None:
-                return PromptQueueMutationResult(
-                    QueueMutationStatus.INVALID,
-                    self.prompt_queue_registry.snapshot(session_id),
-                    detail=validation_error,
-                )
+                return self._invalid_queue_mutation(session_id, validation_error)
+            if configuration is None and (
+                refusal := self._tool_override_refusal_for_session(session_id)
+            ):
+                return self._invalid_queue_mutation(session_id, refusal)
             captured_mixins = None
             mixin_current = None
             if configuration is None:
@@ -6283,11 +6292,7 @@ class ConsoleChatController:
             if mixin_current is not None:
                 mixin_current()
             if reason is not None:
-                return PromptQueueMutationResult(
-                    QueueMutationStatus.INVALID,
-                    self.prompt_queue_registry.snapshot(session_id),
-                    detail=reason,
-                )
+                return self._invalid_queue_mutation(session_id, reason)
             if configuration is None:
                 configuration = replace(
                     self.resolve_turn_configuration_snapshot(session_id),
@@ -6296,10 +6301,8 @@ class ConsoleChatController:
             if not isinstance(configuration, ConsoleTurnConfigurationSnapshot):
                 raise TypeError("Queue configuration must be an immutable turn snapshot.")
             if configuration.session_id != session_id:
-                return PromptQueueMutationResult(
-                    QueueMutationStatus.INVALID,
-                    self.prompt_queue_registry.snapshot(session_id),
-                    detail="Queue configuration belongs to a different session.",
+                return self._invalid_queue_mutation(
+                    session_id, "Queue configuration belongs to a different session."
                 )
             if _before_admission is not None:
                 _before_admission()
@@ -6349,20 +6352,16 @@ class ConsoleChatController:
 
         clean_text, validation_error = self._validated_draft(text)
         if validation_error is not None:
-            return PromptQueueMutationResult(
-                QueueMutationStatus.INVALID,
-                self.prompt_queue_registry.snapshot(session_id),
-                detail=validation_error,
-            )
+            return self._invalid_queue_mutation(session_id, validation_error)
         if configuration is None:
+            if refusal := self._tool_override_refusal_for_session(session_id):
+                return self._invalid_queue_mutation(session_id, refusal)
             configuration = self.resolve_turn_configuration_snapshot(session_id)
         if not isinstance(configuration, ConsoleTurnConfigurationSnapshot):
             raise TypeError("Queue configuration must be an immutable turn snapshot.")
         if configuration.session_id != session_id:
-            return PromptQueueMutationResult(
-                QueueMutationStatus.INVALID,
-                self.prompt_queue_registry.snapshot(session_id),
-                detail="Queue configuration belongs to a different session.",
+            return self._invalid_queue_mutation(
+                session_id, "Queue configuration belongs to a different session."
             )
         one_shot_prefill, one_shot_prefill_revision = (
             self.store.session_one_shot_prefill_snapshot(session_id)
@@ -7106,6 +7105,9 @@ class ConsoleChatController:
                 "Continuation replay support is not enabled for this provider integration. "
                 "Enable or configure it, or Discard the interrupted run.",
             )
+            return False
+        if refusal := self._tool_override_refusal_for_session(session_id):
+            self.store.set_provider_continuation_warning(message.id, refusal)
             return False
         configuration = self.resolve_turn_configuration_snapshot(session_id)
         maximum = dict(configuration.skill_context_maximum)
@@ -10099,6 +10101,8 @@ class ConsoleChatController:
             )
         if validation_error is not None:
             return self._block(session.id, validation_error)
+        if resumed_preparation is None and (refusal := self._tool_override_refusal_for_session(session.id)):
+            return self._block(session.id, refusal)
         configuration = (
             resumed_preparation.execution_context.configuration
             if resumed_preparation is not None
@@ -15991,6 +15995,7 @@ class ConsoleChatController:
         from tldw_chatbook.Agents.persona_policy import parse_persona_policy_from_rules
 
         from .console_agent_bridge import _compose_prospective_hook_context
+        from .console_tool_override_enforcement import prospective_hook_mcp_kwargs
 
         session_id = configuration.session_id
         task = asyncio.current_task()
@@ -16039,19 +16044,7 @@ class ConsoleChatController:
                 None if deferred else configuration.mcp_definition_maximum
             ),
             **({"_freeze_definition_maximum_on_compose": True} if deferred else {}),
-            **(
-                {"plugin_maximum": configuration.skill_context_maximum}
-                if configuration.skill_context_maximum.get(
-                    "_plugin_requirement_ceiling"
-                )
-                or any(
-                    row.get("plugin_owned")
-                    for row in configuration.skill_context_maximum.get(
-                        "available_skills", ()
-                    )
-                )
-                else {}
-            ),
+            **prospective_hook_mcp_kwargs(configuration),
         )
         if not current():
             raise PermissionError("hook admission changed")
@@ -16077,21 +16070,16 @@ class ConsoleChatController:
         maximum_definition_hashes: Mapping[str, str] | None = None,
         plugin_maximum: Mapping | None = None,
         local_kill_switch: "LocalKillSwitchRead | None" = None,
+        disabled_tool_ids: Collection[str] | None = None,
         _freeze_definition_maximum_on_compose: bool = False,
         _retain_empty_plugin_providers: bool = False,
     ) -> MCPToolProvider | None:
         from . import console_provider_composition
-
         return await console_provider_composition._compose_mcp_provider(
-            self,
-            session_id,
-            publish_counts=publish_counts,
-            profile_id_provider=profile_id_provider,
-            persona_policy_provider=persona_policy_provider,
-            maximum_tool_ids=maximum_tool_ids,
-            maximum_definition_hashes=maximum_definition_hashes,
-            plugin_maximum=plugin_maximum,
-            local_kill_switch=local_kill_switch,
+            self, session_id, publish_counts=publish_counts, profile_id_provider=profile_id_provider,
+            persona_policy_provider=persona_policy_provider, maximum_tool_ids=maximum_tool_ids,
+            maximum_definition_hashes=maximum_definition_hashes, plugin_maximum=plugin_maximum,
+            local_kill_switch=local_kill_switch, disabled_tool_ids=disabled_tool_ids,
             _freeze_definition_maximum_on_compose=_freeze_definition_maximum_on_compose,
             _retain_empty_plugin_providers=_retain_empty_plugin_providers,
         )
@@ -18824,6 +18812,8 @@ class ConsoleChatController:
                 ConsoleRunState.blocked(visible_copy), session_id=session_id
             )
             return ConsoleSubmitResult(False, False, visible_copy)
+        if refusal := self._tool_override_refusal_for_session(session_id):
+            return self._block(session_id, refusal)
 
         self._set_run_state(
             ConsoleRunState(ConsoleRunStatus.VALIDATING, "Validating provider."),
@@ -19107,6 +19097,8 @@ class ConsoleChatController:
             return self._summarize_block(
                 session_id, "Conversation changed before summarization could start."
             )
+        if refusal := self._tool_override_refusal_for_session(session_id):
+            return self._summarize_block(session_id, refusal)
         configuration = self.resolve_turn_configuration_snapshot(session_id)
         try:
             resolution = await self._resolve_for_send_bounded(
@@ -19948,6 +19940,8 @@ class ConsoleChatController:
         clean_content, validation_error = self._validated_draft(new_content)
         if validation_error is not None:
             return self._block(session_id, validation_error)
+        if refusal := self._tool_override_refusal_for_session(session_id):
+            return self._block(session_id, refusal)
         from .console_prompt_mixins import (
             MixinPreferenceConflictError,
             MixinSnapshotUnavailableError,
@@ -21880,6 +21874,12 @@ class ConsoleChatController:
             library_authority=library_authority,
             resolved_destination=self._resolved_destination_for_context(resolution),
         )
+
+    def _tool_override_refusal_for_session(self, session_id: str) -> str | None:
+        if not any(s.id == session_id and s.tool_overrides.blocks_send for s in self.store.sessions()):
+            return None
+        from .console_tool_override_enforcement import session_tool_override_refusal
+        return session_tool_override_refusal(self.store, session_id)
 
     async def _current_mixin_configuration(self, session_id):
         service = self.prompt_mixin_service()

@@ -514,6 +514,11 @@ MODAL_WIDE_TIER: tuple[tuple[str, int, str], ...] = (
         120,
         "UI/MCP_Modules/mcp_recovery_review.py",
     ),
+    (
+        "#console-tool-details-modal",
+        120,
+        "Widgets/Console/console_tool_details_modal.py",
+    ),
 )
 
 #: Cap -> one representative anchor pinned by a live geometry test.

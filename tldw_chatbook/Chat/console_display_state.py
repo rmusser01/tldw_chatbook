@@ -1702,7 +1702,7 @@ class _ConsoleInspectorPendingInputs:
 class ConsoleInspectorState:
     """Display state for Console run/readiness inspection."""
 
-    rows: tuple[ConsoleDisplayRow, ...]
+    rows: tuple[ConsoleDisplayRow, ...] = ()
     actions: tuple[ConsoleInspectorAction, ...] = ()
     has_pending_approval: bool = False
     can_save_chatbook: bool = False
@@ -1734,10 +1734,9 @@ class ConsoleInspectorState:
     pending_approval_count: int = 0
     scope_item_count: int | None = None
     ephemeral: bool = False
+    tool_overrides_corrupt: bool = False
 
-    _pending_inputs: _ConsoleInspectorPendingInputs | None = field(
-        default=None, repr=False, compare=False
-    )
+    _pending_inputs: _ConsoleInspectorPendingInputs | None = field(default=None, repr=False, compare=False)
 
     # A current pending observation has no complete readiness or recipe authority.
     pending_only: bool = False

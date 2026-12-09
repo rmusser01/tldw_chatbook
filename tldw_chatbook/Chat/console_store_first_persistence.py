@@ -35,6 +35,10 @@ def _persist_session_if_needed(
         return session.persisted_conversation_id
     if self.persistence is None:
         return None
+    if session.tool_overrides.blocks_send:
+        raise native_host.ToolOverrideConflictError(
+            "cannot_persist_corrupt_tool_overrides"
+        )
 
     self.invalidate_response_rule_source(session_id, "saved")
     if type(session.runtime_backend) is not str or session.runtime_backend not in {
@@ -166,6 +170,39 @@ def _persist_session_if_needed(
                     conversation_id=session.persisted_conversation_id,
                 ).exception("Failed to flush pinned prefill on first persist.")
     self._flush_context_policy_on_first_persist(session)
+    staged_overrides = session.tool_overrides
+    if staged_overrides.disabled_tools:
+        override_writer = getattr(
+            self.persistence, "save_conversation_tool_overrides", None
+        )
+        if not callable(override_writer):
+            native_host.logger.bind(
+                session_id=session_id,
+                conversation_id=session.persisted_conversation_id,
+            ).warning(
+                "Skipped Console tool overrides flush on first persist: "
+                "persistence adapter exposes no save_conversation_tool_overrides seam."
+            )
+        else:
+            saved_overrides = override_writer(
+                conversation_id=session.persisted_conversation_id,
+                expected_revision=0,
+                value=staged_overrides,
+            )
+            if (
+                isinstance(
+                    saved_overrides, native_host.ConsoleSessionToolOverrides
+                )
+                and not saved_overrides.blocks_send
+            ):
+                session.tool_overrides_durable_revision = (
+                    saved_overrides.revision
+                )
+                session.tool_overrides_persisted_revision = (
+                    staged_overrides.revision
+                )
+    else:
+        session.tool_overrides_persisted_revision = staged_overrides.revision
     # task-9: flush a session-held RAG retrieval scope (unpersisted-
     # session lifecycle, ``SessionScopeHolder``) through to durable
     # storage now that the conversation row exists. ``flush_to`` itself

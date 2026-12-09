@@ -121,12 +121,51 @@ def tool_surface_preview_prefix(bridge, messages, turn_skill_bindings, session_i
     return native, prompt, conversation, memory, light
 
 
+def session_disabled_tools_for_bridge(
+    bridge: Any | None, session_id: str | None
+) -> frozenset[str]:
+    """Read live per-session disabled canonical tool IDs from a bridge's store."""
+    if bridge is None or session_id is None:
+        return frozenset()
+    store = getattr(bridge, "_store", None)
+    if store is None:
+        return frozenset()
+    try:
+        session = next(
+            (item for item in store.sessions() if item.id == session_id),
+            None,
+        )
+    except Exception:  # noqa: BLE001 -- preview never fails a send on store errors
+        return frozenset()
+    overrides = getattr(session, "tool_overrides", None)
+    if overrides is None:
+        return frozenset()
+    disabled = getattr(overrides, "disabled_tools", ())
+    return frozenset(disabled or ())
+
+
 def preview_tool_surface(
-    bridge, resolution, *, session_id, messages, turn_skill_bindings, _prepared=None
+    bridge,
+    resolution,
+    *,
+    session_id,
+    messages,
+    turn_skill_bindings,
+    disabled_tools: Collection[str] | None = None,
+    _prepared=None,
 ):
     """Run the original planner over this synchronous or owned observation."""
     from . import console_agent_bridge as owner
 
+    if isinstance(disabled_tools, (str, bytes)):
+        raise TypeError(
+            "disabled_tools must be a collection of canonical tool ids, not str or bytes"
+        )
+    effective_disabled = (
+        session_disabled_tools_for_bridge(bridge, session_id)
+        if disabled_tools is None
+        else frozenset(disabled_tools)
+    )
     prefix, available = (
         _prepared
         if _prepared is not None
@@ -148,6 +187,8 @@ def preview_tool_surface(
             ),
             session_system_prompt=session_prompt,
             previous_config=memory.light_config(session_id),
+            disabled_tools=effective_disabled,
+            user_source_mcp_ids=memory.light_source_mcp_ids(session_id),
         )
     else:
         inputs = memory.full_inputs(session_id) or shared_registry_plan_inputs(
@@ -159,6 +200,7 @@ def preview_tool_surface(
         messages=conversation,
         session_system_prompt=session_prompt,
         turn_skill_bindings=turn_skill_bindings,
+        disabled_tools=effective_disabled,
     )
 
 
@@ -632,6 +674,39 @@ class SchemaCatalog:
         """The copied schema for ``tool_id``."""
         return self._schemas[tool_id]
 
+    def filter_entries(self, predicate) -> SchemaCatalog:
+        """Return a shallow-copied SchemaCatalog containing entries matching ``predicate``."""
+        kept = [
+            (entry, self._schemas[entry.id])
+            for entry in self._entries
+            if predicate(entry)
+        ]
+        if len(kept) == len(self._entries):
+            return self
+        review_present = self._review_owner_present and any(
+            entry.name == "code_review_prepare" for entry, _schema in kept
+        )
+        return SchemaCatalog(kept, review_owner_present=review_present)
+
+    def merge_entries(
+        self, extra_pairs: Sequence[tuple[ToolCatalogEntry, ToolSchema]]
+    ) -> SchemaCatalog:
+        """Return a SchemaCatalog adding any ``extra_pairs`` whose names are absent."""
+        if not extra_pairs:
+            return self
+        existing_names = {entry.name for entry in self._entries}
+        existing_ids = {entry.id for entry in self._entries}
+        pairs = [(entry, self._schemas[entry.id]) for entry in self._entries]
+        for entry, schema in extra_pairs:
+            if entry.name in existing_names or entry.id in existing_ids:
+                continue
+            existing_names.add(entry.name)
+            existing_ids.add(entry.id)
+            pairs.append((entry, schema))
+        if len(pairs) == len(self._entries):
+            return self
+        return SchemaCatalog(pairs, review_owner_present=self._review_owner_present)
+
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class ToolSurfacePlanInputs:
@@ -643,12 +718,15 @@ class ToolSurfacePlanInputs:
         config: The send's agent config (model, budget, prompt, reserve).
         schema_flags: The keyword flags the send passed the planner, minus
             ``context_window``.
+        mcp_tool_ids: Optional ``llm_name -> "mcp:<hub_id>"`` map so dynamic
+            preview filtering matches canonical ``mcp:*`` session overrides.
     """
 
     catalog: SchemaCatalog
     allowed_tools: tuple[str, ...]
     config: AgentConfig
     schema_flags: Mapping[str, Any]
+    mcp_tool_ids: Mapping[str, str] = dataclasses.field(default_factory=dict)
 
     def preview(
         self,
@@ -658,6 +736,7 @@ class ToolSurfacePlanInputs:
         messages: Sequence[Mapping[str, Any]] = (),
         session_system_prompt: str | None = None,
         turn_skill_bindings: tuple[str, ...] = (),
+        disabled_tools: Collection[str] = (),
     ) -> ToolSurfacePreview:
         """The selected provider representation for ``resolution``.
 
@@ -674,6 +753,8 @@ class ToolSurfacePlanInputs:
             native_tools: Whether the bridge prefers provider-native tools.
             messages: The conversation rows the send would carry (no leading
                 system row; ``split_session_prompt`` removes it).
+            disabled_tools: Live session-disabled canonical tool ids filtered
+                dynamically without mutating the remembered pre-override catalog.
 
         Returns:
             Selected system prompt and native rows; fenced schemas stay in the prompt.
@@ -686,8 +767,69 @@ class ToolSurfacePlanInputs:
         from tldw_chatbook.Chat.console_history_budget import (
             DEFAULT_RESPONSE_RESERVATION,
         )
+        if isinstance(disabled_tools, (str, bytes)):
+            raise TypeError(
+                "disabled_tools must be a collection of canonical tool ids, not str or bytes"
+            )
+        effective_catalog = self.catalog
+        effective_allowed = self.allowed_tools
+        flags = dict(self.schema_flags)
+        valid_disabled: frozenset[str] = frozenset()
+        disabled_mcp_ids: frozenset[str] = frozenset()
+        disabled_runtime: frozenset[str] = frozenset()
+        if disabled_tools:
+            from tldw_chatbook.Chat.console_tool_override_enforcement import (
+                catalog_entry_is_disabled,
+                split_disabled_tool_categories,
+            )
 
-        config = dataclasses.replace(self.config, native_tools=native_tools)
+            valid_disabled, disabled_mcp_ids, disabled_runtime = (
+                split_disabled_tool_categories(disabled_tools)
+            )
+        if valid_disabled or disabled_runtime:
+            def _kept_entry(entry: ToolCatalogEntry) -> bool:
+                return not catalog_entry_is_disabled(
+                    entry.id,
+                    entry.name,
+                    entry.source,
+                    valid_disabled=valid_disabled,
+                    disabled_mcp_ids=disabled_mcp_ids,
+                    disabled_runtime=disabled_runtime,
+                    mcp_tool_ids=self.mcp_tool_ids,
+                )
+
+            effective_catalog = self.catalog.filter_entries(_kept_entry)
+            by_name: dict[str, ToolCatalogEntry] = {}
+            for entry in self.catalog.list_catalog():
+                by_name.setdefault(entry.name, entry)
+            effective_allowed = tuple(
+                name
+                for name in self.allowed_tools
+                if not catalog_entry_is_disabled(
+                    by_name[name].id if name in by_name else "",
+                    name,
+                    by_name[name].source if name in by_name else "",
+                    valid_disabled=valid_disabled,
+                    disabled_mcp_ids=disabled_mcp_ids,
+                    disabled_runtime=disabled_runtime,
+                    mcp_tool_ids=self.mcp_tool_ids,
+                )
+            )
+            if isinstance(flags.get("catalog_entries"), (tuple, list)):
+                flags["catalog_entries"] = tuple(
+                    entry for entry in flags["catalog_entries"] if _kept_entry(entry)
+                )
+            if flags.get("skill_file_enabled"):
+                flags["skill_file_enabled"] = any(
+                    entry.source == "skill" for entry in effective_catalog.list_catalog()
+                )
+
+        config = dataclasses.replace(
+            self.config,
+            native_tools=native_tools,
+            allowed_tools=effective_allowed,
+            disabled_runtime_tools=self.config.disabled_runtime_tools | disabled_runtime,
+        )
         endpoint = config.provider
         context_window = None
         if resolution is not None:
@@ -707,7 +849,6 @@ class ToolSurfacePlanInputs:
                 ),
             )
             context_window = getattr(resolution, "context_window", None)
-        flags = dict(self.schema_flags)
         if session_system_prompt is not None and flags.get("allow_discovery", True):
             from tldw_chatbook.Chat.console_agent_bridge import (
                 compose_agent_system_prompt,
@@ -723,14 +864,15 @@ class ToolSurfacePlanInputs:
                     compose_agent_system_prompt(
                         session_system_prompt, offer_find_load=True
                     ),
-                    self.allowed_tools,
+                    effective_allowed,
                 ),
                 plain_system_prompt=session_system_prompt.strip()
                 or PLAIN_CHAT_SYSTEM_PROMPT,
                 skill_file_enabled=bool(
                     turn_skill_bindings
                     and any(
-                        entry.source == "skill" for entry in self.catalog.list_catalog()
+                        entry.source == "skill"
+                        for entry in effective_catalog.list_catalog()
                     )
                 ),
             )
@@ -738,8 +880,8 @@ class ToolSurfacePlanInputs:
                 config, system_prompt=flags["direct_system_prompt"]
             )
         plan = build_first_request_schema_plan(
-            self.catalog,
-            self.allowed_tools,
+            effective_catalog,
+            effective_allowed,
             config,
             endpoint,
             [dict(row) for row in (messages or _PREVIEW_REQUEST)],
@@ -780,6 +922,8 @@ def light_surface_plan_inputs(
     local_tools_available: bool = True,
     session_system_prompt: str = "",
     previous_config: AgentConfig | None = None,
+    disabled_tools: Collection[str] = (),
+    user_source_mcp_ids: Mapping[str, str] | None = None,
 ) -> ToolSurfacePlanInputs:
     """Planner inputs for plain chat's light surface, read fresh from config.
 
@@ -796,6 +940,9 @@ def light_surface_plan_inputs(
             keeps the send from composing local tools.
         session_system_prompt: The session's own system prompt, as the
             request being assessed carries it.
+        disabled_tools: Live session-disabled canonical tool ids.
+        user_source_mcp_ids: Optional ``llm_name -> "mcp:<hub_id>"`` map for
+            remembered MCP user-source schemas.
     """
     from tldw_chatbook.Agents.plain_chat_tool_surface import (
         LIGHT_SURFACE_TOOL_NAMES,
@@ -805,7 +952,10 @@ def light_surface_plan_inputs(
     )
 
     schemas = light_surface_tool_schemas(
-        user_source_schemas, local_tools_available=local_tools_available
+        user_source_schemas,
+        local_tools_available=local_tools_available,
+        disabled_tools=disabled_tools,
+        user_source_mcp_ids=user_source_mcp_ids,
     )
     catalog = SchemaCatalog.from_schemas(schemas, source="light_surface")
     names = catalog.names
@@ -836,6 +986,98 @@ def light_surface_plan_inputs(
             "allow_discovery": False,
             "fallback_tools": LIGHT_SURFACE_TOOL_NAMES,
         },
+        mcp_tool_ids=dict(user_source_mcp_ids or {}),
+    )
+
+
+_MCP_CATALOG_SOURCES = frozenset({"mcp", "plugin_mcp"})
+
+
+def capture_tool_surface_inputs(
+    registry: Any,
+    allowed_tools: tuple[str, ...],
+    config: AgentConfig,
+    schema_flags: Mapping[str, Any],
+    *,
+    mcp_provider: Any | None = None,
+    suppressed_mcp_names: tuple[str, ...] = (),
+    user_source_names: tuple[str, ...] = (),
+    user_mcp_names: tuple[str, ...] = (),
+    light_surface: bool = False,
+) -> ToolSurfacePlanInputs:
+    """Capture a plan's pre-override catalog inputs for dynamic preview."""
+    if light_surface:
+        user_set = frozenset(user_source_names)
+        user_mcp_set = frozenset(user_mcp_names)
+        pairs: list[tuple[ToolCatalogEntry, ToolSchema]] = []
+        seen_names: set[str] = set()
+        try:
+            for entry in registry.list_catalog():
+                if entry.name in user_set and entry.name not in seen_names:
+                    try:
+                        pairs.append((entry, registry.load_schema(entry.id)))
+                        seen_names.add(entry.name)
+                    except Exception:  # noqa: BLE001 -- skip unloadable schemas
+                        continue
+        except Exception:  # noqa: BLE001 -- best-effort preview capture
+            pass
+        if mcp_provider is not None and user_mcp_set:
+            try:
+                for entry in mcp_provider.list_catalog():
+                    if entry.name in user_mcp_set and entry.name not in seen_names:
+                        try:
+                            pairs.append((entry, mcp_provider.load_schema(entry.id)))
+                            seen_names.add(entry.name)
+                        except Exception:  # noqa: BLE001
+                            continue
+            except Exception:  # noqa: BLE001
+                pass
+        mcp_ids: dict[str, str] = {}
+        if user_mcp_names:
+            from tldw_chatbook.Chat.console_tool_override_enforcement import (
+                collect_mcp_hub_tool_ids,
+            )
+
+            mcp_ids = collect_mcp_hub_tool_ids(mcp_provider or registry, user_mcp_names)
+        return ToolSurfacePlanInputs(
+            catalog=SchemaCatalog(pairs),
+            allowed_tools=tuple(user_source_names),
+            config=config,
+            schema_flags={},
+            mcp_tool_ids=mcp_ids,
+        )
+
+    catalog = SchemaCatalog.from_registry(registry, allowed_tools)
+    missing_mcp = frozenset(suppressed_mcp_names)
+    if mcp_provider is not None and missing_mcp:
+        extra_pairs: list[tuple[ToolCatalogEntry, ToolSchema]] = []
+        try:
+            for entry in mcp_provider.list_catalog():
+                if entry.name in missing_mcp:
+                    try:
+                        extra_pairs.append((entry, mcp_provider.load_schema(entry.id)))
+                    except Exception:  # noqa: BLE001
+                        continue
+        except Exception:  # noqa: BLE001
+            extra_pairs = []
+        if extra_pairs:
+            catalog = catalog.merge_entries(extra_pairs)
+    mcp_ids = {}
+    if allowed_tools and (
+        mcp_provider is not None
+        or any(entry.source in _MCP_CATALOG_SOURCES for entry in catalog.list_catalog())
+    ):
+        from tldw_chatbook.Chat.console_tool_override_enforcement import (
+            collect_mcp_hub_tool_ids,
+        )
+
+        mcp_ids = collect_mcp_hub_tool_ids(mcp_provider or registry, allowed_tools)
+    return ToolSurfacePlanInputs(
+        catalog=catalog,
+        allowed_tools=allowed_tools,
+        config=config,
+        schema_flags=dict(schema_flags),
+        mcp_tool_ids=mcp_ids,
     )
 
 
@@ -847,6 +1089,15 @@ def shared_registry_plan_inputs(
         entry.name for entry in registry.list_catalog()
     )
     catalog = SchemaCatalog.from_registry(registry, names)
+    mcp_ids: dict[str, str] = {}
+    if names and any(
+        entry.source in _MCP_CATALOG_SOURCES for entry in catalog.list_catalog()
+    ):
+        from tldw_chatbook.Chat.console_tool_override_enforcement import (
+            collect_mcp_hub_tool_ids,
+        )
+
+        mcp_ids = collect_mcp_hub_tool_ids(registry, names)
     return ToolSurfacePlanInputs(
         catalog=catalog,
         allowed_tools=names,
@@ -859,6 +1110,7 @@ def shared_registry_plan_inputs(
             "run_skill_script_enabled": False,
             "run_log_active": False,
         },
+        mcp_tool_ids=mcp_ids,
     )
 
 
@@ -875,6 +1127,7 @@ class ToolSurfaceMemory:
         self._full: OrderedDict[str, ToolSurfacePlanInputs] = OrderedDict()
         self._light_config: OrderedDict[str, AgentConfig] = OrderedDict()
         self._light_sources: OrderedDict[str, tuple[ToolSchema, ...]] = OrderedDict()
+        self._light_mcp_ids: OrderedDict[str, dict[str, str]] = OrderedDict()
 
     def _put(self, table: OrderedDict, session_id: str, value: Any) -> None:
         with self._lock:
@@ -883,8 +1136,65 @@ class ToolSurfaceMemory:
             while len(table) > self._max:
                 table.popitem(last=False)
 
-    def remember_full(self, session_id: str, inputs: ToolSurfacePlanInputs) -> None:
-        """Record a full-surface send's planner inputs."""
+    def remember_full(
+        self,
+        session_id: str,
+        inputs: ToolSurfacePlanInputs,
+        *,
+        preserve_disabled: Collection[str] = (),
+    ) -> None:
+        """Record a full-surface send's planner inputs, preserving disabled MCP entries."""
+        if preserve_disabled:
+            with self._lock:
+                prev = self._full.get(session_id)
+            if prev is not None:
+                from tldw_chatbook.Chat.console_tool_override_enforcement import (
+                    catalog_entry_is_disabled,
+                    split_disabled_tool_categories,
+                )
+
+                valid_disabled, disabled_mcp_ids, disabled_runtime = (
+                    split_disabled_tool_categories(preserve_disabled)
+                )
+                current_names = {e.name for e in inputs.catalog.list_catalog()}
+                carried_pairs: list[tuple[ToolCatalogEntry, ToolSchema]] = []
+                carried_ids: dict[str, str] = {}
+                for entry in prev.catalog.list_catalog():
+                    if entry.name in current_names:
+                        continue
+                    if (
+                        entry.source == "mcp"
+                        or entry.name in prev.mcp_tool_ids
+                    ) and catalog_entry_is_disabled(
+                        entry.id,
+                        entry.name,
+                        entry.source,
+                        valid_disabled=valid_disabled,
+                        disabled_mcp_ids=disabled_mcp_ids,
+                        disabled_runtime=disabled_runtime,
+                        mcp_tool_ids=prev.mcp_tool_ids,
+                    ):
+                        try:
+                            carried_pairs.append((entry, prev.catalog.load_schema(entry.id)))
+                        except KeyError:
+                            continue
+                        if entry.name in prev.mcp_tool_ids:
+                            carried_ids[entry.name] = prev.mcp_tool_ids[entry.name]
+                if carried_pairs:
+                    extra_names = tuple(
+                        e.name for e, _s in carried_pairs if e.name not in inputs.allowed_tools
+                    )
+                    merged_catalog = inputs.catalog.merge_entries(carried_pairs)
+                    merged_allowed = inputs.allowed_tools + extra_names
+                    inputs = dataclasses.replace(
+                        inputs,
+                        catalog=merged_catalog,
+                        allowed_tools=merged_allowed,
+                        config=dataclasses.replace(
+                            inputs.config, allowed_tools=merged_allowed
+                        ),
+                        mcp_tool_ids={**carried_ids, **inputs.mcp_tool_ids},
+                    )
         self._put(self._full, session_id, inputs)
         self._put(self._light_config, session_id, inputs.config)
 
@@ -893,9 +1203,42 @@ class ToolSurfaceMemory:
         session_id: str,
         schemas: Sequence[ToolSchema],
         config: AgentConfig | None = None,
+        *,
+        mcp_tool_ids: Mapping[str, str] | None = None,
+        preserve_disabled: Collection[str] = (),
     ) -> None:
         """Record the user-source tools a light-surface send carried."""
-        self._put(self._light_sources, session_id, tuple(schemas))
+        merged_schemas = list(schemas)
+        merged_ids = dict(mcp_tool_ids or {})
+        if preserve_disabled:
+            with self._lock:
+                prev_schemas = self._light_sources.get(session_id, ())
+                prev_ids = self._light_mcp_ids.get(session_id, {})
+            if prev_schemas:
+                from tldw_chatbook.Chat.console_tool_override_enforcement import (
+                    split_disabled_tool_categories,
+                )
+
+                valid_disabled, disabled_mcp_ids, _ = split_disabled_tool_categories(
+                    preserve_disabled
+                )
+                present_names = {schema.name for schema in merged_schemas}
+                for prev_schema in prev_schemas:
+                    if prev_schema.name in present_names:
+                        continue
+                    mapped = prev_ids.get(prev_schema.name)
+                    if mapped and (
+                        mapped in valid_disabled
+                        or (
+                            mapped.startswith("mcp:")
+                            and mapped[4:] in disabled_mcp_ids
+                        )
+                    ):
+                        merged_schemas.append(prev_schema)
+                        merged_ids[prev_schema.name] = mapped
+                        present_names.add(prev_schema.name)
+        self._put(self._light_sources, session_id, tuple(merged_schemas))
+        self._put(self._light_mcp_ids, session_id, merged_ids)
         if config is not None:
             self._put(self._light_config, session_id, config)
 
@@ -917,3 +1260,168 @@ class ToolSurfaceMemory:
             return ()
         with self._lock:
             return self._light_sources.get(session_id, ())
+
+    def light_source_mcp_ids(self, session_id: str | None) -> dict[str, str]:
+        """Canonical ``llm_name -> "mcp:<hub_id>"`` map remembered for light sends."""
+        if session_id is None:
+            return {}
+        with self._lock:
+            return dict(self._light_mcp_ids.get(session_id, {}))
+
+
+def build_surface_capture_callback(
+    *,
+    registry: Any,
+    config: AgentConfig,
+    schema_flags: Mapping[str, Any],
+    pre_allowed_for_memory: tuple[str, ...],
+    pre_suppressed_mcp: tuple[str, ...],
+    pre_user_source_names: tuple[str, ...],
+    pre_user_mcp_names: tuple[str, ...],
+    mcp_provider: Any | None,
+    disabled_runtime_tools: frozenset[str],
+    light_surface: bool,
+):
+    """Build the zero-arg capture callback for ``ConsoleFirstRequestPlan``."""
+    import functools
+
+    if light_surface:
+        pre_allowed_set = frozenset(pre_allowed_for_memory)
+        pre_user_sources = tuple(
+            n for n in pre_user_source_names if n in pre_allowed_set
+        )
+        return functools.partial(
+            capture_tool_surface_inputs,
+            registry,
+            (),
+            config,
+            {},
+            mcp_provider=mcp_provider,
+            user_source_names=pre_user_sources,
+            user_mcp_names=tuple(n for n in pre_user_mcp_names if n in pre_allowed_set),
+            light_surface=True,
+        )
+    pre_config = dataclasses.replace(
+        config,
+        allowed_tools=pre_allowed_for_memory,
+        disabled_runtime_tools=config.disabled_runtime_tools - disabled_runtime_tools,
+    )
+    return functools.partial(
+        capture_tool_surface_inputs,
+        registry,
+        pre_allowed_for_memory,
+        pre_config,
+        schema_flags,
+        mcp_provider=mcp_provider,
+        suppressed_mcp_names=pre_suppressed_mcp,
+    )
+
+
+def remember_tool_surface_from_plan(
+    memory: ToolSurfaceMemory,
+    session_id: str,
+    plan: Any,
+    *,
+    light_surface: bool,
+    disabled_tools: Collection[str] = (),
+) -> None:
+    """Record a plan's pre-override surface inputs into ``ToolSurfaceMemory``."""
+    inputs = plan.tool_surface_inputs()
+    if light_surface:
+        memory.remember_light_sources(
+            session_id,
+            inputs.catalog.schemas,
+            config=inputs.config,
+            mcp_tool_ids=inputs.mcp_tool_ids,
+            preserve_disabled=disabled_tools,
+        )
+    else:
+        memory.remember_full(
+            session_id,
+            inputs,
+            preserve_disabled=disabled_tools,
+        )
+
+
+def apply_first_request_light_surface(
+    *,
+    registry: Any,
+    allowed_tools: tuple[str, ...],
+    builtin_names: tuple[str, ...],
+    local_names: tuple[str, ...],
+    library_provider: Any | None,
+    raw_shell_provider: Any | None,
+    mcp_provider: Any | None,
+    local_provider: Any | None,
+    ephemeral: bool,
+    session_disabled_tools: Collection[str],
+    has_cached_catalog: bool,
+    run_budget: RunBudget | None,
+    default_budget: RunBudget,
+) -> tuple[
+    tuple[str, ...],
+    tuple[str, ...],
+    tuple[str, ...],
+    tuple[str, ...],
+    RunBudget,
+]:
+    """Narrow a first-request tool plan to plain chat's light surface."""
+    from tldw_chatbook.Agents import plain_chat_tool_surface as surface
+
+    pre_user_mcp_names = (
+        () if ephemeral else tuple(sorted(surface.user_mcp_tool_names(mcp_provider)))
+    )
+    user_source_names = pre_user_source_names = (
+        surface.provider_names(library_provider)
+        + surface.provider_names(raw_shell_provider)
+        + pre_user_mcp_names
+    )
+    light_tools = surface.light_surface_allowed_tools(
+        allowed_tools,
+        builtin_names=builtin_names,
+        local_names=surface.provider_names(local_provider),
+        user_source_names=user_source_names,
+        disabled_tools=session_disabled_tools,
+    )
+    if has_cached_catalog:
+        from tldw_chatbook.Agents.workflow_task_scope import (
+            current_planning_authorization,
+        )
+
+        planning = current_planning_authorization()
+        if (
+            planning is not None
+            and planning.registry is registry
+            and planning.allowed == frozenset(allowed_tools)
+        ):
+            # The live planning catalog already bounds these reads.
+            workflow_local_tools = planning.allowed.intersection(
+                local_names, {"fs_list", "fs_read"}
+            )
+        elif planning is None and local_provider is not None:
+            from .console_workflow_preparation import (
+                current_workflow_execution_local_tools,
+            )
+
+            workflow_local_tools = current_workflow_execution_local_tools(
+                registry, allowed_tools, local_provider
+            )
+        else:
+            workflow_local_tools = ()
+        light_tools = tuple(
+            name
+            for name in allowed_tools
+            if name in light_tools or name in workflow_local_tools
+        )
+    allowed_tools = light_tools
+    user_source_names = tuple(
+        name for name in user_source_names if name in allowed_tools
+    )
+    budget = surface.light_surface_budget(run_budget or default_budget)
+    return (
+        allowed_tools,
+        user_source_names,
+        pre_user_source_names,
+        pre_user_mcp_names,
+        budget,
+    )

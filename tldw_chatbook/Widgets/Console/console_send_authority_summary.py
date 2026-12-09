@@ -115,6 +115,8 @@ def project_console_send_authority(
             scope="Refreshing…",
             run="Inspector data incomplete"
             if owned.incomplete
+            else "Recovery required"
+            if state.tool_overrides_corrupt
             else str(live.value)
             if live
             else "Refreshing…",
@@ -150,7 +152,7 @@ def project_console_send_authority(
     # losing the lookup would leave Run reading "Ready" while retrieval is
     # blocked -- silently, and in the one line pinned above the fold.
     source = rows.get("Retrieval") or rows.get("Sources") or rows.get("RAG/source")
-    recovery_required = any(
+    recovery_required = bool(state.tool_overrides_corrupt) or any(
         rows.get(label) is not None for label in ("Recovery action", "Next action")
     )
     if owned.incomplete:

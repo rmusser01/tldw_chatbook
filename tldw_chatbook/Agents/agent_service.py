@@ -5577,41 +5577,19 @@ class AgentService:
             progress_inbox = self._message_inbox or (
                 fleet.message_inbox if fleet is not None else None
             )
-        from .fleet_message_tools import offer_progress_reader, takes_late_progress
+        from .first_request_schemas import apply_late_progress_schemas
+        from .fleet_message_tools import takes_late_progress
 
-        late_progress = takes_late_progress(
-            runtime_schemas, active, schema_plan.schema_input_budget_tokens
+        runtime_schemas, config = apply_late_progress_schemas(
+            runtime_schemas,
+            config,
+            late_progress=takes_late_progress(
+                runtime_schemas, active, schema_plan.schema_input_budget_tokens
+            ),
+            progress_sender=progress_sender,
+            peer_messenger=peer_messenger,
+            progress_inbox=progress_inbox,
         )
-        if progress_sender is not None and late_progress:
-            from .fleet_message_tools import (
-                REPORT_TO_SUPERVISOR_SCHEMA,
-                REPORT_INSTRUCTIONS,
-            )
-
-            if REPORT_TO_SUPERVISOR_SCHEMA not in runtime_schemas:
-                runtime_schemas.append(REPORT_TO_SUPERVISOR_SCHEMA)
-            if REPORT_INSTRUCTIONS not in config.system_prompt:
-                config = dataclasses.replace(
-                    config,
-                    system_prompt=config.system_prompt + "\n\n" + REPORT_INSTRUCTIONS,
-                )
-        if peer_messenger is not None and late_progress:
-            from .fleet_message_tools import (
-                LIST_PEER_AGENTS_SCHEMA,
-                PEER_INSTRUCTIONS,
-                SEND_TO_PEER_SCHEMA,
-            )
-
-            for peer_schema in (LIST_PEER_AGENTS_SCHEMA, SEND_TO_PEER_SCHEMA):
-                if peer_schema not in runtime_schemas:
-                    runtime_schemas.append(peer_schema)
-            if PEER_INSTRUCTIONS not in config.system_prompt:
-                config = dataclasses.replace(
-                    config,
-                    system_prompt=config.system_prompt + "\n\n" + PEER_INSTRUCTIONS,
-                )
-        if progress_inbox is not None and late_progress:
-            config = offer_progress_reader(config, runtime_schemas)
 
         # search_run_log (7th runtime tool): primary agent only, like
         # install_skill above -- a depth-1 child's max_subagents is always

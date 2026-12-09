@@ -19,6 +19,7 @@ async def _compose_mcp_provider(
     maximum_definition_hashes: native_host.Mapping[str, str] | None = None,
     plugin_maximum: native_host.Mapping | None = None,
     local_kill_switch: "native_host.LocalKillSwitchRead | None" = None,
+    disabled_tool_ids: native_host.Collection[str] | None = None,
     _freeze_definition_maximum_on_compose: bool = False,
     _retain_empty_plugin_providers: bool = False,
 ) -> native_host.MCPToolProvider | None:
@@ -126,6 +127,7 @@ async def _compose_mcp_provider(
         ),
         maximum_tool_ids=maximum_tool_ids,
         maximum_definition_hashes=maximum_definition_hashes,
+        **({"disabled_tool_ids": disabled_tool_ids} if disabled_tool_ids else {}),
         **(
             {"_freeze_definition_maximum_on_compose": True}
             if _freeze_definition_maximum_on_compose
@@ -221,6 +223,7 @@ async def _compose_mcp_provider(
                 ),
                 maximum_tool_ids=maximum_tool_ids,
                 maximum_definition_hashes=maximum_definition_hashes,
+                **({"disabled_tool_ids": disabled_tool_ids} if disabled_tool_ids else {}),
             )
             await owned.compose_catalog()
             providers.append(owned)
@@ -307,6 +310,14 @@ async def _compose_agent_request_providers(
         )
     ):
         mcp_profile_kwargs["plugin_maximum"] = turn_context.skill_context_maximum
+    if turn_context is not None and getattr(turn_context, "disabled_tools", None):
+        from .console_tool_overrides import split_disabled_tool_ids
+
+        _valid_disabled, disabled_mcp_ids, _disabled_runtime = split_disabled_tool_ids(
+            turn_context.disabled_tools
+        )
+        if disabled_mcp_ids:
+            mcp_profile_kwargs["disabled_tool_ids"] = disabled_mcp_ids
     deferred = (
         turn_context is not None
         and turn_context.mcp_definition_capture == "composition"

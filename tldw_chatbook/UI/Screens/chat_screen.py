@@ -12534,6 +12534,7 @@ class ChatScreen(BaseAppScreen):
                         hold_paints_until_rebuilt(section)
                 controller.notify_rail_opened()
             self._agent.reveal_fleet_after_rail_auto_open(rail_state)
+        inspector_data.sync_tools_rail_visibility(self, rail_state=rail_state, previous=previous)
 
     @staticmethod
     def _sync_console_rail_descendant_visibility(widget: Any, visible: bool) -> None:
@@ -13168,6 +13169,7 @@ class ChatScreen(BaseAppScreen):
             dictionary_actions=self._retrieval._console_dictionary_inspector_actions(),
             world_book_rows=self._retrieval._console_world_book_inspector_rows(),
             world_book_actions=self._retrieval._console_world_book_inspector_actions(),
+            tool_overrides_corrupt=inspector_data.tools_overrides_corrupt(self),
         )
         return inspector_state
 
@@ -15037,6 +15039,7 @@ class ChatScreen(BaseAppScreen):
                 # constructor rule -- see `dictation.py`'s module docstring),
                 # which is the same value `pending_launch` above was just
                 # resolved from and nothing mutates in between.
+                env_active = rail_state.right_open or self._console_environment_owner is not None
                 right_rail = ConsoleInspectorRail(
                     staged_context_state=staged_context_state,
                     retrieval_scope_state=retrieval_scope_state,
@@ -15068,24 +15071,17 @@ class ChatScreen(BaseAppScreen):
                     library_activity_retry=self._library_activity.retry,
                     inspector_more_open=rail_state.inspector_more_open,
                     environment_section_state=(
-                        self._console_environment_section_state()
-                        if (
-                            rail_state.right_open
-                            or self._console_environment_owner is not None
-                        )
-                        else None
+                        self._console_environment_section_state() if env_active else None
                     ),
                     tasks_section_state=(
-                        self._console_tasks_section_state()
-                        if (
-                            rail_state.right_open
-                            or self._console_environment_owner is not None
-                        )
-                        else None
+                        self._console_tasks_section_state() if env_active else None
                     ),
                     environment_open=rail_state.environment_open,
                     tasks_open=rail_state.tasks_open,
                     agent_fleet_section_state=agent_fleet_section_state,
+                    tools_open=rail_state.tools_open,
+                    tools_snapshot=inspector_data.current_tools_snapshot(self),
+                    mount_tools_section=(rail_state.right_open or rail_state.tools_open),
                 )
                 right_rail.can_focus = True
                 right_rail.remove_class(
@@ -21115,6 +21111,7 @@ class ChatScreen(BaseAppScreen):
                 inspector_state=inspector_state
             )
         self._sync_console_rail_visibility_if_changed(rail_state)
+        inspector_data.sync_tools_from_screen_state(self)
         # Cost-ticker PR3 (task-5): deliberately OUTSIDE the
         # `control_state_changed or workbench_state_changed` guard above
         # (same reasoning as the unconditional inspector build) -- cost/
@@ -23113,6 +23110,7 @@ class ChatScreen(BaseAppScreen):
                 and self._console_environment_owner is not None
             ):
                 self._console_environment_owner.notify_rail_opened()
+            inspector_data.resume_tools_inspector(self, mount_already_refreshed=mount_already_refreshed)
         # Re-evaluate setup-card/model readiness before touching focus. Some
         # recovery flows (e.g. certain providers' API-key recovery) navigate to
         # the full Settings screen and back rather than completing setup via

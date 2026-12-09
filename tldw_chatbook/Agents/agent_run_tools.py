@@ -1363,6 +1363,7 @@ class AgentRunTools:
             # their AgentConfig defaults on the legacy miss branch.
             base_url=child_base_url,
             sampling_params=child_sampling_params,
+            disabled_runtime_tools=self.config.disabled_runtime_tools,
         )
         # Re-project the current preset once, retaining unrelated context.
         origins = {row["content"].checked_origins() for row in plugin_instructions}

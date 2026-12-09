@@ -749,9 +749,7 @@ class CharactersRAGDB:
         db_path_str (str): String representation of the database path for SQLite connection.
     """
 
-    _CURRENT_SCHEMA_VERSION = (
-        91  # TASK-42130: replacement lineage decided from stored sequences.
-    )
+    _CURRENT_SCHEMA_VERSION = 92  # ADR-375: local-only Console session tool override preferences.
     _SCHEMA_NAME = "rag_char_chat_schema"  # Used for the db_schema_version table
     _ALLOWED_CONVERSATION_STATES = ("in-progress", "resolved", "backlog", "non-viable")
     _DEFAULT_CONVERSATION_STATE = "in-progress"
@@ -8146,41 +8144,38 @@ DELETE FROM keywords
                 f"{type(exc).__name__}"
             ) from exc
 
+    def _run_sql_step(self, conn: sqlite3.Connection, start: int, path: Path) -> None:
+        self._require_migration_entry_version(conn, start, f"V{start}→V{start + 1}")
+        from tldw_chatbook.DB.chachanotes_sql_steps import run_sql_version_step  # migration-only; off the boot import path
+        run_sql_version_step(self, conn, start, path)
+
+    def _migrate_from_v91_to_v92(self, conn: sqlite3.Connection) -> None:
+        """Install local-only Console session tool override preferences (ADR-375)."""
+        self._run_sql_step(conn, 91, Path(__file__).parent / "migrations" / "chachanotes_v91_to_v92_tool_overrides.sql")
+
     def _migrate_from_v90_to_v91(self, conn: sqlite3.Connection) -> None:
         """Decide trace replacement lineage from stored sequences, not a chain walk."""
-        self._require_migration_entry_version(conn, 90, "V90→V91")
-        from tldw_chatbook.DB.chachanotes_sql_steps import run_sql_version_step  # migration-only; off the boot import path
-        run_sql_version_step(self, conn, 90, Path(__file__).parent / "migrations" / "chachanotes_v90_to_v91_replacement_lineage_by_sequence.sql")
+        self._run_sql_step(conn, 90, Path(__file__).parent / "migrations" / "chachanotes_v90_to_v91_replacement_lineage_by_sequence.sql")
 
     def _migrate_from_v89_to_v90(self, conn: sqlite3.Connection) -> None:
         """Index provider-call chains by run_id (TASK-42857)."""
-        self._require_migration_entry_version(conn, 89, "V89→V90")
-        from tldw_chatbook.DB.chachanotes_sql_steps import run_sql_version_step  # migration-only; off the boot import path
-        run_sql_version_step(self, conn, 89, Path(__file__).parent / "migrations" / "chachanotes_v89_to_v90_trace_call_run_index.sql")
+        self._run_sql_step(conn, 89, Path(__file__).parent / "migrations" / "chachanotes_v89_to_v90_trace_call_run_index.sql")
 
     def _migrate_from_v88_to_v89(self, conn: sqlite3.Connection) -> None:
         """Drop the response-revision partial index v72's exact index superseded."""
-        self._require_migration_entry_version(conn, 88, "V88→V89")
-        from tldw_chatbook.DB.chachanotes_sql_steps import run_sql_version_step  # migration-only; off the boot import path
-        run_sql_version_step(self, conn, 88, Path(__file__).parent / "migrations" / "chachanotes_v88_to_v89_drop_superseded_response_revision_index.sql")
+        self._run_sql_step(conn, 88, Path(__file__).parent / "migrations" / "chachanotes_v88_to_v89_drop_superseded_response_revision_index.sql")
 
     def _migrate_from_v87_to_v88(self, conn: sqlite3.Connection) -> None:
         """Index the message locators that joined the census after v72."""
-        self._require_migration_entry_version(conn, 87, "V87→V88")
-        from tldw_chatbook.DB.chachanotes_sql_steps import run_sql_version_step  # migration-only; off the boot import path
-        run_sql_version_step(self, conn, 87, Path(__file__).parent / "migrations" / "chachanotes_v87_to_v88_message_locator_indexes.sql")
+        self._run_sql_step(conn, 87, Path(__file__).parent / "migrations" / "chachanotes_v87_to_v88_message_locator_indexes.sql")
 
     def _migrate_from_v86_to_v87(self, conn: sqlite3.Connection) -> None:
         """Link a spawned child's own trace segment to its parent's owner."""
-        self._require_migration_entry_version(conn, 86, "V86→V87")
-        from tldw_chatbook.DB.chachanotes_sql_steps import run_sql_version_step  # migration-only; off the boot import path
-        run_sql_version_step(self, conn, 86, Path(__file__).parent / "migrations" / "chachanotes_v86_to_v87_console_trace_child_segments.sql")
+        self._run_sql_step(conn, 86, Path(__file__).parent / "migrations" / "chachanotes_v86_to_v87_console_trace_child_segments.sql")
 
     def _migrate_from_v85_to_v86(self, conn: sqlite3.Connection) -> None:
         """Install conversation-owned operational prompt mix-in records."""
-        self._require_migration_entry_version(conn, 85, "V85→V86")
-        from tldw_chatbook.DB.chachanotes_sql_steps import run_sql_version_step  # migration-only; off the boot import path
-        run_sql_version_step(self, conn, 85, Path(__file__).parent / "migrations" / "chachanotes_prompt_mixins.sql")
+        self._run_sql_step(conn, 85, Path(__file__).parent / "migrations" / "chachanotes_prompt_mixins.sql")
 
     def _migrate_from_v84_to_v85(self, conn: sqlite3.Connection) -> None:
         """Add local archive chronology while retaining shared sync events."""
@@ -8745,6 +8740,7 @@ DELETE FROM keywords
                     88: self._migrate_from_v88_to_v89,
                     89: self._migrate_from_v89_to_v90,
                     90: self._migrate_from_v90_to_v91,
+                    91: self._migrate_from_v91_to_v92,
                 }
 
                 if current_db_version == 0:

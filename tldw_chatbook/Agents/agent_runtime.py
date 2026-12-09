@@ -52,11 +52,8 @@ from .agent_models import (
     READ_AGENT_MESSAGES_TOOL_NAME,
     REPORT_TO_SUPERVISOR_TOOL_NAME,
     SEND_TO_PEER_TOOL_NAME,
-)
-from .agent_models import (
     CHECK_AGENTS_TOOL_NAME,
-    PluginContextText,
-    carry_plugin_context,
+    PluginContextText, carry_plugin_context, special_tool_session_refusal,
     DISCARD_AGENT_WORKTREE_TOOL_NAME,
     FENCE_TOOL_RESULT_PREFIX,
     FIND_TOOLS_NAME,
@@ -3827,6 +3824,8 @@ def _execute_call(state: LoopState, call: ToolCall) -> tuple[ToolResult, str, st
         "load_tools",
     }:
         result = ToolResult(ok=False, error="role_denied", dispatch_state="not_started")
+    elif (blocked := special_tool_session_refusal(call.name, config)) is not None:
+        result = blocked
     else:
         handler = SPECIAL_TOOL_HANDLERS.get(call.name)
         result = ORDINARY_TOOL if handler is None else handler(call, state)

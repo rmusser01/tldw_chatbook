@@ -18,7 +18,10 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleMessageRole,
     ConsoleMessageStatus,
     CONSOLE_FORK_TITLE_MAX_LENGTH as CONSOLE_FORK_TITLE_MAX_LENGTH,
+    ConsoleSessionToolOverrides,
+    ToolOverrideReadStatus,
     GenerationVariantMeta,
+    is_valid_canonical_tool_id,
     validate_console_fork_title,
     MessageAttachment,
 )
@@ -335,6 +338,9 @@ class ConsoleForkConfigurationSnapshot:
     project_instruction_state: ProjectInstructionControlState
     thinking_history_policy: ThinkingHistoryPolicy = "auto"
     ephemeral_endpoint_policy: ConsoleEphemeralEndpointPolicy | None = None
+    tool_overrides: ConsoleSessionToolOverrides = field(
+        default_factory=ConsoleSessionToolOverrides
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -900,6 +906,21 @@ def fingerprint_console_fork_configuration(
     if project_state.project_instruction_notice_key is not None:
         raise ValueError("Fork configuration must clear source notice authority.")
     project_state = sanitize_fork_project_instruction_state(project_state)
+    tool_overrides = configuration.tool_overrides
+    if type(tool_overrides) is not ConsoleSessionToolOverrides:
+        raise TypeError("Fork tool overrides must be ConsoleSessionToolOverrides.")
+    if (
+        type(tool_overrides.disabled_tools) is not frozenset
+        or any(
+            not is_valid_canonical_tool_id(tool_id)
+            for tool_id in tool_overrides.disabled_tools
+        )
+        or type(tool_overrides.revision) is not int
+        or tool_overrides.revision < 0
+        or type(tool_overrides.read_status) is not ToolOverrideReadStatus
+        or tool_overrides.blocks_send
+    ):
+        raise ValueError("Fork tool overrides are corrupt or unavailable.")
 
     settings = configuration.settings
     rag_scope = configuration.rag_scope
@@ -981,6 +1002,11 @@ def fingerprint_console_fork_configuration(
                 project_state.working_folder_locator_fingerprint
             ),
             "project_instruction_notice_key": None,
+        },
+        "tool_overrides": {
+            "disabled_tools": sorted(tool_overrides.disabled_tools),
+            "revision": tool_overrides.revision,
+            "read_status": tool_overrides.read_status.value,
         },
     }
     return _fingerprint_console_fork_payload("configuration", payload)

@@ -62,7 +62,8 @@ def test_recovery_candidate_retains_capture_off_attempt(
 # 88: so does the v88->v89 response-revision index drop (TASK-42544).
 # 89: and the v89->v90 trace-call run index (TASK-42857).
 # 90: and the v90->v91 sequence-lineage trigger (TASK-42130).
-@pytest.mark.parametrize("version", [81, 85, 87, 88, 89, 90])
+# 91: and the v91->v92 tool override preferences table (ADR-375).
+@pytest.mark.parametrize("version", [81, 85, 87, 88, 89, 90, 91])
 def test_historical_candidate_migrates_without_touching_source(tmp_path, version):
     from Tests.ChaChaNotesDB.historical_bootstrap import chachanotes_db_at_version
     from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate

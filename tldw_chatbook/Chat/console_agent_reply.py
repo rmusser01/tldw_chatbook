@@ -849,6 +849,7 @@ async def _run_agent_reply(
             # them as the run's narrowing-only advertising filter and
             # per-run call caps.
             persona_policy_rules=turn_context.persona_policy_rules,
+            session_disabled_tools=turn_context.disabled_tools,
             code_review_provider=code_review_provider,
             profile_provider=profile_provider,
             canvas_provider=canvas_provider,
@@ -909,10 +910,8 @@ async def _run_agent_reply(
                 or self._interrupt_host.has_retained_decision_target(session_id)
                 else None
             ),
-            request_chat_create_confirm=(
-                host.functools.partial(
-                    self.request_chat_create_confirm, session_id=session_id
-                )
+            request_chat_create_confirm=host.functools.partial(
+                self.request_chat_create_confirm, session_id=session_id
             ),
             execute_agent_chat_create=self.execute_agent_chat_create,
             prepare_agent_chat_create=self.prepare_agent_chat_create,
