@@ -1501,10 +1501,14 @@ async def test_library_skills_45_item_pager_is_visible_and_reaches_middle_page(
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-skills").press()
-        for _ in range(12):
-            await pilot.pause()
-            if len(screen.query(".library-skill-row")) == 20:
-                break
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                len(screen.query(".library-skill-row")) == 20
+                and screen.query_one("#library-skills-pager").region.height > 0
+            ),
+            message="Skills page 1 rows and pager did not settle",
+        )
 
         pager = screen.query_one("#library-skills-pager")
         assert len(screen.query(".library-skill-row")) == 20
@@ -1515,12 +1519,15 @@ async def test_library_skills_45_item_pager_is_visible_and_reaches_middle_page(
         )
 
         screen.query_one("#library-skills-page-next", Button).press()
-        for _ in range(12):
-            await pilot.pause()
-            if "Page 2 of 3" in str(
-                screen.query_one("#library-skills-range", Static).renderable
-            ):
-                break
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                "Page 2 of 3"
+                in str(screen.query_one("#library-skills-range", Static).renderable)
+                and bool(screen.query("#library-skill-row-skill-020"))
+            ),
+            message="Skills page 2 did not settle",
+        )
         assert screen.query_one("#library-skill-row-skill-020", Button)
         assert not screen.query("#library-skill-row-skill-000")
         assert "21-40 of 45" in str(
@@ -1528,12 +1535,15 @@ async def test_library_skills_45_item_pager_is_visible_and_reaches_middle_page(
         )
 
         screen.query_one("#library-skills-page-next", Button).press()
-        for _ in range(12):
-            await pilot.pause()
-            if "Page 3 of 3" in str(
-                screen.query_one("#library-skills-range", Static).renderable
-            ):
-                break
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                "Page 3 of 3"
+                in str(screen.query_one("#library-skills-range", Static).renderable)
+                and bool(screen.query("#library-skill-row-skill-040"))
+            ),
+            message="Skills page 3 did not settle",
+        )
         assert screen.query_one("#library-skill-row-skill-040", Button)
         assert len(screen.query(".library-skill-row")) == 5
         assert "41-45 of 45" in str(

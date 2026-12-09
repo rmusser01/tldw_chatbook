@@ -874,9 +874,9 @@
 #library-notes-filter:focus {
     border: tall $ds-input-focus-accent;
     outline: none;
-    background: $tldw-focus-fill;
+    background: $ds-input-focus-bg;
     background-tint: transparent;
-    color: $ds-focus-fg;
+    color: $ds-text-primary;
     text-style: bold;
 }
 
