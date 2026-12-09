@@ -2041,7 +2041,9 @@ _BUDGETS: dict[str, int] = {
     # cancelled download's stage discard (_discard_download_stage_for, run
     # while the session lease is still held) and its provision-continuation
     # allowlist entry; dev pinned this row while the branch was in flight.
-    "tldw_chatbook/Model_Artifacts/service.py": 4896,
+    # owner decision 2026-10-04 (expand limits): 2026-11-29 TASK-33621.110.1
+    # +2 -- ArtifactFormat gains MLX and NEMO for managed speech models.
+    "tldw_chatbook/Model_Artifacts/service.py": 4898,
     # TASK-36947.6: the config-getter default DB is gone (-15).
     # 2026-11-05, TASK-38226: the Markdown card regexes moved to
     # Character_Chat/card_markdown_scan.py as linear scans; 4,760 -> 4,758
@@ -2090,7 +2092,24 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): TASK-34100.13 +3 -- pre-merge
     # review 2026-11-12: the OpenAI provider's key is withheld when its own
     # endpoint is another host (a gateway key never reaches api.openai.com).
-    "tldw_chatbook/Local_Ingestion/transcription_service.py": 4541,
+    # owner decision 2026-10-04 (expand limits): 2026-11-29 TASK-33621.110.1
+    # +88 -- one managed-first parakeet-mlx loader for the file, buffer and
+    # stream sites (local-branch load, resident artifact lease, the voice
+    # child's parent-resolved directory) and its release in cleanup().
+    # owner decision 2026-10-04 (expand limits): 2026-11-30 TASK-33621.110.1
+    # review I1 +29 -- weights materialized at load, and the resident holder
+    # Backup's pause asks to drop its model and lease.
+    # owner decision 2026-10-04 (expand limits): 2026-11-30 TASK-33621.110.1
+    # review round 2 +65 -- Backup drops only an idle model (in-flight count,
+    # capture claims, register-before-lease), each site transcribes on its
+    # own model reference, and a library-loaded model is materialized on its
+    # loading thread (MLX streams are per thread).
+    # owner decision 2026-10-04 (expand limits): 2026-11-30 TASK-33621.110.1
+    # PR review +71 -- a replaced model's lease waits until no call or claim
+    # can use it, and a returned streaming transcriber claims its managed
+    # model until close() or collection.
+    # 2026-12-03, TASK-33621.110.1 review fixes: +15, retain failed lease close in retired list, fail closed on unclosed retired leases, guard BaseException/lock in create_streaming_transcriber.
+    "tldw_chatbook/Local_Ingestion/transcription_service.py": 4809,
     # 2026-10-29 (TASK-33620.3, owner decision: a fix over a size ratchet
     # raises the row): 4263 -> 4272 (+9) -- the durable turn commit writes
     # a legacy/imported chat's missing Library-policy row (the safe

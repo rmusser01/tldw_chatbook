@@ -6,6 +6,7 @@ loading the network-capable acquisition layer into worker processes.
 
 from __future__ import annotations
 
+import platform
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -13,6 +14,64 @@ from .service import ArtifactDescriptor, ArtifactRef
 
 if TYPE_CHECKING:
     from .acquisition import ArtifactCatalog  # noqa: F401
+
+
+#: A descriptor that names this value runs on any platform.
+_ANY_PLATFORM = "unassigned"
+_OS_ALIASES = (
+    {"darwin", "macos"},
+    {"windows", "win32"},
+)
+_MACHINE_ALIASES = (
+    {"arm64", "aarch64"},
+    {"x86-64", "x86_64", "amd64", "x64"},
+)
+
+
+def _platform_target() -> tuple[str, str]:
+    """Return this host's ``(platform.system(), platform.machine())``."""
+    return platform.system(), platform.machine()
+
+
+def descriptor_supports_platform(
+    descriptor: ArtifactDescriptor,
+    *,
+    system: str | None = None,
+    machine: str | None = None,
+) -> bool:
+    """Return whether a curated model runs on a host (TASK-33621.110.1, G9).
+
+    Descriptors spell platforms several ways (``darwin``/``macos``,
+    ``x86-64``/``x86_64``); each host value is matched with its aliases, and
+    ``unassigned`` means any platform.
+
+    Args:
+        descriptor: The curated descriptor.
+        system: Host OS name as ``platform.system()`` reports it; defaults to
+            this host.
+        machine: Host architecture as ``platform.machine()`` reports it;
+            defaults to this host.
+
+    Returns:
+        True when both the OS and the architecture are supported.
+    """
+    if system is None or machine is None:
+        host_system, host_machine = _platform_target()
+        system = host_system if system is None else system
+        machine = host_machine if machine is None else machine
+    system = system.casefold()
+    machine = machine.casefold()
+    systems = next((group for group in _OS_ALIASES if system in group), {system})
+    machines = next(
+        (group for group in _MACHINE_ALIASES if machine in group), {machine}
+    )
+
+    def admits(declared: tuple[str, ...], names: set[str]) -> bool:
+        return _ANY_PLATFORM in declared or bool(names.intersection(declared))
+
+    return admits(descriptor.supported_os, systems) and admits(
+        descriptor.supported_architectures, machines
+    )
 
 
 class CuratedRegistry:
@@ -128,5 +187,10 @@ def curated_registry() -> CuratedRegistry:
             omnivoice_onnx_descriptor(),
             sources=omnivoice_onnx_source_map()[omnivoice_onnx_reference()],
         )
+        # TASK-33621.110.1: pinned local speech models (parakeet-mlx).
+        from tldw_chatbook.STT.speech_model_artifacts import speech_curated_entries
+
+        for descriptor, sources in speech_curated_entries():
+            registry.register(descriptor, sources=sources)
         _REGISTRY = registry
     return _REGISTRY

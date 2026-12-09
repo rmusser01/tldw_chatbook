@@ -507,6 +507,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend.transcribe_buffer | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _LegacyTranscriptionBackend.transcribe_buffer | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/transcription_service.py | _has_known_parakeet_v2_receipt | open | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Local_Ingestion/transcription_service.py | _load_parakeet_mlx_from_dir | open | 1 | unsupported | models |
 | tldw_chatbook/Local_Ingestion/video_processing.py | LocalVideoProcessor._process_single_video | mkdir | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Local_Ingestion/video_processing.py | LocalVideoProcessor._write_temp_cookiefile | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Logging_Config.py | PrivateRotatingFileHandler.__init__ | secure_private_directory | 1 | diagnostics | diagnostics |

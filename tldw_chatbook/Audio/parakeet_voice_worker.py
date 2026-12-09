@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import multiprocessing
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -287,6 +288,7 @@ class _LocalSttRuntime:
         model: str | None,
         language: str,
         options: LocalSttOptions,
+        model_dir: str | None = None,
     ) -> None:
         self.service = service
         self.provider, self.model, self.language = provider, model, language
@@ -295,6 +297,11 @@ class _LocalSttRuntime:
             for name in ("precision", "compute_type")
             if (value := getattr(options, name)) is not None
         }
+        if provider == "parakeet-mlx":
+            # TASK-33621.110.1: load the directory the session's parent
+            # resolved and leases (None: nothing managed). This PID never
+            # resolves the store itself; its environment cannot see it.
+            self.options["managed_model_dir"] = model_dir
         for name in ("device", "compute_type"):
             value = getattr(options, name)
             if value is not None:
@@ -369,6 +376,7 @@ def _load_runtime(
     *,
     provider: str = "parakeet-mlx",
     options: LocalSttOptions | None = None,
+    model_dir: str | None = None,
 ) -> _LocalSttRuntime:
     # Service/config/model imports and native objects belong only to this PID.
     # Parakeet retains its in-memory path and configured precision resolution.
@@ -387,6 +395,7 @@ def _load_runtime(
             model=model,
             language=language,
             options=options or LocalSttOptions(),
+            model_dir=model_dir,
         )
     except BaseException:
         _finish_cleanup(service.cleanup)
@@ -563,6 +572,7 @@ class ParakeetVoiceProcess:
         language: str,
         provider: str = "parakeet-mlx",
         options: LocalSttOptions | None = None,
+        model_dir: str | None = None,
     ) -> None:
         if (
             type(provider) is not str
@@ -575,12 +585,20 @@ class ParakeetVoiceProcess:
             or not language
             or len(language) > 32
             or (options is not None and type(options) is not LocalSttOptions)
+            or (
+                model_dir is not None
+                and (
+                    type(model_dir) is not str
+                    or len(model_dir) > 1024
+                    or not os.path.isabs(model_dir)
+                )
+            )
         ):
             raise ValueError("local_stt_settings_invalid")
         self._model = model
         self._language = language
         self._runtime_factory = partial(
-            _load_runtime, provider=provider, options=options
+            _load_runtime, provider=provider, options=options, model_dir=model_dir
         )
         self._request_timeout = 30.0
         self._lock = threading.Lock()
@@ -785,7 +803,12 @@ class LocalVoiceSttProcess(ParakeetVoiceProcess):
         model: str | None,
         language: str,
         options: LocalSttOptions | None = None,
+        model_dir: str | None = None,
     ) -> None:
         super().__init__(
-            provider=provider, model=model, language=language, options=options
+            provider=provider,
+            model=model,
+            language=language,
+            options=options,
+            model_dir=model_dir,
         )

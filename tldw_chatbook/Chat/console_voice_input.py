@@ -1427,6 +1427,21 @@ def capture_outcome_from(result: Any) -> CaptureOutcome:
     )
 
 
+def _caused_by_busy_managed_model(error: BaseException | None) -> bool:
+    """Whether ``error`` came from an installed pin that could not be leased.
+
+    Checked by name along the cause chain so this module never imports the
+    STT package just to classify a failure.
+    """
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if type(error).__name__ == "ManagedSpeechModelBusy":
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
 def default_service_factory(**kwargs: Any) -> Any:
     """Build a LazyLiveDictationService, importing it as late as possible.
 
@@ -1491,6 +1506,13 @@ class ConsoleVoiceInputController:
         self._service_factory = service_factory
         self._service: Any | None = None
         self._model_preparation: _ModelPreparation | None = None
+        # Transcriber cleanups still waiting for a released service's
+        # processors to exit (TASK-33621.110.1).
+        self._retiring: set[threading.Thread] = set()
+        # A transcriber whose cleanup failed may still hold its model lease:
+        # keep Backup's barrier closed until the process exits, as the
+        # preparation disposal does (`cleanup_failed`).
+        self._retire_failed = False
         self._state = STATE_IDLE
         self._state_lock = threading.Lock()
         self._override_announced = False
@@ -2199,9 +2221,17 @@ class ConsoleVoiceInputController:
 
     @property
     def maintenance_ready(self) -> bool:
-        """Whether this controller's physical preparation has retired."""
+        """Whether this controller's preparation and transcriber cleanups retired."""
         work = self._model_preparation
-        return work is None or work.done.is_set()
+        with self._state_lock:
+            # A thread added but not yet started has no ident: keep it too.
+            self._retiring = {
+                thread
+                for thread in self._retiring
+                if thread.ident is None or thread.is_alive()
+            }
+            retiring = bool(self._retiring) or self._retire_failed
+        return (work is None or work.done.is_set()) and not retiring
 
     @staticmethod
     def _download_progress() -> Any | None:
@@ -2263,6 +2293,10 @@ class ConsoleVoiceInputController:
             return WARMUP_CLEANUP_FAILURE
         if isinstance(error, SpeechModelPreparing):
             return WARMUP_PENDING_FAILURE
+        if _caused_by_busy_managed_model(error):
+            from ..STT.speech_model_artifacts import MANAGED_SPEECH_MODEL_BUSY
+
+            return (MANAGED_SPEECH_MODEL_BUSY, "Nothing was recorded.")
         if isinstance(error, SpeechModelStalled):
             return (
                 WARMUP_STALLED_REASON_TEMPLATE.format(
@@ -2651,6 +2685,53 @@ class ConsoleVoiceInputController:
                     return
                 work.service = None
         self._release_service(service)
+        self._retire_transcriber(service)
+
+    def _retire_transcriber(self, service: Any) -> None:
+        """Unload this press's transcriber once its processors have exited.
+
+        Each press builds a fresh dictation service, so its transcriber is
+        never reused. ``cleanup()`` drops its resident model and that model's
+        managed artifact lease (TASK-33621.110.1, ADR-025/369), which Lab
+        Delete and Backup's pause wait on. Never raises.
+
+        Args:
+            service: The dictation service just released.
+        """
+        transcriber = getattr(service, "built_transcription_service", None)
+        cleanup = getattr(transcriber, "cleanup", None)
+        if not callable(cleanup):
+            return
+
+        def retire() -> None:
+            while not getattr(service, "maintenance_ready", True):
+                time.sleep(self.WARMUP_POLL_SECONDS)
+            try:
+                cleanup()
+            except Exception:  # noqa: BLE001 - teardown must never raise
+                with self._state_lock:
+                    self._retire_failed = True
+                logger.opt(exception=True).warning(
+                    "Console dictation transcriber cleanup failed"
+                )
+
+        if getattr(service, "maintenance_ready", True):
+            retire()
+            return
+        thread = threading.Thread(
+            target=retire, name="console-dictation-retire", daemon=True
+        )
+        with self._state_lock:
+            self._retiring.add(thread)
+        try:
+            thread.start()
+        except Exception:  # noqa: BLE001 - teardown must never raise
+            with self._state_lock:
+                self._retiring.discard(thread)
+                self._retire_failed = True
+            logger.opt(exception=True).warning(
+                "Console dictation transcriber cleanup could not start"
+            )
 
     @staticmethod
     def _release_service(service: Any) -> None:

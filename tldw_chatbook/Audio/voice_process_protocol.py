@@ -133,6 +133,9 @@ _OPERATIONS = MappingProxyType(
                 ("stt_device", "stt_device"),
                 ("stt_compute_type", "stt_compute_type"),
                 ("stt_precision", "stt_precision"),
+                # TASK-33621.110.1: the parent-resolved, parent-leased
+                # managed model directory (absent when nothing is managed).
+                ("stt_model_dir", "model_dir"),
                 ("language", "language"),
                 ("response_eagerness_ms", "eagerness"),
                 ("aec_enabled", "bool"),
@@ -401,6 +404,16 @@ def _check_scalar(value: object, kind: str) -> None:
             _valid_string(value, r"[A-Za-z0-9][A-Za-z0-9_./-]{0,255}", 256)
             and ".." not in value
         )
+    elif kind == "model_dir":
+        # An absolute directory the parent resolved; never a relative or
+        # parent-escaping spelling.
+        valid = (
+            type(value) is str
+            and 0 < len(value) <= 1024
+            and (value.startswith("/") or re.match(r"[A-Za-z]:[\\/]", value))
+            and ".." not in re.split(r"[\\/]", value)
+            and not any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF for c in value)
+        )
     elif kind == "root":
         # Attested source identity only, never a dispatch/open-file target.
         valid = (
@@ -439,7 +452,7 @@ def _validate_header(header: object, payload_length: int, direction: str) -> _Op
     rule = _OPERATIONS[op]
     expected = _COMMON | {name for name, _ in rule.fields}
     optional = (
-        {"stt_device", "stt_compute_type", "stt_precision"}
+        {"stt_device", "stt_compute_type", "stt_precision", "stt_model_dir"}
         if op == "bootstrap"
         else set()
     )

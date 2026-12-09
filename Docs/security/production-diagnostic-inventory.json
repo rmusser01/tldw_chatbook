@@ -239,8 +239,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 54,
-      "diagnostic_digest": "be1c615b4f9e9671c759",
+      "call_count": 55,
+      "diagnostic_digest": "455c9c223b2e2597cb23",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Audio/dictation_service_lazy.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -904,8 +904,8 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
-      "call_count": 42,
-      "diagnostic_digest": "527c446b948fe052faf5",
+      "call_count": 44,
+      "diagnostic_digest": "a8c412f9e37661f13423",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_voice_input.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
@@ -1926,8 +1926,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 51,
-      "diagnostic_digest": "b7eed9712416830bcbbe",
+      "call_count": 52,
+      "diagnostic_digest": "2e7d8c1987e98481a254",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Local_Ingestion/audio_processing.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -1947,8 +1947,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 284,
-      "diagnostic_digest": "28552320cc26e548150e",
+      "call_count": 286,
+      "diagnostic_digest": "828ad776367e4e5223b2",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Local_Ingestion/transcription_service.py",
       "reason": "remaining Chatbook production diagnostic owner"

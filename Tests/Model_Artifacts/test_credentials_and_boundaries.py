@@ -586,6 +586,7 @@ def test_stt_and_transcription_worker_modules_never_import_acquisition_or_fetch(
             import tldw_chatbook.Model_Artifacts.curated_registry
             import tldw_chatbook.Model_Artifacts.store
             import tldw_chatbook.Local_Ingestion.transcription_service
+            import tldw_chatbook.STT.speech_model_artifacts
         finally:
             builtins.__import__ = original_import
 
@@ -638,6 +639,9 @@ def test_stt_and_transcription_worker_modules_never_import_acquisition_or_fetch(
     # dictation`` only imports it lazily, inside its own resolver method,
     # so a plain import of that module alone would not prove this).
     assert "tldw_chatbook.Local_Ingestion.parakeet_v2_artifact" in all_modules
+    # TASK-33621.110.1: the pinned speech-model manifests are read by the
+    # worker-side loader, so they obey the same boundary.
+    assert "tldw_chatbook.STT.speech_model_artifacts" in all_modules
 
 
 # ---------------------------------------------------------------------------

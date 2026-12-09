@@ -318,6 +318,9 @@ def test_parakeet_facade_selects_same_native_model_for_stream_and_rolling(
         "model": "test-model",
         "source_lang": "en",
         "precision": "fp16",
+        # TASK-33621.110.1: the parent resolved no managed directory, and
+        # this process never resolves one itself.
+        "managed_model_dir": None,
     }
     assert {call[1] for call in calls} == {service._process.pid}
     assert service._process.pid != os.getpid()

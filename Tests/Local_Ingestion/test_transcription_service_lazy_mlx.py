@@ -35,6 +35,22 @@ LOADER_CASES = (
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_managed_parakeet_mlx_install(tmp_path, monkeypatch):
+    """TASK-33621.110.1: the loader consults the managed store first.
+
+    These tests drive the library-download path, so that store is an empty
+    per-test directory (the per-test profile refuses the real data-dir read).
+    """
+    from tldw_chatbook.STT import speech_model_artifacts
+
+    monkeypatch.setattr(
+        speech_model_artifacts,
+        "managed_model_artifact_root",
+        lambda: tmp_path / "managed-speech-store",
+    )
+
+
 @pytest.fixture(scope="module")
 def service_module():
     """Import safely while preserving the pre-fix RED test path."""
@@ -102,6 +118,7 @@ def test_service_import_discovers_mlx_without_importing_it(tmp_path: Path) -> No
         import importlib.util
         import json
         import sys
+        import sysconfig
 
         guarded = {"parakeet_mlx", "lightning_whisper_mlx"}
         original_find_spec = importlib.util.find_spec
@@ -119,6 +136,38 @@ def test_service_import_discovers_mlx_without_importing_it(tmp_path: Path) -> No
 
         importlib.util.find_spec = find_spec
         builtins.__import__ = reject_runtime_import
+
+        # Prime platform-sensitive dependencies under the host platform before
+        # faking darwin so non-macOS runners do not try to import macOS-only
+        # extensions (_sysconfigdata__darwin_, _scproxy, _psutil_osx, etc.).
+        sysconfig.get_config_vars()
+        import loguru  # noqa: F401
+        import requests  # noqa: F401
+        import urllib.request  # noqa: F401
+        from tldw_chatbook import config  # noqa: F401
+        from tldw_chatbook.STT import (  # noqa: F401
+            contracts,
+            dispatch_coordinator,
+            executor_worker,
+            legacy_bridge,
+            parakeet_sources,
+        )
+        from tldw_chatbook.Utils import (  # noqa: F401
+            fd_protection,
+            path_validation,
+        )
+        from tldw_chatbook.Local_Ingestion import (  # noqa: F401
+            parakeet_v2_artifact,
+            parakeet_v2_installer,
+            stt_batch_routing,
+        )
+        for _optional_dep in ("numpy", "faster_whisper", "soundfile", "scipy.io.wavfile"):
+            try:
+                importlib.import_module(_optional_dep)
+            except ImportError:
+                pass
+
+        assert "tldw_chatbook.Local_Ingestion.transcription_service" not in sys.modules
         sys.platform = "darwin"
 
         from tldw_chatbook.Local_Ingestion import transcription_service
