@@ -3033,6 +3033,106 @@ PortraitRadio #console-character-voice-status.voice-failed { color: $text-error;
 PortraitRadio #console-character-voice-meter { color: $primary; }
 PortraitRadio #console-character-voice-meter.voice-suppressed { visibility: hidden; }
 
+/* ===== WIDGET: HomeKanbanColumnWidget (Widgets/Home/home_kanban_widget.py) ===== */
+
+
+HomeKanbanColumnWidget .home-kanban-header {
+    width: 100%;
+    height: auto;
+    min-height: 1;
+    align: left middle;
+    margin-bottom: 1;
+}
+HomeKanbanColumnWidget #home-kanban-title {
+    width: 1fr;
+    min-width: 0;
+    height: auto;
+    color: $text;
+    text-style: bold;
+    text-overflow: ellipsis;
+    text-wrap: nowrap;
+}
+HomeKanbanColumnWidget .home-kanban-header-btn {
+    width: auto;
+    min-width: 0;
+    height: 1;
+    min-height: 1;
+    margin-left: 1;
+    padding: 0 1;
+    border: none;
+    background: $surface;
+    color: $text;
+}
+HomeKanbanColumnWidget .home-kanban-header-btn:hover {
+    background: $surface-lighten-1;
+    color: $text;
+}
+HomeKanbanColumnWidget .home-kanban-header-btn:focus {
+    background: $block-cursor-blurred-background;
+    color: $text;
+    outline-left: heavy $primary;
+}
+HomeKanbanColumnWidget .home-kanban-card-row {
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 1;
+    margin: 0 0 1 0;
+    padding: 0 1;
+    text-align: left;
+    content-align: left middle;
+    border: none;
+    background: $surface;
+    color: $text;
+}
+HomeKanbanColumnWidget .home-kanban-card-row:hover {
+    background: $surface-lighten-1;
+    color: $text;
+}
+HomeKanbanColumnWidget .home-kanban-card-row:focus {
+    background: $block-cursor-blurred-background;
+    color: $text;
+    outline-left: heavy $primary;
+}
+
+/* ===== WIDGET: HomeKanbanPickerModal (Widgets/Home/home_kanban_widget.py) ===== */
+
+
+HomeKanbanPickerModal #home-kanban-picker-dialog {
+    width: 64;
+    max-width: 96%;
+    height: 90%;
+    max-height: 28;
+    background: $surface;
+    color: $text;
+    border: tall $tldw-boundary;
+    padding: 1 2;
+}
+HomeKanbanPickerModal #home-kanban-picker-body {
+    height: 1fr;
+    min-height: 0;
+    scrollbar-gutter: stable;
+}
+HomeKanbanPickerModal #home-kanban-picker-empty {
+    height: auto;
+    color: $text-muted;
+    margin-bottom: 1;
+}
+HomeKanbanPickerModal #home-kanban-picker-status {
+    height: auto;
+    color: $text-error;
+    margin-top: 1;
+}
+HomeKanbanPickerModal #home-kanban-picker-actions {
+    margin-top: 1;
+}
+HomeKanbanPickerModal #home-kanban-picker-dialog Button:focus {
+    background: $block-cursor-blurred-background;
+    color: $text;
+    outline-left: heavy $primary;
+    outline-right: heavy $primary;
+}
+
 /* ===== WIDGET: LibraryMediaCanvas (Widgets/Library/library_media_canvas.py) ===== */
 
 

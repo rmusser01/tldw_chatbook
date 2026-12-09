@@ -1769,6 +1769,23 @@ PortraitRadio Static.portrait-radio-line { height: 1; width: 100%; text-wrap: no
 
 PortraitRadio.voice-compact #console-character-voice-meter { display: none; }
 
+/* ===== WIDGET: HomeKanbanColumnWidget (Widgets/Home/home_kanban_widget.py) ===== */
+
+HomeKanbanColumnWidget {
+    height: auto;
+    border-top: solid $tldw-boundary;
+    padding: 1 1 0 1;
+    margin-top: 1;
+    background: $panel;
+}
+
+/* ===== WIDGET: HomeKanbanPickerModal (Widgets/Home/home_kanban_widget.py) ===== */
+
+HomeKanbanPickerModal {
+    align: center middle;
+    background: $background 70%;
+}
+
 /* ===== WIDGET: LibraryEmergencyReturn (Widgets/Library/library_emergency_return.py) ===== */
 
 LibraryEmergencyReturn {

@@ -127,6 +127,7 @@ MODAL_WIDE_TIER_SKIPPED: dict[str, str] = {
     # ConfirmationDialog that keeps the family's geometry.
     "CitationRecordsQuestionDialog": "tiny-by-design confirm (ConfirmationDialog family, base width 60)",
     "_PlaybackConfirmation": "tiny-by-design external-playback confirm (ConfirmationDialog family)",
+    "HomeKanbanPickerModal": "compact Home Kanban column picker (base width 64)",
 }
 
 #: Whole modules whose ModalScreen subclasses are all outside the tier:
