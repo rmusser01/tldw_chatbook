@@ -663,3 +663,77 @@ def test_last_board_key_roundtrip_and_app_config_fallback(
         lock_dir=tmp_path / "locks",
     )
     assert catalog_restarted.get_last_board_key() == new_key
+
+
+def test_persist_failure_does_not_mutate_app_config(tmp_path: Path) -> None:
+    proj_existing = _make_backlog_project(
+        tmp_path / "existing_proj", project_name="Existing"
+    )
+    proj_new = _make_backlog_project(tmp_path / "new_proj", project_name="New")
+
+    # Case 1: saver raises an exception -> app_config["kanban"] stays untouched
+    def _raising_saver(_section: str, _key: str, _value: Any) -> None:
+        raise OSError("disk full")
+
+    app_config_raise: dict[str, Any] = {
+        "kanban": {
+            "backlog_projects": [str(proj_existing)],
+            "last_board_key": "local:1",
+        }
+    }
+    catalog_raise = KanbanBoardCatalog(
+        app_config_getter=lambda: app_config_raise,
+        config_reader=lambda _s: {},
+        config_saver=_raising_saver,
+        lock_dir=tmp_path / "locks",
+    )
+
+    with pytest.raises(OSError, match="disk full"):
+        catalog_raise.add_backlog_project(proj_new)
+    assert app_config_raise["kanban"]["backlog_projects"] == [str(proj_existing)]
+
+    with pytest.raises(OSError, match="disk full"):
+        catalog_raise.remove_backlog_project(proj_existing)
+    assert app_config_raise["kanban"]["backlog_projects"] == [str(proj_existing)]
+
+    with pytest.raises(OSError, match="disk full"):
+        catalog_raise.set_last_board_key("local:99")
+    assert app_config_raise["kanban"]["last_board_key"] == "local:1"
+
+    # Case 2: saver returns False (save_setting_to_cli_config failure contract) ->
+    # add/remove raise RuntimeError, set_last_board_key logs & skips mutation,
+    # and app_config is never mutated (nor created if absent).
+    app_config_false: dict[str, Any] = {
+        "kanban": {
+            "backlog_projects": [str(proj_existing)],
+            "last_board_key": "local:1",
+        }
+    }
+    catalog_false = KanbanBoardCatalog(
+        app_config_getter=lambda: app_config_false,
+        config_reader=lambda _s: {},
+        config_saver=lambda _s, _k, _v: False,
+        lock_dir=tmp_path / "locks",
+    )
+
+    with pytest.raises(RuntimeError, match="Failed to persist"):
+        catalog_false.add_backlog_project(proj_new)
+    assert app_config_false["kanban"]["backlog_projects"] == [str(proj_existing)]
+
+    with pytest.raises(RuntimeError, match="Failed to persist"):
+        catalog_false.remove_backlog_project(proj_existing)
+    assert app_config_false["kanban"]["backlog_projects"] == [str(proj_existing)]
+
+    catalog_false.set_last_board_key("local:99")
+    assert app_config_false["kanban"]["last_board_key"] == "local:1"
+
+    # Empty app_config must not gain a phantom "kanban" section on False return
+    app_config_empty: dict[str, Any] = {}
+    catalog_empty_false = KanbanBoardCatalog(
+        app_config_getter=lambda: app_config_empty,
+        config_reader=lambda _s: {},
+        config_saver=lambda _s, _k, _v: False,
+        lock_dir=tmp_path / "locks",
+    )
+    catalog_empty_false.set_last_board_key("local:77")
+    assert "kanban" not in app_config_empty
