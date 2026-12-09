@@ -414,7 +414,9 @@ class KanbanBoardScreen(BaseAppScreen):
                 board_id=None, board_name="Kanban", statuses=(), columns={}
             )
 
-        target_key = self._pending_nav_board_key or self.active_board_key
+        pending_board_key = self._pending_nav_board_key
+        self._pending_nav_board_key = None
+        target_key = pending_board_key or self.active_board_key
         if not target_key:
             target_key = catalog.get_last_board_key()
 
@@ -423,9 +425,11 @@ class KanbanBoardScreen(BaseAppScreen):
             board_ref = await catalog.resolve_board(
                 target_key, allow_lazy_local_skip=True
             )
-            if board_ref is None and self._pending_nav_board_key:
+            if board_ref is None and pending_board_key:
+                self._pending_nav_column = None
+                self._pending_nav_card_id = None
                 self.notify(
-                    f"Kanban board not found: {self._pending_nav_board_key}",
+                    f"Kanban board not found: {pending_board_key}",
                     severity="warning",
                     markup=False,
                 )
@@ -470,6 +474,7 @@ class KanbanBoardScreen(BaseAppScreen):
         self.visible_snapshot = filter_snapshot(snapshot, self.filter_state)
         self._list_ids_by_status = dict(snapshot.list_ids)
         self._bootstrap_in_flight = False
+        self._pending_nav_board_key = None
 
         if self._pending_nav_card_id or self._pending_nav_column:
             self._apply_pending_navigation_selection()
@@ -1120,13 +1125,29 @@ class KanbanBoardScreen(BaseAppScreen):
                         markup=False,
                     )
                     return
-                if loaded is not None:
-                    card = loaded
-                    self._replace_card_in_snapshots(loaded)
+                if loaded is None:
+                    self.notify(
+                        f"Card {card.display_id} is no longer available — refreshed board.",
+                        severity="warning",
+                        markup=False,
+                    )
+                    self.refresh_board()
+                    return
+                card = loaded
+                self._replace_card_in_snapshots(loaded)
             if board_ref.source_kind == "backlog_md":
                 get_fp = getattr(adapter, "get_card_fingerprint", None)
                 if callable(get_fp):
-                    expected_fingerprint = await asyncio.to_thread(get_fp, card.id)
+                    try:
+                        expected_fingerprint = await asyncio.to_thread(get_fp, card.id)
+                    except Exception as exc:  # noqa: BLE001
+                        self.notify(
+                            f"Failed to read card file state: {exc}",
+                            severity="error",
+                            markup=False,
+                        )
+                        self.refresh_board()
+                        return
 
         self.app.push_screen(
             CardEditorModal(
@@ -1316,9 +1337,16 @@ class KanbanBoardScreen(BaseAppScreen):
                     markup=False,
                 )
                 return
-            if loaded is not None:
-                card = loaded
-                self._replace_card_in_snapshots(loaded)
+            if loaded is None:
+                self.notify(
+                    f"Card {card.display_id} is no longer available — refreshed board.",
+                    severity="warning",
+                    markup=False,
+                )
+                self.refresh_board()
+                return
+            card = loaded
+            self._replace_card_in_snapshots(loaded)
 
         adapter = catalog.adapter_for(board_ref)
         target_card_id = card.id

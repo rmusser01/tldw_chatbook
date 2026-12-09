@@ -1575,3 +1575,168 @@ async def test_column_manager_non_empty_confirmation_and_select_filters(
         assert "To Do" in screen.snapshot.statuses
 
 
+@pytest.mark.asyncio
+@private_profile_test
+async def test_board_only_deep_link_allows_subsequent_board_switch_and_missing_board_clears_targets(
+    request, tmp_path
+) -> None:
+    from textual.widgets import ListView
+    from tldw_chatbook.Constants import (
+        KANBAN_NAV_CONTEXT_BOARD_KEY,
+        KANBAN_NAV_CONTEXT_CARD_ID,
+        KANBAN_NAV_CONTEXT_COLUMN,
+    )
+    from tldw_chatbook.Kanban_Interop.local_kanban_service import LocalKanbanService
+    from tldw_chatbook.UI.Kanban.board_modals import BoardSwitcherModal
+
+    service = LocalKanbanService(db_path=tmp_path / "board_only_link.db")
+    b1 = await service.create_board({"name": "Alpha", "client_id": "ba"})
+    l1 = await service.create_list(b1["id"], {"name": "To Do", "position": 0, "client_id": "la"})
+    c1 = await service.create_card(l1["id"], {"title": "Alpha Card 1", "client_id": "ca1"})
+    c2 = await service.create_card(l1["id"], {"title": "Alpha Card 2", "client_id": "ca2"})
+
+    b2 = await service.create_board({"name": "Beta", "client_id": "bb"})
+    l2 = await service.create_list(b2["id"], {"name": "Doing", "position": 0, "client_id": "lb"})
+    cb1 = await service.create_card(l2["id"], {"title": "Beta Card 1", "client_id": "cb1"})
+    cb2 = await service.create_card(l2["id"], {"title": "Beta Card 2", "client_id": "cb2"})
+
+    catalog, cfg = _make_catalog(tmp_path, local_service=service)
+    # Board-only deep-link (NO column or card_id).
+    app = _CatalogKanbanApp(
+        catalog,
+        pre_mount_context={KANBAN_NAV_CONTEXT_BOARD_KEY: f"local:{b2['id']}"},
+    )
+    async with app.run_test(size=(120, 34), notifications=True) as pilot:
+        await pilot.pause(0.1)
+        screen = app.screen
+        await _wait_for_board(screen, pilot)
+        assert screen.snapshot is not None
+        assert screen.snapshot.board_name == "Beta"
+        assert screen._pending_nav_board_key is None
+
+        # Switching via `b` to Alpha must NOT be overridden by stale _pending_nav_board_key.
+        await pilot.press("b")
+        await _wait_for_board(screen, pilot)
+        assert isinstance(app.screen, BoardSwitcherModal)
+        board_list = app.screen.query_one("#kanban-board-list", ListView)
+        alpha_index = next(
+            idx
+            for idx, item in enumerate(board_list.children)
+            if item.board_ref.board_key == f"local:{b1['id']}"
+        )
+        board_list.index = alpha_index
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause(0.1)
+        await _wait_for_board(screen, pilot)
+
+        assert isinstance(app.screen, KanbanBoardScreen)
+        assert screen.snapshot.board_name == "Alpha"
+        assert cfg["kanban"]["last_board_key"] == f"local:{b1['id']}"
+
+        # Missing-board deep link carrying the 2nd card ID of boards[0] clears stale targets
+        # so fallback to boards[0] lands on its 1st card instead of mis-selecting the 2nd card.
+        boards_order = await catalog.list_boards(allow_lazy_local_skip=True)
+        fallback_second_card = (
+            c2 if boards_order[0].board_key == f"local:{b1['id']}" else cb2
+        )
+        fallback_first_card = (
+            c1 if boards_order[0].board_key == f"local:{b1['id']}" else cb1
+        )
+        screen.apply_navigation_context(
+            {
+                KANBAN_NAV_CONTEXT_BOARD_KEY: "local:99999",
+                KANBAN_NAV_CONTEXT_COLUMN: "Doing",
+                KANBAN_NAV_CONTEXT_CARD_ID: str(fallback_second_card["id"]),
+            }
+        )
+        await _wait_for_board(screen, pilot)
+        assert screen.selection.card_id == str(fallback_first_card["id"])
+        assert screen._pending_nav_board_key is None
+        assert screen._pending_nav_column is None
+        assert screen._pending_nav_card_id is None
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_missing_card_detail_and_fingerprint_error_toast_and_refresh_without_opening_modal(
+    request, tmp_path, monkeypatch
+) -> None:
+    from textual.widgets._toast import Toast
+    from tldw_chatbook.UI.Kanban.board_modals import CardEditorModal, ChecklistModal
+
+    repo = tmp_path / "missing_detail_repo"
+    _write_backlog_project(
+        repo,
+        project_name="Missing Detail Repo",
+        tasks=(
+            ("TASK-1", "Will Vanish", "To Do", {"description": "gone soon"}),
+            ("TASK-2", "Still Here", "To Do", {"description": "stays"}),
+        ),
+    )
+    catalog, _ = _make_catalog(tmp_path, local_service=None, backlog_paths=[str(repo)])
+    app = _CatalogKanbanApp(catalog)
+    async with app.run_test(size=(120, 34), notifications=True) as pilot:
+        await pilot.pause(0.1)
+        screen = app.screen
+        await _wait_for_board(screen, pilot)
+
+        # Force currently selected card back to details_loaded=False and simulate load_card_detail -> None
+        # for both `e` (edit) and `x` (checklist).
+        orig_load_detail = catalog.load_card_detail
+        missing_calls: list[str] = []
+
+        async def _missing_detail(board_ref, card_id):
+            missing_calls.append(card_id)
+            return None
+
+        monkeypatch.setattr(catalog, "load_card_detail", _missing_detail)
+
+        # 1. Missing card on `e` -> warning toast + refresh, no CardEditorModal.
+        selected = screen._selected_card()
+        assert selected is not None
+        screen._replace_card_in_snapshots(replace(selected, details_loaded=False))
+        await pilot.press("e")
+        await _wait_for_board(screen, pilot)
+        assert not isinstance(app.screen, CardEditorModal)
+        assert isinstance(app.screen, KanbanBoardScreen)
+        assert selected.id in missing_calls
+        for _ in range(20):
+            if app.screen.query(Toast):
+                break
+            await pilot.pause(0.05)
+        toasts = [str(t.render()) for t in app.screen.query(Toast)]
+        assert any("no longer available" in t for t in toasts)
+
+        # 2. Missing card on `x` -> warning toast + refresh, no ChecklistModal.
+        selected = screen._selected_card()
+        assert selected is not None
+        screen._replace_card_in_snapshots(replace(selected, details_loaded=False))
+        await pilot.press("x")
+        await _wait_for_board(screen, pilot)
+        assert not isinstance(app.screen, ChecklistModal)
+        assert isinstance(app.screen, KanbanBoardScreen)
+
+        # 3. Fingerprint read failure on `e` -> literal error toast + refresh, no CardEditorModal.
+        monkeypatch.setattr(catalog, "load_card_detail", orig_load_detail)
+        board_ref = screen._current_board_ref()
+        assert board_ref is not None
+        adapter = catalog.adapter_for(board_ref)
+
+        def _boom_fingerprint(card_id: str):
+            raise OSError("[IO] disk unreadable [/b]")
+
+        monkeypatch.setattr(adapter, "get_card_fingerprint", _boom_fingerprint)
+        await pilot.press("e")
+        await _wait_for_board(screen, pilot)
+        assert not isinstance(app.screen, CardEditorModal)
+        assert isinstance(app.screen, KanbanBoardScreen)
+        for _ in range(20):
+            toasts = [str(t.render()) for t in app.screen.query(Toast)]
+            if any("[IO] disk unreadable [/b]" in t for t in toasts):
+                break
+            await pilot.pause(0.05)
+        assert any("[IO] disk unreadable [/b]" in t for t in toasts)
+
+
+
