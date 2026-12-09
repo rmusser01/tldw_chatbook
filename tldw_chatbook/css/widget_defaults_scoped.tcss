@@ -950,14 +950,40 @@ KanbanBoardScreen #kanban-board-header {
 KanbanBoardScreen #kanban-board-title {
     width: auto;
     padding: 0 1 0 0;
+    text-style: bold;
 }
 KanbanBoardScreen #kanban-board-meta {
     width: 1fr;
     color: $text-muted;
 }
+KanbanBoardScreen #kanban-board-warnings {
+    width: auto;
+    color: $text-warning;
+    padding: 0 0 0 1;
+}
+KanbanBoardScreen #kanban-filter-bar {
+    height: auto;
+    min-height: 3;
+    padding: 0 1;
+}
 KanbanBoardScreen #kanban-filter-text {
+    width: 1fr;
     height: auto;
     min-height: 0;
+    margin: 0 1 0 0;
+}
+KanbanBoardScreen #kanban-filter-priority {
+    width: 16;
+    margin: 0 1 0 0;
+}
+KanbanBoardScreen #kanban-filter-label {
+    width: 16;
+    margin: 0 1 0 0;
+}
+KanbanBoardScreen #kanban-filter-bar Button {
+    width: auto;
+    min-width: 6;
+    margin: 0 0 0 1;
 }
 KanbanBoardScreen #kanban-board-columns {
     height: 1fr;
@@ -977,6 +1003,7 @@ KanbanBoardScreen .kanban-board-column {
 }
 KanbanBoardScreen .kanban-column-title {
     padding: 0 0 1 0;
+    text-style: bold;
 }
 KanbanBoardScreen .kanban-empty-column {
     color: $text-muted;
@@ -989,11 +1016,18 @@ KanbanBoardScreen .kanban-card {
 KanbanBoardScreen .kanban-card.selected {
     border: heavy $primary;
 }
+KanbanBoardScreen .kanban-show-more {
+    width: 100%;
+    margin: 0 0 1 0;
+}
 KanbanBoardScreen #kanban-card-inspector {
     height: 10;
     min-height: 3;
     border: round $tldw-boundary;
     padding: 0 1;
+}
+KanbanBoardScreen .kanban-hidden {
+    display: none;
 }
 
 /* ===== WIDGET: MainNavigationBar (UI/Navigation/main_navigation.py) ===== */
