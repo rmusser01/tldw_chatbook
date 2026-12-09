@@ -91,3 +91,19 @@ in-memory/custom owners retain their original close-error compatibility.
   `TRUNCATE` checkpoint, which could wait out the 15 s `busy_timeout` on
   another writer's lock.
 - The disposed Console runtime is retained on `app.retired_console_runtime`.
+
+## Amendment — 2026-12-09 (TASK-45340)
+
+- **Quit keeps its bounded grace for fleet-wake AgentRuns calls.** A wake
+  delivery, settlement, progress intake or review admission still inside an
+  AgentRuns call when Console disposal's grace runs out is abandoned, not
+  awaited. The AgentRuns refusal names each such call:
+  `sqlite_retirement_incomplete:AgentRuns (fleet-wake <path> conversation=<id>
+  attempt=<id>)`, ids only where known. Those ids are the only addition to the
+  owner categories; no path, SQL body or message content.
+- **Retirement fence.** Just before AgentRuns retires, disposal closes the
+  fleet-wake coordinator for AgentRuns work: no new call starts there. An
+  attempt this leaves unsettled is the next start's `recover()`'s, which marks
+  it `review_required` and pauses its chain for review (`interrupted_work`).
+  A coordinator call still running after the retirement also makes it
+  incomplete, since it would reopen a handle.

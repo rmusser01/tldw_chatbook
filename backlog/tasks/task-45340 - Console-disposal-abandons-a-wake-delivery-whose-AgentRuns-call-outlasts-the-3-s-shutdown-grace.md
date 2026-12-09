@@ -2,10 +2,13 @@
 id: TASK-45340
 title: Console disposal abandons a wake delivery whose AgentRuns call outlasts the
   3 s shutdown grace
-status: To Do
+status: Done
+assignee:
+- '@claude'
 created_date: 2026-12-06 20:57
 labels:
 - follow-up
+updated_date: 2026-12-09 22:25
 ---
 
 ## Description
@@ -18,15 +21,49 @@ The same grace has a second effect. A delivery's settlement (TASK-44744) is join
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 When a cancelled wake delivery's AgentRuns call outlasts the shutdown grace, quit either retires AgentRuns after that call ends or reports the abandoned call with its owner named
-- [ ] #2 A test holds a delivery's AgentRuns call past the grace and pins the chosen behaviour
-- [ ] #3 No AgentRuns call that a wake delivery's settlement starts begins after disposal has retired AgentRuns, and a test pins it
+- [x] #1 When a cancelled wake delivery's AgentRuns call outlasts the shutdown grace, quit either retires AgentRuns after that call ends or reports the abandoned call with its owner named
+- [x] #2 A test holds a delivery's AgentRuns call past the grace and pins the chosen behaviour
+- [x] #3 No AgentRuns call that a wake delivery's settlement starts begins after disposal has retired AgentRuns, and a test pins it
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Coordinator ruling (2026-12-09): criterion #1 is met by reporting, not by waiting; quit keeps its bounded grace. Criterion #3 is met by a retirement fence; an attempt the fence leaves unsettled is left for the next start's recover().
+
+1. Tests first (Tests/Chat/test_console_fleet_wake.py, beside TASK-44744's tests):
+   a. A delivery held inside its AgentRuns read past a short dispose grace: dispose refuses AgentRuns retirement and the SqliteRetirementIncomplete message names the owner (fleet-wake delivery, its conversation id).
+   b. A cancelled delivery's settlement held inside read_attempt past the grace: the refusal names the settlement with its conversation and attempt ids; once the read is released the settlement starts no further AgentRuns call (snapshot, complete_wake, abort_wake, pause); a fresh coordinator's recover() then picks the attempt up, and the test pins the state it lands in.
+   Record both reds on unchanged code.
+2. ConsoleFleetWakeCoordinator gets one AgentRuns call seam: it checks a "closed for AgentRuns" mark and registers the call's owner (path, conversation id, attempt id where there is one) under the registry lock, then runs run_owned_db_call_to_end and unregisters. Once the mark is set it raises instead of starting the call. Every AgentRuns call the coordinator starts goes through it: delivery (rows, progress sources, claim, its pauses, the deadline check, acceptance), settlement (_finish_attempt and its pauses), intake, mount seed, and review admission (console_review_delivery). recover() is left as it is: disposal joins it before the mark is set, and it checks _disposed before each call.
+3. ConsoleRuntime._dispose_owned marks the coordinator closed just before retire_agent_runs_db; if retirement is refused, or a coordinator call is still running after it, the SqliteRetirementIncomplete message appends each such call's owner. The message keeps its existing prefix and names ids only, never content.
+4. A settlement the mark stops returns without pausing (the attempt is left for recover()); the deadline watcher returns quietly instead of stopping the session.
+5. Green; repeat the new tests; covering tests; update the SqliteRetirementIncomplete docstring and ADR-225 with the extended report.
+<!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Summary: quit keeps its bounded grace. An AgentRuns call a fleet-wake path is still inside when the grace runs out is abandoned, and the AgentRuns retirement refusal now names it: `sqlite_retirement_incomplete:AgentRuns (fleet-wake <path> conversation=<id> attempt=<id>)`. Just before AgentRuns retires, disposal closes the coordinator for AgentRuns work, so a settlement (or any other coordinator path) starts no further call; the attempt it leaves unsettled is the next start's recover()'s.
 
+Decisions (coordinator ruling, 2026-12-09): criterion #1 is met by reporting, not by waiting without a bound. Criterion #3 is met by a retirement fence.
+
+Changes:
+- Chat/console_fleet_wake.py: one seam, _agent_runs_call(path, conversation_id, attempt_id, database, operation, ...). Under the registry lock it refuses with the new AgentRunsClosed once close_agent_runs() has run, else registers the owner; it then runs run_owned_db_call_to_end and unregisters. agent_runs_calls() formats the owners still running (ids only, never content). Every AgentRuns call the coordinator starts goes through it, labelled by path: delivery (rows, progress sources, claim, its pauses, the deadline check, acceptance and the Ask-trigger pause, which run inside the delivery's turn), settlement (_finish_attempt and its pauses), intake, mount seed. _pause takes path and attempt_id keywords. The intake's label is its owner chat's conversation (resolved before its read, for the label only).
+- Chat/console_review_delivery.py: the review admission's AgentRuns read and its two pauses go through the seam as "review admission".
+- Chat/console_runtime.py: _dispose_owned calls close_agent_runs() right before retire_agent_runs_db. If retirement is refused, or a coordinator call is still registered after it (one that would reopen a handle), retirement is incomplete and the message appends each such owner. With no owner the message is unchanged, so its existing pins hold.
+- The deadline watcher returns on AgentRunsClosed instead of treating it as a failure; otherwise the fence would make it signal a Stop at quit. A fenced settlement keeps the existing failure path (in-memory pause, unseen-completion mark); only its AgentRuns write is skipped.
+- recover() is left on bare run_owned_db_call: disposal joins it (drain_recovery, unbounded) before the mark is set, and it checks _disposed, which is set earlier, before each call. Tests/Performance/test_console_fleet_recovery_shutdown.py pins its exact call shape.
+- DB/base_db.py: SqliteRetirementIncomplete's docstring states the new owner ids. backlog/decisions/225: dated amendment.
+- Tests/Architecture/test_module_size_ratchet.py: console_runtime.py 7214 -> 7223 (measured).
+- Tests/Chat/test_console_fleet_wake.py: test_a_delivery_read_past_the_grace_is_named_in_the_retirement_refusal (holds pending_progress_sources until retirement was tried, dispose(timeout_seconds=0.2); pins the exact refusal) and test_a_settlement_past_the_grace_starts_no_agent_runs_call_after_retirement (an accepted wake whose turn is in flight; the cancelled delivery's settlement is held in read_attempt past the grace; pins the refusal naming settlement + conversation + attempt, records snapshot/complete_wake/abort_wake/pause calls after retirement and requires none, then runs a fresh coordinator's recover()).
+
+Recovery state (pinned): the unsettled attempt goes from accepted to review_required; its chain to review_required with pause_reason interrupted_work; the new coordinator's pause_reason for the conversation is interrupted_work; the child result stays undelivered (wake_delivered_at None), so nothing is replayed or lost. That is the same chain state the old settlement wrote for a cancelled turn (a review pause with interrupted_work); no new recovery state.
+
+Evidence (2026-12-09, branch arch/fu-wake-dispose2 on dev bc2e80aa78, after TASK-45341's commit):
+- Red on the code before this change: (a) AssertionError: assert 'sqlite_retir...ete:AgentRuns' == 'sqlite_retir...58e4bcb3ebdf)'; (b) AssertionError: the settlement started AgentRuns calls after retirement, assert ['snapshot', 'pause'] == [].
+- Negative control, fence only (close_agent_runs made a no-op, owner report kept): (b) red with ['snapshot', 'pause']. Restored.
+- Green, then 10/10 serial runs of both new tests. Covering set (the 13 files of TASK-45341's run plus Tests/Agents/test_code_review_boundary_ledger.py, test_console_code_review_continuation, test_console_code_review_authority, test_console_receipt_bootstrap, test_console_agent_sqlite_ownership, Tests/Architecture/test_module_size_ratchet.py; -n 4 --dist loadfile): 583 passed, 1 failed: Tests/Chat/test_automatic_wake_scheduling.py::test_waiting_conversation_precedes_a_busy_producers_next_wake (assert accepted[waiting_child] < accepted[hot_child]). It passes 5/5 alone; under 4 concurrent loops of 5 runs it failed 5 of 40 on the branch and 6 of 40 on a dev-only worktree at bc2e80aa78, on the same assertion: a load-sensitive acceptance-order check on dev, not this change.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

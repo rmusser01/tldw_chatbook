@@ -6957,7 +6957,13 @@ class ConsoleRuntime:
         from ..DB.base_db import SqliteRetirementIncomplete
         from .console_activity_receipts import retire_agent_runs_db
 
-        receipt_retirement_incomplete = not await retire_agent_runs_db(runs_db)
+        # TASK-45340: wake work starts no AgentRuns call from here on; one past
+        # the grace is abandoned, not awaited, and the refusal names its owner.
+        if _recovery_owner is not None:
+            _recovery_owner.close_agent_runs()
+        retired = await retire_agent_runs_db(runs_db)
+        abandoned = () if _recovery_owner is None else _recovery_owner.agent_runs_calls()
+        receipt_retirement_incomplete = not retired or bool(abandoned)
 
         async def dispose_scratch() -> None:
             try:
@@ -7027,7 +7033,10 @@ class ConsoleRuntime:
         ):
             raise asyncio.CancelledError
         if receipt_retirement_incomplete:
-            raise SqliteRetirementIncomplete("sqlite_retirement_incomplete:AgentRuns")
+            raise SqliteRetirementIncomplete(
+                "sqlite_retirement_incomplete:AgentRuns"
+                + "".join(f" ({owner})" for owner in abandoned)
+            )
 
 
 def _attach(app: Any, runtime: ConsoleRuntime | None) -> None:
