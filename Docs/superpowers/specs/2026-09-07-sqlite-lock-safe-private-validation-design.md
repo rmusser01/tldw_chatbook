@@ -69,6 +69,15 @@ but does not establish every historical crash's precise interleaving.
 
 ## 1. Operation-owned helper boundary
 
+> **Amended 2026-11-29 (TASK-43480, owner-approved; ADR-125's note of that
+> date).** An ordinary preparation batch is now answered by one helper that
+> the app process owns and reuses, which runs the whole batch for every
+> request and keeps nothing between requests. "A fresh exec'd helper" still
+> holds for a retained proof lease, a source pin, a paused profile and every
+> fallback. Sections 1 and 2 otherwise stand; where they say "one preparation
+> batch" per helper, "at most eight helpers" or "not a ... daemon or pool",
+> read them with that note.
+
 Use a fresh exec'd helper for one private-file preparation batch or one retained
 proof lease. The parent never opens, duplicates or receives original database or
 sidecar file descriptors for these checks. Closing the helper's descriptors

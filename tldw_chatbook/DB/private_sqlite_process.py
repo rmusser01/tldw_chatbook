@@ -21,9 +21,12 @@ from pathlib import Path
 from typing import Self
 
 from tldw_chatbook.DB.private_sqlite_protocol import (
+    MAX_SEQUENCE,
     PrepareRequest,
     PrepareResult,
     ProtocolError,
+    SEQUENCE_FIELD,
+    SHARED_OPERATION,
     encode_frame,
     is_tts_authority_refusal,
     read_frame_from,
@@ -415,6 +418,38 @@ class HelperLease:
                 raise normalized from None
             raise
 
+    @classmethod
+    def prepared(
+        cls,
+        request: PrepareRequest,
+        *,
+        reservation: HelperReservation,
+        deadline: OperationDeadline,
+    ) -> HelperLease | _SharedAnswer:
+        """Answer one ordinary preparation and return what the caller closes.
+
+        The shared helper answers where it may (``SharedPrepareHelper``). Where
+        it may not, or it ended without answering, this is ``start`` exactly as
+        before: a helper of the operation's own, closed by the caller.
+        """
+        reservation._check_owner()
+        shared = SHARED_PREPARE_HELPER
+        if shared.usable():
+            # One five-second phase for the shared attempt and, should it hand
+            # the call back, the helper started instead: never two in a row.
+            deadline = OperationDeadline(
+                time.monotonic()
+                + min(deadline.remaining(5.0), reservation._deadline.remaining(5.0))
+            )
+            response = shared.prepare(request, deadline=deadline)
+            if response is not None:
+                return _SharedAnswer(response)
+        else:
+            shared.retire_unusable()
+        return cls.start(
+            request, operation="prepare", reservation=reservation, deadline=deadline
+        )
+
     @property
     def initial_response(self) -> dict[str, object]:
         """Defensive closed metadata projection, including private refusals."""
@@ -620,5 +655,550 @@ class HelperLease:
             raise HelperCleanupError()
 
 
+# --- The shared preparation helper (ADR-125, 2026-11-29 amendment) -----------
+#
+# Off Windows every new private SQLite connection started its own helper for
+# one ``prepare`` batch: about 27 ms of waiting for the child's interpreter,
+# 77 to 80 times in one Console turn (TASK-43480). One helper now answers each
+# ordinary ``prepare`` over its private pipes, one request at a time. Every
+# request still runs the whole batch against the files as they then are; the
+# helper keeps nothing from one request to the next, and no database
+# descriptor enters this process. Source pins and TTS proofs, which hold
+# descriptors on purpose, keep helpers of their own.
+
+#: The real constructor. A test that replaces ``subprocess.Popen`` observes
+#: every spawn: no shared helper is started or used through a replacement.
+_REAL_POPEN = subprocess.Popen
+_STORAGE_ADMISSION = "tldw_chatbook.Backup_Recovery.storage_admission"
+#: Pins whether ordinary preparations use the shared helper: True or False
+#: decides it outright (tests of one rule or the other); None asks ``_sharing``.
+_SHARE_PREPARE_HELPER: bool | None = None
+#: A helper idle this long is replaced before its next request. The helper
+#: ends itself at ``private_sqlite_helper.SHARED_IDLE_SECONDS`` (30 s); this
+#: stays below it so a request is not written to a helper about to leave.
+_SHARED_REUSE_SECONDS = 25.0
+#: After a helper ended on its own or could not be started, connects start
+#: their own helper, as before, for this long before another is shared.
+_SHARED_BACKOFF_SECONDS = 30.0
+
+
+def _sharing() -> bool:
+    """Whether ordinary preparations go to the shared helper in this process.
+
+    On by default on POSIX (Windows prepares in-process and starts no helper).
+    Off under pytest, on the signal ``held_connections._holding`` uses: the
+    suite's helper tests are about one process per preparation, which stays
+    the rule for a paused profile, a source pin, a TTS proof and every
+    fallback. Tests of the shared helper pin ``_SHARE_PREPARE_HELPER``.
+    """
+    pinned = _SHARE_PREPARE_HELPER
+    if pinned is not None:
+        return pinned
+    return os.name == "posix" and "PYTEST_CURRENT_TEST" not in os.environ
+
+
+class _HelperGone(Exception):
+    """The shared helper ended without answering; nothing was decided."""
+
+
+class _SharedAnswer:
+    """The shared helper's reply, in the shape of the lease a caller closes."""
+
+    def __init__(self, response: dict[str, object]) -> None:
+        self._response = response
+
+    @property
+    def initial_response(self) -> dict[str, object]:
+        """A private copy of the validated reply, refusals included."""
+        return copy.deepcopy(self._response)
+
+    def close(self) -> None:
+        """Nothing to close: the helper belongs to the process, not the call."""
+
+
+def _round_trip(
+    child: subprocess.Popen,
+    frame: bytes,
+    operation: str,
+    deadline: OperationDeadline,
+) -> dict[str, object]:
+    """Write one request to a shared helper and read its one reply.
+
+    Bytes that were waiting before the request, or that follow the reply, are
+    a protocol fault: nothing unasked is ever left to be read as an answer.
+
+    Raises:
+        _HelperGone: The helper had ended, or ended before a first reply byte.
+        HelperTimeoutError: The budget ran out.
+        HelperProtocolError: Anything else that is not exactly one valid reply.
+        HelperUnavailableError: The helper reported an internal failure.
+    """
+    try:
+        incoming = child.stdout.fileno()
+        outgoing = child.stdin.fileno()
+        with selectors.DefaultSelector() as selector:
+            # A complete earlier exchange left nothing to read.
+            try:
+                early = os.read(incoming, 1)
+            except BlockingIOError:
+                early = None
+            if early is not None:
+                if early:
+                    raise HelperProtocolError()
+                raise _HelperGone()
+            selector.register(outgoing, selectors.EVENT_WRITE)
+            offset = 0
+            while offset < len(frame):
+                if not selector.select(deadline.remaining(5.0)):
+                    raise HelperTimeoutError()
+                deadline.remaining(5.0)
+                try:
+                    offset += os.write(outgoing, frame[offset:])
+                except BlockingIOError:
+                    continue
+                except BrokenPipeError:
+                    raise _HelperGone() from None
+            selector.unregister(outgoing)
+            selector.register(incoming, selectors.EVENT_READ)
+
+            def read_ready(count: int) -> bytes:
+                while True:
+                    if not selector.select(deadline.remaining(5.0)):
+                        raise HelperTimeoutError()
+                    deadline.remaining(5.0)
+                    try:
+                        return os.read(incoming, count)
+                    except BlockingIOError:
+                        continue
+
+            response = read_frame_from(read_ready)
+            if response is None:
+                raise _HelperGone()
+            # As ``HelperLease._reject_extra_reply``; end-of-file here is a
+            # helper that ended after answering, which the next call finds.
+            try:
+                if os.read(incoming, 1):
+                    raise HelperProtocolError()
+            except BlockingIOError:
+                pass
+    except (OSError, ValueError, ProtocolError):
+        raise HelperProtocolError() from None
+    if response["operation"] != operation or "status" not in response:
+        raise HelperProtocolError()
+    if response["status"] == "protocol_error":
+        raise HelperProtocolError()
+    if response["status"] == "helper_unavailable":
+        raise HelperUnavailableError()
+    if response["status"] == "timeout":
+        raise HelperTimeoutError()
+    return response
+
+
+def _child_running(child: subprocess.Popen) -> bool:
+    """True while ``child`` has not been reaped (treating OSError as still held)."""
+    try:
+        return child.poll() is None
+    except OSError:
+        return True
+
+
+def _settle(child: subprocess.Popen, *, orderly: bool) -> bool:
+    """End and reap one shared helper within about three seconds.
+
+    Only the captured child is signalled. Returns True once it is reaped; a
+    child that is not stays owned by the caller, which asks again later.
+    """
+    primary: BaseException | None = None
+    orderly_deadline = time.monotonic() + 1.0
+    try:
+        if child.poll() is None and orderly:
+            try:
+                _round_trip(
+                    child,
+                    encode_frame({"version": 1, "operation": "close"}),
+                    "close",
+                    OperationDeadline(orderly_deadline),
+                )
+            except (
+                _HelperGone,
+                HelperUnavailableError,
+                HelperProtocolError,
+                HelperTimeoutError,
+            ):
+                pass
+    except OSError:
+        pass
+    except BaseException as exc:
+        primary = exc
+    finally:
+        try:
+            if child.poll() is None:
+                # End-of-file ends a helper that is waiting for its next frame.
+                if child.stdin is not None:
+                    try:
+                        child.stdin.close()
+                    except OSError:
+                        pass
+                eof_wait = max(0.0, orderly_deadline - time.monotonic()) if orderly else 1.0
+                try:
+                    if eof_wait > 0.0:
+                        child.wait(timeout=eof_wait)
+                    elif child.poll() is None:
+                        raise subprocess.TimeoutExpired(child.args, 0.0)
+                except subprocess.TimeoutExpired:
+                    child.terminate()
+                    try:
+                        child.wait(timeout=1.0)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait(timeout=1.0)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        except BaseException as exc:
+            if primary is None:
+                primary = exc
+        for stream in (child.stdin, child.stdout):
+            if stream is None:
+                continue
+            try:
+                stream.close()
+            except OSError:
+                pass
+    if primary is not None:
+        raise primary
+    try:
+        return child.poll() is not None
+    except OSError:
+        return False
+
+
+class SharedPrepareHelper:
+    """One process-owned helper that answers every ordinary ``prepare``.
+
+    What ends it: thirty seconds without a request (the helper's own limit);
+    its parent's death or end-of-file; any reply that is not "ok", any error
+    or timeout (a helper is reused only after a complete, successful
+    exchange); a descriptor found held between requests (the helper's own
+    check); a local pause (``storage_admission._pause_listeners``; while the
+    pause lasts every preparation starts its own helper, as before);
+    interpreter exit; and a ``subprocess.Popen`` a test has replaced.
+
+    What falls back to a helper of the call's own, exactly as before: the
+    states above, a helper that ended without answering, one that could not
+    be started, and a predecessor that is not reaped yet. A timeout or a
+    malformed reply refuses the preparation, as it does for a one-shot
+    helper. No state falls back to checks inside this process.
+
+    One lock serialises the requests and owns every wait on the child, so a
+    single owner reaps it. A forked child drops its copies of the pipes and
+    cannot use the helper, which stays the parent's.
+    """
+
+    def __init__(self) -> None:
+        self._pid = os.getpid()
+        self._lock = threading.Lock()
+        self._child: subprocess.Popen | None = None
+        self._last_used = 0.0
+        self._not_before = 0.0
+        #: Children whose exit is not confirmed. While one exists no other is
+        #: started: at most one shared helper is ever alive.
+        self._unreaped: list[subprocess.Popen] = []
+        self._exit_hook = False
+        self._pause_hook = False
+        #: Number of the last request; each reply must repeat its request's.
+        self._sequence = 0
+        #: Helpers started so far (diagnostics, tests).
+        self.started = 0
+
+    @staticmethod
+    def _command() -> list[str]:
+        return [
+            sys.executable,
+            "-I",
+            "-S",
+            str(Path(__file__).with_name("private_sqlite_helper_entry.py").resolve()),
+        ]
+
+    @property
+    def pid(self) -> int | None:
+        """The live shared helper's pid, or None (diagnostics, tests)."""
+        child = self._child
+        return None if child is None else child.pid
+
+    def usable(self) -> bool:
+        """Whether a preparation may go to the shared helper right now."""
+        if (
+            not _sharing()
+            or os.getpid() != self._pid
+            or subprocess.Popen is not _REAL_POPEN
+        ):
+            return False
+        storage = sys.modules.get(_STORAGE_ADMISSION)
+        return storage is None or storage._pause is None
+
+    def retire_unusable(self) -> None:
+        """Close a helper left from before sharing stopped being allowed."""
+        if self._child is not None:
+            self.retire()
+        elif self._unreaped and os.getpid() == self._pid:
+            if self._lock.acquire(blocking=False):
+                try:
+                    self._unreaped = [
+                        held for held in self._unreaped if _child_running(held)
+                    ]
+                finally:
+                    self._lock.release()
+
+    def prepare(
+        self, request: PrepareRequest, *, deadline: OperationDeadline
+    ) -> dict[str, object] | None:
+        """Run one preparation batch in the shared helper.
+
+        Args:
+            request: The parent-admitted preparation.
+            deadline: The budget for the wait for the helper and the exchange.
+
+        Returns:
+            The validated reply ("ok" or a private-path refusal), or None when
+            the caller must start a helper of its own.
+
+        Raises:
+            HelperTimeoutError: The budget ran out.
+            HelperProtocolError: The request or the reply broke the protocol.
+            HelperUnavailableError: The helper reported an internal failure.
+        """
+        if type(request) is not PrepareRequest:
+            raise HelperProtocolError()
+        payload = {
+            "version": 1,
+            "operation": "prepare",
+            "path": request.path,
+            "writable": request.writable,
+            "create_if_missing": request.create_if_missing,
+            "preserve_source_mode": request.preserve_source_mode,
+        }
+        try:
+            # Include the widest sequence value so adding SEQUENCE_FIELD below
+            # cannot cross MAX_BODY_BYTES and drop a healthy helper.
+            encode_frame({**payload, SEQUENCE_FIELD: MAX_SEQUENCE})
+        except ProtocolError:
+            raise HelperProtocolError() from None
+        budget = deadline.bounded(5.0)
+        if not self._lock.acquire(timeout=budget.remaining(5.0)):
+            raise HelperTimeoutError()
+        try:
+            if not self.usable():
+                # A local pause began while this call waited: retire any live
+                # helper owned by this process and fall back to a one-shot one.
+                if os.getpid() == self._pid and self._child is not None:
+                    self._drop(self._child)
+                return None
+            child = self._current(budget)
+            if child is None:
+                return None
+            budget.remaining(5.0)
+            self._sequence = sequence = self._sequence % MAX_SEQUENCE + 1
+            try:
+                frame = encode_frame({**payload, SEQUENCE_FIELD: sequence})
+            except ProtocolError:
+                raise HelperProtocolError() from None
+            try:
+                response = _round_trip(
+                    child,
+                    frame,
+                    "prepare",
+                    budget,
+                )
+                # The helper repeats the number of the request it answers.
+                if response.pop(SEQUENCE_FIELD, None) != sequence:
+                    raise HelperProtocolError()
+            except _HelperGone:
+                self._drop(child, backoff=True)
+                return None
+            except BaseException:
+                self._drop(child)
+                raise
+            if response["status"] != "ok" or (
+                os.getpid() == self._pid and not self.usable()
+            ):
+                self._drop(child)  # it ends itself after any refusal or pause
+            else:
+                self._last_used = time.monotonic()
+            return response
+        finally:
+            self._lock.release()
+
+    def _current(self, budget: OperationDeadline) -> subprocess.Popen | None:
+        """The helper to ask, started if need be; None means "start your own"."""
+        child = self._child
+        now = time.monotonic()
+        if child is not None and (
+            child.poll() is not None or now - self._last_used >= _SHARED_REUSE_SECONDS
+        ):
+            self._drop(child)
+            child = None
+        if child is not None:
+            if not self._pause_hook:
+                self._install_hooks()
+            return child
+        # A look only: a child that would not die is signalled again by
+        # ``retire``, not on every connect's budget.
+        self._unreaped = [held for held in self._unreaped if _child_running(held)]
+        if self._unreaped or now < self._not_before:
+            return None
+        return self._start(budget)
+
+    def _start(self, budget: OperationDeadline) -> subprocess.Popen | None:
+        """Launch the fixed helper and mark it shared with its first frame."""
+        budget.remaining(5.0)
+        self._install_hooks()
+        child = None
+        try:
+            # Trusted launch-only identity and the platform's launch choice,
+            # both exactly as in ``HelperLease.start`` (TASK-33620.15.55).
+            environment = os.environ.copy()
+            environment["_TLDW_PRIVATE_SQLITE_PARENT_PID"] = str(os.getpid())
+            child = subprocess.Popen(
+                self._command(),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                close_fds=not _SPAWN_WITHOUT_FORK,
+                bufsize=0,
+                env=environment,
+            )
+            self.started += 1
+            os.set_blocking(child.stdin.fileno(), False)
+            os.set_blocking(child.stdout.fileno(), False)
+            opened = _round_trip(
+                child,
+                encode_frame({"version": 1, "operation": SHARED_OPERATION}),
+                SHARED_OPERATION,
+                budget,
+            )
+            if opened["status"] != "ok":
+                raise HelperUnavailableError()
+        except (
+            _HelperGone,
+            OSError,
+            HelperUnavailableError,
+            HelperProtocolError,
+        ):
+            # Nothing was asked of it yet: this call starts its own helper.
+            if child is not None:
+                self._drop(child)
+            self._not_before = time.monotonic() + _SHARED_BACKOFF_SECONDS
+            return None
+        except BaseException:
+            if child is not None:
+                self._drop(child, backoff=True)
+            raise
+        self._child = child
+        self._last_used = time.monotonic()
+        return child
+
+    def _drop(self, child: subprocess.Popen, *, backoff: bool = False) -> None:
+        """Stop using ``child`` and reap it; called with the lock held."""
+        if self._child is child:
+            self._child = None
+        if backoff:
+            self._not_before = time.monotonic() + _SHARED_BACKOFF_SECONDS
+        settled = False
+        try:
+            settled = _settle(child, orderly=False)
+        finally:
+            if not settled and child not in self._unreaped:
+                try:
+                    alive = child.poll() is None
+                except OSError:
+                    alive = True
+                if alive:
+                    self._unreaped.append(child)
+
+    def _install_hooks(self) -> None:
+        """Register what closes the helper: interpreter exit and a local pause.
+
+        Called with the lock held before every start (and on reuse if the
+        pause hook was not yet registered). The pause hook waits for
+        ``storage_admission`` to be loaded; until then ``usable`` still sees a
+        pause and stops sharing.
+        """
+        if not self._exit_hook:
+            import atexit
+
+            atexit.register(self.retire)
+            self._exit_hook = True
+        if not self._pause_hook:
+            storage = sys.modules.get(_STORAGE_ADMISSION)
+            if storage is not None:
+                storage._pause_listeners.append(self.retire)
+                self._pause_hook = True
+
+    def retire(self) -> bool:
+        """Close and reap the helper (local pause, quit, sharing switched off).
+
+        Returns:
+            True when no helper of this owner is left alive or unreaped.
+        """
+        if os.getpid() != self._pid:
+            return True
+        if not self._lock.acquire(timeout=5.0):
+            return False
+        try:
+            child, self._child = self._child, None
+            if child is not None:
+                settled = False
+                try:
+                    settled = _settle(child, orderly=True)
+                finally:
+                    if not settled and child not in self._unreaped:
+                        try:
+                            alive = child.poll() is None
+                        except OSError:
+                            alive = True
+                        if alive:
+                            self._unreaped.append(child)
+            remaining = list(self._unreaped)
+            self._unreaped = []
+            for index, held in enumerate(remaining):
+                settled = False
+                try:
+                    settled = _settle(held, orderly=False)
+                except BaseException:
+                    self._unreaped.extend(remaining[index:])
+                    raise
+                if not settled:
+                    self._unreaped.append(held)
+            return not self._unreaped
+        finally:
+            self._lock.release()
+
+    def _forget_in_forked_child(self) -> None:
+        """After ``fork``: drop this process's copies of the helper's pipes.
+
+        The helper belongs to the parent: it is neither signalled nor waited
+        for here, and the lock (which a thread of the parent may have held at
+        the fork) is replaced, never taken. ``usable`` already refuses in this
+        process, whose pid is not the owner's.
+        """
+        held = [self._child, *self._unreaped]
+        self._child = None
+        self._unreaped = []
+        self._lock = threading.Lock()
+        for child in held:
+            if child is None:
+                continue
+            for stream in (child.stdin, child.stdout):
+                if stream is None:
+                    continue
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+
+
 # Inherited production accounting is refused after fork; exec gets a fresh owner.
 HELPER_ADMISSION = HelperAdmission()
+SHARED_PREPARE_HELPER = SharedPrepareHelper()
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=SHARED_PREPARE_HELPER._forget_in_forked_child)

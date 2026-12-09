@@ -3525,6 +3525,7 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/DB/private_sqlite_helper.py | _PrivatePipe.write | write | 1 | generic_boundary | generic |
 | tldw_chatbook/DB/private_sqlite_helper.py | run | write | 3 | generic_boundary | generic |
 | tldw_chatbook/DB/private_sqlite_process.py | HelperLease._exchange | write | 1 | generic_boundary | generic |
+| tldw_chatbook/DB/private_sqlite_process.py | _round_trip | write | 1 | generic_boundary | generic |
 | tldw_chatbook/DB/store_kernel.py | SQLiteStoreKernel._open_connection | connect_private_sqlite | 1 | generic_boundary | generic |
 | tldw_chatbook/Utils/atomic_file_ops.py | _discard_placeholder | os.unlink | 1 | generic_boundary | generic |
 | tldw_chatbook/Utils/atomic_file_ops.py | _publish_no_clobber | open | 1 | generic_boundary | generic |

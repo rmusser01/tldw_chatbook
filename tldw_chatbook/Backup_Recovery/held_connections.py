@@ -16,7 +16,7 @@ A handle in use is left for the next call, so ``pause.drain()`` still waits
 for it. A handle whose worker thread ended, or whose store object is gone, is
 closed the next time any handle is held. A store's own ``close()`` closes only
 the calling thread's handle, as it always did. POSIX keeps the per-call close:
-its checks are cheap and an open handle pins nothing there.
+an open handle pins nothing there (its connects share one helper, ADR-125).
 """
 
 from __future__ import annotations

@@ -11,6 +11,8 @@ from pathlib import Path
 from tldw_chatbook.DB import private_sqlite_files as files
 from tldw_chatbook.DB.private_sqlite_protocol import (
     PRIVATE_REASONS,
+    SEQUENCE_FIELD,
+    SHARED_OPERATION,
     FileIdentity,
     PrepareRequest,
     PrepareResult,
@@ -24,6 +26,35 @@ from tldw_chatbook.Utils.private_paths import PrivatePathError, PrivatePathStatu
 
 ROUND_TRIP_SECONDS = 5.0
 PARENT_POLL_SECONDS = 1.0
+#: The shared preparation helper (ADR-125, 2026-11-29 amendment) ends itself
+#: after this long without a request. The bound lives in the child: no thread
+#: of the parent has to be alive, or right, for it to hold.
+SHARED_IDLE_SECONDS = 30.0
+
+
+def _descriptor_census() -> frozenset[int] | None:
+    """The descriptors this process holds open, or None where it cannot tell.
+
+    The shared helper compares this after every preparation with what it held
+    before its first one: it must hold nothing but its pipes between requests.
+    """
+    for root in ("/proc/self/fd", "/dev/fd"):
+        try:
+            names = os.listdir(root)
+        except OSError:
+            continue
+        held = set()
+        for name in names:
+            if not name.isdecimal():
+                continue
+            try:
+                os.fstat(int(name))
+            except OSError:
+                continue  # the listing's own descriptor, closed again by now
+            held.add(int(name))
+        if {0, 1} <= held:
+            return frozenset(held)
+    return None
 
 
 class SourcePin:
@@ -115,12 +146,18 @@ class _ParentGone(Exception):
     pass
 
 
+class _IdleExpired(Exception):
+    """The shared helper waited its whole idle limit for a next request."""
+
+
 class _PrivatePipe:
     """Idle parent polling and a single deadline across each frame and reply."""
 
     def __init__(self, parent_pid: int) -> None:
         self.parent_pid = parent_pid
         self.deadline: float | None = None
+        #: Set by the shared helper only: when its wait for a next frame ends.
+        self.idle_until: float | None = None
         os.set_blocking(0, False)
         os.set_blocking(1, False)
 
@@ -133,6 +170,11 @@ class _PrivatePipe:
                 remaining = min(remaining, self.deadline - time.monotonic())
                 if remaining <= 0:
                     raise TimeoutError()
+            elif self.idle_until is not None:
+                # Between frames only: a frame that has begun has a deadline.
+                remaining = min(remaining, self.idle_until - time.monotonic())
+                if remaining <= 0:
+                    raise _IdleExpired()
             readable, writeable, _ = select.select(
                 [] if writable else [fd], [fd] if writable else [], [], remaining
             )
@@ -161,16 +203,27 @@ class _PrivatePipe:
 
 
 def run(parent_pid: int) -> int:
-    """Serve one operation-owned stream; EOF or close always releases its pin."""
+    """Serve one operation-owned stream; EOF or close always releases its pin.
+
+    A stream that opens with ``serve_prepare`` is the process-owned shared
+    helper instead: it answers ``prepare`` until a reply is not "ok", its idle
+    limit passes, its parent is gone, or it finds itself holding a descriptor.
+    """
     if os.getppid() != parent_pid:
         return 0
     pipe = _PrivatePipe(parent_pid)
     source: SourcePin | None = None
     proof = None
     initialized = False
+    # The shared helper: any number of ``prepare`` requests, nothing else, and
+    # no descriptor kept from one to the next (ADR-125, 2026-11-29 amendment).
+    shared = False
+    held_at_start: frozenset[int] | None = None
     try:
         while True:
             pipe.deadline = None
+            if shared:
+                pipe.idle_until = time.monotonic() + SHARED_IDLE_SECONDS
             try:
                 payload = read_frame(pipe)
             except ProtocolError:
@@ -186,6 +239,9 @@ def run(parent_pid: int) -> int:
                 return 0
             operation = payload["operation"]
             response = {"version": 1, "operation": operation}
+            if SEQUENCE_FIELD in payload:
+                # Repeated in whatever is answered, a refusal included.
+                response[SEQUENCE_FIELD] = payload[SEQUENCE_FIELD]
             try:
                 if "status" in payload:
                     raise ProtocolError()
@@ -198,7 +254,19 @@ def run(parent_pid: int) -> int:
                         source = None
                     pipe.write(encode_frame({**response, "status": "ok"}))
                     return 0
-                if operation == "tts_exact_current":
+                if operation == SHARED_OPERATION:
+                    if initialized:
+                        raise ProtocolError()
+                    initialized = True
+                    held_at_start = _descriptor_census()
+                    if held_at_start is None:
+                        # It could not tell what it holds between requests,
+                        # so it does not serve them: the parent starts a
+                        # helper per preparation, as before.
+                        raise RuntimeError("descriptor census unavailable")
+                    shared = True
+                    response.update(status="ok")
+                elif operation == "tts_exact_current":
                     if initialized:
                         raise ProtocolError()
                     initialized = True
@@ -255,8 +323,12 @@ def run(parent_pid: int) -> int:
                     else:
                         response.update(status="ok", identity=identity)
                 elif operation in {"prepare", "pin_source"}:
-                    if initialized:
+                    # Only the shared helper takes a later request, and only
+                    # ``prepare``: a pin would keep descriptors between them.
+                    if initialized and not (shared and operation == "prepare"):
                         raise ProtocolError()
+                    if shared and SEQUENCE_FIELD not in payload:
+                        raise ProtocolError()  # its replies must be attributable
                     initialized = True
                     request = PrepareRequest(
                         **{
@@ -297,7 +369,12 @@ def run(parent_pid: int) -> int:
             )
             if response["status"] != "ok" and not recoverable:
                 return 0
-    except (_ParentGone, BrokenPipeError, TimeoutError):
+            if shared and _descriptor_census() != held_at_start:
+                # That reply stands: its checks ran in full. But this process
+                # is no longer the clean one the next request is owed, so it
+                # ends and the parent starts another.
+                return 0
+    except (_ParentGone, _IdleExpired, BrokenPipeError, TimeoutError):
         return 0
     finally:
         if proof is not None:
