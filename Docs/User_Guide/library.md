@@ -575,8 +575,10 @@ Screen-level keys only — global keys live in the [guide index](index.md).
 Entering a Media, Notes, Prompts, or Skills list (from the rail, or
 returning from its item) focuses the list's first row, so ↑/↓/Enter work
 immediately without tabbing to find it. Entering Conversations from the
-rail focuses its first row too. Escape then reads the surface
-you're on:
+rail focuses its first row too. A Media list that is still loading its first
+page takes the keyboard when the page arrives: its first row, or, if nothing
+else has the keyboard by then, the one button an empty or failed page
+offers. Escape then reads the surface you're on:
 
 - **While a long operation is running** (a Folder files folder change, a
   skill import, an export bundle write) — Escape, the back cue and Ctrl+Q

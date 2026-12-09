@@ -6218,6 +6218,29 @@ terminal can lose a click on a replaced button too: when the repaint falls
 between press and release, or when both arrive while the closing button is still
 in the pointer map.
 
+**Same trap, placeholder-layout variant (TASK-43527, 2026-12-07).**
+`test_a_clicked_pane_grip_keeps_focus_when_a_late_page_has_no_row` failed once
+in CI (run 47894880472) with focus on None after a bare `pilot.click` on the
+Media Library-pane grip. It clicked as soon as the Media entry counted its first
+attempt. The Media shell starts on a zero-width sentinel layout (every pane
+closed, grip at x=2), and that layout is drawn. Its first width measurement
+opens the Library pane, which moves the grip to x=38. A click aimed after that
+layout is applied but before the redraw reads the old cells, and MouseDown lands
+on the Library rail, which takes no focus. Forcing that order failed 4 of 4.
+`Screen._layout_required` stayed False there, so it is no signal. A wait for
+"each pane's region has its applied width, and the grip is under its own
+region" passed on the drawn sentinel when the measured layout came one step
+later, and missed 4 of 4. Also requiring a layout that is not the sentinel hit
+4 of 4 in both forced orders. Naturally, under load, the sentinel and the
+measured layout were the only layouts before the click (16 of 16 runs), and all
+16 hit. A further layout change after the wait still misses (forced, 4 of 4); at
+a fixed size none was seen. Before clicking a control that a pane layout places,
+compare its regions with the layout the product applied, not with each other or
+with a hit test, and exclude the product's placeholder layout, which is drawn
+too. `_media_panes_drawn` in
+`Tests/UI/test_library_rail_switch_keeps_reader_and_note.py` is the worked
+example.
+
 ---
 
 ## A restored bounded reader needs a mount-time request re-kick
