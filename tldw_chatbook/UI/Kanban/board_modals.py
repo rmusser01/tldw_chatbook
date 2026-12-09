@@ -778,12 +778,17 @@ class ColumnManagerModal(
     #kanban-column-manager-dialog {
         width: $ds-size-76;
         max-width: $ds-percent-96;
-        height: $ds-height-auto;
-        max-height: $ds-percent-90;
+        height: $ds-percent-90;
+        max-height: $ds-size-36;
         background: $ds-surface-raised;
         color: $ds-text-primary;
         border: tall $ds-control-edge;
         padding: $ds-space-1 $ds-space-2;
+    }
+    #kanban-column-manager-body {
+        height: $ds-height-fill;
+        min-height: $ds-size-0;
+        scrollbar-gutter: stable;
     }
     #kanban-column-list {
         height: $ds-height-auto;
@@ -829,17 +834,18 @@ class ColumnManagerModal(
                 classes="dialog-title",
                 markup=False,
             )
-            with ListView(id="kanban-column-list"):
-                for list_id, name, card_count in self._columns:
-                    yield _ColumnListItem(list_id, name, card_count)
+            with VerticalScroll(id="kanban-column-manager-body"):
+                with ListView(id="kanban-column-list"):
+                    for list_id, name, card_count in self._columns:
+                        yield _ColumnListItem(list_id, name, card_count)
 
-            with Vertical(classes="form-row"):
-                yield Label("Column name", classes="form-label", markup=False)
-                yield Input(
-                    placeholder="Column name (for Add / Rename)",
-                    id="kanban-column-name-input",
-                    classes="form-input",
-                )
+                with Vertical(classes="form-row"):
+                    yield Label("Column name", classes="form-label", markup=False)
+                    yield Input(
+                        placeholder="Column name (for Add / Rename)",
+                        id="kanban-column-name-input",
+                        classes="form-input",
+                    )
 
             yield Static(
                 "",
@@ -1005,12 +1011,17 @@ class MoveCardModal(SafeModalDismissMixin, ModalScreen[str | None]):
     #kanban-move-card-dialog {
         width: $ds-size-64;
         max-width: $ds-percent-96;
-        height: $ds-height-auto;
-        max-height: $ds-percent-90;
+        height: $ds-percent-90;
+        max-height: $ds-size-28;
         background: $ds-surface-raised;
         color: $ds-text-primary;
         border: tall $ds-control-edge;
         padding: $ds-space-1 $ds-space-2;
+    }
+    #kanban-move-card-body {
+        height: $ds-height-fill;
+        min-height: $ds-size-0;
+        scrollbar-gutter: stable;
     }
     #kanban-move-card-current {
         color: $ds-text-muted;
@@ -1059,17 +1070,18 @@ class MoveCardModal(SafeModalDismissMixin, ModalScreen[str | None]):
                 classes="dialog-title",
                 markup=False,
             )
-            yield Static(
-                f"Current column: {self._current_status}",
-                id="kanban-move-card-current",
-                classes="ds-text-muted",
-                markup=False,
-            )
-            with ListView(id="kanban-move-column-list"):
-                for status in self._statuses:
-                    yield _StatusListItem(
-                        status, is_current=status == self._current_status
-                    )
+            with VerticalScroll(id="kanban-move-card-body"):
+                yield Static(
+                    f"Current column: {self._current_status}",
+                    id="kanban-move-card-current",
+                    classes="ds-text-muted",
+                    markup=False,
+                )
+                with ListView(id="kanban-move-column-list"):
+                    for status in self._statuses:
+                        yield _StatusListItem(
+                            status, is_current=status == self._current_status
+                        )
             with Horizontal(
                 id="kanban-move-card-actions",
                 classes="dialog-buttons button-group button-group-right",
@@ -1154,12 +1166,17 @@ class ChecklistModal(SafeModalDismissMixin, ModalScreen[bool]):
     #kanban-checklist-dialog {
         width: $ds-size-80;
         max-width: $ds-percent-96;
-        height: $ds-height-auto;
-        max-height: $ds-percent-90;
+        height: $ds-percent-90;
+        max-height: $ds-size-36;
         background: $ds-surface-raised;
         color: $ds-text-primary;
         border: tall $ds-control-edge;
         padding: $ds-space-1 $ds-space-2;
+    }
+    #kanban-checklist-body {
+        height: $ds-height-fill;
+        min-height: $ds-size-0;
+        scrollbar-gutter: stable;
     }
     #kanban-checklist-summary,
     #kanban-checklist-empty,
@@ -1250,40 +1267,41 @@ class ChecklistModal(SafeModalDismissMixin, ModalScreen[bool]):
                 classes="dialog-title",
                 markup=False,
             )
-            yield Static(
-                self._summary_text(),
-                id="kanban-checklist-summary",
-                classes="ds-text-muted",
-                markup=False,
-            )
-            if self._read_only:
+            with VerticalScroll(id="kanban-checklist-body"):
                 yield Static(
-                    "Read-only board: checklist items cannot be modified.",
-                    id="kanban-checklist-readonly-note",
+                    self._summary_text(),
+                    id="kanban-checklist-summary",
                     classes="ds-text-muted",
                     markup=False,
                 )
-            with ListView(id="kanban-checklist-list"):
-                for item in self._card.checklists:
-                    yield _ChecklistRowItem(item, show_group=show_group)
-            yield Static(
-                "No checklist items yet.",
-                id="kanban-checklist-empty",
-                classes=empty_classes,
-                markup=False,
-            )
-            if not self._read_only and self._on_add is not None:
-                with Horizontal(id="kanban-checklist-add-row"):
-                    yield Input(
-                        placeholder="Add checklist item",
-                        id="kanban-checklist-add-input",
-                        classes="form-input",
+                if self._read_only:
+                    yield Static(
+                        "Read-only board: checklist items cannot be modified.",
+                        id="kanban-checklist-readonly-note",
+                        classes="ds-text-muted",
+                        markup=False,
                     )
-                    yield Button(
-                        "Add",
-                        id="kanban-checklist-add-button",
-                        variant="primary",
-                    )
+                with ListView(id="kanban-checklist-list"):
+                    for item in self._card.checklists:
+                        yield _ChecklistRowItem(item, show_group=show_group)
+                yield Static(
+                    "No checklist items yet.",
+                    id="kanban-checklist-empty",
+                    classes=empty_classes,
+                    markup=False,
+                )
+                if not self._read_only and self._on_add is not None:
+                    with Horizontal(id="kanban-checklist-add-row"):
+                        yield Input(
+                            placeholder="Add checklist item",
+                            id="kanban-checklist-add-input",
+                            classes="form-input",
+                        )
+                        yield Button(
+                            "Add",
+                            id="kanban-checklist-add-button",
+                            variant="primary",
+                        )
             yield Static(
                 "",
                 id="kanban-checklist-error",

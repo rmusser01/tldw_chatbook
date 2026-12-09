@@ -692,3 +692,82 @@ async def test_modals_compact_viewport_and_error_handling(request) -> None:
         await pilot.pause()
 
     assert err_app.dismissed == [False]
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_list_modals_keep_actions_visible_at_80x24_with_15_items(request) -> None:
+    # 1. ColumnManagerModal with 15 columns on 80x24 keeps primary & secondary buttons visible.
+    many_columns = tuple((i + 1, f"Column {i + 1}", i) for i in range(15))
+    col_modal = ColumnManagerModal(many_columns)
+    col_app = _ModalHostApp(col_modal)
+    async with col_app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        for btn_id in ("#kanban-col-add", "#kanban-col-archive", "#kanban-col-close"):
+            btn = col_modal.query_one(btn_id, Button)
+            assert btn.region.height > 0
+            assert 0 <= btn.region.y and btn.region.y + btn.region.height <= 24
+        await pilot.click("#kanban-col-close")
+        await pilot.pause()
+    assert col_app.dismissed == [None]
+
+    # 2. MoveCardModal with 15 statuses on 80x24 keeps Cancel & Move visible.
+    many_statuses = tuple(f"Stage {i + 1}" for i in range(15))
+    move_modal = MoveCardModal(
+        statuses=many_statuses,
+        current_status="Stage 1",
+        card_title="Compact move test",
+    )
+    move_app = _ModalHostApp(move_modal)
+    async with move_app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        for btn_id in ("#kanban-move-cancel", "#kanban-move-confirm"):
+            btn = move_modal.query_one(btn_id, Button)
+            assert btn.region.height > 0
+            assert 0 <= btn.region.y and btn.region.y + btn.region.height <= 24
+        await pilot.click("#kanban-move-confirm")
+        await pilot.pause()
+    assert move_app.dismissed == ["Stage 2"]
+
+    # 3. ChecklistModal with 15 items on 80x24 keeps Close button visible.
+    many_items = tuple(
+        ChecklistItemView(
+            checklist_id="ac",
+            checklist_name="AC",
+            item_id=str(i + 1),
+            text=f"Checklist item {i + 1}",
+            checked=(i % 2 == 0),
+        )
+        for i in range(15)
+    )
+    many_card = CardView(
+        id="TASK-15",
+        list_id="Doing",
+        title="Long checklist",
+        status="Doing",
+        checklists=many_items,
+        checklist_done=8,
+        checklist_total=15,
+    )
+
+    async def noop_toggle(cid: str, iid: str, checked: bool) -> CardView:
+        return many_card
+
+    async def noop_add(text: str) -> CardView:
+        return many_card
+
+    chk_modal = ChecklistModal(
+        card=many_card,
+        read_only=False,
+        on_toggle=noop_toggle,
+        on_add=noop_add,
+    )
+    chk_app = _ModalHostApp(chk_modal)
+    async with chk_app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        close_btn = chk_modal.query_one("#kanban-checklist-close", Button)
+        assert close_btn.region.height > 0
+        assert 0 <= close_btn.region.y and close_btn.region.y + close_btn.region.height <= 24
+        await pilot.click("#kanban-checklist-close")
+        await pilot.pause()
+    assert chk_app.dismissed == [False]

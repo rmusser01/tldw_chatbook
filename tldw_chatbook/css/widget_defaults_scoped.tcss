@@ -132,12 +132,17 @@ BoardSwitcherModal #kanban-board-switcher-dialog Button:focus {
 ColumnManagerModal #kanban-column-manager-dialog {
     width: 76;
     max-width: 96%;
-    height: auto;
-    max-height: 90%;
+    height: 90%;
+    max-height: 36;
     background: $surface;
     color: $text;
     border: tall $tldw-boundary;
     padding: 1 2;
+}
+ColumnManagerModal #kanban-column-manager-body {
+    height: 1fr;
+    min-height: 0;
+    scrollbar-gutter: stable;
 }
 ColumnManagerModal #kanban-column-list {
     height: auto;
@@ -176,12 +181,17 @@ ColumnManagerModal #kanban-column-manager-dialog Button:focus {
 MoveCardModal #kanban-move-card-dialog {
     width: 64;
     max-width: 96%;
-    height: auto;
-    max-height: 90%;
+    height: 90%;
+    max-height: 28;
     background: $surface;
     color: $text;
     border: tall $tldw-boundary;
     padding: 1 2;
+}
+MoveCardModal #kanban-move-card-body {
+    height: 1fr;
+    min-height: 0;
+    scrollbar-gutter: stable;
 }
 MoveCardModal #kanban-move-card-current {
     color: $text-muted;
@@ -216,12 +226,17 @@ MoveCardModal #kanban-move-card-dialog Button:focus {
 ChecklistModal #kanban-checklist-dialog {
     width: 80;
     max-width: 96%;
-    height: auto;
-    max-height: 90%;
+    height: 90%;
+    max-height: 36;
     background: $surface;
     color: $text;
     border: tall $tldw-boundary;
     padding: 1 2;
+}
+ChecklistModal #kanban-checklist-body {
+    height: 1fr;
+    min-height: 0;
+    scrollbar-gutter: stable;
 }
 ChecklistModal #kanban-checklist-summary,
 ChecklistModal #kanban-checklist-empty,
