@@ -375,6 +375,7 @@ def test_skill_run_child_still_approval_gated(tmp_path):
             system_prompt="s",
             allowed_tools=(
                 "web-research",
+                "web_fetch",
                 "calculator",
                 "get_current_datetime",
                 SPAWN_TOOL_NAME,
