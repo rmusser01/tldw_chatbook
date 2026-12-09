@@ -738,15 +738,11 @@ def clear_closed_chooser_focus(owner: Any, chooser_id: str) -> None:
         set_focus(None)
 
 
-def restore_preserved_media_control(owner: Any, selector: str) -> None:
-    """Restore passive focus onto a rebuilt Media control without firing user selection."""
+def _focus_preserved_media_target(owner: Any, target: Widget) -> None:
+    """Focus one resolved Media target passively without firing user selection."""
     if getattr(owner, "_library_pending_list_entry_focus", False) or getattr(
         getattr(owner, "_media_state", None), "find_focus_pending", False
     ):
-        return
-    try:
-        target = owner.query_one(selector, Widget)
-    except (NoMatches, QueryError):
         return
     if not getattr(target, "focusable", False) or getattr(owner, "focused", None) is target:
         return
@@ -763,3 +759,37 @@ def restore_preserved_media_control(owner: Any, selector: str) -> None:
             and getattr(owner, "_library_notes_programmatic_focus_target", None) is target
         ):
             owner._library_notes_programmatic_focus_target = None
+
+
+def restore_preserved_media_control(owner: Any, selector: str) -> None:
+    """Restore passive focus onto a rebuilt Media control without firing user selection."""
+    if getattr(owner, "_library_pending_list_entry_focus", False) or getattr(
+        getattr(owner, "_media_state", None), "find_focus_pending", False
+    ):
+        return
+    try:
+        target = owner.query_one(selector, Widget)
+    except (NoMatches, QueryError):
+        return
+    _focus_preserved_media_target(owner, target)
+
+
+def restore_preserved_media_row(
+    owner: Any,
+    row_finder: Any,
+    focused_media_id: Any,
+    focus_identity: str | None,
+    preserved_focus: bool,
+) -> None:
+    """Restore focus onto a rebuilt Media row by stable media_id, falling back to selector."""
+    row = row_finder(owner.query(".library-media-row"), focused_media_id)
+    if row is not None:
+        if preserved_focus:
+            _focus_preserved_media_target(owner, row)
+        else:
+            row.focus()
+    elif focus_identity:
+        if preserved_focus:
+            restore_preserved_media_control(owner, focus_identity)
+        else:
+            owner._focus_library_control(focus_identity)

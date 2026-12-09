@@ -575,3 +575,71 @@ async def test_reset_focus_onto_retained_filter_does_not_disarm_pending_entry_fo
             "library-media-filter",
             "library-media-filter-clear",
         }
+
+
+@pytest.mark.parametrize("has_id", [True, False], ids=["with-id", "no-id"])
+@pytest.mark.parametrize("preserved", [True, False], ids=["preserved", "explicit"])
+def test_restore_preserved_media_row_handles_rows_and_fallback(
+    has_id: bool, preserved: bool
+):
+    from types import SimpleNamespace
+    from tldw_chatbook.UI.Library_Modules.library_media_state import (
+        restore_preserved_media_row,
+    )
+
+    focused_calls: list[tuple[object, bool | None]] = []
+    control_calls: list[str] = []
+
+    class _Row:
+        def __init__(self, row_id: str | None) -> None:
+            self.id = row_id
+            self.focusable = True
+
+        def focus(self) -> None:
+            focused_calls.append((self, None))
+
+    row = _Row("library-media-row-1" if has_id else None)
+    fallback = _Row("library-media-row-0")
+
+    class _Owner:
+        def __init__(self) -> None:
+            self.focused = None
+            self._library_pending_list_entry_focus = False
+            self._media_state = SimpleNamespace(find_focus_pending=False)
+            self._library_notes_programmatic_focus_target = None
+
+        def query(self, _selector: str):
+            return [row]
+
+        def query_one(self, selector: str, _cls=None):
+            assert selector == "#library-media-row-0"
+            return fallback
+
+        def set_focus(self, target, *, scroll_visible: bool = True) -> None:
+            assert self._library_notes_programmatic_focus_target is target
+            self.focused = target
+            focused_calls.append((target, scroll_visible))
+
+        def _focus_library_control(self, selector: str) -> None:
+            control_calls.append(selector)
+
+    owner = _Owner()
+    restore_preserved_media_row(
+        owner, lambda rows, _mid: rows[0], "m1", "#library-media-row-0", preserved
+    )
+    if preserved:
+        assert focused_calls == [(row, False)]
+    else:
+        assert focused_calls == [(row, None)]
+
+    focused_calls.clear()
+    control_calls.clear()
+    owner.focused = None
+    restore_preserved_media_row(
+        owner, lambda _rows, _mid: None, "missing", "#library-media-row-0", preserved
+    )
+    if preserved:
+        assert focused_calls == [(fallback, False)]
+        assert control_calls == []
+    else:
+        assert control_calls == ["#library-media-row-0"]

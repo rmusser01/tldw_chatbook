@@ -769,6 +769,7 @@ from .library_media_state import (
     clear_closed_chooser_focus,
     media_state_shim_attr,
     restore_preserved_media_control,
+    restore_preserved_media_row,
 )
 from .screen_constants import (
     _ANALYZE_AUTO_SKIP_REASON,
@@ -7558,16 +7559,10 @@ class LibraryMediaController:
         self._adopt_library_media_highlight(media_state)
         focused = self.focused
         focused_id = getattr(focused, "id", None)
-        pager_selectors = {
-            "#library-media-previous",
-            "#library-media-next",
-            "#library-media-retry",
-        }
+        pager_selectors = {"#library-media-previous", "#library-media-next", "#library-media-retry"}
         pager_focus_ids = {
-            "library-media-previous",
-            "library-media-next",
-            "library-media-retry",
-            "library-media-type-filter",
+            "library-media-previous", "library-media-next",
+            "library-media-retry", "library-media-type-filter",
         }
         pending_receipt = self._library_pending_list_entry_media_return
         exact_pending_return = bool(
@@ -7637,19 +7632,7 @@ class LibraryMediaController:
             then = partial(self._focus_library_media_page_control, focus_identity)
         elif focused_media_id:
             # The row's positional widget ID may name a different record after repaint.
-            def focus_retained_row() -> None:
-                row = _media_row_by_id(self.query(".library-media-row"), focused_media_id)
-                if row is not None:
-                    if preserved_focus and row.id:
-                        restore_preserved_media_control(self, f"#{row.id}")
-                    else:
-                        row.focus()
-                elif preserved_focus:
-                    restore_preserved_media_control(self, focus_identity)
-                else:
-                    self._focus_library_control(focus_identity)
-
-            then = focus_retained_row
+            then = partial(restore_preserved_media_row, self, _media_row_by_id, focused_media_id, focus_identity, preserved_focus)
         elif focus_identity == "#library-media-row-0":
 
             def focus_first_row_or_arm_entry() -> None:
