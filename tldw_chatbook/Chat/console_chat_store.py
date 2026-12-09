@@ -13583,11 +13583,10 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 if not self.is_roleplay_projection_plan_current(plan):
                     return None
                 rebased = self.rebase_roleplay_projection_plan_sync(plan)
-                persistence_task = asyncio.create_task(
-                    asyncio.to_thread(
-                        ConsoleChatStore.persist_roleplay_projection_plan,
-                        rebased,
-                    )
+                from .console_settings_durability import submit_gated_executor_call
+
+                persistence_task = submit_gated_executor_call(
+                    ConsoleChatStore.persist_roleplay_projection_plan, rebased
                 )
                 try:
                     return await asyncio.shield(persistence_task)

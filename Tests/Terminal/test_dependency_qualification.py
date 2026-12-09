@@ -289,19 +289,25 @@ def _load_qualification_module(name: str) -> object:
     module_path = QUALIFICATION_ROOT / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"task22512_{name}", module_path)
     assert spec is not None and spec.loader is not None
-    sys.path.insert(0, str(QUALIFICATION_ROOT))
-    previous = sys.modules.get(spec.name)
-    try:
+    with pytest.MonkeyPatch.context() as imports:
+        imports.syspath_prepend(str(QUALIFICATION_ROOT))
+        if name != "common":
+            # The standalone probes import their sibling by its script name.
+            imports.setitem(sys.modules, "common", _load_qualification_module("common"))
         module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
+        imports.setitem(sys.modules, spec.name, module)
         spec.loader.exec_module(module)
-        return module
-    finally:
-        if previous is None:
-            sys.modules.pop(spec.name, None)
-        else:
-            sys.modules[spec.name] = previous
-        sys.path.remove(str(QUALIFICATION_ROOT))
+    return module
+
+
+def test_qualification_module_ignores_unrelated_cached_common(monkeypatch) -> None:
+    other_common = ModuleType("common")
+    monkeypatch.setitem(sys.modules, "common", other_common)
+
+    probe = _load_qualification_module("pyte_probe")
+
+    assert probe.SCHEMA_VERSION == _load_qualification_module("common").SCHEMA_VERSION
+    assert sys.modules["common"] is other_common
 
 
 def test_qualification_scripts_do_not_import_product_code() -> None:
@@ -2787,13 +2793,14 @@ def test_windows_owned_process_cleanup_uses_signal_ctrl_break_event(
         def close(self) -> None:
             raise AssertionError("graceful console break must not close the Job")
 
-    monkeypatch.setattr(common.os, "name", "nt")
-    monkeypatch.setattr(common.subprocess, "CTRL_BREAK_EVENT", 81, raising=False)
-    monkeypatch.setattr(common.signal, "CTRL_BREAK_EVENT", 82, raising=False)
+    with monkeypatch.context() as mp:
+        mp.setattr(common.os, "name", "nt")
+        mp.setattr(common.subprocess, "CTRL_BREAK_EVENT", 81, raising=False)
+        mp.setattr(common.signal, "CTRL_BREAK_EVENT", 82, raising=False)
 
-    assert common.terminate_owned_group(
-        FakeProcess(), FakeJob(), grace_seconds=0.1
-    ) == (True, False)
+        assert common.terminate_owned_group(
+            FakeProcess(), FakeJob(), grace_seconds=0.1
+        ) == (True, False)
     assert sent == [82]
 
 
@@ -3866,10 +3873,11 @@ def test_windows_full_screen_fixtures_satisfy_their_acceptance_contract(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     module = _load_qualification_module("pyte_probe")
-    monkeypatch.setattr(module.os, "name", "nt")
-    monkeypatch.setattr(module, "_feed", lambda pyte_module, output: None)
+    with monkeypatch.context() as mp:
+        mp.setattr(module.os, "name", "nt")
+        mp.setattr(module, "_feed", lambda pyte_module, output: None)
 
-    passed, facts = module._program_matrix(None)
+        passed, facts = module._program_matrix(None)
 
     assert passed is True
     assert all(facts["class_pass"].values())
@@ -4175,11 +4183,12 @@ def test_current_process_job_check_uses_pointer_width_ctypes_signatures(
     fake_ctypes.byref = lambda value: value
     fake_ctypes.wintypes = fake_wintypes
 
-    monkeypatch.setattr(common.os, "name", "nt")
-    monkeypatch.setitem(sys.modules, "ctypes", fake_ctypes)
-    monkeypatch.setitem(sys.modules, "ctypes.wintypes", fake_wintypes)
+    with monkeypatch.context() as mp:
+        mp.setattr(common.os, "name", "nt")
+        mp.setitem(sys.modules, "ctypes", fake_ctypes)
+        mp.setitem(sys.modules, "ctypes.wintypes", fake_wintypes)
 
-    assert common._current_process_is_in_job() is True
+        assert common._current_process_is_in_job() is True
     assert get_current_process.argtypes == []
     assert get_current_process.restype is fake_wintypes.HANDLE
     assert is_process_in_job.argtypes == [
@@ -4244,9 +4253,10 @@ def test_native_windows_profile_api_declares_all_ctypes_signatures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     common = _load_qualification_module("common")
-    _, _, libraries = _install_fake_windows_api_modules(monkeypatch, common)
+    with monkeypatch.context() as mp:
+        _, _, libraries = _install_fake_windows_api_modules(mp, common)
 
-    common._NativeWindowsProfileApi()
+        common._NativeWindowsProfileApi()
 
     _assert_explicit_ctypes_signatures(
         libraries["advapi32"],
@@ -4310,9 +4320,10 @@ def test_native_windows_registry_api_declares_all_ctypes_signatures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     common = _load_qualification_module("common")
-    _, _, libraries = _install_fake_windows_api_modules(monkeypatch, common)
+    with monkeypatch.context() as mp:
+        _, _, libraries = _install_fake_windows_api_modules(mp, common)
 
-    common._NativeWindowsRegistryApi()
+        common._NativeWindowsRegistryApi()
 
     _assert_explicit_ctypes_signatures(
         libraries["advapi32"],
@@ -4330,16 +4341,17 @@ def test_windows_handle_process_declares_all_ctypes_signatures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     common = _load_qualification_module("common")
-    _, _, libraries = _install_fake_windows_api_modules(monkeypatch, common)
+    with monkeypatch.context() as mp:
+        _, _, libraries = _install_fake_windows_api_modules(mp, common)
 
-    common._WindowsHandleProcess(
-        args=("command.exe",),
-        process_handle=object(),
-        pid=123,
-        stdin=SimpleNamespace(),
-        stdout=SimpleNamespace(),
-        stderr=SimpleNamespace(),
-    )
+        common._WindowsHandleProcess(
+            args=("command.exe",),
+            process_handle=object(),
+            pid=123,
+            stdin=SimpleNamespace(),
+            stdout=SimpleNamespace(),
+            stderr=SimpleNamespace(),
+        )
 
     _assert_explicit_ctypes_signatures(
         libraries["kernel32"],
