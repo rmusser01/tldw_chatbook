@@ -1588,6 +1588,8 @@ MINIMUM_FILES = 3117
 MINIMUM_FILES = 3118
 # TASK-33621.4, TASK-33620.1: enroll 15 Console readiness-copy and emergency-stop tests at the tail.
 MINIMUM_FILES = 3133
+# TASK-33621.79, TASK-40970, TASK-40971: append 6 Console Stop and Library onboarding/rail checks.
+MINIMUM_FILES = 3139
 
 
 def read_census(path: Path) -> list[str]:

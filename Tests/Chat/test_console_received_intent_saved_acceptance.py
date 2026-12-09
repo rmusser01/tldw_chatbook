@@ -56,12 +56,16 @@ async def test_received_draft_publication_obeys_original_save_outcome(
         monkeypatch, store, after_commit=True
     )
     publications = []
+    original_project = runtime._project_received_input
+
+    def observe_publication(record, *, draft_committed=False):
+        publications.append((record.turn_id, draft_committed))
+        return original_project(record, draft_committed=draft_committed)
+
     monkeypatch.setattr(
         runtime,
         "_project_received_input",
-        lambda record, *, draft_committed=False: publications.append(
-            (record.turn_id, draft_committed)
-        ),
+        observe_publication,
     )
     successor = None
     task = None

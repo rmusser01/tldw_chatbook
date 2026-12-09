@@ -470,12 +470,30 @@ class FileNotesService:
             should_cancel=should_cancel,
             on_progress=on_progress,
         )
+        replica = self._replica
+        rowids: dict[str, int | None] = {}
+        version = 0
+        if (
+            observed
+            and self._inspection_refresh_allowed
+            and type(replica) is FileNotesReplica
+        ):
+            try:
+                version, rowids = replica._scan_search_rows(
+                    self.root_key, observed.keys()
+                )
+            except Exception:
+                pass  # The existing per-file write still reports replica failures.
         for relative_path, observed_file in observed.items():
             if should_cancel is not None and should_cancel():
                 raise ScanCancelled()
             try:
                 entry, replica_warning = self._scan_entry(
-                    relative_path, refresh_replica=self._inspection_refresh_allowed
+                    relative_path,
+                    refresh_replica=self._inspection_refresh_allowed,
+                    scan_replica=replica,
+                    scan_version=version,
+                    scan_rowid=rowids.get(relative_path),
                 )
             except (OSError, ValueError):
                 entries.append(_unreadable_entry(observed_file))
@@ -2097,6 +2115,9 @@ class FileNotesService:
         *,
         refresh_replica: bool,
         moved_from: str | None = None,
+        scan_replica: FileNotesReplica | None = None,
+        scan_version: int | None = None,
+        scan_rowid: int | None = None,
     ) -> tuple[FileNoteEntry, str | None]:
         """Read one pinned file; only notes within the editor limit need parsing."""
         path = self._safe_path(relative_path)
@@ -2109,7 +2130,30 @@ class FileNotesService:
                 if moved_from is not None:
                     warning = self._move_opened(moved_from, opened)
                 elif refresh_replica:
-                    warning = self._upsert_opened(opened)
+                    skip_upsert = False
+                    if (
+                        scan_replica is not None
+                        and scan_rowid is not None
+                        and scan_version is not None
+                        and relative_path not in self._pending_replica_moves
+                    ):
+                        decoded_text = _decode_for_replica(opened.raw_bytes)
+                        if decoded_text is not None:
+                            try:
+                                skip_upsert = scan_replica._matches_scanned_file(
+                                    self.root_key,
+                                    relative_path,
+                                    opened.raw_bytes,
+                                    content_hash=opened.content_hash,
+                                    decoded_text=decoded_text,
+                                    mtime_ns=opened.mtime_ns,
+                                    rowid=scan_rowid,
+                                    version=scan_version,
+                                )
+                            except Exception:
+                                pass  # Fall through to the existing repair and warning path.
+                    if not skip_upsert:
+                        warning = self._upsert_opened(opened)
                 return _entry_from_opened(opened), warning
 
             def chunks() -> Iterator[bytes]:

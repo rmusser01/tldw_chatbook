@@ -1037,7 +1037,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-12, rebased onto dev 4b90eb860b: 2555 -> 2554 (dev measures
     # 2467; polish-1b's own +87; same owner decision: expand limits,
     # don't contort code).
-    "tldw_chatbook/UI/Library_Modules/library_notes_sync_controller.py": 2554,
+    # 2026-12-07, TASK-41605 (PR #3610 rebased onto dev): 2554 -> 2568 (+14 for lazy runtime imports).
+    "tldw_chatbook/UI/Library_Modules/library_notes_sync_controller.py": 2568,
     "tldw_chatbook/UI/Library_Modules/library_prompt_browse_controller.py": 281,
     # 2026-09-05, wave-6 task 2 (prompts controller PR, series 2/3): born
     # governed the moment this file existed (task-31203 AC#4's glob-based
