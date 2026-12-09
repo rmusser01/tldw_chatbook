@@ -45,11 +45,6 @@ from tldw_chatbook.emergency_stop import (
     set_emergency_stop,
 )
 
-
-def default_emergency_stop_path() -> Path:
-    """Resolve the stop path via the module so later patches are always honored."""
-    return emergency_stop.default_emergency_stop_path()
-
 #: ``/emergency-stop <word>`` arguments that lift the stop (TASK-26004).
 CLEAR_ARGUMENTS = frozenset({"clear", "off", "resume"})
 

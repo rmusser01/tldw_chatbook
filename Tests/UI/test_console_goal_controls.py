@@ -324,6 +324,7 @@ async def restarted_goal(stores, monkeypatch):
         ChatConversationScopeService,
     )
     from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+    from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
     from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
@@ -345,7 +346,8 @@ async def restarted_goal(stores, monkeypatch):
 
     gateway = ConsoleProviderGateway(chat_api_call_fn=provider)
     gateway.resolve_for_send = old_gateway.resolve_for_send
-    store = ConsoleChatStore(persistence=stores[1])
+    persistence = ChatPersistenceService(stores[1].db, workspace_registry=stores[2])
+    store = ConsoleChatStore(persistence=persistence)
     ordinary = store.create_session(workspace_id="workspace")
     ordinary.draft = "keep ordinary draft"
     bridge = ConsoleAgentBridge(
@@ -368,6 +370,7 @@ async def restarted_goal(stores, monkeypatch):
         agent_bridge=bridge,
         agent_runtime_enabled=True,
     )
+    runtime.set_agent_bridge(bridge)
     co = runtime.ensure_goal_coordinator()
     await co.recover()
     return co, co.service.get(goal.id), runtime, backend, ordinary, calls
