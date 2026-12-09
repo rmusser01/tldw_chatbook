@@ -11,8 +11,8 @@ like ``LocalSkillsService.get_skill``'s response (a ``SkillResponse`` dump --
 adds ``content``, ``supporting_files``, ``bundle_files``, ``version`` -- plus
 the same trust fields).
 
-No Textual/DB/IO imports. The only non-stdlib imports are ``yaml`` (frontmatter
-serialization -- matches the service's own use of it), the static
+No Textual/DB/IO imports. The only non-stdlib imports are the pure
+frontmatter/path helpers from ``tldw_api.skills_schemas``, the static
 ``LocalSkillsService._parse_front_matter`` frontmatter-splitting grammar (a
 pure string function, reused rather than re-implemented so this module can
 never drift from the service's actual parsing behavior), and the
@@ -28,10 +28,15 @@ from dataclasses import replace
 from types import MappingProxyType
 from typing import Any, Literal, Mapping, Sequence, cast
 
-import yaml
-
 from ..Skills_Interop.local_skills_service import LocalSkillsService
 from ..Skills_Interop.skill_trust_models import SkillTrustBlockedError
+from ..tldw_api.skills_schemas import (
+    MAX_SUPPORTING_FILE_BYTES,
+    MAX_SUPPORTING_FILES_COUNT,
+    MAX_SUPPORTING_FILES_TOTAL_BYTES,
+    render_skill_markdown,
+    validate_supporting_file_path,
+)
 from .library_pager_state import LibraryPagerDisplay
 
 # Task 2 spec (skills-200): names a fresh local skill would shadow if it were
@@ -151,6 +156,11 @@ _SHADOWED_BUILTIN_NAMES = frozenset(
         "stop",
         "temp",
         "workspace",
+        "compact",
+        "goal",
+        "omfg",
+        "rules",
+        "workflow",
     )
 )
 
@@ -728,6 +738,67 @@ class SkillEditorState:
     plugin_owned: bool = False
     plugin_installation_id: str | None = None
     plugin_component_id: str | None = None
+    supporting_file_contents: MappingProxyType[str, str] = MappingProxyType({})
+
+
+StarterTemplateKey = Literal["python", "shell", "reference"]
+
+_STARTER_TEMPLATES: dict[StarterTemplateKey, tuple[str, str, str]] = {
+    "python": (
+        "scripts/tool",
+        ".py",
+        (
+            "#!/usr/bin/env python3\n"
+            '"""Helper script for this skill."""\n\n'
+            "import sys\n\n\n"
+            "def main(argv: list[str]) -> int:\n"
+            "    if not argv:\n"
+            '        print("Usage: tool.py [args...]")\n'
+            "        return 0\n"
+            '    print("Args:", " ".join(argv))\n'
+            "    return 0\n\n\n"
+            'if __name__ == "__main__":\n'
+            "    raise SystemExit(main(sys.argv[1:]))\n"
+        ),
+    ),
+    "shell": (
+        "scripts/tool",
+        ".sh",
+        (
+            "#!/bin/sh\n"
+            "set -eu\n\n"
+            "# Helper script for this skill.\n"
+            "printf '%s\\n' \"${*:-}\"\n"
+        ),
+    ),
+    "reference": (
+        "references/guide",
+        ".md",
+        (
+            "# Reference Guide\n\n"
+            "Document background details, conventions, and examples for this skill here.\n"
+        ),
+    ),
+}
+
+
+@dataclass(frozen=True)
+class SkillSupportingFileDraft:
+    """Pure immutable staging draft for a skill's supporting files.
+
+    Attributes:
+        baseline: Text supporting files as loaded from disk/server.
+        staged_contents: Current staged text supporting files.
+        deleted_paths: Baseline paths staged for deletion.
+        binary_files: Read-only binary supporting files in the bundle.
+        selected_path: Currently selected text supporting-file path (or ``""``).
+    """
+
+    baseline: MappingProxyType[str, str]
+    staged_contents: MappingProxyType[str, str]
+    deleted_paths: frozenset[str]
+    binary_files: tuple[SkillEditorSupportingFile, ...]
+    selected_path: str = ""
 
 
 def _text(value: Any) -> str:
@@ -1066,6 +1137,19 @@ def build_skill_editor_state(detail: Mapping[str, Any]) -> SkillEditorState:
     content = _raw_text(detail.get("content"))
     front_matter, body = LocalSkillsService._parse_front_matter(content)
 
+    raw_supporting = detail.get("supporting_files")
+    supporting_file_contents = (
+        MappingProxyType(
+            {
+                key: value
+                for key, value in raw_supporting.items()
+                if isinstance(key, str) and isinstance(value, str)
+            }
+        )
+        if isinstance(raw_supporting, Mapping)
+        else MappingProxyType({})
+    )
+
     bundle_source = detail.get("bundle_files")
     if bundle_source:
         supporting_files = tuple(
@@ -1083,14 +1167,13 @@ def build_skill_editor_state(detail: Mapping[str, Any]) -> SkillEditorState:
             )
         )
     else:
-        supporting_source = detail.get("supporting_files") or {}
         supporting_files = tuple(
             sorted(
                 (
                     SkillEditorSupportingFile(
-                        name=name, size=len(str(text).encode("utf-8"))
+                        name=name, size=_utf8_len(text)
                     )
-                    for name, text in supporting_source.items()
+                    for name, text in supporting_file_contents.items()
                 ),
                 key=lambda row: row.name,
             )
@@ -1136,7 +1219,202 @@ def build_skill_editor_state(detail: Mapping[str, Any]) -> SkillEditorState:
             detail.get("plugin_owned") or detail.get("trust_blocked", False)
         ),
         trust_changed_files=tuple(str(item) for item in changed_files),
+        supporting_file_contents=supporting_file_contents,
     )
+
+
+def _utf8_len(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
+def _bundle_bytes(
+    staged_contents: Mapping[str, str],
+    binary_files: Sequence[SkillEditorSupportingFile],
+) -> int:
+    return sum(_utf8_len(text) for text in staged_contents.values()) + sum(
+        f.size for f in binary_files
+    )
+
+
+def _validate_supporting_content(path: str, content: str) -> int:
+    if not isinstance(content, str):
+        raise ValueError(f"Supporting file {path} content must be text")
+    if "\x00" in content:
+        raise ValueError(f"Supporting file {path} cannot contain NUL bytes")
+    content_bytes = _utf8_len(content)
+    if content_bytes > MAX_SUPPORTING_FILE_BYTES:
+        raise ValueError(f"Supporting file {path} exceeds file size limit")
+    return content_bytes
+
+
+def build_supporting_file_draft(
+    editor_state: SkillEditorState,
+) -> SkillSupportingFileDraft:
+    """Create a clean supporting-file staging draft from ``SkillEditorState``."""
+    return SkillSupportingFileDraft(
+        baseline=editor_state.supporting_file_contents,
+        staged_contents=editor_state.supporting_file_contents,
+        deleted_paths=frozenset(),
+        binary_files=tuple(f for f in editor_state.supporting_files if not f.is_text),
+        selected_path="",
+    )
+
+
+def stage_add_supporting_file(
+    draft: SkillSupportingFileDraft,
+    raw_path: str,
+    content: str,
+) -> SkillSupportingFileDraft:
+    """Validate and stage adding a new (or restoring a deleted) text supporting file."""
+    if not isinstance(raw_path, str):
+        raise ValueError(f"Invalid supporting file path: {raw_path!r}")
+    path = validate_supporting_file_path(raw_path.strip())
+    content_bytes = _validate_supporting_content(path, content)
+
+    lower_path = path.lower()
+    for active_path in draft.staged_contents:
+        if active_path.lower() == lower_path:
+            raise ValueError(
+                f"Supporting file path collides with existing file: {active_path!r} vs {path!r}"
+            )
+    for binary_file in draft.binary_files:
+        if binary_file.name.lower() == lower_path:
+            raise ValueError(
+                f"Supporting file path collides with binary file: {binary_file.name!r} vs {path!r}"
+            )
+    for deleted_path in draft.deleted_paths:
+        if deleted_path != path and deleted_path.lower() == lower_path:
+            raise ValueError(
+                f"Supporting file path collides case-insensitively with deleted file: {deleted_path!r} vs {path!r}"
+            )
+
+    next_count = len(draft.staged_contents) + len(draft.binary_files) + 1
+    if next_count > MAX_SUPPORTING_FILES_COUNT:
+        raise ValueError(
+            f"Too many supporting files ({next_count}); maximum is {MAX_SUPPORTING_FILES_COUNT}"
+        )
+    next_total_bytes = _bundle_bytes(draft.staged_contents, draft.binary_files) + content_bytes
+    if next_total_bytes > MAX_SUPPORTING_FILES_TOTAL_BYTES:
+        raise ValueError("Total supporting files size exceeds bundle limit")
+
+    new_staged = dict(draft.staged_contents)
+    new_staged[path] = content
+    new_deleted = (
+        draft.deleted_paths - {path}
+        if path in draft.deleted_paths
+        else draft.deleted_paths
+    )
+    return replace(
+        draft,
+        staged_contents=MappingProxyType(new_staged),
+        deleted_paths=new_deleted,
+        selected_path=path,
+    )
+
+
+def stage_update_supporting_file(
+    draft: SkillSupportingFileDraft,
+    path: str,
+    content: str,
+) -> SkillSupportingFileDraft:
+    """Update the staged content of an active text supporting file."""
+    if path not in draft.staged_contents:
+        raise ValueError(f"Unknown supporting file: {path!r}")
+    content_bytes = _validate_supporting_content(path, content)
+    other_text_bytes = sum(
+        _utf8_len(text)
+        for existing_path, text in draft.staged_contents.items()
+        if existing_path != path
+    )
+    binary_bytes = sum(f.size for f in draft.binary_files)
+    if other_text_bytes + content_bytes + binary_bytes > MAX_SUPPORTING_FILES_TOTAL_BYTES:
+        raise ValueError("Total supporting files size exceeds bundle limit")
+    new_staged = dict(draft.staged_contents)
+    new_staged[path] = content
+    return replace(draft, staged_contents=MappingProxyType(new_staged))
+
+
+def stage_remove_supporting_file(
+    draft: SkillSupportingFileDraft,
+    path: str,
+) -> SkillSupportingFileDraft:
+    """Remove an active text supporting file from the staging draft."""
+    if path not in draft.staged_contents:
+        raise ValueError(f"Unknown supporting file: {path!r}")
+    old_sorted = sorted(draft.staged_contents.keys())
+    removed_idx = old_sorted.index(path)
+    new_staged = dict(draft.staged_contents)
+    del new_staged[path]
+    new_deleted = (
+        draft.deleted_paths | {path}
+        if path in draft.baseline
+        else draft.deleted_paths
+    )
+    if draft.selected_path == path:
+        remaining_sorted = sorted(new_staged.keys())
+        if remaining_sorted:
+            new_selected = remaining_sorted[min(removed_idx, len(remaining_sorted) - 1)]
+        else:
+            new_selected = ""
+    else:
+        new_selected = draft.selected_path
+    return replace(
+        draft,
+        staged_contents=MappingProxyType(new_staged),
+        deleted_paths=new_deleted,
+        selected_path=new_selected,
+    )
+
+
+def stage_select_supporting_file(
+    draft: SkillSupportingFileDraft,
+    path: str,
+) -> SkillSupportingFileDraft:
+    """Select an active text supporting file (or clear selection with ``""``)."""
+    if path != "" and path not in draft.staged_contents:
+        raise ValueError(f"Unknown supporting file: {path!r}")
+    return replace(draft, selected_path=path)
+
+
+def next_starter_file_path(
+    draft: SkillSupportingFileDraft,
+    template_key: StarterTemplateKey,
+) -> tuple[str, str]:
+    """Return the next non-colliding starter ``(path, body)`` for ``template_key``."""
+    spec = _STARTER_TEMPLATES.get(template_key)
+    if spec is None:
+        raise ValueError(f"Unknown starter template key: {template_key!r}")
+    stem, suffix, body = spec
+    taken_lower = (
+        {p.lower() for p in draft.staged_contents}
+        | {f.name.lower() for f in draft.binary_files}
+        | {p.lower() for p in draft.deleted_paths}
+    )
+    index = 1
+    while True:
+        candidate = f"{stem}{suffix}" if index == 1 else f"{stem}-{index}{suffix}"
+        if candidate.lower() not in taken_lower:
+            return candidate, body
+        index += 1
+
+
+def supporting_file_delta(
+    draft: SkillSupportingFileDraft,
+) -> dict[str, str | None]:
+    """Return the minimal supporting-file delta against ``draft.baseline``."""
+    delta: dict[str, str | None] = {}
+    for path in sorted(draft.staged_contents):
+        content = draft.staged_contents[path]
+        if path not in draft.baseline or draft.baseline[path] != content:
+            delta[path] = content
+    for path in sorted(draft.deleted_paths):
+        delta[path] = None
+    return delta
+
+
+def supporting_file_draft_dirty(draft: SkillSupportingFileDraft) -> bool:
+    """Return ``True`` when the draft has unsaved supporting-file changes."""
+    return bool(supporting_file_delta(draft))
 
 
 def compose_skill_markdown(editor_state: SkillEditorState, *, body: str) -> str:
@@ -1145,9 +1423,9 @@ def compose_skill_markdown(editor_state: SkillEditorState, *, body: str) -> str:
     Emits only the frontmatter keys the editor owns -- ``name``,
     ``description``, ``argument_hint``, ``allowed_tools`` (as a list),
     ``user_invocable``, ``disable_model_invocation``, ``context``, and
-    ``model`` (only when set) -- so this round-trips cleanly through the
-    service's own ``_parse_front_matter``/``_metadata_from_content``
-    parsing without ever emitting a key the service doesn't recognize.
+    ``model`` (only when set) -- delegating to ``render_skill_markdown`` so
+    this round-trips cleanly through the service's own parsing without ever
+    drifting from the shared schema renderer.
 
     Args:
         editor_state: The editor's current display state (supplies every
@@ -1158,19 +1436,17 @@ def compose_skill_markdown(editor_state: SkillEditorState, *, body: str) -> str:
     Returns:
         A full SKILL.md string: ``---\\n<yaml frontmatter>\\n---\\n<body>``.
     """
-    frontmatter: dict[str, Any] = {
-        "name": editor_state.name,
-        "description": editor_state.description,
-        "argument_hint": editor_state.argument_hint,
-        "allowed_tools": _split_csv(editor_state.allowed_tools_csv) or None,
-        "user_invocable": editor_state.user_invocable,
-        "disable_model_invocation": editor_state.disable_model_invocation,
-        "context": editor_state.context,
-    }
-    if editor_state.model:
-        frontmatter["model"] = editor_state.model
-    yaml_text = yaml.safe_dump(frontmatter, sort_keys=False)
-    return f"---\n{yaml_text}---\n{body}"
+    return render_skill_markdown(
+        name=editor_state.name,
+        description=editor_state.description,
+        body=body,
+        argument_hint=editor_state.argument_hint,
+        allowed_tools=_split_csv(editor_state.allowed_tools_csv) or None,
+        user_invocable=editor_state.user_invocable,
+        disable_model_invocation=editor_state.disable_model_invocation,
+        context=editor_state.context,
+        model=editor_state.model,
+    )
 
 
 def classify_skill_save_error(result: Any, message: str, exc: Exception | None) -> str:
