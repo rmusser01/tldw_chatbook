@@ -1587,16 +1587,8 @@ class LibrarySkillsController:
         self._library_skill_scroll_pending = False
         return pending
 
-    def _library_skill_text_fields_match_state(self) -> bool:
-        """True when every live text field equals the editor state's value.
-
-        task-417: a recompose (e.g. the post-create snapshot refresh)
-        remounts the editor's Inputs/TextArea, whose spurious mount-time
-        ``Changed`` events can arrive AFTER any ``call_after_refresh``
-        re-arm -- the armed-flag dance alone cannot win that race. A mount
-        echo always carries the state's own values, so value equality is
-        the reliable spurious-vs-real discriminator.
-        """
+    def _library_skill_scalar_fields_match_state(self) -> bool:
+        """True when every live SKILL.md scalar field equals ``editor_state``."""
         state = self._library_skill_editor_state
         if state is None:
             return False
@@ -1611,9 +1603,6 @@ class LibrarySkillsController:
             raw_model,
             raw_body,
         ) = fields
-        draft = self._library_skill_file_draft
-        if draft is not None and supporting_file_draft_dirty(draft):
-            return False
         return (
             raw_name == (state.name or "")
             and raw_description == (state.description or "")
@@ -1622,6 +1611,21 @@ class LibrarySkillsController:
             and raw_model == (state.model or "")
             and raw_body == (state.body or "")
         )
+
+    def _library_skill_text_fields_match_state(self) -> bool:
+        """True when every live text field equals the editor state's value.
+
+        task-417: a recompose (e.g. the post-create snapshot refresh)
+        remounts the editor's Inputs/TextArea, whose spurious mount-time
+        ``Changed`` events can arrive AFTER any ``call_after_refresh``
+        re-arm -- the armed-flag dance alone cannot win that race. A mount
+        echo always carries the state's own values, so value equality is
+        the reliable spurious-vs-real discriminator.
+        """
+        if not self._library_skill_scalar_fields_match_state():
+            return False
+        draft = self._library_skill_file_draft
+        return draft is None or not supporting_file_draft_dirty(draft)
 
     def _library_skill_on_disk_path(self) -> str:
         """The selected skill's on-disk directory, for remediation copy.
@@ -1653,6 +1657,12 @@ class LibrarySkillsController:
         if not self._library_skill_editor_armed:
             return
         if not force and self._library_skill_text_fields_match_state():
+            return
+        if (
+            not force
+            and self._library_skill_dirty
+            and self._library_skill_scalar_fields_match_state()
+        ):
             return
         self._library_skill_dirty = True
         # task-449: dirty-marking never recomposes, so the Discard button's
@@ -1983,7 +1993,7 @@ class LibrarySkillsController:
         path_input.value = ""
         self._library_skill_file_draft = new_draft
         await self._sync_library_skill_supporting_files_ui(new_draft)
-        self._mark_library_skill_dirty()
+        self._mark_library_skill_dirty(force=True)
         self._focus_library_skill_file_editor()
 
     async def _add_starter_supporting_file(
@@ -2001,7 +2011,7 @@ class LibrarySkillsController:
             return
         self._library_skill_file_draft = new_draft
         await self._sync_library_skill_supporting_files_ui(new_draft)
-        self._mark_library_skill_dirty()
+        self._mark_library_skill_dirty(force=True)
         self._focus_library_skill_file_editor()
 
     async def handle_library_skill_file_new_py(self, event: Button.Pressed) -> None:
@@ -2027,7 +2037,7 @@ class LibrarySkillsController:
             return
         self._library_skill_file_draft = new_draft
         await self._sync_library_skill_supporting_files_ui(new_draft)
-        self._mark_library_skill_dirty()
+        self._mark_library_skill_dirty(force=True)
 
     def handle_library_skill_file_editor_changed(
         self, event: TextArea.Changed
@@ -2059,7 +2069,7 @@ class LibrarySkillsController:
         self._set_library_skill_file_hint(
             describe_supporting_file_runnability(new_draft.selected_path)[1]
         )
-        self._mark_library_skill_dirty()
+        self._mark_library_skill_dirty(force=True)
 
     def _update_library_skill_toggle_buttons(self) -> None:
         """Targeted label update for the user-invocable/disable-model/context
@@ -2453,8 +2463,12 @@ class LibrarySkillsController:
                 else ""
             )
         )
+        defer_create_recompose = bool(is_create and newer_edits)
         self._apply_library_skill_save_success(
-            result, is_create=is_create, preserve_selected_file=selected_file
+            result,
+            is_create=is_create,
+            preserve_selected_file=selected_file,
+            defer_create_recompose=defer_create_recompose,
         )
         if newer_edits and live_draft is not None:
             saved_state = self._library_skill_editor_state
@@ -2499,7 +2513,15 @@ class LibrarySkillsController:
             self._update_library_skill_status_static(
                 "Saved earlier changes. Newer edits are still unsaved."
             )
-        if not is_create and self.is_mounted:
+        if defer_create_recompose and self.is_mounted:
+            self._library_skill_editor_armed = False
+            _sync_library_canvas(
+                self,
+                "skills",
+                then=self._arm_library_skill_editor,
+            )
+            self.call_after_refresh(self._arm_library_skill_editor)
+        elif not is_create and self.is_mounted:
             await self._sync_library_skill_supporting_files_ui(
                 self._library_skill_file_draft,
                 update_editor_text=not newer_file_edits,
@@ -2526,6 +2548,7 @@ class LibrarySkillsController:
         *,
         is_create: bool,
         preserve_selected_file: str = "",
+        defer_create_recompose: bool = False,
     ) -> None:
         """Apply committed detail, trust, warnings and list invalidation.
 
@@ -2583,7 +2606,7 @@ class LibrarySkillsController:
             name=self._read_library_skill_live_name()
         )
         self._render_library_skill_trust_panel()
-        if is_create and self.is_mounted:
+        if is_create and not defer_create_recompose and self.is_mounted:
             # The first durable save changes the editor's structural truth:
             # it gains a real trust panel and saved-clean lifecycle. Replace
             # the canvas once at that commit point, never for display-mode or
@@ -2594,6 +2617,7 @@ class LibrarySkillsController:
                 "skills",
                 then=self._arm_library_skill_editor,
             )
+            self.call_after_refresh(self._arm_library_skill_editor)
         # Task 7: saved content changes the skill's fingerprint, which
         # invalidates any prior standing script grant -- re-check off-thread
         # rather than let a just-invalidated grant keep showing as active.

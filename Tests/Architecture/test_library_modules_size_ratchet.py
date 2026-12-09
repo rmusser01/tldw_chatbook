@@ -866,8 +866,8 @@ _BUDGETS: dict[str, int] = {
     # ran this row, so dev carried the red. 3142 -> 3171.
     # 2026-12-09, ADR-376 Task 3 (Library Skills inline supporting-files authoring):
     # exact measurement after adding supporting-file staging, delta save, in-flight
-    # preservation, and trust-posture-specific post-save CTA copy. 3171 -> 3495.
-    "tldw_chatbook/UI/Library_Modules/library_skills_controller.py": 3495,
+    # preservation (incl. create-mode deferred recompose), and trust-posture CTA copy. 3171 -> 3519.
+    "tldw_chatbook/UI/Library_Modules/library_skills_controller.py": 3519,
 }
 
 #: Loose on purpose (see `test_screen_size_ratchet.py`'s own 200-line

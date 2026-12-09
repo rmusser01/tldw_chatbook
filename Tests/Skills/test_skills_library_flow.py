@@ -362,7 +362,10 @@ async def test_saving_a_trusted_skill_warns_and_requeues_needs_review(tmp_path):
         save.press()
         await pilot.pause()
         status_text = await _wait_for_skill_status(screen, pilot)
-        assert status_text == "Saved."
+        assert (
+            status_text
+            == "Saved — review and approve in the Trust panel below before running."
+        )
 
         context = await service.get_context(mode="local")
         blocked_names = [item["name"] for item in context["blocked_skills"]]
@@ -1092,7 +1095,7 @@ async def test_library_shell_create_skill_save_arrives_needs_review_with_panel_p
 
         status_text = await _wait_for_skill_status(screen, pilot)
         assert status_text == (
-            "Saved. Review trust before using this Skill with the agent."
+            "Saved — review and approve in the Trust panel below before running."
         )
 
         assert screen._skills_state.editor_state.trust_status == "quarantined_added"
