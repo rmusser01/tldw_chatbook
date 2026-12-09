@@ -1204,7 +1204,7 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
     (
         "tldw_chatbook/Widgets/Persona_Widgets/buddy_speech_controls.py",
         "BuddySpeechControls.refresh_state",
-        "self.query_one('#buddy-speech-status', Static)",
+        "status_widget",
     ): (
         "NOT-PER-TICK: equality-gated on `_last_speech_status` "
         "(TASK-35028), so the 0.5 s self-poll with an unchanged queue "
