@@ -183,7 +183,7 @@ class KanbanBoardScreen(BaseAppScreen):
         self.visible_snapshot: BoardSnapshot | None = None
         self.filter_state = FilterState()
         self.selection = SelectionState()
-        self._reselect_card_id: int | None = None
+        self._reselect_card_id: str | None = None
         self._bootstrap_in_flight = False
         #: Column name -> store list id (from the last loaded snapshot).
         self._list_ids_by_status: dict[str, int] = {}
@@ -383,12 +383,13 @@ class KanbanBoardScreen(BaseAppScreen):
 
     # -- selection ----------------------------------------------------------------
 
-    def select_card(self, card_id: int) -> None:
+    def select_card(self, card_id: int | str) -> None:
         if self.visible_snapshot is None:
             return
+        target = str(card_id)
         for status in self.visible_snapshot.statuses:
             for row, card in enumerate(self.visible_snapshot.columns.get(status, ())):
-                if card.id == card_id:
+                if card.id == target:
                     self.selection = SelectionState(
                         card_id=card.id, status=status, row=row
                     )
@@ -490,7 +491,7 @@ class KanbanBoardScreen(BaseAppScreen):
         list_id = self._list_ids_by_status.get(status)
         if list_id is None:
             return
-        self._run_mutation(self._create_card_operation(list_id, title), title)
+        self._run_mutation(self._create_card_operation(list_id, title), None)
 
     async def _create_card_operation(self, list_id: int, title: str) -> None:
         app_owner = self.app_instance
@@ -521,14 +522,16 @@ class KanbanBoardScreen(BaseAppScreen):
             return
         self._run_mutation(self._move_card_operation(card.id, target_list_id), card.id)
 
-    async def _move_card_operation(self, card_id: int, target_list_id: int) -> None:
+    async def _move_card_operation(
+        self, card_id: int | str, target_list_id: int
+    ) -> None:
         app_owner = self.app_instance
         try:
             service = app_owner.local_kanban_service
         except AttributeError:
             service = None
         if service is not None:
-            await service.move_card(card_id, {"target_list_id": target_list_id})
+            await service.move_card(int(card_id), {"target_list_id": target_list_id})
 
     def _bootstrap_first_board(self) -> None:
         """User-initiated (n on an empty store): create the default board.
@@ -573,8 +576,10 @@ class KanbanBoardScreen(BaseAppScreen):
             # bootstrap guard would otherwise stick forever.
             self._bootstrap_in_flight = False
             return
-        if isinstance(reselect_hint, int):
-            self._reselect_card_id = reselect_hint
+        if isinstance(reselect_hint, (int, str)) and not isinstance(
+            reselect_hint, bool
+        ):
+            self._reselect_card_id = str(reselect_hint)
         self.refresh_board()
 
     # -- filter ----------------------------------------------------------------------
@@ -640,11 +645,14 @@ def moved_row_selection(
     return SelectionState(card_id=cards[row].id, status=selection.status, row=row)
 
 
-def _selected_card(snapshot: BoardSnapshot, card_id: int | None) -> CardView | None:
+def _selected_card(
+    snapshot: BoardSnapshot, card_id: int | str | None
+) -> CardView | None:
     if card_id is None:
         return None
+    target = str(card_id)
     for cards in snapshot.columns.values():
         for card in cards:
-            if card.id == card_id:
+            if card.id == target:
                 return card
     return None
