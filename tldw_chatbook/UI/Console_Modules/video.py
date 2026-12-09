@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
+import sys
 import threading
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -1336,14 +1337,36 @@ class ConsoleVideoController:
         # (audio + sync + seek); the OS player remains as the fallback when
         # ffmpeg/ffplay are not installed (with one guidance notice).
         from tldw_chatbook.Media_Playback.player_pipeline import (
+            open_external_ffplay,
             playback_tools_available,
+            probe_file,
         )
 
         tools_ok, guidance = playback_tools_available()
+        prepared_probe = None
+        if tools_ok and sys.platform == "win32":
+            try:
+                prepared_probe = await asyncio.to_thread(probe_file, path)
+                if prepared_probe.has_audio:
+                    # The in-app audio pipe requires POSIX descriptor inheritance.
+                    proc = await open_external_ffplay(path)
+                    wait_fn = getattr(proc, "wait", None)
+                    if callable(wait_fn):
+                        waiters = vars(self).setdefault("_external_ffplay_waiters", set())
+                        task = asyncio.create_task(wait_fn())
+                        waiters.add(task)
+                        task.add_done_callback(waiters.discard)
+                    self.app_instance.notify("Playing video with sound in ffplay.", severity="information")
+                    return
+            except (OSError, RuntimeError, ValueError):
+                tools_ok = False
+                guidance = "Opening this video with the system player."
         if tools_ok:
             from tldw_chatbook.UI.Screens.video_player_screen import VideoPlayerScreen
 
-            self.app_instance.push_screen(VideoPlayerScreen(str(path), title=meta.name))
+            self.app_instance.push_screen(
+                VideoPlayerScreen(str(path), title=meta.name, prepared_probe=prepared_probe)
+            )
             return
         self.app_instance.notify(guidance, severity="information")
         try:

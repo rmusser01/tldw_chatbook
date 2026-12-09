@@ -1071,6 +1071,8 @@ class LifecycleMixin:
         from .Backup_Recovery.storage_admission import unpin_profile_roots
 
         try:
+            writer = vars(self).get("_pane_preference_writer")
+            pane_flush_cancellation = await writer.flush_for_shutdown() if writer else False
             # Settle boot-owned native work before any other owner can advance.
             actor_recovery_cancellation = await self._shutdown_actor_pack_recovery()
             # Do not close Notes or arm forced-exit cleanup while its worker is live.
@@ -1085,7 +1087,8 @@ class LifecycleMixin:
             # step above raised, it still runs, possibly before that stop.
             unpin_profile_roots()
         speech_cleanup_cancellation = (
-            actor_recovery_cancellation
+            pane_flush_cancellation
+            or actor_recovery_cancellation
             or recovery_cleanup_cancellation
             or monitor_cleanup_cancellation
             or speech_cleanup_cancellation

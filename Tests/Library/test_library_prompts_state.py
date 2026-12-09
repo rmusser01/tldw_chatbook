@@ -3141,3 +3141,36 @@ def test_mixin_type_filter_empty_result_is_no_matches_and_scope_restore_keeps_ty
         },
     )
     assert result.status == "no_matches"
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_wire_projection_across_library_and_capability_limits(empty, monkeypatch):
+    from unittest.mock import Mock
+    from tldw_chatbook.Prompt_Management import prompt_artifact_codec
+    from tldw_chatbook.Prompt_Management.prompt_improvement_models import block_definition_payload
+    from tldw_chatbook.Prompt_Management.prompt_artifact_models import BlockArtifactDefinition, PromptLane, PromptBlock
+    from tldw_chatbook.Prompt_Management.prompt_source_capabilities import validate_console_artifact_payload
+    from tldw_chatbook.Widgets.Prompts.prompt_block_editor_state import PromptBlockEditorState
+    from tldw_chatbook.Library.library_prompts_state import prepare_prompt_artifact_save
+
+    project = Mock(wraps=prompt_artifact_codec.block_wire_payload)
+    monkeypatch.setattr(prompt_artifact_codec, "block_wire_payload", project)
+    blocks = () if empty else (
+        PromptBlock("md", "Role", "markdown", "雪"),
+        PromptBlock("xml", "Input", "xml", "λ", "input", "map"),
+    )
+    definition = BlockArtifactDefinition("block_prompt", 2, (PromptLane("system", blocks), PromptLane("user", ())))
+    state = PromptBlockEditorState.from_definition(artifact_type="prompt", definition=definition)
+    draft, payload, _ = prepare_prompt_artifact_save(state, artifact_type="prompt", include_recipe_starter_content=True, request_fields={"name":"Example"})
+    assert project.call_count == 1
+    caps = replace(local_prompt_capabilities(), definition_limit=len(draft.definition_bytes))
+    validated = validate_console_artifact_payload(payload, caps)
+    assert project.call_count == 2
+    assert validated["prompt_definition"] == payload["prompt_definition"]
+    if blocks:
+        wire = validated["prompt_definition"]["lanes"][0]["blocks"]
+        assert [b["id"] for b in wire] == ["md", "xml"]
+        assert "xml_tag" not in wire[0] and wire[1]["mapping_hint"] == "map"
+        assert block_definition_payload(definition)["lanes"][0]["blocks"][0]["xml_tag"] is None
+    with pytest.raises(ValueError, match="UTF-8 bytes"):
+        validate_console_artifact_payload(payload, replace(caps, definition_limit=caps.definition_limit-1))

@@ -27,6 +27,7 @@ from tldw_chatbook.Notes.note_folder_models import FolderPlacementId
 from textual.widgets import Button
 
 
+pytestmark = pytest.mark.bootstrap_profile
 SIZES = ((160, 50), (120, 35), (100, 30), (80, 24))
 
 

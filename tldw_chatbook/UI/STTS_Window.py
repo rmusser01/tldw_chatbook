@@ -632,45 +632,37 @@ class AudioBookGenerationWidget(Widget):
 
         user_id = getattr(self.app, "notes_user_id", None) or "default_user"
 
-        try:
-            notes = await notes_scope_service.list_notes(
-                scope=ScopeType.LOCAL_NOTE,
-                user_id=user_id,
-            )
-        except Exception as e:
-            logger.error(f"Failed to import from notes: {e}")
-            self.app.notify(f"Failed to import notes: {e}", severity="error")
-            return
+        from tldw_chatbook.Widgets.audiobook_source_pager import SOURCE_PAGE_SIZE
 
-        if not notes:
-            self.app.notify("No notes found in database", severity="warning")
-            return
-
-        # `list_notes` already returns full note rows (title + content, not
-        # a preview), so the notes selected in the dialog below can be
-        # combined straight from this same page -- no second per-note fetch
-        # needed.
-        notes_by_id: Dict[str, Dict[str, Any]] = {}
-        dialog_notes: List[Dict[str, Any]] = []
-        for note in notes:
-            note_id = note.get("id")
-            if note_id is None:
-                continue
-            note_id = str(note_id)
-            notes_by_id[note_id] = note
-            dialog_notes.append(
-                {
-                    "note_id": note_id,
-                    "title": note.get("title", ""),
-                    "content": note.get("content", ""),
-                    "created_at": note.get("created_at", "Unknown"),
-                }
-            )
+        async def load_page(query: str, offset: int) -> tuple[list[dict], bool]:
+            if query:
+                page = await notes_scope_service.search_local_notes_page(
+                    user_id=user_id, query=query, limit=SOURCE_PAGE_SIZE, offset=offset
+                )
+                records = page["items"]
+                has_more = offset + len(records) < page["total"]
+            else:
+                records = await notes_scope_service.list_notes(
+                    scope=ScopeType.LOCAL_NOTE,
+                    user_id=user_id,
+                    limit=SOURCE_PAGE_SIZE,
+                    offset=offset,
+                )
+                has_more = len(records) == SOURCE_PAGE_SIZE
+            notes = [
+                dict(note, note_id=note["id"])
+                for note in records
+                if note.get("id") is not None
+            ]
+            return notes, has_more
 
         try:
-            selected_ids = await self.app.push_screen_wait(
-                NoteSelectionDialog(dialog_notes)
-            )
+            notes, has_more = await load_page("", 0)
+            if not notes:
+                self.app.notify("No notes found in database", severity="warning")
+                return
+            dialog = NoteSelectionDialog(notes, load_page=load_page, has_more=has_more)
+            selected_ids = await self.app.push_screen_wait(dialog)
         except Exception as e:
             logger.error(f"Failed to import from notes: {e}")
             self.app.notify(f"Failed to import notes: {e}", severity="error")
@@ -679,9 +671,28 @@ class AudioBookGenerationWidget(Widget):
         if not selected_ids:
             return
 
+        notes_by_id = {note["note_id"]: note for note in dialog.notes}
+        notes_by_id.update(dialog.selected_notes)
         combined_content = []
         for note_id in selected_ids:
-            note = notes_by_id.get(str(note_id))
+            note = notes_by_id.get(note_id)
+            if note and "content" not in note:
+                try:
+                    note = await notes_scope_service.get_note_detail(
+                        scope=ScopeType.LOCAL_NOTE, user_id=user_id, note_id=note_id
+                    )
+                except Exception as error:
+                    self.app.notify(
+                        f"Failed to import note: {error}",
+                        severity="error",
+                        markup=False,
+                    )
+                    return
+                if not note:
+                    self.app.notify(
+                        "A selected note is no longer available.", severity="warning"
+                    )
+                    return
             if note:
                 # Add note title as chapter if it exists
                 if note.get("title"):
@@ -740,45 +751,40 @@ class AudioBookGenerationWidget(Widget):
             )
             return
 
-        try:
+        from tldw_chatbook.Widgets.audiobook_source_pager import SOURCE_PAGE_SIZE
+
+        async def load_page(query: str, offset: int) -> tuple[list[dict], bool]:
             payload = await conversation_service.list_conversations(
                 mode="local",
-                # "all" spans global- and workspace-scoped conversations, so
-                # a Console chat saved inside a workspace session is still
-                # importable here.
                 scope_type="all",
-                limit=100,
-                offset=0,
+                query=query or None,
+                title_only=True,
+                limit=SOURCE_PAGE_SIZE,
+                offset=offset,
             )
-        except Exception as e:
-            logger.error(f"Failed to import from conversation: {e}")
-            self.app.notify(f"Failed to import conversation: {e}", severity="error")
-            return
-
-        items = payload.get("items") if isinstance(payload, dict) else None
-        conversations: List[Dict[str, Any]] = []
-        for item in items or []:
-            conversation_id = item.get("id")
-            if conversation_id is None:
-                continue
-            conversations.append(
+            conversations = [
                 {
-                    "conversation_id": str(conversation_id),
-                    "title": item.get("title", ""),
+                    **item,
+                    "conversation_id": item["id"],
                     "model_name": item.get("runtime_backend") or "Unknown",
-                    "message_count": item.get("message_count", 0),
-                    "created_at": item.get("created_at", "Unknown"),
                     "updated_at": item.get("last_modified", "Unknown"),
                 }
-            )
-
-        if not conversations:
-            self.app.notify("No conversations found in database", severity="warning")
-            return
+                for item in payload.get("items", ())
+                if item.get("id") is not None
+            ]
+            return conversations, bool(payload.get("pagination", {}).get("has_more"))
 
         try:
+            conversations, has_more = await load_page("", 0)
+            if not conversations:
+                self.app.notify(
+                    "No conversations found in database", severity="warning"
+                )
+                return
             selection = await self.app.push_screen_wait(
-                ConversationSelectionDialog(conversations)
+                ConversationSelectionDialog(
+                    conversations, load_page=load_page, has_more=has_more
+                )
             )
         except Exception as e:
             logger.error(f"Failed to import from conversation: {e}")

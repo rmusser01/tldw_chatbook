@@ -2352,6 +2352,24 @@ class NotesScopeService:
             notes=workspace_notes,
         )
 
+    async def search_local_notes_page(
+        self, *, user_id: str, query: str, limit: int, offset: int
+    ) -> dict[str, Any]:
+        """Get one page of local note previews using the Library's literal search."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        self._enforce_policy(self._note_action_id(ScopeType.LOCAL_NOTE, "list"))
+        service = self.local_notes_service
+        user_id = self._require_user_id(user_id)
+        options = dict(query=query, limit=limit, offset=offset)
+        if getattr(
+            getattr(service, "unified_db_template", None), "is_memory_db", False
+        ):
+            return service.search_library_notes(user_id, **options)
+        return await asyncio.to_thread(
+            run_finite_local_worker, service.search_library_notes, user_id, **options
+        )
+
     async def list_notes(
         self,
         *,

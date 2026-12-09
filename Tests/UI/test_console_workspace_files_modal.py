@@ -1183,10 +1183,12 @@ async def test_load_more_merges_unique_entries_without_losing_page_one() -> None
         await modal._publish_directory(
             DirectoryPage(DirectoryStatus.PARTIAL, (first,), continuation_one)
         )
+        first_widget = modal.query_one("#console-workspace-files-entry-0")
         await modal._publish_directory(
             DirectoryPage(DirectoryStatus.PARTIAL, (duplicate, second), continuation_two),
             continuation=continuation_one,
         )
+        assert modal.query_one("#console-workspace-files-entry-0") is first_widget
         await pilot.pause()
         page = modal.state.directory_page
         assert page is not None

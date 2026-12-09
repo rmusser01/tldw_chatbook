@@ -94,9 +94,11 @@ class VideoPlayerScreen(SafeModalDismissMixin, ModalScreen[None]):
         render_mode: RenderMode | None = None,
         seekable: bool = True,
         max_seconds: float | None = None,
+        prepared_probe: PlayerProbe | None = None,
     ) -> None:
         super().__init__()
         self._file_path = file_path
+        self._prepared_probe = prepared_probe
         self._title = title
         self._mode: RenderMode = render_mode or detect_render_mode()
         #: AC4 (streams): a source without range support plays without seek.
@@ -163,7 +165,7 @@ class VideoPlayerScreen(SafeModalDismissMixin, ModalScreen[None]):
         """Probe and start a privately owned pipeline off the UI thread."""
         pipeline: PlayerPipeline | None = None
         try:
-            probe = probe_file(self._file_path)
+            probe = self._prepared_probe or probe_file(self._file_path)
             pipeline = PlayerPipeline(self._file_path, probe)
             run = pipeline.start()
         except Exception as exc:

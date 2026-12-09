@@ -926,6 +926,15 @@ async def test_pager_focus_survives_failure_retry_and_retry_loading_recompose() 
         assert loading.disabled is True
         assert app.focused is loading
 
+        def focus_located_note() -> None:
+            row = canvas.query_one(".library-notes-tree-note-row", Button)
+            app.screen.set_focus(row)
+
+        canvas.queue_after_recompose(focus_located_note)
+        _sync_tree_projection(canvas, idle)
+        await pilot.pause()
+        assert app.focused is canvas.query_one(".library-notes-tree-note-row", Button)
+
 
 def _compact_pager_projection() -> LibraryNotesTreeProjection:
     return LibraryNotesTreeProjection(
