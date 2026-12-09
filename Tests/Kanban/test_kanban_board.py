@@ -597,17 +597,16 @@ async def test_new_card_flow_bootstraps_and_creates_through_the_store(request) -
         assert screen.visible_snapshot is not None
         assert screen.visible_snapshot.statuses == ("To Do", "Doing", "Done")
 
-        # Populated board: n opens the modal focused on the first column.
+        # Populated board: n opens CardEditorModal focused on the first column.
         screen.action_new_card()
         await pilot.pause(0.2)
         # The modal is the current screen now; query through it (an
         # app-level query_one resolves against the default screen).
-        from tldw_chatbook.UI.Kanban.kanban_board_screen import NewCardModal
+        from tldw_chatbook.UI.Kanban.board_modals import CardEditorModal
 
         modal = app.screen
-        assert isinstance(modal, NewCardModal)
-        assert modal.column_name == "To Do"
-        modal.query_one("#kanban-new-card-input", Input).focus()
+        assert isinstance(modal, CardEditorModal)
+        modal.query_one("#kanban-card-title-input", Input).focus()
         await pilot.pause(0.1)
         for character in "Hello":
             await pilot.press(character)
@@ -671,15 +670,22 @@ async def test_real_store_columns_keep_cards_when_names_and_suffixes_collide(tmp
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_new_card_modal_renders_the_column_name_literally(request):
+async def test_card_editor_modal_renders_the_column_name_literally(request):
     from textual.widgets import Static
-    from tldw_chatbook.UI.Kanban.kanban_board_screen import NewCardModal
+    from tldw_chatbook.UI.Kanban.board_modals import CardEditorModal
 
     app = App()
-    async with app.run_test(size=(80, 24)) as pilot:
-        app.push_screen(NewCardModal("[bold]Done[/bold]"))
+    async with app.run_test(size=(100, 32)) as pilot:
+        app.push_screen(
+            CardEditorModal(
+                statuses=("[bold]Done[/bold]",),
+                default_status="[bold]Done[/bold]",
+                capabilities=BoardCapabilities.local_default(),
+                available_priorities=("low", "medium", "high", "urgent"),
+            )
+        )
         await pilot.pause()
-        label = app.screen.query_one("#kanban-new-card-label", Static)
+        label = app.screen.query_one("#kanban-card-editor-title", Static)
         assert label.visual.plain == "New card in [bold]Done[/bold]"
 
 
@@ -687,7 +693,7 @@ async def test_new_card_modal_renders_the_column_name_literally(request):
 @private_profile_test
 async def test_keyboard_bootstrap_and_create_use_real_local_store(request, tmp_path):
     from tldw_chatbook.Kanban_Interop.local_kanban_service import LocalKanbanService
-    from tldw_chatbook.UI.Kanban.kanban_board_screen import NewCardModal
+    from tldw_chatbook.UI.Kanban.board_modals import CardEditorModal
 
     service = LocalKanbanService(db_path=tmp_path / "kanban.db")
 
@@ -710,8 +716,8 @@ async def test_keyboard_bootstrap_and_create_use_real_local_store(request, tmp_p
         assert [column["name"] for column in columns] == ["To Do", "Doing", "Done"]
         await pilot.press("n")
         await pilot.pause()
-        assert isinstance(app.screen, NewCardModal)
-        app.screen.query_one(Input).value = "Real card"
+        assert isinstance(app.screen, CardEditorModal)
+        app.screen.query_one("#kanban-card-title-input", Input).value = "Real card"
         await pilot.press("enter")
         await screen.workers.wait_for_complete()
         await pilot.pause()
@@ -876,3 +882,696 @@ async def test_board_error_notification_renders_runtime_text_literally(
         assert expected in str(toast.render())
         if operation == "mutation":
             assert not screen._bootstrap_in_flight
+
+
+# -- Task 6: Fleshed-out KanbanBoardScreen & Widgets --------------------------
+
+
+def _write_backlog_project(
+    root,
+    *,
+    project_name: str = "Demo Backlog",
+    statuses: tuple[str, ...] = ("To Do", "In Progress", "Done"),
+    tasks: tuple[tuple[str, str, str, dict], ...] = (),
+) -> None:
+    """Create a minimal valid Backlog.md project tree under ``root``."""
+    backlog_dir = root / "backlog"
+    tasks_dir = backlog_dir / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    status_lines = "\n".join(f"  - {status}" for status in statuses)
+    (backlog_dir / "config.yml").write_text(
+        f"project_name: {project_name}\n"
+        f"statuses:\n{status_lines}\n"
+        "default_status: To Do\n"
+        "task_prefix: task\n"
+        "priorities:\n  - high\n  - medium\n  - low\n",
+        encoding="utf-8",
+    )
+    for task_id, title, status, extra in tasks:
+        fm_lines = [
+            "---",
+            f"id: {task_id}",
+            f"title: {title}",
+            f"status: {status}",
+        ]
+        if extra.get("priority"):
+            fm_lines.append(f"priority: {extra['priority']}")
+        if extra.get("labels"):
+            fm_lines.append("labels:")
+            for lbl in extra["labels"]:
+                fm_lines.append(f"  - {lbl}")
+        if extra.get("assignee"):
+            fm_lines.append("assignee:")
+            for who in extra["assignee"]:
+                fm_lines.append(f'  - "{who}"')
+        if extra.get("milestone"):
+            fm_lines.append(f"milestone: {extra['milestone']}")
+        if extra.get("ordinal") is not None:
+            fm_lines.append(f"ordinal: {extra['ordinal']}")
+        fm_lines.append("---")
+        desc = extra.get("description", "")
+        ac_items = extra.get("ac", ())
+        ac_lines = "\n".join(
+            f"- [{'x' if checked else ' '}] #{idx} {text}"
+            for idx, (text, checked) in enumerate(ac_items, start=1)
+        )
+        body = (
+            "\n## Description\n\n"
+            "<!-- SECTION:DESCRIPTION:BEGIN -->\n"
+            + (f"{desc}\n" if desc else "")
+            + "<!-- SECTION:DESCRIPTION:END -->\n\n"
+            "## Acceptance Criteria\n"
+            "<!-- AC:BEGIN -->\n"
+            + (f"{ac_lines}\n" if ac_lines else "")
+            + "<!-- AC:END -->\n"
+        )
+        filename = f"{task_id.lower()} - task.md"
+        (tasks_dir / filename).write_text("\n".join(fm_lines) + body, encoding="utf-8")
+
+
+def _make_catalog(tmp_path, *, local_service=None, backlog_paths: list[str] | None = None):
+    from tldw_chatbook.Kanban_Interop.board_catalog import KanbanBoardCatalog
+
+    cfg: dict[str, dict] = {
+        "kanban": {
+            "backlog_projects": list(backlog_paths or []),
+            "last_board_key": "",
+        }
+    }
+
+    def _save(section: str, key: str, value) -> bool:
+        cfg.setdefault(section, {})[key] = list(value) if isinstance(value, list) else value
+        return True
+
+    catalog = KanbanBoardCatalog(
+        local_service=local_service,
+        app_config_getter=lambda: cfg,
+        config_reader=lambda section: cfg.get(section, {}),
+        config_saver=_save,
+        lock_dir=tmp_path / "locks",
+    )
+    return catalog, cfg
+
+
+class _CatalogKanbanApp(ConsolidatedCSSApp[None]):
+    """Mounts KanbanBoardScreen backed by a real KanbanBoardCatalog."""
+
+    def __init__(self, catalog, *, pre_mount_context: dict | None = None) -> None:
+        super().__init__()
+        self._catalog = catalog
+        self._pre_mount_context = pre_mount_context
+
+    def on_mount(self) -> None:
+        app_instance = _FakeAppInstance()
+        app_instance.kanban_board_catalog = self._catalog
+        screen = KanbanBoardScreen(app_instance)
+        if self._pre_mount_context is not None:
+            screen.apply_navigation_context(self._pre_mount_context)
+        self.push_screen(screen)
+
+
+async def _wait_for_board(screen: KanbanBoardScreen, pilot) -> None:
+    await screen.workers.wait_for_complete()
+    await pilot.pause(0.05)
+    await screen.workers.wait_for_complete()
+    await pilot.pause(0.05)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_switch_between_local_and_backlog_md_boards_and_persist_last_board_key(
+    request, tmp_path
+) -> None:
+    from textual.widgets import ListView, Static
+    from tldw_chatbook.Kanban_Interop.local_kanban_service import LocalKanbanService
+    from tldw_chatbook.UI.Kanban.board_modals import BoardSwitcherModal
+
+    service = LocalKanbanService(db_path=tmp_path / "kanban.db")
+    b = await service.create_board({"name": "Local [bold]One[/bold]", "client_id": "b1"})
+    l1 = await service.create_list(b["id"], {"name": "To Do", "position": 0, "client_id": "l1"})
+    await service.create_card(l1["id"], {"title": "Local card", "client_id": "c1"})
+
+    repo = tmp_path / "demo_repo"
+    _write_backlog_project(
+        repo,
+        project_name="Repo [red]Board[/red]",
+        tasks=(
+            (
+                "TASK-1",
+                "Markdown task",
+                "To Do",
+                {
+                    "priority": "high",
+                    "labels": ["tui"],
+                    "assignee": ["@alice"],
+                    "milestone": "v1",
+                    "description": "Lazy body text from markdown",
+                    "ac": [("First AC item", False), ("Done AC item", True)],
+                },
+            ),
+        ),
+    )
+    # Add one malformed file so BoardHeader displays non-fatal parse_warnings badge.
+    (repo / "backlog" / "tasks" / "task-bad.md").write_text("not frontmatter", encoding="utf-8")
+
+    catalog, cfg = _make_catalog(tmp_path, local_service=service, backlog_paths=[str(repo)])
+    app = _CatalogKanbanApp(catalog)
+    async with app.run_test(size=(120, 34)) as pilot:
+        await pilot.pause(0.1)
+        screen = app.screen
+        assert isinstance(screen, KanbanBoardScreen)
+        await _wait_for_board(screen, pilot)
+
+        assert screen.snapshot is not None
+        assert screen.snapshot.board_name == "Local [bold]One[/bold]"
+        meta_text = str(screen.query_one("#kanban-board-meta", Static).render())
+        assert "Local" in meta_text
+
+        # Press b to open BoardSwitcherModal and pick the Backlog.md board (index 1).
+        await pilot.press("b")
+        await _wait_for_board(screen, pilot)
+        assert isinstance(app.screen, BoardSwitcherModal)
+        app.screen.query_one("#kanban-board-list", ListView).index = 1
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause(0.1)
+        await _wait_for_board(screen, pilot)
+
+        assert isinstance(app.screen, KanbanBoardScreen)
+        assert screen.snapshot is not None
+        assert screen.snapshot.board_ref is not None
+        assert screen.snapshot.board_ref.source_kind == "backlog_md"
+        assert cfg["kanban"]["last_board_key"] == screen.snapshot.board_ref.board_key
+        assert "Backlog.md" in str(screen.query_one("#kanban-board-meta", Static).render())
+        assert "warning" in str(
+            screen.query_one("#kanban-board-warnings", Static).render()
+        ).lower()
+
+        # Lazy detail load populated CardInspector without remounting columns!
+        inspector_text = str(
+            screen.query_one("#kanban-card-inspector-text", Static).render()
+        )
+        assert "Lazy body text from markdown" in inspector_text
+        assert "[ ] First AC item" in inspector_text
+        assert "[x] Done AC item" in inspector_text
+        assert "@alice" in inspector_text
+        assert "v1" in inspector_text
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_card_crud_move_reorder_checklist_archive_delete_and_conflict(
+    request, tmp_path
+) -> None:
+    from textual.widgets import Button, ListView, Static, TextArea
+    from textual.widgets._toast import Toast
+    from tldw_chatbook.Kanban_Interop.local_kanban_service import LocalKanbanService
+    from tldw_chatbook.UI.Kanban.board_modals import (
+        CardEditorModal,
+        ChecklistModal,
+        MoveCardModal,
+    )
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    # --- Part A: Local board CRUD, move (m), reorder (J/K), checklist (x), archive (a), delete (d) ---
+    service = LocalKanbanService(db_path=tmp_path / "local.db")
+    b = await service.create_board({"name": "Work", "client_id": "bw"})
+    todo = await service.create_list(b["id"], {"name": "To Do", "position": 0, "client_id": "lt"})
+    doing = await service.create_list(b["id"], {"name": "Doing", "position": 1, "client_id": "ld"})
+    await service.create_card(todo["id"], {"title": "First", "client_id": "c1"})
+    await service.create_card(todo["id"], {"title": "Second", "client_id": "c2"})
+
+    catalog, _ = _make_catalog(tmp_path, local_service=service)
+    app = _CatalogKanbanApp(catalog)
+    async with app.run_test(size=(120, 34)) as pilot:
+        await pilot.pause(0.1)
+        screen = app.screen
+        await _wait_for_board(screen, pilot)
+
+        # Create a 3rd card via n -> CardEditorModal.
+        await pilot.press("n")
+        await pilot.pause()
+        assert isinstance(app.screen, CardEditorModal)
+        app.screen.query_one("#kanban-card-title-input", Input).value = "Third"
+        await pilot.click("#kanban-card-save")
+        await _wait_for_board(screen, pilot)
+        assert [c.title for c in screen.snapshot.columns["To Do"]] == [
+            "First",
+            "Second",
+            "Third",
+        ]
+
+        # Edit selected card ("Third") via e -> CardEditorModal.
+        await pilot.press("e")
+        await _wait_for_board(screen, pilot)
+        assert isinstance(app.screen, CardEditorModal)
+        app.screen.query_one("#kanban-card-title-input", Input).value = "Third Edited"
+        app.screen.query_one("#kanban-card-description-input", TextArea).text = "Updated desc"
+        await pilot.click("#kanban-card-save")
+        await _wait_for_board(screen, pilot)
+        assert [c.title for c in screen.snapshot.columns["To Do"]] == [
+            "First",
+            "Second",
+            "Third Edited",
+        ]
+
+        # Reorder up with Shift+K (K) then down with Shift+J (J).
+        await pilot.press("K")
+        await _wait_for_board(screen, pilot)
+        assert [c.title for c in screen.snapshot.columns["To Do"]] == [
+            "First",
+            "Third Edited",
+            "Second",
+        ]
+        await pilot.press("J")
+        await _wait_for_board(screen, pilot)
+        assert [c.title for c in screen.snapshot.columns["To Do"]] == [
+            "First",
+            "Second",
+            "Third Edited",
+        ]
+
+        # Checklist modal (x): add item, toggle it, close.
+        await pilot.press("x")
+        await _wait_for_board(screen, pilot)
+        assert isinstance(app.screen, ChecklistModal)
+        app.screen.query_one("#kanban-checklist-add-input", Input).value = "Verify build"
+        await pilot.click("#kanban-checklist-add-button")
+        await pilot.pause(0.1)
+        chk_list = app.screen.query_one("#kanban-checklist-list", ListView)
+        chk_list.focus()
+        chk_list.index = 0
+        await pilot.press("space")
+        await pilot.pause(0.1)
+        await pilot.click("#kanban-checklist-close")
+        await _wait_for_board(screen, pilot)
+        selected = screen._selected_card()
+        assert selected is not None
+        assert selected.checklist_done == 1
+        assert selected.checklist_total == 1
+
+        # Move via m (MoveCardModal) -> default next column is "Doing".
+        await pilot.press("m")
+        await pilot.pause()
+        assert isinstance(app.screen, MoveCardModal)
+        await pilot.press("enter")
+        await _wait_for_board(screen, pilot)
+        assert [c.title for c in screen.snapshot.columns["Doing"]] == ["Third Edited"]
+
+        # Archive via a -> ConfirmationDialog -> confirm.
+        await pilot.press("a")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        await pilot.click("#confirm-button")
+        await _wait_for_board(screen, pilot)
+        assert screen.snapshot.columns["Doing"] == ()
+
+        # Delete via d -> ConfirmationDialog -> confirm.
+        assert screen.selection.card_id is not None
+        before_count = len(screen.snapshot.columns["To Do"])
+        await pilot.press("d")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        await pilot.click("#confirm-button")
+        await _wait_for_board(screen, pilot)
+        assert len(screen.snapshot.columns["To Do"]) == before_count - 1
+
+    # --- Part B: Backlog.md optimistic conflict on e (Edit) ---
+    repo = tmp_path / "conflict_repo"
+    _write_backlog_project(
+        repo,
+        project_name="Conflict Repo",
+        tasks=(("TASK-1", "Original Title", "To Do", {"description": "v1"}),),
+    )
+    md_catalog, _ = _make_catalog(tmp_path, local_service=None, backlog_paths=[str(repo)])
+    md_app = _CatalogKanbanApp(md_catalog)
+    async with md_app.run_test(size=(120, 34), notifications=True) as pilot:
+        await pilot.pause(0.1)
+        screen = md_app.screen
+        await _wait_for_board(screen, pilot)
+
+        await pilot.press("e")
+        await _wait_for_board(screen, pilot)
+        assert isinstance(md_app.screen, CardEditorModal)
+
+        # Simulate external disk modification while editor modal is open.
+        task_file = repo / "backlog" / "tasks" / "task-1 - task.md"
+        task_file.write_text(
+            task_file.read_text(encoding="utf-8").replace(
+                "Original Title", "External Disk Title"
+            )
+            + "\n<!-- extra bytes -->\n",
+            encoding="utf-8",
+        )
+
+        md_app.screen.query_one("#kanban-card-title-input", Input).value = "My Stale Edit"
+        await pilot.click("#kanban-card-save")
+        await _wait_for_board(screen, pilot)
+        for _ in range(20):
+            if md_app.screen.query(Toast):
+                break
+            await pilot.pause(0.05)
+
+        toasts = [str(t.render()) for t in md_app.screen.query(Toast)]
+        assert any("Task changed on disk" in text for text in toasts)
+        # Board reloaded latest version from disk.
+        assert screen.snapshot.columns["To Do"][0].title == "External Disk Title"
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_check_action_guards_for_focus_backlog_md_and_read_only(
+    request,
+) -> None:
+    from textual.widgets import Select
+    from tldw_chatbook.UI.Kanban.board_widgets import CardInspector
+
+    md_rw_snap = BoardSnapshot(
+        board_id=None,
+        board_name="Repo",
+        statuses=("To Do", "Done"),
+        columns={"To Do": (_card("TASK-1", "One"),), "Done": ()},
+        board_ref=BoardRef(
+            board_key="backlog_md:/tmp/r",
+            source_kind="backlog_md",
+            name="Repo",
+            read_only=False,
+            origin="config",
+            project_root="/tmp/r",
+        ),
+        capabilities=BoardCapabilities.backlog_md(read_only=False),
+    )
+    md_ro_snap = replace(
+        md_rw_snap,
+        board_ref=replace(md_rw_snap.board_ref, read_only=True, origin="workspace"),
+        capabilities=BoardCapabilities.backlog_md(read_only=True),
+    )
+    empty_local_snap = BoardSnapshot(
+        board_id=1,
+        board_name="Empty",
+        statuses=("To Do",),
+        columns={"To Do": ()},
+        list_ids={"To Do": 1},
+        capabilities=BoardCapabilities.local_default(),
+    )
+
+    state = {"snap": md_rw_snap}
+
+    async def loader() -> BoardSnapshot:
+        return state["snap"]
+
+    app = _KanbanHarness(loader)
+    async with app.run_test(size=(120, 34)) as pilot:
+        await pilot.pause(0.1)
+        screen = app.query_one(KanbanBoardScreen)
+        await _wait_for_board(screen, pilot)
+
+        # Backlog.md writable: blocks manage_columns (c) and delete_card (d), allows edit/archive/new/reorder.
+        assert screen.check_action("manage_columns", ()) is False
+        assert screen.check_action("delete_card", ()) is False
+        assert screen.check_action("new_card", ()) is True
+        assert screen.check_action("edit_card", ()) is True
+        assert screen.check_action("archive_card", ()) is True
+        assert screen.check_action("reorder_card_up", ()) is True
+
+        # Filter Input focus blocks ALL single-letter/navigation/mutation board actions.
+        screen.query_one("#kanban-filter-text", Input).focus()
+        await pilot.pause()
+        for act in (
+            "cursor_left",
+            "cursor_down",
+            "switch_board",
+            "new_card",
+            "edit_card",
+            "move_card_modal",
+            "move_card_right",
+            "reorder_card_down",
+            "checklist",
+            "archive_card",
+            "refresh_board",
+            "focus_filter",
+        ):
+            assert screen.check_action(act, ()) is False, f"{act} should be blocked on Input focus"
+
+        # Filter Select focus also blocks all board actions.
+        screen.query_one("#kanban-filter-priority", Select).focus()
+        await pilot.pause()
+        for act in ("cursor_right", "switch_board", "new_card", "edit_card", "refresh_board"):
+            assert screen.check_action(act, ()) is False, f"{act} should be blocked on Select focus"
+
+        # CardInspector focus blocks navigation and move/reorder.
+        screen.query_one(CardInspector).focus()
+        await pilot.pause()
+        for act in ("cursor_up", "cursor_down", "move_card_left", "reorder_card_up"):
+            assert screen.check_action(act, ()) is False
+
+        # Return focus to board and switch to read-only Backlog.md snapshot.
+        screen.action_focus_board()
+        await pilot.pause()
+        state["snap"] = md_ro_snap
+        screen.refresh_board()
+        await _wait_for_board(screen, pilot)
+
+        for act in (
+            "new_card",
+            "edit_card",
+            "move_card_modal",
+            "move_card_left",
+            "move_card_right",
+            "reorder_card_up",
+            "reorder_card_down",
+            "checklist",
+            "archive_card",
+            "delete_card",
+            "manage_columns",
+        ):
+            assert screen.check_action(act, ()) is False, f"{act} must be blocked when read_only"
+
+        # Local board with no cards selected: new_card & manage_columns allowed, card mutations blocked.
+        state["snap"] = empty_local_snap
+        screen.refresh_board()
+        await _wait_for_board(screen, pilot)
+        assert screen.check_action("new_card", ()) is True
+        assert screen.check_action("manage_columns", ()) is True
+        for act in (
+            "edit_card",
+            "move_card_modal",
+            "move_card_left",
+            "move_card_right",
+            "reorder_card_up",
+            "reorder_card_down",
+            "checklist",
+            "archive_card",
+            "delete_card",
+        ):
+            assert screen.check_action(act, ()) is False, f"{act} must be blocked with no card selected"
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_column_dom_windowing_show_more_and_filter_finds_card_75(
+    request,
+) -> None:
+    from textual.widgets import Button, Static
+    from tldw_chatbook.UI.Kanban.board_widgets import CardWidget
+
+    cards = tuple(
+        CardView(
+            id=i,
+            list_id=1,
+            title=f"Item {i}" if i != 75 else "Needle Seventy-Five",
+            status="To Do",
+            priority="high" if i == 75 else "low",
+            labels=("target",) if i == 75 else ("batch",),
+        )
+        for i in range(1, 76)
+    )
+    snap = BoardSnapshot(
+        board_id=1,
+        board_name="Large Board",
+        statuses=("To Do",),
+        columns={"To Do": cards},
+        list_ids={"To Do": 1},
+        available_labels=("batch", "target"),
+        available_priorities=("low", "medium", "high", "urgent"),
+    )
+
+    async def loader() -> BoardSnapshot:
+        return snap
+
+    app = _KanbanHarness(loader)
+    async with app.run_test(size=(120, 34)) as pilot:
+        await pilot.pause(0.1)
+        screen = app.query_one(KanbanBoardScreen)
+        await _wait_for_board(screen, pilot)
+
+        # Header shows total (75), only 50 cards mounted + Show more button.
+        col_title = str(screen.query_one(".kanban-column-title", Static).render())
+        assert col_title == "To Do (75)"
+        assert len(screen.query(CardWidget)) == 50
+        show_more = screen.query_one(".kanban-show-more", Button)
+        assert "25" in str(show_more.label)
+
+        # Filter finds card #75 even while windowed!
+        filter_input = screen.query_one("#kanban-filter-text", Input)
+        filter_input.value = "Seventy-Five"
+        await pilot.pause(0.25)  # allow 0.12s debounce to fire
+        assert len(screen.query(CardWidget)) == 1
+        assert screen.selection.card_id == "75"
+        assert str(screen.query_one(".kanban-column-title", Static).render()) == "To Do (1/75)"
+
+        # Clearing filter preserves selection on card #75 (auto-expanding window so it stays mounted).
+        filter_input.value = ""
+        await pilot.pause(0.25)
+        assert screen.selection.card_id == "75"
+        assert len(screen.query(CardWidget)) == 75
+
+    # Separate windowed mount: clicking "Show more" expands from 50 to all 75 cards.
+    app2 = _KanbanHarness(loader)
+    async with app2.run_test(size=(120, 34)) as pilot:
+        await pilot.pause(0.1)
+        screen2 = app2.query_one(KanbanBoardScreen)
+        await _wait_for_board(screen2, pilot)
+        assert len(screen2.query(CardWidget)) == 50
+        show_more = screen2.query_one(".kanban-show-more", Button)
+        assert "25" in str(show_more.label)
+        show_more.press()
+        await pilot.pause(0.15)
+        assert len(screen2.query(CardWidget)) == 75
+        assert len(screen2.query(".kanban-show-more")) == 0
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_apply_navigation_context_deep_links_pre_mount_and_mounted_past_window(
+    request, tmp_path
+) -> None:
+    from tldw_chatbook.Constants import (
+        KANBAN_NAV_CONTEXT_BOARD_KEY,
+        KANBAN_NAV_CONTEXT_CARD_ID,
+        KANBAN_NAV_CONTEXT_COLUMN,
+    )
+    from tldw_chatbook.Kanban_Interop.local_kanban_service import LocalKanbanService
+    from tldw_chatbook.UI.Kanban.board_widgets import BoardColumn, CardWidget
+
+    service = LocalKanbanService(db_path=tmp_path / "deep.db")
+    b1 = await service.create_board({"name": "Board One", "client_id": "b1"})
+    l1 = await service.create_list(b1["id"], {"name": "To Do", "position": 0, "client_id": "l1"})
+    await service.create_card(l1["id"], {"title": "B1 Card", "client_id": "b1c1"})
+
+    b2 = await service.create_board({"name": "Board Two", "client_id": "b2"})
+    l2 = await service.create_list(b2["id"], {"name": "Backlog", "position": 0, "client_id": "l2"})
+    created_ids: list[str] = []
+    for i in range(1, 66):
+        c = await service.create_card(
+            l2["id"], {"title": f"Deep Card {i}", "client_id": f"b2c{i}"}
+        )
+        created_ids.append(str(c["id"]))
+
+    target_card_id = created_ids[60]  # index 60 (> 50 default window!)
+    catalog, _ = _make_catalog(tmp_path, local_service=service)
+
+    # 1. Pre-mount deep link to Board Two, card at index 60.
+    app = _CatalogKanbanApp(
+        catalog,
+        pre_mount_context={
+            KANBAN_NAV_CONTEXT_BOARD_KEY: f"local:{b2['id']}",
+            KANBAN_NAV_CONTEXT_COLUMN: "Backlog",
+            KANBAN_NAV_CONTEXT_CARD_ID: target_card_id,
+        },
+    )
+    async with app.run_test(size=(120, 34)) as pilot:
+        await pilot.pause(0.1)
+        screen = app.screen
+        await _wait_for_board(screen, pilot)
+
+        assert screen.snapshot is not None
+        assert screen.snapshot.board_name == "Board Two"
+        assert screen.selection.card_id == target_card_id
+        # Window auto-expanded so target card is mounted and scrolled into view.
+        target_widget = screen.query_one(f"#kanban-card-{target_card_id}", CardWidget)
+        assert target_widget.has_class("selected")
+        column = next(node for node in target_widget.ancestors if isinstance(node, BoardColumn))
+        assert column.content_region.y <= target_widget.region.y
+        assert target_widget.region.bottom <= column.content_region.bottom
+
+        # 2. Mounted deep link switches to Board One and selects its card immediately.
+        b1_cards = (await service.list_cards(l1["id"]))["cards"]
+        b1_card_id = str(b1_cards[0]["id"])
+        screen.apply_navigation_context(
+            {
+                KANBAN_NAV_CONTEXT_BOARD_KEY: f"local:{b1['id']}",
+                KANBAN_NAV_CONTEXT_COLUMN: "To Do",
+                KANBAN_NAV_CONTEXT_CARD_ID: b1_card_id,
+            }
+        )
+        await _wait_for_board(screen, pilot)
+        assert screen.snapshot.board_name == "Board One"
+        assert screen.selection.card_id == b1_card_id
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_column_manager_non_empty_confirmation_and_select_filters(
+    request, tmp_path
+) -> None:
+    from textual.widgets import ListView, Select
+    from tldw_chatbook.Kanban_Interop.local_kanban_service import LocalKanbanService
+    from tldw_chatbook.UI.Kanban.board_modals import ColumnManagerModal
+    from tldw_chatbook.UI.Kanban.board_widgets import CardWidget
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    service = LocalKanbanService(db_path=tmp_path / "cols.db")
+    b = await service.create_board({"name": "Cols", "client_id": "bc"})
+    l1 = await service.create_list(b["id"], {"name": "To Do", "position": 0, "client_id": "l1"})
+    await service.create_list(b["id"], {"name": "Empty", "position": 1, "client_id": "l2"})
+    await service.create_card(
+        l1["id"], {"title": "Urgent Bug", "priority": "urgent", "client_id": "c1"}
+    )
+    await service.create_card(
+        l1["id"], {"title": "Low Chore", "priority": "low", "client_id": "c2"}
+    )
+
+    catalog, _ = _make_catalog(tmp_path, local_service=service)
+    app = _CatalogKanbanApp(catalog)
+    async with app.run_test(size=(120, 34)) as pilot:
+        await pilot.pause(0.1)
+        screen = app.screen
+        await _wait_for_board(screen, pilot)
+
+        # Priority Select filters immediately without waiting for debounce.
+        prio_select = screen.query_one("#kanban-filter-priority", Select)
+        prio_select.value = "urgent"
+        await pilot.pause(0.05)
+        cards = list(screen.query(CardWidget))
+        assert [w.card_view.title for w in cards] == ["Urgent Bug"]
+        prio_select.value = ""
+        await pilot.pause(0.05)
+        assert len(screen.query(CardWidget)) == 2
+
+        # Press c -> ColumnManagerModal -> add a new column "Review".
+        screen.action_focus_board()
+        await pilot.pause()
+        await pilot.press("c")
+        await pilot.pause()
+        assert isinstance(app.screen, ColumnManagerModal)
+        app.screen.query_one("#kanban-column-name-input", Input).value = "Review"
+        await pilot.click("#kanban-col-add")
+        await _wait_for_board(screen, pilot)
+        assert "Review" in screen.snapshot.statuses
+
+        # Archiving non-empty column "To Do" (index 0) prompts ConfirmationDialog.
+        await pilot.press("c")
+        await pilot.pause()
+        assert isinstance(app.screen, ColumnManagerModal)
+        app.screen.query_one("#kanban-column-list", ListView).index = 0
+        await pilot.pause()
+        await pilot.click("#kanban-col-archive")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        # Cancel keeps column intact.
+        await pilot.click("#cancel-button")
+        await _wait_for_board(screen, pilot)
+        assert "To Do" in screen.snapshot.statuses
+
+
