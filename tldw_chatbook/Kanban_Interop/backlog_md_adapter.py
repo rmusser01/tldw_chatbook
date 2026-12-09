@@ -1147,6 +1147,8 @@ class BacklogMdBoardAdapter:
                 warnings.append(f"Unreadable task file {name}: {exc}")
                 continue
 
+            if resolved_path in seen_paths:
+                continue
             fingerprint = (st.st_mtime_ns, st.st_size)
             seen_paths.add(resolved_path)
 
@@ -1161,7 +1163,7 @@ class BacklogMdBoardAdapter:
                     scan_entry = self._build_scan_entry(
                         resolved_path, fingerprint, frontmatter
                     )
-                except (OSError, _TaskParseError) as exc:
+                except (OSError, UnicodeDecodeError, _TaskParseError) as exc:
                     logger.warning("Skipping malformed task file %s: %s", name, exc)
                     scan_entry = _CachedScanEntry(
                         fingerprint=fingerprint,
@@ -1237,10 +1239,13 @@ class BacklogMdBoardAdapter:
         config: BacklogProjectConfig,
     ) -> tuple[str, bool]:
         """Return ``(canonical_status, is_known_configured_status)``."""
+        status_by_cf = {s.casefold(): s for s in config.statuses}
         stripped = raw_status.strip()
         if not stripped:
-            return config.default_status, True
-        status_by_cf = {s.casefold(): s for s in config.statuses}
+            return (
+                config.default_status,
+                config.default_status.casefold() in status_by_cf,
+            )
         matched = status_by_cf.get(stripped.casefold())
         if matched is not None:
             return matched, True
@@ -1447,7 +1452,7 @@ class BacklogMdBoardAdapter:
             return None
         try:
             return self._load_card_detail_from_path_sync(path, config)
-        except (OSError, _TaskParseError) as exc:
+        except (OSError, UnicodeDecodeError, _TaskParseError) as exc:
             logger.warning("Failed to load detail for %s (%s): %s", card_id, path, exc)
             return None
 
@@ -1753,6 +1758,9 @@ class BacklogMdBoardAdapter:
                 target_path = self._require_card_path_locked(str(cid))
                 desired_ordinal = idx * 1000
 
+                pre_st = target_path.stat()
+                pre_fp = (pre_st.st_mtime_ns, pre_st.st_size)
+
                 raw_text = _read_exact_text(target_path)
                 had_bom, frontmatter, body, eol = _split_frontmatter_and_body(raw_text)
 
@@ -1765,7 +1773,7 @@ class BacklogMdBoardAdapter:
                     frontmatter, body, eol=eol, had_bom=had_bom
                 )
                 _atomic_write_text(target_path, content, base_dir=backlog_dir)
-                # Keep cache hot and consistent.
+                # Keep cache hot only when cached details matched the pre-write file.
                 st = target_path.stat()
                 fp = (st.st_mtime_ns, st.st_size)
                 scan_entry = self._build_scan_entry(target_path, fp, frontmatter)
@@ -1773,9 +1781,12 @@ class BacklogMdBoardAdapter:
                     self._scan_cache[target_path] = scan_entry
                     detail = self._detail_cache.get(target_path)
                     if detail is not None:
-                        self._detail_cache[target_path] = replace(
-                            detail, fingerprint=fp
-                        )
+                        if detail.fingerprint == pre_fp:
+                            self._detail_cache[target_path] = replace(
+                                detail, fingerprint=fp
+                            )
+                        else:
+                            self._detail_cache.pop(target_path, None)
 
     async def reorder_cards(
         self,

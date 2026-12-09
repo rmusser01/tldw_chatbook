@@ -781,3 +781,128 @@ async def test_preserves_utf8_bom_crlf_and_rejects_mismatched_board_ref(
     )
     with pytest.raises(ValueError, match="does not match adapter root"):
         await adapter.load_snapshot(wrong_ref)
+
+
+@pytest.mark.asyncio
+async def test_blank_status_task_not_dropped_when_default_status_not_in_statuses(
+    tmp_path: Path,
+) -> None:
+    root = _init_project(
+        tmp_path / "repo",
+        config_yaml=(
+            'project_name: "Custom Default"\n'
+            'default_status: "Inbox"\n'
+            'statuses: ["To Do", "In Progress", "Done"]\n'
+        ),
+    )
+    _write_task(
+        root / "backlog/tasks/task-1 - Blank-status.md",
+        "---\nid: TASK-1\ntitle: Untriaged task\nstatus: ''\n---\n",
+    )
+
+    adapter = BacklogMdBoardAdapter(root, lock_dir=tmp_path / "locks")
+    ref = adapter.make_board_ref()
+    snap = await adapter.load_snapshot(ref)
+
+    assert "Inbox" in snap.statuses
+    assert [card.id for card in snap.columns["Inbox"]] == ["TASK-1"]
+    assert snap.columns["Inbox"][0].status == "Inbox"
+
+
+@pytest.mark.asyncio
+async def test_invalid_utf8_task_file_records_parse_warning_instead_of_crashing(
+    tmp_path: Path,
+) -> None:
+    root = _init_project(tmp_path / "repo")
+    _write_task(
+        root / "backlog/tasks/task-1 - Good.md",
+        "---\nid: TASK-1\ntitle: Healthy\nstatus: To Do\n---\n",
+    )
+    corrupt_path = root / "backlog/tasks/task-2 - Corrupt-bytes.md"
+    corrupt_path.write_bytes(b"\xff\xfe---\nid: TASK-2\n\x80\x81invalid utf8\n---\n")
+
+    adapter = BacklogMdBoardAdapter(root, lock_dir=tmp_path / "locks")
+    ref = adapter.make_board_ref()
+
+    snap = await adapter.load_snapshot(ref)
+    assert [card.id for card in snap.columns["To Do"]] == ["TASK-1"]
+    assert any("task-2 - Corrupt-bytes.md" in w for w in snap.parse_warnings)
+
+    col_name, total, cards = await adapter.load_column_preview(ref, "To Do", limit=5)
+    assert col_name == "To Do"
+    assert total == 1
+    assert [card.id for card in cards] == ["TASK-1"]
+
+
+@pytest.mark.asyncio
+async def test_reorder_cards_does_not_mask_external_body_edit_in_detail_cache(
+    tmp_path: Path,
+) -> None:
+    root = _init_project(tmp_path / "repo")
+    task_1_path = _write_task(
+        root / "backlog/tasks/task-1 - First.md",
+        "---\n"
+        "id: TASK-1\n"
+        "title: First\n"
+        "status: To Do\n"
+        "---\n\n"
+        "## Description\n\n"
+        "<!-- SECTION:DESCRIPTION:BEGIN -->\n"
+        "Initial cached body\n"
+        "<!-- SECTION:DESCRIPTION:END -->\n",
+    )
+    _write_task(
+        root / "backlog/tasks/task-2 - Second.md",
+        "---\nid: TASK-2\ntitle: Second\nstatus: To Do\n---\n",
+    )
+
+    adapter = BacklogMdBoardAdapter(root, lock_dir=tmp_path / "locks")
+    ref = adapter.make_board_ref()
+
+    # Populate detail cache for TASK-1.
+    detail_before = await adapter.load_card_detail(ref, "TASK-1")
+    assert detail_before is not None
+    assert detail_before.description == "Initial cached body"
+
+    # External editor changes TASK-1's body before reorder_cards runs.
+    _write_task(
+        task_1_path,
+        "---\n"
+        "id: TASK-1\n"
+        "title: First\n"
+        "status: To Do\n"
+        "---\n\n"
+        "## Description\n\n"
+        "<!-- SECTION:DESCRIPTION:BEGIN -->\n"
+        "Updated externally before reorder\n"
+        "<!-- SECTION:DESCRIPTION:END -->\n",
+    )
+    st = task_1_path.stat()
+    os.utime(task_1_path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000))
+
+    # Reorder cards (moves TASK-1 to ordinal 2000) without reloading details first.
+    await adapter.reorder_cards(ref, "To Do", ["TASK-2", "TASK-1"])
+
+    # load_card_detail MUST observe the external body edit, not the stale cached body.
+    detail_after = await adapter.load_card_detail(ref, "TASK-1")
+    assert detail_after is not None
+    assert detail_after.description == "Updated externally before reorder"
+
+
+@pytest.mark.asyncio
+async def test_internal_symlink_in_tasks_dir_is_deduplicated(tmp_path: Path) -> None:
+    root = _init_project(tmp_path / "repo")
+    target_path = _write_task(
+        root / "backlog/tasks/task-1 - Canonical.md",
+        "---\nid: TASK-1\ntitle: Canonical task\nstatus: To Do\n---\n",
+    )
+    # Create internal symlinks sorting both before and after the canonical filename.
+    (root / "backlog/tasks/a-alias.md").symlink_to(target_path)
+    (root / "backlog/tasks/z-alias.md").symlink_to(target_path)
+
+    adapter = BacklogMdBoardAdapter(root, lock_dir=tmp_path / "locks")
+    ref = adapter.make_board_ref()
+    snap = await adapter.load_snapshot(ref)
+
+    assert [card.id for card in snap.columns["To Do"]] == ["TASK-1"]
+    assert snap.parse_warnings == ()
