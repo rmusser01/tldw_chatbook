@@ -1890,15 +1890,10 @@ class LifecycleMixin:
                     return
                 if promotion_token is not None:
                     wait_for_quiescence = getattr(
-                        promotion_owner,
-                        "wait_for_quiescence",
-                        None,
+                        promotion_owner, "wait_for_quiescence", None
                     )
-                    if not callable(
-                        wait_for_quiescence
-                    ) or not await wait_for_quiescence(
-                        promotion_token,
-                        2.0,
+                    if not callable(wait_for_quiescence) or not await wait_for_quiescence(
+                        promotion_token, 2.0
                     ):
                         self._quit_in_progress = False
                         self.notify(
