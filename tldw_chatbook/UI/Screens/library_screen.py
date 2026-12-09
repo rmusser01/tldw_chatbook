@@ -10099,6 +10099,22 @@ class LibraryScreen(BaseAppScreen):
                 group="library_media_detail",
             )
         if (
+            self._skills_state.view == "editor"
+            and self._skills_state.selected_skill_name
+            and self._skills_state.detail is None
+        ):
+            self._request_library_skills_browse(
+                self._library_skills_browse_controller.mutation_refresh_scope,
+                focus_identity=None,
+            )
+            self.run_worker(
+                self._refresh_library_skill_detail(
+                    self._skills_state.selected_skill_name
+                ),
+                exclusive=True,
+                group="library_skill_detail",
+            )
+        if (
             self._library_selected_row_id == LIBRARY_ROW_INGEST_EXPORT
             and self._export_state.counts is None
         ):
@@ -11818,10 +11834,16 @@ class LibraryScreen(BaseAppScreen):
     ) -> str | None:
         """Return the validated destination row, or ``None`` for no route."""
         requested_mode = self._safe_text(
-            context.get(LIBRARY_NAV_CONTEXT_MODE),
+            context.get(LIBRARY_NAV_CONTEXT_MODE) or context.get("destination"),
             max_length=64,
         )
         target_row_id = LIBRARY_NAV_MODE_TO_ROW_ID.get(requested_mode)
+        skill_name = self._safe_text(
+            context.get("skill_name"),
+            max_length=128,
+        )
+        if skill_name:
+            target_row_id = LIBRARY_ROW_BROWSE_SKILLS
         conversation_id = self._safe_text(
             context.get(LIBRARY_NAV_CONTEXT_CONVERSATION_ID),
             max_length=200,
@@ -11968,9 +11990,27 @@ class LibraryScreen(BaseAppScreen):
                     self, character_admission
                 )
                 return
-        # task-32245: a deep link owes its destination the same entry focus a
-        # rail-row press does.
-        self._arm_library_row_entry_focus(target_row_id)
+        if (
+            target_row_id == LIBRARY_ROW_BROWSE_SKILLS
+            and self._skills_state.view == "editor"
+            and self._skills_state.selected_skill_name
+            and self._skills_state.detail is None
+        ):
+            self._request_library_skills_browse(
+                self._library_skills_browse_controller.mutation_refresh_scope,
+                focus_identity=None,
+            )
+            self.run_worker(
+                self._refresh_library_skill_detail(
+                    self._skills_state.selected_skill_name
+                ),
+                exclusive=True,
+                group="library_skill_detail",
+            )
+        else:
+            # task-32245: a deep link owes its destination the same entry focus a
+            # rail-row press does.
+            self._arm_library_row_entry_focus(target_row_id)
         if character_admission is not None:
             await (
                 self._unavailable_navigation._open_pending_library_character_navigation(
@@ -26377,6 +26417,8 @@ class LibraryScreen(BaseAppScreen):
         self._skills_state.scroll_pending = False
         self._skills_state.editor_armed = False
         self._skills_state.builtin_preview = None
+        self._skills_state.file_draft = None
+        self._skills_state.file_editor_suppress = False
 
     @on(Button.Pressed, "#library-skill-builtin-customize")
     def handle_library_skill_builtin_customize(self, event: Button.Pressed) -> None:
@@ -26421,6 +26463,35 @@ class LibraryScreen(BaseAppScreen):
     @on(TextArea.Changed, "#library-skill-body")
     def handle_library_skill_body_changed(self, event: TextArea.Changed) -> None:
         return self._skills_controller.handle_library_skill_body_changed(event)
+
+    @on(Button.Pressed, ".library-skill-file-row")
+    async def handle_library_skill_file_row(self, event: Button.Pressed) -> None:
+        return await self._skills_controller.handle_library_skill_file_row(event)
+
+    @on(Button.Pressed, "#library-skill-file-add")
+    @on(Input.Submitted, "#library-skill-file-path-input")
+    async def handle_library_skill_file_add(
+        self, event: Button.Pressed | Input.Submitted
+    ) -> None:
+        return await self._skills_controller.handle_library_skill_file_add(event)
+
+    @on(Button.Pressed, "#library-skill-file-new-py")
+    async def handle_library_skill_file_new_py(self, event: Button.Pressed) -> None:
+        return await self._skills_controller.handle_library_skill_file_new_py(event)
+
+    @on(Button.Pressed, "#library-skill-file-new-sh")
+    async def handle_library_skill_file_new_sh(self, event: Button.Pressed) -> None:
+        return await self._skills_controller.handle_library_skill_file_new_sh(event)
+
+    @on(Button.Pressed, "#library-skill-file-remove")
+    async def handle_library_skill_file_remove(self, event: Button.Pressed) -> None:
+        return await self._skills_controller.handle_library_skill_file_remove(event)
+
+    @on(TextArea.Changed, "#library-skill-file-editor")
+    def handle_library_skill_file_editor_changed(
+        self, event: TextArea.Changed
+    ) -> None:
+        return self._skills_controller.handle_library_skill_file_editor_changed(event)
 
     @on(Button.Pressed, "#library-skill-editor-mode")
     async def handle_library_skill_editor_mode(self, event: Button.Pressed) -> None:

@@ -1059,7 +1059,8 @@
 #library-skill-description,
 #library-skill-argument-hint,
 #library-skill-allowed-tools,
-#library-skill-model {
+#library-skill-model,
+#library-skill-file-path-input {
     width: $ds-width-full;
     height: $ds-size-3;
     min-height: $ds-size-3;
@@ -1074,7 +1075,8 @@
 #library-skill-description:focus,
 #library-skill-argument-hint:focus,
 #library-skill-allowed-tools:focus,
-#library-skill-model:focus {
+#library-skill-model:focus,
+#library-skill-file-path-input:focus {
     border: tall $ds-input-focus-accent;
     outline: none;
     background: $ds-input-focus-bg;
@@ -1084,10 +1086,17 @@
 
 /* Bounded editor: same floor/ceiling as #library-prompt-system/-user so the
    Body TextArea stays compact instead of ballooning to fill the canvas. */
-#library-skill-body {
+#library-skill-body,
+#library-skill-file-editor {
     height: auto;
     min-height: $ds-size-6;
     max-height: $ds-size-14;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+}
+
+#library-skill-files-list {
+    width: $ds-width-full;
+    height: auto;
     margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
 }
 

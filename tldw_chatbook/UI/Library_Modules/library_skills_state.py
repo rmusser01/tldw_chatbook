@@ -154,6 +154,7 @@ from ...Library.library_skills_state import (
     SkillEditorMode,
     SkillEditorState,
     SkillReaderMode,
+    SkillSupportingFileDraft,
 )
 from ...Utils.adaptive_reader_state import (
     AdaptiveReaderEffectiveLayout,
@@ -342,3 +343,7 @@ class LibrarySkillsState:
     # (``view == "preview"``) -- ``name``/``content``/``enabled``, or None
     # while loading. Built-ins never open the editor.
     builtin_preview: dict[str, Any] | None = None
+
+    # Inline supporting-file staging draft and programmatic-update guard.
+    file_draft: SkillSupportingFileDraft | None = None
+    file_editor_suppress: bool = False

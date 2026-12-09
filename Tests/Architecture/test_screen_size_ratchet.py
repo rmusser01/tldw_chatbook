@@ -1370,7 +1370,9 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: restore parked focus on, and the rail-sync docstring says when it
     #: recomposes: 38169 -> 38177 lines (measured).
     #: 2026-11-13 restack: both stacked, measured 38188 lines, 1377 methods.
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 38188, 1377),
+    # 2026-12-09, ADR-376 Task 3 (Library Skills inline supporting-files authoring & deep-link):
+    # exact measurement after wiring supporting-file @on delegators and skill_name deep-link.
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 38259, 1383),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

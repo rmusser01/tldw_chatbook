@@ -864,7 +864,10 @@ _BUDGETS: dict[str, int] = {
     # (refresh blocked Skills rows after a trust Retry, +3) and c7b80bbf5a
     # (keep the pending Skills filter when that Retry completes, +3). No lane
     # ran this row, so dev carried the red. 3142 -> 3171.
-    "tldw_chatbook/UI/Library_Modules/library_skills_controller.py": 3171,
+    # 2026-12-09, ADR-376 Task 3 (Library Skills inline supporting-files authoring):
+    # exact measurement after adding supporting-file staging, delta save, in-flight
+    # preservation, and trust-posture-specific post-save CTA copy. 3171 -> 3495.
+    "tldw_chatbook/UI/Library_Modules/library_skills_controller.py": 3495,
 }
 
 #: Loose on purpose (see `test_screen_size_ratchet.py`'s own 200-line
@@ -893,7 +896,9 @@ _SLACK_TOLERANCE_LINES = 50
 # 2026-10-04, expand-the-limits rule): the unmounted note deep link is a plain
 # open, so it clears ``link_origin`` like every other (I-1): 840 -> 841
 # (measured).
-_BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] = 841
+# 2026-12-09, ADR-376 Task 3 (Library Skills skill_name deep-link):
+# exact measurement after supporting destination/skill_name in navigation context. 841 -> 852.
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] = 852
 
 
 # ADR-172 / TASK-32870–32872: initial exact pins for the new artifact owners.
