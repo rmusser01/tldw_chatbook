@@ -219,6 +219,32 @@ _INTERPRETER_MAP = {
     ".js": "node",
 }
 
+
+def describe_supporting_file_runnability(relative_path: str) -> tuple[bool, str]:
+    """Describe whether a bundle supporting file is runnable as a skill script.
+
+    Args:
+        relative_path: POSIX relative path within a skill bundle.
+
+    Returns:
+        ``(is_runnable, human_status)`` describing execution availability for
+        ``relative_path``.
+    """
+    from .skill_script_runner import resolve_interpreter, sandbox_supported
+
+    interpreter_name = _INTERPRETER_MAP.get(PurePosixPath(relative_path).suffix)
+    if interpreter_name is None:
+        return (False, "Reference / supporting file")
+    if not sandbox_supported():
+        return (False, "Reference file (script execution is POSIX-only)")
+    resolved = resolve_interpreter(interpreter_name)
+    if resolved is None:
+        return (
+            False,
+            f"Not runnable here ({interpreter_name} not found on /usr/bin:/bin)",
+        )
+    return (True, f"Runnable via {resolved} (stdlib, POSIX sandbox)")
+
 #: Sentinel error KIND surfaced for every "this script can't be resolved"
 #: reason inside ``_resolve_script`` -- unknown skill aside, deliberately the
 #: same PREFIX for an unsafe path, a missing file, a symlink, and the
@@ -1078,14 +1104,46 @@ class LocalSkillsService:
         if supporting_files is None:
             return
         base = skill_dir.resolve()
+        existing_by_lower: dict[str, list[str]] = {}
+        for existing_rel, _ in LocalSkillsService._iter_bundle_files(skill_dir):
+            existing_by_lower.setdefault(existing_rel.lower(), []).append(existing_rel)
+        seen_lower: dict[str, str] = {}
+        validated_entries: list[tuple[Path, str | None]] = []
         for filename, content in supporting_files.items():
             validate_supporting_file_path(filename)  # raises on traversal/bad name
+            lower_key = filename.lower()
+            prior = seen_lower.get(lower_key)
+            if prior is not None:
+                raise ValueError(
+                    f"Supporting file paths collide case-insensitively: {prior!r} vs {filename!r}"
+                )
+            seen_lower[lower_key] = filename
+            for existing_rel in existing_by_lower.get(lower_key, ()):
+                if existing_rel != filename:
+                    raise ValueError(
+                        f"Supporting file paths collide case-insensitively: {existing_rel!r} vs {filename!r}"
+                    )
+            if content is not None and "\x00" in content:
+                raise ValueError(
+                    f"Supporting file {filename} cannot contain NUL bytes"
+                )
             path = skill_dir / filename
-            if base not in path.resolve().parents and path.resolve() != base:
+            resolved = path.resolve()
+            if base not in resolved.parents and resolved != base:
                 raise ValueError(f"unsafe supporting file path: {filename}")
+            validated_entries.append((path, content))
+
+        for path, content in validated_entries:
             if content is None:
                 if path.exists():
                     path.unlink()
+                    parent = path.parent.resolve()
+                    while parent != base and base in parent.parents:
+                        try:
+                            parent.rmdir()
+                        except OSError:
+                            break
+                        parent = parent.parent
                 continue
             LocalSkillsService._write_text_atomic(path, content)
 
@@ -1650,15 +1708,21 @@ class LocalSkillsService:
             if skill_name in records:
                 raise ValueError(f"local_skill_exists:{skill_name}")
             skill_dir = self._skill_dir(skill_name)
-            skill_dir.mkdir(parents=True, exist_ok=True)
-            self._write_text_atomic(skill_dir / _SKILL_FILENAME, request.content)
-            self._apply_supporting_files(skill_dir, request.supporting_files)
-            records[skill_name] = self._metadata_from_content(
-                name=skill_name,
-                content=request.content,
-                skill_dir=skill_dir,
-            )
-            self._save_index(records)
+            if skill_dir.exists() or skill_dir.is_symlink():
+                raise ValueError(f"local_skill_exists:{skill_name}")
+            try:
+                skill_dir.mkdir(parents=True, exist_ok=True)
+                self._write_text_atomic(skill_dir / _SKILL_FILENAME, request.content)
+                self._apply_supporting_files(skill_dir, request.supporting_files)
+                records[skill_name] = self._metadata_from_content(
+                    name=skill_name,
+                    content=request.content,
+                    skill_dir=skill_dir,
+                )
+                self._save_index(records)
+            except Exception:
+                shutil.rmtree(skill_dir, ignore_errors=True)
+                raise
             self._trust_after_approved_mutation(
                 skill_name, trust_approved=trust_approved
             )

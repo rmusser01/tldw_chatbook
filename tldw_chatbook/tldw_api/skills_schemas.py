@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -71,12 +73,22 @@ def _validate_supporting_files(
         return None
     non_null_count = 0
     total_bytes = 0
+    seen_lower: dict[str, str] = {}
     for filename, content in value.items():
         validate_supporting_file_path(filename)  # replaces pattern + skill.md checks
+        lower_key = filename.lower()
+        prior = seen_lower.get(lower_key)
+        if prior is not None:
+            raise ValueError(
+                f"Supporting file paths collide case-insensitively: {prior!r} vs {filename!r}"
+            )
+        seen_lower[lower_key] = filename
         if content is None:
             if allow_deletes:
                 continue
             raise ValueError(f"Supporting file {filename} cannot be null")
+        if "\x00" in content:
+            raise ValueError(f"Supporting file {filename} cannot contain NUL bytes")
         non_null_count += 1
         if non_null_count > MAX_SUPPORTING_FILES_COUNT:
             raise ValueError(
@@ -89,6 +101,50 @@ def _validate_supporting_files(
     if total_bytes > MAX_SUPPORTING_FILES_TOTAL_BYTES:
         raise ValueError("Total supporting files size exceeds bundle limit")
     return value
+
+
+def render_skill_markdown(
+    *,
+    name: str,
+    description: str,
+    body: str,
+    argument_hint: str | None = None,
+    allowed_tools: Sequence[str] | None = None,
+    user_invocable: bool = True,
+    disable_model_invocation: bool = False,
+    context: str = "inline",
+    model: str | None = None,
+) -> str:
+    """Render a SKILL.md string with YAML frontmatter and markdown body.
+
+    Args:
+        name: Skill identifier.
+        description: Concise skill summary.
+        body: Markdown instruction body written after the frontmatter block.
+        argument_hint: Optional usage hint for slash arguments.
+        allowed_tools: Optional sequence of allowed tool names; empty becomes ``None``.
+        user_invocable: Whether users may invoke the skill directly.
+        disable_model_invocation: Whether model-driven invocation is suppressed.
+        context: Execution context (``"inline"`` or ``"fork"``).
+        model: Optional model override (omitted from frontmatter when unset).
+
+    Returns:
+        Formatted ``---\\n<yaml>---\\n<body>`` document.
+    """
+    normalized_tools = [tool for tool in allowed_tools if tool] if allowed_tools else None
+    frontmatter: dict[str, Any] = {
+        "name": name,
+        "description": description,
+        "argument_hint": argument_hint,
+        "allowed_tools": normalized_tools or None,
+        "user_invocable": user_invocable,
+        "disable_model_invocation": disable_model_invocation,
+        "context": context,
+    }
+    if model:
+        frontmatter["model"] = model
+    yaml_text = yaml.safe_dump(frontmatter, sort_keys=False)
+    return f"---\n{yaml_text}---\n{body}"
 
 
 class SkillBase(BaseModel):
