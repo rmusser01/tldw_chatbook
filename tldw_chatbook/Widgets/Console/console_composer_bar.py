@@ -911,6 +911,7 @@ class ConsoleComposerBar(Horizontal):
         self._send_label = "Send"
         self._send_blocked = False
         self._dispatch_recovery_blocked = False
+        self._dispatch_recovery_held_elsewhere = False
         self._setup_blocked_reason = ConsoleBlockedReason()
         #: Last rendered `#console-send-disabled-reason` copy, tracked so a
         #: reason change can re-window the draft at its new width.
@@ -2312,6 +2313,7 @@ class ConsoleComposerBar(Horizontal):
             can_save_chatbook=self._can_save_chatbook,
             send_blocked=self._send_blocked,
             dispatch_recovery_blocked=self._dispatch_recovery_blocked,
+            dispatch_recovery_held_elsewhere=self._dispatch_recovery_held_elsewhere,
             setup_blocked_reason=self._setup_blocked_reason,
             queue_blocked_reason=self._queue_blocked_reason,
             attachment_block=self._attachment_block,
@@ -2631,6 +2633,7 @@ class ConsoleComposerBar(Horizontal):
         queue_blocked_reason: str = "",
         stop_available: bool | None = None,
         attachment_block: ConsoleAttachmentBlock | None = None,
+        dispatch_recovery_held_elsewhere: bool = False,
     ) -> None:
         """Refresh composer action priority and disabled state.
 
@@ -2649,6 +2652,8 @@ class ConsoleComposerBar(Horizontal):
             attachment_block: A staged attachment the model can't take
                 (TASK-33620.2). Its own slot: never setup copy or its link.
             dispatch_recovery_blocked: An unresolved response needs explicit recovery.
+            dispatch_recovery_held_elsewhere: Another Console window is still
+                writing that response (TASK-33621.195); the copy says so.
             ephemeral: Whether the active session is temporary, which blocks
                 Save Chatbook (a second door onto the same write the
                 workbench's Save Chatbook action already gates).
@@ -2675,6 +2680,7 @@ class ConsoleComposerBar(Horizontal):
         )
         self._send_blocked = send_blocked
         self._dispatch_recovery_blocked = bool(dispatch_recovery_blocked)
+        self._dispatch_recovery_held_elsewhere = bool(dispatch_recovery_held_elsewhere)
         self._setup_blocked_reason = setup_blocked_reason
         # Replayed by `_sync_current_action_state` (keystrokes, resize).
         self._queue_blocked_reason = queue_blocked_reason
@@ -2756,7 +2762,13 @@ class ConsoleComposerBar(Horizontal):
         elif effective_send_blocked and held:  # The send gate checks the stop first.
             send_button.tooltip = CONSOLE_EMERGENCY_STOP_SEND_TOOLTIP
         elif effective_send_blocked and dispatch_recovery_blocked:
-            send_button.tooltip = "Resolve the response recovery above before sending."
+            from ...Chat.console_chat_models import CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY
+
+            send_button.tooltip = (
+                CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY
+                if dispatch_recovery_held_elsewhere
+                else "Resolve the response recovery above before sending."
+            )
         elif effective_send_blocked and wake_turn_active:
             # task-15862 AC#3: a wake turn's blocked state names itself --
             # the queue tooltip riding `setup_blocked_reason` mid-wake read
@@ -2833,6 +2845,7 @@ class ConsoleComposerBar(Horizontal):
             attachment_block=attachment_block,
             wake_turn_active=wake_turn_active,
             dispatch_recovery_blocked=dispatch_recovery_blocked,
+            dispatch_recovery_held_elsewhere=dispatch_recovery_held_elsewhere,
             send_label=normalized_send_label,
         )
         reason_changed = reason != self._send_disabled_reason

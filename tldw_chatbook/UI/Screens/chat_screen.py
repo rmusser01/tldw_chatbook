@@ -147,7 +147,10 @@ from ..Console_Modules.review_selection import (
     run_console_turn_undo,
     prepare_console_turn_undo,
 )
-from ..Console_Modules.dispatch_recovery import ConsoleDispatchRecoveryRegion
+from ..Console_Modules.dispatch_recovery import (
+    ConsoleDispatchRecoveryRegion,
+    poll_dispatch_liveness,
+)
 from ..Console_Modules.left_rail import (
     CONSOLE_DISCARD_DEFAULT_RETRY_ID,
     CONSOLE_DISMISS_DEFAULT_REFRESH_ID,
@@ -10666,6 +10669,7 @@ class ChatScreen(BaseAppScreen):
             or getattr(self, "_console_sync_maintenance_paused", False)
         ):
             return
+        poll_dispatch_liveness(self)  # TASK-33621.195: another window's reply
         # TASK-34956: cheap pre-gate BEFORE the ~8ms derivation-scope
         # build. Same signals the snapshot gate relies on -- status()
         # reports a credential's time-based expiry with no revision bump,
@@ -21620,6 +21624,8 @@ class ChatScreen(BaseAppScreen):
             can_save_chatbook=can_save_chatbook,
             send_blocked=send_blocked,
             dispatch_recovery_blocked=dispatch_recovery_blocked,
+            dispatch_recovery_held_elsewhere=dispatch_recovery_blocked
+            and controller.store.dispatch_recovery_held_elsewhere(active_id),
             setup_blocked_reason=send_blocker,
             attachment_block=attachment_block,
             queue_blocked_reason=held_reason

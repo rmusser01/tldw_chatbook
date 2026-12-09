@@ -533,6 +533,7 @@ def build_console_disabled_reason(
     send_label: str = "Send",
     queue_blocked_reason: str = "",
     attachment_block: ConsoleAttachmentBlock | None = None,
+    dispatch_recovery_held_elsewhere: bool = False,
 ) -> str:
     """Return concise disabled copy for Console action controls.
 
@@ -547,6 +548,8 @@ def build_console_disabled_reason(
         attachment_block: A staged attachment the model can't take. Named
             as itself, below a setup blocker and above a queue state.
         dispatch_recovery_blocked: An unresolved response needs explicit recovery.
+        dispatch_recovery_held_elsewhere: That response is still being written
+            in another Console window (TASK-33621.195), so the copy names it.
         send_label: The send control's current label. TASK-33625.1: mid-run it
             reads a queue state (``Preparing...``, ``Queue``, ``Queue full``);
             the copy names that state rather than provider setup, and never
@@ -578,6 +581,10 @@ def build_console_disabled_reason(
     if send_blocked and send_label == CONSOLE_EMERGENCY_STOP_SEND_LABEL:
         return CONSOLE_EMERGENCY_STOP_SEND_REASON
     if send_blocked and dispatch_recovery_blocked:
+        if dispatch_recovery_held_elsewhere:
+            # TASK-33621.195: the strip holds 50 cells; the Send tooltip and
+            # the recovery card carry the full sentence.
+            return "Send blocked — another window is writing a reply"
         return "Send blocked — resolve response recovery first"
     if send_blocked and wake_turn_active:
         return "Send blocked — delivering a sub-agent result"

@@ -82,15 +82,37 @@ running. The composer says **Send blocked — resolve response recovery first**,
 and the header, run chip and Inspector **Run** line read **Blocked**
 (`Blocked — recovery needed`).
 
+Every reply this device sends keeps a recovery record until it settles: a
+normal send, and a **Regenerate**, **Edit & resend** or **Continue** reply. If
+the app stops mid-reply, reopening the conversation offers recovery for it.
+Retry of a Regenerate or Edit & resend sends exactly the request the action
+sent. It never searches the Library, even in an **Automatic** Library chat,
+because the action did not. It is offered only when the conversation's saved
+messages rebuild that request exactly. They do not when prompt mix-ins, a
+skill, a chat dictionary or world info changed the request, when you
+regenerated a reply that continued an earlier one, or when you edited a message
+in a chat that opened with a greeting. A Continue reply cannot be rebuilt
+either. Those cards offer only **Discard**; Retry stays disabled and its
+tooltip says why.
+
 Some replies have no recovery record on this device: a conversation synced or
-imported from another device, a reply another Console window is still sending,
-or a reply this device saved just before sending it. The card for such a
-reply cannot tell where the request came from, so it names no device and
-offers no actions. It reads **Response was accepted but its delivery wasn't
-confirmed. Send a new message to continue.**, or **Response delivery status is
-unknown; it may have reached the provider. Send a new message to continue.**
-when the request may already have gone out. Sending a new message is not
-blocked, and it replaces the card with the new turn.
+imported from another device, or a reply to a scheduled wake or a goal. The
+card for such a reply cannot tell where the request came from, so it names no
+device and offers no actions. It reads **Response was accepted but its
+delivery wasn't confirmed. Send a new message to continue.**, or **Response
+delivery status is unknown; it may have reached the provider. Send a new
+message to continue.** when the request may already have gone out. The reply's
+row in the transcript shows the card's first sentence. Sending a new message
+is not blocked, and it replaces the card with the new turn.
+
+If another Console window open on the same profile is still writing the
+reply, the card reads **This reply is still being written in another Console
+window.** **Retry** and **Discard** are disabled, and the composer says
+**Send blocked — another window is writing a reply** (hover Send for the full
+sentence), so this window cannot send a duplicate request or discard the other
+window's reply. When the other window finishes, the card clears within about a
+second and the reply appears here. If that window closed or crashed instead,
+the card offers recovery as above.
 
 Use the recovery controls above the composer. **Retry anyway** may send a
 duplicate request because the previous delivery cannot be confirmed. (If the

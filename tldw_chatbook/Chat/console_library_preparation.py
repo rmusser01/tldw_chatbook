@@ -108,7 +108,8 @@ async def retry_searches_library(
     """Whether the Retry of an Automatic turn searches, as the send could.
 
     A send never searches for a message that starts with ``/`` or ``$``, or for
-    one with no text, so its Retry does not either. Nor does the Retry of a turn
+    one with no text, so its Retry does not either. Nor does the Retry of a
+    Regenerate or Edit & resend, which searched nothing (TASK-33621.195). Nor does the Retry of a turn
     sent by "Send once without Library" (TASK-33621.83): a saved turn's
     acceptance wrote that choice; a temporary chat's checkpoint holds it. A
     choice that cannot be read refuses the Retry, which must never search
@@ -132,9 +133,15 @@ async def retry_searches_library(
         ConsoleDispatchRecoveryKind,
         ConsoleSubmissionOrigin,
     )
+    from .console_pending_reply_checkpoint import is_pending_reply_checkpoint
     from .console_preparation_reads import run_preparation_read
 
     checkpoint = recovery.checkpoint
+    if is_pending_reply_checkpoint(checkpoint):
+        # TASK-33621.195 (owner decision 2026-11-30, "Send it exactly"): a
+        # Regenerate or Edit & resend searched no Library, so its Retry
+        # resends exactly the request it sent.
+        return False
     if not controller._ordinary_library_text(
         controller.store.get_message(checkpoint.user_message_id).content,
         ConsoleSubmissionOrigin(checkpoint.origin),

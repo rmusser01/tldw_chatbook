@@ -6,7 +6,11 @@ import dataclasses
 import json
 import re
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextlib import nullcontext
+from os import PathLike
+from pathlib import Path
+from typing import Any
 
 from loguru import logger
 
@@ -21,6 +25,7 @@ from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleDispatchTransition,
     ConsoleDispatchWriteResult,
     ConsoleDurableTurnAcceptance,
+    ConsolePendingReplyCheckpoint,
     dump_console_dispatch_reconstructability_json,
     dump_console_resolved_destination_json,
     dump_console_turn_library_authority_json,
@@ -29,9 +34,13 @@ from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     parse_console_turn_library_authority_json,
 )
 from tldw_chatbook.Chat.console_chat_models import (
+    CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY,
+    CONSOLE_UNCONFIRMED_ACCEPTED_COPY,
+    CONSOLE_UNCONFIRMED_STARTED_COPY,
     ConsoleDispatchRecoveryKind,
     ConsoleDispatchRecoveryState,
     console_dispatch_recovery_from_checkpoint,
+    console_dispatch_recovery_held_elsewhere,
 )
 from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationValidationError,
@@ -58,6 +67,7 @@ from tldw_chatbook.Chat.conversation_local_marks_service import (
 from tldw_chatbook.Chat.message_metadata import MessageMetadata, AgentChatStartMetadata
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Sync_Interop.hashing import canonical_payload_hash
+from tldw_chatbook.Utils.instance_lock import KeyedLivenessLocks
 from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
 
 
@@ -484,6 +494,125 @@ class ConsoleDispatchRepository:
             )
         return checkpoint
 
+    def insert_pending_reply_checkpoint(
+        self,
+        cursor: sqlite3.Cursor,
+        *,
+        conversation_id: str,
+        assistant_message_id: str,
+        user_message_id: str,
+        pending: ConsolePendingReplyCheckpoint,
+    ) -> None:
+        """Give a just-saved pre-provider reply row its ``accepted`` owner.
+
+        TASK-33621.195: the caller's transaction has created the empty
+        ``accepted`` reply row; this checkpoint makes it this device's own
+        recovery owner, so a crash reopens it with Retry or Discard and the
+        existing compare-and-swap guards its dispatch. One owner per
+        conversation, as for a normal send.
+        """
+        if (
+            not isinstance(pending, ConsolePendingReplyCheckpoint)
+            or not all(
+                self._valid_identifier(value)
+                for value in (
+                    conversation_id,
+                    assistant_message_id,
+                    user_message_id,
+                    pending.preparation_id,
+                    pending.attempt_id,
+                )
+            )
+            or pending.attempt_id != pending.frozen_authority.attempt_id
+            or assistant_message_id == user_message_id
+        ):
+            raise ConsoleDispatchCheckpointValidationError(
+                "Invalid pending reply checkpoint."
+            )
+        if cursor.execute(
+            "SELECT 1 FROM console_dispatch_checkpoints WHERE conversation_id = ?",
+            (conversation_id,),
+        ).fetchone():
+            raise RuntimeError("Conversation already has an active dispatch checkpoint.")
+        rows = {
+            row["id"]: row
+            for row in cursor.execute(
+                "SELECT id, conversation_id, role, deleted, version, "
+                "assistant_generation_state FROM messages WHERE id IN (?, ?)",
+                (user_message_id, assistant_message_id),
+            ).fetchall()
+        }
+        user, assistant = rows.get(user_message_id), rows.get(assistant_message_id)
+        if (
+            user is None
+            or assistant is None
+            or user["role"] != "user"
+            or assistant["role"] != "assistant"
+            or user["deleted"]
+            or assistant["deleted"]
+            or {user["conversation_id"], assistant["conversation_id"]}
+            != {conversation_id}
+            or assistant["assistant_generation_state"] != "accepted"
+        ):
+            raise ConsoleDispatchCheckpointValidationError(
+                "Pending reply owners are unavailable."
+            )
+        cursor.execute(
+            """
+            INSERT INTO console_dispatch_checkpoints (
+                assistant_message_id, user_message_id, conversation_id,
+                schema_version, preparation_id, attempt_id, state,
+                checkpoint_revision, user_message_version,
+                assistant_message_version, origin, queue_entry_id,
+                agent_chat_start_attempt_id, frozen_authority_json,
+                resolved_destination_json, reconstructability_json,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, 1, ?, ?, 'accepted', 1, ?, ?, 'manual', NULL, NULL,
+                      ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            """,
+            (
+                assistant_message_id,
+                user_message_id,
+                conversation_id,
+                pending.preparation_id,
+                pending.attempt_id,
+                user["version"],
+                assistant["version"],
+                dump_console_turn_library_authority_json(pending.frozen_authority),
+                dump_console_resolved_destination_json(pending.resolved_destination),
+                dump_console_dispatch_reconstructability_json(
+                    pending.reconstructability
+                ),
+            ),
+        )
+        self.db._advance_semantic_graph_epoch(cursor)
+
+    def pending_reply_checkpoint(
+        self, cursor: sqlite3.Cursor, assistant_message_id: str
+    ) -> ConsoleDispatchCheckpoint:
+        """Read back the validated owner a pending reply was saved with."""
+        row = self._owner_by_assistant(cursor, assistant_message_id)
+        checkpoint, error_code = (
+            self._checkpoint_from_row(row) if row is not None else (None, None)
+        )
+        if checkpoint is None:
+            raise ConsoleDispatchCheckpointValidationError(
+                error_code or "Pending reply checkpoint is unavailable."
+            )
+        return checkpoint
+
+    def retire_pending_reply_checkpoint(self, assistant_message_id: str) -> bool:
+        """Delete a refused reply's never-dispatched owner before its row goes."""
+        with self.db.transaction(immediate=True) as cursor:
+            deleted = cursor.execute(
+                "DELETE FROM console_dispatch_checkpoints "
+                "WHERE assistant_message_id = ? AND state = 'accepted'",
+                (assistant_message_id,),
+            ).rowcount
+            if deleted:
+                self.db._advance_semantic_graph_epoch(cursor)
+        return bool(deleted)
+
     def admitted_trace_revision_ids(self, cursor: sqlite3.Cursor) -> tuple[str, ...]:
         """Read current provenance roots owned by valid durable admissions.
 
@@ -584,7 +713,7 @@ class ConsoleDispatchRepository:
 
         The checkpoint table remains device-local.  With no local checkpoint,
         ``accepted``/``dispatch_started`` values -- synchronized, imported, or
-        this device's own pre-provider reply row -- are therefore inert
+        this device's own wake or goal reply row -- are therefore inert
         facts, never replay authority.
         """
 
@@ -924,18 +1053,17 @@ class ConsoleDispatchRepository:
         assistant_id = str(row["id"])
         state = row["assistant_generation_state"]
         # TASK-33621.30 (owner decision 2026-11-23): without a checkpoint the
-        # row cannot say who sent it -- a synced or imported turn, another
-        # window's turn still streaming, or this device's own pre-provider
-        # reply row -- nor whether it reached the provider. The copy names no
-        # device, and the owner stays inert: no exact replay can be claimed.
+        # row cannot say who sent it -- a synced or imported turn, or since
+        # TASK-33621.195 only this device's wake or goal reply row -- nor
+        # whether it reached the provider. The copy names no device, and the
+        # owner stays inert: no exact replay can be claimed.
         if state == "accepted":
             return ConsoleDispatchRecoveryState(
                 kind=ConsoleDispatchRecoveryKind.REMOTE_ACCEPTED,
                 assistant_message_id=assistant_id,
                 conversation_id=conversation_id,
                 visible_copy=(
-                    "Response was accepted but its delivery wasn't confirmed. "
-                    "Send a new message to continue."
+                    f"{CONSOLE_UNCONFIRMED_ACCEPTED_COPY} Send a new message to continue."
                 ),
                 actions=(),
             )
@@ -945,8 +1073,7 @@ class ConsoleDispatchRepository:
                 assistant_message_id=assistant_id,
                 conversation_id=conversation_id,
                 visible_copy=(
-                    "Response delivery status is unknown; it may have reached "
-                    "the provider. Send a new message to continue."
+                    f"{CONSOLE_UNCONFIRMED_STARTED_COPY} Send a new message to continue."
                 ),
                 actions=(),
             )
@@ -1181,7 +1308,7 @@ class ConsoleDispatchRepository:
             ).fetchone()
             if exists is None:
                 return self._settle_with_assistant_uncoordinated(settlement)
-            return self.db.coordinate_semantic_mutation(
+            result = self.db.coordinate_semantic_mutation(
                 cursor,
                 message_id=settlement.assistant_message_id,
                 creation_reason="dispatch_settlement",
@@ -1189,6 +1316,40 @@ class ConsoleDispatchRepository:
                     settlement
                 ),
             )
+            if (
+                result.status is ConsoleDispatchResultStatus.COMMITTED
+                and settlement.terminal_state == "complete"
+            ):
+                self._seal_replacement_attempt(cursor, settlement)
+            return result
+
+    @staticmethod
+    def _seal_replacement_attempt(
+        cursor: sqlite3.Cursor, settlement: ConsoleAssistantSettlement
+    ) -> None:
+        """Seal a Regenerate's replacement mix-in attempt on its final revision.
+
+        TASK-33621.195: a Regenerate reply now settles through its checkpoint
+        here instead of the ordinary terminal write, which seals the attempt
+        it replaces (``seal_attempt_result``). That needs the revision this
+        settlement just created, so it runs after the coordinated mutation.
+        A normal send's attempt replaces nothing and is left alone.
+        """
+        row = cursor.execute(
+            "SELECT conversation_id FROM console_prompt_mixin_attempts "
+            "WHERE assistant_message_id = ? AND replaces_attempt_id IS NOT NULL",
+            (settlement.assistant_message_id,),
+        ).fetchone()
+        if row is None:
+            return
+        from tldw_chatbook.DB.console_prompt_mixins import seal_attempt_result
+
+        seal_attempt_result(
+            cursor,
+            conversation_id=str(row[0]),
+            assistant_message_id=settlement.assistant_message_id,
+            metadata_json=settlement.metadata_json,
+        )
 
     def _settle_with_assistant_uncoordinated(
         self, settlement: ConsoleAssistantSettlement
@@ -2037,3 +2198,349 @@ class ConsoleDispatchRepository:
         if thinking_blocks_json is not None:
             payload["thinking_blocks_json"] = thinking_blocks_json
         return canonical_payload_hash(payload)
+
+
+# -- Which window is writing a reply (TASK-33621.195, owner decision 2026-11-29) --
+#
+# Every reply with a device-local dispatch checkpoint -- a normal send, a Retry,
+# a Discard, and since this task a Regenerate, Edit & resend or Continue -- is
+# written by the window that holds its per-reply OS lock
+# (``Utils.instance_lock.KeyedLivenessLocks``, the instance lock's liveness rule:
+# a crash releases it). The lock files live in ``console_dispatch_locks/`` beside
+# the ChaChaNotes database; the backup owner ``runtime.console_dispatch_locks``
+# excludes them. These are the store's and controller's side of the rule, kept
+# here because this module is already loaded wherever they run (the UI-ready
+# census and the first-send warm-up list admit no new module):
+#
+# * a reply's lock is taken before its checkpoint row commits (the turn commit,
+#   or the mix-in save of a pre-provider reply row), so no window ever reads an
+#   unlocked checkpoint that this window is still preparing to send; until the
+#   owner is published the lock is pinned against the release below;
+# * a restored owner whose lock another window holds is presented as still being
+#   written there: Retry and Discard disabled, the card and the composer saying
+#   why, and a new send refused (AC#2, AC#8, AC#9);
+# * a Retry or Discard claim takes the lock first, so two windows never both act
+#   on one reply; the checkpoint compare-and-swap stays the single-dispatch guard
+#   behind it (AC#1);
+# * a lock lives as long as a live owner holds it, and is released when the reply
+#   settles, is handed to recovery, its claim is released, or its stream ends;
+# * the Console screen re-probes a still-being-written owner, and once the writer
+#   lets go re-reads it from SQLite: the card clears (or offers Retry after a
+#   crash) and the reply row shows what the writer saved.
+
+#: The lock directory's name, beside the ChaChaNotes database file.
+CONSOLE_DISPATCH_LOCK_DIRECTORY = "console_dispatch_locks"
+
+
+def dispatch_lock_directory(db: object) -> Path | None:
+    """The per-reply lock directory beside ``db``'s file; ``None`` in memory.
+
+    An in-memory database is private to its process, so its windows (stores
+    sharing one database object) use the locks' in-process registry instead.
+    The backup owner ``runtime.console_dispatch_locks`` names the profile data
+    directory's copy of this directory instead; its docstring says why.
+    """
+    path = getattr(db, "db_path", None)
+    if getattr(db, "is_memory_db", False) or not isinstance(path, (str, PathLike)):
+        return None
+    if str(path) == ":memory:":
+        return None
+    return Path(path).parent / CONSOLE_DISPATCH_LOCK_DIRECTORY
+
+
+#: The owners a window can dispatch or discard: a local, durable checkpoint.
+_LOCKED_KINDS = frozenset(
+    {ConsoleDispatchRecoveryKind.ACCEPTED, ConsoleDispatchRecoveryKind.DISPATCH_STARTED}
+)
+_TERMINAL_STATES = frozenset({"complete", "stopped", "failed", "discarded"})
+
+
+def _store_guard(store: Any) -> Any:
+    """The store's state lock (an RLock), or no lock for a lock-free fake."""
+    guard = getattr(store, "_preparation_lock", None)
+    return nullcontext() if guard is None else guard
+
+
+def dispatch_locks_for(store: Any) -> KeyedLivenessLocks | None:
+    """Return this window's dispatch locks for the store's database, if any."""
+    database = getattr(getattr(store, "persistence", None), "db", None)
+    if database is None:
+        return None
+    stale = None
+    with _store_guard(store):  # one registry per store, even across threads
+        locks = getattr(store, "_console_dispatch_locks", None)
+        if locks is None or not locks.bound_to(database):
+            stale = locks  # the store moved to another database
+            locks = KeyedLivenessLocks(dispatch_lock_directory(database), database)
+            store._console_dispatch_locks = locks
+            store._console_dispatch_lock_pins = {}
+    if stale is not None:
+        stale.release_all()
+    return locks
+
+
+def dispatch_lockable(recovery: ConsoleDispatchRecoveryState | None) -> bool:
+    """Whether ``recovery`` is a device-local durable owner a lock guards."""
+    return (
+        recovery is not None
+        and recovery.checkpoint is not None
+        and recovery.kind in _LOCKED_KINDS
+    )
+
+
+def present_dispatch_liveness(
+    store: Any, recovery: ConsoleDispatchRecoveryState | None
+) -> ConsoleDispatchRecoveryState | None:
+    """Mark a restored owner that another window is still writing."""
+    if not dispatch_lockable(recovery) or recovery.in_flight:
+        return recovery
+    locks = dispatch_locks_for(store)
+    if locks is None or not locks.held_elsewhere(recovery.assistant_message_id):
+        return recovery
+    return console_dispatch_recovery_held_elsewhere(recovery)
+
+
+def acquire_dispatch_lock(store: Any, assistant_message_id: str) -> bool:
+    """Take a reply's lock for this window; ``False`` only if another holds it."""
+    locks = dispatch_locks_for(store)
+    return True if locks is None else locks.acquire(assistant_message_id)
+
+
+def release_dispatch_lock(store: Any, assistant_message_id: str) -> None:
+    """Release a reply's lock if this window holds it."""
+    locks = getattr(store, "_console_dispatch_locks", None)
+    if locks is not None:
+        with _store_guard(store):
+            getattr(store, "_console_dispatch_lock_pins", {}).pop(
+                assistant_message_id, None
+            )
+        locks.release(assistant_message_id)
+
+
+def reserve_dispatch_lock(
+    store: Any,
+    assistant_message_id: str,
+    owned: Callable[[], bool] | None = None,
+) -> bool | None:
+    """Take a reply's lock before its checkpoint row commits; pin it till published.
+
+    Args:
+        store: The window's store.
+        assistant_message_id: The reply the checkpoint will name.
+        owned: Whether the acceptance that reserved it still owns the turn.
+            While it does, the stream-end release keeps the reservation;
+            once it does not (the acceptance ended without publishing an
+            owner), that release lets the lock go. ``None``: the reserver
+            ends the reservation itself on every exit.
+
+    Returns:
+        ``None`` when another window holds the reply's lock; otherwise whether
+        this call took it (``False``: this window already held it, and a
+        failure here must not release it).
+    """
+    locks = dispatch_locks_for(store)
+    if locks is None:
+        return True
+    if locks.holds(assistant_message_id):
+        return False  # its owner (or reservation) already governs its release
+    with _store_guard(store):
+        store._console_dispatch_lock_pins[assistant_message_id] = owned
+    if locks.acquire(assistant_message_id):
+        return True
+    with _store_guard(store):
+        store._console_dispatch_lock_pins.pop(assistant_message_id, None)
+    return None
+
+
+def end_dispatch_lock_reservation(store: Any, assistant_message_id: str) -> None:
+    """Release a reservation whose owner was never published (nothing to write)."""
+    with _store_guard(store):
+        pins = getattr(store, "_console_dispatch_lock_pins", {})
+        reserved = assistant_message_id in pins
+        pins.pop(assistant_message_id, None)
+    if reserved:
+        release_dispatch_lock(store, assistant_message_id)
+
+
+def adopt_dispatch_lock(
+    store: Any, recovery: ConsoleDispatchRecoveryState | None
+) -> None:
+    """Hold a just-published local owner's lock (re-entrant) and unpin it."""
+    if not dispatch_lockable(recovery):
+        return
+    acquire_dispatch_lock(store, recovery.assistant_message_id)
+    with _store_guard(store):
+        getattr(store, "_console_dispatch_lock_pins", {}).pop(
+            recovery.assistant_message_id, None
+        )
+
+
+def release_unowned_dispatch_locks(store: Any) -> None:
+    """Release every lock no live owner of this window still holds.
+
+    A live owner is in flight (a claim, or a reply past its compare-and-swap),
+    a live turn this window accepted and has not handed to recovery, or a
+    reservation whose acceptance still owns its turn (its owner not yet
+    published). A held lock whose reservation's acceptance ended without
+    publishing an owner is released here, with its pin.
+
+    Each held lock is decided and released under the store's lock, which is
+    where a reservation pins, a claim acquires and a publication sets its
+    owner, so no snapshot can go stale between the decision and the release.
+    A pin whose lock is not held yet is mid-acquire and is left to its
+    reserver, whose own exit ends it.
+    """
+    locks = getattr(store, "_console_dispatch_locks", None)
+    if locks is None:
+        return
+    for assistant_message_id in locks.held_ids():
+        with _store_guard(store):
+            if _lock_still_owned(store, assistant_message_id):
+                continue
+            getattr(store, "_console_dispatch_lock_pins", {}).pop(
+                assistant_message_id, None
+            )
+            locks.release(assistant_message_id)
+
+
+def _lock_still_owned(store: Any, assistant_message_id: str) -> bool:
+    """Whether a live owner or a live reservation of this window owns the lock.
+
+    Called with the store's lock held.
+    """
+    if any(
+        recovery.assistant_message_id == assistant_message_id
+        and (
+            recovery.in_flight
+            or (recovery.runtime_active and not recovery.recovery_needed)
+        )
+        for recovery in store._dispatch_recoveries_by_session.values()
+    ):
+        return True
+    pins = getattr(store, "_console_dispatch_lock_pins", {})
+    return assistant_message_id in pins and dispatch_reservation_owned(
+        pins[assistant_message_id]
+    )
+
+
+def release_all_dispatch_locks(store: Any) -> None:
+    """Release every lock this window holds (window teardown)."""
+    locks = getattr(store, "_console_dispatch_locks", None)
+    if locks is not None:
+        with _store_guard(store):
+            getattr(store, "_console_dispatch_lock_pins", {}).clear()
+        locks.release_all()
+
+
+def dispatch_reservation_owned(owned: Callable[[], bool] | None) -> bool:
+    """Ask a reservation's acceptance whether it still owns the turn.
+
+    ``None`` (a reserver that ends the reservation itself) and an error both
+    keep the lock, as a live owner would.
+    """
+    if owned is None:
+        return True
+    try:
+        return bool(owned())
+    except Exception:  # noqa: BLE001 -- doubt keeps the lock
+        return True
+
+
+def dispatch_held_elsewhere(store: Any, session_id: str | None) -> bool:
+    """Whether the session's presented owner is being written in another window."""
+    presented = getattr(store, "dispatch_recovery_for_presentation", None)
+    recovery = presented(session_id) if callable(presented) else None
+    return bool(getattr(recovery, "held_elsewhere", False))
+
+
+def dispatch_claim_refusal(store: Any, session_id: str) -> str | None:
+    """The copy for a refused claim when another window holds the reply."""
+    if dispatch_held_elsewhere(store, session_id):
+        return CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY
+    return None
+
+
+#: The store's refusal to change branches while any dispatch checkpoint lives.
+PENDING_BRANCH_REFUSAL = (
+    "Resolve pending dispatch before changing conversation branches."
+)
+
+
+def pending_dispatch_branch_refusal(
+    controller: Any, session_id: str, error: ValueError
+) -> Any:
+    """Refuse a Regenerate or Edit & resend that the store's branch guard stopped.
+
+    A window that opened the chat before another window started a reply has
+    no card for it; its Regenerate or Edit & resend reaches the store's branch
+    guard, which refuses while the other reply's checkpoint lives. This
+    re-reads the owner (so the card appears) and refuses with its reason,
+    instead of letting the guard's error end the window's worker.
+    """
+    if str(error) != PENDING_BRANCH_REFUSAL:
+        raise error
+    store = controller.store
+    session = store._sessions.get(session_id)
+    conversation_id = getattr(session, "persisted_conversation_id", None)
+    if conversation_id is not None:
+        store._hydrate_dispatch_recovery(session_id, conversation_id)
+    return controller._block(
+        session_id,
+        CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY
+        if dispatch_held_elsewhere(store, session_id)
+        else "Finish or discard the pending response before sending another message.",
+    )
+
+
+def unconfirmed_row_copy(
+    recovery: ConsoleDispatchRecoveryState | None,
+) -> dict[str, str]:
+    """The reply row copy of a checkpoint-free owner, keyed by its persisted id.
+
+    AC#6: its card reads "Response was accepted but its delivery wasn't
+    confirmed. ..." while the shared state copy says "waiting for dispatch";
+    the row reads the card's first sentence instead. Export copy is unchanged.
+    """
+    copy = {
+        ConsoleDispatchRecoveryKind.REMOTE_ACCEPTED: CONSOLE_UNCONFIRMED_ACCEPTED_COPY,
+        ConsoleDispatchRecoveryKind.REMOTE_DISPATCH_STARTED: (
+            CONSOLE_UNCONFIRMED_STARTED_COPY
+        ),
+    }.get(getattr(recovery, "kind", None))
+    if copy is None or not recovery.assistant_message_id:
+        return {}
+    return {recovery.assistant_message_id: copy}
+
+
+def refresh_dispatch_liveness(store: Any, session_id: str) -> bool:
+    """Re-read an owner another window was writing, once that window lets go.
+
+    Returns:
+        ``True`` when the owner changed: the writer finished (no owner is left
+        and the reply row is reloaded from SQLite) or died (its checkpoint is
+        offered for recovery here).
+    """
+    recovery = store.dispatch_recovery_for_session(session_id)
+    if recovery is None or not recovery.held_elsewhere:
+        return False
+    locks = dispatch_locks_for(store)
+    if locks is not None and locks.held_elsewhere(recovery.assistant_message_id):
+        return False
+    session = store._sessions.get(session_id)
+    conversation_id = getattr(session, "persisted_conversation_id", None)
+    if conversation_id is None:
+        return False
+    store._hydrate_dispatch_recovery(session_id, conversation_id)
+    database = getattr(store.persistence, "db", None)
+    try:
+        message = store._message_or_raise(recovery.assistant_message_id)
+        row = database.get_message_by_id(
+            message.persisted_message_id or message.id
+        )
+    except Exception:  # noqa: BLE001 -- the card refresh alone still stands
+        row = None
+    if row and row.get("assistant_generation_state") in _TERMINAL_STATES:
+        store._reconcile_terminal_message_from_row(message, row)
+        store._recompute_active_path(session_id)
+        store._bump_payload_revision(session_id)
+    return True

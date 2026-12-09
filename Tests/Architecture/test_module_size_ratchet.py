@@ -159,7 +159,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-22, TASK-33621.4 (same rule): 2894 -> 2895 (+1), the Inspect
     # field carries the forecast note ("May pause to compact" / "won't fit").
     # 2026-11-24 rebase onto dev 9fa2bf1b1d: exact measurement.
-    "tldw_chatbook/Chat/console_display_state.py": 2926,
+    # 2026-12-08, PR #3839 (TASK-33621.195 rebased onto dev): 2926 -> 2933 (+7), exact.
+    "tldw_chatbook/Chat/console_display_state.py": 2933,
     "tldw_chatbook/Widgets/Console/console_selection.py": 379,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 244 -> 257 (+13), TASK-38585 renders labels literally, not as markup.
@@ -494,7 +495,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-06, TASK-33621.235 (growth only, rebased onto TASK-43755):
     # 29130 -> 29141 (+11), exact. The plain path's catch-all keeps a recovery
     # Retry's card before provider entry.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29141,
+    # 2026-12-07, TASK-33621.195 (PR #3839 device-local pending-reply checkpoint,
+    # per-reply lock, and discard_dispatch_recovery finally release): +62 -> 29203.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29203,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -574,7 +577,9 @@ _BUDGETS: dict[str, int] = {
     # that predicate and its row rule; 22,350 + 31 = 22,381, exact.
     # 2026-12-08, TASK-33620.1.10 (PR #3739 rebased onto dev 4308b60ca6):
     # +27, a raw command anchors past unsaved System rows -> 22,408.
-    "tldw_chatbook/Chat/console_chat_store.py": 22408,
+    # 2026-12-08, PR #3839 (TASK-33621.195 device-local checkpoint + dispatch
+    # lock release): +54 -> 22,462.
+    "tldw_chatbook/Chat/console_chat_store.py": 22462,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1049,7 +1054,7 @@ _BUDGETS: dict[str, int] = {
     # click classes, setter, row plan, lazy widget hook).
     # 2026-11-29: re-measured after rebasing onto dev ad5ed69a57 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8556 -> 8537.
     # 2026-11-29: re-measured after rebasing onto dev 3b7af8cd64 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8537 -> 8541.
-    "tldw_chatbook/Widgets/Console/console_transcript.py": 8541,
+    "tldw_chatbook/Widgets/Console/console_transcript.py": 8545,
     # TASK-33003 (Phase 3) ends at 7,764 measured, down from 7,802: .2 moved
     # the control-height rules to app CSS, .4/.5/.8 spent part of that.
     # TASK-33006.1 lowers it to 7,516: the Model view's field rows, Source
@@ -1665,7 +1670,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-23, TASK-33620.1 (owner rule: raise by the change's own lines):
     # 7214 -> 7217 (+3), the stop holds raw CLI drafts too (owner decision).
     # 2026-11-24 rebase onto dev 9fa2bf1b1d: exact measurement.
-    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7253,
+    # 2026-12-08, PR #3839 (TASK-33621.195 rebased onto dev): 7253 -> 7266 (+13), exact.
+    "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7266,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
     # PR3312 integration: explicit user size waiver; measured 2026-11-01.
@@ -2128,7 +2134,7 @@ _BUDGETS: dict[str, int] = {
     # starts BEGIN IMMEDIATE, so a concurrent writer no longer fails it.
     # 2026-11-24, TASK-42517 review: 4265 -> 4266 (+1), v86's mix-in result
     # revision classified as a forbidden voice-promotion revision locator.
-    "tldw_chatbook/Chat/chat_persistence_service.py": 4266,
+    "tldw_chatbook/Chat/chat_persistence_service.py": 4286,
     "tldw_chatbook/UI/Screens/evals_screen.py": 4211,
     # 2026-11-02, TASK-37655 review (owner rule: a fix over a size ratchet
     # raises the row with a dated comment): dev 88af9f9379's 4,304 + 1 = 4,305. The
