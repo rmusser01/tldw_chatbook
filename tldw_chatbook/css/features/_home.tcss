@@ -24,17 +24,62 @@
     border: none;
 }
 
+#home-main-region {
+    layout: horizontal;
+    width: $ds-fr-13;
+    min-width: $ds-size-0;
+    height: $ds-height-full;
+    min-height: $ds-size-0;
+    border: none;
+    padding: $ds-space-0;
+    margin: $ds-space-0;
+}
+
 #home-rail,
-#home-canvas {
+#home-canvas,
+#home-kanban-widget {
     border: solid $ds-column-line;
     background: $ds-surface-panel;
-    /* TASK-2762: both panes subclass Vertical (Textual default
-     * `overflow: hidden hidden`), so a full Needs Attention/Running feed
-     * or a tall canvas silently clipped past the fold with no scrollbar
-     * and no keyboard path. Same remedy as `#library-rail`: vertical
-     * auto-scroll with a visible scrollbar, horizontal stays clipped. */
+    /* TASK-2762: panes subclass Vertical (Textual default
+     * `overflow: hidden hidden`), so a full Needs Attention/Running feed,
+     * a tall canvas, or a full Kanban column silently clipped past the fold
+     * with no scrollbar and no keyboard path. Same remedy as `#library-rail`:
+     * vertical auto-scroll with a visible scrollbar, horizontal stays clipped. */
     overflow-y: auto;
     overflow-x: hidden;
+}
+
+#home-canvas {
+    width: $ds-fr-3;
+}
+
+#home-kanban-widget {
+    width: $ds-width-fill;
+    min-width: $ds-size-30;
+    height: $ds-height-full;
+    min-height: $ds-size-0;
+    padding: $ds-space-0 $ds-space-1;
+    margin: $ds-space-0;
+}
+
+#home-main-region.home-main-stacked {
+    layout: vertical;
+    width: $ds-fr-13;
+}
+
+#home-main-region.home-main-stacked #home-canvas {
+    width: $ds-width-full;
+    height: $ds-height-fill;
+    min-height: $ds-size-6;
+}
+
+#home-main-region.home-main-stacked #home-kanban-widget {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: $ds-height-auto;
+    min-height: $ds-size-4;
+    max-height: $ds-percent-40;
+    margin: $ds-space-0;
 }
 
 .home-rail-row {
@@ -84,6 +129,8 @@
 }
 
 .home-canvas-action {
+    width: $ds-width-auto;
+    min-width: $ds-size-0;
     height: $ds-home-control-button-height;
     min-height: $ds-home-control-button-height;
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
