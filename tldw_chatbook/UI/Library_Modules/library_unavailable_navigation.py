@@ -591,6 +591,7 @@ def _apply_navigation_context_state(
         LIBRARY_ROW_BROWSE_MEDIA,
         LIBRARY_ROW_BROWSE_NOTES,
         LIBRARY_ROW_BROWSE_PROMPTS,
+        LIBRARY_ROW_BROWSE_SKILLS,
         LIBRARY_ROW_CREATE_NOTE,
         LIBRARY_ROW_INGEST_MEDIA,
     )
@@ -671,8 +672,12 @@ def _apply_navigation_context_state(
             )
             should_open_pending_source = True
     requested_mode = self._safe_text(
-        context.get(LIBRARY_NAV_CONTEXT_MODE),
+        context.get(LIBRARY_NAV_CONTEXT_MODE) or context.get("destination"),
         max_length=64,
+    )
+    skill_name = self._safe_text(
+        context.get("skill_name"),
+        max_length=128,
     )
     conversation_id = self._safe_text(
         context.get(LIBRARY_NAV_CONTEXT_CONVERSATION_ID),
@@ -783,6 +788,12 @@ def _apply_navigation_context_state(
         self._notes_state.pending_blank_gc_id = None
         self._notes_state.session_blank_id = None
         self._notes_state.title_user_edited = False
+    if skill_name:
+        self._set_library_destination_with_conversation_fence(LIBRARY_ROW_BROWSE_SKILLS)
+        self._reset_library_skill_editor_state()
+        self._skills_state.selected_skill_name = skill_name
+        self._skills_state.view = "editor"
+        self._skills_state.reader_mode = "edit"
     if open_source_type:
         self._set_library_destination_with_conversation_fence(
             {

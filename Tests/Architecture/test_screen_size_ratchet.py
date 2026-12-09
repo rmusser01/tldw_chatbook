@@ -1805,7 +1805,10 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: names what its Enter does ("ask <model>" on the Search canvas in RAG
     #: Answer, "run search" elsewhere): 33650 -> 33658 lines, methods
     #: unchanged at 1318 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33658, 1318),
+    # 2026-12-09, ADR-376 Task 3 (Library Skills inline supporting-files authoring & deep-link):
+    # exact measurement after wiring supporting-file @on delegators and skill_name deep-link
+    # rebased onto origin/dev: 33658 -> 33729 lines, 1318 -> 1324 methods.
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33729, 1324),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard
