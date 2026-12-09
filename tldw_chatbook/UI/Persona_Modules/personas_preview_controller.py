@@ -403,7 +403,9 @@ class PersonasPreviewController:
             ``ProviderReadiness.user_message`` for the provider the handoff
             session would resolve. ``None`` when ready.
         """
-        raw_config = getattr(self.screen.app_instance, "app_config", {}) or {}
+        from ...app_services import read_app_config
+
+        raw_config = read_app_config(self.screen.app_instance) or {}
         config = raw_config if isinstance(raw_config, Mapping) else {}
         selection = self._selection_from_defaults(config, "chat_defaults")
         readiness = get_provider_readiness(
@@ -425,7 +427,9 @@ class PersonasPreviewController:
         """
         provider = self._readout_nav_provider
         if defaults_key is not None:
-            raw_config = getattr(self.screen.app_instance, "app_config", {}) or {}
+            from ...app_services import read_app_config
+
+            raw_config = read_app_config(self.screen.app_instance) or {}
             config = raw_config if isinstance(raw_config, Mapping) else {}
             provider = self._selection_from_defaults(config, defaults_key).provider
         context: dict[str, Any] = {"category": SettingsCategoryId.PROVIDERS_MODELS}

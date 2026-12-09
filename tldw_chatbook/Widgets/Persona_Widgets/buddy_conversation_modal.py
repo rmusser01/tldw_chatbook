@@ -227,9 +227,10 @@ class BuddyConversationModal(SafeModalDismissMixin, ModalScreen[None]):
             if name:
                 label = name
             else:
-                service = getattr(
-                    self.coordinator.app, "local_character_persona_service", None
-                )
+                try:
+                    service = self.coordinator.app.local_character_persona_service
+                except AttributeError:
+                    service = None
                 if assistant_id and service is not None:
                     try:
                         record = service.get_persona_profile(assistant_id)
