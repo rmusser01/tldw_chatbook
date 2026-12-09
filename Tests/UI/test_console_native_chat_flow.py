@@ -140,6 +140,8 @@ from tldw_chatbook.Workspaces.registry_service import LocalWorkspaceRegistryServ
 from tldw_chatbook import config as config_module
 from Tests.console_provider_doubles import provider_resolution, with_destination
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 DUMMY_OPENAI_API_KEY = "DUMMY_OPENAI_API_KEY"
 _ASYNC_SETTLE_TIMEOUT = 10.0
@@ -5321,12 +5323,14 @@ async def test_console_native_blocked_send_preserves_composer_text_and_shows_rec
         console.query_one("#console-send-message", Button).press()
         await _wait_for_text(console, pilot, "Provider blocked")
 
-        # Custody owns the refused original until the user restores recovery.
-        assert composer.draft_text() == ""
+        # Refused sends keep the draft in the composer and record recovery.
+        assert composer.draft_text() == "blocked draft"
         runtime = console._console_runtime()
         session_id = console._ensure_console_chat_store().active_session_id
         recovery = runtime.recoveries_for_session(session_id)
         assert len(recovery) == 1 and recovery[0].draft == "blocked draft"
+        composer.clear_draft()
+        assert composer.draft_text() == ""
         runtime.restore_turn_recovery(recovery[0].turn_id)
         console._prompt_queue._load_recovered_turn(session_id)
         assert composer.draft_text() == "blocked draft"
