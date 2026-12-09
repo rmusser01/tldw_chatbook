@@ -1053,6 +1053,33 @@ class ServiceWiringMixin(
             self._build_kanban_services()
         return self._local_kanban_service
 
+    @property
+    def kanban_board_catalog(self) -> Any:
+        """The unified Kanban board catalog, built lazily on first access (ADR-362).
+
+        Never imports ``ServerKanbanService`` or ``tldw_api.kanban_schemas``,
+        and never constructs ``local_kanban_service`` or creates
+        ``tldw_chatbook_kanban.db`` on disk while callers pass
+        ``allow_lazy_local_skip=True``.
+        """
+        if self._kanban_board_catalog is None:
+            with self._kanban_services_lock:
+                if self._kanban_board_catalog is None:
+                    from tldw_chatbook.Kanban_Interop.board_catalog import (  # noqa: PLC0415
+                        KanbanBoardCatalog,
+                    )
+
+                    self._kanban_board_catalog = KanbanBoardCatalog(
+                        local_service=self._local_kanban_service,
+                        local_db_path=get_user_data_dir() / "tldw_chatbook_kanban.db",
+                        local_service_getter=lambda: self.local_kanban_service,
+                        app_config_getter=lambda: getattr(self, "app_config", None),
+                        workspace_registry_getter=lambda: getattr(
+                            self, "workspace_registry_service", None
+                        ),
+                    )
+        return self._kanban_board_catalog
+
     def _read_notes_sync_runtime_owner_safe(self) -> "NotesSyncRuntimeOwner | None":
         """Read the runtime owner WITHOUT letting a build failure vanish.
 
