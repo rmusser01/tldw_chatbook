@@ -768,7 +768,9 @@ _BUDGETS: dict[str, int] = {
     # (17,605 -> 17,608).
     # A3, a Select's open menu reads as its own focus role (Escape's rung 1):
     # +2 (17,608 -> 17,610).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17610,
+    # 2026-12-09, rebased onto dev with PR #3913 (+113 dictionary paging):
+    # 17,610 + 113 -> 17,723 (exact measurement).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17723,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
