@@ -39,7 +39,7 @@ The two loops had the same contract (shield the owned call; on cancel keep waiti
 
 Changes: Chat/citation_key_first_use.py only. No test was edited (criterion #2).
 
-Evidence (2026-12-09, branch arch/fu-wake-dispose2 on dev bc2e80aa78):
+Evidence (2026-12-09, branch arch/fu-wake-dispose2, not rebased onto newer dev):
 - Existing tests unchanged, -n 4 --dist loadfile: Tests/Chat/test_citation_key_first_use.py, test_citation_key_publication_races.py, Tests/Performance/test_console_citation_count_host_shutdown.py, Tests/UI/test_console_citation_readiness.py and Tests/Backup_Recovery/test_finite_db_retirement.py (the owned-call contract tests): 101 passed.
 - Reach check: with the delegated line temporarily put on bare run_owned_db_call, test_citation_key_first_use.py::test_cancellation_during_issued_cas_drains_its_actual_commit failed (AssertionError: the cancelled task was done while its issued commit still ran); reverted.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

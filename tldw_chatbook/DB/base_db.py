@@ -40,8 +40,8 @@ class SqliteRetirementIncomplete(RuntimeError):
     """An owner stayed in use at quit; its handles close with the process (ADR225).
 
     The message names owner categories only, never a path or a SQL body. An
-    AgentRuns call a fleet-wake path abandoned at quit adds that path and its
-    conversation and attempt ids (TASK-45340); never content.
+    AgentRuns call a fleet-wake path abandoned at quit adds that path's
+    category, such as ``(fleet-wake settlement)`` (TASK-45340).
     """
 
 

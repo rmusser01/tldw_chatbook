@@ -123,8 +123,6 @@ async def resolve_accepted_review_capacity(
         validate_binding()
         snapshot = await controller._fleet_wake._agent_runs_call(
             "review admission",
-            authorization.conversation_id,
-            authorization.attempt_id,
             context.ledger._db,
             validate_attempt,
         )
@@ -166,7 +164,6 @@ async def admit_review_wake(
             authorization.work_chain_id,
             "review_preflight_cancelled",
             path="review admission",
-            attempt_id=authorization.attempt_id,
         )
         raise
     except Exception as exc:  # noqa: BLE001 - accepted work must fail closed
@@ -183,7 +180,6 @@ async def admit_review_wake(
             authorization.work_chain_id,
             reason,
             path="review admission",
-            attempt_id=authorization.attempt_id,
         )
         return controller._block(
             session.id, f"Review continuation blocked: {reason}. Reports are saved."

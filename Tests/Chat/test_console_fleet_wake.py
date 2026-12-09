@@ -666,7 +666,7 @@ async def test_a_delivery_read_past_the_grace_is_named_in_the_retirement_refusal
     """TASK-45340 #1/#2: quit keeps its bounded grace and reports, not waits.
 
     A cancelled delivery still inside its AgentRuns read when the grace runs
-    out is abandoned; the refusal names it by path and conversation id.
+    out is abandoned; the refusal names its owner category, never an id.
     """
     from tldw_chatbook.DB.base_db import SqliteRetirementIncomplete
 
@@ -698,10 +698,9 @@ async def test_a_delivery_read_past_the_grace_is_named_in_the_retirement_refusal
         (delivery,) = tuple(wake._delivery_tasks)
         with pytest.raises(SqliteRetirementIncomplete) as refused:
             await runtime.dispose(timeout_seconds=0.2)
-        assert str(refused.value) == (
-            "sqlite_retirement_incomplete:AgentRuns"
-            f" (fleet-wake delivery conversation={session.id})"
-        )
+        message = str(refused.value)
+        assert message == "sqlite_retirement_incomplete:AgentRuns (fleet-wake delivery)"
+        assert session.id not in message, "owner categories only (ADR-225)"
     finally:
         release.set()
         if delivery is not None:
@@ -789,10 +788,10 @@ async def test_a_settlement_past_the_grace_starts_no_agent_runs_call_after_retir
         assert entered.is_set()
         await asyncio.wait_for(asyncio.gather(delivery, return_exceptions=True), 10)
         assert late == [], "the settlement started AgentRuns calls after retirement"
-        assert str(refused.value) == (
-            "sqlite_retirement_incomplete:AgentRuns (fleet-wake settlement"
-            f" conversation={session.id} attempt={authorization.attempt_id})"
-        )
+        message = str(refused.value)
+        assert message == "sqlite_retirement_incomplete:AgentRuns (fleet-wake settlement)"
+        for identifier in (session.id, authorization.conversation_id, authorization.attempt_id):
+            assert identifier not in message, "owner categories only (ADR-225)"
         attempt = original_read(authorization.attempt_id, owner_id=wake._owner_id)
         assert attempt.state == "accepted", "precondition: the attempt is unsettled"
 

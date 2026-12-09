@@ -94,16 +94,26 @@ in-memory/custom owners retain their original close-error compatibility.
 
 ## Amendment — 2026-12-09 (TASK-45340)
 
-- **Quit keeps its bounded grace for fleet-wake AgentRuns calls.** A wake
-  delivery, settlement, progress intake or review admission still inside an
-  AgentRuns call when Console disposal's grace runs out is abandoned, not
-  awaited. The AgentRuns refusal names each such call:
-  `sqlite_retirement_incomplete:AgentRuns (fleet-wake <path> conversation=<id>
-  attempt=<id>)`, ids only where known. Those ids are the only addition to the
-  owner categories; no path, SQL body or message content.
+This records how fleet-wake AgentRuns work behaves at quit. It does not
+change the logging rule above: the refusal still names owner categories only.
+
+- **Bounded grace.** A wake delivery, settlement, progress intake or review
+  admission still inside an AgentRuns call when Console disposal's grace
+  (`CONSOLE_RUNTIME_SHUTDOWN_GRACE_SECONDS`) runs out is abandoned, not
+  awaited.
+- **Named by category.** The AgentRuns refusal names each abandoned call's
+  owner category, once per category:
+  `sqlite_retirement_incomplete:AgentRuns (fleet-wake settlement)`. The
+  categories are `fleet-wake delivery`, `fleet-wake settlement`,
+  `fleet-wake intake`, `fleet-wake review admission` and
+  `fleet-wake mount seed`. No conversation or attempt id, path, SQL body or
+  content. With nothing abandoned the message is unchanged.
 - **Retirement fence.** Just before AgentRuns retires, disposal closes the
-  fleet-wake coordinator for AgentRuns work: no new call starts there. An
-  attempt this leaves unsettled is the next start's `recover()`'s, which marks
-  it `review_required` and pauses its chain for review (`interrupted_work`).
-  A coordinator call still running after the retirement also makes it
-  incomplete, since it would reopen a handle.
+  fleet-wake coordinator for AgentRuns work: no new call starts there.
+- **Recovery.** An attempt the fence leaves unsettled is the next start's
+  `recover()`'s: the attempt becomes `review_required`, and its chain
+  `review_required` with pause reason `interrupted_work`. The child result
+  stays undelivered.
+- **Still-registered call.** A coordinator call still running after a
+  successful close also makes retirement incomplete, since it would reopen a
+  handle; the refusal names its category as above.
