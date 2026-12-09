@@ -446,12 +446,15 @@ async def test_footer_advertises_open_media_type_strip():
 async def _open_media_export(host, pilot):
     screen = await _open_media_list(host, pilot)
     screen.query_one("#library-media-export").press()
-    await _wait_for_selector(screen, pilot, "#library-export-quality")
+    await _wait_for_selector(screen, pilot, "#library-export-quality-helper")
     return screen
 
 
 @pytest.mark.asyncio
-async def test_export_quality_strip_opens_picks_and_second_press_closes():
+async def test_export_media_omits_inert_quality_strip_and_shows_honest_text_only_note():
+    """TASK-45400.6 (LIB-06): local media export writes text + keywords only,
+    so the inert quality chooser button and strip are omitted in favor of one
+    honest read-only note."""
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), media=_two_media_items())
     host = LibraryHarness(app)
@@ -459,71 +462,14 @@ async def test_export_quality_strip_opens_picks_and_second_press_closes():
     async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
         screen = await _open_media_export(host, pilot)
 
-        opener = screen.query_one("#library-export-quality", Button)
-        # task-32353 AC#1: the form opens at full fidelity now, not "thumbnail".
-        assert str(opener.label) == "quality: original"
-
-        opener.press()
-        await _wait_for_selector(screen, pilot, "#library-export-quality-choices")
-        labels = [
-            str(button.label)
-            for button in screen.query(".library-export-quality-choice")
-        ]
-        assert labels == ["thumbnail", "compressed", "✓ original"]
-
-        # Second press on the still-visible opener closes without change.
-        screen.query_one("#library-export-quality", Button).press()
-        await pilot.pause()
-        await pilot.pause()
+        assert not screen.query("#library-export-quality")
         assert not screen.query("#library-export-quality-choices")
-        assert screen._export_state.form.get("quality", "original") == "original"
-
-        # Reopen and pick directly: value + helper line update, strip closes.
-        screen.query_one("#library-export-quality", Button).press()
-        await _wait_for_selector(screen, pilot, "#library-export-quality-choices")
-        thumbnail = next(
-            button
-            for button in screen.query(".library-export-quality-choice")
-            if str(button.label) == "thumbnail"
-        )
-        thumbnail.press()
-        await pilot.pause()
-        await pilot.pause()
-
-        assert screen._export_state.form["quality"] == "thumbnail"
-        assert not screen.query("#library-export-quality-choices")
-        assert (
-            str(screen.query_one("#library-export-quality", Button).label)
-            == "quality: thumbnail"
-        )
         helper = str(
             screen.query_one("#library-export-quality-helper", Static).renderable
         )
-        assert "preview" in helper.lower()
-
-
-@pytest.mark.asyncio
-async def test_footer_advertises_open_export_quality_strip():
-    app = _build_test_app()
-    _seed_conversations(app, _two_conversations(), media=_two_media_items())
-    host = LibraryHarness(app)
-
-    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
-        screen = await _open_media_export(host, pilot)
-
-        screen.query_one("#library-export-quality", Button).press()
-        await _wait_for_selector(screen, pilot, "#library-export-quality-choices")
-        shortcuts = screen._library_footer_shortcuts_for_current_state()
-        assert ("enter", "choose quality") in shortcuts
-        assert ("esc", "cancel") in shortcuts
-
-        # Escape closes the strip FIRST -- it must not leave the Export
-        # canvas while a strip is open.
-        await pilot.press("escape")
-        await pilot.pause()
-        await pilot.pause()
-        assert not screen.query("#library-export-quality-choices")
-        assert screen.query("#library-export-quality")
+        assert "text and keywords only" in helper.lower()
+        assert "original media files are not included" in helper.lower()
+        assert "copies full media files" not in helper.lower()
 
 
 # ---------------------------------------------------------------------------

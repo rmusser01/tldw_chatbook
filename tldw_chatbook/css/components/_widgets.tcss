@@ -150,7 +150,10 @@ Collapsible > Contents {
 AppFooterStatus {
     dock: bottom;
     height: $ds-size-1;  /* Single row height */
-    background: $primary-background-darken-1;
+    /* TASK-45400.3 (LIB-03): $panel guarantees >=4.5:1 AA contrast for
+       $text-muted across all 70+ registered themes (fixing paper_light's
+       1.93:1 #636363 on dark-brown $primary-background-darken-1). */
+    background: $panel;
     width: $ds-width-full;
     layout: horizontal;
     padding: $ds-space-0 $ds-space-1;

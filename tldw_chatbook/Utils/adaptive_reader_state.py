@@ -20,7 +20,6 @@ from typing import Any, Literal, Mapping
 from .library_rail_width import (
     LIBRARY_CUSTOM_MAX_WIDTH,
     LIBRARY_DEFAULT_EXTRA_WIDTH,
-    LIBRARY_EMERGENCY_WIDTH,
     LIBRARY_MIN_WIDTH,
     LIBRARY_REFERENCE_WIDTH,
     project_default_library_width,
@@ -340,40 +339,6 @@ def resolve_adaptive_reader_layout(
         ):
             priority = inherited
 
-    if (
-        priority == "items"
-        and preferences.items_open
-        and not reader_has_item
-        and profile.list_first_when_empty
-        and width < LIBRARY_EMERGENCY_WIDTH
-    ):
-        # task-32389: an "items" priority takes the width-starved branch
-        # below, which keeps the list at its floor and hands the rest to
-        # the work pane -- 32 cells of list beside 18 cells of EMPTY stage
-        # at 60 columns. That is the exact shape task-32065's rule exists
-        # to prevent, and the rule never saw the width because the starved
-        # branch returns first. Dropping the priority here lets that one
-        # rule own the case for every caller that asks for the list first
-        # (Notes' list view asks unconditionally); with something open,
-        # ``reader_has_item`` is True and nothing changes.
-        #
-        # ``preferences.items_open`` is load-bearing, not a restatement
-        # (review of this branch, F3): the priority is the ONLY thing that
-        # can force a CLOSED items pane open, and task-32065's rescue
-        # branch below requires the preference. Without this clause a
-        # reopen request at 48-63 columns was discarded and the pane stayed
-        # shut -- latent today only because every production caller flips
-        # the preference before resolving.
-        #
-        # This reaches BOTH profiles that set the flag, Notes and Media
-        # (review F2). It is claimed for Media deliberately: Media Trash
-        # resolves with ``priority="items"`` and no item open
-        # (``library_screen.py``'s trash leg), which produced exactly the
-        # 32/18 shape at 60 columns that task-32065 wrote the rule to kill.
-        # Pinned for both profiles in
-        # ``Tests/Library/test_library_adaptive_reader_state.py``.
-        priority = None
-
     grip_width = 2 * profile.grip_width
     work_min_width = max(profile.work_min_width, 0)
     # The added default space is preferred, not a new collapse threshold.
@@ -390,6 +355,29 @@ def resolve_adaptive_reader_layout(
                 preferences.items_width - ITEMS_DEFAULT_EXTRA_WIDTH,
             ),
         )
+
+    def required_width(open_library: bool, open_items: bool) -> int:
+        return (
+            grip_width
+            + (library_fit_width if open_library else 0)
+            + (items_fit_width if open_items else 0)
+            + work_min_width
+        )
+
+    if (
+        priority == "items"
+        and preferences.items_open
+        and not reader_has_item
+        and profile.list_first_when_empty
+        and width < grip_width + profile.list_min_width + work_min_width
+    ):
+        # TASK-45400.2 (LIB-02) / task-32389: whenever the width cannot seat
+        # the list beside the work pane, an "items" priority with nothing open
+        # drops to the list-first rescue branch below so the list takes the
+        # whole stage instead of leaving a starved empty work pane (including
+        # the 64..97-col band at 80x24).
+        priority = None
+
     library_open = preferences.library_open
     items_open = preferences.items_open
     if priority is not None:
@@ -398,12 +386,7 @@ def resolve_adaptive_reader_layout(
         else:
             items_open = True
 
-        full_width = (
-            grip_width
-            + (library_fit_width if library_open else 0)
-            + (items_fit_width if items_open else 0)
-            + work_min_width
-        )
+        full_width = required_width(library_open, items_open)
         if width < full_width:
             if priority == "library":
                 items_open = False
@@ -433,11 +416,12 @@ def resolve_adaptive_reader_layout(
                 )
                 if (
                     profile.list_stage_over_starved_work
-                    and reader_has_item
+                    and (reader_has_item or profile.list_first_when_empty)
                     and width - grip_width - items_width < work_min_width
                     and width - grip_width <= profile.list_max_width
                 ):
-                    # TASK-38981: see ``list_stage_over_starved_work``.
+                    # TASK-38981 / TASK-45400.2: give the stage to the list
+                    # rather than leaving a starved work pane (open or empty).
                     items_width = max(width - grip_width, 0)
             return AdaptiveReaderEffectiveLayout(
                 library_open=library_open,
@@ -449,14 +433,6 @@ def resolve_adaptive_reader_layout(
                 grip_width=profile.grip_width,
             )
         priority = None
-
-    def required_width(open_library: bool, open_items: bool) -> int:
-        return (
-            grip_width
-            + (library_fit_width if open_library else 0)
-            + (items_fit_width if open_items else 0)
-            + work_min_width
-        )
 
     if width < required_width(library_open, items_open):
         library_open = False
@@ -486,40 +462,22 @@ def resolve_adaptive_reader_layout(
         and not reader_has_item
         and preferences.items_open
         and profile.list_first_when_empty
-        and width < LIBRARY_EMERGENCY_WIDTH
         and width > grip_width
     ):
-        # task-32065: below the width that seats a list beside the work pane,
-        # dropping the list leaves a pane with NOTHING in it as the whole
-        # stage -- live at 60x24 Media painted "Select a media item to read
-        # it here." over two collapsed-pane grips, with no list to select
-        # from and no way back to the rail. With nothing to read, the list
-        # wins the stage; opening an item (``reader_has_item=True``) resolves
-        # the ordinary way and hands it straight back.
-        #
-        # Bounded to the ordinary single-stage floor (64 -- the same constant
-        # the rail-and-canvas layouts use) on purpose: at 80x24 the Items
-        # pane is deliberately dropped and focus evacuates to its grip, and
-        # three tests pin that. Below the floor nothing else is on screen at
-        # all, which is the case this branch exists for.
-        #
-        # NOT bounded below by ``list_min_width`` (Qodo review of PR #2528):
-        # gating on the list still fitting its ordinary floor handed widths
-        # under ``floor + both grips`` straight back to the empty Reader --
-        # and to a hidden "‹ Library" control, whose predicate wants an open
-        # Items pane. Down here reachability outranks the floor, so the list
-        # takes whatever the grips leave; only a width that cannot seat the
-        # grips themselves declines.
-        items_width = min(
-            max(profile.list_min_width, preferences.items_width),
-            width - grip_width,
-        )
+        # TASK-45400.2 (LIB-02) / task-32065: whenever the terminal is too
+        # narrow to seat the list beside the work pane (including standard
+        # 80x24 terminals where required_width(False, True) is 88-98), dropping
+        # the list with nothing open leaves an empty placeholder work pane as
+        # the entire stage. Hand the full stage (width - grip_width) to the
+        # list so items remain immediately browseable; selecting an item
+        # (reader_has_item=True) hands the stage back to the reader.
+        items_width = width - grip_width
         return AdaptiveReaderEffectiveLayout(
             library_open=False,
             items_open=True,
             library_width=0,
             items_width=items_width,
-            reader_width=max(width - grip_width - items_width, 0),
+            reader_width=0,
             priority_pane=None,
             grip_width=profile.grip_width,
         )

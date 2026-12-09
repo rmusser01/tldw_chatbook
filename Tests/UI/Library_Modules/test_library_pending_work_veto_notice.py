@@ -200,3 +200,101 @@ async def test_navigation_sources_flush_refuses_a_dirty_media_form_out_loud():
     screen._library_media_editor_dirty = lambda: ""
     assert await _flush_library_navigation_sources(screen, is_current=lambda: True) is True
     assert spoken == ["media"]
+
+
+# ---------------------------------------------------------------------------
+# TASK-45400.5 (LIB-05): warn before Ctrl+Q stops active/queued local ingest
+# ---------------------------------------------------------------------------
+
+
+def test_active_local_ingest_job_count_ignores_server_held_and_terminal():
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Library.library_ingest_jobs import IngestJobState
+    from tldw_chatbook.UI.Library_Modules.library_pending_work import (
+        active_local_ingest_job_count,
+    )
+
+    jobs = [
+        SimpleNamespace(origin="local", state=IngestJobState.QUEUED, dispatch_held=False),
+        SimpleNamespace(origin="local", state=IngestJobState.PARSING, dispatch_held=False),
+        SimpleNamespace(origin="local", state=IngestJobState.WRITING, dispatch_held=False),
+        # Held queued job (both enum and plain string state) persists cleanly across restart -> should not block quit.
+        SimpleNamespace(origin="local", state=IngestJobState.QUEUED, dispatch_held=True),
+        SimpleNamespace(origin="local", state="queued", dispatch_held=True),
+        # Server-origin jobs survive client exit -> should not block quit.
+        SimpleNamespace(origin="server", state=IngestJobState.PARSING, dispatch_held=False),
+        # Terminal jobs -> should not block quit.
+        SimpleNamespace(origin="local", state=IngestJobState.DONE, dispatch_held=False),
+        SimpleNamespace(origin="local", state=IngestJobState.FAILED, dispatch_held=False),
+        SimpleNamespace(origin="local", state=IngestJobState.CANCELLED, dispatch_held=False),
+    ]
+    app = SimpleNamespace(library_ingest_jobs=SimpleNamespace(jobs=lambda: jobs))
+
+    assert active_local_ingest_job_count(app) == 3
+    assert active_local_ingest_job_count(SimpleNamespace()) == 0
+
+
+@pytest.mark.asyncio
+async def test_confirm_library_ingest_quit_prompts_with_stay_focused_and_respects_choice():
+    from types import SimpleNamespace
+
+    from textual.app import App, ComposeResult
+    from textual.widgets import Button, Static
+
+    from tldw_chatbook.Library.library_ingest_jobs import IngestJobState
+    from tldw_chatbook.UI.Library_Modules.library_pending_work import (
+        confirm_library_ingest_quit,
+    )
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+
+    class _Host(App[None]):
+        def __init__(self, jobs: list[SimpleNamespace]) -> None:
+            super().__init__()
+            self.library_ingest_jobs = SimpleNamespace(jobs=lambda: jobs)
+
+        def compose(self) -> ComposeResult:
+            yield Static("Active screen")
+
+    # No active local jobs -> proceeds immediately without prompting.
+    idle_app = _Host(
+        [
+            SimpleNamespace(origin="server", state=IngestJobState.PARSING, dispatch_held=False),
+            SimpleNamespace(origin="local", state=IngestJobState.DONE, dispatch_held=False),
+        ]
+    )
+    async with idle_app.run_test(size=(90, 30)):
+        assert await confirm_library_ingest_quit(idle_app) is True
+
+    # Active local job -> ConfirmationDialog opens with Stay focused; Escape keeps running.
+    busy_app = _Host(
+        [
+            SimpleNamespace(origin="local", state=IngestJobState.PARSING, dispatch_held=False),
+            SimpleNamespace(origin="local", state=IngestJobState.QUEUED, dispatch_held=False),
+        ]
+    )
+    async with busy_app.run_test(size=(90, 30)) as pilot:
+        decision_box: list[bool] = []
+
+        async def _ask() -> None:
+            decision_box.append(await confirm_library_ingest_quit(busy_app))
+
+        worker = busy_app.run_worker(_ask(), exclusive=False)
+        await pilot.pause()
+        await pilot.pause()
+        assert isinstance(busy_app.screen, ConfirmationDialog)
+        assert "2 local imports" in busy_app.screen.title
+        assert busy_app.focused is busy_app.screen.query_one("#cancel-button", Button)
+        await pilot.press("escape")
+        await worker.wait()
+        assert decision_box == [False]
+
+        # Confirming allows quitting.
+        decision_box.clear()
+        worker = busy_app.run_worker(_ask(), exclusive=False)
+        await pilot.pause()
+        await pilot.pause()
+        assert isinstance(busy_app.screen, ConfirmationDialog)
+        await pilot.click("#confirm-button")
+        await worker.wait()
+        assert decision_box == [True]

@@ -264,10 +264,11 @@ def test_the_scan_reaches_the_quit_flow_it_guards() -> None:
         "confirm_quit_discarding_generated_video",
         "tldw_chatbook/Widgets/Console/console_capture_policy_dialog.py:"
         "_quit_unless_applying",
-        # TASK-34000.1: Library's hooks, and the module they delegate to.
+        # TASK-34000.1 / TASK-45400.5: Library's hooks, and the module they delegate to.
         "tldw_chatbook/UI/Screens/library_screen.py:LibraryScreen.confirm_quit",
         "tldw_chatbook/UI/Screens/library_screen.py:LibraryScreen.prepare_for_quit",
         "tldw_chatbook/UI/Library_Modules/library_pending_work.py:confirm_library_quit",
+        "tldw_chatbook/UI/Library_Modules/library_pending_work.py:confirm_library_ingest_quit",
         "tldw_chatbook/UI/Library_Modules/library_pending_work.py:prepare_library_quit",
         # TASK-33007 (capture finding 22): Settings' staged-change prompt.
         "tldw_chatbook/UI/Settings_Modules/settings_quit_guard.py:confirm_settings_quit",

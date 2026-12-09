@@ -9184,26 +9184,11 @@ class LibraryScreen(BaseAppScreen):
         self,
     ) -> tuple[WorkbenchPaneTarget, ...]:
         """Return the active destination's stable global focus regions."""
-        if self._library_selected_row_id.startswith("artifacts-"):
-            controller = self._artifacts_controller
-            if controller is not None and controller.shell is not None:
-                return controller.shell.workbench_focus_targets()
-        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA:
-            return self._MEDIA_WORKBENCH_FOCUS_TARGETS
-        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_COLLECTIONS:
-            return self._COLLECTIONS_WORKBENCH_FOCUS_TARGETS
-        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_CONVERSATIONS:
-            return self._CONVERSATION_WORKBENCH_FOCUS_TARGETS
-        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES:
-            return self._NOTES_WORKBENCH_FOCUS_TARGETS
-        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_PROMPTS:
-            return self._PROMPTS_WORKBENCH_FOCUS_TARGETS
-        if self._library_selected_row_id in {
-            LIBRARY_ROW_BROWSE_SKILLS,
-            LIBRARY_ROW_CREATE_SKILL,
-        }:
-            return self._SKILLS_WORKBENCH_FOCUS_TARGETS
-        return self._WORKBENCH_FOCUS_TARGETS
+        from ...Widgets.Library.library_adaptive_reader_shell import (
+            resolve_library_workbench_focus_targets,
+        )
+
+        return resolve_library_workbench_focus_targets(self)
 
     def refresh_notes_sync_runtime(self) -> None:
         """Project the app-owned runtime after detached startup settles."""
@@ -10659,10 +10644,10 @@ class LibraryScreen(BaseAppScreen):
                 self._library_list_entry_focus_generation,
             )
         if self._library_list_entry_focus_timer is None:
-            self._library_list_entry_focus_timer = self.set_timer(
-                LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS,
-                self._expire_library_list_entry_focus,
-            )
+            expire = getattr(self, "_expire_library_list_entry_focus", None)
+            if not callable(expire):
+                expire = lambda: LibraryScreen._expire_library_list_entry_focus(self)
+            self._library_list_entry_focus_timer = self.set_timer(LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS, expire)
 
     def _retry_library_list_entry_focus_while_armed(self) -> None:
         """Re-attempt entry focus once the list's rows have actually mounted.
@@ -11068,6 +11053,12 @@ class LibraryScreen(BaseAppScreen):
             if widget is self._library_entry_restore_landing:
                 self._library_entry_restore_landing = None
                 return
+        if (
+            widget is not None
+            and widget is self._library_pending_list_entry_focus_anchor
+            and not self._library_entry_row_landed
+        ):
+            return
         if grip_reset:
             self.set_focus(None)
             return
@@ -23296,6 +23287,9 @@ class LibraryScreen(BaseAppScreen):
             self._notify_skill_dirty_veto()
             return
         self._skills_state.view = "list"
+        layout = getattr(self._skills_state, "reader_layout", None)
+        if layout is not None and layout.priority_pane == "items":
+            self._skills_state.reader_layout = dataclasses.replace(layout, priority_pane=None)
         if not self._library_skill_import_coordinator.open_draft():
             self._apply_library_skills_import_status(
                 "An import is already in progress."
@@ -23328,7 +23322,7 @@ class LibraryScreen(BaseAppScreen):
                 "An import is already in progress."
             )
             return
-        anchor = self.focused
+        anchors: set[Widget | None] = {None, self.focused}
         self._library_skill_import_coordinator.dismiss()
         generation = self._library_skills_import_generation
 
@@ -23336,11 +23330,12 @@ class LibraryScreen(BaseAppScreen):
             if (
                 self._library_skills_import_row_visible()
                 and generation == self._library_skills_import_generation
-                and self.focused in (None, anchor)
+                and self.focused in anchors
             ):
                 self._focus_library_control("#library-skills-import")
 
         _sync_library_canvas(self, "skills", then=return_to_import)
+        anchors.add(self.focused)
         self.call_after_refresh(return_to_import)
 
     @on(Button.Pressed, "#library-skills-import-browse")
@@ -23762,6 +23757,9 @@ class LibraryScreen(BaseAppScreen):
                 skill_name
             )
         self._reset_library_skill_editor_state()
+        layout = getattr(self._skills_state, "reader_layout", None)
+        if layout is not None and layout.priority_pane == "items":
+            self._skills_state.reader_layout = dataclasses.replace(layout, priority_pane=None)
         if isinstance(skill_name, str):
             self._skills_state.selected_skill_name = skill_name
         self._library_selected_row_id = LIBRARY_ROW_BROWSE_SKILLS

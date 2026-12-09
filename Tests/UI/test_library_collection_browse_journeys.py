@@ -20,6 +20,8 @@ from tldw_chatbook.Library.collections_capture_models import (
     SavedCaptureSearch,
 )
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 async def _show_pane(screen, host, pilot, name):
     shell = screen.query_one("#library-collections-reader-shell")
@@ -241,7 +243,6 @@ async def test_failed_saved_search_page_keeps_rows_and_visible_retry(monkeypatch
     async with host.run_test(size=(80, 24)) as pilot:
         screen = await _open(host, pilot)
         await _show_pane(screen, host, pilot, "library")
-        original = scope.list_saved_searches
         first = screen._collections_state.saved_searches
 
         async def fail(page, size=20):
@@ -264,7 +265,7 @@ async def test_failed_saved_search_page_keeps_rows_and_visible_retry(monkeypatch
         )
         assert screen._collections_state.saved_searches == first
         assert screen._collections_state.saved_searches_error
-        monkeypatch.setattr(scope, "list_saved_searches", original)
+        monkeypatch.undo()
         await pilot.press("enter")
         await _wait_for_condition(
             pilot,

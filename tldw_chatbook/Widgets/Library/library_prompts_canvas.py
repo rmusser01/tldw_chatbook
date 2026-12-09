@@ -173,6 +173,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
         browse_loading: bool = False,
         pager: LibraryPagerDisplay | None = None,
         mode: str = "list",
+        selected_prompt_id: int | None = None,
         editor_state: PromptEditorState | None = None,
         editor_mode: str = "basic",
         basic_unavailable_reason: str = "",
@@ -213,6 +214,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
         self.browse_loading = browse_loading
         self.pager = pager
         self.mode = mode
+        self.selected_prompt_id = selected_prompt_id
         self.editor_state = editor_state
         self.editor_mode = coerce_prompt_editor_mode(editor_mode)
         self.basic_unavailable_reason = basic_unavailable_reason
@@ -303,6 +305,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
         identity_mismatch: bool = False,
         detail_notice: str = "",
         detail_retryable: bool = False,
+        selected_prompt_id: int | None = None,
     ) -> None:
         """Apply a complete prompt snapshot within the mounted canvas.
 
@@ -350,6 +353,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
         # restored.
         if mode != "editor":
             self.more_actions_open = False
+        self.selected_prompt_id = selected_prompt_id
         self.editor_state = editor_state
         self.editor_mode = coerce_prompt_editor_mode(editor_mode)
         self.basic_unavailable_reason = basic_unavailable_reason
@@ -453,6 +457,16 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
             self.query_one(selector, TextArea).read_only = (
                 effective != "basic" or self.bulk_read_only or self.identity_mismatch
             )
+        for btn_id, mode_key, active_label, inactive_label in (
+            ("#library-prompt-mode-basic", "basic", "✓ Basic", "Basic"),
+            ("#library-prompt-mode-advanced", "advanced", "✓ Advanced", "Advanced"),
+            ("#library-prompt-mode-info", "info", "✓ Info", "Info"),
+        ):
+            for button in self.query(btn_id):
+                if isinstance(button, Button):
+                    active = effective == mode_key
+                    button.label = active_label if active else inactive_label
+                    button.set_class(active, "is-active")
         if focused_will_hide:
             self.call_after_refresh(
                 self._restore_editor_mode_focus,
@@ -774,15 +788,25 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
             if isinstance(receipt, PromptBatchDeleteResult):
                 if len(receipt.entries) == 1:
                     entry = receipt.entries[0]
+                    entry_label = (
+                        "Mix-in"
+                        if entry.artifact_type == "mixin"
+                        else entry.artifact_type.title()
+                    )
                     receipt_copy = (
-                        f"✓ deleted · {entry.artifact_type.title()} · "
+                        f"✓ deleted · {entry_label} · "
                         f"{_compact_receipt_name(entry.title)}"
                     )
                 else:
                     receipt_copy = f"✓ deleted · {len(receipt.entries)} items"
             else:
+                receipt_label = (
+                    "Mix-in"
+                    if receipt.artifact_type == "mixin"
+                    else receipt.artifact_type.title()
+                )
                 receipt_copy = (
-                    f"✓ deleted · {receipt.artifact_type.title()} · "
+                    f"✓ deleted · {receipt_label} · "
                     f"{_compact_receipt_name(receipt.title)}"
                 )
             receipt_copy_row = Horizontal(
@@ -1149,9 +1173,21 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                     if part
                 ]
                 artifact_summary = escape_markup(" · ".join(summary_parts))
+                selected_id = (
+                    self.selected_prompt_id
+                    if self.selected_prompt_id is not None
+                    else (
+                        self.editor_state.prompt_id
+                        if self.editor_state is not None
+                        else None
+                    )
+                )
+                is_selected = selected_id is not None and selected_id == row.prompt_id
                 selection_prefix = ""
                 if state.select_mode:
                     selection_prefix = "☑ " if row.checked else "☐ "
+                elif is_selected:
+                    selection_prefix = "› "
                 label_parts = (
                     f"{selection_prefix}{name}",
                     artifact_summary,
@@ -1165,7 +1201,11 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                         page_actions_disabled,
                     ),
                     id=f"library-prompt-row-{row.prompt_id}",
-                    classes="library-prompt-row",
+                    classes=(
+                        "library-prompt-row is-selected"
+                        if is_selected
+                        else "library-prompt-row"
+                    ),
                     compact=True,
                     disabled=page_actions_disabled,
                     tooltip=page_action_reason,
@@ -1433,10 +1473,17 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                 modes = Horizontal(id="library-prompt-mode-controls")
                 modes.display = not is_mixin
                 with modes:
+                    basic_active = effective_mode == "basic"
+                    advanced_active = effective_mode == "advanced"
+                    info_active = effective_mode == "info"
                     basic_mode = Button(
-                        "Basic",
+                        "✓ Basic" if basic_active else "Basic",
                         id="library-prompt-mode-basic",
-                        classes="library-canvas-action",
+                        classes=(
+                            "library-canvas-action is-active"
+                            if basic_active
+                            else "library-canvas-action"
+                        ),
                         compact=True,
                         disabled=(
                             self.mutation_in_flight
@@ -1446,16 +1493,24 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                     basic_mode.tooltip = self.basic_unavailable_reason or None
                     yield basic_mode
                     yield Button(
-                        "Advanced",
+                        "✓ Advanced" if advanced_active else "Advanced",
                         id="library-prompt-mode-advanced",
-                        classes="library-canvas-action",
+                        classes=(
+                            "library-canvas-action is-active"
+                            if advanced_active
+                            else "library-canvas-action"
+                        ),
                         compact=True,
                         disabled=self.mutation_in_flight,
                     )
                     yield Button(
-                        "Info",
+                        "✓ Info" if info_active else "Info",
                         id="library-prompt-mode-info",
-                        classes="library-canvas-action",
+                        classes=(
+                            "library-canvas-action is-active"
+                            if info_active
+                            else "library-canvas-action"
+                        ),
                         compact=True,
                         disabled=self.mutation_in_flight,
                     )

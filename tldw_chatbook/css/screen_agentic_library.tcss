@@ -802,7 +802,16 @@ $ds-approval-compact-body-height: 6;
    Button:disabled styling (same tier, widget wins); (0,2,1) specificity
    beats _buttons.tcss's `Button:disabled` (0,1,1) per property. */
 Button.library-canvas-action:disabled,
-Button.library-source-action:disabled {
+Button.library-source-action:disabled,
+#library-collections-work Button:disabled,
+#library-collections-items Button:disabled,
+#library-collections-scopes Button:disabled,
+#library-conversations-canvas Button:disabled,
+#library-search-rag-panel Button:disabled,
+#library-artifacts-reader-shell Button:disabled,
+#library-conversation-reader Button:disabled,
+#library-skills-canvas Button:disabled,
+#library-skill-work-pane Button:disabled {
     opacity: 100%;
     text-opacity: 100%;
     text-style: none;
@@ -824,6 +833,40 @@ Button.library-source-action:disabled {
 Button.library-canvas-action:focus {
     outline-left: heavy $ds-focus-accent;
     outline-right: heavy $ds-focus-accent;
+}
+
+/* TASK-45400.7 (LIB-07): extend non-colour side-rail focus cues to Library
+   surfaces whose action buttons do not inherit .library-canvas-action, using
+   AA-pinned $ds-active-fg so edges clear 3:1 on all 70+ registered themes. */
+#library-collections-work Button:focus,
+#library-collections-items Button:focus,
+#library-conversations-canvas Button:focus,
+#library-search-rag-panel Button:focus,
+#library-artifacts-reader-shell Button:focus,
+#library-conversation-reader Button:focus,
+#library-skills-canvas Button:focus,
+#library-skill-work-pane Button:focus {
+    outline-left: heavy $ds-active-fg;
+    outline-right: heavy $ds-active-fg;
+}
+
+#library-skills-canvas Button.library-skill-row:focus,
+#library-collections-items Button.library-collections-item-row:focus,
+#library-conversations-canvas Button.library-conversation-row:focus,
+#library-artifacts-reader-shell Button.library-adaptive-reader-grip:focus {
+    outline: none;
+}
+
+/* TASK-45400.3 (LIB-03): prevent double-compositing Textual's 5% $foreground
+   tint on focused Library Inputs (which dropped high_contrast_yellow_black
+   typed text to 3.35:1) and pin resting/focused placeholder contrast to AA
+   across all themes (matching Workflows' proven pattern). Scoped under
+   #library-shell-grid so build_css.py routes these rules into
+   screen_agentic_library.tcss rather than the boot bundle. */
+#library-shell-grid Input:focus {
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 /* F-015/F-016: the rail search box takes the same field treatment as its
@@ -1564,6 +1607,8 @@ with stray left-edge border fragments), and padding 0 1 so the full
     background: $ds-input-focus-bg;
     color: $ds-action-focus;
     text-style: bold;
+    border-left: thick $ds-active-fg;
+    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
     outline: none;
 }
 
@@ -1642,7 +1687,9 @@ with stray left-edge border fragments), and padding 0 1 so the full
 
 #library-collections-filter:focus {
     border: tall $ds-input-focus-accent;
-    background: $ds-input-focus-bg;
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 #library-collections-quick-capture-form,
@@ -1699,7 +1746,9 @@ with stray left-edge border fragments), and padding 0 1 so the full
 #library-collections-highlight-note:focus,
 #library-collections-linked-note-id:focus {
     border: tall $ds-input-focus-accent;
-    background: $ds-input-focus-bg;
+    background: $tldw-focus-fill;
+    background-tint: transparent;
+    color: $ds-focus-fg;
 }
 
 #library-collections-items-scroll {
@@ -1731,6 +1780,9 @@ with stray left-edge border fragments), and padding 0 1 so the full
     background: $ds-focus-bg;
     color: $ds-focus-fg;
     text-style: bold;
+    border-left: thick $ds-active-fg;
+    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+    outline: none;
 }
 
 #library-collections-page-stale,
@@ -1826,7 +1878,6 @@ with stray left-edge border fragments), and padding 0 1 so the full
     background: $ds-input-focus-bg;
     color: $ds-action-focus;
     text-style: bold;
-    outline: none;
 }
 
 #library-collections-summarize,
@@ -1875,7 +1926,6 @@ with stray left-edge border fragments), and padding 0 1 so the full
     background: $ds-input-focus-bg;
     color: $ds-action-focus;
     text-style: bold;
-    outline: none;
 }
 
 #library-collections-action-status,
@@ -2315,10 +2365,6 @@ with stray left-edge border fragments), and padding 0 1 so the full
     color: $ds-text-primary;
 }
 
-/* task-2856 AC1/AC4: same readable-focus contract as .library-media-row:focus
-   above -- entering the Prompts list now parks DOM focus on the first row
-   and Up/Down move it between rows. task-31983: same focus-only border-left
-   cue (padding compensates so the label holds), distinct from selection. */
 .library-prompt-row:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;
@@ -2365,6 +2411,7 @@ with stray left-edge border fragments), and padding 0 1 so the full
     border: tall $ds-input-focus-accent;
     outline: none;
     background: $ds-input-focus-bg;
+    background-tint: transparent;
     color: $ds-text-primary;
     text-style: bold;
 }
@@ -2533,6 +2580,8 @@ with stray left-edge border fragments), and padding 0 1 so the full
     background: $ds-focus-bg;
     color: $ds-focus-fg;
     text-style: bold underline;
+    border-left: thick $ds-active-fg;
+    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
     outline: none;
 }
 
@@ -3193,6 +3242,7 @@ with stray left-edge border fragments), and padding 0 1 so the full
     border: tall $ds-input-focus-accent;
     outline: heavy $ds-input-focus-accent;
     background: $ds-input-focus-bg;
+    background-tint: transparent;
     color: $ds-text-primary;
     text-style: bold;
 }
@@ -3250,9 +3300,13 @@ with stray left-edge border fragments), and padding 0 1 so the full
     text-style: bold;
 }
 
+/* TASK-45400.3 (LIB-03): Legible Disabled (>=3.0:1) parity with
+   Button.library-canvas-action:disabled (was 2.62:1 in paper_light). */
 #library-ingest-start:disabled {
-    background: $ds-surface-raised;
-    color: $ds-text-disabled;
+    opacity: 100%;
+    text-opacity: 100%;
+    background: $surface-darken-1;
+    color: $ds-text-muted;
     text-style: none;
 }
 
@@ -3981,6 +4035,7 @@ Input.library-media-speaker-input:focus {
     border: solid $ds-input-focus-border;
     border-bottom: solid $ds-input-focus-accent;
     background: $ds-input-focus-bg;
+    background-tint: transparent;
 }
 
 #library-rag-scope-summary {

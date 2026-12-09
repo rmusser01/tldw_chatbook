@@ -356,19 +356,19 @@ def test_export_form_state_carries_quality_choices_visible_flag():
 
 
 # --- media_quality_helper_copy -------------------------------------------------
-# task-2859 item 3: the helper line used to be ONE fixed sentence describing
-# "original" quality, shown under the quality button no matter which value
-# was actually selected -- so "quality: thumbnail ⇄" was captioned with
-# "original copies full media files into the zip". Each option now gets its
-# own honest caption naming its own effect.
+# TASK-45400.6 (LIB-06): ChatbookCreator._collect_media exports stored text +
+# keywords only and never embeds original/thumbnail/compressed binary files.
+# The helper note must state that honestly for every option.
 
 
-def test_media_quality_helper_copy_matches_each_option_to_its_own_effect():
-    assert "small preview" in media_quality_helper_copy("thumbnail")
-    assert "shrinks" in media_quality_helper_copy("compressed")
-    assert "full media files" in media_quality_helper_copy("original")
-    # A thumbnail caption never claims to keep full files, and vice versa.
-    assert "full media files" not in media_quality_helper_copy("thumbnail")
+def test_media_quality_helper_copy_honestly_states_text_and_keywords_only():
+    for option in ("thumbnail", "compressed", "original"):
+        copy = media_quality_helper_copy(option)
+        assert "text and keywords only" in copy.lower()
+        assert "not included" in copy.lower()
+        assert "full media files" not in copy.lower()
+        assert "small preview" not in copy.lower()
+        assert "shrinks" not in copy.lower()
 
 
 def test_media_quality_helper_copy_degrades_to_original_for_unknown_value():

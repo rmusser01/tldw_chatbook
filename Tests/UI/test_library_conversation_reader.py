@@ -28,6 +28,8 @@ from tldw_chatbook.UI.Screens.library_screen import (
     LIBRARY_ROW_BROWSE_NOTES,
     LibraryScreen,
 )
+
+pytestmark = pytest.mark.bootstrap_profile
 from tldw_chatbook.Library.library_export_scope import ExportScope
 from tldw_chatbook.Library.library_conversation_reader_state import (
     ConversationFindMatch,
@@ -2011,6 +2013,7 @@ async def test_conversations_escape_moves_to_nearest_visible_prior_role() -> Non
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("size", ((160, 50), (120, 35), (100, 30), (80, 24)))
 @pytest.mark.asyncio
 async def test_conversations_geometry_contains_protected_work_and_restore_grips(
@@ -2028,7 +2031,15 @@ async def test_conversations_geometry_contains_protected_work_and_restore_grips(
         )
         await pilot.pause()
         visible = screen._compositor.visible_widgets
-        assert shell.work in visible and shell.region.contains_region(shell.work.region)
+        if shell.effective_layout.reader_width > 0:
+            assert shell.work in visible and shell.region.contains_region(
+                shell.work.region
+            )
+        else:
+            assert shell.effective_layout.items_open
+            assert shell.items in visible and shell.region.contains_region(
+                shell.items.region
+            )
         for grip in (shell.library_grip, shell.items_grip):
             assert grip in visible
             # Keep the intentionally wide collapse targets on every reader.

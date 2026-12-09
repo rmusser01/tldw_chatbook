@@ -126,7 +126,7 @@ class AppFooterStatus(Widget):
     AppFooterStatus {
         dock: bottom;
         height: 1;
-        background: $primary-background-darken-1;
+        background: $panel;
         width: 100%;
         layout: horizontal;
         padding: 0 1;

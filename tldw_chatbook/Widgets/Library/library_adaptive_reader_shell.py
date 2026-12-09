@@ -27,6 +27,7 @@ from textual.widget import Widget
 from tldw_chatbook.Utils.adaptive_reader_state import (
     PANE_GRIP_WIDTH,
     AdaptiveReaderEffectiveLayout,
+    AdaptiveReaderLayoutPreferences,
     PaneName,
 )
 from tldw_chatbook.Widgets.adaptive_pane_shell import (
@@ -39,6 +40,8 @@ from tldw_chatbook.Widgets.adaptive_pane_shell import (
     PaneVisibilityChanged,
 )
 
+from tldw_chatbook.Widgets.workbench_focus import WorkbenchPaneTarget
+
 __all__ = [
     "LIBRARY_ADAPTIVE_READER_CLASSES",
     "LIBRARY_ADAPTIVE_READER_GRIP_CLASS",
@@ -49,6 +52,8 @@ __all__ = [
     "LibraryAdaptiveReaderShell",
     "LibraryPaneVisibilityChanged",
     "PaneToggleRequested",
+    "resolve_adaptive_workbench_focus_targets",
+    "resolve_library_workbench_focus_targets",
 ]
 
 LIBRARY_ARROW_UPPER_POSITION_RATIO = ARROW_UPPER_POSITION_RATIO
@@ -154,3 +159,147 @@ class LibraryAdaptiveReaderShell(AdaptivePaneShell):
             grip_classes=grip_classes,
             **kwargs,
         )
+
+
+def resolve_adaptive_workbench_focus_targets(
+    screen: Widget,
+    base_targets: tuple[WorkbenchPaneTarget, ...],
+    *,
+    preferences: AdaptiveReaderLayoutPreferences | None = None,
+) -> tuple[WorkbenchPaneTarget, ...]:
+    """Substitute viewport-collapsed grips into an adaptive reader's F6 cycle.
+
+    TASK-45400.4 (LIB-04): mirrors ``LibraryArtifactsReaderShell.workbench_focus_targets``
+    for all shared Library adaptive readers so ``F6`` / ``Shift+F6`` never stalls
+    when a narrow viewport (80x24 / 100x30) auto-collapses the Library rail or
+    Items pane, while still skipping panes the user explicitly collapsed via
+    their grip at wider sizes.
+    """
+    if len(base_targets) < 2:
+        return base_targets
+    items_pane_id = base_targets[1].pane_id
+    shell: LibraryAdaptiveReaderShell | None = None
+    try:
+        for candidate in screen.query(LibraryAdaptiveReaderShell):
+            if (
+                candidate.is_mounted
+                and candidate.display
+                and getattr(candidate.items, "id", None) == items_pane_id
+            ):
+                shell = candidate
+                break
+    except Exception:
+        return base_targets
+    if shell is None:
+        return base_targets
+
+    rail_target = base_targets[0]
+    rail_auto_collapsed = preferences is None or bool(
+        getattr(preferences, "library_open", True)
+    )
+    if (
+        rail_auto_collapsed
+        and not shell.library.display
+        and shell.library_grip.display
+        and shell.library_grip.id
+    ):
+        rail_target = WorkbenchPaneTarget(
+            shell.library_grip.id, (shell.library_grip.id,)
+        )
+    items_target = base_targets[1]
+    items_auto_collapsed = preferences is None or bool(
+        getattr(preferences, "items_open", True)
+    )
+    if (
+        items_auto_collapsed
+        and not shell.items.display
+        and shell.items_grip.display
+        and shell.items_grip.id
+    ):
+        items_target = WorkbenchPaneTarget(
+            shell.items_grip.id, (shell.items_grip.id,)
+        )
+    return (rail_target, items_target, *base_targets[2:])
+
+
+def resolve_library_workbench_focus_targets(
+    screen: Any,
+) -> tuple[WorkbenchPaneTarget, ...]:
+    """Return the active Library destination's global F6/Shift+F6 focus targets."""
+    from tldw_chatbook.Library.library_shell_state import (
+        LIBRARY_ROW_BROWSE_COLLECTIONS,
+        LIBRARY_ROW_BROWSE_CONVERSATIONS,
+        LIBRARY_ROW_BROWSE_MEDIA,
+        LIBRARY_ROW_BROWSE_NOTES,
+        LIBRARY_ROW_BROWSE_PROMPTS,
+        LIBRARY_ROW_BROWSE_SKILLS,
+        LIBRARY_ROW_CREATE_NOTE,
+        LIBRARY_ROW_CREATE_PROMPT,
+        LIBRARY_ROW_CREATE_SKILL,
+    )
+
+    row_id = screen._library_selected_row_id
+    if row_id.startswith("artifacts-"):
+        controller = screen._artifacts_controller
+        if controller is not None and controller.shell is not None:
+            return controller.shell.workbench_focus_targets()
+    file_notes_active = (
+        callable(getattr(screen, "_file_notes_active", None))
+        and screen._file_notes_active()
+    )
+    notes_prefs = (
+        getattr(getattr(screen, "_notes_state", None), "file_notes_reader_preferences", None)
+        if file_notes_active
+        else getattr(getattr(screen, "_notes_state", None), "reader_preferences", None)
+    )
+    notes_targets = (
+        (
+            screen._NOTES_WORKBENCH_FOCUS_TARGETS[0],
+            WorkbenchPaneTarget(
+                "file-notes-navigator",
+                ("file-notes-tree", "file-notes-search"),
+            ),
+            *screen._NOTES_WORKBENCH_FOCUS_TARGETS[2:],
+        )
+        if file_notes_active and len(screen._NOTES_WORKBENCH_FOCUS_TARGETS) >= 2
+        else screen._NOTES_WORKBENCH_FOCUS_TARGETS
+    )
+    adaptive_map = {
+        LIBRARY_ROW_BROWSE_MEDIA: (
+            screen._MEDIA_WORKBENCH_FOCUS_TARGETS,
+            getattr(getattr(screen, "_media_state", None), "reader_preferences", None),
+        ),
+        LIBRARY_ROW_BROWSE_COLLECTIONS: (
+            screen._COLLECTIONS_WORKBENCH_FOCUS_TARGETS,
+            getattr(getattr(screen, "_collections_state", None), "reader_preferences", None),
+        ),
+        LIBRARY_ROW_BROWSE_CONVERSATIONS: (
+            screen._CONVERSATION_WORKBENCH_FOCUS_TARGETS,
+            getattr(getattr(screen, "_conversations_state", None), "reader_preferences", None),
+        ),
+        LIBRARY_ROW_BROWSE_NOTES: (notes_targets, notes_prefs),
+        LIBRARY_ROW_CREATE_NOTE: (notes_targets, notes_prefs),
+        LIBRARY_ROW_BROWSE_PROMPTS: (
+            screen._PROMPTS_WORKBENCH_FOCUS_TARGETS,
+            getattr(getattr(screen, "_prompts_state", None), "reader_preferences", None),
+        ),
+        LIBRARY_ROW_CREATE_PROMPT: (
+            screen._PROMPTS_WORKBENCH_FOCUS_TARGETS,
+            getattr(getattr(screen, "_prompts_state", None), "reader_preferences", None),
+        ),
+        LIBRARY_ROW_BROWSE_SKILLS: (
+            screen._SKILLS_WORKBENCH_FOCUS_TARGETS,
+            getattr(getattr(screen, "_skills_state", None), "reader_preferences", None),
+        ),
+        LIBRARY_ROW_CREATE_SKILL: (
+            screen._SKILLS_WORKBENCH_FOCUS_TARGETS,
+            getattr(getattr(screen, "_skills_state", None), "reader_preferences", None),
+        ),
+    }
+    entry = adaptive_map.get(row_id)
+    if entry is not None:
+        base, prefs = entry
+        return resolve_adaptive_workbench_focus_targets(
+            screen, base, preferences=prefs
+        )
+    return screen._WORKBENCH_FOCUS_TARGETS

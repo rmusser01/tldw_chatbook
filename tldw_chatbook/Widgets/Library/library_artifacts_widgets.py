@@ -245,9 +245,24 @@ class ArtifactWork(Vertical):
 
     def compose(self) -> ComposeResult:
         with Horizontal(classes="library-artifacts-toolbar"):
-            yield Button("‹ Items", id="library-artifacts-back", compact=True)
-            yield Button("Preview", id="library-artifacts-preview", compact=True)
-            yield Button("Details", id="library-artifacts-details", compact=True)
+            yield Button(
+                "‹ Items",
+                id="library-artifacts-back",
+                classes="library-canvas-action",
+                compact=True,
+            )
+            yield Button(
+                "✓ Preview",
+                id="library-artifacts-preview",
+                classes="library-canvas-action is-active",
+                compact=True,
+            )
+            yield Button(
+                "Details",
+                id="library-artifacts-details",
+                classes="library-canvas-action",
+                compact=True,
+            )
         yield Static("Select a report", id="library-artifacts-title", markup=False)
         yield Static("", id="library-artifacts-retention", markup=False)
         yield Static("", id="library-artifacts-degradation", markup=False)
@@ -342,6 +357,13 @@ class ArtifactWork(Vertical):
                     f"This report is {row.status if row else 'unavailable'}. Open Watchlists for its status."
                 )
             )
+        preview_btn = self.query_one("#library-artifacts-preview", Button)
+        details_btn = self.query_one("#library-artifacts-details", Button)
+        is_preview_mode = c.mode == "preview"
+        preview_btn.label = "✓ Preview" if is_preview_mode else "Preview"
+        details_btn.label = "✓ Details" if not is_preview_mode else "Details"
+        preview_btn.set_class(is_preview_mode, "is-active")
+        details_btn.set_class(not is_preview_mode, "is-active")
         preview = bool(
             detail and detail.body and c.mode == "preview" and not c.detail_loading
         )

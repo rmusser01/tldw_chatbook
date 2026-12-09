@@ -26,6 +26,8 @@ from unittest.mock import AsyncMock
 import pytest
 from textual import events
 
+pytestmark = pytest.mark.bootstrap_profile
+
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp, app_css_text
@@ -1499,10 +1501,14 @@ async def test_library_skills_45_item_pager_is_visible_and_reaches_middle_page(
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-skills").press()
-        for _ in range(12):
-            await pilot.pause()
-            if len(screen.query(".library-skill-row")) == 20:
-                break
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                len(screen.query(".library-skill-row")) == 20
+                and screen.query_one("#library-skills-pager").region.height > 0
+            ),
+            message="Skills page 1 rows and pager did not settle",
+        )
 
         pager = screen.query_one("#library-skills-pager")
         assert len(screen.query(".library-skill-row")) == 20
@@ -1513,12 +1519,15 @@ async def test_library_skills_45_item_pager_is_visible_and_reaches_middle_page(
         )
 
         screen.query_one("#library-skills-page-next", Button).press()
-        for _ in range(12):
-            await pilot.pause()
-            if "Page 2 of 3" in str(
-                screen.query_one("#library-skills-range", Static).renderable
-            ):
-                break
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                "Page 2 of 3"
+                in str(screen.query_one("#library-skills-range", Static).renderable)
+                and bool(screen.query("#library-skill-row-skill-020"))
+            ),
+            message="Skills page 2 did not settle",
+        )
         assert screen.query_one("#library-skill-row-skill-020", Button)
         assert not screen.query("#library-skill-row-skill-000")
         assert "21-40 of 45" in str(
@@ -1526,12 +1535,15 @@ async def test_library_skills_45_item_pager_is_visible_and_reaches_middle_page(
         )
 
         screen.query_one("#library-skills-page-next", Button).press()
-        for _ in range(12):
-            await pilot.pause()
-            if "Page 3 of 3" in str(
-                screen.query_one("#library-skills-range", Static).renderable
-            ):
-                break
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                "Page 3 of 3"
+                in str(screen.query_one("#library-skills-range", Static).renderable)
+                and bool(screen.query("#library-skill-row-skill-040"))
+            ),
+            message="Skills page 3 did not settle",
+        )
         assert screen.query_one("#library-skill-row-skill-040", Button)
         assert len(screen.query(".library-skill-row")) == 5
         assert "41-45 of 45" in str(
@@ -1703,15 +1715,17 @@ async def test_library_skills_retry_recovers_transient_list_failure():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("width", "items_open", "items_width"),
-    # ADR-086 / TASK-32200 restored five-cell grips. Items gets automatic
-    # priority when both grips, the 32-cell list and 48-cell reader fit.
-    [(89, False, 0), (90, True, 32)],
+    ("width", "items_open", "items_width", "reader_width_positive"),
+    # ADR-086 / TASK-32200 restored five-cell grips. At 89 cols (< 90), LIB-02
+    # hands the empty stage to Items (79 cols, reader_width=0); at 90 cols both
+    # grips (10), the 32-cell list, and the 48-cell reader fit side-by-side.
+    [(89, True, 79, False), (90, True, 32, True)],
 )
 async def test_library_skills_items_priority_floor_moves_with_the_grip_width(
     width: int,
     items_open: bool,
     items_width: int,
+    reader_width_positive: bool,
     monkeypatch: pytest.MonkeyPatch,
 ):
     app = _build_test_app()
@@ -1746,7 +1760,11 @@ async def test_library_skills_items_priority_floor_moves_with_the_grip_width(
                 return False
             candidate = found.first()
             return bool(
-                candidate.effective_layout.reader_width
+                (
+                    candidate.effective_layout.reader_width > 0
+                    if reader_width_positive
+                    else candidate.effective_layout.reader_width == 0
+                )
                 and candidate.items.region.width == items_width
             )
 
@@ -1761,9 +1779,13 @@ async def test_library_skills_items_priority_floor_moves_with_the_grip_width(
         assert shell.effective_layout.items_open is items_open
         assert shell.effective_layout.items_width == items_width
         assert shell.items.region.width == items_width
-        assert shell.effective_layout.reader_width >= 48
+        if reader_width_positive:
+            assert shell.effective_layout.reader_width >= 48
+        else:
+            assert shell.effective_layout.reader_width == 0
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_library_skills_manual_items_priority_survives_compact_layout_sync(
     monkeypatch: pytest.MonkeyPatch,
@@ -1800,11 +1822,22 @@ async def test_library_skills_manual_items_priority_survives_compact_layout_sync
             pilot,
             lambda: (
                 shell.region.width == 80
-                and shell.effective_layout.reader_width > 0
+                and (
+                    shell.effective_layout.items_width
+                    + shell.effective_layout.reader_width
+                    > 0
+                )
                 and screen.query_one("#library-skills-items-grip").region.width == 5
             ),
             message="Compact Skills grip did not finish layout",
         )
+        # LIB-02: at 80x24 with no skill open, Items owns the full stage.
+        await pilot.pause()
+        assert shell.effective_layout.items_open
+        assert screen.query_one("#library-skills-pager").region.height > 0
+        # Toggle Items closed then manually re-open to verify manual priority survives sync.
+        screen.query_one("#library-skills-items-grip", Button).press()
+        await pilot.pause()
         assert not shell.effective_layout.items_open
         screen.query_one("#library-skills-items-grip", Button).press()
         await pilot.pause()
@@ -2084,13 +2117,13 @@ async def test_opening_skill_editor_does_not_break_tab_bar_click_activation(tmp_
         # Keyboard activation (an entirely separate, mouse-capture-oblivious
         # dispatch path) was never at risk, but is asserted for completeness.
         host.seen_routes.clear()
-        nav_button_2 = screen.query_one("#nav-artifacts", Button)
+        nav_button_2 = screen.query_one("#nav-personas", Button)
         nav_button_2.focus()
         await pilot.pause()
         await pilot.press("enter")
         await pilot.pause()
         await pilot.pause()
-        assert "artifacts" in host.seen_routes
+        assert "personas" in host.seen_routes
 
 
 # ---------------------------------------------------------------------------

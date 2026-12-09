@@ -802,22 +802,15 @@ class LibrarySkillsController:
             and previous.priority_pane is None
         ):
             previous = None
-        if (
-            priority is None
-            and self._library_skills_view == "list"
-            and self._library_skills_reader_preferences.items_open
-        ):
-            items_priority_floor = (
-                2 * LIBRARY_SKILLS_READER_PROFILE.grip_width
-                + LIBRARY_SKILLS_READER_PROFILE.list_min_width
-                + LIBRARY_SKILLS_READER_PROFILE.work_min_width
-            )
+        p = LIBRARY_SKILLS_READER_PROFILE
+        items_priority_floor = 2 * p.grip_width + p.list_min_width + p.work_min_width
+        has_work = self._library_skills_view != "list" or self._library_skills_import_open
+        if priority is None and not has_work and self._library_skills_reader_preferences.items_open:
             if width >= items_priority_floor:
                 priority = "items"
         elif (
-            priority is None
-            and previous is not None
-            and previous.priority_pane == "items"
+            priority is None and previous is not None and previous.priority_pane == "items"
+            and (width >= items_priority_floor or not self._library_skills_reader_preferences.items_open)
         ):
             previous = dataclasses.replace(previous, priority_pane=None)
         layout = resolve_adaptive_reader_layout(
@@ -827,8 +820,9 @@ class LibrarySkillsController:
             previous=previous,
             priority=priority,
             # task-32217 (critique #9 row 14): see the Prompts twin -- an empty
-            # work pane keeps its own floor and nothing more.
-            reader_has_item=self._library_skills_view != "list",
+            # work pane keeps its own floor and nothing more. Import lives in
+            # the Work pane while view stays "list" (LIB-02).
+            reader_has_item=has_work,
         )
         shell.sync_layout(layout)
         self._library_skills_reader_layout = layout
@@ -1157,8 +1151,9 @@ class LibrarySkillsController:
                 if cursor_position is not None and isinstance(target, Input):
                     target.cursor_position = cursor_position
 
-        if self._library_skills_view == "editor":
-            # Refresh retained Items independently: Work may hold a newer draft.
+        if self._library_skills_view == "editor" or self._library_skills_import_open:
+            # Refresh retained Items independently: Work may hold a newer draft
+            # or an active import workflow/receipt.
             try:
                 canvas = self.query_one(
                     "#library-skills-canvas", LibrarySkillsListCanvas

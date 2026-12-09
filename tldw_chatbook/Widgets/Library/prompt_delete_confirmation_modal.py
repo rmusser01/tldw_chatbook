@@ -14,9 +14,21 @@ from textual.widgets import Button, Static
 from ..modal_dismissal import SafeModalDismissMixin
 
 
-ArtifactType = Literal["prompt", "recipe"]
-_ARTIFACT_TYPES = frozenset(("prompt", "recipe"))
+ArtifactType = Literal["prompt", "recipe", "mixin"]
+_ARTIFACT_TYPES = frozenset(("prompt", "recipe", "mixin"))
+_ARTIFACT_ORDER = ("prompt", "recipe", "mixin")
+_ARTIFACT_LABELS: dict[str, tuple[str, str]] = {
+    "prompt": ("Prompt", "Prompts"),
+    "recipe": ("Recipe", "Recipes"),
+    "mixin": ("Mix-in", "Mix-ins"),
+}
 _DISPLAY_NAME_LIMIT = 48
+
+
+def _artifact_label(artifact_type: str, *, plural: bool = False) -> str:
+    """Return the user-facing singular or plural label for a prompt artifact type."""
+    singular, plural_label = _ARTIFACT_LABELS[artifact_type]
+    return plural_label if plural else singular
 
 
 @dataclass(frozen=True)
@@ -27,14 +39,14 @@ class PromptDeleteItem:
     artifact_type: ArtifactType
 
     def __post_init__(self) -> None:
-        """Fail closed for data outside the supported Prompt/Recipe contract."""
+        """Fail closed for data outside the supported Prompt/Recipe/Mix-in contract."""
         if type(self.name) is not str:
             raise TypeError("Prompt deletion item names must be strings.")
         if type(self.artifact_type) is not str:
             raise TypeError("Prompt deletion item artifact types must be strings.")
         if self.artifact_type not in _ARTIFACT_TYPES:
             raise ValueError(
-                "Prompt deletion item artifact type must be prompt or recipe."
+                "Prompt deletion item artifact type must be prompt, recipe, or mixin."
             )
 
 
@@ -163,13 +175,13 @@ class PromptDeleteConfirmationModal(
     def _title_copy(self) -> str:
         if not self._is_single:
             return f"Delete {len(self.request.items)} items?"
-        return f"Delete {self.request.items[0].artifact_type.title()}?"
+        return f"Delete {_artifact_label(self.request.items[0].artifact_type)}?"
 
     def _body_copy(self) -> str:
         recovery_copy = "You can Undo from the Prompts list after deletion."
         if self._is_single:
             item = self.request.items[0]
-            artifact_label = item.artifact_type.title()
+            artifact_label = _artifact_label(item.artifact_type)
             display_name = _display_name(item.name)
             if self.request.dirty:
                 return (
@@ -194,22 +206,20 @@ class PromptDeleteConfirmationModal(
 
     def _plural_count_copy(self) -> str:
         counts = {
-            "prompt": sum(
-                item.artifact_type == "prompt" for item in self.request.items
-            ),
-            "recipe": sum(
-                item.artifact_type == "recipe" for item in self.request.items
-            ),
+            artifact_type: sum(
+                item.artifact_type == artifact_type for item in self.request.items
+            )
+            for artifact_type in _ARTIFACT_ORDER
         }
         parts = []
-        for artifact_type in ("prompt", "recipe"):
+        for artifact_type in _ARTIFACT_ORDER:
             count = counts[artifact_type]
             if count:
-                label = (
-                    artifact_type.title() if count == 1 else artifact_type.title() + "s"
-                )
+                label = _artifact_label(artifact_type, plural=count != 1)
                 parts.append(f"{count} {label}")
-        return " and ".join(parts)
+        if len(parts) <= 2:
+            return " and ".join(parts)
+        return f"{', '.join(parts[:-1])}, and {parts[-1]}"
 
     async def _perform_safe_cancel(self, *, source: str) -> None:
         """Dismiss safely, preserving the captured stale-result fingerprint."""
