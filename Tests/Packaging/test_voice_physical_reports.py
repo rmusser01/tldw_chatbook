@@ -2465,8 +2465,11 @@ def test_public_writer_rejects_post_replace_swap_without_touching_attacker(
         result = real_replace(src, dst, **kwargs)
         if not swapped and ".voice-stage-" in os.fspath(src):
             swapped = True
-            output.unlink()
-            output.write_bytes(attacker_bytes)
+            # Write the replacement before unlinking so tmpfs/ext4 cannot reuse
+            # the freed inode for the attacker file.
+            attacker_stage = tmp_path / "attacker-swap.tmp"
+            attacker_stage.write_bytes(attacker_bytes)
+            real_replace(attacker_stage, output)
         return result
 
     monkeypatch.setattr(os, "replace", replace_then_swap)
