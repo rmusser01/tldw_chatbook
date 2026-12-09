@@ -306,6 +306,9 @@ class ConsoleFleetWakeCoordinator:
         # delivery that never settles is not kept alive; quit still joins
         # the ones that are settling before AgentRuns retires (TASK-42074).
         self._fenced_delivery_tasks: weakref.WeakSet[asyncio.Task] = weakref.WeakSet()
+        # Progress intakes read AgentRuns too: dispose() cancels them and
+        # runtime disposal joins them beside the deliveries (TASK-45341).
+        self._intake_tasks: set[asyncio.Task] = set()
         self._recovery_task = None
         self._recovery_requested = False
         self._recovery_failure_reason: str | None = None
@@ -607,16 +610,25 @@ class ConsoleFleetWakeCoordinator:
             return
         coroutine = self._intake_progress(owner_key, message_id, identity)
         try:
-            loop.create_task(coroutine)
+            task = loop.create_task(coroutine)
         except RuntimeError:
             coroutine.close()
+            return
+        with self._registry_lock:
+            disposed = self._disposed
+            if not disposed:
+                self._intake_tasks.add(task)
+        if disposed:
+            task.cancel()
+            return
+        task.add_done_callback(self._forget_intake_task)
 
     async def _intake_progress(self, owner_key, message_id, identity):
         if self._disposed or not getattr(identity, "chain_id", None):
             return
         try:
             ledger = self._runs_db().automatic_work
-            conversation_id = await run_owned_db_call(
+            conversation_id = await run_owned_db_call_to_end(
                 ledger._db,
                 ledger.progress_source_conversation,
                 identity.run_id,
@@ -1787,7 +1799,9 @@ class ConsoleFleetWakeCoordinator:
         Cancelled deliveries stay in ``_delivery_tasks`` until they finish
         (``_forget_delivery_task``): their ``finally`` still settles the
         attempt in AgentRuns, and runtime disposal joins them before it
-        retires that file (TASK-42028).
+        retires that file (TASK-42028). Progress intakes are cancelled and
+        joined the same way; each ends only after its AgentRuns read
+        (TASK-45341).
         """
         with self._registry_lock:
             if self._disposed:
@@ -1797,7 +1811,7 @@ class ConsoleFleetWakeCoordinator:
             self._pending.clear()
             self._pending_progress.clear()
             self._progress_owners.clear()
-            tasks = tuple(self._delivery_tasks)
+            tasks = (*self._delivery_tasks, *self._intake_tasks)
             sink = self.buddy_sink
         for task in tasks:
             try:
@@ -1994,3 +2008,8 @@ class ConsoleFleetWakeCoordinator:
 
         with self._registry_lock:
             self._delivery_tasks.pop(task, None)
+
+    def _forget_intake_task(self, task: asyncio.Task) -> None:
+        """Drop one finished progress intake."""
+        with self._registry_lock:
+            self._intake_tasks.discard(task)

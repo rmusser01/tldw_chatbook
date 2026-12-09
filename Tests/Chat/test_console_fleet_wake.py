@@ -542,6 +542,96 @@ async def test_dispose_retires_agent_runs_after_a_cancelled_deliverys_read_ends(
 
 @pytest.mark.asyncio
 @private_profile_test
+async def test_dispose_retires_agent_runs_after_a_cancelled_progress_intakes_read_ends(
+    tmp_path, request, monkeypatch
+):
+    """TASK-45341: disposal cancels a progress intake inside its AgentRuns read.
+
+    The intake's read is held on its worker thread. It is released 0.1 s after
+    the intake's cancel if the intake still waits for it, else only after
+    AgentRuns retirement has been tried; so an intake that disposal neither
+    cancels nor joins makes it refuse the retirement, every run.
+    """
+    from tldw_chatbook.Agents.fleet_messages import MessageIdentity
+    from tldw_chatbook.Chat import console_activity_receipts
+
+    chacha, app, runs_db, store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    runtime = ConsoleRuntime(app, canvas_enabled_reader=lambda: False)
+    runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
+    runtime.set_chat_controller(controller)
+    runtime._agent_runs_db = runs_db
+    wake = controller.fleet_wake
+    ledger = runs_db.automatic_work
+    entered, release, returned = (threading.Event() for _ in range(3))
+    original_read = ledger.progress_source_conversation
+
+    def held_read(*args, **kwargs):
+        try:
+            with runs_db.connection():
+                entered.set()
+                assert release.wait(10), "the held AgentRuns read was not released"
+            return original_read(*args, **kwargs)
+        finally:
+            returned.set()
+
+    monkeypatch.setattr(ledger, "progress_source_conversation", held_read)
+    retire = console_activity_receipts.retire_agent_runs_db
+    read_running_at_retire = []
+
+    async def recording_retire(database):
+        read_running_at_retire.append(not returned.is_set())
+        try:
+            return await retire(database)
+        finally:
+            release.set()
+
+    monkeypatch.setattr(
+        console_activity_receipts, "retire_agent_runs_db", recording_retire
+    )
+    parent_id, run_id = _terminal_subagent_run(runs_db, session.id)
+    identity = MessageIdentity(
+        f"handle-{run_id}",
+        run_id,
+        parent_id,
+        runs_db.get_run(parent_id)["work_chain_id"],
+        "worker",
+    )
+    wake.on_progress_enqueued("progress-owner", "message-1", identity)
+    watcher = intake = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        (intake,) = (
+            task
+            for task in asyncio.all_tasks()
+            if getattr(task.get_coro(), "__name__", "") == "_intake_progress"
+        )
+
+        async def release_once_the_cancelled_intake_waits():
+            assert await _settle(lambda: intake.cancelling() or intake.done())
+            await asyncio.sleep(0.1)
+            if not intake.done():
+                release.set()
+
+        watcher = asyncio.create_task(release_once_the_cancelled_intake_waits())
+        await runtime.dispose()
+        assert read_running_at_retire == [False]
+        assert intake.done()
+    finally:
+        release.set()
+        await asyncio.gather(
+            *(task for task in (watcher, intake) if task is not None),
+            return_exceptions=True,
+        )
+        assert await asyncio.to_thread(returned.wait, 10)
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
 async def test_a_cancelled_mount_seed_ends_only_after_its_agent_runs_read(
     tmp_path, request, monkeypatch
 ):
