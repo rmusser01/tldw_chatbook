@@ -32,6 +32,11 @@ PARALLEL_SUITES = {
     "Tests/UI/test_console_trace_recovery_after_provider_error.py": CONTRACT_WORKERS,
     "Tests/UI/test_console_workflow_controls.py": CONTRACT_WORKERS,
     "Tests/UI/test_console_workflow_navigation.py": CONTRACT_WORKERS,
+    "Tests/UI/test_settings_advanced_disclosures.py": CONTRACT_WORKERS,
+    "Tests/UI/test_settings_connect_key_rows.py": CONTRACT_WORKERS,
+    "Tests/UI/test_settings_connect_rows.py": CONTRACT_WORKERS,
+    "Tests/UI/test_settings_connect_tab_budget.py": CONTRACT_WORKERS,
+    "Tests/UI/test_settings_state_line_unsaved_count.py": CONTRACT_WORKERS,
 }
 
 

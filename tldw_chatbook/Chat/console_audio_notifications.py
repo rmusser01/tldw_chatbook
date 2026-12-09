@@ -28,18 +28,10 @@ from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
     console_audio_enabled_fast,
     notify_terminal_audio_event as notify_terminal_audio_event,
     publish_queue_chain_terminal as publish_queue_chain_terminal,
+    target_is_headless as _target_is_headless,
 )
 
 audio_notifications_enabled_fast = console_audio_enabled_fast
-
-
-def _target_is_headless(target: Any) -> bool:
-    if target is None:
-        return False
-    try:
-        return bool(target.is_headless)
-    except AttributeError:
-        return False
 
 
 def _target_has_focus(target: Any) -> bool:
