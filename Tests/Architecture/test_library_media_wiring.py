@@ -125,7 +125,13 @@ _LIBRARY_SCREEN_PATH = _REPO_ROOT / "tldw_chatbook/UI/Screens/library_screen.py"
 #: ``bulk_keyword_target_ids`` beside ``confirming_bulk_delete`` (pins the
 #: in-flight Keywords… target ids so mounted metadata fields stay read-only
 #: across recomposes until the bulk keyword write finishes).
-_EXPECTED_MEDIA_STATE_FIELD_COUNT = 92
+#: 2026-12-19, TASK-37360 (PR #3569 rebased onto dev 6a6c0e2c0a): 92 -> 94,
+#: ``pending_row_focus`` and ``pending_row_focus_reset_target`` beside
+#: ``link_receipt`` (the focus a results recompose took off a row or control
+#: while Textual's reset parked it on retained Media chrome, and that landing;
+#: shims ``_library_media_pending_row_focus`` /
+#: ``_library_media_pending_row_focus_reset_target``).
+_EXPECTED_MEDIA_STATE_FIELD_COUNT = 94
 
 #: The 2 WIRING attributes the state PR deliberately left on
 #: ``LibraryScreen`` (the ``_conversation_reader_controller``/``_library_
