@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -10,7 +11,7 @@ from tldw_chatbook.Utils.input_validation import escape_markup
 from textual import events, on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.css.query import NoMatches
+from textual.css.query import NoMatches, QueryError
 from textual.geometry import Size
 from textual.message import Message
 from textual.widgets import Button, Input, OptionList, Static
@@ -128,10 +129,11 @@ class LibraryMediaRowScroll(VerticalScroll):
 
     latest_geometry: LibraryMediaRowGeometry | None = None
 
-    def on_resize(self, event: events.Resize) -> None:
-        """Publish distinct, monotonically revised owner geometry after reflow."""
+    def _publish_geometry(
+        self, size: Size, virtual_size: Size, container_size: Size
+    ) -> None:
         previous = self.latest_geometry
-        geometry_values = (event.size, event.virtual_size, event.container_size)
+        geometry_values = (size, virtual_size, container_size)
         if previous is not None and geometry_values == (
             previous.size,
             previous.virtual_size,
@@ -140,12 +142,27 @@ class LibraryMediaRowScroll(VerticalScroll):
             return
         geometry = LibraryMediaRowGeometry(
             revision=1 if previous is None else previous.revision + 1,
-            size=event.size,
-            virtual_size=event.virtual_size,
-            container_size=event.container_size,
+            size=size,
+            virtual_size=virtual_size,
+            container_size=container_size,
         )
         self.latest_geometry = geometry
         self.post_message(LibraryMediaRowGeometryChanged(self, geometry))
+
+    def on_resize(self, event: events.Resize) -> None:
+        """Publish distinct, monotonically revised owner geometry after reflow."""
+        self._publish_geometry(event.size, event.virtual_size, event.container_size)
+
+    def watch_virtual_size(self, _old: Size, _new: Size) -> None:
+        """Republish after layout completes when scrollbar reflow revises virtual_size."""
+        if self.latest_geometry is None or not self.is_attached:
+            return
+        self.call_later(self._publish_current_geometry)
+
+    def _publish_current_geometry(self) -> None:
+        if self.latest_geometry is None or not self.is_attached:
+            return
+        self._publish_geometry(self.size, self.virtual_size, self.container_size)
 
 
 def _capped_choice_value(value: str, cap: int = 8) -> str:
@@ -212,6 +229,54 @@ def _media_row_label_rest(
     if compact:
         return f" {visible_title} · {detail}"
     return f" {visible_title}\n    {detail}"
+
+
+class LibraryMediaResults(PostRecomposeCallback, RecomposeCaptureGuard, Vertical):
+    """Own replaceable browse results while the filter remains mounted."""
+
+    def __init__(self, canvas: LibraryMediaCanvas) -> None:
+        super().__init__(id="library-media-results")
+        self.canvas = canvas
+
+    def compose(self) -> ComposeResult:
+        """Render the current result controls, rows, and preview."""
+        yield from self.canvas._compose_results()
+
+
+class LibraryMediaScopeRow(Horizontal):
+    """Reconcile the conditional scope action without replacing the filter."""
+
+    def __init__(self, canvas: LibraryMediaCanvas) -> None:
+        super().__init__(id="library-media-scope-row", classes="h-auto")
+        self.canvas = canvas
+        self._scope = (canvas.canvas.scope_line, canvas.canvas.scope_clearable)
+
+    def sync_state(self, canvas: LibraryMediaCanvasState) -> None:
+        """Publish scope changes against this owner's pending display snapshot."""
+        scope = (canvas.scope_line, canvas.scope_clearable)
+        if scope == self._scope:
+            return
+        previous_clearable = self._scope[1]
+        self._scope = scope
+        if scope[1] == previous_clearable:
+            try:
+                self.query_one("#library-media-scope-line", Static).update(scope[0])
+                return
+            except QueryError:
+                pass
+        self.refresh(recompose=True)
+
+    def compose(self) -> ComposeResult:
+        """Render the applied scope and its conditional Clear action."""
+        scope_line, scope_clearable = self._scope
+        yield Static(
+            scope_line,
+            id="library-media-scope-line",
+            classes="library-media-scope-line",
+            markup=False,
+        )
+        if scope_clearable:
+            yield self.canvas._scope_clear_button()
 
 
 class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical):
@@ -307,6 +372,8 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         # collaborator`, because a missed one has no runtime symptom short
         # of a silently dead control.
         self.actions = actions
+        self._filter_edited = False
+        self._filter_hydrating = False
         self.pager = pager
         self.type_options = (
             canvas.type_options if type_options is None else type_options
@@ -446,6 +513,12 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
     @on(Input.Changed, "#library-media-filter")
     def handle_library_media_filter_changed(self, event: Input.Changed) -> None:
         """Route the filter box's debounce tick to the media controller."""
+        try:
+            self.query_one("#library-media-filter-clear", Button).disabled = not bool(
+                event.value
+            )
+        except QueryError:
+            pass
         if self.actions is not None:
             self.actions.handle_library_media_filter_changed(event)
 
@@ -625,7 +698,91 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         self.can_rename_speakers = can_rename_speakers
         self.media_db = media_db
         self.speaker_rename_media_id = speaker_rename_media_id
-        self.refresh(recompose=True)
+        try:
+            field = self.query_one("#library-media-filter", Input)
+            title_widget = self.query_one("#library-media-title", Static)
+            review_sets = self.query_one("#library-media-review-sets", Button)
+            scope_row = self.query_one("#library-media-scope-row", LibraryMediaScopeRow)
+            clear_button = self.query_one("#library-media-filter-clear", Button)
+            results = self.results
+        except QueryError:
+            self.refresh(recompose=True)
+            return
+        # The applied query can lag behind native edits (including raw spaces).
+        # Once edited, the retained Input owns its draft; explicit Clear writes
+        # it through the controller. Results must never restore an older query.
+        if not self._filter_edited and field.value != canvas.query:
+            self._filter_hydrating = True
+            try:
+                with field.prevent(Input.Changed):
+                    field.value = canvas.query
+            finally:
+                self._filter_hydrating = False
+        title_count = pager.title_count if pager is not None else canvas.count
+        title_widget.update(
+            "Media" if title_count is None else f"Media ({title_count})"
+        )
+        review_sets.display = not canvas.select_mode
+        scope_row.display = bool(canvas.scope_line)
+        scope_row.sync_state(canvas)
+        clear_button.disabled = not bool(field.value)
+        results.refresh(recompose=True)
+
+    @property
+    def results(self) -> LibraryMediaResults:
+        """Return the mounted owner whose recompose publishes result children."""
+        return self.query_one(LibraryMediaResults)
+
+    def results_owner(self) -> LibraryMediaResults | LibraryMediaCanvas:
+        """Return mounted results owner, falling back to self before compose."""
+        try:
+            return self.results
+        except QueryError:
+            return self
+
+    def queue_after_recompose(self, callback: Callable[[], None] | None) -> None:
+        """Forward post-recompose callbacks to the mounted results owner."""
+        owner = self.results_owner()
+        if owner is not self:
+            owner.queue_after_recompose(callback)
+            return
+        super().queue_after_recompose(callback)
+
+    def queue_default_after_recompose(self, callback: Callable[[], None]) -> None:
+        """Forward default post-recompose callbacks to the mounted results owner."""
+        owner = self.results_owner()
+        if owner is not self:
+            owner.queue_default_after_recompose(callback)
+            return
+        super().queue_default_after_recompose(callback)
+
+    @property
+    def has_pending_recompose_callback(self) -> bool:
+        """Report whether the active recompose owner has a queued callback."""
+        owner = self.results_owner()
+        if owner is not self:
+            return owner.has_pending_recompose_callback
+        return super().has_pending_recompose_callback
+
+    def reset_filter_edit_ownership(self) -> None:
+        """Release retained filter ownership on explicit scope reset."""
+        self._filter_edited = False
+
+    def _track_filter_edit(self) -> None:
+        """Claim the native draft synchronously, before queued Changed events."""
+        if not self._filter_hydrating:
+            self._filter_edited = True
+
+    @staticmethod
+    def _scope_clear_button() -> Button:
+        """Build the applied scope's conditional recovery action."""
+        return Button(
+            "Clear",
+            id="library-media-scope-clear",
+            classes="library-canvas-action",
+            compact=True,
+            tooltip="Clear the filter and type this line states.",
+        )
 
     # ---- Task 8 (meeting diarization spec): inline speaker rename ---------
     _SPEAKER_INPUT_PREFIX = "library-media-speaker-input-"
@@ -1006,17 +1163,6 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         )
         title = "Media" if title_count is None else f"Media ({title_count})"
         select_mode = getattr(self.canvas, "select_mode", False)
-        fresh_zero = (
-            self.pager is not None
-            and title_count == 0
-            and not self.canvas.rows
-            and not select_mode
-            and not self.canvas.delete_receipt_count
-            and not self.stale_action_reason
-            and not self.mutation_action_reason
-            and not self.pager.status_copy
-            and not self.pager.retry_visible
-        )
         # task-28243: the "Sets" picker opener lives on the TITLE row, not the
         # action toolbar -- that toolbar already overflows the narrow items
         # pane (task-28025) and one more button pushed a squeezed Button into
@@ -1057,32 +1203,13 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         # build_library_media_browse_state and can only ever agree with them.
         # A state built by the legacy ``build_library_media_state`` carries no
         # scope_line; an empty Static would just spend a row saying nothing.
-        if self.canvas.scope_line:
-            scope_row = Horizontal(id="library-media-scope-row")
-            scope_row.add_class("h-auto")
-            with scope_row:
-                # Width comes from `.library-media-scope-line` (1fr +
-                # ellipsis), not an inline style: an auto-width Static
-                # pushed its own Clear off the pane edge once the Reader
-                # narrowed Items.
-                yield Static(
-                    self.canvas.scope_line,
-                    id="library-media-scope-line",
-                    classes="library-media-scope-line",
-                    markup=False,
-                )
-                if self.canvas.scope_clearable:
-                    yield Button(
-                        "Clear",
-                        id="library-media-scope-clear",
-                        classes="library-canvas-action",
-                        compact=True,
-                        tooltip="Clear the filter and type this line states.",
-                    )
+        scope_row = LibraryMediaScopeRow(self)
+        scope_row.display = bool(self.canvas.scope_line)
+        yield scope_row
         filter_row = Horizontal(classes="ds-toolbar")
         filter_row.add_class("h-auto")
         with filter_row:
-            yield Input(
+            field = Input(
                 value=self.canvas.query,
                 # task-31274: say that keywords match too. Kept to 14 cells
                 # because Textual word-wraps the placeholder and paints only
@@ -1095,6 +1222,8 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 tooltip="Filter by title, content or keyword",
                 id="library-media-filter",
             )
+            self.watch(field, "value", self._track_filter_edit, init=False)
+            yield field
             clear_filter = Button(
                 "Clear filter",
                 id="library-media-filter-clear",
@@ -1102,6 +1231,25 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             )
             clear_filter.disabled = not bool(self.canvas.query)
             yield clear_filter
+        yield LibraryMediaResults(self)
+
+    def _compose_results(self) -> ComposeResult:
+        """Render replaceable results without rebuilding the editing controls."""
+        title_count = (
+            self.pager.title_count if self.pager is not None else self.canvas.count
+        )
+        select_mode = getattr(self.canvas, "select_mode", False)
+        fresh_zero = (
+            self.pager is not None
+            and title_count == 0
+            and not self.canvas.rows
+            and not select_mode
+            and not self.canvas.delete_receipt_count
+            and not self.stale_action_reason
+            and not self.mutation_action_reason
+            and not self.pager.status_copy
+            and not self.pager.retry_visible
+        )
         if fresh_zero:
             yield Static(
                 self.canvas.empty_copy,
@@ -1304,7 +1452,7 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 ),
             )
         for row_id, row_buttons in toolbar_rows:
-            row = Horizontal(id=row_id, classes="ds-toolbar")
+            row = Horizontal(id=row_id, classes="ds-toolbar library-media-toolbar")
             row.add_class("h-auto")
             row.display = toolbar_visible
             with row:
@@ -1391,7 +1539,7 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 confirm_copy.add_class("w-fill")
                 confirm_copy.add_class("h-auto")
                 yield confirm_copy
-            action_row = Horizontal(classes="ds-toolbar")
+            action_row = Horizontal(classes="ds-toolbar library-media-toolbar")
             action_row.add_class("h-auto")
             with action_row:
                 # Bug found via task-2853's OWN live tmux verification
@@ -1437,7 +1585,8 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 # REAL words ("○ Export", never a bare marker) -- one shared
                 # row rendered them as ``○ ○ ○`` at the pane's 40-col floor.
                 actions_row = Horizontal(
-                    id="library-media-select-actions", classes="ds-toolbar"
+                    id="library-media-select-actions",
+                    classes="ds-toolbar library-media-toolbar",
                 )
                 actions_row.add_class("h-auto")
                 with actions_row:
@@ -1498,7 +1647,8 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 # ``_analyze_selected_button`` for the measurement that put
                 # it here rather than beside Export/Review.
                 analyze_row = Horizontal(
-                    id="library-media-select-analyze", classes="ds-toolbar"
+                    id="library-media-select-analyze",
+                    classes="ds-toolbar library-media-toolbar",
                 )
                 analyze_row.add_class("h-auto")
                 with analyze_row:
@@ -1517,7 +1667,8 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 # task-2853's danger-isolation rule, upgraded: Delete gets a
                 # whole row, so it is never adjacent to any other action.
                 danger_row = Horizontal(
-                    id="library-media-select-danger", classes="ds-toolbar"
+                    id="library-media-select-danger",
+                    classes="ds-toolbar library-media-toolbar",
                 )
                 danger_row.add_class("h-auto")
                 with danger_row:
@@ -1537,7 +1688,10 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             # AFTER the select-mode block is the only slot that collides
             # with nothing. Rendered outside the ``confirming_bulk_delete``
             # branch above, because Done must stay pressable mid-confirm.
-            done_row = Horizontal(id="library-media-select-done", classes="ds-toolbar")
+            done_row = Horizontal(
+                id="library-media-select-done",
+                classes="ds-toolbar library-media-toolbar",
+            )
             done_row.add_class("h-auto")
             with done_row:
                 yield select_btn

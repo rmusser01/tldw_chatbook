@@ -419,6 +419,17 @@ class SpeechTTSPanelDraftSnapshot:
             _validated_pipeline_voice_draft_copy(self.pipeline_voice_original),
         )
 
+    def has_unsaved_changes(self) -> bool:
+        """Return whether any non-secret global value or cleanup differs from saved."""
+        return (
+            global_speech_tts_has_unsaved_fields(self.original_state, self.state)
+            or self.state.openai_plaintext_confirmation_cleanup_needed
+            or self.original_state.openai_plaintext_confirmation_cleanup_needed
+            or self.realtime_draft.snapshot() != self.realtime_original.snapshot()
+            or self.pipeline_voice_draft.snapshot()
+            != self.pipeline_voice_original.snapshot()
+        )
+
     def has_unsaved_fields(self) -> bool:
         """Whether a field, or a given plaintext consent, is not saved."""
         return self.unsaved_field_count() > 0 or global_speech_tts_has_unsaved_fields(

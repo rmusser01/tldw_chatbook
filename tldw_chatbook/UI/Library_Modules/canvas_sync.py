@@ -1110,7 +1110,7 @@ def _sync_library_canvas(
             follow_up = _media_restore
         if kind == "landing":
             canvas.set_deferred_sync_guard(deferred_guard)
-        follow_up_canvas = canvas
+        follow_up_canvas = canvas.results_owner() if kind == "media" and hasattr(canvas, "results_owner") else canvas
         if (
             note_work is not None
             and not notes_editor_owned

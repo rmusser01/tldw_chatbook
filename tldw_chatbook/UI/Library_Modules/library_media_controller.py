@@ -765,7 +765,12 @@ from .library_media_trash_browse_controller import MediaTrashMutationClaim
 from .library_media_state import (
     LibraryMediaLinkReceipt,
     LibraryMediaState,
+    build_emptied_page_focus_callback,
+    clear_closed_chooser_focus,
     media_state_shim_attr,
+    resolve_preserved_media_row_focus,
+    restore_preserved_media_control,
+    restore_preserved_media_row,
 )
 from .screen_constants import (
     _ANALYZE_AUTO_SKIP_REASON,
@@ -2603,6 +2608,7 @@ class LibraryMediaController:
     @on(Input.Changed, "#library-media-filter")
     def handle_library_media_filter_changed(self, event: Input.Changed) -> None:
         """Debounce Media search through the authoritative browse controller."""
+        self._media_state.clear_pending_row_focus()
         self._stop_library_media_filter_timer()
         self._library_media_filter_timer = self.set_timer(
             MEDIA_FILTER_DEBOUNCE_SECONDS,
@@ -2624,11 +2630,13 @@ class LibraryMediaController:
                 "Clear filter", which clears only the filter it names.
         """
         self._stop_library_media_filter_timer()
-        # task-32350 AC#2: clearing the APPLIED filter clears the box too --
-        # leaving a draft behind is exactly the split-brain this task closes.
+        # task-32350 AC#2: clearing the applied filter clears the box and draft ownership.
         box = self.query("#library-media-filter")
         if box:
             box.first(Input).value = ""
+        for canvas in self.query("#library-media-canvas"):
+            if hasattr(canvas, "reset_filter_edit_ownership"):
+                canvas.reset_filter_edit_ownership()
         self._request_library_media_filter("", clear_type=clear_type)
 
     @on(Button.Pressed, "#library-media-filter-clear")
@@ -3048,6 +3056,7 @@ class LibraryMediaController:
             return
         requested = str(getattr(event.option, "choice_value", "") or "")
         self._library_media_sort_choices_visible = False
+        clear_closed_chooser_focus(self, "library-media-sort-choices")
         current = self._library_media_browse_controller.mutation_refresh_scope.sort_by
         valid = {value for value, _ in MEDIA_SORT_CHOICES}
         if requested not in valid or requested == current:
@@ -5051,16 +5060,19 @@ class LibraryMediaController:
 
         return _restore_library_media_focus(self, previous, globals())
 
-    def _land_library_media_emptied_page(self) -> None:
+    def _land_library_media_emptied_page(
+        self, *, is_current: Callable[[], bool] | None = None
+    ) -> None:
         """Land focus a Reader reset stranded on the emptied page (TASK-40293).
 
-        Called right after the reset's whole-screen recompose is requested.
+        Called after the reset requests or completes results recomposition.
         Focus the user holds outside Media's own panes (the rail search box,
         the nav bar) is left alone. Focus in the Items or Reader pane, on a
         pane grip (Textual parks it there after a prune) or nowhere lands on
         the page's recovery action after the recompose. No list-entry arm:
         Textual's queued grip focus event revoked one. One attempt, no retry:
         a later one could override a user's move or a route switch.
+        An optional caller predicate rechecks ownership at the final write.
         """
 
         def stranded(widget: Widget | None) -> bool:
@@ -5077,7 +5089,11 @@ class LibraryMediaController:
             )
 
         def land() -> None:
-            if not self._screen.is_attached or not owns_focus():
+            if (
+                not self._screen.is_attached
+                or not owns_focus()
+                or (is_current is not None and not is_current())
+            ):
                 return
             target = self._library_media_empty_list_fallback_target()
             if (
@@ -7462,6 +7478,7 @@ class LibraryMediaController:
             self._media_state.type_filter = applied.media_type
         controller = self._library_media_browse_controller
         applied_selection_id = ""
+        reader_was_reset = False
         if (
             applied is not None
             and not controller.loading
@@ -7515,29 +7532,13 @@ class LibraryMediaController:
                 )
             ):
                 self._reset_library_media_reader_to_no_selection()
-                # task-32086 (critique #8 gap in 32043): the reset above cleared
-                # the Reader SESSION, but this seam's tail rebuilds ONLY the
-                # Items pane (``_sync_library_canvas``) and leaves the sibling
-                # ``LibraryMediaViewer`` painting the filtered-out document --
-                # "Media (0)" beside a full stale item with "‹ Back" into an
-                # empty list. The delete path clears the identical split-brain
-                # with a whole-screen recompose (``_delete_library_media_
-                # selection``'s tail); mirror it here so the Reader actually
-                # repaints its "Select a media item…" placeholder. This fires
-                # only on a settled 0-result filter that was holding a loaded
-                # Reader -- as rare as a delete, and never on a page turn
-                # (non-empty ``retained_items``) or mid-load (``loading``
-                # short-circuits the whole block), so the recompose cost is
-                # the delete path's own one-shot completion, not a hot path.
-                if self.is_mounted:
-                    self.refresh(recompose=True)
-                    if focus_identity:
-                        self.call_after_refresh(
-                            self._focus_library_control, focus_identity
-                        )
-                    else:  # TASK-40293: land focus the reset strands.
-                        self._land_library_media_emptied_page()
-                return
+                reader_was_reset = True
+                # Patch Reader placeholder, layout, and footer without recomposing filter.
+                priority = None if self._media_state.reader_layout.items_open else "items"
+                self._sync_library_media_reader_layout_from_shell(priority=priority)
+                self._register_footer_shortcuts()
+                if (viewer := self._mounted_library_media_viewer()) is not None:
+                    self._sync_library_media_viewer_state(viewer)
         if (
             applied_selection_id
             and self._media_state.reader_session.selected_id != applied_selection_id
@@ -7560,10 +7561,10 @@ class LibraryMediaController:
         self._adopt_library_media_highlight(media_state)
         focused = self.focused
         focused_id = getattr(focused, "id", None)
-        pager_selectors = {
-            "#library-media-previous",
-            "#library-media-next",
-            "#library-media-retry",
+        pager_selectors = {"#library-media-previous", "#library-media-next", "#library-media-retry"}
+        pager_focus_ids = {
+            "library-media-previous", "library-media-next",
+            "library-media-retry", "library-media-type-filter",
         }
         pending_receipt = self._library_pending_list_entry_media_return
         exact_pending_return = bool(
@@ -7577,8 +7578,7 @@ class LibraryMediaController:
                 widget.id == "library-media-canvas" for widget in focused.ancestors
             ):
                 self.set_focus(None)
-                focused = None
-                focused_id = None
+                focused = focused_id = None
         pending_entry_focus_generation = (
             self._library_list_entry_focus_generation
             if (
@@ -7589,22 +7589,26 @@ class LibraryMediaController:
             else None
         )
         focused_media_id = None
+        closing_chooser = (
+            (focused_id == "library-media-type-choices" and not self._media_state.type_choices_visible)
+            or (focused_id == "library-media-sort-choices" and not self._media_state.sort_choices_visible)
+        )
+        preserved_focus = False
         if (
             not exact_pending_return
             and pending_entry_focus_generation is None
-            and isinstance(focused_id, str)
-            and focused_id
+            and not (reader_was_reset and focus_identity is None)
+            and isinstance(focused_id, str) and focused_id
+            and not closing_chooser
             and any(widget.id == "library-media-canvas" for widget in focused.ancestors)
-            and not (
-                focus_identity in pager_selectors
-                and (
-                    f"#{focused_id}" in pager_selectors
-                    or focused_id == "library-media-type-filter"
-                )
-            )
+            and not (focus_identity in pager_selectors and focused_id in pager_focus_ids)
         ):
             focus_identity = f"#{focused_id}"
             focused_media_id = getattr(focused, "media_id", None)
+            preserved_focus = True
+        focus_identity, focused_media_id, preserved_focus = resolve_preserved_media_row_focus(
+            self, focused, focus_identity, focused_media_id, preserved_focus
+        )
         if exact_pending_return:
             exact_generation = self._library_list_entry_focus_generation
 
@@ -7633,14 +7637,7 @@ class LibraryMediaController:
             then = partial(self._focus_library_media_page_control, focus_identity)
         elif focused_media_id:
             # The row's positional widget ID may name a different record after repaint.
-            def focus_retained_row() -> None:
-                row = _media_row_by_id(self.query(".library-media-row"), focused_media_id)
-                if row is not None:
-                    row.focus()
-                else:
-                    self._focus_library_control(focus_identity)
-
-            then = focus_retained_row
+            then = partial(restore_preserved_media_row, self, _media_row_by_id, focused_media_id, focus_identity, preserved_focus)
         elif focus_identity == "#library-media-row-0":
 
             def focus_first_row_or_arm_entry() -> None:
@@ -7665,11 +7662,12 @@ class LibraryMediaController:
 
             then = focus_first_row_or_arm_entry
         else:
-            then = (
-                (lambda: self._focus_library_control(focus_identity))
-                if focus_identity
-                else None
-            )
+            focus_fn = restore_preserved_media_control if preserved_focus else lambda o, s: o._focus_library_control(s)
+            then = (lambda fn=focus_fn, sel=focus_identity: fn(self, sel)) if focus_identity else None
+            if then is None and reader_was_reset:
+                then = build_emptied_page_focus_callback(
+                    self, controller, applied, focused, LIBRARY_ADAPTIVE_READER_GRIP_CLASS
+                )
         if pending_entry_focus_generation is not None:
             # Canvas recompose temporarily drops DOM focus outside Media.
             # Treat that automatic fallback as part of this guarded restore;
@@ -7726,6 +7724,7 @@ class LibraryMediaController:
         # unsaved text -- then the Reader's item is pinned, the hold stays,
         # the selection keeps naming that item (so its keys stay live) and
         # Task 1's rule paints no row when it is off the filtered page.
+        self._media_state.clear_pending_row_focus()
         if not self._library_media_editor_dirty():
             self._media_state.highlight_held_by_reader = False
         changed = (
@@ -7816,6 +7815,7 @@ class LibraryMediaController:
         if requested is not None and type(requested) is not str:
             return
         self._media_state.type_choices_visible = False
+        clear_closed_chooser_focus(self, "library-media-type-choices")
         type_options = self._library_media_type_options()
         if requested in type_options and requested != self._media_state.type_filter:
             self._media_state.type_filter = requested

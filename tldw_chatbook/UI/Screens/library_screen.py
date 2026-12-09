@@ -506,7 +506,7 @@ from ..Library_Modules.library_conversations_state import LibraryConversationsSt
 from ..Library_Modules.library_export_controller import LibraryExportController
 from ..Library_Modules.library_export_state import LibraryExportState
 from ..Library_Modules.library_ingest_state import LibraryIngestState
-from ..Library_Modules.library_media_state import LibraryMediaState
+from ..Library_Modules.library_media_state import LibraryMediaState, handle_library_focus_reset
 from ..Library_Modules.library_notes_state import LibraryNotesState
 from ..Library_Modules import library_notes_sync_attention as notes_sync_attention
 from ..Library_Modules.library_notes_work_session import (
@@ -10925,20 +10925,16 @@ class LibraryScreen(BaseAppScreen):
             or self._notes_state.resize_settling
         )
         # TASK-42473: a grip landing in an entry window is Textual's reset on
-        # Notes (a click or key disarms first). On Media, which focuses grips
-        # itself, only Textual's reset counts, and only before the entry has
-        # landed a row: after that, repaints restore focus by identity.
-        grip_reset = (
-            focused is not None
-            and focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
-            and (
-                self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
-                or (
-                    self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
-                    and focused is reset_landing
-                    and not self._library_entry_row_landed
-                )
-            )
+        # Notes (a click or key disarms first). On Media, only Textual's reset
+        # counts (a grip or retained filter chrome before the entry row lands):
+        # after that, repaints restore focus by identity.
+        grip_reset = handle_library_focus_reset(
+            self,
+            focused,
+            reset_landing,
+            browse_notes_id=LIBRARY_ROW_BROWSE_NOTES,
+            browse_media_id=LIBRARY_ROW_BROWSE_MEDIA,
+            grip_class=LIBRARY_ADAPTIVE_READER_GRIP_CLASS,
         )
         if self._library_pending_list_entry_focus and pending_receipt is not None:
             guarded_return_focus = bool(
@@ -22914,6 +22910,7 @@ class LibraryScreen(BaseAppScreen):
         """
         if handoff := self._library_notes_filter_row_handoff:
             self._library_notes_filter_row_handoff = (handoff[0], False)
+        self._media_state.clear_pending_row_focus()
         # TASK-38981: and a pick's landing in the opened item.
         self._library_stage_pick_landing = None
         # TASK-34000.29 (ruling T8-d): the Trash view's landing after a page

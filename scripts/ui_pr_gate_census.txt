@@ -4414,3 +4414,7 @@ Tests/UI/test_console_compaction_forecast.py::test_a_save_keeps_another_app_inst
 Tests/UI/test_console_compaction_forecast.py::test_every_ui_test_saves_tool_costs_to_its_own_file
 Tests/UI/test_console_emergency_stop_hold.py::test_a_raw_command_before_the_arrival_read_lands_is_held
 Tests/UI/test_console_emergency_stop_hold.py::test_a_raw_command_after_a_failed_arrival_read_is_held_until_a_reread
+# TASK-37360 / TASK-40969 / TASK-1378.3: retained Media filter, Console context-memory event origin, Speech category ownership.
+Tests/UI/test_library_media_filter_typing.py
+Tests/UI/test_settings_context_memory_event_origin.py
+Tests/UI/test_settings_speech_category_ownership.py

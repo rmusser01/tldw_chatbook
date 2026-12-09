@@ -215,6 +215,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from textual.css.query import NoMatches, QueryError
 from textual.timer import Timer
 from textual.widget import Widget
 from textual.worker import Worker
@@ -242,6 +243,17 @@ from .screen_support_types import (
 #: TASK-36952.3.6 (its original attribute is ``_review_done_map_cache``).
 MEDIA_UNPREFIXED_STATE_FIELDS: frozenset[str] = frozenset(
     {"selected_media_id", "review_done_map_cache"}
+)
+
+#: Retained focusable Media chrome controls outside ``LibraryMediaResults`` that
+#: can receive Textual's ``_reset_focus`` when results recompose prunes a row.
+MEDIA_RETAINED_CHROME_RESET_IDS: frozenset[str] = frozenset(
+    {
+        "library-media-filter",
+        "library-media-filter-clear",
+        "library-media-scope-clear",
+        "library-media-review-sets",
+    }
 )
 
 
@@ -647,6 +659,15 @@ class LibraryMediaState:
     #: conversation reader's metadata) and keyed by item id so a stale
     #: receipt can never stand beside a different item.
     link_receipt: LibraryMediaLinkReceipt | None = None
+    #: Preserved Media row focus carried across a loading recompose whose
+    #: row pruning causes Textual's ``_reset_focus`` to land on retained chrome.
+    pending_row_focus: tuple[str, str, bool] | None = None
+    pending_row_focus_reset_target: Any | None = None
+
+    def clear_pending_row_focus(self) -> None:
+        """Withdraw any carried Media row focus restoration."""
+        self.pending_row_focus = None
+        self.pending_row_focus_reset_target = None
 
     def has_return_outcome(self, request_id: int, revision: int) -> bool:
         """Recognize this revision's outcome or a newer exact settlement."""
@@ -678,3 +699,196 @@ class LibraryMediaState:
         ):
             return replace(receipt, scroll_offset=None)
         return None
+
+
+def build_emptied_page_focus_callback(
+    owner: Any,
+    browse_controller: Any,
+    applied: Any,
+    empty_page_focus: Any,
+    grip_class: str,
+) -> Any:
+    """Build a guarded emptied-page focus callback bound to current page ownership."""
+    empty_page_result = browse_controller.applied_result
+    empty_page_generation = owner._library_list_entry_focus_generation
+
+    def empty_page_is_current() -> bool:
+        current_focus = owner.focused
+        return (
+            browse_controller.applied_result is empty_page_result
+            and applied == browse_controller.requested_scope
+            and not browse_controller.loading
+            and not browse_controller.retained_items
+            and owner._media_state.view == "list"
+            and empty_page_generation == owner._library_list_entry_focus_generation
+            and not owner._library_pending_list_entry_focus
+            and not owner._media_state.find_focus_pending
+            and (
+                current_focus is empty_page_focus
+                or current_focus is None
+                or not current_focus.is_attached
+                or current_focus.has_class(grip_class)
+            )
+        )
+
+    def land_emptied_page() -> None:
+        if empty_page_is_current():
+            owner._land_library_media_emptied_page(is_current=empty_page_is_current)
+
+    return land_emptied_page
+
+
+def clear_closed_chooser_focus(owner: Any, chooser_id: str) -> None:
+    """Drop focus if it still rests on a chooser strip that just closed."""
+    if (
+        getattr(getattr(owner, "focused", None), "id", None) == chooser_id
+        and callable(set_focus := getattr(owner, "set_focus", None))
+    ):
+        set_focus(None)
+
+
+def _focus_preserved_media_target(owner: Any, target: Widget) -> None:
+    """Focus one resolved Media target passively without firing user selection."""
+    if getattr(owner, "_library_pending_list_entry_focus", False) or getattr(
+        getattr(owner, "_media_state", None), "find_focus_pending", False
+    ):
+        return
+    if not getattr(target, "focusable", False) or getattr(owner, "focused", None) is target:
+        return
+    owner._library_notes_programmatic_focus_target = target
+    try:
+        set_focus = getattr(owner, "set_focus", None)
+        if callable(set_focus):
+            set_focus(target, scroll_visible=False)
+        else:
+            target.focus()
+    finally:
+        if (
+            getattr(owner, "focused", None) is not target
+            and getattr(owner, "_library_notes_programmatic_focus_target", None) is target
+        ):
+            owner._library_notes_programmatic_focus_target = None
+
+
+def restore_preserved_media_control(owner: Any, selector: str) -> None:
+    """Restore passive focus onto a rebuilt Media control without firing user selection."""
+    if getattr(owner, "_library_pending_list_entry_focus", False) or getattr(
+        getattr(owner, "_media_state", None), "find_focus_pending", False
+    ):
+        return
+    try:
+        target = owner.query_one(selector, Widget)
+    except (NoMatches, QueryError):
+        return
+    _focus_preserved_media_target(owner, target)
+
+
+def handle_library_focus_reset(
+    owner: Any,
+    focused: Any,
+    reset_landing: Any,
+    *,
+    browse_notes_id: str,
+    browse_media_id: str,
+    grip_class: str,
+) -> bool:
+    """Classify Textual ``_reset_focus`` landings and retain/clear Media row restore."""
+    media_state = owner._media_state
+    is_retained_media_reset = (
+        focused is not None
+        and focused is reset_landing
+        and owner._library_selected_row_id == browse_media_id
+        and focused.id in MEDIA_RETAINED_CHROME_RESET_IDS
+    )
+    if is_retained_media_reset and media_state.pending_row_focus is not None:
+        media_state.pending_row_focus_reset_target = focused
+    elif focused is not None and focused is not owner._library_notes_programmatic_focus_target:
+        media_state.pending_row_focus = None
+        media_state.pending_row_focus_reset_target = None
+    return focused is not None and (
+        (
+            owner._library_selected_row_id == browse_notes_id
+            and focused.has_class(grip_class)
+        )
+        or (
+            owner._library_selected_row_id == browse_media_id
+            and focused is reset_landing
+            and not owner._library_entry_row_landed
+            and (
+                focused.has_class(grip_class)
+                or focused.id in MEDIA_RETAINED_CHROME_RESET_IDS
+            )
+        )
+    )
+
+
+def resolve_preserved_media_row_focus(
+    owner: Any,
+    focused: Any,
+    focus_identity: str | None,
+    focused_media_id: Any,
+    preserved_focus: bool,
+) -> tuple[str | None, Any, bool]:
+    """Carry a row's media_id across a loading recompose reset onto retained chrome."""
+    media_state = owner._media_state
+    if focused_media_id and preserved_focus and focus_identity:
+        media_state.pending_row_focus = (focused_media_id, focus_identity, True)
+        media_state.pending_row_focus_reset_target = None
+        return focus_identity, focused_media_id, preserved_focus
+    saved = media_state.pending_row_focus
+    if (
+        preserved_focus
+        and saved is not None
+        and focused is not None
+        and (
+            focused is media_state.pending_row_focus_reset_target
+            or (
+                focused is getattr(owner, "_library_reset_landing", None)
+                and focused.id in MEDIA_RETAINED_CHROME_RESET_IDS
+            )
+        )
+    ):
+        saved_media_id, saved_identity, saved_preserved = saved
+        return saved_identity, saved_media_id, saved_preserved
+    media_state.pending_row_focus = None
+    media_state.pending_row_focus_reset_target = None
+    return focus_identity, focused_media_id, preserved_focus
+
+
+def restore_preserved_media_row(
+    owner: Any,
+    row_finder: Any,
+    focused_media_id: Any,
+    focus_identity: str | None,
+    preserved_focus: bool,
+) -> None:
+    """Restore focus onto a rebuilt Media row by stable media_id, falling back to selector."""
+    rows = owner.query(".library-media-row")
+    row = row_finder(rows, focused_media_id)
+    media_state = getattr(owner, "_media_state", None)
+    loading = bool(
+        getattr(getattr(owner, "_library_media_browse_controller", None), "loading", False)
+    )
+    if row is not None:
+        if media_state is not None:
+            media_state.pending_row_focus = None
+            media_state.pending_row_focus_reset_target = None
+        if preserved_focus:
+            _focus_preserved_media_target(owner, row)
+        else:
+            row.focus()
+    elif loading and not rows:
+        # Rows are pruned while a mutation refresh is still loading; keep the
+        # saved identity until the settled results recompose mounts rows.
+        return
+    elif focus_identity:
+        if media_state is not None:
+            media_state.pending_row_focus = None
+            media_state.pending_row_focus_reset_target = None
+        if preserved_focus:
+            restore_preserved_media_control(owner, focus_identity)
+        else:
+            owner._focus_library_control(focus_identity)
+    elif media_state is not None:
+        media_state.pending_row_focus = None
+        media_state.pending_row_focus_reset_target = None
