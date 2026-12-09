@@ -1375,229 +1375,100 @@ Button:disabled:hover {
 
 
 
-.form-label {
-    margin-top: $ds-space-1;
-    margin-bottom: $ds-space-0;
-    text-style: $ds-text-strong;
-    color: $text-muted;
-}
+.form-label { margin-top: $ds-space-1; margin-bottom: $ds-space-0; text-style: $ds-text-strong; color: $text-muted; }
 
-.form-section-title {
-    text-style: $ds-text-strong;
-    color: $primary;
-    margin: $ds-space-section $ds-space-0 $ds-space-stack $ds-space-0;
-    border-bottom: solid $primary;
-    padding-bottom: $ds-space-0;
-}
+.form-section-title { text-style: $ds-text-strong; color: $primary; margin: $ds-space-section $ds-space-0 $ds-space-stack $ds-space-0; border-bottom: solid $primary; padding-bottom: $ds-space-0; }
 
-.form-description {
-    color: $ds-text-muted;
-    margin-bottom: $ds-space-section;
-    text-style: $ds-text-emphasis;
-}
+.form-description { color: $ds-text-muted; margin-bottom: $ds-space-section; text-style: $ds-text-emphasis; }
 
-.form-actions {
-    margin-top: $ds-space-section;
-    layout: horizontal;
-    height: $ds-control-height;
-    width: $ds-width-full;
-    align: center middle;
-}
+.form-actions { margin-top: $ds-space-section; layout: horizontal; height: $ds-control-height; width: $ds-width-full; align: center middle; }
 
-.form-actions Button {
-    margin: $ds-space-0 $ds-space-inline $ds-space-0 $ds-space-0;
-}
+.form-actions Button { margin: $ds-space-0 $ds-space-inline $ds-space-0 $ds-space-0; }
 
-.provider-models-textarea {
-    height: $ds-textarea-min-height;
-    margin-bottom: $ds-space-stack;
-}
+.provider-models-textarea { height: $ds-textarea-min-height; margin-bottom: $ds-space-stack; }
 
 
-.form-textarea {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-textarea-min-height;
-    margin-bottom: $ds-space-stack;
-}
+.form-textarea { width: $ds-width-full; height: auto; min-height: $ds-textarea-min-height; margin-bottom: $ds-space-stack; }
 
 
-.form-checkbox {
-    margin: $ds-space-stack $ds-space-0;
-}
+.form-checkbox { margin: $ds-space-stack $ds-space-0; }
 
 
-.form-row {
-    width: $ds-width-full;
-    height: auto;
-    margin-bottom: $ds-space-stack;
-}
+.form-row { width: $ds-width-full; height: auto; margin-bottom: $ds-space-stack; }
 
-.form-col {
-    width: $ds-width-fill;
-    padding: $ds-space-0 $ds-space-inline;
-}
+.form-col { width: $ds-width-fill; padding: $ds-space-0 $ds-space-inline; }
 
-.form-col:first-child {
-    padding-left: $ds-space-0;
-}
+.form-col:first-child { padding-left: $ds-space-0; }
 
-.form-col:last-child {
-    padding-right: $ds-space-0;
-}
+.form-col:last-child { padding-right: $ds-space-0; }
 
 
-.form-section-collapsible {
-    margin: $ds-space-stack $ds-space-0;
-}
+.form-section-collapsible { margin: $ds-space-stack $ds-space-0; }
 
-.form-button {
-    margin: $ds-space-0 $ds-space-inline;
-}
+.form-button { margin: $ds-space-0 $ds-space-inline; }
 
 
 
 
-.title-author-row Input {
-    height: $ds-control-height;
-    width: $ds-width-full;
-    margin-bottom: $ds-space-stack;
-}
+.title-author-row Input { height: $ds-control-height; width: $ds-width-full; margin-bottom: $ds-space-stack; }
 
 Input:focus,
-TextArea:focus {
-    border: solid $ds-input-focus-border;
-    border-bottom: solid $ds-input-focus-accent;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
-}
+TextArea:focus { border: solid $ds-input-focus-border; border-bottom: solid $ds-input-focus-accent; background: $ds-input-focus-bg; color: $ds-text-primary; }
 
 
-Input.-textual-compact:focus {
-    border: none;
-    outline: none;
-    background: $ds-focus-bg;
-}
+Input.-textual-compact:focus { border: none; outline: none; background: $ds-focus-bg; }
 
 
 LibraryFileNotesWorkspace Input:focus,
-LibraryFileNotesWorkspace TextArea:focus {
-    outline: none;
-}
+LibraryFileNotesWorkspace TextArea:focus { outline: none; }
 
 
 #library-note-body:focus,
-#file-notes-editor:focus {
-    outline: heavy $ds-active-fg;
-    background: $ds-surface-raised;
-}
+#file-notes-editor:focus { outline: heavy $ds-active-fg; background: $ds-surface-raised; }
 
 
 .-dark-mode #library-note-body:focus,
-.-dark-mode #file-notes-editor:focus {
-    border: solid white;
-}
+.-dark-mode #file-notes-editor:focus { border: solid white; }
 
 .-light-mode #library-note-body:focus,
-.-light-mode #file-notes-editor:focus {
-    border: solid black;
-}
+.-light-mode #file-notes-editor:focus { border: solid black; }
 
 
-Select:focus {
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
-}
+Select:focus { background: $ds-input-focus-bg; color: $ds-text-primary; }
 
 
-ToggleButton:focus {
-    outline: none;
-    border: solid $ds-focus-accent;
-    background: $ds-surface-raised;
-}
+ToggleButton:focus { outline: none; border: solid $ds-focus-accent; background: $ds-surface-raised; }
 
-ToggleButton.-textual-compact:focus {
-    outline: none;
-    border: none;
-    background: $ds-surface-raised;
-}
+ToggleButton.-textual-compact:focus { outline: none; border: none; background: $ds-surface-raised; }
 
 ToggleButton:focus > .toggle--label,
 ToggleButton.-textual-compact:focus > .toggle--label,
-ToggleButton:blur:hover > .toggle--label {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-}
+ToggleButton:blur:hover > .toggle--label { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
-Switch:focus {
-    border: solid $ds-focus-accent;
-    background: $ds-focus-bg;
-}
+Switch:focus { border: solid $ds-focus-accent; background: $ds-focus-bg; }
 
 
-.form-input {
-    height: $ds-control-height;
-    width: $ds-width-full;
-    margin-bottom: $ds-space-stack;
-    border: solid $primary;
-    padding: $ds-space-0 $ds-space-inline;
-}
+.form-input { height: $ds-control-height; width: $ds-width-full; margin-bottom: $ds-space-stack; border: solid $primary; padding: $ds-space-0 $ds-space-inline; }
 
-.form-input:focus {
-    border: solid $ds-input-focus-border;
-    border-bottom: solid $ds-input-focus-accent;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
-}
+.form-input:focus { border: solid $ds-input-focus-border; border-bottom: solid $ds-input-focus-accent; background: $ds-input-focus-bg; color: $ds-text-primary; }
 
-.form-input.error {
-    border: solid $error;
-    background: $error 10%;
-}
+.form-input.error { border: solid $error; background: $error 10%; }
 
-.form-select {
-    height: $ds-control-height;
-    width: $ds-width-full;
-    margin-bottom: $ds-space-stack;
-}
+.form-select { height: $ds-control-height; width: $ds-width-full; margin-bottom: $ds-space-stack; }
 
-.form-checkbox {
-    margin: $ds-space-stack $ds-space-0;
-}
+.form-checkbox { margin: $ds-space-stack $ds-space-0; }
 
 
-.metadata-row {
-    layout: horizontal;
-    width: $ds-width-full;
-    height: auto;
-    margin-bottom: $ds-space-stack;
-}
+.metadata-row { layout: horizontal; width: $ds-width-full; height: auto; margin-bottom: $ds-space-stack; }
 
-.metadata-col {
-    width: $ds-width-fill;
-    height: auto;
-}
+.metadata-col { width: $ds-width-fill; height: auto; }
 
 
-.mode-toggle-container {
-    width: $ds-width-full;
-    height: auto;
-    margin-bottom: $ds-space-stack;
-    padding: $ds-space-inset;
-}
+.mode-toggle-container { width: $ds-width-full; height: auto; margin-bottom: $ds-space-stack; padding: $ds-space-inset; }
 
-.mode-title {
-    text-style: $ds-text-strong;
-    color: $primary;
-    margin-bottom: $ds-space-stack;
-}
+.mode-title { text-style: $ds-text-strong; color: $primary; margin-bottom: $ds-space-stack; }
 
-.mode-toggle {
-    width: $ds-width-full;
-    height: auto;
-    margin-bottom: $ds-space-stack;
-}
+.mode-toggle { width: $ds-width-full; height: auto; margin-bottom: $ds-space-stack; }
 
 
 .essential-section {
@@ -1607,87 +1478,35 @@ Switch:focus {
     padding: $ds-space-inset;
 }
 
-.media-options-section {
-    width: $ds-width-full;
-    height: auto;
-    margin-bottom: $ds-space-section;
-}
+.media-options-section { width: $ds-width-full; height: auto; margin-bottom: $ds-space-section; }
 
-.options-section {
-    width: $ds-width-full;
-    height: auto;
-    margin-bottom: $ds-space-section;
-    padding: $ds-space-inset;
-}
+.options-section { width: $ds-width-full; height: auto; margin-bottom: $ds-space-section; padding: $ds-space-inset; }
 
-.process-button-section {
-    width: $ds-width-full;
-    height: auto;
-    margin-top: $ds-space-section;
-    padding: $ds-space-inset;
-    align: center middle;
-}
+.process-button-section { width: $ds-width-full; height: auto; margin-top: $ds-space-section; padding: $ds-space-inset; align: center middle; }
 
 
-.time-range-row {
-    width: $ds-width-full;
-    height: auto;
-    margin-bottom: $ds-space-stack;
-}
+.time-range-row { width: $ds-width-full; height: auto; margin-bottom: $ds-space-stack; }
 
-.time-col {
-    width: $ds-width-fill;
-    height: auto;
-    padding: $ds-space-0 $ds-space-inline;
-}
+.time-col { width: $ds-width-fill; height: auto; padding: $ds-space-0 $ds-space-inline; }
 
-.time-col:first-child {
-    padding-left: $ds-space-0;
-}
+.time-col:first-child { padding-left: $ds-space-0; }
 
-.time-col:last-child {
-    padding-right: $ds-space-0;
-}
+.time-col:last-child { padding-right: $ds-space-0; }
 
 
-.advanced-only {
-    display: block;
-}
+.advanced-only { display: block; }
 
-.simple-mode .advanced-only {
-    display: none;
-}
+.simple-mode .advanced-only { display: none; }
 
-.advanced-mode .advanced-only {
-    display: block;
-}
+.advanced-mode .advanced-only { display: block; }
 
 
-.form-textarea {
-    width: $ds-width-full;
-    min-height: $ds-textarea-min-height;
-    max-height: $ds-size-10;
-    margin-bottom: $ds-space-stack;
-    border: solid $primary;
-    padding: $ds-space-inset;
-}
+.form-textarea { width: $ds-width-full; min-height: $ds-textarea-min-height; max-height: $ds-size-10; margin-bottom: $ds-space-stack; border: solid $primary; padding: $ds-space-inset; }
 
-.form-textarea:focus {
-    border: solid $ds-input-focus-border;
-    border-bottom: solid $ds-input-focus-accent;
-    background: $ds-input-focus-bg;
-    color: $ds-text-primary;
-}
+.form-textarea:focus { border: solid $ds-input-focus-border; border-bottom: solid $ds-input-focus-accent; background: $ds-input-focus-bg; color: $ds-text-primary; }
 
 
-.settings-detail-row {
-    width: $ds-width-full;
-    min-height: $ds-control-height-compact;
-    padding: $ds-space-0 $ds-space-1;
-    margin: $ds-space-0;
-    background: $ds-surface-panel;
-    color: $ds-text-primary;
-}
+.settings-detail-row { width: $ds-width-full; min-height: $ds-control-height-compact; padding: $ds-space-0 $ds-space-1; margin: $ds-space-0; background: $ds-surface-panel; color: $ds-text-primary; }
 
 .settings-compact-input {
     width: $ds-width-fill;
@@ -1712,12 +1531,7 @@ Switch:focus {
     outline: none;
 }
 
-.settings-compact-input.settings-invalid-input {
-    background: $ds-status-error 18%;
-    color: $ds-text-primary;
-    text-style: $ds-text-strong;
-    outline: none;
-}
+.settings-compact-input.settings-invalid-input { background: $ds-status-error 18%; color: $ds-text-primary; text-style: $ds-text-strong; outline: none; }
 
 .settings-compact-input.settings-invalid-input:focus {
 
@@ -1763,55 +1577,24 @@ Switch:focus {
 
 
 
-ListView ListItem {
-    padding: $ds-space-0 $ds-space-1;
-    height: auto;
-}
+ListView ListItem { padding: $ds-space-0 $ds-space-1; height: auto; }
 
-ListView ListItem:hover {
-    background: $surface-lighten-1;
-    color: $text;
-}
+ListView ListItem:hover { background: $surface-lighten-1; color: $text; }
 
-ListView ListItem.-highlight {
-    background: $surface;
-    color: $text;
-    text-style: bold underline;
-}
+ListView ListItem.-highlight { background: $surface; color: $text; text-style: bold underline; }
 
-DataTable > .datatable--cursor {
-    background: $surface;
-    color: $text;
-    text-style: bold underline;
-}
+DataTable > .datatable--cursor { background: $surface; color: $text; text-style: bold underline; }
 
-DataTable > .datatable--hover {
-    background: $surface-lighten-1;
-    color: $text;
-}
+DataTable > .datatable--hover { background: $surface-lighten-1; color: $text; }
 
-DataTable > .datatable--selected {
-    background: $surface;
-    color: $text;
-    text-style: bold underline;
-}
+DataTable > .datatable--selected { background: $surface; color: $text; text-style: bold underline; }
 
 
-DataTable:focus {
-    outline: none;
-}
+DataTable:focus { outline: none; }
 
-DataTable:focus > .datatable--cursor {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-}
+DataTable:focus > .datatable--cursor { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
-DataTable:focus > .datatable--header {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-}
+DataTable:focus > .datatable--header { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
 
 OptionList > .option-list--option-highlighted,
@@ -1819,87 +1602,43 @@ OptionList:focus > .option-list--option-highlighted,
 SelectionList > .selection-list--button-selected,
 SelectionList > .selection-list--button-selected-highlighted,
 Tree > .tree--cursor,
-Tree:focus > .tree--cursor {
-    background: $surface;
-    color: $text;
-    text-style: bold underline;
-}
+Tree:focus > .tree--cursor { background: $surface; color: $text; text-style: bold underline; }
 
 
-LibraryFileNotesWorkspace Tree:focus {
-    outline: none;
-}
+LibraryFileNotesWorkspace Tree:focus { outline: none; }
 
-LibraryFileNotesWorkspace Tree:focus > .tree--cursor {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-}
+LibraryFileNotesWorkspace Tree:focus > .tree--cursor { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
 
 #settings-discovered-models-list .selection-list--button,
-#settings-discovered-models-list .selection-list--button-highlighted {
-    color: $ds-grid-line;
-    background: $ds-grid-line;
-}
+#settings-discovered-models-list .selection-list--button-highlighted { color: $ds-grid-line; background: $ds-grid-line; }
 #settings-discovered-models-list .selection-list--button-selected,
-#settings-discovered-models-list .selection-list--button-selected-highlighted {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-}
+#settings-discovered-models-list .selection-list--button-selected-highlighted { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
 
-#file-list-pane .option-list--option-highlighted {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-}
+#file-list-pane .option-list--option-highlighted { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
 
 ConsoleSettingsModal OptionList > .option-list--option-highlighted,
 ConsoleSettingsModal OptionList:focus > .option-list--option-highlighted,
 ConsoleModelPopover OptionList > .option-list--option-highlighted,
-#settings-providers-models-card OptionList > .option-list--option-highlighted {
-    background: $ds-active-fg;
-    color: $ds-surface-panel;
-    text-style: bold;
-}
+#settings-providers-models-card OptionList > .option-list--option-highlighted { background: $ds-active-fg; color: $ds-surface-panel; text-style: bold; }
 
 OptionList > .option-list--option-hover,
-Tree > .tree--highlight-line {
-    background: $surface-lighten-1;
-    color: $text;
-}
+Tree > .tree--highlight-line { background: $surface-lighten-1; color: $text; }
 
 
-SelectOverlay:focus {
-    outline: none;
-}
+SelectOverlay:focus { outline: none; }
 
 
-Select.-textual-compact:focus {
-    outline: none;
-}
+Select.-textual-compact:focus { outline: none; }
 
-Select.-textual-compact:focus > SelectCurrent {
-    background: $ds-input-focus-bg;
-}
+Select.-textual-compact:focus > SelectCurrent { background: $ds-input-focus-bg; }
 
-FileSystemPickerScreen #listing-controls {
-    height: $ds-control-height-compact;
-}
-FileSystemPickerScreen #listing-sort-label {
-    padding: $ds-space-0 $ds-space-inline;
-}
-FileSystemPickerScreen #listing-controls Select {
-    width: $ds-width-fill;
-    height: $ds-control-height-compact;
-}
-FileSystemPickerScreen #listing-progress {
-    min-height: $ds-control-height-compact;
-    color: $ds-text-muted;
-}
+FileSystemPickerScreen #listing-controls { height: $ds-control-height-compact; }
+FileSystemPickerScreen #listing-sort-label { padding: $ds-space-0 $ds-space-inline; }
+FileSystemPickerScreen #listing-controls Select { width: $ds-width-fill; height: $ds-control-height-compact; }
+FileSystemPickerScreen #listing-progress { min-height: $ds-control-height-compact; color: $ds-text-muted; }
 
 /* ===== MODULE: components/_navigation.tcss ===== */
 
@@ -2139,25 +1878,13 @@ ChatMessage {
     margin-bottom: $ds-space-1;
     overflow-y: auto;
 }
-ChatMessage > Vertical {
-    border: round $surface;
-    background: $panel;
-    padding: $ds-space-0 $ds-space-1;
-    width: $ds-width-full;
-    height: auto;
-}
+ChatMessage > Vertical { border: round $surface; background: $panel; padding: $ds-space-0 $ds-space-1; width: $ds-width-full; height: auto; }
 ChatMessage.-user > Vertical {
     background: $boost;
     border: round $accent;
 }
-ChatMessage.-tool-call > Vertical {
-    background: $surface-lighten-1;
-    border: round $warning;
-}
-ChatMessage.-tool-result > Vertical {
-    background: $surface-lighten-1;
-    border: round $success;
-}
+ChatMessage.-tool-call > Vertical { background: $surface-lighten-1; border: round $warning; }
+ChatMessage.-tool-result > Vertical { background: $surface-lighten-1; border: round $success; }
 .message-header {
     width: $ds-width-full;
     padding: $ds-space-0 $ds-space-1;
@@ -2173,10 +1900,7 @@ ChatMessage.-tool-result > Vertical {
     overflow-y: auto;
 }
 
-.message-text.tts-generating {
-    opacity: 0.8;
-    border-left: thick $accent;
-}
+.message-text.tts-generating { opacity: 0.8; border-left: thick $accent; }
 .message-actions {
     height: auto;
     width: $ds-width-full;
@@ -2194,31 +1918,13 @@ ChatMessage.-tool-result > Vertical {
     background: $surface-lighten-2;
     color: $text-muted;
 }
-.message-actions Button:hover {
-    background: $surface;
-    color: $text;
-}
-.message-actions Button:focus {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-    outline: none;
-}
-.message-actions Button:focus:hover {
-    background: $ds-surface-raised;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-    outline: none;
-}
+.message-actions Button:hover { background: $surface; color: $text; }
+.message-actions Button:focus { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; outline: none; }
+.message-actions Button:focus:hover { background: $ds-surface-raised; color: $ds-focus-fg; text-style: bold underline; outline: none; }
 
-.message-actions .delete-button:hover {
-    background: $error;
-    color: white;
-}
+.message-actions .delete-button:hover { background: $error; color: white; }
 
-ChatMessage.-ai .message-actions.-generating {
-    display: none;
-}
+ChatMessage.-ai .message-actions.-generating { display: none; }
 
 /* ===== MODULE: components/_dialogs.tcss ===== */
 
@@ -2228,263 +1934,128 @@ ChatMessage.-ai .message-actions.-generating {
 
 FileSave InputBar Select,
 FileOpen InputBar Select,
-EnhancedFileDialog InputBar Select {
-    width: $ds-size-24;
-}
+EnhancedFileDialog InputBar Select { width: $ds-size-24; }
 
 
-FileSystemPickerScreen Button:focus {
-    outline-left: heavy $ds-focus-accent;
-    outline-right: heavy $ds-focus-accent;
-}
+FileSystemPickerScreen Button:focus { outline-left: heavy $ds-focus-accent; outline-right: heavy $ds-focus-accent; }
 
 
 SelectDirectory.-compact Dialog,
 FileOpen.-compact Dialog,
-FileSave.-compact Dialog {
-    width: $ds-percent-95;
-    height: $ds-percent-95;
-}
+FileSave.-compact Dialog { width: $ds-percent-95; height: $ds-percent-95; }
 
 SelectDirectory.-compact #current_path_display,
 FileOpen.-compact #current_path_display,
-FileSave.-compact #current_path_display {
-    margin-bottom: $ds-space-0;
-}
+FileSave.-compact #current_path_display { margin-bottom: $ds-space-0; }
 
 SelectDirectory.-compact #path-breadcrumbs,
 FileOpen.-compact #path-breadcrumbs,
-FileSave.-compact #path-breadcrumbs {
-    height: $ds-control-height-compact;
-    padding: $ds-space-0 $ds-space-inline;
-    margin-bottom: $ds-space-0;
-}
+FileSave.-compact #path-breadcrumbs { height: $ds-control-height-compact; padding: $ds-space-0 $ds-space-inline; margin-bottom: $ds-space-0; }
 
 SelectDirectory.-compact InputBar,
 FileOpen.-compact InputBar,
-FileSave.-compact InputBar {
-    padding: $ds-space-0 $ds-space-inline;
-}
+FileSave.-compact InputBar { padding: $ds-space-0 $ds-space-inline; }
 
-SelectDirectory.-compact InputBar Input {
-    width: $ds-width-fill;
-}
+SelectDirectory.-compact InputBar Input { width: $ds-width-fill; }
 
 SelectDirectory.-compact InputBar Button,
 FileOpen.-compact InputBar Button,
-FileSave.-compact InputBar Button {
-    width: auto;
-    min-width: $ds-size-8;
-}
+FileSave.-compact InputBar Button { width: auto; min-width: $ds-size-8; }
 
 SelectDirectory #picker-error-line,
 FileOpen #picker-error-line,
-FileSave #picker-error-line {
-    color: $ds-status-error-readable;
-}
+FileSave #picker-error-line { color: $ds-status-error-readable; }
 
 
 SelectDirectory.-compact #picker-error-line,
 FileOpen.-compact #picker-error-line,
-FileSave.-compact #picker-error-line {
-    height: $ds-control-height-compact;
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
-}
+FileSave.-compact #picker-error-line { height: $ds-control-height-compact; text-wrap: nowrap; text-overflow: ellipsis; }
 
 
 FileOpen.-compact InputBar,
-FileSave.-compact InputBar {
-    height: $ds-size-7;
-}
+FileSave.-compact InputBar { height: $ds-size-7; }
 
 FileOpen.-compact #file-name-label,
-FileSave.-compact #file-name-label {
-    dock: top;
-    height: $ds-control-height-compact;
-}
+FileSave.-compact #file-name-label { dock: top; height: $ds-control-height-compact; }
 
 FileOpen.-compact InputBar Input,
-FileSave.-compact InputBar Input {
-    dock: top;
-    width: $ds-width-full;
-    height: $ds-control-height;
-    margin-top: $ds-space-stack;
-}
+FileSave.-compact InputBar Input { dock: top; width: $ds-width-full; height: $ds-control-height; margin-top: $ds-space-stack; }
 
 
 
-.dialog-title {
-    text-align: center;
-    text-style: $ds-text-strong;
-    margin-bottom: $ds-space-stack;
-}
+.dialog-title { text-align: center; text-style: $ds-text-strong; margin-bottom: $ds-space-stack; }
 
-.dialog-buttons {
-    layout: horizontal;
-    height: $ds-size-3;
-    align: center middle;
-}
+.dialog-buttons { layout: horizontal; height: $ds-size-3; align: center middle; }
 
 
-.dialog-buttons.button-group-left {
-    align-horizontal: left;
-}
+.dialog-buttons.button-group-left { align-horizontal: left; }
 
-.dialog-buttons.button-group-right {
-    align-horizontal: right;
-}
+.dialog-buttons.button-group-right { align-horizontal: right; }
 
-.dialog-buttons Button {
-    margin: $ds-space-0 $ds-space-inline;
-    min-width: $ds-size-12;
-}
+.dialog-buttons Button { margin: $ds-space-0 $ds-space-inline; min-width: $ds-size-12; }
 
 
-ConfirmationDialog .confirmation-scroll {
-    max-height: $ds-height-full;
-}
+ConfirmationDialog .confirmation-scroll { max-height: $ds-height-full; }
 
-ConfirmationDialog .confirmation-scroll > .button-container {
-    dock: bottom;
-}
+ConfirmationDialog .confirmation-scroll > .button-container { dock: bottom; }
 
 
-MCPRecoveryReviewDialog #confirmation-dialog {
-    width: $ds-size-80;
-    max-width: $ds-percent-96;
-    height: $ds-percent-90;
-    max-height: $ds-size-40;
-    overflow: hidden hidden;
-    background: $ds-surface-panel;
-    color: $ds-text-primary;
-}
+MCPRecoveryReviewDialog #confirmation-dialog { width: $ds-size-80; max-width: $ds-percent-96; height: $ds-percent-90; max-height: $ds-size-40; overflow: hidden hidden; background: $ds-surface-panel; color: $ds-text-primary; }
 
-MCPRecoveryReviewDialog #mcp-recovery-review-body {
-    height: $ds-height-fill;
-    min-height: $ds-space-0;
-    overflow-x: hidden;
-    border: tall $ds-control-edge;
-    margin-bottom: $ds-space-stack;
-}
+MCPRecoveryReviewDialog #mcp-recovery-review-body { height: $ds-height-fill; min-height: $ds-space-0; overflow-x: hidden; border: tall $ds-control-edge; margin-bottom: $ds-space-stack; }
 
-MCPRecoveryReviewDialog #mcp-recovery-review-body:focus {
-    border: tall $ds-focus-accent;
-}
+MCPRecoveryReviewDialog #mcp-recovery-review-body:focus { border: tall $ds-focus-accent; }
 
-MCPRecoveryReviewDialog .dialog-message {
-    text-align: left;
-    color: $ds-text-primary;
-    margin: $ds-space-0;
-}
+MCPRecoveryReviewDialog .dialog-message { text-align: left; color: $ds-text-primary; margin: $ds-space-0; }
 
-MCPRecoveryReviewDialog .dialog-title {
-    color: $ds-text-primary;
-}
+MCPRecoveryReviewDialog .dialog-title { color: $ds-text-primary; }
 
 
-RoleplayDraftRecoveryDialog {
-    align: center middle;
-}
+RoleplayDraftRecoveryDialog { align: center middle; }
 
-#roleplay-draft-recovery-dialog {
-    width: $ds-size-64;
-    max-width: $ds-percent-96;
-    height: auto;
-    max-height: $ds-height-full;
-    border: tall $ds-control-edge;
-    background: $ds-surface-panel;
-    color: $ds-text-primary;
-    padding: $ds-space-1 $ds-space-2;
-}
+#roleplay-draft-recovery-dialog { width: $ds-size-64; max-width: $ds-percent-96; height: auto; max-height: $ds-height-full; border: tall $ds-control-edge; background: $ds-surface-panel; color: $ds-text-primary; padding: $ds-space-1 $ds-space-2; }
 
-#roleplay-draft-recovery-dialog .dialog-title {
-    color: $ds-text-primary;
-}
+#roleplay-draft-recovery-dialog .dialog-title { color: $ds-text-primary; }
 
-#roleplay-draft-recovery-domains {
-    color: $ds-text-primary;
-    margin-bottom: $ds-space-stack;
-}
+#roleplay-draft-recovery-domains { color: $ds-text-primary; margin-bottom: $ds-space-stack; }
 
 
 SkillTrustPassphraseModal,
-SkillTrustBootstrapModal {
-    align: center middle;
-}
+SkillTrustBootstrapModal { align: center middle; }
 
 #skill-trust-passphrase-modal,
-#skill-trust-bootstrap-modal {
-    width: $ds-size-64;
-    max-width: $ds-width-full;
-    height: auto;
-    max-height: $ds-height-full;
-    border: tall $ds-control-edge;
-    background: $ds-surface-panel;
-    color: $ds-text-primary;
-    padding: $ds-space-1 $ds-space-2;
-}
+#skill-trust-bootstrap-modal { width: $ds-size-64; max-width: $ds-width-full; height: auto; max-height: $ds-height-full; border: tall $ds-control-edge; background: $ds-surface-panel; color: $ds-text-primary; padding: $ds-space-1 $ds-space-2; }
 
 #skill-trust-passphrase-modal Static,
-#skill-trust-bootstrap-modal Static {
-    color: $ds-text-primary;
-}
+#skill-trust-bootstrap-modal Static { color: $ds-text-primary; }
 
 #skill-trust-passphrase-message,
-#skill-trust-bootstrap-message {
-    margin: $ds-space-1 $ds-space-0;
-}
+#skill-trust-bootstrap-message { margin: $ds-space-1 $ds-space-0; }
 
 #skill-trust-passphrase-input,
 #skill-trust-bootstrap-input,
-#skill-trust-bootstrap-confirm-input {
-    width: $ds-width-full;
-}
+#skill-trust-bootstrap-confirm-input { width: $ds-width-full; }
 
-#skill-trust-bootstrap-input {
-    margin-bottom: $ds-space-1;
-}
+#skill-trust-bootstrap-input { margin-bottom: $ds-space-1; }
 
 #skill-trust-passphrase-modal #skill-trust-passphrase-error,
-#skill-trust-bootstrap-modal #skill-trust-bootstrap-error {
-    height: auto;
-    min-height: $ds-size-1;
-    color: $ds-status-error-readable;
-}
+#skill-trust-bootstrap-modal #skill-trust-bootstrap-error { height: auto; min-height: $ds-size-1; color: $ds-status-error-readable; }
 
 #skill-trust-passphrase-actions,
-#skill-trust-bootstrap-actions {
-    height: $ds-control-height;
-    min-height: $ds-control-height;
-    margin-top: $ds-space-1;
-    align-horizontal: right;
-}
+#skill-trust-bootstrap-actions { height: $ds-control-height; min-height: $ds-control-height; margin-top: $ds-space-1; align-horizontal: right; }
 
 Button#skill-trust-passphrase-cancel,
 Button#skill-trust-passphrase-submit,
 Button#skill-trust-bootstrap-cancel,
-Button#skill-trust-bootstrap-submit {
-    width: $ds-size-10;
-    min-width: $ds-size-10;
-    height: $ds-control-height;
-    min-height: $ds-control-height;
-}
+Button#skill-trust-bootstrap-submit { width: $ds-size-10; min-width: $ds-size-10; height: $ds-control-height; min-height: $ds-control-height; }
 
 
-WorkspaceCreateModal #workspace-create-modal {
-    background: $ds-surface-raised;
-    color: $ds-text-primary;
-    border: tall $ds-control-edge;
-}
+WorkspaceCreateModal #workspace-create-modal { background: $ds-surface-raised; color: $ds-text-primary; border: tall $ds-control-edge; }
 
-WorkspaceCreateModal #workspace-create-error {
-    color: $ds-status-error-readable;
-}
+WorkspaceCreateModal #workspace-create-error { color: $ds-status-error-readable; }
 
 
-PortraitCompositionReview #portrait-pairs-canvas:focus {
-    outline: tall $ds-active-fg;
-}
+PortraitCompositionReview #portrait-pairs-canvas:focus { outline: tall $ds-active-fg; }
 
 /* ===== MODULE: components/_status.tcss ===== */
 
@@ -2532,89 +2103,28 @@ PortraitCompositionReview #portrait-pairs-canvas:focus {
 
 
 #mcp-inspector-state,
-#mcp-overview-summary {
-  width: $ds-width-fill;
-  height: auto;
-  min-height: $ds-size-1;
-}
+#mcp-overview-summary { width: $ds-width-fill; height: auto; min-height: $ds-size-1; }
 
-ConsoleSettingsModal {
-  align: center middle;
-}
+ConsoleSettingsModal { align: center middle; }
 
 
-ConsoleSettingsModal Input {
-  width: $ds-width-fill;
-  min-width: $ds-size-0;
-  height: $ds-control-height-compact;
-  min-height: $ds-control-height-compact;
-  padding: $ds-space-0 $ds-space-1;
-  border: none;
-  border-left: solid $ds-control-edge;
-  background: $ds-surface-raised;
-  color: $ds-text-primary;
-}
+ConsoleSettingsModal Input { width: $ds-width-fill; min-width: $ds-size-0; height: $ds-control-height-compact; min-height: $ds-control-height-compact; padding: $ds-space-0 $ds-space-1; border: none; border-left: solid $ds-control-edge; background: $ds-surface-raised; color: $ds-text-primary; }
 
-ConsoleSettingsModal Select {
-  width: $ds-width-fill;
-  min-width: $ds-size-0;
-  height: $ds-control-height-compact;
-  min-height: $ds-control-height-compact;
-  border: none;
-  border-left: solid $ds-control-edge;
-  background: $ds-surface-raised;
-  color: $ds-text-primary;
-}
+ConsoleSettingsModal Select { width: $ds-width-fill; min-width: $ds-size-0; height: $ds-control-height-compact; min-height: $ds-control-height-compact; border: none; border-left: solid $ds-control-edge; background: $ds-surface-raised; color: $ds-text-primary; }
 
-ConsoleSettingsModal Checkbox {
-  height: $ds-size-1;
-  min-height: $ds-size-1;
-}
+ConsoleSettingsModal Checkbox { height: $ds-size-1; min-height: $ds-size-1; }
 
-ConsoleSettingsModal Select > SelectCurrent {
-  width: $ds-width-fill;
-  height: $ds-size-1;
-  min-height: $ds-size-1;
-  margin: $ds-space-0;
-  padding: $ds-space-0 $ds-space-1;
-  border: none;
-  background: $ds-surface-raised;
-  color: $ds-text-primary;
-  content-align: left middle;
-}
+ConsoleSettingsModal Select > SelectCurrent { width: $ds-width-fill; height: $ds-size-1; min-height: $ds-size-1; margin: $ds-space-0; padding: $ds-space-0 $ds-space-1; border: none; background: $ds-surface-raised; color: $ds-text-primary; content-align: left middle; }
 
-ConsoleSettingsModal Select > SelectCurrent Static#label {
-  width: $ds-width-fill;
-  height: $ds-size-1;
-  background: transparent;
-  color: $ds-text-primary;
-}
+ConsoleSettingsModal Select > SelectCurrent Static#label { width: $ds-width-fill; height: $ds-size-1; background: transparent; color: $ds-text-primary; }
 
-ConsoleSettingsModal Select > SelectCurrent .arrow {
-  background: transparent;
-  color: $ds-text-muted;
-}
+ConsoleSettingsModal Select > SelectCurrent .arrow { background: transparent; color: $ds-text-muted; }
 
-ConsoleSettingsModal Input:focus {
-  height: $ds-control-height-compact;
-  min-height: $ds-control-height-compact;
-  border: none;
-  border-left: thick $ds-input-focus-accent;
-  outline: none;
-  background: $ds-input-focus-bg;
-  color: $ds-text-primary;
-  text-style: bold;
-}
+ConsoleSettingsModal Input:focus { height: $ds-control-height-compact; min-height: $ds-control-height-compact; border: none; border-left: thick $ds-input-focus-accent; outline: none; background: $ds-input-focus-bg; color: $ds-text-primary; text-style: bold; }
 
-ConsoleSettingsModal Input > .input--cursor {
-  background: $ds-input-focus-accent;
-  color: $ds-surface-panel;
-}
+ConsoleSettingsModal Input > .input--cursor { background: $ds-input-focus-accent; color: $ds-surface-panel; }
 
-ConsoleSettingsModal Input > .input--selection {
-  background: $ds-focus-bg;
-  color: $ds-focus-fg;
-}
+ConsoleSettingsModal Input > .input--selection { background: $ds-focus-bg; color: $ds-focus-fg; }
 
 ConsoleSettingsModal Select:focus {
   border: none;
@@ -2626,204 +2136,64 @@ ConsoleSettingsModal Select:focus {
   color: $ds-text-primary;
 }
 
-ConsoleSettingsModal Select:focus > SelectCurrent {
-  background: $ds-input-focus-bg;
-  color: $ds-text-primary;
-  text-style: bold;
-}
+ConsoleSettingsModal Select:focus > SelectCurrent { background: $ds-input-focus-bg; color: $ds-text-primary; text-style: bold; }
 
 
-ConsoleSettingsModal Select > SelectOverlay {
-  padding: $ds-space-0 $ds-space-1;
-  border: solid $ds-grid-line;
-  background: $ds-surface-panel;
-  background-tint: transparent;
-  color: $ds-text-primary;
-  min-width: $ds-size-30;
-}
+ConsoleSettingsModal Select > SelectOverlay { padding: $ds-space-0 $ds-space-1; border: solid $ds-grid-line; background: $ds-surface-panel; background-tint: transparent; color: $ds-text-primary; min-width: $ds-size-30; }
 
 
 
-ConsolePromptPickerModal {
-  align: center middle;
-}
+ConsolePromptPickerModal { align: center middle; }
 
-ConsoleStylePickerModal {
-  align: center middle;
-}
+ConsoleStylePickerModal { align: center middle; }
 
-ConsoleSystemPromptModal {
-  align: center middle;
-}
+ConsoleSystemPromptModal { align: center middle; }
 
 
-PromptVariablesDialog {
-  align: center middle;
-}
+PromptVariablesDialog { align: center middle; }
 
-#prompt-variables-dialog {
-  width: $ds-size-76;
-  max-width: $ds-percent-96;
-  height: $ds-percent-90;
-  max-height: $ds-size-36;
-  min-height: $ds-size-18;
-  padding: $ds-space-1 $ds-space-2;
-  border: round $ds-grid-line;
-  background: $ds-surface-panel;
-  color: $ds-text-primary;
-  overflow-x: hidden;
-  overflow-y: hidden;
-}
+#prompt-variables-dialog { width: $ds-size-76; max-width: $ds-percent-96; height: $ds-percent-90; max-height: $ds-size-36; min-height: $ds-size-18; padding: $ds-space-1 $ds-space-2; border: round $ds-grid-line; background: $ds-surface-panel; color: $ds-text-primary; overflow-x: hidden; overflow-y: hidden; }
 
-#prompt-variables-destination {
-  width: $ds-width-full;
-  height: auto;
-  min-height: $ds-size-1;
-  margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
-  color: $ds-text-muted;
-}
+#prompt-variables-destination { width: $ds-width-full; height: auto; min-height: $ds-size-1; margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0; color: $ds-text-muted; }
 
-#prompt-variables-system-authorization {
-  width: $ds-width-full;
-  height: auto;
-  min-height: $ds-size-3;
-  margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
-  background: $ds-surface-panel;
-  color: $ds-text-primary;
-}
+#prompt-variables-system-authorization { width: $ds-width-full; height: auto; min-height: $ds-size-3; margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0; background: $ds-surface-panel; color: $ds-text-primary; }
 
-#prompt-variables-dialog #prompt-variables-apply-system {
-  width: $ds-size-5;
-  min-width: $ds-size-5;
-  max-width: $ds-size-5;
-  height: $ds-size-3;
-  min-height: $ds-size-3;
-  padding: $ds-space-0;
-  background: $ds-surface-panel;
-  color: $ds-text-primary;
-  text-overflow: clip;
-}
+#prompt-variables-dialog #prompt-variables-apply-system { width: $ds-size-5; min-width: $ds-size-5; max-width: $ds-size-5; height: $ds-size-3; min-height: $ds-size-3; padding: $ds-space-0; background: $ds-surface-panel; color: $ds-text-primary; text-overflow: clip; }
 
-#prompt-variables-system-state {
-  width: $ds-size-5;
-  min-width: $ds-size-5;
-  max-width: $ds-size-5;
-  height: $ds-size-3;
-  min-height: $ds-size-3;
-  content-align: center middle;
-  color: $ds-text-primary;
-  text-style: bold;
-}
+#prompt-variables-system-state { width: $ds-size-5; min-width: $ds-size-5; max-width: $ds-size-5; height: $ds-size-3; min-height: $ds-size-3; content-align: center middle; color: $ds-text-primary; text-style: bold; }
 
-#prompt-variables-system-copy {
-  width: $ds-width-fill;
-  min-width: $ds-size-0;
-  height: $ds-size-2;
-  min-height: $ds-size-2;
-  content-align: left top;
-  color: $ds-text-primary;
-  text-wrap: wrap;
-  text-overflow: clip;
-}
+#prompt-variables-system-copy { width: $ds-width-fill; min-width: $ds-size-0; height: $ds-size-2; min-height: $ds-size-2; content-align: left top; color: $ds-text-primary; text-wrap: wrap; text-overflow: clip; }
 
 
-#prompt-variables-scroll {
-  width: $ds-width-full;
-  height: $ds-height-fill;
-  min-height: $ds-size-3;
-  border-top: solid $ds-grid-line;
-  border-bottom: solid $ds-grid-line;
-  background: $ds-surface-panel;
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-size: 1 1;
-  scrollbar-background: $ds-surface-panel;
-  scrollbar-color: $ds-text-muted;
-  scrollbar-color-hover: $ds-text-muted;
-  scrollbar-color-active: $ds-action-focus;
-}
+#prompt-variables-scroll { width: $ds-width-full; height: $ds-height-fill; min-height: $ds-size-3; border-top: solid $ds-grid-line; border-bottom: solid $ds-grid-line; background: $ds-surface-panel; overflow-x: hidden; overflow-y: auto; scrollbar-size: 1 1; scrollbar-background: $ds-surface-panel; scrollbar-color: $ds-text-muted; scrollbar-color-hover: $ds-text-muted; scrollbar-color-active: $ds-action-focus; }
 
-.prompt-variable-row {
-  width: $ds-width-full;
-  height: auto;
-  min-height: $ds-size-5;
-  margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
-}
+.prompt-variable-row { width: $ds-width-full; height: auto; min-height: $ds-size-5; margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0; }
 
-.prompt-variable-label {
-  width: $ds-width-full;
-  height: auto;
-  min-height: $ds-size-1;
-  color: $ds-text-muted;
-}
+.prompt-variable-label { width: $ds-width-full; height: auto; min-height: $ds-size-1; color: $ds-text-muted; }
 
-#prompt-variables-dialog .prompt-variable-input {
-  width: $ds-width-full;
-  height: $ds-size-3;
-  min-height: $ds-size-3;
-  border: none;
-  border-left: solid $ds-grid-line;
-  background: $surface-darken-1;
-  color: $ds-text-primary;
-}
+#prompt-variables-dialog .prompt-variable-input { width: $ds-width-full; height: $ds-size-3; min-height: $ds-size-3; border: none; border-left: solid $ds-grid-line; background: $surface-darken-1; color: $ds-text-primary; }
 
-#prompt-variables-dialog .prompt-variable-input:focus {
-  border-left: thick $ds-active-fg;
-  background: $ds-focus-bg;
-  color: $ds-text-primary;
-  text-style: bold;
-}
+#prompt-variables-dialog .prompt-variable-input:focus { border-left: thick $ds-active-fg; background: $ds-focus-bg; color: $ds-text-primary; text-style: bold; }
 
-#prompt-variables-status {
-  width: $ds-width-full;
-  height: $ds-size-1;
-  min-height: $ds-size-1;
-  color: $ds-status-warning;
-}
+#prompt-variables-status { width: $ds-width-full; height: $ds-size-1; min-height: $ds-size-1; color: $ds-status-warning; }
 
-#prompt-variables-actions {
-  width: $ds-width-full;
-  height: $ds-size-3;
-  min-height: $ds-size-3;
-  margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
-  align-horizontal: right;
-}
+#prompt-variables-actions { width: $ds-width-full; height: $ds-size-3; min-height: $ds-size-3; margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0; align-horizontal: right; }
 
 #prompt-variables-cancel,
 #prompt-variables-original,
-#prompt-variables-apply {
-  height: $ds-size-3;
-  min-height: $ds-size-3;
-  margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1;
-  border: none;
-}
+#prompt-variables-apply { height: $ds-size-3; min-height: $ds-size-3; margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1; border: none; }
 
 #prompt-variables-cancel,
-#prompt-variables-apply {
-  width: $ds-size-10;
-  min-width: $ds-size-10;
-}
+#prompt-variables-apply { width: $ds-size-10; min-width: $ds-size-10; }
 
-#prompt-variables-original {
-  width: $ds-agentic-prompt-vars-pane;
-  min-width: $ds-agentic-prompt-vars-pane;
-}
+#prompt-variables-original { width: $ds-agentic-prompt-vars-pane; min-width: $ds-agentic-prompt-vars-pane; }
 
-#prompt-variables-actions Button:focus {
-  outline: heavy $ds-active-fg;
-}
+#prompt-variables-actions Button:focus { outline: heavy $ds-active-fg; }
 
-#prompt-variables-actions Button:disabled {
-  opacity: 100%;
-  text-opacity: 100%;
-  background: $surface-darken-1;
-  color: $text-muted;
-}
+#prompt-variables-actions Button:disabled { opacity: 100%; text-opacity: 100%; background: $surface-darken-1; color: $text-muted; }
 
 
-ConsoleRunLogModal {
-  align: center middle;
-}
+ConsoleRunLogModal { align: center middle; }
 
 #home-dashboard,
 #console-shell,
@@ -2835,10 +2205,7 @@ ConsoleRunLogModal {
 #mcp-shell,
 #acp-shell,
 #skills-shell,
-#settings-shell {
-  height: $ds-height-full;
-  min-height: $ds-size-0;
-}
+#settings-shell { height: $ds-height-full; min-height: $ds-size-0; }
 
 #home-title,
 #console-title,
@@ -2850,13 +2217,7 @@ ConsoleRunLogModal {
 #mcp-title,
 #acp-title,
 #skills-title,
-#settings-title {
-  height: $ds-destination-header-height;
-  min-height: $ds-destination-header-height;
-  padding: $ds-space-0 $ds-space-1;
-  margin: $ds-space-0;
-  border: none;
-}
+#settings-title { height: $ds-destination-header-height; min-height: $ds-destination-header-height; padding: $ds-space-0 $ds-space-1; margin: $ds-space-0; border: none; }
 
 #home-purpose,
 #console-purpose,
@@ -2875,13 +2236,7 @@ ConsoleRunLogModal {
 #acp-purpose,
 #acp-mode-strip,
 #skills-mode-strip,
-#settings-category-strip {
-  height: $ds-destination-compact-strip-height;
-  min-height: $ds-destination-compact-strip-height;
-  padding: $ds-space-0 $ds-space-1;
-  margin: $ds-space-0;
-  border: none;
-}
+#settings-category-strip { height: $ds-destination-compact-strip-height; min-height: $ds-destination-compact-strip-height; padding: $ds-space-0 $ds-space-1; margin: $ds-space-0; border: none; }
 
 #watchlists-header-bar {
 
@@ -2914,108 +2269,45 @@ ConsoleRunLogModal {
 #settings-impact-pane,
 #ccp-character-library-pane,
 #ccp-behavior-detail-pane,
-#ccp-attachment-inspector-pane {
-  width: $ds-width-fill;
-  min-width: $ds-size-0;
-  height: $ds-height-full;
-  min-height: $ds-size-0;
-  padding: $ds-space-1;
-  border: solid $ds-grid-line;
-  background: $ds-surface-panel;
-}
+#ccp-attachment-inspector-pane { width: $ds-width-fill; min-width: $ds-size-0; height: $ds-height-full; min-height: $ds-size-0; padding: $ds-space-1; border: solid $ds-grid-line; background: $ds-surface-panel; }
 
 
 LibraryFileNotesWorkspace Button:disabled,
-LibraryFileNotesGitPanel Button:disabled {
-  opacity: 100%;
-  text-opacity: 100%;
-  text-style: none;
-  color: $ds-text-primary;
-  background: $surface-darken-1;
-}
+LibraryFileNotesGitPanel Button:disabled { opacity: 100%; text-opacity: 100%; text-style: none; color: $ds-text-primary; background: $surface-darken-1; }
 
 
 .file-notes-git-commit-error,
-#file-notes-save-status.-error {
-  opacity: 100%;
-  text-opacity: 100%;
-  color: $text;
-  background: $surface;
-  background-tint: $error 14%;
-}
+#file-notes-save-status.-error { opacity: 100%; text-opacity: 100%; color: $text; background: $surface; background-tint: $error 14%; }
 
 
 App:ansi .file-notes-git-commit-error,
-App:ansi #file-notes-save-status.-error {
-  background: $error;
-}
+App:ansi #file-notes-save-status.-error { background: $error; }
 
 
 LibraryFileNotesGitPanel .file-notes-git-row:focus,
 LibraryFileNotesGitPanel .file-notes-git-row.-highlight,
 LibraryFileNotesGitPanel .file-notes-git-commit-included-row:focus,
-LibraryFileNotesGitPanel .file-notes-git-commit-included-row.-highlight {
-  background: $primary-background;
-  color: $text;
-  text-style: bold underline;
-  outline: none;
-}
+LibraryFileNotesGitPanel .file-notes-git-commit-included-row.-highlight { background: $primary-background; color: $text; text-style: bold underline; outline: none; }
 
-LibraryFileNotesGitPanel Button.-style-default:focus {
-  background: $primary-background;
-  color: $text;
-  text-style: bold underline;
-  outline: none;
-}
+LibraryFileNotesGitPanel Button.-style-default:focus { background: $primary-background; color: $text; text-style: bold underline; outline: none; }
 
 LibraryFileNotesGitPanel #file-notes-git-push-body:focus,
-LibraryFileNotesGitPanel #file-notes-git-commit-body:focus {
-  outline: heavy $primary;
-}
+LibraryFileNotesGitPanel #file-notes-git-commit-body:focus { outline: heavy $primary; }
 
 
 #file-notes-action-status,
 #file-notes-git-status,
 #file-notes-git-push-result-reason,
-#file-notes-git-commit-check-again-reason {
-  opacity: 100%;
-  text-opacity: 100%;
-  color: $ds-text-primary;
-}
+#file-notes-git-commit-check-again-reason { opacity: 100%; text-opacity: 100%; color: $ds-text-primary; }
 
-#file-notes-authority {
-  width: $ds-width-full;
-  height: auto;
-  min-height: $ds-size-1;
-  max-height: $ds-size-2;
-  color: $ds-text-muted;
-  text-wrap: wrap;
-  overflow: hidden hidden;
-}
+#file-notes-authority { width: $ds-width-full; height: auto; min-height: $ds-size-1; max-height: $ds-size-2; color: $ds-text-muted; text-wrap: wrap; overflow: hidden hidden; }
 
-ConsoleTerminalWorkspace Button {
-  width: $ds-width-full;
-  min-width: $ds-size-0;
-  height: $ds-size-1;
-  min-height: $ds-size-1;
-  max-height: $ds-size-1;
-  margin: $ds-space-0;
-  padding: $ds-space-0 $ds-space-1;
-  border: none;
-  content-align: center middle;
-}
+ConsoleTerminalWorkspace Button { width: $ds-width-full; min-width: $ds-size-0; height: $ds-size-1; min-height: $ds-size-1; max-height: $ds-size-1; margin: $ds-space-0; padding: $ds-space-0 $ds-space-1; border: none; content-align: center middle; }
 
-ConsoleTerminalWorkspace Button:focus {
-  background: $ds-focus-bg;
-  color: $ds-focus-fg;
-  text-style: bold underline;
-}
+ConsoleTerminalWorkspace Button:focus { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
 
-ConsoleBoundedSection {
-  height: auto;
-  min-height: $ds-size-0;
-}
+ConsoleBoundedSection { height: auto; min-height: $ds-size-0; }
 
 ConsoleAgentHistoryModal { align: center middle; background: $background 60%; }
 #agent-history-dialog { width: $ds-percent-90; max-width: $ds-size-110; height: $ds-percent-85; border: round $primary; background: $panel; padding: $ds-space-1 $ds-space-2; }
@@ -3030,60 +2322,32 @@ ConsoleAgentHistoryModal { align: center middle; background: $background 60%; }
 #chat-skill-install-card,
 #chat-skill-script-card,
 #skill-install-buttons,
-#skill-script-buttons {
-  height: auto;
-}
+#skill-script-buttons { height: auto; }
 
 
-VideoPlayerScreen {
-  align: center middle;
-}
+VideoPlayerScreen { align: center middle; }
 
-VideoPlayerScreen .video-player-frame {
-  height: auto;
-  max-height: $ds-size-26;
-  padding: $ds-space-0 $ds-space-1;
-}
+VideoPlayerScreen .video-player-frame { height: auto; max-height: $ds-size-26; padding: $ds-space-0 $ds-space-1; }
 
-#video-player-status {
-  color: $ds-text-muted;
-  height: $ds-size-1;
-  padding: $ds-space-0 $ds-space-1;
-}
+#video-player-status { color: $ds-text-muted; height: $ds-size-1; padding: $ds-space-0 $ds-space-1; }
 
-#video-player-hints {
-  color: $ds-text-muted;
-  text-style: dim;
-  height: $ds-size-1;
-  padding: $ds-space-0 $ds-space-1;
-}
+#video-player-hints { color: $ds-text-muted; text-style: dim; height: $ds-size-1; padding: $ds-space-0 $ds-space-1; }
 
 
-ConsoleWorkspaceFilesModal {
-  align: center middle;
-}
+ConsoleWorkspaceFilesModal { align: center middle; }
 
-ConsoleCitationSourcesModal {
-  align: center middle;
-}
+ConsoleCitationSourcesModal { align: center middle; }
 
 
-ChatScreen.-focus MainNavigationBar {
-  display: none;
-}
+ChatScreen.-focus MainNavigationBar { display: none; }
 
 
 
 .meetings-rail-block,
-.meetings-rail-actions {
-  height: auto;
-}
+.meetings-rail-actions { height: auto; }
 
 
-.meetings-rail-button {
-  width: auto;
-  min-width: $ds-size-0;
-}
+.meetings-rail-button { width: auto; min-width: $ds-size-0; }
 
 #artifacts-workbench,
 #personas-workbench,
@@ -3118,18 +2382,14 @@ ChatScreen.-focus MainNavigationBar {
 #mcp-detail-pane,
 #mcp-readiness-pane,
 #acp-list-pane,
-#acp-detail-pane {
-  margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
-}
+#acp-detail-pane { margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0; }
 
 #artifacts-inspector-pane,
 #personas-inspector-pane,
 #watchlists-inspector-pane,
 #workflows-inspector-pane,
 #mcp-readiness-pane,
-#acp-inspector-pane {
-  margin: $ds-space-0;
-}
+#acp-inspector-pane { margin: $ds-space-0; }
 
 #personas-inspector-pane,
 #watchlists-detail-pane,
@@ -3142,105 +2402,37 @@ ChatScreen.-focus MainNavigationBar {
 #acp-inspector-pane,
 #evals-library-pane,
 #evals-detail-pane,
-#evals-inspector-pane {
-  height: $ds-height-full;
-  min-height: $ds-size-0;
-  border: solid $ds-grid-line;
-  background: $ds-surface-panel;
-}
+#evals-inspector-pane { height: $ds-height-full; min-height: $ds-size-0; border: solid $ds-grid-line; background: $ds-surface-panel; }
 
-#personas-inspector-pane {
-  width: $ds-fr-2;
-  min-width: $ds-size-30;
-  border: solid $ds-grid-line;
-  padding: $ds-space-1;
-}
+#personas-inspector-pane { width: $ds-fr-2; min-width: $ds-size-30; border: solid $ds-grid-line; padding: $ds-space-1; }
 
-#personas-readiness-console {
-  width: $ds-width-full;
-  min-width: $ds-size-0;
-  height: auto;
-  text-wrap: wrap;
-}
+#personas-readiness-console { width: $ds-width-full; min-width: $ds-size-0; height: auto; text-wrap: wrap; }
 
 
-#personas-library-pane {
-  width: $ds-fr-2;
-  min-width: $ds-size-24;
-}
+#personas-library-pane { width: $ds-fr-2; min-width: $ds-size-24; }
 
-#personas-work-area {
-  width: $ds-fr-4;
-  min-width: $ds-size-40;
-}
+#personas-work-area { width: $ds-fr-4; min-width: $ds-size-40; }
 
-#personas-workbench.personas-workbench-compact {
-  padding: $ds-space-0;
-}
+#personas-workbench.personas-workbench-compact { padding: $ds-space-0; }
 
-#personas-library-pane.personas-workbench-compact-pane {
-  width: $ds-width-fill;
-  min-width: $ds-size-16;
-  padding: $ds-space-0 $ds-space-1;
-}
+#personas-library-pane.personas-workbench-compact-pane { width: $ds-width-fill; min-width: $ds-size-16; padding: $ds-space-0 $ds-space-1; }
 
-#personas-work-area.personas-workbench-compact-pane {
-  width: $ds-fr-3;
-  min-width: $ds-size-34;
-  padding: $ds-space-0 $ds-space-1;
-}
+#personas-work-area.personas-workbench-compact-pane { width: $ds-fr-3; min-width: $ds-size-34; padding: $ds-space-0 $ds-space-1; }
 
-#personas-inspector-pane.personas-workbench-compact-pane {
-  width: $ds-width-fill;
-  min-width: $ds-size-22;
-  padding: $ds-space-0 $ds-space-1;
-}
+#personas-inspector-pane.personas-workbench-compact-pane { width: $ds-width-fill; min-width: $ds-size-22; padding: $ds-space-0 $ds-space-1; }
 
 #workflows-list-pane,
-#acp-list-pane {
-  width: $ds-fr-2;
-  min-width: $ds-size-30;
-  border: solid $ds-grid-line;
-  padding: $ds-space-1;
-}
+#acp-list-pane { width: $ds-fr-2; min-width: $ds-size-30; border: solid $ds-grid-line; padding: $ds-space-1; }
 
 #workflows-detail-pane,
-#acp-detail-pane {
-  width: $ds-fr-4;
-  min-width: $ds-size-52;
-  border: solid $ds-grid-line;
-  padding: $ds-space-1;
-}
+#acp-detail-pane { width: $ds-fr-4; min-width: $ds-size-52; border: solid $ds-grid-line; padding: $ds-space-1; }
 
 #workflows-inspector-pane,
-#acp-inspector-pane {
-  width: $ds-fr-2;
-  min-width: $ds-size-34;
-  border: solid $ds-grid-line;
-  padding: $ds-space-1;
-}
+#acp-inspector-pane { width: $ds-fr-2; min-width: $ds-size-34; border: solid $ds-grid-line; padding: $ds-space-1; }
 
-.acp-selected-session-row {
-  width: $ds-width-full;
-  height: $ds-size-1;
-  min-height: $ds-size-1;
-  margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
-  padding: $ds-space-0 $ds-space-1;
-  background: $ds-focus-bg;
-  color: $ds-focus-fg;
-  text-style: bold underline;
-}
+.acp-selected-session-row { width: $ds-width-full; height: $ds-size-1; min-height: $ds-size-1; margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0; padding: $ds-space-0 $ds-space-1; background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
-.acp-inspector-group-title {
-  width: $ds-width-full;
-  height: $ds-size-1;
-  min-height: $ds-size-1;
-  margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
-  padding: $ds-space-0 $ds-space-1;
-  background: $ds-surface-raised;
-  color: $ds-text-primary;
-  text-style: bold;
-}
+.acp-inspector-group-title { width: $ds-width-full; height: $ds-size-1; min-height: $ds-size-1; margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0; padding: $ds-space-0 $ds-space-1; background: $ds-surface-raised; color: $ds-text-primary; text-style: bold; }
 
 #watchlists-list-detail-divider,
 #watchlists-detail-inspector-divider,
@@ -3249,9 +2441,7 @@ ChatScreen.-focus MainNavigationBar {
 #workflows-list-detail-divider,
 #workflows-detail-inspector-divider,
 #acp-list-detail-divider,
-#acp-detail-inspector-divider {
-  background: $ds-grid-line;
-}
+#acp-detail-inspector-divider { background: $ds-grid-line; }
 
 .artifacts-column-title,
 .personas-column-title,
@@ -3274,169 +2464,76 @@ ChatScreen.-focus MainNavigationBar {
 }
 
 RagProfileNameModal,
-RagProfileSwitchConfirmModal {
-  align: center middle;
-}
+RagProfileSwitchConfirmModal { align: center middle; }
 
 _CredentialEditorModal,
-_CredentialClearModal {
-  align: center middle;
-}
+_CredentialClearModal { align: center middle; }
 
 
 
-.is-active {
-  border: round $ds-action-focus;
-  text-style: bold;
-}
+.is-active { border: round $ds-action-focus; text-style: bold; }
 
-.personas-mode-chip.is-active {
-  border: none;
-  background: $ds-focus-bg;
-  color: $ds-focus-fg;
-  text-style: bold underline;
-}
+.personas-mode-chip.is-active { border: none; background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
-.personas-mode-chip.is-active:focus {
-  outline: none;
-  border: none;
-  background: $ds-focus-bg;
-  color: $ds-focus-fg;
-  text-style: bold underline;
-}
+.personas-mode-chip.is-active:focus { outline: none; border: none; background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; }
 
 
-ListItem.personas-conversation-row.-highlight {
-  background: $ds-grid-line;
-  color: $ds-text-primary;
-  text-style: bold;
-}
+ListItem.personas-conversation-row.-highlight { background: $ds-grid-line; color: $ds-text-primary; text-style: bold; }
 
 
-#personas-library-rows:focus {
-  outline: none;
-}
+#personas-library-rows:focus { outline: none; }
 
-.is-disabled {
-  opacity: 0.55;
-}
+.is-disabled { opacity: 0.55; }
 
-.is-blocked {
-  border: round $ds-status-error;
-  background: $ds-status-error 10%;
-}
+.is-blocked { border: round $ds-status-error; background: $ds-status-error 10%; }
 
-.is-running {
-  border: round $ds-status-running;
-}
+.is-running { border: round $ds-status-running; }
 
-.is-paused {
-  border: round $ds-status-paused;
-}
+.is-paused { border: round $ds-status-paused; }
 
-.is-unsaved {
-  border: round $ds-status-unsaved;
-}
+.is-unsaved { border: round $ds-status-unsaved; }
 
-.is-stale {
-  color: $ds-text-muted;
-}
+.is-stale { color: $ds-text-muted; }
 
-.is-conflict {
-  border: thick $ds-status-error;
-}
+.is-conflict { border: thick $ds-status-error; }
 
-.needs-approval {
-  border: thick $ds-status-approval-required;
-  background: $ds-status-approval-required 12%;
-}
+.needs-approval { border: thick $ds-status-approval-required; background: $ds-status-approval-required 12%; }
 
-.source-local {
-  border: round $ds-authority-local;
-}
+.source-local { border: round $ds-authority-local; }
 
-.source-server {
-  border: round $ds-authority-server;
-}
+.source-server { border: round $ds-authority-server; }
 
-.source-workspace {
-  border: round $ds-authority-workspace;
-}
+.source-workspace { border: round $ds-authority-workspace; }
 
-.source-remote-only {
-  border: round $ds-authority-remote-only;
-}
+.source-remote-only { border: round $ds-authority-remote-only; }
 
-.source-dry-run {
-  border: dashed $ds-grid-line;
-  color: $ds-text-muted;
-}
+.source-dry-run { border: dashed $ds-grid-line; color: $ds-text-muted; }
 
 
 
-#mcp-mode-strip Button.mcp-mode-chip {
-  width: auto;
-  min-width: $ds-size-10;
-  height: $ds-size-1;
-  padding: $ds-space-0 $ds-space-1;
-  border: none;
-}
+#mcp-mode-strip Button.mcp-mode-chip { width: auto; min-width: $ds-size-10; height: $ds-size-1; padding: $ds-space-0 $ds-space-1; border: none; }
 
-#mcp-mode-strip .mcp-mode-chip.is-active {
-  text-style: bold underline;
-}
+#mcp-mode-strip .mcp-mode-chip.is-active { text-style: bold underline; }
 
 
 #mcp-mode-strip .mcp-mode-chip:focus,
-#mcp-mode-strip .mcp-mode-chip:hover:focus {
-  background: $ds-focus-bg;
-  color: $ds-focus-fg;
-  text-style: bold;
-  outline: none;
-}
+#mcp-mode-strip .mcp-mode-chip:hover:focus { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold; outline: none; }
 
 #mcp-mode-strip .mcp-mode-chip.is-active:focus,
-#mcp-mode-strip .mcp-mode-chip.is-active:hover:focus {
-  background: $ds-surface-raised;
-  color: $ds-text-muted;
-  text-style: bold underline;
-  outline: none;
-}
+#mcp-mode-strip .mcp-mode-chip.is-active:hover:focus { background: $ds-surface-raised; color: $ds-text-muted; text-style: bold underline; outline: none; }
 
 
-#lab-mode-strip Button.lab-mode-chip {
-  width: auto;
-  min-width: $ds-size-0;
-  height: $ds-size-1;
-  padding: $ds-space-0 $ds-space-1;
-  border: none;
-}
+#lab-mode-strip Button.lab-mode-chip { width: auto; min-width: $ds-size-0; height: $ds-size-1; padding: $ds-space-0 $ds-space-1; border: none; }
 
-#lab-mode-strip .lab-mode-chip.is-active {
-  border: none;
-  text-style: bold underline;
-}
+#lab-mode-strip .lab-mode-chip.is-active { border: none; text-style: bold underline; }
 
 #lab-mode-strip .lab-mode-chip:focus,
-#lab-mode-strip .lab-mode-chip:hover:focus {
-  background: $ds-focus-bg;
-  color: $ds-focus-fg;
-  text-style: bold;
-  outline: none;
-}
+#lab-mode-strip .lab-mode-chip:hover:focus { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold; outline: none; }
 
 #lab-mode-strip .lab-mode-chip.is-active:focus,
-#lab-mode-strip .lab-mode-chip.is-active:hover:focus {
-  background: $ds-surface-raised;
-  color: $ds-text-muted;
-  text-style: bold underline;
-  outline: none;
-}
+#lab-mode-strip .lab-mode-chip.is-active:hover:focus { background: $ds-surface-raised; color: $ds-text-muted; text-style: bold underline; outline: none; }
 
-#mcp-hub-rail {
-  width: $ds-fr-3;
-  min-width: $ds-size-24;
-}
+#mcp-hub-rail { width: $ds-fr-3; min-width: $ds-size-24; }
 
 
 #mcp-hub-rail Button.mcp-rail-row {
@@ -3446,151 +2543,68 @@ ListItem.personas-conversation-row.-highlight {
   padding: $ds-space-0;
 }
 
-#mcp-hub-rail .mcp-rail-heading {
-  height: $ds-size-1;
-  min-height: $ds-size-1;
-  margin-top: $ds-space-1;
-}
+#mcp-hub-rail .mcp-rail-heading { height: $ds-size-1; min-height: $ds-size-1; margin-top: $ds-space-1; }
 
 
-#mcp-purpose {
-  height: $ds-height-auto;
-}
+#mcp-purpose { height: $ds-height-auto; }
 
-#mcp-hub-grid.mcp-compact #mcp-rail-source > SelectCurrent {
-  padding: $ds-space-0;
-}
+#mcp-hub-grid.mcp-compact #mcp-rail-source > SelectCurrent { padding: $ds-space-0; }
 
 
-#mcp-hub-rail Button.mcp-rail-row.is-active {
-  border: none;
-  text-style: bold;
-}
+#mcp-hub-rail Button.mcp-rail-row.is-active { border: none; text-style: bold; }
 
-#mcp-hub-canvas {
-  width: $ds-fr-5;
-  min-width: $ds-size-38;
-}
+#mcp-hub-canvas { width: $ds-fr-5; min-width: $ds-size-38; }
 
-#mcp-hub-inspector {
-  width: $ds-fr-3;
-  min-width: $ds-size-28;
-  height: $ds-height-full;
-  min-height: $ds-size-0;
-}
+#mcp-hub-inspector { width: $ds-fr-3; min-width: $ds-size-28; height: $ds-height-full; min-height: $ds-size-0; }
 
 
 #mcp-hub-inspector .console-action-primary,
-#mcp-hub-inspector .console-action-secondary {
-  min-width: $ds-size-0;
-  max-width: $ds-width-full;
-  height: auto;
-  text-wrap: wrap;
-}
+#mcp-hub-inspector .console-action-secondary { min-width: $ds-size-0; max-width: $ds-width-full; height: auto; text-wrap: wrap; }
 
 
-#mcp-inspector-test-result-raw > CollapsibleTitle {
-  width: $ds-width-full;
-  height: auto;
-  min-width: $ds-size-0;
-}
+#mcp-inspector-test-result-raw > CollapsibleTitle { width: $ds-width-full; height: auto; min-width: $ds-size-0; }
 
-#mcp-inspector-test-result-raw > Contents {
-  padding: $ds-space-0;
-}
+#mcp-inspector-test-result-raw > Contents { padding: $ds-space-0; }
 
 
-.mcp-compact #mcp-inspector-test-result-raw-scroll {
-  height: $ds-size-8;
-}
+.mcp-compact #mcp-inspector-test-result-raw-scroll { height: $ds-size-8; }
 
 
-#mcp-hub-grid.mcp-compact #mcp-hub-rail {
-  width: $ds-fr-2;
-  min-width: $ds-size-16;
-}
+#mcp-hub-grid.mcp-compact #mcp-hub-rail { width: $ds-fr-2; min-width: $ds-size-16; }
 
-#mcp-hub-grid.mcp-compact #mcp-hub-canvas {
-  width: $ds-agentic-mcp-compact-canvas-share;
-  min-width: $ds-size-30;
-}
+#mcp-hub-grid.mcp-compact #mcp-hub-canvas { width: $ds-agentic-mcp-compact-canvas-share; min-width: $ds-size-30; }
 
-#mcp-hub-grid.mcp-compact #mcp-hub-inspector {
-  width: $ds-fr-2;
-  min-width: $ds-size-20;
-}
+#mcp-hub-grid.mcp-compact #mcp-hub-inspector { width: $ds-fr-2; min-width: $ds-size-20; }
 
 
-#mcp-hub-row {
-  width: $ds-agentic-mcp-row-share;
-  min-width: $ds-size-0;
-  height: $ds-height-full;
-  min-height: $ds-size-0;
-}
+#mcp-hub-row { width: $ds-agentic-mcp-row-share; min-width: $ds-size-0; height: $ds-height-full; min-height: $ds-size-0; }
 
-#mcp-hub-grid.mcp-compact #mcp-hub-row {
-  width: $ds-agentic-mcp-compact-row-share;
-  min-width: $ds-size-46;
-}
+#mcp-hub-grid.mcp-compact #mcp-hub-row { width: $ds-agentic-mcp-compact-row-share; min-width: $ds-size-46; }
 
 
-#mcp-hub-grid.mcp-stacked {
-  layout: vertical;
-}
+#mcp-hub-grid.mcp-stacked { layout: vertical; }
 
 
-#mcp-hub-grid.mcp-stacked #mcp-hub-row {
-  width: $ds-width-full;
-  min-width: $ds-size-40;
-  height: $ds-height-fill;
-  min-height: $ds-size-2;
-}
+#mcp-hub-grid.mcp-stacked #mcp-hub-row { width: $ds-width-full; min-width: $ds-size-40; height: $ds-height-fill; min-height: $ds-size-2; }
 
-#mcp-hub-grid.mcp-stacked #mcp-hub-canvas {
-  min-width: $ds-size-24;
-}
+#mcp-hub-grid.mcp-stacked #mcp-hub-canvas { min-width: $ds-size-24; }
 
-#mcp-hub-grid.mcp-stacked #mcp-hub-inspector {
-  width: $ds-width-full;
-  height: $ds-percent-40;
-  min-height: $ds-size-1;
-}
+#mcp-hub-grid.mcp-stacked #mcp-hub-inspector { width: $ds-width-full; height: $ds-percent-40; min-height: $ds-size-1; }
 
 
-#mcp-overview-summary-row {
-  height: auto;
-  min-height: $ds-size-1;
-}
+#mcp-overview-summary-row { height: auto; min-height: $ds-size-1; }
 
-#mcp-detail-title {
-  height: $ds-size-1;
-  min-height: $ds-size-1;
-}
+#mcp-detail-title { height: $ds-size-1; min-height: $ds-size-1; }
 
-#mcp-overview-callouts .ds-recovery-callout {
-  margin-top: $ds-space-1;
-}
+#mcp-overview-callouts .ds-recovery-callout { margin-top: $ds-space-1; }
 
 
-#mcp-hub-inspector Button.mcp-inspector-action:disabled {
-  opacity: 100%;
-  background: $ds-surface-raised;
-  color: $ds-text-muted;
-  text-style: none;
-}
+#mcp-hub-inspector Button.mcp-inspector-action:disabled { opacity: 100%; background: $ds-surface-raised; color: $ds-text-muted; text-style: none; }
 
-#mcp-hub-inspector Button.mcp-inspector-action:disabled:hover {
-  opacity: 100%;
-  background: $ds-surface-raised;
-  color: $ds-text-muted;
-  text-style: none;
-}
+#mcp-hub-inspector Button.mcp-inspector-action:disabled:hover { opacity: 100%; background: $ds-surface-raised; color: $ds-text-muted; text-style: none; }
 
 
-Button.mcp-inspector-action {
-  text-align: left;
-  content-align: left middle;
-}
+Button.mcp-inspector-action { text-align: left; content-align: left middle; }
 
 
 .mcp-status-ready { color: $ds-status-ready; }
@@ -3611,145 +2625,76 @@ Button.mcp-callout {
   content-align: left middle;
 }
 
-#mcp-servers-form {
-  height: auto;
-  min-height: $ds-size-0;
-}
+#mcp-servers-form { height: auto; min-height: $ds-size-0; }
 
 
-#mcp-servers-table {
-  height: auto;
-  max-height: $ds-agentic-mcp-table-cap;
-}
+#mcp-servers-table { height: auto; max-height: $ds-agentic-mcp-table-cap; }
 
 
-#mcp-tools-table {
-  height: auto;
-  max-height: $ds-agentic-mcp-table-cap;
-}
+#mcp-tools-table { height: auto; max-height: $ds-agentic-mcp-table-cap; }
 
 
 #mcp-tools-local-enabled,
-#mcp-detail-tool-gates .console-action-secondary {
-  width: $ds-width-full;
-  height: $ds-height-auto;
-  text-wrap: wrap;
-}
+#mcp-detail-tool-gates .console-action-secondary { width: $ds-width-full; height: $ds-height-auto; text-wrap: wrap; }
 
 
-.mcp-compact #mcp-tools-filter-bar {
-  layout: vertical;
-}
+.mcp-compact #mcp-tools-filter-bar { layout: vertical; }
 
 .mcp-compact #mcp-tools-filter-text,
 .mcp-compact #mcp-tools-filter-server-slot,
-.mcp-compact #mcp-tools-filter-server {
-  width: $ds-width-full;
-}
+.mcp-compact #mcp-tools-filter-server { width: $ds-width-full; }
 
 
-#mcp-perm-table {
-  height: auto;
-  max-height: $ds-agentic-mcp-table-cap;
-}
+#mcp-perm-table { height: auto; max-height: $ds-agentic-mcp-table-cap; }
 
 
-#mcp-perm-preview {
-  height: auto;
-  min-height: $ds-size-0;
-}
+#mcp-perm-preview { height: auto; min-height: $ds-size-0; }
 
 
-#mcp-tools-filter-server-slot Select {
-  width: $ds-size-28;
-}
+#mcp-tools-filter-server-slot Select { width: $ds-size-28; }
 
 
 
 
-#mcp-detail-builtin-toggles {
-  height: auto;
-  min-height: $ds-size-0;
-}
+#mcp-detail-builtin-toggles { height: auto; min-height: $ds-size-0; }
 
 
-#mcp-detail-tool-gates {
-  height: auto;
-  min-height: $ds-size-0;
-}
+#mcp-detail-tool-gates { height: auto; min-height: $ds-size-0; }
 
-#mcp-detail-toolbar Button {
-  height: $ds-size-1;
-  min-height: $ds-size-1;
-  border: none;
-}
+#mcp-detail-toolbar Button { height: $ds-size-1; min-height: $ds-size-1; border: none; }
 
-.mcp-compact #mcp-detail-toolbar {
-  layout: grid;
-  grid-size: 2;
-  grid-columns: 1fr 1fr;
-  grid-rows: $ds-size-1;
-}
+.mcp-compact #mcp-detail-toolbar { layout: grid; grid-size: 2; grid-columns: 1fr 1fr; grid-rows: $ds-size-1; }
 
 .mcp-compact #mcp-detail-toolbar .console-action-primary,
-.mcp-compact #mcp-detail-toolbar .console-action-secondary {
-  width: $ds-width-fill;
-  min-width: $ds-size-0;
-}
+.mcp-compact #mcp-detail-toolbar .console-action-secondary { width: $ds-width-fill; min-width: $ds-size-0; }
 
 
-#mcp-import-list {
-  height: auto;
-  min-height: $ds-size-0;
-}
+#mcp-import-list { height: auto; min-height: $ds-size-0; }
 
 
 #mcp-detail-scroll:focus,
-#mcp-adv-scroll:focus {
-  outline: none;
-  border: none;
-  background: $ds-surface-panel;
-}
+#mcp-adv-scroll:focus { outline: none; border: none; background: $ds-surface-panel; }
 
 
-MCPSchemaForm Checkbox {
-  width: auto;
-  height: auto;
-  min-height: $ds-size-1;
-}
-MCPSchemaForm Checkbox > .toggle--button {
-  color: $ds-surface-panel;
-}
-MCPSchemaForm Checkbox.-on > .toggle--button {
-  color: $success;
-}
+MCPSchemaForm Checkbox { width: auto; height: auto; min-height: $ds-size-1; }
+MCPSchemaForm Checkbox > .toggle--button { color: $ds-surface-panel; }
+MCPSchemaForm Checkbox.-on > .toggle--button { color: $success; }
 
 
 
 
-#mcp-audit-table {
-  height: auto;
-  max-height: $ds-agentic-mcp-table-cap;
-}
+#mcp-audit-table { height: auto; max-height: $ds-agentic-mcp-table-cap; }
 
 
-#mcp-audit-findings-table {
-  height: auto;
-  max-height: $ds-agentic-mcp-table-cap;
-}
+#mcp-audit-findings-table { height: auto; max-height: $ds-agentic-mcp-table-cap; }
 
 
-#mcp-audit-subview-strip {
-  height: auto;
-  min-height: $ds-size-0;
-}
+#mcp-audit-subview-strip { height: auto; min-height: $ds-size-0; }
 
 
 #mcp-audit-filter-text,
 #mcp-audit-filter-decision,
-#mcp-audit-filter-initiator {
-  width: $ds-width-full;
-}
+#mcp-audit-filter-initiator { width: $ds-width-full; }
 
 
 #approval-batch-body,
@@ -3895,110 +2840,52 @@ MCPSchemaForm Checkbox.-on > .toggle--button {
 
 
 
-ConsoleScopePickerModal {
-  align: center middle;
-}
+ConsoleScopePickerModal { align: center middle; }
 
 
-ConsolePromptsModal {
-  align: center middle;
-}
+ConsolePromptsModal { align: center middle; }
 
-ConsolePromptDraftSaveDialog {
-  align: center middle;
-}
+ConsolePromptDraftSaveDialog { align: center middle; }
 
-#console-prompt-draft-save-dialog {
-  width: $ds-size-60;
-  max-width: $ds-percent-96;
-  height: auto;
-  padding: $ds-space-1 $ds-space-2;
-  border: round $ds-grid-line;
-  background: $ds-surface-panel;
-  color: $ds-text-primary;
-}
+#console-prompt-draft-save-dialog { width: $ds-size-60; max-width: $ds-percent-96; height: auto; padding: $ds-space-1 $ds-space-2; border: round $ds-grid-line; background: $ds-surface-panel; color: $ds-text-primary; }
 
-#console-prompt-draft-save-copy {
-  width: $ds-width-full;
-  height: auto;
-  margin-bottom: $ds-space-1;
-  color: $ds-text-muted;
-}
+#console-prompt-draft-save-copy { width: $ds-width-full; height: auto; margin-bottom: $ds-space-1; color: $ds-text-muted; }
 
-#console-prompt-draft-save-actions {
-  width: $ds-width-full;
-  height: auto;
-  align-horizontal: right;
-}
+#console-prompt-draft-save-actions { width: $ds-width-full; height: auto; align-horizontal: right; }
 
-#console-prompt-draft-editor {
-  width: $ds-width-full;
-  height: $ds-height-fill;
-  min-height: $ds-size-12;
-}
+#console-prompt-draft-editor { width: $ds-width-full; height: $ds-height-fill; min-height: $ds-size-12; }
 
 #console-prompt-draft-editor-copy,
 #console-prompt-draft-status,
-#console-prompt-draft-promote-title {
-  width: $ds-width-full;
-  height: auto;
-}
+#console-prompt-draft-promote-title { width: $ds-width-full; height: auto; }
 
 #console-prompt-draft-editor-copy,
-#console-prompt-draft-status {
-  color: $ds-text-muted;
-}
+#console-prompt-draft-status { color: $ds-text-muted; }
 
-#console-prompt-draft-status.error {
-  color: $ds-status-error-readable;
-}
+#console-prompt-draft-status.error { color: $ds-status-error-readable; }
 
-#console-prompt-draft-content {
-  width: $ds-width-full;
-  height: $ds-height-fill;
-  min-height: $ds-size-6;
-  margin-top: $ds-space-1;
-}
+#console-prompt-draft-content { width: $ds-width-full; height: $ds-height-fill; min-height: $ds-size-6; margin-top: $ds-space-1; }
 
 #console-prompt-draft-actions,
-#console-prompt-draft-promote-fields {
-  width: $ds-width-full;
-  height: auto;
-}
+#console-prompt-draft-promote-fields { width: $ds-width-full; height: auto; }
 
-#console-prompt-draft-promote-title {
-  margin-top: $ds-space-1;
-  text-style: bold;
-}
+#console-prompt-draft-promote-title { margin-top: $ds-space-1; text-style: bold; }
 
 #console-prompt-draft-library-name,
-#console-prompt-draft-library-collection {
-  width: $ds-width-fill;
-}
+#console-prompt-draft-library-collection { width: $ds-width-fill; }
 
-.console-prompts-result.highlighted {
-  border-left: thick $ds-action-focus;
-  background: $ds-focus-bg;
-}
+.console-prompts-result.highlighted { border-left: thick $ds-action-focus; background: $ds-focus-bg; }
 
 ConsolePromptsModal.-narrow #console-prompt-draft-actions,
-ConsolePromptsModal.-narrow #console-prompt-draft-promote-fields {
-  layout: vertical;
-}
+ConsolePromptsModal.-narrow #console-prompt-draft-promote-fields { layout: vertical; }
 
 ConsolePromptsModal.-narrow #console-prompt-draft-actions Button,
 ConsolePromptsModal.-narrow #console-prompt-draft-promote-fields Button,
 ConsolePromptsModal.-narrow #console-prompt-draft-library-name,
-ConsolePromptsModal.-narrow #console-prompt-draft-library-collection {
-  width: $ds-width-full;
-}
+ConsolePromptsModal.-narrow #console-prompt-draft-library-collection { width: $ds-width-full; }
 
 
-PromptBlockEditor #prompt-editor-lane-options Checkbox {
-  width: auto;
-  height: $ds-size-3;
-  margin-bottom: $ds-space-0;
-}
+PromptBlockEditor #prompt-editor-lane-options Checkbox { width: auto; height: $ds-size-3; margin-bottom: $ds-space-0; }
 
 
 #internal-prompts-search { width: $ds-width-fill; margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0; }
@@ -4016,81 +2903,39 @@ PromptBlockEditor #prompt-editor-lane-options Checkbox {
 .internal-prompt-editor-actions { align-horizontal: right; height: auto; padding: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0; }
 
 
-LibraryIngestCanvas .type-group-contents {
-  height: auto;
-}
-LibraryIngestCanvas .type-group-contents Checkbox {
-  width: auto;
-  max-width: $ds-width-full;
-  height: auto;
-  text-wrap: wrap;
-}
+LibraryIngestCanvas .type-group-contents { height: auto; }
+LibraryIngestCanvas .type-group-contents Checkbox { width: auto; max-width: $ds-width-full; height: auto; text-wrap: wrap; }
 
 LibraryIngestCanvas #opt-audio_video-install-parakeet-v2,
-#library-shell-grid LibraryIngestCanvas #opt-audio_video-install-parakeet-v2 {
-  max-width: $ds-width-full;
-  height: auto;
-  max-height: $ds-height-full;
-  text-wrap: wrap;
-}
-LibraryIngestCanvas .type-group-field-label {
-  color: $text-muted;
-  margin-top: $ds-space-1;
-}
+#library-shell-grid LibraryIngestCanvas #opt-audio_video-install-parakeet-v2 { max-width: $ds-width-full; height: auto; max-height: $ds-height-full; text-wrap: wrap; }
+LibraryIngestCanvas .type-group-field-label { color: $text-muted; margin-top: $ds-space-1; }
 
 
 LibraryIngestCanvas Input > .input--placeholder,
-LibraryIngestCanvas Input:disabled > .input--placeholder {
-  color: $ds-text-placeholder;
-}
+LibraryIngestCanvas Input:disabled > .input--placeholder { color: $ds-text-placeholder; }
 
 
-LibraryIngestCanvas Input:focus {
-  outline: heavy $accent;
-}
+LibraryIngestCanvas Input:focus { outline: heavy $accent; }
 
-LibraryIngestCanvas Button:focus {
-  text-style: bold reverse;
-}
-LibraryIngestCanvas Checkbox:focus {
-  outline: heavy $accent;
-}
+LibraryIngestCanvas Button:focus { text-style: bold reverse; }
+LibraryIngestCanvas Checkbox:focus { outline: heavy $accent; }
 
-LibraryIngestCanvas Select:focus {
-  outline: heavy $accent;
-}
+LibraryIngestCanvas Select:focus { outline: heavy $accent; }
 
-LibraryIngestCanvas Select:focus > SelectCurrent {
-  border: heavy $ds-input-focus-accent;
-}
+LibraryIngestCanvas Select:focus > SelectCurrent { border: heavy $ds-input-focus-accent; }
 
-LibraryIngestCanvas CollapsibleTitle:focus {
-  text-style: bold reverse;
-}
+LibraryIngestCanvas CollapsibleTitle:focus { text-style: bold reverse; }
 
 
 
-LibraryIngestCanvas Collapsible > CollapsibleTitle {
-  width: $ds-width-fill;
-  height: $ds-size-1;
-  text-wrap: nowrap;
-  text-overflow: ellipsis;
-}
+LibraryIngestCanvas Collapsible > CollapsibleTitle { width: $ds-width-fill; height: $ds-size-1; text-wrap: nowrap; text-overflow: ellipsis; }
 
 
-LibraryIngestCanvas Collapsible {
-  padding-bottom: $ds-space-0;
-}
-LibraryIngestCanvas Collapsible Contents {
-  padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-3;
-}
+LibraryIngestCanvas Collapsible { padding-bottom: $ds-space-0; }
+LibraryIngestCanvas Collapsible Contents { padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-3; }
 
 
-LibraryIngestCanvas Collapsible > CollapsibleTitle:focus {
-  text-style: bold reverse;
-  outline-left: heavy $ds-focus-accent;
-  outline-right: heavy $ds-focus-accent;
-}
+LibraryIngestCanvas Collapsible > CollapsibleTitle:focus { text-style: bold reverse; outline-left: heavy $ds-focus-accent; outline-right: heavy $ds-focus-accent; }
 
 
 LibraryIngestCanvas .type-group-field-error {
@@ -4101,9 +2946,7 @@ LibraryIngestCanvas .type-group-field-error {
 }
 
 
-LibraryIngestCanvas Input.-ingest-option-invalid {
-  border: tall $ds-status-error-readable;
-}
+LibraryIngestCanvas Input.-ingest-option-invalid { border: tall $ds-status-error-readable; }
 
 
 LibraryIngestCanvas Button:disabled {
@@ -4117,140 +2960,61 @@ LibraryIngestCanvas Button:disabled {
 
 LibraryIngestCanvas Input:disabled,
 LibraryIngestCanvas Select:disabled,
-LibraryIngestCanvas Checkbox:disabled {
-  opacity: 100%;
-  text-opacity: 100%;
-  color: $text-muted;
-  background: $surface-darken-1;
-}
+LibraryIngestCanvas Checkbox:disabled { opacity: 100%; text-opacity: 100%; color: $text-muted; background: $surface-darken-1; }
 
-LibraryIngestCanvas Select:disabled SelectCurrent {
-  background: $surface-darken-1;
-  color: $text-muted;
-}
-LibraryIngestCanvas Select:disabled SelectCurrent Static#label {
-  color: $text-muted;
-}
+LibraryIngestCanvas Select:disabled SelectCurrent { background: $surface-darken-1; color: $text-muted; }
+LibraryIngestCanvas Select:disabled SelectCurrent Static#label { color: $text-muted; }
 
 
-Toast {
-  margin-bottom: $ds-space-2;
-}
+Toast { margin-bottom: $ds-space-2; }
 
 
-LibraryIngestCanvas:focus {
-  border: none;
-  outline: none;
-}
-LibraryIngestCanvas:focus-within {
-  border: none;
-  outline: none;
-}
+LibraryIngestCanvas:focus { border: none; outline: none; }
+LibraryIngestCanvas:focus-within { border: none; outline: none; }
 
 #notes-sync-body,
-#notes-sync-roots-body {
-  width: $ds-width-full;
-  height: $ds-height-fill;
-  min-height: $ds-size-0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-gutter: stable;
-}
+#notes-sync-roots-body { width: $ds-width-full; height: $ds-height-fill; min-height: $ds-size-0; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; }
 
 #notes-sync-pinned-actions,
-#notes-sync-roots-pinned-actions {
-  width: $ds-width-full;
-  height: auto;
-  min-height: $ds-size-1;
-  max-height: $ds-size-3;
-  background: $surface-darken-1;
-}
+#notes-sync-roots-pinned-actions { width: $ds-width-full; height: auto; min-height: $ds-size-1; max-height: $ds-size-3; background: $surface-darken-1; }
 
-.notes-sync-conflict-choice.is-selected {
-  background: $accent 18%;
-  text-style: bold;
-}
+.notes-sync-conflict-choice.is-selected { background: $accent 18%; text-style: bold; }
 
 .notes-sync-conflict-title,
 .notes-sync-conflict-path,
 .notes-sync-conflict-effect,
-.notes-sync-conflict-selected {
-  width: $ds-width-full;
-  height: auto;
-  min-height: $ds-size-1;
-  text-wrap: wrap;
-  text-overflow: clip;
-}
+.notes-sync-conflict-selected { width: $ds-width-full; height: auto; min-height: $ds-size-1; text-wrap: wrap; text-overflow: clip; }
 
 .notes-sync-conflict-path,
 .notes-sync-conflict-effect,
-.notes-sync-conflict-selected {
-  color: $text-muted;
-}
+.notes-sync-conflict-selected { color: $text-muted; }
 
-.notes-sync-comparison-diff {
-  width: $ds-width-full;
-  min-width: $ds-size-0;
-  height: $ds-size-8;
-  min-height: $ds-size-4;
-  overflow-x: auto;
-  overflow-y: auto;
-}
+.notes-sync-comparison-diff { width: $ds-width-full; min-width: $ds-size-0; height: $ds-size-8; min-height: $ds-size-4; overflow-x: auto; overflow-y: auto; }
 
 .notes-sync-receipt-actions,
-.notes-sync-history-actions {
-  width: $ds-width-full;
-  min-width: $ds-size-0;
-  height: auto;
-  min-height: $ds-size-1;
-}
+.notes-sync-history-actions { width: $ds-width-full; min-width: $ds-size-0; height: auto; min-height: $ds-size-1; }
 
 .notes-sync-receipt-actions > Button,
-.notes-sync-history-actions > Button {
-  min-width: $ds-size-0;
-}
+.notes-sync-history-actions > Button { min-width: $ds-size-0; }
 
-.notes-sync-history-page {
-  width: auto;
-  min-width: $ds-size-6;
-  height: $ds-size-1;
-  content-align: left middle;
-}
+.notes-sync-history-page { width: auto; min-width: $ds-size-6; height: $ds-size-1; content-align: left middle; }
 
 ConsoleCapturePolicyDialog,
-ConsoleExchangeExportDialog {
-  align: center middle;
-}
+ConsoleExchangeExportDialog { align: center middle; }
 
 #capture-policy-dialog,
-#exchange-export-dialog {
-  width: $ds-size-76;
-  max-width: $ds-percent-96;
-  height: $ds-size-22;
-  max-height: $ds-percent-96;
-  border: tall $primary;
-  background: $surface;
-  padding: $ds-space-1 $ds-space-2;
-}
+#exchange-export-dialog { width: $ds-size-76; max-width: $ds-percent-96; height: $ds-size-22; max-height: $ds-percent-96; border: tall $primary; background: $surface; padding: $ds-space-1 $ds-space-2; }
 
 #capture-policy-title,
-#exchange-export-title {
-  height: $ds-size-1;
-  text-style: bold;
-}
+#exchange-export-title { height: $ds-size-1; text-style: bold; }
 
 #capture-policy-body,
-#exchange-export-body {
-  height: $ds-height-fill;
-  scrollbar-gutter: stable;
-}
+#exchange-export-body { height: $ds-height-fill; scrollbar-gutter: stable; }
 
 #capture-policy-scopes,
 #capture-policy-details,
 #exchange-export-profiles,
-#exchange-export-destinations {
-  height: auto;
-}
+#exchange-export-destinations { height: auto; }
 
 #capture-policy-effective,
 #capture-policy-reason,
@@ -4258,45 +3022,25 @@ ConsoleExchangeExportDialog {
 #capture-policy-status,
 #exchange-export-profile-copy,
 #exchange-export-full-reason,
-#exchange-export-status {
-  height: auto;
-}
+#exchange-export-status { height: auto; }
 
 #capture-policy-reason,
-#exchange-export-full-reason {
-  color: $warning;
-}
+#exchange-export-full-reason { color: $warning; }
 
 #capture-policy-actions,
-#exchange-export-actions {
-  height: $ds-size-3;
-  min-height: $ds-size-3;
-  align-horizontal: right;
-}
+#exchange-export-actions { height: $ds-size-3; min-height: $ds-size-3; align-horizontal: right; }
 
 #capture-policy-actions Button,
-#exchange-export-actions Button {
-  min-width: $ds-size-10;
-  margin-left: $ds-space-1;
-}
+#exchange-export-actions Button { min-width: $ds-size-10; margin-left: $ds-space-1; }
 
 #capture-policy-status.-error,
-#exchange-export-status.-error {
-  color: $error;
-}
+#exchange-export-status.-error { color: $error; }
 
-#exchange-export-path {
-  height: $ds-size-3;
-}
+#exchange-export-path { height: $ds-size-3; }
 
 
-BuddyConversationModal #approval-batch-body {
-  height: auto;
-}
-BuddyConversationModal .approval-row-decision {
-  width: $ds-width-fill;
-  min-width: $ds-size-10;
-}
+BuddyConversationModal #approval-batch-body { height: auto; }
+BuddyConversationModal .approval-row-decision { width: $ds-width-fill; min-width: $ds-size-10; }
 
 
 ConsoleAgentProgressModal { align: center middle; background: $background 60%; }
@@ -4314,434 +3058,125 @@ ConsoleAgentProgressModal { align: center middle; background: $background 60%; }
 
 
 
-App.-wide-viewport #console-inspector-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport #console-workspace-files-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport #file-notes-conflict-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport #console-run-log-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport #console-citation-sources-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport #console-side-chat-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport #console-edit-message-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport #console-edit-thinking-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport #bug-report-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport #console-prompts-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport #agent-history-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport #agent-progress-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport #worktree-recovery-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport #internal-prompt-editor-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
+App.-wide-viewport #console-inspector-modal { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport #console-workspace-files-modal { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport #file-notes-conflict-dialog { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport #console-run-log-modal { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport #console-citation-sources-modal { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport #console-side-chat-modal { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport #console-edit-message-modal { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport #console-edit-thinking-modal { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport #bug-report-dialog { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport #console-prompts-modal { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport #agent-history-dialog { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport #agent-progress-dialog { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport #worktree-recovery-dialog { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport #internal-prompt-editor-modal { width: $ds-percent-85; max-width: $ds-size-170; }
 
-App.-wide-viewport #speech-voice-profile-picker {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
+App.-wide-viewport #speech-voice-profile-picker { width: $ds-percent-85; max-width: $ds-size-170; }
 
-App.-wide-viewport #notes-recovery-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport #skills-recovery-review {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport ChatbookExportManagementWindow > Container {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport ChatbookTemplatesWindow > Container {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
+App.-wide-viewport #notes-recovery-dialog { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport #skills-recovery-review { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport ChatbookExportManagementWindow > Container { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport ChatbookTemplatesWindow > Container { width: $ds-percent-85; max-width: $ds-size-170; }
 
-App.-wide-viewport .portrait-pairs-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
-App.-wide-viewport .portrait-regions-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
+App.-wide-viewport .portrait-pairs-dialog { width: $ds-percent-85; max-width: $ds-size-170; }
+App.-wide-viewport .portrait-regions-dialog { width: $ds-percent-85; max-width: $ds-size-170; }
 
 
-App.-wide-viewport #personal-context-review-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport #console-scope-picker-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport #console-prompt-comparison-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport #buddy-conversation {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport #actor-pack-import-review {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport #personal-context-link-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport #console-system-prompt-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport #server-switch-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport #buddy-inbox {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport FileExtractionDialog > Vertical.file-extraction-body {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport EmojiPickerScreen #dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
+App.-wide-viewport #personal-context-review-modal { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport #console-scope-picker-modal { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport #console-prompt-comparison-modal { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport #buddy-conversation { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport #actor-pack-import-review { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport #personal-context-link-modal { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport #console-system-prompt-modal { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport #server-switch-modal { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport #buddy-inbox { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport FileExtractionDialog > Vertical.file-extraction-body { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport EmojiPickerScreen #dialog { width: $ds-percent-85; max-width: $ds-size-150; }
 
-App.-wide-viewport #buddy-review {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport #petdex-review {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport #tool-pack-export-review {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport #tool-pack-import-options {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport #tool-pack-import-review {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport #tool-profile-bind-review {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
+App.-wide-viewport #buddy-review { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport #petdex-review { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport #tool-pack-export-review { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport #tool-pack-import-options { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport #tool-pack-import-review { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport #tool-profile-bind-review { width: $ds-percent-85; max-width: $ds-size-150; }
 
-App.-wide-viewport #prompt-collection-manager {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
+App.-wide-viewport #prompt-collection-manager { width: $ds-percent-85; max-width: $ds-size-150; }
 
-App.-wide-viewport ConsoleGoalStatus > .goal-dialog-panel {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
+App.-wide-viewport ConsoleGoalStatus > .goal-dialog-panel { width: $ds-percent-85; max-width: $ds-size-150; }
 
-App.-wide-viewport ConsoleWorkflowSetup > .workflow-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
-App.-wide-viewport ConsoleWorkflowStatus > .workflow-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-150;
-}
+App.-wide-viewport ConsoleWorkflowSetup > .workflow-dialog { width: $ds-percent-85; max-width: $ds-size-150; }
+App.-wide-viewport ConsoleWorkflowStatus > .workflow-dialog { width: $ds-percent-85; max-width: $ds-size-150; }
 
 
-App.-wide-viewport ConsoleWorkflowHistory > .workflow-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
+App.-wide-viewport ConsoleWorkflowHistory > .workflow-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
 
 
-App.-wide-viewport #buddy-management {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport NoteCreationModal > Container {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #conversation-selection-container {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #note-selection-container {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport AudioTroubleshootingDialog .dialog-container {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #file-notes-push-auth-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #trace-export-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-library-access {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #capture-policy-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #trace-privacy-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #exchange-export-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-prompt-queue-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-reaction-picker-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-review-notes-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-endpoint-template-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-rewind-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #video-capacity-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #project-skills-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-prompt-picker-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-style-picker-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport .model-install-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport .local-gguf-import-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #file-notes-push-endpoint-details-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #file-notes-root-details-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-project-setup-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-fork-chat-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-character-picker {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-save-as-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-terminal-session-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #global-full-confirmation {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-generate-image-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport EncryptionSetupDialog > Container {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #character-tts-collision-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #character-tts-existing-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport .settings-speech-credential-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport DocumentGenerationModal > Container {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-auto-speak-consent-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-rag-settings {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-summarize-preview-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-workspace-switcher-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #prompt-delete-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #persona-visual-custom-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-save-markdown-box {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #profile-interview-cancel-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #dictionary-picker-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #world-book-picker-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport DictionaryAttachPicker > Vertical.dictionary-attach-body {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport ConversationAttachPicker > Vertical.conversation-attach-body {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #profile-dialog-container {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport FeedbackDialog > Container {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-composer-menu {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #prompt-variables-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
+App.-wide-viewport #buddy-management { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport NoteCreationModal > Container { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #conversation-selection-container { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #note-selection-container { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport AudioTroubleshootingDialog .dialog-container { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #file-notes-push-auth-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #trace-export-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-library-access { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #capture-policy-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #trace-privacy-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #exchange-export-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-prompt-queue-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-reaction-picker-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-review-notes-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-endpoint-template-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-rewind-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #video-capacity-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #project-skills-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-prompt-picker-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-style-picker-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport .model-install-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport .local-gguf-import-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #file-notes-push-endpoint-details-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #file-notes-root-details-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-project-setup-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-fork-chat-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-character-picker { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-save-as-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-terminal-session-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #global-full-confirmation { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-generate-image-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport EncryptionSetupDialog > Container { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #character-tts-collision-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #character-tts-existing-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport .settings-speech-credential-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport DocumentGenerationModal > Container { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-auto-speak-consent-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-rag-settings { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-summarize-preview-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-workspace-switcher-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #prompt-delete-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #persona-visual-custom-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-save-markdown-box { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #profile-interview-cancel-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #dictionary-picker-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #world-book-picker-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport DictionaryAttachPicker > Vertical.dictionary-attach-body { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport ConversationAttachPicker > Vertical.conversation-attach-body { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #profile-dialog-container { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport FeedbackDialog > Container { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-composer-menu { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #prompt-variables-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
 
-App.-wide-viewport TemplateSelectorDialog .template-selector-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
+App.-wide-viewport TemplateSelectorDialog .template-selector-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
 
-App.-wide-viewport ConsoleGoalSetupModal > .goal-dialog-panel {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport ConsoleGoalHistory > .goal-dialog-panel {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #dgm-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #dsm-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #grm-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport MCPRecoveryReviewDialog #confirmation-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
-App.-wide-viewport #console-tool-details-modal,
-App.-wide-viewport .research-wide-dialog {
-  width: $ds-percent-85;
-  max-width: $ds-size-120;
-}
+App.-wide-viewport ConsoleGoalSetupModal > .goal-dialog-panel { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport ConsoleGoalHistory > .goal-dialog-panel { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #dgm-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #dsm-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #grm-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport MCPRecoveryReviewDialog #confirmation-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport #console-tool-details-modal { width: $ds-percent-85; max-width: $ds-size-120; }
+App.-wide-viewport .research-wide-dialog { width: $ds-percent-85; max-width: $ds-size-120; }
 
 
 .deny-reason{min-height:$ds-size-1;margin:$ds-space-0;padding:$ds-space-0;border:none;}
@@ -4753,306 +3188,118 @@ ChatApprovalCard Collapsible.deny-reason>CollapsibleTitle,ChatApprovalCard Colla
 
 
 
-.workbench-frame {
-    width: $ds-width-full;
-    height: $ds-height-full;
-    min-height: $ds-size-0;
-    layout: vertical;
-    overflow: hidden;
-    background: $ds-surface-panel;
-    color: $ds-text-primary;
-}
+.workbench-frame { width: $ds-width-full; height: $ds-height-full; min-height: $ds-size-0; layout: vertical; overflow: hidden; background: $ds-surface-panel; color: $ds-text-primary; }
 
-.workbench-header {
-    height: auto;
-    min-height: $ds-size-2;
-    padding: $ds-space-0 $ds-space-1;
-    margin: $ds-space-0;
-    border: solid $ds-grid-line;
-    background: $ds-surface-panel;
-    color: $ds-text-primary;
-}
+.workbench-header { height: auto; min-height: $ds-size-2; padding: $ds-space-0 $ds-space-1; margin: $ds-space-0; border: solid $ds-grid-line; background: $ds-surface-panel; color: $ds-text-primary; }
 
-.workbench-header-title {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    text-style: bold;
-}
+.workbench-header-title { height: $ds-size-1; min-height: $ds-size-1; text-style: bold; }
 
-.workbench-header-subtitle {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    color: $ds-text-muted;
-}
+.workbench-header-subtitle { height: $ds-size-1; min-height: $ds-size-1; color: $ds-text-muted; }
 
-.workbench-header.has-empty-subtitle .workbench-header-subtitle {
-    display: none;
-}
+.workbench-header.has-empty-subtitle .workbench-header-subtitle { display: none; }
 
-.workbench-header-status {
-    width: auto;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-}
+.workbench-header-status { width: auto; height: $ds-size-1; min-height: $ds-size-1; }
 
 
-#personas-conversation-resume:disabled {
-    opacity: 100%;
-    text-opacity: 100%;
-    background: $ds-surface-raised;
-    color: $ds-text-primary;
-    text-style: none;
-}
+#personas-conversation-resume:disabled { opacity: 100%; text-opacity: 100%; background: $ds-surface-raised; color: $ds-text-primary; text-style: none; }
 
 
 #personas-conversation-resume,
 #personas-conversation-continue-console,
 #personas-conversation-back,
 #personas-conversation-open-library,
-#personas-conversation-back-source {
-    height: $ds-size-3;
-    min-height: $ds-size-3;
-}
+#personas-conversation-back-source { height: $ds-size-3; min-height: $ds-size-3; }
 
-#personas-conversations-search {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    margin: $ds-space-0;
-    border: none;
-}
+#personas-conversations-search { height: $ds-size-1; min-height: $ds-size-1; margin: $ds-space-0; border: none; }
 
 
-#personas-workbench.personas-workbench-narrow.personas-transcript-active #personas-preview-pane {
-    display: none;
-}
+#personas-workbench.personas-workbench-narrow.personas-transcript-active #personas-preview-pane { display: none; }
 
-#personas-workbench.personas-workbench-narrow.personas-transcript-active #personas-work-area {
-    border: none;
-    padding: $ds-space-0;
-}
+#personas-workbench.personas-workbench-narrow.personas-transcript-active #personas-work-area { border: none; padding: $ds-space-0; }
 
-#personas-workbench.personas-workbench-narrow.personas-transcript-active #personas-conversation-navigation-actions {
-    layout: vertical;
-}
+#personas-workbench.personas-workbench-narrow.personas-transcript-active #personas-conversation-navigation-actions { layout: vertical; }
 
-#personas-workbench.personas-workbench-narrow.personas-transcript-active .personas-conversation-navigation-action {
-    width: $ds-width-full;
-    padding: $ds-space-0;
-}
+#personas-workbench.personas-workbench-narrow.personas-transcript-active .personas-conversation-navigation-action { width: $ds-width-full; padding: $ds-space-0; }
 
 .workbench-command-strip,
-.workbench-mode-strip {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    margin: $ds-space-0;
-    layout: horizontal;
-    background: $ds-surface-raised;
-    color: $ds-text-primary;
-}
+.workbench-mode-strip { height: $ds-size-1; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; margin: $ds-space-0; layout: horizontal; background: $ds-surface-raised; color: $ds-text-primary; }
 
 .workbench-action,
-.workbench-mode {
-    width: auto;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
-}
+.workbench-mode { width: auto; height: $ds-size-1; min-height: $ds-size-1; margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0; }
 
-.workbench-action {
-    padding: $ds-space-0 $ds-space-1;
-}
+.workbench-action { padding: $ds-space-0 $ds-space-1; }
 
-.workbench-action.is-primary {
-    text-style: bold;
-}
+.workbench-action.is-primary { text-style: bold; }
 
 
-.workbench-action.is-disabled {
-    color: rgb(245,245,245);
-    opacity: 1;
-    text-style: none;
-}
+.workbench-action.is-disabled { color: rgb(245,245,245); opacity: 1; text-style: none; }
 
-.workbench-mode {
-    padding: $ds-space-0 $ds-space-1;
-    color: $ds-text-muted;
-}
+.workbench-mode { padding: $ds-space-0 $ds-space-1; color: $ds-text-muted; }
 
-.workbench-mode.is-active {
-    border: none;
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold;
-}
+.workbench-mode.is-active { border: none; background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold; }
 
-.workbench-recovery-callout {
-    height: auto;
-    min-height: $ds-size-0;
-    padding: $ds-space-0 $ds-space-1;
-    margin: $ds-space-0;
-    border: solid $ds-status-warning;
-    background: $ds-status-warning 10%;
-    color: $ds-text-primary;
-}
+.workbench-recovery-callout { height: auto; min-height: $ds-size-0; padding: $ds-space-0 $ds-space-1; margin: $ds-space-0; border: solid $ds-status-warning; background: $ds-status-warning 10%; color: $ds-text-primary; }
 
-.workbench-recovery-callout.is-hidden {
-    display: none;
-}
+.workbench-recovery-callout.is-hidden { display: none; }
 
-.workbench-recovery-title {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    text-style: bold;
-}
+.workbench-recovery-title { height: $ds-size-1; min-height: $ds-size-1; text-style: bold; }
 
-.workbench-recovery-body {
-    height: auto;
-    min-height: $ds-size-1;
-    color: $ds-text-primary;
-}
+.workbench-recovery-body { height: auto; min-height: $ds-size-1; color: $ds-text-primary; }
 
-.workbench-recovery-action {
-    width: auto;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
-}
+.workbench-recovery-action { width: auto; height: $ds-size-1; min-height: $ds-size-1; margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0; }
 
-.workbench-pane-region {
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-    layout: horizontal;
-    overflow: hidden;
-}
+.workbench-pane-region { height: $ds-height-fill; min-height: $ds-size-0; layout: horizontal; overflow: hidden; }
 
-.workbench-pane {
-    width: $ds-width-fill;
-    height: $ds-height-fill;
-    min-width: $ds-size-0;
-    min-height: $ds-size-0;
-    padding: $ds-space-0 $ds-space-1;
-    border: solid $ds-grid-line;
-    background: $ds-surface-panel;
-}
+.workbench-pane { width: $ds-width-fill; height: $ds-height-fill; min-width: $ds-size-0; min-height: $ds-size-0; padding: $ds-space-0 $ds-space-1; border: solid $ds-grid-line; background: $ds-surface-panel; }
 
-.workbench-pane.is-collapsed {
-    width: $ds-size-3;
-    min-width: $ds-size-3;
-}
+.workbench-pane.is-collapsed { width: $ds-size-3; min-width: $ds-size-3; }
 
 .workbench-pane-title,
-.workbench-pane-status {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-}
+.workbench-pane-status { height: $ds-size-1; min-height: $ds-size-1; }
 
-.workbench-pane-title {
-    text-style: bold;
-}
+.workbench-pane-title { text-style: bold; }
 
-.workbench-state-block {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    layout: horizontal;
-    background: $ds-surface-raised;
-    color: $ds-text-muted;
-}
+.workbench-state-block { height: $ds-size-1; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; layout: horizontal; background: $ds-surface-raised; color: $ds-text-muted; }
 
 .workbench-state-route,
-.workbench-state-density {
-    width: auto;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
-}
+.workbench-state-density { width: auto; height: $ds-size-1; min-height: $ds-size-1; margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0; }
 
-.workbench-frame .status-ready {
-    border-title-color: $ds-status-ready;
-}
+.workbench-frame .status-ready { border-title-color: $ds-status-ready; }
 
 .workbench-frame .status-running,
-.workbench-frame .status-loading {
-    border-title-color: $ds-status-running;
-}
+.workbench-frame .status-loading { border-title-color: $ds-status-running; }
 
 .workbench-frame .status-blocked,
-.workbench-frame .status-error {
-    border-title-color: $ds-status-error;
-}
+.workbench-frame .status-error { border-title-color: $ds-status-error; }
 
 .workbench-frame .status-paused,
-.workbench-frame .status-empty {
-    border-title-color: $ds-status-warning;
-}
+.workbench-frame .status-empty { border-title-color: $ds-status-warning; }
 
-.density-normal .workbench-header {
-    min-height: $ds-size-2;
-    padding: $ds-space-0 $ds-space-1;
-}
+.density-normal .workbench-header { min-height: $ds-size-2; padding: $ds-space-0 $ds-space-1; }
 
-.density-normal .workbench-pane {
-    padding: $ds-space-1;
-}
+.density-normal .workbench-pane { padding: $ds-space-1; }
 
-.density-compact .workbench-header {
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-}
+.density-compact .workbench-header { min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; }
 
-.density-compact .workbench-header-subtitle {
-    display: none;
-}
+.density-compact .workbench-header-subtitle { display: none; }
 
-.density-compact .workbench-pane {
-    padding: $ds-space-0 $ds-space-1;
-}
+.density-compact .workbench-pane { padding: $ds-space-0 $ds-space-1; }
 
 
-.shell-header-compact .workbench-header {
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-}
+.shell-header-compact .workbench-header { min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; }
 
-.shell-header-compact .workbench-header-subtitle {
-    display: none;
-}
+.shell-header-compact .workbench-header-subtitle { display: none; }
 
 
-WorkbenchHelpPanel {
-    align: center middle;
-}
+WorkbenchHelpPanel { align: center middle; }
 
-#workbench-help-panel {
-    width: $ds-size-76;
-    max-width: $ds-percent-95;
-    height: auto;
-    max-height: $ds-percent-90;
-    border: round $ds-grid-line;
-    background: $ds-surface-panel;
-    color: $ds-text-primary;
-    padding: $ds-space-1 $ds-space-2;
-}
+#workbench-help-panel { width: $ds-size-76; max-width: $ds-percent-95; height: auto; max-height: $ds-percent-90; border: round $ds-grid-line; background: $ds-surface-panel; color: $ds-text-primary; padding: $ds-space-1 $ds-space-2; }
 
-#workbench-help-scroll {
-    height: $ds-height-fill;
-    min-height: $ds-size-3;
-    overflow-y: auto;
-    overflow-x: hidden;
-    scrollbar-size: 1 1;
-}
+#workbench-help-scroll { height: $ds-height-fill; min-height: $ds-size-3; overflow-y: auto; overflow-x: hidden; scrollbar-size: 1 1; }
 
-#workbench-help-body {
-    width: $ds-width-full;
-    height: auto;
-}
+#workbench-help-body { width: $ds-width-full; height: auto; }
 
-#workbench-help-close {
-    width: auto;
-    height: auto;
-    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
-}
+#workbench-help-close { width: auto; height: auto; margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0; }
 
 /* ===== MODULE: components/_widgets.tcss ===== */
 
@@ -11771,31 +10018,11 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
 
 
 
-.chat-sidebar-toggle-button {
-    width: $ds-size-3;
-    height: $ds-height-full;
-    min-width: $ds-size-3;
-    max-width: $ds-size-3;
-    border: none;
-    background: $background;
-    color: $ds-text-muted;
-    padding: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
-    margin: $ds-space-0;
-    content-align: center top;
-}
+.chat-sidebar-toggle-button { width: $ds-size-3; height: $ds-height-full; min-width: $ds-size-3; max-width: $ds-size-3; border: none; background: $background; color: $ds-text-muted; padding: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0; margin: $ds-space-0; content-align: center top; }
 
-.chat-sidebar-toggle-button:hover {
-    background: $ds-surface-raised;
-    color: $ds-text-primary;
-}
+.chat-sidebar-toggle-button:hover { background: $ds-surface-raised; color: $ds-text-primary; }
 
-.chat-sidebar-toggle-button:focus {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-    border: none;
-    outline: none;
-}
+.chat-sidebar-toggle-button:focus { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; border: none; outline: none; }
 
 
 #chat-main-content {
@@ -11806,32 +10033,13 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
 }
 
 
-#compact-model-bar {
-    height: $ds-control-height;
-    width: $ds-width-full;
-    padding: $ds-space-0 $ds-space-inline;
-    background: $ds-surface-raised;
-    border-bottom: solid $ds-grid-line;
-    align: left middle;
-}
+#compact-model-bar { height: $ds-control-height; width: $ds-width-full; padding: $ds-space-0 $ds-space-inline; background: $ds-surface-raised; border-bottom: solid $ds-grid-line; align: left middle; }
 
-#compact-model-bar Select {
-    width: $ds-width-fill;
-    margin: $ds-space-0 $ds-space-inline $ds-space-0 $ds-space-0;
-    height: $ds-control-height;
-}
+#compact-model-bar Select { width: $ds-width-fill; margin: $ds-space-0 $ds-space-inline $ds-space-0 $ds-space-0; height: $ds-control-height; }
 
-.compact-bar-label {
-    width: auto;
-    padding: $ds-space-0 $ds-space-inline;
-    color: $ds-text-muted;
-}
+.compact-bar-label { width: auto; padding: $ds-space-0 $ds-space-inline; color: $ds-text-muted; }
 
-.compact-bar-temp {
-    width: $ds-size-12;
-    margin: $ds-space-0 $ds-space-inline $ds-space-0 $ds-space-0;
-    height: $ds-control-height;
-}
+.compact-bar-temp { width: $ds-size-12; margin: $ds-space-0 $ds-space-inline $ds-space-0 $ds-space-0; height: $ds-control-height; }
 
 .compact-bar-toggle {
     width: auto;
@@ -11843,59 +10051,30 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
     color: $ds-text-muted;
 }
 
-.compact-bar-toggle:hover {
-    background: $ds-surface-raised;
-    color: $ds-text-primary;
-}
+.compact-bar-toggle:hover { background: $ds-surface-raised; color: $ds-text-primary; }
 
 
-.send-button {
-    width: $ds-fr-2;
-    margin-left: $ds-space-inline;
-    text-style: $ds-text-strong;
-}
+.send-button { width: $ds-fr-2; margin-left: $ds-space-inline; text-style: $ds-text-strong; }
 
-.send-button.stop-state {
-    background: $error;
-}
+.send-button.stop-state { background: $error; }
 
 
-.attach-button {
-    width: auto;
-    margin-left: $ds-space-inline;
-}
+.attach-button { width: auto; margin-left: $ds-space-inline; }
 
 
-.voice-input-widget {
-    padding: $ds-space-inset;
-    background: $ds-surface-raised;
-    border: solid $primary;
-}
+.voice-input-widget { padding: $ds-space-inset; background: $ds-surface-raised; border: solid $primary; }
 
 
-.notes-textarea-normal {
-    height: $ds-size-10;
-}
+.notes-textarea-normal { height: $ds-size-10; }
 
-.notes-textarea-expanded {
-    height: $ds-size-25;
-}
+.notes-textarea-expanded { height: $ds-size-25; }
 
 
 
 
-.loading-indicator {
-    text-align: center;
-    padding: $ds-space-2;
-    color: $ds-text-muted;
-}
+.loading-indicator { text-align: center; padding: $ds-space-2; color: $ds-text-muted; }
 
-.error-message {
-    color: $error;
-    padding: $ds-space-inset;
-    margin: $ds-space-stack;
-    border: solid $error;
-}
+.error-message { color: $error; padding: $ds-space-inset; margin: $ds-space-stack; border: solid $error; }
 
 .send-button {
     width: $ds-width-fill;
@@ -11909,10 +10088,7 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
 
 
 
-.send-button.stop-state {
-    background: $error;
-    color: white;
-}
+.send-button.stop-state { background: $error; color: white; }
 
 .stop-button {
     width: $ds-width-fill;
@@ -11941,85 +10117,42 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
 
 
 
-.settings-mode-container {
-    layout: horizontal;
-    height: $ds-control-height;
-    width: $ds-width-full;
-    align: center middle;
-    margin-bottom: $ds-space-stack;
-    padding: $ds-space-0 $ds-space-inline;
-}
+.settings-mode-container { layout: horizontal; height: $ds-control-height; width: $ds-width-full; align: center middle; margin-bottom: $ds-space-stack; padding: $ds-space-0 $ds-space-inline; }
 
 
-.mode-label {
-    margin: $ds-space-0 $ds-space-inline;
-    color: $ds-text-muted;
-}
+.mode-label { margin: $ds-space-0 $ds-space-inline; color: $ds-text-muted; }
 
 
-.settings-mode-toggle {
-    margin: $ds-space-0 $ds-space-inline;
-}
+.settings-mode-toggle { margin: $ds-space-0 $ds-space-inline; }
 
 
-.settings-search-input {
-    width: $ds-width-full;
-    margin-bottom: $ds-space-section;
-    border: round $primary;
-}
+.settings-search-input { width: $ds-width-full; margin-bottom: $ds-space-section; border: round $primary; }
 
 
 
 
-.rag-preset-select {
-    width: $ds-percent-50;
-}
+.rag-preset-select { width: $ds-percent-50; }
 
 
-Screen .section-header {
-    text-style: bold underline;
-    color: $primary;
-    margin-bottom: $ds-space-stack;
-    margin-top: $ds-space-stack;
-}
+Screen .section-header { text-style: bold underline; color: $primary; margin-bottom: $ds-space-stack; margin-top: $ds-space-stack; }
 
-.subsection-header {
-    text-style: $ds-text-strong;
-    color: $secondary;
-    margin-bottom: $ds-space-stack;
-    margin-top: $ds-space-stack;
-}
+.subsection-header { text-style: $ds-text-strong; color: $secondary; margin-bottom: $ds-space-stack; margin-top: $ds-space-stack; }
 
 
-.info-text {
-    color: $ds-text-muted;
-    text-style: $ds-text-emphasis;
-    margin-bottom: $ds-space-stack;
-}
+.info-text { color: $ds-text-muted; text-style: $ds-text-emphasis; margin-bottom: $ds-space-stack; }
 
 
-.hidden {
-    display: none;
-}
+.hidden { display: none; }
 
 
-.search-hidden {
-    display: none;
-}
+.search-hidden { display: none; }
 
-.search-highlighted {
-    background: $warning 20%;
-    border: round $warning;
-}
+.search-highlighted { background: $warning 20%; border: round $warning; }
 
 
-#chat-basic-settings-container {
-    width: $ds-width-full;
-}
+#chat-basic-settings-container { width: $ds-width-full; }
 
-#chat-advanced-settings-container {
-    width: $ds-width-full;
-}
+#chat-advanced-settings-container { width: $ds-width-full; }
 
 
 
@@ -12036,10 +10169,7 @@ Screen .section-header {
 }
 
 
-.mode-label {
-    margin: $ds-space-0 $ds-space-inline;
-    color: $ds-text-muted;
-}
+.mode-label { margin: $ds-space-0 $ds-space-inline; color: $ds-text-muted; }
 
 
 .settings-mode-toggle {
@@ -12059,30 +10189,17 @@ Screen .section-header {
 }
 
 
-.settings-mode-toggle .switch--slider {
-    border: solid $primary;
-}
+.settings-mode-toggle .switch--slider { border: solid $primary; }
 
 
-.advanced-settings-checkbox {
-    margin-top: $ds-space-stack;
-    margin-bottom: $ds-space-stack;
-}
+.advanced-settings-checkbox { margin-top: $ds-space-stack; margin-bottom: $ds-space-stack; }
 
-.advanced-settings-checkbox > Checkbox {
-    color: $ds-text-primary;
-}
+.advanced-settings-checkbox > Checkbox { color: $ds-text-primary; }
 
-.advanced-settings-checkbox:hover {
-    color: $accent;
-}
+.advanced-settings-checkbox:hover { color: $accent; }
 
 
-.settings-search-input {
-    width: $ds-width-full;
-    margin-bottom: $ds-space-section;
-    border: round $primary;
-}
+.settings-search-input { width: $ds-width-full; margin-bottom: $ds-space-section; border: round $primary; }
 
 
 .rag-settings-panel {
@@ -12093,151 +10210,73 @@ Screen .section-header {
 }
 
 
-.rag-settings-panel Container {
-    padding: $ds-space-0;
-    height: auto;
-}
+.rag-settings-panel Container { padding: $ds-space-0; height: auto; }
 
 
-.rag-settings-panel:focus-within {
-    border: round $ds-focus-accent;
-    background: $ds-surface-panel;
-}
+.rag-settings-panel:focus-within { border: round $ds-focus-accent; background: $ds-surface-panel; }
 
 
-.rag-settings-panel.collapsed {
-    border: round $ds-surface-raised !important;
-    background: $ds-surface-panel !important;
-}
+.rag-settings-panel.collapsed { border: round $ds-surface-raised !important; background: $ds-surface-panel !important; }
 
 
-.rag-enable-toggle {
-    margin-bottom: $ds-space-stack;
-}
+.rag-enable-toggle { margin-bottom: $ds-space-stack; }
 
 
-.rag-preset-select {
-    width: $ds-width-full;
-    margin-bottom: $ds-space-stack;
-}
+.rag-preset-select { width: $ds-width-full; margin-bottom: $ds-space-stack; }
 
 
-.rag-scope-options {
-    margin-bottom: $ds-space-stack;
-}
+.rag-scope-options { margin-bottom: $ds-space-stack; }
 
-.rag-scope-options Checkbox {
-    margin-bottom: $ds-space-0;
-}
+.rag-scope-options Checkbox { margin-bottom: $ds-space-0; }
 
 
-.rag-settings-panel .sidebar-label {
-    margin-top: $ds-space-0;
-    margin-bottom: $ds-space-0;
-}
+.rag-settings-panel .sidebar-label { margin-top: $ds-space-0; margin-bottom: $ds-space-0; }
 
 
-.advanced-only {
-    display: none;
-}
+.advanced-only { display: none; }
 
 
-.sidebar.advanced-mode .advanced-only {
-    display: block;
-}
+.sidebar.advanced-mode .advanced-only { display: block; }
 
 
-.sidebar.basic-mode .advanced-only {
-    display: none;
-}
+.sidebar.basic-mode .advanced-only { display: none; }
 
 
-.search-highlight {
-    background: $warning 20%;
-    border: round $warning;
-}
+.search-highlight { background: $warning 20%; border: round $warning; }
 
 
 
 
 
 
-.btn-primary {
-    background: $primary;
-    color: $ds-text-primary;
-    text-style: $ds-text-strong;
-    border: none;
-}
+.btn-primary { background: $primary; color: $ds-text-primary; text-style: $ds-text-strong; border: none; }
 
-.btn-primary:hover {
-    background: $primary-lighten-1;
-}
+.btn-primary:hover { background: $primary-lighten-1; }
 
 
 
-.btn-ghost {
-    background: transparent;
-    color: $ds-text-muted;
-    border: none;
-}
+.btn-ghost { background: transparent; color: $ds-text-muted; border: none; }
 
-.btn-ghost:hover {
-    background: $ds-surface-raised;
-    color: $ds-text-primary;
-}
+.btn-ghost:hover { background: $ds-surface-raised; color: $ds-text-primary; }
 
 
 
 
-#console-watchlists-operation-cards {
-    height: auto;
-    min-height: $ds-size-0;
-    width: $ds-width-fill;
-}
+#console-watchlists-operation-cards { height: auto; min-height: $ds-size-0; width: $ds-width-fill; }
 
-WatchlistsOperationCard {
-    height: auto;
-    min-height: $ds-size-7;
-    width: $ds-width-fill;
-    margin: $ds-space-0 $ds-space-0 $ds-space-stack $ds-space-0;
-    padding: $ds-space-0 $ds-space-inline;
-    border: round $ds-grid-line;
-    background: $ds-surface-raised;
-}
+WatchlistsOperationCard { height: auto; min-height: $ds-size-7; width: $ds-width-fill; margin: $ds-space-0 $ds-space-0 $ds-space-stack $ds-space-0; padding: $ds-space-0 $ds-space-inline; border: round $ds-grid-line; background: $ds-surface-raised; }
 
-.watchlists-operation-status {
-    height: $ds-control-height-compact;
-    color: $ds-status-running;
-    text-style: $ds-text-strong;
-}
+.watchlists-operation-status { height: $ds-control-height-compact; color: $ds-status-running; text-style: $ds-text-strong; }
 
-.watchlists-operation-title {
-    height: $ds-control-height-compact;
-    color: $ds-text-primary;
-    text-style: $ds-text-strong;
-}
+.watchlists-operation-title { height: $ds-control-height-compact; color: $ds-text-primary; text-style: $ds-text-strong; }
 
-.watchlists-operation-id {
-    height: $ds-control-height-compact;
-    color: $ds-text-muted;
-}
+.watchlists-operation-id { height: $ds-control-height-compact; color: $ds-text-muted; }
 
-.watchlists-operation-error {
-    height: auto;
-    max-height: $ds-size-2;
-    color: $ds-status-error-readable;
-}
+.watchlists-operation-error { height: auto; max-height: $ds-size-2; color: $ds-status-error-readable; }
 
-.watchlists-operation-actions {
-    height: auto;
-    min-height: $ds-control-height-compact;
-    width: $ds-width-fill;
-    margin: $ds-space-stack $ds-space-0 $ds-space-0 $ds-space-0;
-}
+.watchlists-operation-actions { height: auto; min-height: $ds-control-height-compact; width: $ds-width-fill; margin: $ds-space-stack $ds-space-0 $ds-space-0 $ds-space-0; }
 
-.watchlists-operation-actions Button {
-    margin: $ds-space-0 $ds-space-inline $ds-space-0 $ds-space-0;
-}
+.watchlists-operation-actions Button { margin: $ds-space-0 $ds-space-inline $ds-space-0 $ds-space-0; }
 
 /* ===== MODULE: features/_conversations.tcss ===== */
 
@@ -19167,472 +17206,167 @@ VllmSetupView.vllm-compact.vllm-two-actions #vllm-mode-summary {
 
 
 
-#research-workspace-shell {
-    width: $ds-width-full;
-    height: $ds-height-full;
-    min-height: $ds-size-0;
-    background: $background;
-}
+#research-workspace-shell { width: $ds-width-full; height: $ds-height-full; min-height: $ds-size-0; background: $background; }
 
 
-ResearchScreen #research-window.window {
-    layout: vertical;
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-}
+ResearchScreen #research-window.window { layout: vertical; height: $ds-height-fill; min-height: $ds-size-0; }
 
-#research-workspace-header {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-0;
-    background: $panel;
-}
+#research-workspace-header { width: $ds-width-full; height: auto; min-height: $ds-size-0; background: $panel; }
 
-#research-workspace-header .workbench-header {
-    width: $ds-width-full;
-    height: $ds-size-3;
-    min-height: $ds-size-3;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-}
+#research-workspace-header .workbench-header { width: $ds-width-full; height: $ds-size-3; min-height: $ds-size-3; padding: $ds-space-0 $ds-space-1; border: none; }
 
-#research-mode-strip {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    overflow: hidden;
-    background: $panel;
-}
+#research-mode-strip { width: $ds-width-full; height: $ds-size-1; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; overflow: hidden; background: $panel; }
 
-#research-mode-strip .research-mode-label {
-    width: $ds-size-10;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    color: $accent;
-    text-style: bold;
-}
+#research-mode-strip .research-mode-label { width: $ds-size-10; height: $ds-size-1; min-height: $ds-size-1; color: $accent; text-style: bold; }
 
 #research-mode-strip Button.research-mode-chip,
 #research-authority-summary .research-data-source-button,
-#research-pane-mode-strip .research-pane-mode-button {
-    width: auto;
-    min-width: $ds-size-0;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    background: $surface-darken-1;
-    color: $text-muted;
-}
+#research-pane-mode-strip .research-pane-mode-button { width: auto; min-width: $ds-size-0; height: $ds-size-1; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; border: none; background: $surface-darken-1; color: $text-muted; }
 
 #research-mode-strip .research-mode-chip.is-active,
-#research-mode-strip .research-mode-chip.is-active:focus {
-    border: none;
-    background: $primary;
-    color: $text;
-    text-style: bold underline;
-    outline: none;
-}
+#research-mode-strip .research-mode-chip.is-active:focus { border: none; background: $primary; color: $text; text-style: bold underline; outline: none; }
 
-#research-mode-strip .research-mode-chip:focus {
-    border: none;
-    background: $surface;
-    color: $text;
-    text-style: bold underline;
-    outline: none;
-}
+#research-mode-strip .research-mode-chip:focus { border: none; background: $surface; color: $text; text-style: bold underline; outline: none; }
 
-#research-authority-summary {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    background: $surface-darken-1;
-}
+#research-authority-summary { width: $ds-width-full; height: $ds-size-1; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; background: $surface-darken-1; }
 
-#research-processing-summary {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    background: $surface-darken-1;
-}
+#research-processing-summary { width: $ds-width-full; height: $ds-size-1; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; background: $surface-darken-1; }
 
 #research-authority-summary Static,
-#research-processing-summary Static {
-    width: auto;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    margin-right: $ds-space-2;
-    color: $text-muted;
-}
+#research-processing-summary Static { width: auto; height: $ds-size-1; min-height: $ds-size-1; margin-right: $ds-space-2; color: $text-muted; }
 
-#research-data-source-label {
-    color: $accent;
-    text-style: bold;
-    margin-right: $ds-space-1;
-}
+#research-data-source-label { color: $accent; text-style: bold; margin-right: $ds-space-1; }
 
-#research-authority-summary #research-data-source-separator {
-    margin: $ds-space-0;
-}
+#research-authority-summary #research-data-source-separator { margin: $ds-space-0; }
 
-#research-authority-summary .research-data-source-button:focus {
-    border: none;
-    outline: none;
-    background: $ds-focus-bg;
-    color: $text;
-    text-style: bold underline;
-}
+#research-authority-summary .research-data-source-button:focus { border: none; outline: none; background: $ds-focus-bg; color: $text; text-style: bold underline; }
 
 #research-authority-summary .research-data-source-button.is-active,
-#research-authority-summary .research-data-source-button.is-active:focus {
-    border: none;
-    outline: none;
-    background: $primary;
-    color: $text;
-    text-style: bold underline;
-}
+#research-authority-summary .research-data-source-button.is-active:focus { border: none; outline: none; background: $primary; color: $text; text-style: bold underline; }
 
-#research-authority-recovery {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    background: $warning 15%;
-    color: $text;
-}
+#research-authority-recovery { width: $ds-width-full; height: auto; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; background: $warning 15%; color: $text; }
 
-#research-workspace-menu {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    background: $panel;
-}
+#research-workspace-menu { width: $ds-width-full; height: $ds-size-1; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; background: $panel; }
 
 #research-workspace-selection,
-#research-workspace-picker {
-    width: $ds-width-fill;
-    height: $ds-size-1;
-    color: $text-muted;
-}
+#research-workspace-picker { width: $ds-width-fill; height: $ds-size-1; color: $text-muted; }
 
-#research-workspace-banner {
-    height: auto;
-    max-height: $ds-size-2;
-    padding: $ds-space-0 $ds-space-1;
-    background: $ds-surface-panel;
-    color: $ds-text-muted;
-}
+#research-workspace-banner { height: auto; max-height: $ds-size-2; padding: $ds-space-0 $ds-space-1; background: $ds-surface-panel; color: $ds-text-muted; }
 
 #research-manage-workspaces,
 #research-workspace-actions,
-#research-workspace-help {
-    width: auto;
-    min-width: $ds-size-0;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    background: $surface;
-    color: $text;
-}
+#research-workspace-help { width: auto; min-width: $ds-size-0; height: $ds-size-1; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; border: none; background: $surface; color: $text; }
 
 #research-manage-workspaces:focus,
 #research-workspace-actions:focus,
-#research-workspace-help:focus {
-    border: none;
-    outline: none;
-    background: $primary;
-    color: $text;
-    text-style: bold underline;
-}
+#research-workspace-help:focus { border: none; outline: none; background: $primary; color: $text; text-style: bold underline; }
 
-#research-pane-mode-strip {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    background: $surface-darken-1;
-    align-horizontal: center;
-}
+#research-pane-mode-strip { width: $ds-width-full; height: $ds-size-1; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; background: $surface-darken-1; align-horizontal: center; }
 
-#research-pane-mode-strip .research-pane-mode-button.is-active {
-    border: none;
-    background: $primary-darken-1;
-    color: $text;
-    text-style: bold;
-}
+#research-pane-mode-strip .research-pane-mode-button.is-active { border: none; background: $primary-darken-1; color: $text; text-style: bold; }
 
-#research-pane-mode-strip .research-pane-mode-button:focus {
-    border: none;
-    outline: none;
-    background: $primary;
-    color: $text;
-    text-style: bold underline;
-}
+#research-pane-mode-strip .research-pane-mode-button:focus { border: none; outline: none; background: $primary; color: $text; text-style: bold underline; }
 
-#research-workspace-grid {
-    width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-    background: $background;
-    overflow: hidden;
-}
+#research-workspace-grid { width: $ds-width-full; height: $ds-height-fill; min-height: $ds-size-0; background: $background; overflow: hidden; }
 
-.research-workspace-pane {
-    height: $ds-height-full;
-    min-height: $ds-size-0;
-    padding: $ds-space-1;
-    border: round $surface-lighten-1;
-    background: $panel;
-    color: $text;
-}
+.research-workspace-pane { height: $ds-height-full; min-height: $ds-size-0; padding: $ds-space-1; border: round $surface-lighten-1; background: $panel; color: $text; }
 
-.research-workspace-pane:focus {
-    border: round $accent;
-    outline: none;
-}
+.research-workspace-pane:focus { border: round $accent; outline: none; }
 
-.research-pane-title {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    color: $accent;
-    text-style: bold;
-}
+.research-pane-title { height: $ds-size-1; min-height: $ds-size-1; color: $accent; text-style: bold; }
 
-.research-pane-summary {
-    height: auto;
-    margin-top: $ds-space-1;
-    color: $text-muted;
-}
+.research-pane-summary { height: auto; margin-top: $ds-space-1; color: $text-muted; }
 
-.research-pane-empty {
-    height: auto;
-    margin-top: $ds-space-1;
-    color: $text;
-}
+.research-pane-empty { height: auto; margin-top: $ds-space-1; color: $text; }
 
-#research-sources-pane {
-    width: $ds-width-fill;
-    min-width: $ds-size-32;
-    max-width: $ds-size-38;
-}
+#research-sources-pane { width: $ds-width-fill; min-width: $ds-size-32; max-width: $ds-size-38; }
 
-#research-chat-pane {
-    width: $ds-fr-4;
-    min-width: $ds-research-chat-pane-floor;
-}
+#research-chat-pane { width: $ds-fr-4; min-width: $ds-research-chat-pane-floor; }
 
-#research-chat-scroll {
-    width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-}
+#research-chat-scroll { width: $ds-width-full; }
+
+#research-chat-scroll,
+.research-studio-action-scroll,
+#research-studio-edit-body,
+#research-more-output-list,
+.research-transfer-scroll { height: $ds-height-fill; min-height: $ds-size-0; }
 
 #research-chat-controls,
-.research-chat-row {
-    width: $ds-width-full;
-    height: $ds-height-auto;
-}
+.research-chat-row { width: $ds-width-full; height: $ds-height-auto; }
 
 Select.research-chat-field,
-Input.research-chat-field {
-    width: $ds-width-fill;
-    min-width: $ds-size-0;
-    height: $ds-control-height;
-}
+Input.research-chat-field { width: $ds-width-fill; min-width: $ds-size-0; height: $ds-control-height; }
 
-Button.research-chat-action {
-    width: $ds-width-auto;
-    min-width: $ds-size-0;
-}
+Button.research-chat-action { width: $ds-width-auto; min-width: $ds-size-0; }
 
 #research-chat-status,
 #research-chat-route,
-#research-chat-sources {
-    height: $ds-height-auto;
-    color: $ds-text-muted;
-}
+#research-chat-sources,
+#research-chat-edit-status { height: $ds-height-auto; color: $ds-text-muted; }
 
-#research-chat-transcript {
-    height: $ds-size-12;
-    background: $ds-surface-sunken;
-}
+#research-chat-transcript { height: $ds-size-12; background: $ds-surface-sunken; }
 
-.research-chat-message {
-    height: $ds-height-auto;
-    padding: $ds-space-0 $ds-space-inline;
-}
+.research-chat-message { height: $ds-height-auto; padding: $ds-space-0 $ds-space-inline; }
 
-.research-chat-message-heading {
-    text-style: bold;
-    height: $ds-height-auto;
-}
+.research-chat-message-heading { text-style: bold; height: $ds-height-auto; }
 
 .research-chat-message-content,
-#research-chat-stream {
-    height: $ds-height-auto;
-}
-
-#research-chat-composer {
-    height: $ds-textarea-min-height;
-}
-
-ResearchCitationDetail,
-ResearchChatMessageEditor {
-    align: center middle;
-    background: $background 70%;
-}
-
-#research-chat-citations-dialog,
-#research-chat-edit-dialog {
-    height: $ds-height-auto;
-    max-height: $ds-percent-90;
-    padding: $ds-space-inset;
-    border: round $accent;
-    background: $ds-surface-panel;
-}
-
-#research-chat-edit-body {
-    height: $ds-textarea-min-height;
-}
-
-#research-chat-edit-status {
-    height: $ds-height-auto;
-    color: $ds-text-muted;
-}
-
-#research-studio-pane {
-    width: $ds-fr-2;
-    min-width: $ds-size-42;
-    max-width: $ds-size-50;
-}
-
-.research-studio-card, .research-studio-history {
-    height: auto;
-    margin-top: $ds-space-1;
-}
-
-Static.research-studio-caption, .research-studio-history .research-pane-title,
-#research-studio-history-detail, #research-studio-history SelectCurrent > #label,
-#research-studio-history SelectCurrent > .arrow,
-#research-studio-route, #research-studio-status {
-    height: auto;
-    color: $ds-text-muted;
-}
-
-ResearchStudioOptions, ResearchStudioActions, ResearchStudioEdit, ResearchMoreOutputs {
-    align: center middle;
-    background: $background $ds-opacity-dim;
-}
-
-#research-studio-dialog, #research-studio-actions-dialog, #research-studio-edit-dialog,
-#research-more-outputs-dialog {
-    height: $ds-percent-90;
-    min-height: $ds-size-12;
-    padding: $ds-space-1;
-    border: round $accent;
-    background: $panel;
-}
-
-.research-studio-action-scroll, #research-studio-edit-body, #research-more-output-list {
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-}
-
-#research-studio-native-table {
-    height: auto;
-    max-height: $ds-size-12;
-}
-
-ResearchWorkspaceActions, ResearchCopyTargetDialog, ResearchCopyPreview,
-ResearchCopyProgress, ResearchCopyReceiptView, ResearchSharingDialog,
-ResearchWorkspaceName, ResearchWorkspacePicker, ResearchWorkspaceTemplates,
-ResearchWorkspaceSplit, ResearchWorkspaceSearchModal, ResearchHelpMenu, ResearchHelpDetail {
-    align: center middle;
-    background: $background $ds-opacity-dim;
-}
-
-
-.research-transfer-dialog,
-.research-wide-dialog {
-    width: $ds-percent-90;
-    max-width: $ds-size-76;
-}
-
-.research-transfer-dialog {
-    height: auto;
-    max-height: $ds-percent-90;
-    padding: $ds-space-1;
-    border: round $accent;
-    background: $panel;
-}
-
-.research-transfer-scroll-dialog {
-    height: $ds-percent-90;
-}
-
-.research-transfer-scroll {
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-}
-
+#research-chat-stream,
 ResearchWorkspaceSearch,
 #research-global-search-panel,
-#research-global-search-actions {
-    height: auto;
-}
-
-#research-global-search-field,
-#research-global-search-results {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    border: none;
-    padding: $ds-space-0 $ds-space-1;
-}
-
-.research-share-page {
-    height: auto;
-}
-
-#research-sharing-status {
-    max-height: $ds-size-3;
-}
-
-
+#research-global-search-actions,
+.research-share-page,
 .research-transfer-dialog .research-pane-title,
 .research-transfer-dialog SelectCurrent > .arrow,
 #research-studio-dialog .research-pane-title,
 #research-studio-dialog SelectCurrent > .arrow,
 #research-studio-actions-dialog .research-pane-title,
-#research-more-outputs-dialog .research-pane-title {
-    height: $ds-height-auto;
-}
+#research-more-outputs-dialog .research-pane-title { height: $ds-height-auto; }
 
-ResearchPaneHandle {
-    width: $ds-size-4;
-    min-width: $ds-size-4;
-    max-width: $ds-size-4;
-    height: $ds-height-full;
-    min-height: $ds-size-0;
-    background: $surface-darken-1;
-    align: center middle;
-}
+#research-chat-composer,
+#research-chat-edit-body { height: $ds-textarea-min-height; }
 
-ResearchPaneHandle .research-pane-handle-button {
-    width: $ds-size-4;
-    min-width: $ds-size-4;
-    max-width: $ds-size-4;
-    height: $ds-size-3;
-    min-height: $ds-size-3;
-    padding: $ds-space-0;
-    border: none;
-    background: $surface;
-    color: $text-muted;
-}
+ResearchCitationDetail,
+ResearchChatMessageEditor { align: center middle; background: $background 70%; }
+
+#research-chat-citations-dialog,
+#research-chat-edit-dialog { height: $ds-height-auto; max-height: $ds-percent-90; padding: $ds-space-inset; border: round $accent; background: $ds-surface-panel; }
+
+#research-studio-pane { width: $ds-fr-2; min-width: $ds-size-42; max-width: $ds-size-50; }
+
+.research-studio-card, .research-studio-history { height: auto; margin-top: $ds-space-1; }
+
+Static.research-studio-caption, .research-studio-history .research-pane-title,
+#research-studio-history-detail, #research-studio-history SelectCurrent > #label,
+#research-studio-history SelectCurrent > .arrow,
+#research-studio-route, #research-studio-status { height: auto; color: $ds-text-muted; }
+
+ResearchStudioOptions, ResearchStudioActions, ResearchStudioEdit, ResearchMoreOutputs,
+ResearchWorkspaceActions, ResearchCopyTargetDialog, ResearchCopyPreview,
+ResearchCopyProgress, ResearchCopyReceiptView, ResearchSharingDialog,
+ResearchWorkspaceName, ResearchWorkspacePicker, ResearchWorkspaceTemplates,
+ResearchWorkspaceSplit, ResearchWorkspaceSearchModal, ResearchHelpMenu, ResearchHelpDetail { align: center middle; background: $background $ds-opacity-dim; }
+
+#research-studio-dialog, #research-studio-actions-dialog, #research-studio-edit-dialog,
+#research-more-outputs-dialog { height: $ds-percent-90; min-height: $ds-size-12; padding: $ds-space-1; border: round $accent; background: $panel; }
+
+#research-studio-native-table { height: auto; max-height: $ds-size-12; }
+
+.research-transfer-dialog,
+.research-wide-dialog { width: $ds-percent-90; max-width: $ds-size-76; }
+
+.research-transfer-dialog { height: auto; max-height: $ds-percent-90; padding: $ds-space-1; border: round $accent; background: $panel; }
+
+.research-transfer-scroll-dialog { height: $ds-percent-90; }
+
+#research-global-search-field,
+#research-global-search-results { height: $ds-size-1; min-height: $ds-size-1; border: none; padding: $ds-space-0 $ds-space-1; }
+
+#research-sharing-status { max-height: $ds-size-3; }
+
+ResearchPaneHandle { width: $ds-size-4; min-width: $ds-size-4; max-width: $ds-size-4; height: $ds-height-full; min-height: $ds-size-0; background: $surface-darken-1; align: center middle; }
+
+ResearchPaneHandle .research-pane-handle-button { width: $ds-size-4; min-width: $ds-size-4; max-width: $ds-size-4; height: $ds-size-3; min-height: $ds-size-3; padding: $ds-space-0; border: none; background: $surface; color: $text-muted; }
 
 ResearchPaneHandle .research-pane-handle-button:focus {
     border: none;
@@ -19644,575 +17378,247 @@ ResearchPaneHandle .research-pane-handle-button:focus {
 }
 
 #research-workspace-grid.layout-medium #research-sources-pane,
-#research-workspace-grid.layout-medium #research-studio-pane {
-    width: $ds-fr-2;
-    min-width: $ds-size-32;
-    max-width: $ds-size-42;
-}
+#research-workspace-grid.layout-medium #research-studio-pane { width: $ds-fr-2; min-width: $ds-size-32; max-width: $ds-size-42; }
 
-#research-workspace-grid.layout-medium #research-chat-pane {
-    width: $ds-fr-4;
-    min-width: $ds-research-chat-pane-floor;
-}
+#research-workspace-grid.layout-medium #research-chat-pane { width: $ds-fr-4; min-width: $ds-research-chat-pane-floor; }
 
-#research-workspace-grid.layout-narrow .research-workspace-pane {
-    width: $ds-width-full;
-    min-width: $ds-size-0;
-    max-width: $ds-width-full;
-}
+#research-workspace-grid.layout-narrow .research-workspace-pane { width: $ds-width-full; min-width: $ds-size-0; max-width: $ds-width-full; }
 
-#research-workspace-status {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    background: $panel;
-    color: $text-muted;
-}
+#research-workspace-status { width: $ds-width-full; height: auto; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; background: $panel; color: $text-muted; }
 
-#research-workspace-shell.height-compact #research-destination-header {
-    height: $ds-size-2;
-    min-height: $ds-size-2;
-}
+#research-workspace-shell.height-compact #research-destination-header { height: $ds-size-2; min-height: $ds-size-2; }
 
-#research-workspace-shell.height-compact #workbench-header-subtitle {
-    display: none;
-}
+#research-workspace-shell.height-compact #workbench-header-subtitle { display: none; }
 
-#research-workspace-shell.height-compact #research-source-filter-summary {
-    display: none;
-}
+#research-workspace-shell.height-compact #research-source-filter-summary { display: none; }
 
-#research-workspace-shell.height-compact .research-workspace-pane {
-    padding: $ds-space-0;
-    border: none;
-}
+#research-workspace-shell.height-compact .research-workspace-pane { padding: $ds-space-0; border: none; }
 
-#research-workspace-shell.height-compact .research-workspace-pane:focus {
-    border: none;
-    outline: heavy $accent;
-}
+#research-workspace-shell.height-compact .research-workspace-pane:focus { border: none; outline: heavy $accent; }
 
 
-ResearchSourcesRegion {
-    width: $ds-width-full;
-    height: $ds-height-full;
-    min-height: $ds-size-0;
-    padding: $ds-space-0;
-    scrollbar-size: 1 1;
-}
+ResearchSourcesRegion { width: $ds-width-full; height: $ds-height-full; min-height: $ds-size-0; padding: $ds-space-0; scrollbar-size: 1 1; }
 
 ResearchSourcesRegion Horizontal,
-ResearchSourcesRegion Vertical {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-0;
-}
+ResearchSourcesRegion Vertical { width: $ds-width-full; height: auto; min-height: $ds-size-0; }
 
-ResearchSourcesRegion Button {
-    width: auto;
-    min-width: $ds-size-0;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    background: $surface;
-    color: $text;
-}
+ResearchSourcesRegion Button { width: auto; min-width: $ds-size-0; height: $ds-size-1; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; border: none; background: $surface; color: $text; }
 
-ResearchSourcesRegion Button:focus {
-    border: none;
-    outline: none;
-    background: $primary;
-    color: $text;
-    text-style: bold underline;
-}
+ResearchSourcesRegion Button:focus { border: none; outline: none; background: $primary; color: $text; text-style: bold underline; }
 
 #research-workspace-shell ResearchSourcesRegion Button:disabled,
 #research-workspace-actions-dialog Button:disabled,
 #research-help-dialog Button:disabled,
-#research-more-outputs-dialog .research-more-action:disabled {
-    opacity: 100%;
-    text-opacity: 100%;
-    background: $ds-surface-sunken;
-    color: $ds-text-disabled-readable;
-    text-style: none;
-}
+#research-more-outputs-dialog .research-more-action:disabled { opacity: 100%; text-opacity: 100%; background: $ds-surface-sunken; color: $ds-text-disabled-readable; text-style: none; }
 
 ResearchSourcesRegion Input,
-ResearchSourcesRegion Select {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    background: $surface-darken-1;
-}
+ResearchSourcesRegion Select { height: $ds-size-1; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; border: none; background: $surface-darken-1; }
 
 #research-source-header,
 #research-source-quick-row,
 #research-source-view-row,
 #research-source-selection-row,
 #research-source-selection-summary,
-#research-source-page-actions {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-}
+#research-source-page-actions { height: $ds-size-1; min-height: $ds-size-1; }
 
 #research-sources-heading,
 #research-source-quick-url,
 #research-source-search,
 #research-source-selected-count,
-#research-source-page-summary {
-    width: $ds-width-fill;
-}
+#research-source-page-summary { width: $ds-width-fill; }
 
 #research-source-add,
 #research-source-quick-submit,
 #research-source-advanced,
 #research-source-page-prev,
-#research-source-page-next {
-    width: auto;
-}
+#research-source-page-next { width: auto; }
 
-#research-source-recovery {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    background: $warning 15%;
-    color: $text;
-}
+#research-source-recovery { width: $ds-width-full; height: auto; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; background: $warning 15%; color: $text; }
 
 #research-source-filter-summary,
 #research-source-move-copy-reason,
 #research-source-remove-scope,
-#research-source-filter-owner-limits {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-    color: $text-muted;
-}
+#research-source-filter-owner-limits { width: $ds-width-full; height: auto; min-height: $ds-size-1; color: $text-muted; }
 
-#research-source-advanced-controls {
-    height: auto;
-    padding: $ds-space-0 $ds-space-1;
-    background: $surface-darken-1;
-}
+#research-source-advanced-controls { height: auto; padding: $ds-space-0 $ds-space-1; background: $surface-darken-1; }
 
-.research-source-filter-row {
-    height: $ds-size-1;
-}
+.research-source-filter-row { height: $ds-size-1; }
 
-.research-source-filter-row Select {
-    width: $ds-width-fill;
-}
+.research-source-filter-row Select { width: $ds-width-fill; }
 
-#research-source-selection-row Button {
-    width: $ds-width-fill;
-    padding: $ds-space-0;
-}
+#research-source-selection-row Button { width: $ds-width-fill; padding: $ds-space-0; }
 
 #research-source-batch-actions,
 #research-source-folders,
 .research-source-folder-actions,
-.research-source-row-actions {
-    layout: vertical;
-    height: auto;
-}
+.research-source-row-actions { layout: vertical; height: auto; }
 
 #research-source-batch-actions Button,
 .research-source-folder-actions Button,
-.research-source-row-actions Button {
-    width: $ds-width-full;
-}
+.research-source-row-actions Button { width: $ds-width-full; }
 
-#research-source-folders {
-    margin-top: $ds-space-1;
-    padding: $ds-space-0 $ds-space-1;
-    border-left: solid $surface-lighten-1;
-}
+#research-source-folders { margin-top: $ds-space-1; padding: $ds-space-0 $ds-space-1; border-left: solid $surface-lighten-1; }
 
 #research-source-folders-label,
-#research-source-receipts-heading {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    color: $accent;
-    text-style: bold;
-}
+#research-source-receipts-heading { width: $ds-width-full; height: $ds-size-1; color: $accent; text-style: bold; }
 
 #research-source-folder-name,
-#research-source-folder-tree {
-    width: $ds-width-full;
-}
+#research-source-folder-tree { width: $ds-width-full; }
 
 ResearchSourceList,
-ResearchSourceReceiptList {
-    width: $ds-width-full;
-    height: auto;
-}
+ResearchSourceReceiptList { width: $ds-width-full; height: auto; }
 
 _ResearchSourceRowSlot,
-_ResearchSourceReceiptSlot {
-    width: $ds-width-full;
-    height: auto;
-    padding: $ds-space-0 $ds-space-1;
-    margin-top: $ds-space-1;
-    background: $surface-darken-1;
-    border-left: solid $surface-lighten-1;
-}
+_ResearchSourceReceiptSlot { width: $ds-width-full; height: auto; padding: $ds-space-0 $ds-space-1; margin-top: $ds-space-1; background: $surface-darken-1; border-left: solid $surface-lighten-1; }
 
 .research-source-row-heading,
-.research-source-receipt-actions {
-    height: $ds-size-1;
-}
+.research-source-receipt-actions { height: $ds-size-1; }
 
-.research-source-row-heading Static {
-    width: $ds-width-fill;
-    height: $ds-size-1;
-    color: $text;
-    text-style: bold;
-}
+.research-source-row-heading Static { width: $ds-width-fill; height: $ds-size-1; color: $text; text-style: bold; }
 
 _ResearchSourceRowSlot Static,
-_ResearchSourceReceiptSlot Static {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-}
+_ResearchSourceReceiptSlot Static { width: $ds-width-full; height: auto; min-height: $ds-size-1; }
 
-#research-source-receipts-bound {
-    width: $ds-width-full;
-    height: auto;
-    color: $text-muted;
-}
+#research-source-receipts-bound { width: $ds-width-full; height: auto; color: $text-muted; }
 
 
-ResearchQuickNotesSection {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-0;
-    margin-top: $ds-space-1;
-    padding: $ds-space-0 $ds-space-1 $ds-space-1 $ds-space-1;
-    background: $surface-darken-1;
-    border-left: solid $accent;
-}
+ResearchQuickNotesSection { width: $ds-width-full; height: auto; min-height: $ds-size-0; margin-top: $ds-space-1; padding: $ds-space-0 $ds-space-1 $ds-space-1 $ds-space-1; background: $surface-darken-1; border-left: solid $accent; }
 
-ResearchQuickNotesSection Horizontal {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-}
+ResearchQuickNotesSection Horizontal { width: $ds-width-full; height: $ds-size-1; min-height: $ds-size-1; }
 
-ResearchQuickNotesSection Button {
-    width: auto;
-    min-width: $ds-size-0;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    background: $surface;
-    color: $text;
-}
+ResearchQuickNotesSection Button { width: auto; min-width: $ds-size-0; height: $ds-size-1; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; border: none; background: $surface; color: $text; }
 
-ResearchQuickNotesSection Button:focus {
-    border: none;
-    outline: none;
-    background: $primary;
-    color: $text;
-    text-style: bold underline;
-}
+ResearchQuickNotesSection Button:focus { border: none; outline: none; background: $primary; color: $text; text-style: bold underline; }
 
-#research-workspace-shell ResearchQuickNotesSection Button:disabled {
-    opacity: 100%;
-    text-opacity: 100%;
-    background: $surface-darken-1;
-    color: $text-muted;
-    text-style: none;
-}
+#research-workspace-shell ResearchQuickNotesSection Button:disabled { opacity: 100%; text-opacity: 100%; background: $surface-darken-1; color: $text-muted; text-style: none; }
 
-#research-quick-notes-heading {
-    width: $ds-width-fill;
-    color: $accent;
-    text-style: bold;
-}
+#research-quick-notes-heading { width: $ds-width-fill; color: $accent; text-style: bold; }
 
-#research-quick-note-count {
-    width: auto;
-    margin-right: $ds-space-1;
-    color: $text-muted;
-}
+#research-quick-note-count { width: auto; margin-right: $ds-space-1; color: $text-muted; }
 
 #research-quick-note-search,
-#research-quick-note-page {
-    width: $ds-width-fill;
-}
+#research-quick-note-page { width: $ds-width-fill; }
 
 #research-quick-note-list,
 #research-quick-note-title,
-#research-quick-note-tags {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    background: $surface;
-}
+#research-quick-note-tags { width: $ds-width-full; height: $ds-size-1; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; border: none; background: $surface; }
 
 #research-quick-note-provenance-row,
 #research-quick-note-mode-row,
 #research-quick-note-actions,
-#research-quick-note-file-actions {
-    margin-top: $ds-space-1;
-}
+#research-quick-note-file-actions { margin-top: $ds-space-1; }
 
 #research-quick-note-provenance,
 #research-quick-note-status,
-#research-quick-note-owner-limits {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-    color: $text-muted;
-}
+#research-quick-note-owner-limits { width: $ds-width-full; height: auto; min-height: $ds-size-1; color: $text-muted; }
 
-#research-quick-note-status {
-    color: $text;
-}
+#research-quick-note-status { color: $text; }
 
-#research-quick-note-owner-limits {
-    background: $warning 15%;
-}
+#research-quick-note-owner-limits { background: $warning 15%; }
 
 #research-quick-note-body,
-#research-quick-note-preview {
-    width: $ds-width-full;
-    height: $ds-size-10;
-    min-height: $ds-size-5;
-    margin-top: $ds-space-1;
-    padding: $ds-space-0 $ds-space-1;
-    border: solid $surface-lighten-1;
-    background: $panel;
-}
+#research-quick-note-preview { width: $ds-width-full; height: $ds-size-10; min-height: $ds-size-5; margin-top: $ds-space-1; padding: $ds-space-0 $ds-space-1; border: solid $surface-lighten-1; background: $panel; }
 
-#research-quick-note-mode-row Button.is-active {
-    background: $primary-darken-1;
-    color: $text;
-    text-style: bold;
-}
+#research-quick-note-mode-row Button.is-active { background: $primary-darken-1; color: $text; text-style: bold; }
 
 #research-workspace-shell.height-compact #research-quick-note-body,
-#research-workspace-shell.height-compact #research-quick-note-preview {
-    height: $ds-size-6;
-}
+#research-workspace-shell.height-compact #research-quick-note-preview { height: $ds-size-6; }
 
 
 ResearchAddSourceModal,
 ResearchSourceInspectorModal,
 ResearchOverlayConflictModal,
 ResearchNoteConflictModal,
-ResearchNoteSwitchRecoveryModal {
-    align: center middle;
-    background: $background 70%;
-}
+ResearchNoteSwitchRecoveryModal { align: center middle; background: $background 70%; }
 
 #research-add-source-dialog,
 #research-source-inspector-dialog,
 #research-overlay-conflict-dialog,
 #research-note-conflict-dialog,
-#research-note-switch-dialog {
-    width: $ds-percent-90;
-    max-width: $ds-size-110;
-    height: $ds-percent-90;
-    min-height: $ds-size-18;
-    padding: $ds-space-1;
-    border: round $accent;
-    background: $panel;
-}
+#research-note-switch-dialog { width: $ds-percent-90; max-width: $ds-size-110; height: $ds-percent-90; min-height: $ds-size-18; padding: $ds-space-1; border: round $accent; background: $panel; }
 
 #research-overlay-conflict-dialog,
 #research-note-conflict-dialog,
-#research-note-switch-dialog {
-    height: auto;
-    max-width: $ds-size-76;
-}
+#research-note-switch-dialog { height: auto; max-width: $ds-size-76; }
 
 #research-overlay-conflict-dialog Button,
 #research-overlay-conflict-dialog Static,
 #research-note-conflict-dialog Button,
 #research-note-conflict-dialog Static,
 #research-note-switch-dialog Button,
-#research-note-switch-dialog Static {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-}
+#research-note-switch-dialog Static { width: $ds-width-full; height: auto; min-height: $ds-size-1; }
 
 #research-add-source-heading-row,
-#research-source-inspector-heading {
-    width: $ds-width-full;
-    height: $ds-size-1;
-}
+#research-source-inspector-heading { width: $ds-width-full; height: $ds-size-1; }
 
 #research-add-source-title,
-#research-source-inspector-title {
-    width: $ds-width-fill;
-    color: $accent;
-    text-style: bold;
-}
+#research-source-inspector-title { width: $ds-width-fill; color: $accent; text-style: bold; }
 
-#research-add-authority {
-    width: auto;
-    color: $text-muted;
-    margin-right: $ds-space-2;
-}
+#research-add-authority { width: auto; color: $text-muted; margin-right: $ds-space-2; }
 
 #research-add-source-dialog Button,
-#research-source-inspector-dialog Button {
-    width: auto;
-    min-width: $ds-size-0;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-}
+#research-source-inspector-dialog Button { width: auto; min-width: $ds-size-0; height: $ds-size-1; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; border: none; }
 
 
 #research-add-source-dialog Button:disabled,
 #research-add-source-dialog Input:disabled,
 #research-add-source-dialog Select:disabled,
-#research-source-inspector-dialog Button:disabled {
-    opacity: 100%;
-    text-opacity: 100%;
-    color: $text-muted;
-    background: $surface-darken-1;
-    text-style: none;
-}
+#research-source-inspector-dialog Button:disabled { opacity: 100%; text-opacity: 100%; color: $text-muted; background: $surface-darken-1; text-style: none; }
 
-#research-add-error {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-    background: $error 15%;
-    color: $text;
-}
+#research-add-error { width: $ds-width-full; height: auto; min-height: $ds-size-1; background: $error 15%; color: $text; }
 
-#research-add-source-tabs {
-    width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-}
+#research-add-source-tabs { width: $ds-width-full; height: $ds-height-fill; min-height: $ds-size-0; }
 
 .research-add-tab-body,
-#research-source-inspector-body {
-    width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-}
+#research-source-inspector-body { width: $ds-width-full; height: $ds-height-fill; min-height: $ds-size-0; }
 
 .research-add-tab-body Input,
 .research-add-tab-body Select,
 .research-add-tab-body TextArea,
 #research-source-inspector-body Input,
-#research-source-inspector-body TextArea {
-    width: $ds-width-full;
-    min-height: $ds-size-1;
-}
+#research-source-inspector-body TextArea { width: $ds-width-full; min-height: $ds-size-1; }
 
 .research-add-actions,
-.research-add-filters {
-    width: $ds-width-full;
-    height: auto;
-}
+.research-add-filters { width: $ds-width-full; height: auto; }
 
-.research-add-filters Select {
-    width: $ds-width-fill;
-}
+.research-add-filters Select { width: $ds-width-fill; }
 
-#research-source-preview-text {
-    width: $ds-width-full;
-    height: auto;
-    padding: $ds-space-1;
-    background: $surface-darken-1;
-}
+#research-source-preview-text { width: $ds-width-full; height: auto; padding: $ds-space-1; background: $surface-darken-1; }
 
-#research-source-annotation-label {
-    margin-top: $ds-space-1;
-    color: $accent;
-    text-style: bold;
-}
+#research-source-annotation-label { margin-top: $ds-space-1; color: $accent; text-style: bold; }
 
 
 #research-toolbar,
-#research-create-row {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-0;
-}
+#research-create-row { width: $ds-width-full; height: auto; min-height: $ds-size-0; }
 
-#research-source-select {
-    width: $ds-size-16;
-}
+#research-source-select { width: $ds-size-16; }
 
 
 #research-query-input,
 #research-limits-input,
-#research-providers-input {
-    width: $ds-width-fill;
-}
+#research-providers-input { width: $ds-width-fill; }
 
-#research-policy-select {
-    width: $ds-size-20;
-}
+#research-policy-select { width: $ds-size-20; }
 
-#research-rounds-select {
-    width: $ds-size-14;
-}
+#research-rounds-select { width: $ds-size-14; }
 
-#research-status {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    color: $text-muted;
-}
+#research-status { width: $ds-width-full; height: auto; min-height: $ds-size-1; padding: $ds-space-0 $ds-space-1; color: $text-muted; }
 
-#research-body {
-    width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-}
+#research-body { width: $ds-width-full; height: $ds-height-fill; min-height: $ds-size-0; }
 
-#research-run-list {
-    width: $ds-percent-30;
-    min-width: $ds-size-24;
-    height: $ds-height-full;
-    border-right: solid $surface-lighten-1;
-}
+#research-run-list { width: $ds-percent-30; min-width: $ds-size-24; height: $ds-height-full; border-right: solid $surface-lighten-1; }
 
-#research-detail-panel {
-    width: $ds-width-fill;
-    height: $ds-height-full;
-    min-height: $ds-size-0;
-    padding: $ds-space-0 $ds-space-1;
-    overflow-y: auto;
-}
+#research-detail-panel { width: $ds-width-fill; height: $ds-height-full; min-height: $ds-size-0; padding: $ds-space-0 $ds-space-1; overflow-y: auto; }
 
 #research-run-actions,
 #research-observe-actions,
 #research-checkpoint-actions,
-#research-followup-row {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-0;
-}
+#research-followup-row { width: $ds-width-full; height: auto; min-height: $ds-size-0; }
 
 #research-artifact-name,
-#research-followup-input {
-    width: $ds-width-fill;
-}
+#research-followup-input { width: $ds-width-fill; }
 
-#research-checkpoint-patch {
-    height: $ds-size-6;
-}
+#research-checkpoint-patch { height: $ds-size-6; }
 
 /* ===== MODULE: features/_logs.tcss ===== */
 

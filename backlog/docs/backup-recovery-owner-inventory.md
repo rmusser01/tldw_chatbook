@@ -3784,6 +3784,7 @@ in b5251e9a6e). The seven `settings.*` owners left with the Tools settings windo
 | tldw_chatbook/Research_Workspace/paste_staging.py | ResearchPasteStagingStore.stage | atomic_private_write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Research_Workspace/workspace_export.py | PreparedWorkspaceExport.bundle_bytes | ZipFile | 1 | memory | ZIP built in BytesIO before the user-selected export writer |
 | tldw_chatbook/Research_Workspace/workspace_import.py | read_workspace_bundle | ZipFile | 1 | external_input | User-selected EnhancedFileOpen Workspace ZIP opened read-only |
+| tldw_chatbook/Research_Workspace/workspace_import.py | read_workspace_bundle._read_bounded | open | 1 | external_input | Bounded member read from the user-selected EnhancedFileOpen Workspace ZIP |
 | tldw_chatbook/Scheduling/scheduler_heartbeat.py | write_heartbeat | atomic_write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Scheduling/scheduler_heartbeat.py | write_heartbeat | mkdir | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Sharing_Interop/clone_receipts.py | SharingCloneReceipts._read | open_private_binary | 1 | unsupported | Unregistered durable recipient operation identity at `user_data_dir/sharing-clones/<profile-account hash>/<share id>.json` |
