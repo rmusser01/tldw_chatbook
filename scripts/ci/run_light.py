@@ -20,6 +20,11 @@ PARALLEL_SUITES = {
     "Tests/CI",
     "Tests/Chat/test_console_trace_action_calls.py",
     "Tests/UI/test_console_trace_recovery_after_provider_error.py",
+    "Tests/UI/test_settings_advanced_disclosures.py",
+    "Tests/UI/test_settings_connect_key_rows.py",
+    "Tests/UI/test_settings_connect_rows.py",
+    "Tests/UI/test_settings_connect_tab_budget.py",
+    "Tests/UI/test_settings_state_line_unsaved_count.py",
 }
 
 

@@ -2344,6 +2344,16 @@ def _resolve_cli_setting_reader(
     return reader
 
 
+def target_is_headless(target: Any) -> bool:
+    """Return whether ``target`` reports ``is_headless`` truthy."""
+    if target is None:
+        return False
+    try:
+        return bool(target.is_headless)
+    except AttributeError:
+        return False
+
+
 def console_audio_enabled_fast(
     *,
     reader: Callable[..., Any] | None = None,
