@@ -6,9 +6,23 @@ from textual.app import App, ComposeResult
 from textual.widgets import Button, Label, Footer, Header
 from textual.containers import Container, Vertical
 
-from file_open import FileOpen
-from file_save import FileSave
-from path_filters import Filters
+# Direct source execution starts with this script's directory on sys.path.
+if not __package__:
+    import sys
+
+    _repo_root = str(Path(__file__).resolve().parents[3])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+
+from tldw_chatbook.Third_Party.textual_fspicker import FileOpen, FileSave, Filters
+
+
+def example_filters() -> Filters:
+    return Filters(
+        ("Python Files", lambda p: p.suffix.lower() == ".py"),
+        ("Text Files", lambda p: p.suffix.lower() == ".txt"),
+        ("All Files", lambda _: True),
+    )
 
 
 class EnhancedFilePickerExample(App):
@@ -55,11 +69,7 @@ class EnhancedFilePickerExample(App):
             self.push_screen(
                 FileOpen(
                     title="Open File - Try the new features!",
-                    filters=Filters(
-                        ("Python Files", "*.py"),
-                        ("Text Files", "*.txt"),
-                        ("All Files", "*.*"),
-                    ),
+                    filters=example_filters(),
                 ),
                 self.handle_file_selected,
             )
@@ -67,12 +77,8 @@ class EnhancedFilePickerExample(App):
             self.push_screen(
                 FileSave(
                     title="Save File - Try the new features!",
-                    filters=Filters(
-                        ("Python Files", "*.py"),
-                        ("Text Files", "*.txt"),
-                        ("All Files", "*.*"),
-                    ),
-                    default_filename="example.txt",
+                    filters=example_filters(),
+                    default_file="example.txt",
                 ),
                 self.handle_file_selected,
             )
