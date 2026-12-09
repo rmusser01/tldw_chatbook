@@ -514,3 +514,488 @@ def test_home_kanban_modules_import_purity() -> None:
     )
     forbidden_loaded = json.loads(proc.stdout.strip())
     assert forbidden_loaded == [], f"Unexpected heavy Kanban imports on boot: {forbidden_loaded}"
+
+
+# ===========================================================================
+# Task 8: HomeScreen integration, responsive layout, lazy DB & import purity
+# ===========================================================================
+
+
+def _make_backlog_project_for_home(
+    root: Path,
+    *,
+    project_name: str = "Home Backlog",
+    statuses: tuple[str, ...] = ("Backlog", "To Do", "In Progress"),
+    tasks: dict[str, str] | None = None,
+) -> Path:
+    backlog_dir = root / "backlog"
+    tasks_dir = backlog_dir / "tasks"
+    tasks_dir.mkdir(parents=True, exist_ok=True)
+    statuses_yaml = "\n".join(f"  - {status}" for status in statuses)
+    (backlog_dir / "config.yml").write_text(
+        f"project_name: {project_name}\n"
+        f"statuses:\n{statuses_yaml}\n"
+        f"default_status: {statuses[0]}\n",
+        encoding="utf-8",
+    )
+    if tasks:
+        for filename, content in tasks.items():
+            (tasks_dir / filename).write_text(content, encoding="utf-8")
+    return root.resolve()
+
+
+async def _wait_for_widget_predicate(pilot, predicate, *, steps: int = 80) -> None:
+    for _ in range(steps):
+        if predicate():
+            return
+        await pilot.pause(0.05)
+    assert predicate()
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_home_screen_local_kanban_board_renders_cards_and_navigates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.test_home_screen import HomeHarness, _active_home_screen
+    from tldw_chatbook.Constants import (
+        KANBAN_NAV_CONTEXT_BOARD_KEY,
+        KANBAN_NAV_CONTEXT_CARD_ID,
+        KANBAN_NAV_CONTEXT_COLUMN,
+        TAB_KANBAN,
+    )
+    from tldw_chatbook.Kanban_Interop.board_catalog import KanbanBoardCatalog
+    from tldw_chatbook.Kanban_Interop.board_source import CardCreatePayload
+    from tldw_chatbook.Kanban_Interop.local_kanban_service import LocalKanbanService
+    from tldw_chatbook.UI.Screens import home_screen as home_screen_module
+
+    monkeypatch.setattr(
+        home_screen_module, "get_cli_setting", lambda *args, **kwargs: None
+    )
+
+    db_path = tmp_path / "tldw_chatbook_kanban.db"
+    service = LocalKanbanService(db_path=db_path)
+    app_config: dict[str, Any] = {}
+    catalog = KanbanBoardCatalog(
+        local_service=service,
+        local_db_path=db_path,
+        app_config_getter=lambda: app_config,
+        config_reader=lambda _section: {},
+        config_saver=lambda _s, _k, _v: True,
+        lock_dir=tmp_path / "locks",
+    )
+    board_ref = await catalog.local_adapter.create_board(
+        "Personal", columns=("To Do", "Doing", "Done")
+    )
+    card1 = await catalog.local_adapter.create_card(
+        board_ref,
+        CardCreatePayload(title="Write Task 8 tests", status="To Do", priority="high"),
+    )
+    await catalog.local_adapter.create_card(
+        board_ref,
+        CardCreatePayload(title="Rebuild CSS bundle", status="To Do"),
+    )
+    await catalog.local_adapter.create_card(
+        board_ref,
+        CardCreatePayload(title="In progress item", status="Doing"),
+    )
+
+    app_config["home"] = {
+        "kanban_widget": {
+            "selection": {
+                "board_key": board_ref.board_key,
+                "column_name": "To Do",
+                "max_items": 8,
+            }
+        }
+    }
+
+    app = _build_test_app()
+    app.app_config = app_config
+    app._kanban_board_catalog = catalog
+    host = HomeHarness(app)
+
+    async with host.run_test(size=(140, 42)) as pilot:
+        home = _active_home_screen(host)
+        await _wait_for_widget_predicate(
+            pilot,
+            lambda: len(list(home.query("#home-kanban-card-0"))) == 1,
+        )
+
+        widget = home.query_one("#home-kanban-widget", HomeKanbanColumnWidget)
+        assert _rendered_text(widget.query_one("#home-kanban-title", Static)) == (
+            "Personal · To Do (2)"
+        )
+        card0 = widget.query_one("#home-kanban-card-0", Button)
+        assert "Write Task 8 tests" in _rendered_text(card0)
+
+        await pilot.click("#home-kanban-card-0")
+        await pilot.pause()
+
+        assert host.seen_routes[-1] == TAB_KANBAN
+        assert host.seen_contexts[-1] == {
+            KANBAN_NAV_CONTEXT_BOARD_KEY: board_ref.board_key,
+            KANBAN_NAV_CONTEXT_COLUMN: "To Do",
+            KANBAN_NAV_CONTEXT_CARD_ID: card1.id,
+        }
+
+        await pilot.click("#home-kanban-open-board")
+        await pilot.pause()
+
+        assert host.seen_routes[-1] == TAB_KANBAN
+        assert host.seen_contexts[-1] == {
+            KANBAN_NAV_CONTEXT_BOARD_KEY: board_ref.board_key,
+            KANBAN_NAV_CONTEXT_COLUMN: "To Do",
+        }
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_home_screen_backlog_md_displays_todo_and_picker_persists_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.test_home_screen import HomeHarness, _active_home_screen
+    from tldw_chatbook.Kanban_Interop.board_catalog import KanbanBoardCatalog
+    from tldw_chatbook.UI.Screens import home_screen as home_screen_module
+
+    saved_calls: list[tuple[str, str, Any]] = []
+
+    def _fake_save(section: str, key: str, value: Any) -> bool:
+        saved_calls.append((section, key, value))
+        return True
+
+    monkeypatch.setattr(
+        home_screen_module, "get_cli_setting", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(home_screen_module, "save_setting_to_cli_config", _fake_save)
+
+    proj = _make_backlog_project_for_home(
+        tmp_path / "demo_repo",
+        project_name="Demo Repo",
+        statuses=("Backlog", "To Do", "In Progress"),
+        tasks={
+            "task-1 - ship-home.md": (
+                "---\n"
+                "id: TASK-1\n"
+                "title: Ship Home Kanban widget\n"
+                "status: To Do\n"
+                "priority: high\n"
+                "---\n"
+            ),
+            "task-2 - polish-css.md": (
+                "---\n"
+                "id: TASK-2\n"
+                "title: Polish responsive CSS\n"
+                "status: In Progress\n"
+                "---\n"
+            ),
+        },
+    )
+
+    app_config: dict[str, Any] = {"kanban": {"backlog_projects": [str(proj)]}}
+    catalog = KanbanBoardCatalog(
+        local_db_path=tmp_path / "nonexistent_kanban.db",
+        app_config_getter=lambda: app_config,
+        config_reader=lambda _section: {},
+        config_saver=lambda _s, _k, _v: True,
+        lock_dir=tmp_path / "locks",
+    )
+
+    app = _build_test_app()
+    app.app_config = app_config
+    app._kanban_board_catalog = catalog
+    host = HomeHarness(app)
+
+    async with host.run_test(size=(140, 42)) as pilot:
+        home = _active_home_screen(host)
+        await _wait_for_widget_predicate(
+            pilot,
+            lambda: len(list(home.query("#home-kanban-card-0"))) == 1,
+        )
+
+        widget = home.query_one("#home-kanban-widget", HomeKanbanColumnWidget)
+        assert _rendered_text(widget.query_one("#home-kanban-title", Static)) == (
+            "Demo Repo · To Do (1)"
+        )
+        assert "Ship Home Kanban widget" in _rendered_text(
+            widget.query_one("#home-kanban-card-0", Button)
+        )
+
+        # Open picker modal via Select button and switch column to "In Progress".
+        await pilot.click("#home-kanban-configure")
+        await _wait_for_widget_predicate(
+            pilot,
+            lambda: isinstance(host.screen, HomeKanbanPickerModal),
+        )
+        modal = host.screen
+        assert isinstance(modal, HomeKanbanPickerModal)
+        await _wait_for_widget_predicate(
+            pilot,
+            lambda: not modal.query_one("#home-kanban-picker-save", Button).disabled,
+        )
+
+        column_select = modal.query_one("#home-kanban-picker-column", Select)
+        column_select.value = "In Progress"
+        await pilot.pause()
+
+        await pilot.click("#home-kanban-picker-save")
+        await _wait_for_widget_predicate(
+            pilot,
+            lambda: (
+                not isinstance(host.screen, HomeKanbanPickerModal)
+                and len(saved_calls) == 1
+                and _rendered_text(widget.query_one("#home-kanban-title", Static))
+                == "Demo Repo · In Progress (1)"
+            ),
+        )
+
+        expected_selection = {
+            "board_key": f"backlog_md:{proj}",
+            "column_name": "In Progress",
+            "max_items": 8,
+        }
+        assert saved_calls == [("home.kanban_widget", "selection", expected_selection)]
+        assert app_config["home"]["kanban_widget"]["selection"] == expected_selection
+        assert "Polish responsive CSS" in _rendered_text(
+            widget.query_one("#home-kanban-card-0", Button)
+        )
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_home_screen_fresh_profile_never_creates_local_kanban_db(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.test_home_screen import HomeHarness, _active_home_screen
+    from tldw_chatbook.Kanban_Interop.board_catalog import KanbanBoardCatalog
+    from tldw_chatbook.UI.Screens import home_screen as home_screen_module
+
+    monkeypatch.setattr(
+        home_screen_module, "get_cli_setting", lambda *args, **kwargs: None
+    )
+
+    db_path = tmp_path / "tldw_chatbook_kanban.db"
+
+    def _forbid_local_service() -> Any:
+        raise AssertionError("Fresh Home mount must never open LocalKanbanService")
+
+    app_config: dict[str, Any] = {}
+    catalog = KanbanBoardCatalog(
+        local_db_path=db_path,
+        local_service_getter=_forbid_local_service,
+        app_config_getter=lambda: app_config,
+        config_reader=lambda _section: {},
+        config_saver=lambda _s, _k, _v: True,
+        lock_dir=tmp_path / "locks",
+    )
+
+    app = _build_test_app()
+    app.app_config = app_config
+    app._kanban_board_catalog = catalog
+    host = HomeHarness(app)
+
+    async with host.run_test(size=(140, 42)) as pilot:
+        home = _active_home_screen(host)
+        await _wait_for_widget_predicate(
+            pilot,
+            lambda: (
+                home.query_one("#home-kanban-widget", HomeKanbanColumnWidget).state.status
+                == "unconfigured"
+            ),
+        )
+        widget = home.query_one("#home-kanban-widget", HomeKanbanColumnWidget)
+        assert "No Kanban board yet" in _rendered_text(
+            widget.query_one("#home-kanban-empty-copy", Static)
+        )
+
+    assert not db_path.exists()
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_home_screen_responsive_layout_wide_horizontal_and_narrow_stacked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.test_home_screen import HomeHarness, _active_home_screen
+    from tldw_chatbook.Home.dashboard_state import HomeDashboardInput
+    from tldw_chatbook.UI.Screens import home_screen as home_screen_module
+
+    monkeypatch.setattr(
+        home_screen_module, "get_cli_setting", lambda *args, **kwargs: None
+    )
+
+    # Wide viewport (140x42): rail, canvas, and kanban widget side-by-side.
+    app_wide = _build_test_app()
+    app_wide._home_dashboard_test_input = HomeDashboardInput(model_ready=False)
+    host_wide = HomeHarness(app_wide)
+    async with host_wide.run_test(size=(140, 42)) as pilot:
+        home = _active_home_screen(host_wide)
+        await _wait_for_widget_predicate(
+            pilot,
+            lambda: len(list(home.query("#home-kanban-widget"))) == 1,
+        )
+        await pilot.pause()
+
+        main_region = home.query_one("#home-main-region")
+        rail = home.query_one("#home-rail")
+        canvas = home.query_one("#home-canvas")
+        kanban = home.query_one("#home-kanban-widget")
+
+        assert not main_region.has_class("home-main-stacked")
+        assert rail.region.y == canvas.region.y == kanban.region.y
+        assert rail.region.x < canvas.region.x < kanban.region.x
+        assert rail.region.width > 0 and canvas.region.width > 0 and kanban.region.width > 0
+
+    # Narrow viewport (80x24): rail + canvas side-by-side, kanban stacked below canvas.
+    app_narrow = _build_test_app()
+    app_narrow._home_dashboard_test_input = HomeDashboardInput(model_ready=False)
+    host_narrow = HomeHarness(app_narrow)
+    async with host_narrow.run_test(size=(80, 24)) as pilot:
+        home = _active_home_screen(host_narrow)
+        await _wait_for_widget_predicate(
+            pilot,
+            lambda: len(list(home.query("#home-kanban-widget"))) == 1,
+        )
+        await pilot.pause()
+
+        main_region = home.query_one("#home-main-region")
+        rail = home.query_one("#home-rail")
+        canvas = home.query_one("#home-canvas")
+        kanban = home.query_one("#home-kanban-widget")
+        primary_action = home.query_one("#home-primary-action")
+
+        assert main_region.has_class("home-main-stacked")
+        assert rail.region.y == canvas.region.y
+        assert rail.region.x < canvas.region.x
+        assert kanban.region.x == canvas.region.x
+        assert kanban.region.y >= canvas.region.y + canvas.region.height
+        assert kanban.region.height > 0
+        assert kanban.region.y + kanban.region.height <= 24
+        assert primary_action.region.y + primary_action.region.height <= 24
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_home_screen_unavailable_board_and_deleted_column_degrade_honestly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.test_home_screen import HomeHarness, _active_home_screen
+    from tldw_chatbook.Kanban_Interop.board_catalog import KanbanBoardCatalog
+    from tldw_chatbook.UI.Screens import home_screen as home_screen_module
+
+    monkeypatch.setattr(
+        home_screen_module, "get_cli_setting", lambda *args, **kwargs: None
+    )
+
+    proj = _make_backlog_project_for_home(
+        tmp_path / "repo_missing_col",
+        project_name="Repo",
+        statuses=("To Do", "Done"),
+    )
+
+    # 1. Missing board_key -> unavailable with clear guidance.
+    app_config_missing: dict[str, Any] = {
+        "kanban": {"backlog_projects": [str(proj)]},
+        "home": {
+            "kanban_widget": {
+                "selection": {
+                    "board_key": "local:999",
+                    "column_name": "To Do",
+                    "max_items": 8,
+                }
+            }
+        },
+    }
+    catalog_missing = KanbanBoardCatalog(
+        local_db_path=tmp_path / "no_db.db",
+        app_config_getter=lambda: app_config_missing,
+        config_reader=lambda _section: {},
+        config_saver=lambda _s, _k, _v: True,
+        lock_dir=tmp_path / "locks",
+    )
+    app1 = _build_test_app()
+    app1.app_config = app_config_missing
+    app1._kanban_board_catalog = catalog_missing
+    host1 = HomeHarness(app1)
+
+    async with host1.run_test(size=(140, 42)) as pilot:
+        home = _active_home_screen(host1)
+        await _wait_for_widget_predicate(
+            pilot,
+            lambda: (
+                home.query_one("#home-kanban-widget", HomeKanbanColumnWidget).state.status
+                == "unavailable"
+            ),
+        )
+        widget = home.query_one("#home-kanban-widget", HomeKanbanColumnWidget)
+        assert (
+            _rendered_text(widget.query_one("#home-kanban-empty-copy", Static))
+            == "Selected board is unavailable — click Select to choose another."
+        )
+
+    # 2. Existing board but deleted/renamed column -> unavailable.
+    app_config_bad_col: dict[str, Any] = {
+        "kanban": {"backlog_projects": [str(proj)]},
+        "home": {
+            "kanban_widget": {
+                "selection": {
+                    "board_key": f"backlog_md:{proj}",
+                    "column_name": "Deleted Column",
+                    "max_items": 8,
+                }
+            }
+        },
+    }
+    catalog_bad_col = KanbanBoardCatalog(
+        local_db_path=tmp_path / "no_db.db",
+        app_config_getter=lambda: app_config_bad_col,
+        config_reader=lambda _section: {},
+        config_saver=lambda _s, _k, _v: True,
+        lock_dir=tmp_path / "locks",
+    )
+    app2 = _build_test_app()
+    app2.app_config = app_config_bad_col
+    app2._kanban_board_catalog = catalog_bad_col
+    host2 = HomeHarness(app2)
+
+    async with host2.run_test(size=(140, 42)) as pilot:
+        home = _active_home_screen(host2)
+        await _wait_for_widget_predicate(
+            pilot,
+            lambda: (
+                home.query_one("#home-kanban-widget", HomeKanbanColumnWidget).state.status
+                == "unavailable"
+            ),
+        )
+
+
+def test_home_screen_import_purity() -> None:
+    """Importing HomeScreen must NOT import Kanban_Interop, LocalKanbanService, or tldw_api.kanban_schemas."""
+    code = (
+        "import json, sys\n"
+        "import tldw_chatbook.UI.Screens.home_screen\n"
+        "forbidden = [m for m in sys.modules if "
+        "m == 'tldw_chatbook.Kanban_Interop' or m.startswith('tldw_chatbook.Kanban_Interop.') "
+        "or m == 'tldw_chatbook.tldw_api.kanban_schemas' "
+        "or 'LocalKanbanService' in m]\n"
+        "print(json.dumps(sorted(forbidden)))\n"
+    )
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(REPO_ROOT)
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    forbidden_loaded = json.loads(proc.stdout.strip())
+    assert forbidden_loaded == [], (
+        f"Unexpected heavy Kanban imports from home_screen: {forbidden_loaded}"
+    )

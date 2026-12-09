@@ -21,7 +21,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from textual import on, work
@@ -36,13 +36,15 @@ from tldw_chatbook.Constants import (
     KANBAN_NAV_CONTEXT_CARD_ID,
     KANBAN_NAV_CONTEXT_COLUMN,
 )
-from tldw_chatbook.Kanban_Interop.board_catalog import KanbanBoardCatalog
 from tldw_chatbook.Kanban_Interop.board_source import (
     CardCreatePayload,
     CardUpdatePayload,
     ReadOnlyBoardError,
     StaleCardConflictError,
 )
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Kanban_Interop.board_catalog import KanbanBoardCatalog
 from tldw_chatbook.UI.Kanban.board_modals import (
     BoardSwitcherAction,
     BoardSwitcherModal,
@@ -374,6 +376,10 @@ class KanbanBoardScreen(BaseAppScreen):
                     list(value) if isinstance(value, list) else value
                 )
                 return True
+
+            from tldw_chatbook.Kanban_Interop.board_catalog import (  # noqa: PLC0415
+                KanbanBoardCatalog,
+            )
 
             self._fallback_catalog = KanbanBoardCatalog(
                 local_service=service,
