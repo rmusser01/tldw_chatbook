@@ -4392,6 +4392,7 @@ class PersonasScreen(BaseAppScreen):
         service = self._dictionary_scope_service()
         response = {}
         recovery_copy: str | None = None
+        sort_kwargs = {"sort_key": fence.sort_key} if self._named_list_sort_explicit else {}
         if service is None:
             records: list[dict] = []
             recovery_copy = (
@@ -4405,6 +4406,7 @@ class PersonasScreen(BaseAppScreen):
                     query=expected_query,
                     limit=PERSONAS_LIBRARY_PAGE_SIZE,
                     with_counts=True,
+                    **sort_kwargs,
                 )
                 records = list(response.get("dictionaries") or [])
             except Exception:
@@ -4418,8 +4420,8 @@ class PersonasScreen(BaseAppScreen):
             if needle
             else list(records)
         )
-        if self._named_list_sort_explicit:
-            visible = self._sort_named_records(visible, self.state.sort_key)
+        if self._named_list_sort_explicit and response.get("sorted_by") != fence.sort_key:
+            visible = self._sort_named_records(visible, fence.sort_key)
         rows = tuple(self._dictionary_row(r) for r in visible)
         total = response.get("total", len(records))
         matched = response.get("matched", len(visible))
@@ -4429,6 +4431,7 @@ class PersonasScreen(BaseAppScreen):
         async with self._render_lock:
             if (
                 request_generation != self._dictionary_lore_request_generation
+                or not self._list_fence_is_current(fence)
                 or not self._library_render_snapshot_is_current(
                     expected_query=expected_query,
                     expected_mode=expected_mode,
@@ -4442,7 +4445,7 @@ class PersonasScreen(BaseAppScreen):
                 self._window_state.landing(fence)
                 self._update_purpose_line()
             library = self.query_one(PersonasLibraryPane)
-            library.set_sort_label(self.state.sort_key)
+            library.set_sort_label(fence.sort_key)
             with self._window_state.painting():
                 no_match = await library.update_rows(
                     rows,
@@ -4481,6 +4484,7 @@ class PersonasScreen(BaseAppScreen):
         offset = request.offset
         records = []
         last_count = 0
+        sort_kwargs = {"sort_key": fence.sort_key} if self._named_list_sort_explicit else {}
         try:
             while self._list_fence_is_current(fence):
                 response = await service.list_dictionaries(
@@ -4489,6 +4493,7 @@ class PersonasScreen(BaseAppScreen):
                     query=fence.query.strip(),
                     limit=PERSONAS_LIBRARY_PAGE_SIZE,
                     offset=offset,
+                    **sort_kwargs,
                 )
                 batch = response["dictionaries"]
                 records.extend(batch)

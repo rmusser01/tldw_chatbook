@@ -428,6 +428,7 @@ class LocalChatDictionaryService:
         limit: int = 1000,
         offset: int = 0,
         with_counts: bool = False,
+        sort_key: str | None = None,
     ) -> dict[str, Any]:
         """Read one name-ordered page, optionally with exact catalog counts."""
         db = self._require_db()
@@ -457,6 +458,7 @@ class LocalChatDictionaryService:
                     offset=max(0, offset),
                     include_disabled=include_inactive,
                     name_query=query,
+                    sort_key=sort_key,
                     raise_on_error=True,
                 )
                 if limit
@@ -477,7 +479,14 @@ class LocalChatDictionaryService:
                     "usage", {"conversation_count": conversation_count}
                 )
             dictionaries.append(normalized)
-        return {"dictionaries": dictionaries, "source": "local", **counts}
+        result: dict[str, Any] = {
+            "dictionaries": dictionaries,
+            "source": "local",
+            **counts,
+        }
+        if sort_key in cdl._DICTIONARY_SORT_CLAUSES:
+            result["sorted_by"] = sort_key
+        return result
 
     @_chat_sources.guarded
     def create_dictionary(self, request_data: Any) -> dict[str, Any]:

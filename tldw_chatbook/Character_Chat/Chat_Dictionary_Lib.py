@@ -1881,6 +1881,19 @@ def conversation_dictionary_ids(
     return ids
 
 
+_DICTIONARY_SORT_CLAUSES: Dict[str, str] = {
+    "name_asc": "tldw_dictionary_lower(COALESCE(name, '')), id",
+    "modified_desc": (
+        "COALESCE(NULLIF(last_modified, ''), created_at, '') DESC, "
+        "tldw_dictionary_lower(COALESCE(name, '')) DESC, id DESC"
+    ),
+    "created_desc": (
+        "COALESCE(NULLIF(created_at, ''), last_modified, '') DESC, "
+        "tldw_dictionary_lower(COALESCE(name, '')) DESC, id DESC"
+    ),
+}
+
+
 def list_chat_dictionaries(
     db: CharactersRAGDB,
     limit: int = 100,
@@ -1888,6 +1901,7 @@ def list_chat_dictionaries(
     include_disabled: bool = False,
     *,
     name_query: str = "",
+    sort_key: Optional[str] = None,
     raise_on_error: bool = False,
 ) -> List[Dict[str, Any]]:
     """
@@ -1923,7 +1937,8 @@ def list_chat_dictionaries(
         if name_query:
             query += " AND instr(tldw_dictionary_lower(name), ?) > 0"
             parameters.append(name_query.lower())
-        query += " ORDER BY name, id LIMIT ? OFFSET ?"
+        order_clause = _DICTIONARY_SORT_CLAUSES.get(sort_key or "", "name, id")
+        query += f" ORDER BY {order_clause} LIMIT ? OFFSET ?"
         cursor.execute(query, (*parameters, limit, offset))
 
         dictionaries = []
