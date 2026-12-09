@@ -900,9 +900,10 @@ class PersonasConversationsController:
         try:
             from collections.abc import Mapping as _Mapping
 
+            from ...app_services import read_app_config
             from ...Chat.console_roleplay_identity import normalize_chat_display_name
 
-            raw_config = getattr(self.screen.app_instance, "app_config", {}) or {}
+            raw_config = read_app_config(self.screen.app_instance) or {}
             chat_defaults = (
                 raw_config.get("chat_defaults", {})
                 if isinstance(raw_config, _Mapping)

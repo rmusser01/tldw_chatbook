@@ -17599,7 +17599,7 @@ class PersonasScreen(BaseAppScreen):
 
     def _is_library_list_focused(self) -> bool:
         """Return True when the Roleplay library list owns keyboard focus."""
-        focused = getattr(self.app, "focused", None)
+        focused = self.focused
         return focused is not None and (
             isinstance(focused, RoleplayItemList)
             or focused.id == "personas-library-rows"
