@@ -538,7 +538,10 @@ async def test_stop_popover_immediate_non_zero_offset_and_auto_dismiss_when_run_
         # When run ends and stop_available turns False, popover auto-dismisses & restores composer focus.
         _clear_fake_active_run(console)
         console._sync_console_control_bar()
-        await pilot.pause(0.05)
+        for _ in range(40):
+            if not popover.display:
+                break
+            await pilot.pause(0.05)
         assert popover.display is False
         assert css_host.focused is composer
 

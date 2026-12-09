@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from dataclasses import replace
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from textual.app import App
@@ -649,9 +650,11 @@ async def test_control_deck_tab_order_has_zero_container_stops_and_f6_reaches_5_
         sid = store.ensure_session().id
         store.add_pending_attachment(sid, _sample_attachment("tab-test.png", 500))
         console._sync_console_control_bar()
-        await pilot.pause(0.1)
-
         tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+        for _ in range(40):
+            if tray.display:
+                break
+            await pilot.pause(0.05)
         assert tray.display is True
         assert tray not in console.focus_chain
 
