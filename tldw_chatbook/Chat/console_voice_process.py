@@ -262,6 +262,7 @@ class ConsoleVoiceProcess:
         self._speech_model_lease = speech_model_lease
         self._speech_model_lease_held = None
         self._speech_model_leasing = False
+        self._speech_model_lease_task = None
         self._popen = popen
         self._tree_factory = tree_factory
         self._effects = effects
@@ -437,17 +438,23 @@ class ConsoleVoiceProcess:
             # Registered before leasing and busy while the lease is taken, so
             # a Backup drain in between waits for this session, not past it.
             resident_speech_models.register(self)
-            self._speech_model_leasing = True
-            try:
-                model_lease = await asyncio.to_thread(
-                    self._speech_model_lease, h["stt_provider"], h["stt_model"]
-                )
-                self._speech_model_lease_held = model_lease
-            except ManagedSpeechModelBusy:
-                # An installed pin that cannot be leased now: say so plainly.
-                raise VoicePreparationError("speech_model_busy") from None
-            finally:
-                self._speech_model_leasing = False
+
+            async def _acquire_speech_model_lease():
+                self._speech_model_leasing = True
+                try:
+                    lease = await asyncio.to_thread(
+                        self._speech_model_lease, h["stt_provider"], h["stt_model"]
+                    )
+                    self._speech_model_lease_held = lease
+                    return lease
+                except ManagedSpeechModelBusy:
+                    # An installed pin that cannot be leased now: say so plainly.
+                    raise VoicePreparationError("speech_model_busy") from None
+                finally:
+                    self._speech_model_leasing = False
+
+            self._speech_model_lease_task = self._own(_acquire_speech_model_lease())
+            model_lease = await asyncio.shield(self._speech_model_lease_task)
             if not current_start() or (
                 self._audio_lease is not None
                 and not self._audio_lease.authorizes(self.retire)
@@ -1228,6 +1235,10 @@ class ConsoleVoiceProcess:
 
     async def _close(self):
         await asyncio.sleep(0)
+        if self._speech_model_lease_task is not None:
+            await asyncio.gather(
+                asyncio.shield(self._speech_model_lease_task), return_exceptions=True
+            )
         if self._spawn_task is not None:
             await asyncio.gather(
                 asyncio.shield(self._spawn_task), return_exceptions=True

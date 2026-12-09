@@ -155,6 +155,7 @@ def test_chat_screen_os_launcher_is_callable_from_a_screen_instance(tmp_path, mo
     from unittest.mock import Mock
     from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
     import os
+    import shutil
     import subprocess
     import sys
 
@@ -162,10 +163,80 @@ def test_chat_screen_os_launcher_is_callable_from_a_screen_instance(tmp_path, mo
     if sys.platform == "win32":
         monkeypatch.setattr(os, "startfile", launch)
     else:
+        monkeypatch.setattr(shutil, "which", lambda cmd: f"/usr/bin/{cmd}")
         monkeypatch.setattr(subprocess, "Popen", launch)
     screen = object.__new__(ChatScreen)
     screen._open_video_with_os(tmp_path / "clip.mp4")
     launch.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_windows_external_ffplay_uses_controlled_audio_ownership(
+    tmp_path, monkeypatch
+):
+    import asyncio
+    from unittest.mock import Mock
+    from tldw_chatbook.Media_Playback import player_pipeline as pipeline
+    from tldw_chatbook.UI.Console_Modules import video
+
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"fixture")
+    app = _App()
+    app.push_screen = Mock()
+    opened = []
+    controller = _controller_with_video(app, opened.append, clip)
+
+    retired_prior = False
+
+    async def retire_prior():
+        nonlocal retired_prior
+        retired_prior = True
+        prior_lease.release()
+        return True
+
+    prior_lease = await app.audio_output.acquire("speaker", retire_prior)
+
+    class _FakeFfplayProc:
+        def __init__(self) -> None:
+            self.returncode = None
+            self.terminated = False
+            self._done: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+
+        def terminate(self) -> None:
+            self.terminated = True
+            self.returncode = 0
+            if not self._done.done():
+                self._done.set_result(0)
+
+        async def wait(self) -> int:
+            return await self._done
+
+    fake_proc = _FakeFfplayProc()
+
+    async def fake_open(path):
+        assert path == clip
+        return fake_proc
+
+    monkeypatch.setattr(video, "sys", SimpleNamespace(platform="win32"), raising=False)
+    monkeypatch.setattr(pipeline, "playback_tools_available", lambda: (True, ""))
+    monkeypatch.setattr(
+        pipeline, "probe_file", lambda _p: pipeline.PlayerProbe(64, 48, 1.0, True)
+    )
+    monkeypatch.setattr(pipeline, "open_external_ffplay", fake_open, raising=False)
+
+    await controller._play_console_video("m1")
+
+    assert retired_prior is True
+    assert app.audio_output._slot is not None
+    assert not fake_proc.terminated
+    assert any("ffplay" in message for message, _ in app.notifications)
+
+    # A subsequent audio owner retires and terminates the standalone ffplay process.
+    next_lease = await app.audio_output.acquire(
+        "next", lambda: asyncio.sleep(0, result=True)
+    )
+    assert fake_proc.terminated is True
+    next_lease.release()
 
 
 @pytest.mark.asyncio

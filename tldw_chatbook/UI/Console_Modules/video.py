@@ -153,6 +153,122 @@ async def _delegate_video(
             await run.retire()
 
 
+async def _start_external_ffplay(
+    app, ticket, path: Path, opener, current
+) -> Any | None:
+    """Launch standalone ffplay under app-owned controlled audio admission."""
+    from ..audio_output_admission import acquire_audio_output
+    from ...TTS.audio_output_ownership import OutputSuperseded
+    from ...TTS.audio_output_runs import PreparedOutputRun
+
+    if not current() or not ticket.promote():
+        return None
+
+    class ExternalFfplayRun(PreparedOutputRun):
+        def __init__(self) -> None:
+            super().__init__()
+            self.proc: Any | None = None
+            self._waiter: asyncio.Task[Any] | None = None
+
+        async def start(self, lease):
+            self._bind(lease)
+
+            async def launch():
+                if not self._authorized():
+                    return None
+                proc = await opener(path)
+                self.proc = proc
+                return proc
+
+            proc = await self._submit(launch)
+            if proc is not None:
+                wait_fn = getattr(proc, "wait", None)
+                if callable(wait_fn):
+                    maybe_wait = wait_fn()
+                    if inspect.isawaitable(maybe_wait):
+                        task = asyncio.create_task(maybe_wait)
+                        self._waiter = task
+
+                        def _on_exit(done: asyncio.Task[Any]) -> None:
+                            if not done.cancelled():
+                                done.exception()
+                            if self.proc is proc:
+                                self._begin_retirement()
+
+                        task.add_done_callback(_on_exit)
+            return proc
+
+        async def _close_native(self) -> bool:
+            proc = self.proc
+            if proc is None:
+                return True
+            waiter = self._waiter
+            returncode = getattr(proc, "returncode", None)
+            already_exited = isinstance(returncode, int) or (
+                waiter is not None and waiter.done()
+            )
+            if not already_exited:
+                terminate = getattr(proc, "terminate", None)
+                if callable(terminate):
+                    try:
+                        terminate()
+                    except OSError:
+                        pass
+                if waiter is None:
+                    wait_fn = getattr(proc, "wait", None)
+                    if callable(wait_fn):
+                        maybe_wait = wait_fn()
+                        if inspect.isawaitable(maybe_wait):
+                            waiter = asyncio.create_task(maybe_wait)
+                            self._waiter = waiter
+                if waiter is not None:
+                    try:
+                        await asyncio.wait_for(asyncio.shield(waiter), timeout=0.5)
+                    except TimeoutError:
+                        kill = getattr(proc, "kill", None)
+                        if callable(kill):
+                            try:
+                                kill()
+                            except OSError:
+                                pass
+                        try:
+                            await asyncio.wait_for(asyncio.shield(waiter), timeout=0.5)
+                        except TimeoutError:
+                            return False
+                    except Exception:
+                        return False
+            confirmed = (
+                isinstance(getattr(proc, "returncode", None), int)
+                or (waiter is not None and waiter.done())
+                or waiter is None
+            )
+            if confirmed:
+                self.proc = None
+                self._waiter = None
+            return confirmed
+
+    run = ExternalFfplayRun()
+    lease = await acquire_audio_output(
+        app, ticket, "Video player", run, current=current
+    )
+    if lease is None or not current() or not ticket.is_current():
+        if lease is not None:
+            await app.audio_output.stop(lease)
+        return None
+    try:
+        proc = await run.start(lease)
+    except OutputSuperseded:
+        await run.retire()
+        return None
+    except Exception:
+        await run.retire()
+        raise
+    if proc is None:
+        await run.retire()
+        return None
+    return proc
+
+
 class ConsoleVideoController:
     """Own generated-video state, publication, and orchestration.
 
@@ -1476,20 +1592,35 @@ class ConsoleVideoController:
         )
 
         tools_ok, guidance = playback_tools_available()
+        session_id = getattr(store, "active_session_id", None)
+
+        def current():
+            try:
+                snapshot = store.get_message(message_id)
+                return (
+                    not self._pending_video_artifacts_closed
+                    and getattr(store, "active_session_id", None) == session_id
+                    and self._video_storage_message_id(snapshot)
+                    == self._video_storage_message_id(message)
+                    and snapshot.video_metadata == meta
+                )
+            except KeyError:
+                return False
+
         prepared_probe = None
         if tools_ok and sys.platform == "win32":
             try:
                 prepared_probe = await asyncio.to_thread(probe_file, path)
                 if prepared_probe.has_audio:
                     # The in-app audio pipe requires POSIX descriptor inheritance.
-                    proc = await open_external_ffplay(path)
-                    wait_fn = getattr(proc, "wait", None)
-                    if callable(wait_fn):
-                        waiters = vars(self).setdefault("_external_ffplay_waiters", set())
-                        task = asyncio.create_task(wait_fn())
-                        waiters.add(task)
-                        task.add_done_callback(waiters.discard)
-                    self.app_instance.notify("Playing video with sound in ffplay.", severity="information")
+                    proc = await _start_external_ffplay(
+                        self.app_instance, ticket, path, open_external_ffplay, current
+                    )
+                    if proc is not None:
+                        self.app_instance.notify(
+                            "Playing video with sound in ffplay.",
+                            severity="information",
+                        )
                     return
             except (OSError, RuntimeError, ValueError):
                 tools_ok = False
@@ -1507,22 +1638,7 @@ class ConsoleVideoController:
             )
             return
         self.app_instance.notify(guidance, severity="information")
-        session_id = getattr(store, "active_session_id", None)
         try:
-
-            def current():
-                try:
-                    snapshot = store.get_message(message_id)
-                    return (
-                        not self._pending_video_artifacts_closed
-                        and getattr(store, "active_session_id", None) == session_id
-                        and self._video_storage_message_id(snapshot)
-                        == self._video_storage_message_id(message)
-                        and snapshot.video_metadata == meta
-                    )
-                except KeyError:
-                    return False
-
             await _delegate_video(
                 self.app_instance,
                 ticket,
