@@ -930,6 +930,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Widgets/project_skills_import_modal.py | _read_loose_skill_file_sync | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Widgets/settings_theme_editor.py | SettingsThemeEditor._write_export_file | dump | 1 | generic_boundary | caller-selected-external-theme-export |
 | tldw_chatbook/Widgets/settings_theme_editor.py | SettingsThemeEditor._write_toml | dump | 1 | unsupported | ui.themes phase8 raw source lifetime; runtime composition pending |
+| tldw_chatbook/Widgets/splash_screen.py | SplashScreen._read_profile_card | open | 1 | external_input | read-only custom TOML splash card under profile config splash_cards/, never written (PR #4002) |
 | tldw_chatbook/Workspaces/change_retention.py | prune_change_history | mkdir | 2 | qualified | workspaces.change_tracking |
 | tldw_chatbook/Workspaces/change_tracking.py | ShadowRepo._locked._Lock.__enter__ | mkdir | 2 | qualified | workspaces.change_tracking |
 | tldw_chatbook/Workspaces/change_tracking.py | ShadowRepo.ensure_initialized | mkdir | 3 | qualified | workspaces.change_tracking |
