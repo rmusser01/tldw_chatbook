@@ -560,8 +560,17 @@ class WorkflowsScreen(BaseAppScreen):
             self._error = "Unable to load the library page. Change the search or reopen Workflows to retry."
             self._show_status()
 
+    def _panes_mounted(self):
+        # TASK-46101: on first entry `_initialize_authoring` sets `controller`
+        # before `recompose()` mounts `#workflow-panes`. A resize callback or
+        # an F6 landing in between must not query the panes; the layout
+        # `_load_authoring_after_mount` schedules after the recompose runs.
+        return bool(self.query("#workflow-panes"))
+
     def _layout_panes(self):
         if not self._controls_live() or self.controller is None:
+            return
+        if not self._panes_mounted():
             return
         self.set_class(self.size.height < 30, "workflow-short")
         visible = visible_pane_ids(self.query_one("#workflow-panes").content_size.width)
@@ -583,7 +592,7 @@ class WorkflowsScreen(BaseAppScreen):
 
     def action_focus_next_workbench_pane(self):
         """Delegate consumed by the existing app-global F6; no local binding."""
-        if not self.controller:
+        if not self.controller or not self._panes_mounted():
             return
         visible = visible_pane_ids(self.query_one("#workflow-panes").content_size.width)
         preferred = {

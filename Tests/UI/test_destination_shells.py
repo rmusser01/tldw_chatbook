@@ -2526,6 +2526,9 @@ async def test_workflows_existing_approval_is_followed_in_console_without_run_co
 
     async with host.run_test(size=(180, 45)) as pilot:
         screen = _active_destination_screen(host)
+        # TASK-46101: first entry composes a placeholder (with its own Console
+        # context) and recomposes once authoring opens; read the second tree.
+        await _wait_for_selector(screen, pilot, "#workflow-panes", timeout=30.0)
         await _wait_for_visible_text(screen, pilot, "Publish newsletter")
         visible_text = _visible_text(screen)
         launch_button = screen.query_one("#workflows-launch-in-console", Button)
