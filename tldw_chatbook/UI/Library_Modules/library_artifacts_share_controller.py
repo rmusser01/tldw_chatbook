@@ -36,10 +36,23 @@ class _ShareStrip(Horizontal):
             classes="status-label",
             markup=False,
         )
+        # Every destination action explains its outcome (TASK-532); these two
+        # shipped without one (TASK-46101).
         yield Button(
-            "Manage", id="library-artifacts-share-manage", classes="action-button"
+            "Manage",
+            id="library-artifacts-share-manage",
+            classes="action-button",
+            tooltip=(
+                "Open the share dialog. Starting a new share there replaces "
+                "the current one."
+            ),
         )
-        yield Button("Stop", id="library-artifacts-share-stop", classes="action-button")
+        yield Button(
+            "Stop",
+            id="library-artifacts-share-stop",
+            classes="action-button",
+            tooltip="Stop sharing. The share's URLs stop serving its Chatbooks.",
+        )
 
     def on_mount(self) -> None:
         self.owner.refresh_status()
