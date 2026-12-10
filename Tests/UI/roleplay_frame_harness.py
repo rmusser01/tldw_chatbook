@@ -336,6 +336,29 @@ async def wait_until(
     raise AssertionError(f"timed out after {timeout}s waiting for {what or predicate}")
 
 
+def laid_out(screen: Screen, selector: str) -> bool:
+    """Whether ``selector`` on ``screen`` is displayed and has a region.
+
+    A pushed modal is the active screen, and its widgets are in the DOM,
+    before its first layout gives them a region. ``pilot.click`` aims at the
+    region it reads when called, and a paint read of an unlaid region is
+    empty, so wait for this, not for the widget to exist, before clicking or
+    reading a modal the test just opened (lessons-textual, Roleplay frame
+    B3's leave guard: 4 of 180 runs under load). The same check as
+    ``Tests/UI/test_roleplay_item_list_keys_app.py``'s ``_laid_out``
+    (TASK-33910.65).
+
+    Args:
+        screen: The screen to query (the modal itself, for a modal's widget).
+        selector: The widget's CSS selector.
+
+    Returns:
+        True once the first match is displayed with a non-empty region.
+    """
+    found = screen.query(selector)
+    return bool(found) and bool(found.first().display) and bool(found.first().region)
+
+
 def _first_list_item_present(app) -> bool:
     """Roleplay is up once its list shows a row, or its empty, no-match or recovery line."""
     screen = app.screen
