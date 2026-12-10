@@ -2316,6 +2316,7 @@ async def test_the_focus_steal_check_reads_roleplays_focus_under_a_modal(
         await pilot.pause()
         expected = own if blocked else screen.query_one(RoleplayItemList)
         assert screen.focused is expected, screen.focused
+        assert pilot.app.focused is modal.query_one(modal_id)
 
 
 # ---- B3 follow-up TASK-33910.55: the guard's Save and continue reads Ctrl+S's table ----
