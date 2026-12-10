@@ -97,6 +97,7 @@ FAST_LANE_TARGETS = (
     # The two MCP workbench files left for pr-fast-lane-mcp-workbench (TASK-38716,
     # owner decision 2026-11-28): they were 31% of this lane's test time.
     "Tests/Widgets/test_detach_safe_text_area.py",
+    # TASK-45810 (PR #4062): the approval card's prune-safe decision Select.
     "Tests/Widgets/test_prune_safe_select.py",
     "Tests/Web_Server/test_served_tab_isolation.py",
     "Tests/STT/test_parakeet_diagnostics.py",
