@@ -271,10 +271,9 @@ def validate_payload(payload: object) -> dict[str, object]:
     operation = payload.get("operation")
     if type(operation) is not str or operation not in OPERATIONS:
         raise ProtocolError()
+    base = {"version", "operation"}
     if SEQUENCE_FIELD in payload:
-        # The shared helper's channel is reused, so each ``prepare`` there
-        # carries a number its reply must repeat. Everything else about the
-        # frame is checked exactly as a frame without it.
+        # A shared prepare request and its reply carry the same sequence number.
         sequence = payload[SEQUENCE_FIELD]
         if (
             operation != "prepare"
@@ -282,11 +281,7 @@ def validate_payload(payload: object) -> dict[str, object]:
             or not 0 <= sequence <= MAX_SEQUENCE
         ):
             raise ProtocolError()
-        validate_payload(
-            {key: value for key, value in payload.items() if key != SEQUENCE_FIELD}
-        )
-        return payload
-    base = {"version", "operation"}
+        base.add(SEQUENCE_FIELD)
     if "status" not in payload:
         if operation in {"prepare", "pin_source", "tts_exact_current"}:
             if set(payload) != base | {
