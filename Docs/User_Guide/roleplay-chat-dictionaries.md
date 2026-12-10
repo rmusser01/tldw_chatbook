@@ -436,7 +436,7 @@ order (Enter and Escape, the **Now** keys, then **Find and move**); F1's
 | Key | Action |
 |---|---|
 | Enter | What the footer's **enter** names: open the highlighted item (the list), go to the list (the search box), switch kind (a kind chip), or press the focused button |
-| Escape | One step back, never off the screen: leave a field (in the character or persona editor, for its **Cancel**; a search that matches nothing is cleared first), close a chat transcript, cancel an open editor, go from the centre pane or Inspector to the list; on the list, clear the search and tag, then the marks, then go to the kind strip |
+| Escape | One step back, never off the screen: close an open menu, cancel a **Resume chat** that is still opening, leave a field (in the character or persona editor, for its **Cancel**; a search that matches nothing is cleared first), close a chat transcript, cancel an open editor, go from the centre pane or Inspector to the list; on the list, clear the search and tag, then the marks, then go to the kind strip |
 | m | Mark or unmark the highlighted item (the list) |
 | s | Cycle the sort (the list; Characters and Personas) |
 | Space | Turn the highlighted lore book or dictionary on or off (the list) |

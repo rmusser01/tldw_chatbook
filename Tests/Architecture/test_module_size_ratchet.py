@@ -848,7 +848,10 @@ _BUDGETS: dict[str, int] = {
     # B, the footer's escaped Enter label and F1's plain one, Clear's Enter
     # verb, save_buttons kept out of the hash, the F6 guide text and comment
     # corrections: +14 (1,949 -> 1,963).
-    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1963,
+    # owner decision (expand limits, never contort code), TASK-33910.63,
+    # 2026-12-10: F1's Escape note and the guide's Escape row name rungs 1
+    # and 2 (close menu, cancel an opening chat): +3 (1,963 -> 1,966).
+    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1966,
     # Roleplay frame B2a (TASK-33910.3): recipient ceiling (spec 5.4 item 4,
     # 5.10) for the items list that replaced the ListView and its pager,
     # pinned at its measured size (727 on dev -> 1,223; owner decision
