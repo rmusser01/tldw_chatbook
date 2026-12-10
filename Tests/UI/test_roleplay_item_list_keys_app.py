@@ -997,6 +997,69 @@ async def test_the_footer_drops_esc_cancel_once_a_resume_is_cancelled(
         assert pilot.app.screen is screen
 
 
+async def _activate_until_cancelled(_app, request, cancellation, _phase_changed):
+    """A Console activation that stays opening until Escape's rung 2 cancels it."""
+    from tldw_chatbook.Chat.console_conversation_activation import (
+        ConsoleActivationResultKind,
+        ConsoleConversationActivationResult,
+    )
+
+    await cancellation.wait()
+    return ConsoleConversationActivationResult(
+        ConsoleActivationResultKind.CANCELLED_PRECOMMIT, request.target, False
+    )
+
+
+@pytest.mark.parametrize("path", ["typed activation", "navigation fallback"])
+async def test_resume_chat_disabling_itself_hands_focus_to_the_transcript(
+    mock_app_instance, volume_348, monkeypatch, path
+):
+    """TASK-33910.60: Enter on Resume chat disables the button as the resume
+    begins, and Textual's reset of a disabled focused button handed focus to
+    the next control, "Send transcript to Console draft", whose Enter leaves
+    Roleplay. Live on dev and on B3; this change fixes it: focus lands on the
+    transcript, the work pane's F6 stop, and a second Enter stays put. The
+    real app takes the typed activation; the navigation fallback serves an
+    app without one (both disable the button)."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        if path == "typed activation":
+            # The controller looks the method up on the app's class.
+            monkeypatch.setattr(
+                type(screen.app_instance),
+                "activate_character_conversation_from_roleplay",
+                _activate_until_cancelled,
+                raising=False,
+            )
+        await _open_isolde_transcript(pilot, screen, volume_348)
+        resume = screen.query_one("#personas-conversation-resume", Button)
+        transcript = screen.query_one("#personas-transcript-scroll")
+        staged: list[bool] = []
+        monkeypatch.setattr(
+            screen.conversations, "continue_in_console", lambda: staged.append(True)
+        )
+        screen.set_focus(resume)
+        await pilot.pause()
+        await pilot.press("enter")
+        await wait_until(pilot, lambda: resume.disabled, what="Resume chat disabled")
+        await pilot.pause()
+        focused = screen.focused
+        assert focused is transcript, focused
+        assert not frame_state.leaves_screen(focused.id, focused.classes), focused
+        await pilot.press("enter")
+        await pilot.pause()
+        assert staged == [], "Enter sent the transcript to the Console draft"
+        assert pilot.app.screen is screen
+        if path == "typed activation":
+            assert screen.conversations.cancel_resume()
+            await wait_until(
+                pilot, lambda: not screen.conversations.resume_opening, what="cancelled"
+            )
+        await settle(pilot)
+
+
 async def test_f6_into_the_items_pane_lands_on_the_list(mock_app_instance, volume_348):
     """Spec 4.4 (R12): F6 into the items pane lands on the list at its
     cursor, where the list verbs and the kind keys work, not on the search
