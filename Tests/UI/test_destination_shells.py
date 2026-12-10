@@ -3839,7 +3839,26 @@ async def test_models_shell_keeps_external_paths_inside_the_dedicated_edit_view(
     async with app.run_test(size=(100, 32)) as pilot:
         screen = LLMScreen(app)
         await app.push_screen(screen)
+        # TASK-46101: since fdddcd2058 each view's body mounts on its first
+        # selection, so External never mounted on its own. Mount every body,
+        # as this test saw them when written (and as
+        # test_llm_screen_lab_adoption's fixture does), so "exactly one path
+        # node" still spans every view.
+        await _wait_for_selector(screen, pilot, "LLMManagementWindow", timeout=30.0)
+        window = screen.query_one(LLMManagementWindow)
+        await _wait_until(
+            pilot,
+            lambda: all(
+                window.query(f"#{view_id}") for view_id in window.view_mapping.values()
+            ),
+            "every Models view pane",
+            seconds=30.0,
+        )
+        for view_name in window.view_mapping:
+            if view_name != "llama-cpp":
+                await window._mount_deferred_views(view_name)
         await _wait_for_selector(screen, pilot, "#external-models-view", timeout=30.0)
+        await pilot.pause()
         external = screen.query_one(ExternalModelView)
         path_nodes = [
             node
