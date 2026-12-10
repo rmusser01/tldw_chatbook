@@ -770,7 +770,15 @@ _BUDGETS: dict[str, int] = {
     # +2 (17,608 -> 17,610).
     # 2026-12-09, rebased onto dev with PR #3913 (+113 dictionary paging):
     # 17,610 + 113 -> 17,723 (exact measurement).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17723,
+    # B3's focus and guard follow-ups: owner decision (expand limits, never
+    # contort code), TASK-33910.54/.55/.57/.61/.64, 2026-12-10. .61, the
+    # focus-steal check reads Roleplay's own focus (its docstring): +2; .64,
+    # the unsaved report reads the shared visual identity: +1; .55, the
+    # guard's save worker reads SAVE_REGIONS through _shown_save_buttons: -4;
+    # .54, typing ends the stray Ctrl+S chip (_end_stray_save_chip,
+    # on_input_changed): +12; .57, the header paint re-lands focus off the
+    # hidden blocked chip: +3 (17,723 -> 17,737, exact measurement).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17737,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
