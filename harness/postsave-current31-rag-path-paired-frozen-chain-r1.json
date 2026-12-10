@@ -1,0 +1,23 @@
+{
+  "baseline_head": "1ebb37bc14ad118f637f6237bb2ca33ae2e0474c",
+  "candidate_head": "472ba6d8077474391561f3df4764c63e758243ca",
+  "frozen_helpers": {
+    "benchmark-baseline-python.json": "df2265b7c99a4ec5da51245321a3c1360e77798b6df222bc7315ff163a95a308",
+    "expected-send.json": "ef49395782e6a408b8a2450180ba655c6f14b8ce2855a703cdcde274e43587bb",
+    "fixture_environment.py": "19da2f2d27b5ae6e9933a6bb587d8564af596e75ccca318e85ce63dced3a4975",
+    "postsave-current31-config-guard-r4.py": "3bfda94a213ef7dae0bc72fa38822e03a3eeae5e38609639e1dd545d322b9567",
+    "postsave-current31-config-reference-r4.json": "397e4b3fa1f36216a662947012a7fb713e67f18d52a6d06788cafcce0d2c7a8d",
+    "postsave-current31-rag-path-host-watch-r1.py": "cfba1e207715423b584bb70a8e1f41a4f6b5581cba7ab1c5287efa83a9b2cef3",
+    "postsave-current31-rag-path-python-prelaunch-r1.json": "22302d5ad12123ac6ca49c809562e8b82aee73ea892d5f98ffb599b77ed39f5f",
+    "postsave-current31-rag-path-qualify-pairs-r1.py": "43704e21abfbb6e379772c9dd452dbd394161de82bd8c7ab573e3648ac05e655",
+    "postsave-current31-rag-path-quiet-host-r1.py": "8db935b76dc7e8f035f3723b85ad80eb954f2f1a6fcc4c242ca7b7cb2b65497f",
+    "pr3023-cdp-driver-preparation-r3.py": "26f307e0c408d860cb5215851b0b86703969eb8287068f6b682c0eed8aa4979e",
+    "pr3023-current-live-http-r2/sitecustomize.py": "242ec678487832bd991c7080406473c5dfefdab00dcab1cb0d7dbbc9fa11fc1f",
+    "pr3023-current-live-launch-r2.py": "b30cc93e757927ec33151ec0cefcc81e36a8ddef5ef287fec8f0dd87d2327b94",
+    "pr3023-matched-profile-preparation-r1.py": "860a4465bd70981bfb090e8a0b6b7bc0bcb0007e517b5673545c191d1a8c6fd0",
+    "pr3023-postsave-current31-rag-path-firstsend-live-audit-r1.py": "2ed2ee749526f70ec7c0b5c8fc43e5ab0492e50b303b941ddafc0cdfa9e3a1f4",
+    "pr3023-postsave-current31-rag-path-firstsend-live-launch-r1.py": "3dcde6da6bbbb0a4ad70397c68c7f6eb8bf9e248ac3088c9acd72a49f8af3cc1",
+    "pr3023-postsave-current31-rag-path-firstsend-measure-r1.py": "ffd6f5b720005fc8e9b48d7380b3c69f0ec57d5a59ee7b7977e2e4718049f34c"
+  },
+  "packet": "paired-postsave-current31-rag-path-firstsend-r1"
+}
