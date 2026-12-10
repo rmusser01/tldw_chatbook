@@ -547,10 +547,11 @@ async def test_dispose_retires_agent_runs_after_a_cancelled_progress_intakes_rea
 ):
     """TASK-45341: disposal cancels a progress intake inside its AgentRuns read.
 
-    The intake's read is held on its worker thread. It is released 0.1 s after
-    the intake's cancel if the intake still waits for it, else only after
-    AgentRuns retirement has been tried; so an intake that disposal neither
-    cancels nor joins makes it refuse the retirement, every run.
+    The intake's read is held on its worker thread. It is released only once
+    disposal's drain is waiting on the intake task and the intake has been
+    cancelled; otherwise only at the retirement fence, where the intake is then
+    still registered. So an intake that disposal neither cancels nor joins in
+    its drain makes it refuse the retirement, every run.
     """
     from tldw_chatbook.Agents.fleet_messages import MessageIdentity
     from tldw_chatbook.Chat import console_activity_receipts
@@ -600,7 +601,7 @@ async def test_dispose_retires_agent_runs_after_a_cancelled_progress_intakes_rea
         "worker",
     )
     wake.on_progress_enqueued("progress-owner", "message-1", identity)
-    watcher = intake = None
+    intake, helpers = None, []
     try:
         assert await asyncio.to_thread(entered.wait, 5)
         (intake,) = (
@@ -609,20 +610,34 @@ async def test_dispose_retires_agent_runs_after_a_cancelled_progress_intakes_rea
             if getattr(task.get_coro(), "__name__", "") == "_intake_progress"
         )
 
-        async def release_once_the_cancelled_intake_waits():
-            assert await _settle(lambda: intake.cancelling() or intake.done())
-            await asyncio.sleep(0.1)
-            if not intake.done():
+        bounded_wait = runtime._bounded_wait
+
+        async def release_once_cancelled():
+            if await _settle(lambda: intake.cancelling() > 0):
                 release.set()
 
-        watcher = asyncio.create_task(release_once_the_cancelled_intake_waits())
+        async def drain_then_release(tasks, *, timeout_seconds):
+            if intake in tasks and not helpers:
+                # The drain joins the intake: once it is cancelled, its read may end.
+                helpers.append(asyncio.create_task(release_once_cancelled()))
+            return await bounded_wait(tasks, timeout_seconds=timeout_seconds)
+
+        close_agent_runs = wake.close_agent_runs
+
+        def close_then_release():
+            close_agent_runs()
+            release.set()  # Not joined: the check that follows still sees it.
+
+        monkeypatch.setattr(runtime, "_bounded_wait", drain_then_release)
+        monkeypatch.setattr(wake, "close_agent_runs", close_then_release)
         await runtime.dispose()
         assert read_running_at_retire == [False]
         assert intake.done()
     finally:
         release.set()
         await asyncio.gather(
-            *(task for task in (watcher, intake) if task is not None),
+            *helpers,
+            *(task for task in (intake,) if task is not None),
             return_exceptions=True,
         )
         assert await asyncio.to_thread(returned.wait, 10)
