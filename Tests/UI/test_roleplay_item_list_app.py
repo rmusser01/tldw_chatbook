@@ -34,6 +34,7 @@ from Tests.UI.roleplay_frame_harness import (
     also_in_targets,
     highlighted_item_id,
     item_at,
+    laid_out,
     list_state,
     no_match_lines,
     open_styled_roleplay,
@@ -744,11 +745,13 @@ async def test_bulk_delete_names_five_and_the_rest_and_deletes_only_the_marked(
         # Rung 0: Escape is the modal's safe negative; focus goes back to its opener.
         assert pilot.app.focused is screen.query_one("#personas-library-marks-delete")
         assert await pilot.click("#personas-library-marks-delete")
+        # Laid out, not just present: a click before the modal's first layout
+        # aims at an empty region and misses (lessons-textual, TASK-33910.65).
         await wait_until(
             pilot,
             lambda: (
                 isinstance(pilot.app.screen, ConfirmationDialog)
-                and bool(pilot.app.screen.query("#confirm-button"))
+                and laid_out(pilot.app.screen, "#confirm-button")
             ),
             what="the delete modal again",
         )
@@ -5447,15 +5450,19 @@ async def test_also_in_goes_through_the_guard_and_stay_owes_nothing(
         await _search_settled(pilot, screen, "kepler")
         await _targets(pilot, screen, ("Lore books 1 ›",))
         assert await pilot.click("#personas-library-also-in-lore")
+        # Laid out, not just present (lessons-textual, TASK-33910.65), and the
+        # guard gone before the checks: each check also holds while the guard
+        # is still up, so a missed click passed here before.
         await wait_until(
             pilot,
             lambda: (
                 isinstance(pilot.app.screen, UnsavedChangesDialog)
-                and bool(pilot.app.screen.query("#cancel-button"))
+                and laid_out(pilot.app.screen, "#cancel-button")
             ),
             what="the unsaved guard",
         )
-        await pilot.click("#cancel-button")
+        assert await pilot.click("#cancel-button")  # Keep Open: Stay
+        await wait_until(pilot, lambda: pilot.app.screen is screen, what="Stay")
         await settle(pilot)
         assert screen.state.active_mode == "characters"
         assert screen.state.search_query == "kepler"
