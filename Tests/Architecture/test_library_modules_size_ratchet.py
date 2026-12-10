@@ -1294,7 +1294,10 @@ _BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] =
 # and the share controller's `_active` read `is_attached` on its own line
 # before `app.screen`: 1063 -> 1065 and 339 -> 340 (measured).
 _BUDGETS["tldw_chatbook/UI/Library_Modules/library_artifacts_controller.py"] = 1065
-_BUDGETS["tldw_chatbook/UI/Library_Modules/library_artifacts_share_controller.py"] = 340
+# owner decision (expand limits, never contort code), TASK-46101, 2026-12-10:
+# the share strip's Manage and Stop buttons gain outcome tooltips (TASK-532):
+# 340 -> 353 (+13, measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_artifacts_share_controller.py"] = 353
 
 # 2026-09-25, TASK-32954 (ruling R14): initial exact pin for the built-in
 # skills cluster (read-only preview, Customize, Enabled switch, review-link

@@ -719,27 +719,39 @@ class SchedulesWorkbench(BaseAppScreen):
                     # -- one of the four buttons always carries
                     # variant="primary" for "current", the same
                     # idiom `SyncStatusWidget`'s owner toggle uses.
+                    # TASK-46101: each chip names what it shows and its
+                    # key, as the cycle button below does (TASK-532).
                     with Horizontal(id="scheduling-queue-chips"):
                         yield Button(
                             "All",
                             id="scheduling-chip-all",
                             variant="primary",
                             classes="scheduling-queue-chip",
+                            tooltip=(
+                                "Show active and paused schedules; completed "
+                                "ones stay under Completed (1)."
+                            ),
                         )
                         yield Button(
                             "Active",
                             id="scheduling-chip-active",
                             classes="scheduling-queue-chip",
+                            tooltip="Show schedules still armed to run (2).",
                         )
                         yield Button(
                             "Paused",
                             id="scheduling-chip-paused",
                             classes="scheduling-queue-chip",
+                            tooltip="Show disabled or paused schedules (3).",
                         )
                         yield Button(
                             "Completed",
                             id="scheduling-chip-completed",
                             classes="scheduling-queue-chip",
+                            tooltip=(
+                                "Show fired one-time reminders and archived "
+                                "automations (4)."
+                            ),
                         )
                         # redesign PR-4, task 6 (spec §11): below the
                         # 84-column threshold the four chips above

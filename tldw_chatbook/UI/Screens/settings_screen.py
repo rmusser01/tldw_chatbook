@@ -18883,6 +18883,37 @@ class SettingsScreen(BaseAppScreen):
             return "Prepare Notes organization", True
         return "Run manual sync", status in ("ready", "empty")
 
+    def _manual_sync_run_tooltip(self, label: str, available: bool) -> str:
+        """Say what the manual-sync action does, or why it is unavailable.
+
+        TASK-46101: 409fdb98b4 made the label dynamic and dropped the
+        button's outcome tooltip, which every destination action carries
+        (TASK-532). The reason row is runtime text, so it is escaped
+        (TASK-1513).
+
+        Args:
+            label: The label `_manual_sync_action` returned.
+            available: Whether the action can run now.
+
+        Returns:
+            The tooltip for ``#settings-manual-sync-run``.
+        """
+        if available:
+            if label == "Prepare Notes organization":
+                return (
+                    "Set up Notes organization with this server and check "
+                    "for adoption conflicts, after you confirm."
+                )
+            return (
+                "Apply the previewed Notes/Chat changes to the server, "
+                "after you confirm."
+            )
+        rows = dict(self.manual_sync_rows)
+        reason = rows.get("Manual sync preview", rows.get("Manual sync result"))
+        if reason:
+            return escape_markup(reason)
+        return "Available once the manual sync preview is ready."
+
     def _compose_manual_sync_rows(self) -> ComposeResult:
         """Yield the manual-sync detail rows (task-15475's own region)."""
         for label, value in self.manual_sync_rows:
@@ -18961,12 +18992,7 @@ class SettingsScreen(BaseAppScreen):
         else:
             action_button.label = label
             action_button.disabled = not available
-            rows = dict(self.manual_sync_rows)
-            action_button.tooltip = (
-                None
-                if available
-                else rows.get("Manual sync preview", rows.get("Manual sync result"))
-            )
+            action_button.tooltip = self._manual_sync_run_tooltip(label, available)
         presentation = self._settings_overview_presentation()
         for row in presentation.advanced_rows:
             self._set_static_text(
@@ -19084,6 +19110,9 @@ class SettingsScreen(BaseAppScreen):
                                 label,
                                 id="settings-manual-sync-run",
                                 disabled=not available,
+                                tooltip=self._manual_sync_run_tooltip(
+                                    label, available
+                                ),
                             )
             with Collapsible(
                 title="Advanced / Diagnostics",
@@ -24001,10 +24030,12 @@ class SettingsScreen(BaseAppScreen):
                 id="settings-title",
                 classes="ds-destination-header",
             )
+            # TASK-46101: both shell buttons explain their outcome (TASK-532).
             yield Button(
                 "Plugins — installation and marketplaces",
                 id="settings-open-plugins",
                 classes="form-button",
+                tooltip="Open the Plugins screen (F8).",
             )
             with DestinationModeStrip(
                 id="settings-category-strip", classes="destination-mode-strip"
@@ -24024,6 +24055,7 @@ class SettingsScreen(BaseAppScreen):
                 id="settings-single-pane-back",
                 classes="form-button",
                 compact=True,
+                tooltip="Show the category list, with the open category's row focused.",
             )
             back.display = single and not self._single_pane_list_open
             yield back

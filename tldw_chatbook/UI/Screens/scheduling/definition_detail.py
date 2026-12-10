@@ -107,6 +107,8 @@ from .forms.reminder_form import (
     timezone_options,
 )
 from .task_detail import (
+    _RUNS_ON_CANCEL_TOOLTIP,
+    _RUNS_ON_RETRY_TOOLTIP,
     _TRANSFER_STATE_ROW_LABELS,
     _format_timezone,
     definition_cron_expression,
@@ -144,6 +146,8 @@ _SOURCES_APPLY_ID = "scheduling-automation-detail-sources-apply"
 _RUNS_ON_EDITOR_ID = "scheduling-automation-detail-runs-on-editor"
 _RUNS_ON_CANCEL_ID = "scheduling-automation-detail-runs-on-cancel"
 _RUNS_ON_RETRY_ID = "scheduling-automation-detail-runs-on-retry"
+_PAUSE_TOOLTIP = "Pause this automation."
+_DUPLICATE_TOOLTIP = "Duplicate this automation as a new local definition."
 _SOURCES_CHECKBOX_IDS: dict[str, str] = {
     value: f"scheduling-automation-detail-sources-{value}"
     for _label, value in _SCOPE_SOURCE_CHECKBOXES
@@ -652,11 +656,14 @@ class DefinitionDetail(Vertical):
             # RESULTS`'s comment); the label/tooltip are set by
             # `_refresh_lifecycle_button`, called from `set_definition`.
             with Horizontal(id="scheduling-automation-detail-lifecycle"):
+                # TASK-46101: composed with the tooltip its "Pause" label
+                # has, so it is never bare before the first paint (TASK-532).
                 self._pause_resume_button = Button(
                     "Pause",
                     id="scheduling-automation-pause-resume",
                     variant="warning",
                     classes="detail-lifecycle-button",
+                    tooltip=_PAUSE_TOOLTIP,
                 )
                 yield self._pause_resume_button
                 # redesign PR-4, task 3: the retired Automations-tab `r`
@@ -670,6 +677,10 @@ class DefinitionDetail(Vertical):
                     id="scheduling-automation-run-now",
                     variant="primary",
                     classes="detail-lifecycle-button",
+                    tooltip=(
+                        "Run this automation now, on its owner, without "
+                        "waiting for its schedule."
+                    ),
                 )
                 yield self._run_now_button
             # task-31823: spec §5's kebab list (Run now · Duplicate ·
@@ -689,6 +700,7 @@ class DefinitionDetail(Vertical):
                     "Duplicate",
                     id="scheduling-automation-duplicate",
                     classes="detail-secondary-action-button",
+                    tooltip=_DUPLICATE_TOOLTIP,
                 )
                 yield self._duplicate_button
                 yield Button(
@@ -759,10 +771,18 @@ class DefinitionDetail(Vertical):
             # (`.display`-toggled) rather than `begin_edit`-mounted into
             # the row itself.
             self._runs_on_cancel_button = Button(
-                "Cancel transfer", id=_RUNS_ON_CANCEL_ID, variant="warning", classes="detail-owner-action-button"
+                "Cancel transfer",
+                id=_RUNS_ON_CANCEL_ID,
+                variant="warning",
+                classes="detail-owner-action-button",
+                tooltip=_RUNS_ON_CANCEL_TOOLTIP,
             )
             self._runs_on_retry_button = Button(
-                "Retry transfer", id=_RUNS_ON_RETRY_ID, variant="warning", classes="detail-owner-action-button"
+                "Retry transfer",
+                id=_RUNS_ON_RETRY_ID,
+                variant="warning",
+                classes="detail-owner-action-button",
+                tooltip=_RUNS_ON_RETRY_TOOLTIP,
             )
             runs_on_actions = Horizontal(
                 self._runs_on_cancel_button,
@@ -1749,7 +1769,7 @@ class DefinitionDetail(Vertical):
         lifecycle = str(self._definition.get("lifecycle") or "configured")
         if lifecycle == "configured":
             button.label = "Pause"
-            default_tooltip = "Pause this automation."
+            default_tooltip = _PAUSE_TOOLTIP
         else:
             button.label = "Resume"
             default_tooltip = "Resume this automation."
@@ -1770,7 +1790,7 @@ class DefinitionDetail(Vertical):
             return
         reason = self._lifecycle_lock_reason or self._family_note
         button.disabled = reason is not None
-        button.tooltip = reason or "Duplicate this automation as a new local definition."
+        button.tooltip = reason or _DUPLICATE_TOOLTIP
 
     def _request_duplicate(self) -> None:
         """`Duplicate` button pressed (task-31823)."""
