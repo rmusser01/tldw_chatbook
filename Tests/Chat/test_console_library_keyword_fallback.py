@@ -276,6 +276,117 @@ async def test_without_the_opt_in_the_real_notes_seam_stays_blocked(
     assert not result.results
 
 
+#: A longer body, so the matched passage is visibly an excerpt of it.
+_FACT_BODY = (
+    "Shift handover, week 49. The boiler was serviced on Tuesday. "
+    "The lighthouse code word is TANGERINE-47. Keep it off the radio."
+)
+
+
+@pytest.fixture
+def real_media_and_conversations(tmp_path):
+    """A real media seam and a real conversations database (rebase onto dev 2fc70869d4).
+
+    The media seam is ``MediaReadingScopeService`` over
+    ``LocalMediaReadingService`` over a real ``MediaDatabase``, as
+    Tests/Library/test_library_local_rag_search_service.py's ``real_fts_app``
+    builds it. Each store holds the fact inside a longer body, plus one row
+    that shares no word with the query.
+
+    Yields:
+        ``(service, media_id, conversation_id)``.
+    """
+    from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+    from tldw_chatbook.Media.local_media_reading_service import (
+        LocalMediaReadingService,
+    )
+    from tldw_chatbook.Media.media_reading_scope_service import (
+        MediaReadingScopeService,
+    )
+
+    media_db = MediaDatabase(tmp_path / "keyword_media.db", client_id="g13-media")
+    media_id, _uuid, _message = media_db.add_media_with_keywords(
+        title="Handover notes", media_type="document", content=_FACT_BODY
+    )
+    media_db.add_media_with_keywords(
+        title="Harbor",
+        media_type="document",
+        content="The harbor gate passphrase is MARIGOLD-93.",
+    )
+    conversations = CharactersRAGDB(":memory:", client_id="g13-conversations")
+    conversation_id = conversations.add_conversation({"title": "Handover chat"})
+    conversations.add_message(
+        {
+            "conversation_id": conversation_id,
+            "sender": "assistant",
+            "content": _FACT_BODY,
+            "timestamp": "2026-01-01T00:00:00Z",
+        }
+    )
+    app = SimpleNamespace(
+        media_reading_scope_service=MediaReadingScopeService(
+            LocalMediaReadingService(media_db), None
+        ),
+        chachanotes_db=conversations,
+    )
+    try:
+        yield LibraryLocalRagSearchService.from_app(app), str(media_id), conversation_id
+    finally:
+        media_db.close_connection()
+        conversations.close_connection()
+
+
+@pytest.mark.asyncio
+async def test_the_fallback_sends_matched_excerpts_that_pass_the_evidence_checks(
+    monkeypatch, active_profile, real_media_and_conversations
+):
+    """Rebase onto dev 2fc70869d4. Since PR #3890 (e3ecc7cd31) a media or
+    conversation keyword row carries the passage that matched, not "Matched
+    media · <type>". Since 04f190fc64 the media seam validates its
+    ``rag_evidence`` call (local mode, a non-blank query and FTS expression),
+    and a row with a blank passage is downgraded to missing evidence. A
+    rejected call would not fail the turn: ``_search_media`` reports the seam
+    FAILED and the other seams' rows still go out. So the fallback runs here
+    over the real media seam and a real conversations database. Both seams
+    must answer, each row's snippet must be the matched passage, and the
+    Console's evidence bundle must keep both rows as available evidence."""
+    from tldw_chatbook.Library.library_rag_service import _outcome_from_service_result
+    from tldw_chatbook.UI.Views.RAGSearch.search_handoff import (
+        build_library_rag_evidence_bundle,
+    )
+
+    active_profile("hybrid_basic")
+    _extras(monkeypatch, False)
+    builds = _recording_factory(monkeypatch, _BuiltRuntime("hybrid", "Hybrid Basic"))
+    service, media_id, conversation_id = real_media_and_conversations
+
+    assert await service.prewarm(keyword_fallback=True) is True
+    raw = await service.search(
+        _QUERY, ("media", "conversations"), "rag", top_k=5, keyword_fallback=True
+    )
+
+    assert builds == []
+    assert not isinstance(raw, LibraryRagSearchOutcome), raw
+    assert raw["diagnostics"]["keyword_fallback"] is True
+    assert "keyword_seams" not in raw["diagnostics"], raw["diagnostics"]
+    assert _FALLBACK_NOTE in _route_notes(raw)
+    rows = {row["provenance"]["source_type"]: row for row in raw["results"]}
+    assert set(rows) == {"media", "conversation"}
+    assert rows["media"]["source_id"] == media_id
+    assert rows["conversation"]["source_id"] == str(conversation_id)
+    for row in rows.values():
+        assert "TANGERINE-47" in row["snippet"]
+        assert not row["snippet"].startswith("Matched ")
+        assert row["provenance"]["evidence_status"] == "available"
+    assert "MARIGOLD-93" not in json.dumps(raw["results"])
+
+    outcome = _outcome_from_service_result(raw)
+    bundle = build_library_rag_evidence_bundle(outcome.results, query=_QUERY)
+    available = bundle.available_references()
+    assert {ref.source_id for ref in available} == {media_id, str(conversation_id)}
+    assert all("TANGERINE-47" in ref.snippet for ref in available)
+
+
 def test_only_the_console_automatic_search_opts_into_the_fallback():
     """Review r1 g13-ev-3: the Console-only rule rests on the off default AND on
     no other caller passing the option. A Library screen, agent tool or
