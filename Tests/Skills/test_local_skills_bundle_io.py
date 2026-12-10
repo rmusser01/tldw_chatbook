@@ -280,3 +280,32 @@ def test_describe_supporting_file_runnability(monkeypatch):
         False,
         "Not runnable here (node not found on /usr/bin:/bin)",
     )
+
+
+@pytest.mark.asyncio
+async def test_update_skill_prevalidates_supporting_files_before_mutating_skill_md(
+    tmp_path,
+):
+    svc = LocalSkillsService(store_dir=tmp_path)
+    original_content = "---\nname: atomic-update\ndescription: Original\n---\nOriginal body.\n"
+    created = await svc.create_skill(
+        name="atomic-update",
+        content=original_content,
+        supporting_files={"Refs/Guide.md": "original guide\n"},
+    )
+    skill_md_path = svc._skill_dir("atomic-update") / "SKILL.md"
+    before_bytes = skill_md_path.read_bytes()
+
+    mutated_content = "---\nname: atomic-update\ndescription: Mutated\n---\nShould not land.\n"
+    with pytest.raises(ValueError, match="collide case-insensitively"):
+        await svc.update_skill(
+            "atomic-update",
+            content=mutated_content,
+            supporting_files={"refs/guide.md": "colliding guide\n"},
+        )
+
+    assert skill_md_path.read_bytes() == before_bytes
+    after = await svc.get_skill("atomic-update")
+    assert after["version"] == created["version"]
+    assert after["content"] == original_content
+    assert after["supporting_files"] == {"Refs/Guide.md": "original guide\n"}

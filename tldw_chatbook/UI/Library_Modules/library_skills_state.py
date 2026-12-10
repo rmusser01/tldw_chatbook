@@ -347,3 +347,5 @@ class LibrarySkillsState:
     # Inline supporting-file staging draft and programmatic-update guard.
     file_draft: SkillSupportingFileDraft | None = None
     file_editor_suppress: bool = False
+    file_editor_suppress_generation: int = 0
+    deep_link_trust_check: bool = False

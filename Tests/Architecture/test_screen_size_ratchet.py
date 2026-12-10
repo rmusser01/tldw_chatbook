@@ -1808,7 +1808,9 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     # 2026-12-09, ADR-376 Task 3 (Library Skills inline supporting-files authoring & deep-link):
     # exact measurement after wiring supporting-file @on delegators and skill_name deep-link
     # rebased onto origin/dev: 33658 -> 33729 lines, 1318 -> 1324 methods.
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33729, 1324),
+    # 2026-12-10, ADR-376 Final Fix Wave: is_mounted deep-link guard, #library-skill-open-trust
+    # delegator, and reset of deep_link_trust_check / file_editor_suppress_generation. 33729 -> 33733.
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33733, 1324),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

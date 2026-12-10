@@ -1096,13 +1096,13 @@ class LocalSkillsService:
             raise ValueError(f"local_skill_version_conflict:{skill_name}")
 
     @staticmethod
-    def _apply_supporting_files(
+    def _validate_supporting_files_for_dir(
         skill_dir: Path, supporting_files: dict[str, str | None] | None
-    ) -> None:
+    ) -> list[tuple[Path, str | None]]:
         from ..tldw_api.skills_schemas import validate_supporting_file_path
 
         if supporting_files is None:
-            return
+            return []
         base = skill_dir.resolve()
         existing_by_lower: dict[str, list[str]] = {}
         for existing_rel, _ in LocalSkillsService._iter_bundle_files(skill_dir):
@@ -1132,7 +1132,22 @@ class LocalSkillsService:
             if base not in resolved.parents and resolved != base:
                 raise ValueError(f"unsafe supporting file path: {filename}")
             validated_entries.append((path, content))
+        return validated_entries
 
+    @staticmethod
+    def _apply_supporting_files(
+        skill_dir: Path,
+        supporting_files: dict[str, str | None] | None,
+        *,
+        validated_entries: list[tuple[Path, str | None]] | None = None,
+    ) -> None:
+        if validated_entries is None:
+            if supporting_files is None:
+                return
+            validated_entries = LocalSkillsService._validate_supporting_files_for_dir(
+                skill_dir, supporting_files
+            )
+        base = skill_dir.resolve()
         for path, content in validated_entries:
             if content is None:
                 if path.exists():
@@ -1753,12 +1768,19 @@ class LocalSkillsService:
             self._check_expected_version(normalized_name, record, expected_version)
             skill_dir = self._skill_dir(normalized_name)
             skill_content_path = skill_dir / _SKILL_FILENAME
+            validated_supporting = self._validate_supporting_files_for_dir(
+                skill_dir, request.supporting_files
+            )
             next_content = request.content
             if next_content is not None:
                 self._write_text_atomic(skill_content_path, next_content)
             else:
                 next_content = self._read_text_preserving_newlines(skill_content_path)
-            self._apply_supporting_files(skill_dir, request.supporting_files)
+            self._apply_supporting_files(
+                skill_dir,
+                request.supporting_files,
+                validated_entries=validated_supporting,
+            )
             next_record = self._metadata_from_content(
                 name=normalized_name,
                 content=next_content,
