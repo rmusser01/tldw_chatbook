@@ -17323,25 +17323,21 @@ class PersonasScreen(BaseAppScreen):
         holds focus (R1; ``roleplay_draft_guard``'s "Save and continue").
 
         Not bound: Ctrl+S is ``action_roleplay_save``, which saves only from
-        inside the editor. Pressing the editor's own Save button reuses its
-        validation flow (name-required check, message posting) without a
-        second code path; a no-op outside create/edit.
+        inside the editor. Both read ``frame_state.SAVE_REGIONS`` and press
+        only a Save whose containers up to its view are displayed
+        (``_shown_save_buttons``; TASK-33910.55). Pressing the editor's own
+        Save button reuses its validation flow (name-required check, message
+        posting) without a second code path; a no-op outside create/edit.
         """
         if self._edit_mode not in ("create", "edit"):
             return
-        for view_id, button_id in (
-            ("#ccp-character-editor-view", "#personas-char-editor-save"),
-            ("#ccp-persona-editor-view", "#personas-editor-save"),
-        ):
-            try:
-                view = self.query_one(view_id)
-            except QueryError:
-                continue
-            if view.display:
-                try:
-                    view.query_one(button_id, Button).press()
-                except QueryError:
-                    logger.warning(f"Save button {button_id} is not mounted.")
+        for view_id, (button_id, _sections) in frame_state.SAVE_REGIONS.items():
+            view = self.query_one_optional(f"#{view_id}")
+            if view is not None and view.display:
+                if button_id in self._shown_save_buttons(view, view_id):
+                    view.query_one(f"#{button_id}", Button).press()
+                else:
+                    logger.warning(f"Save button {button_id} is not shown.")
                 return
 
     def action_roleplay_escape(self) -> None:

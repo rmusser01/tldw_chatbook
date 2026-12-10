@@ -2316,3 +2316,83 @@ async def test_the_focus_steal_check_reads_roleplays_focus_under_a_modal(
         await pilot.pause()
         expected = own if blocked else screen.query_one(RoleplayItemList)
         assert screen.focused is expected, screen.focused
+
+
+# ---- B3 follow-up TASK-33910.55: the guard's Save and continue reads Ctrl+S's table ----
+
+
+async def test_save_and_continue_never_presses_a_save_whose_container_is_hidden(
+    mock_app_instance, volume_348, monkeypatch
+):
+    """TASK-33910.55: the leave guard's "Save and continue" presses only a
+    Save whose containers up to the editor view are all displayed, as Ctrl+S
+    does (``test_ctrl_s_never_presses_a_save_whose_container_is_hidden``):
+    with the Save's toolbar hidden it presses nothing, and the recovery
+    prompt keeps the draft. On dev and B3 the guard's worker checked only the
+    editor view (latent: no container hides a Save today); this change fixes
+    it."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_editor(pilot, screen, "character")
+        name = screen.query_one("#personas-char-editor-name", Input)
+        name.value = "Never Saved"
+        await wait_until(
+            pilot, lambda: screen.state.has_unsaved_changes, what="the dirty draft"
+        )
+        save = screen.query_one("#personas-char-editor-save", Button)
+        presses = _record_presses(monkeypatch, save)
+        save.parent.display = False
+        screen.query_one(RoleplayItemList).focus()
+        await settle(pilot)
+        assert save.display
+        decision = screen.run_worker(
+            screen.confirm_navigation(), group="test-roleplay-save-navigation"
+        )
+        await wait_until(
+            pilot,
+            lambda: _laid_out(pilot.app.screen, "#roleplay-draft-save-continue"),
+            what="the leave guard",
+        )
+        assert await pilot.click("#roleplay-draft-save-continue")
+        await wait_until(
+            pilot,
+            lambda: _laid_out(pilot.app.screen, "#roleplay-draft-recovery-stay"),
+            what="the recovery prompt",
+        )
+        assert presses == []
+        assert await pilot.click("#roleplay-draft-recovery-stay")
+        assert await asyncio.wait_for(decision.wait(), 10) is False
+        assert screen.state.has_unsaved_changes
+        assert name.value == "Never Saved"
+
+
+@pytest.mark.parametrize("editor", list(_SAVE_CONTROLS))
+async def test_the_guard_save_worker_presses_only_a_save_whose_containers_show(
+    mock_app_instance, volume_348, monkeypatch, editor
+):
+    """TASK-33910.55: the guard's save worker (``action_personas_save``) reads
+    the view-to-Save table Ctrl+S reads, for both editors, from any focus:
+    one press while the Save's containers show, none once its toolbar is
+    hidden. On dev and B3 the worker kept its own table and pressed the
+    hidden Save; this change fixes it."""
+    service, _ = _persona_service(_personas(3))
+    mock_app_instance.character_persona_scope_service = service
+    _field_id, save_id, _cancel_id = _SAVE_CONTROLS[editor]
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_editor(pilot, screen, editor)
+        save = screen.query_one(save_id, Button)
+        presses = _record_presses(monkeypatch, save)
+        screen.query_one(RoleplayItemList).focus()
+        await settle(pilot)
+        screen.action_personas_save()
+        assert presses == [save.id]
+        save.parent.display = False
+        await pilot.pause()
+        assert save.display
+        screen.action_personas_save()
+        assert presses == [save.id]

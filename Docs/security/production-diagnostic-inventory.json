@@ -3929,7 +3929,7 @@
     },
     {
       "call_count": 186,
-      "diagnostic_digest": "c40a5d7b5ee929fbf2c8",
+      "diagnostic_digest": "aa6a61c939c99dbe8f9e",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/personas_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"
