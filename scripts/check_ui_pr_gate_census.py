@@ -1607,6 +1607,11 @@ MINIMUM_FILES = 3185
 # 2026-12-03, TASK-34100.7 re-review item 2 (g01): +1 node id, the resumed
 # sign-in Summary pin. The floor is the measured entry count.
 MINIMUM_FILES = 3186
+# 2026-11-28..12-03, TASK-34100.7 (g01): the Model skip, Summary and re-pick pins
+# (moved from Tests/Wizards), the code-review fixes' mounted pins, the credential-only
+# persistence tests (moved from Tests/Chat) and the resumed sign-in Summary pin, all by
+# node id at the tail. Re-counted after rebasing onto dev 2fc70869d4; the floor is
+# the measured entry count.
 # PR. Counted on dev 267318a175; re-counted after rebasing onto dev f566302143.
 # The floor is the measured entry count.
 # floor is the measured entry count.
