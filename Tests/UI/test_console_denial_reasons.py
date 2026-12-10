@@ -10,6 +10,7 @@ from textual.app import ComposeResult
 from textual.widgets import Collapsible, Input
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
+from Tests.UI.test_console_mcp_approval import _open_staged_choices, _until_actionable
 from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import ChatApprovalCard
 
 
@@ -54,6 +55,7 @@ async def test_denial_paths_deliver_each_rows_reason(route):
             calls(2 if route == "bulk" else 1), round_id="round-a", timeout_seconds=0
         )
         await pilot.pause()
+        await _until_actionable(card, pilot)
         for details in card.query(".deny-reason").results(Collapsible):
             details.collapsed = False
         await pilot.pause()
@@ -61,16 +63,20 @@ async def test_denial_paths_deliver_each_rows_reason(route):
         fields[0].value = "Use the public file instead."
         if route == "bulk":
             fields[1].value = "Leave this file alone."
+            # Since a2fcbe61bc (#3036) Deny all sets every row AND commits the
+            # round (`_commit_bulk`); there is no Apply step after it.
             assert await pilot.click("#approval-deny-all")
-            await pilot.pause()
-            assert await pilot.click("#approval-submit")
         elif route == "fast":
             assert await pilot.click(card._batch_fast_buttons[1])
         else:
+            # Since a2fcbe61bc (#3036) the row's Select and Apply are hidden
+            # until More options discloses them (TASK-45820).
+            await _open_staged_choices(card, pilot)
             card._batch_selects[0].value = "deny"
             await pilot.pause()
             assert await pilot.click("#approval-submit")
         await pilot.pause()
+        assert len(app.answers) == 1
         round_id, answers = app.answers[0]
         assert round_id == "round-a"
         assert answers["call-0"] == "deny"
@@ -97,6 +103,9 @@ async def test_reason_draft_survives_sync_and_is_cleared_for_a_new_round():
         card.set_batch(pending, round_id="round-b", timeout_seconds=0)
         await pilot.pause()
         assert card.query_one(".approval-row-denial-reason", Input).value == ""
+        # a41da77591 (#3036) refuses a decision until the round's facts have
+        # mounted and laid out; one pause is not that under load (TASK-45820).
+        await _until_actionable(card, pilot)
         card._submit_fast_decision("deny")
         await pilot.pause()
         round_id, answers = app.answers[0]

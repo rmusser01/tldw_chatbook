@@ -71,6 +71,7 @@ from Tests.UI.test_console_store_continuity import (
     _seed_console,
     _terminal_survivor_run,
 )
+from tldw_chatbook.UI.Navigation.screen_state_store import RuntimeIdentity
 from tldw_chatbook.UI.Screens.chat_screen_state import TaskResumeState
 from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import ChatApprovalCard
 from tldw_chatbook.Widgets.Chat_Widgets.chat_task_cards import ChatTaskCards
@@ -184,13 +185,22 @@ async def _assert_card_paints_answerable(app, pilot, chat_screen, box) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile
-async def test_first_open_paints_an_answerable_card_nav_away_path(tmp_path):
+async def test_first_open_paints_an_answerable_card_nav_away_path(
+    tmp_path, monkeypatch
+):
     """AC#1: wake armed with Console unmounted (left via real navigation);
     the FIRST open must paint the full card -- no session switch.
 
     RED before the fix: after the deferred mount work lands (as it does
     last on a real terminal), the frame shows 'Approval required' and
     nothing else, exactly the close-out pane.
+
+    TASK-45820: since fed0b7257a (TASK-31520) a plain return resumes the
+    suspended Console, which mounts nothing, and since ef13624a86 the seed
+    takes that reusable Console. The return therefore flips the runtime
+    identity while away (TASK-39161's path): the route drops and disposes
+    the cached Console, so the open builds a fresh view, as task-17500's
+    nav-away open did.
     """
     app, gateway = _build_console_app(tmp_path)
     deferred = _DeferredCardWork()
@@ -212,17 +222,19 @@ async def test_first_open_paints_an_answerable_card_nav_away_path(tmp_path):
         )
 
         await _navigate(app, pilot, "library", expect="LibraryScreen")
-        assert chat not in app.screen_stack, "Console must actually unmount"
+        assert chat not in app.screen_stack, "Console must actually be left"
 
         thread, box = _arm(controller, session_id, call=_risk_row())
         assert await _settle(
             lambda: _round_is_claimable(controller, session_id), seconds=5.0
         ), "harness precondition: the round must be registered AND payload-retained"
 
+        flipped = RuntimeIdentity(active_source="server", active_server_id="t45820")
+        monkeypatch.setattr(app, "_current_runtime_identity", lambda: flipped)
         deferred.install()
         try:
             chat2 = await _navigate(app, pilot, "chat", expect="ChatScreen")
-            assert chat2 is not chat, "screens are never cached"
+            assert chat2 is not chat, "the return resumed the cached Console view"
             assert await _settle(
                 lambda: bool(list(chat2.query(".approval-row"))), seconds=5.0
             ), (

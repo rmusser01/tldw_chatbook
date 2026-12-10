@@ -17,7 +17,7 @@ from textual.widgets._collapsible import CollapsibleTitle
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp, app_css_text
-from Tests.UI.test_console_mcp_approval import _sample_calls
+from Tests.UI.test_console_mcp_approval import _open_staged_choices, _sample_calls
 from Tests.UI.test_console_session_settings import StyledModalHarness
 from Tests.UI.test_destination_shells import DestinationHarness, _build_test_app
 from Tests.UI.test_non_obscuring_focus_contract import css_blocks
@@ -139,13 +139,17 @@ class _StyledApprovalCardHarness(ConsolidatedCSSApp):
 async def test_approval_decision_select_keeps_its_bounded_share_of_the_row():
     """The Select in a Horizontal row must not claim the row once the bare rule is gone.
 
-    Card-level twin of test_console_mcp_approval's Console-mounted guard,
+    Card-level twin of test_approval_batch_geometry's Console-mounted guard,
     which needs the full production Console to settle before it measures.
+    Since a2fcbe61bc (#3036) a row's Select is hidden until More options
+    discloses the staged choices, so it is measured disclosed (TASK-45820).
     """
     app = _StyledApprovalCardHarness()
     async with app.run_test(size=(200, 40)) as pilot:
-        app.query_one(ChatApprovalCard).set_batch(_sample_calls(), timeout_seconds=45.0)
+        card = app.query_one(ChatApprovalCard)
+        card.set_batch(_sample_calls(), timeout_seconds=45.0)
         await pilot.pause()
+        await _open_staged_choices(card, pilot)
         rows = list(app.query(".approval-row"))
         assert len(rows) == 2
         for row in rows:
