@@ -33,7 +33,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 import json
-from dataclasses import dataclass
+from dataclasses import replace
 
 import pytest
 from textual.app import App, ComposeResult
@@ -47,6 +47,8 @@ from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
+from tldw_chatbook.Chat.console_library_destination import resolve_console_destination
+from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway, ConsoleProviderResolution
 from tldw_chatbook.Chat.console_chat_models import (
     FEEDBACK_ACTIVE_RUN_STATUSES,
     ConsoleChatMessage,
@@ -202,30 +204,34 @@ async def test_click_outside_transcript_dismisses_selection_menu():
 # ---------------------------------------------------------------------------
 
 
-@dataclass
-class _FakeResolution:
-    provider: str = "llama_cpp"
-    model: str = "local-model"
-    ready: bool = True
-    visible_copy: str = ""
-
-
-class _FakeSideChatGateway:
-    """Offline provider gateway: records sends, streams one short reply."""
+class _FakeSideChatGateway(ConsoleProviderGateway):
+    """Use the real request preparation with an offline, recording transport."""
 
     def __init__(self) -> None:
-        self.messages: list[list[dict[str, str]]] = []
+        super().__init__()
+        self.messages = []
         self.stream_calls = 0
 
     async def resolve_for_send(self, selection):
-        del selection
-        return _FakeResolution()
+        resolution = ConsoleProviderResolution(
+            provider=selection.provider,
+            execution_key=selection.provider,
+            readiness_key=selection.provider,
+            base_url=selection.base_url or "http://127.0.0.1:9099",
+            model=selection.explicit_model or "local-model",
+            ready=True,
+        )
+        return replace(
+            resolution, resolved_destination=resolve_console_destination(resolution)
+        )
 
-    async def stream_chat(self, resolution, messages, *, route=None):
-        assert route is None
+    async def stream_chat(
+        self, resolution, request, *, route=None, ephemeral, before_provider_dispatch
+    ):
+        assert route is None and ephemeral
+        await before_provider_dispatch()
         self.stream_calls += 1
-        self.messages.append(messages)
-        del resolution
+        self.messages.append(request.messages)
         yield "ok"
 
 
@@ -259,7 +265,9 @@ def _capture_side_chat_pushes(app) -> list[ConsoleSideChatModal]:
 
 def _patch_side_chat_config(monkeypatch, *, model: str, template: str) -> None:
     """Pin the two side-chat config reads the screen handler makes."""
-    real_get = chat_screen_module.get_cli_setting
+    from tldw_chatbook import config
+
+    real_get = config.get_cli_setting
 
     def pinned_get(section, *args, **kwargs):
         if section == "console" and args:
@@ -269,7 +277,7 @@ def _patch_side_chat_config(monkeypatch, *, model: str, template: str) -> None:
                 return template
         return real_get(section, *args, **kwargs)
 
-    monkeypatch.setattr(chat_screen_module, "get_cli_setting", pinned_get)
+    monkeypatch.setattr(config, "get_cli_setting", pinned_get)
 
 
 async def _await_condition(condition, timeout: float = 5.0) -> None:

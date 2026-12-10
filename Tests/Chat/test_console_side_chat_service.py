@@ -9,19 +9,34 @@ messages/streaming flags handed to the provider gateway.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import pytest
 
 from tldw_chatbook.Provider_Contract import ChatProviderError
-from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
+from tldw_chatbook.Chat.console_chat_models import (
+    ConsoleChatMessage,
+    ConsoleMessageRole,
+    ConsoleProviderSelection,
+    ConsoleVariantSet,
+    ConsoleWorkspaceContext,
+)
+from tldw_chatbook.Chat.console_library_destination import resolve_console_destination
+from tldw_chatbook.Chat.console_provider_gateway import (
+    ConsoleProviderGateway,
+    ConsoleProviderResolution,
+)
+from tldw_chatbook.Chat.message_metadata import MessageMetadata
+from tldw_chatbook.Utils.token_counter import ContextWindowResolution
 from tldw_chatbook.Chat.console_side_chat import (
     DEFAULT_CONSOLE_SIDECHAT_PROMPT_TEMPLATE,
     SIDE_CHAT_BUFFER_CAP,
     SIDE_CHAT_SYSTEM_PROMPT,
     ConsoleSideChatService,
     SideChatOutcome,
+    SideChatContextNotice,
+    capture_side_chat_snapshot,
     cap_reply_buffer,
     render_prompt,
 )
@@ -78,8 +93,16 @@ class FakeGateway:
         return self.resolution
 
     async def stream_chat(
-        self, resolution: FakeResolution, messages: list[dict[str, str]]
+        self,
+        resolution: FakeResolution,
+        messages: list[dict[str, str]],
+        *,
+        route,
+        ephemeral,
+        before_provider_dispatch,
     ):
+        assert route is None and ephemeral
+        await before_provider_dispatch()
         self.stream_calls += 1
         self.messages.append(messages)
         if self.error is not None and not self.error_after_chunks:
@@ -454,3 +477,293 @@ def test_cap_reply_buffer_keeps_tail_of_oversized_reply() -> None:
 
 def test_default_template_matches_config_constant() -> None:
     assert DEFAULT_CONSOLE_SIDECHAT_PROMPT_TEMPLATE == CONFIG_DEFAULT_TEMPLATE
+
+
+def _row(role, content, **kwargs):
+    return ConsoleChatMessage(ConsoleMessageRole(role), content, **kwargs)
+
+
+def _capture(rows, *, parent=None, destination=None, config=None):
+    parent = parent or ConsoleProviderSelection(provider="openai")
+    return capture_side_chat_snapshot(
+        reversed(rows),
+        workspace_id=parent.workspace_context.active_workspace_id,
+        parent_selection=parent,
+        parent_destination=destination,
+        app_config=config,
+    )
+
+
+def test_capture_copies_only_visible_dialogue_and_current_variant():
+    variants = ConsoleVariantSet.from_contents(
+        turn_id="t", contents=["other branch", "visible answer"], selected_index=1
+    )
+    user = _row("user", "original question")
+    answer = _row(
+        "assistant",
+        "hidden original",
+        variants=variants,
+        opaque_thinking_json="private reasoning",
+    )
+    rows = [
+        _row("system", "project instructions"),
+        _row("tool", "private result", tool_output_full="full result"),
+        _row("user", "machine input", metadata=MessageMetadata(origin="hook")),
+        _row("user", "@secret\n<file:secret>\nprivate body\n</file:secret>"),
+        _row("user", "attachment", image_data=b"secret"),
+        _row("assistant", "quarantined", generation_projection_quarantined=True),
+        _row("assistant", "<think>private inline reasoning</think>\nvisible reply"),
+        user,
+        answer,
+    ]
+    snap = _capture(rows)
+    variants.selected_index = 0
+    user.content = "changed after opening"
+    assert snap.messages == (
+        ("assistant", "visible reply"),
+        ("user", "original question"),
+        ("assistant", "visible answer"),
+    )
+    assert snap.omitted
+    assert "shortened" in snap.summary
+    assert "visible answer" not in repr(snap)
+
+
+def test_capture_stops_scanning_and_bounds_text():
+    def long_tool_history():
+        for _ in range(65):
+            yield _row("tool", "internal")
+        pytest.fail("capture scanned the unbounded history")
+
+    snap = capture_side_chat_snapshot(long_tool_history(), workspace_id="test")
+    assert snap.omitted and not snap.messages
+    huge = _capture([_row("user", "z" * 1_000_000)])
+    assert 0 < len(huge.messages[0][1]) <= 16_000
+    assert huge.omitted
+
+
+class WindowedGateway(FakeGateway):
+    """Use real model capacity accounting; record the exact dispatch artifact."""
+
+    def __init__(
+        self,
+        *,
+        endpoint="https://api.openai.com/v1",
+        provider="openai",
+        window_tokens=4096,
+    ):
+        resolution = ConsoleProviderResolution(
+            provider=provider,
+            model="side-model",
+            ready=True,
+            execution_key=provider,
+            base_url=endpoint,
+            max_tokens=80,
+            context_window=ContextWindowResolution(
+                window_tokens, "model catalog", True
+            ),
+        )
+        super().__init__(
+            resolution=replace(
+                resolution, resolved_destination=resolve_console_destination(resolution)
+            )
+        )
+        self.prepare_chat_request = ConsoleProviderGateway(
+            environ={}
+        ).prepare_chat_request
+
+
+@pytest.mark.asyncio
+async def test_side_model_budget_drops_older_history_and_dispatches_exact_snapshot():
+    rows = [
+        _row("user", "old " * 2800),
+        _row("assistant", "old answer"),
+        _row("user", "latest user"),
+        _row("assistant", "latest answer"),
+    ]
+    snapshot = _capture(rows)
+    rows[-1].content = "late primary delta"
+    gateway = WindowedGateway(window_tokens=1024)
+    items = await collect(
+        ConsoleSideChatService(gateway),
+        **default_run_kwargs(
+            selection_quote="", sidechat_model="side-model", snapshot=snapshot
+        ),
+    )
+    prepared = gateway.messages[0]
+    assert prepared.dropped_messages == 2
+    assert [row["content"] for row in prepared.messages_payload] == [
+        "latest user",
+        "latest answer",
+        "Explain this",
+    ]
+    assert (
+        prepared.accounting.total_input_tokens
+        <= prepared.capacity.effective_input_ceiling_tokens
+    )
+    assert not prepared.tools
+    assert isinstance(items[0], SideChatContextNotice)
+    assert "2 parent messages included" in items[0].summary
+    assert "omitted to fit the model" in items[0].summary
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "endpoint"),
+    [
+        ("another-provider", "https://api.openai.com/v1"),
+        ("openai", "https://elsewhere.example/v1"),
+        ("openai", "https://api.openai.com/other-tenant"),
+    ],
+)
+async def test_changed_destination_keeps_only_explicit_question_and_selection(
+    provider, endpoint
+):
+    snapshot = _capture([_row("user", "private parent history")])
+    gateway = WindowedGateway(endpoint=endpoint, provider=provider)
+    items = await collect(
+        ConsoleSideChatService(gateway),
+        **default_run_kwargs(
+            snapshot=snapshot, sidechat_model=f"{provider}/side-model"
+        ),
+    )
+    assert [row["content"] for row in gateway.messages[0].messages_payload] == [
+        "Explain this\n\nSelected text:\nthe quoted transcript text"
+    ]
+    assert "Parent history omitted for this destination" in items[0].summary
+
+
+@pytest.mark.asyncio
+async def test_restore_pins_configured_endpoint_and_retry_rechecks_it():
+    config = {
+        "api_settings": {"openai": {"api_base_url": "https://proxy.example/tenant-a"}}
+    }
+    snapshot = _capture([_row("user", "from restored chat")], config=config)
+    gateway = WindowedGateway(endpoint="https://proxy.example/tenant-a")
+    service = ConsoleSideChatService(gateway)
+    kwargs = default_run_kwargs(snapshot=snapshot)
+    items = await collect(service, **kwargs)
+    assert items[-1].status == "complete"
+    assert "1 parent message included" in items[0].summary
+    config["api_settings"]["openai"]["api_base_url"] = "https://proxy.example/tenant-b"
+    gateway.resolution = WindowedGateway(
+        endpoint="https://proxy.example/tenant-b"
+    ).resolution
+    await collect(service, **kwargs)
+    assert len(gateway.messages[-1].messages_payload) == 1
+
+
+@pytest.mark.asyncio
+async def test_oversized_question_refuses_without_gateway_dispatch():
+    gateway = WindowedGateway(window_tokens=1024)
+    items = await collect(
+        ConsoleSideChatService(gateway),
+        **default_run_kwargs(prompt="question " * 2_000, snapshot=_capture([])),
+    )
+    assert gateway.stream_calls == 0
+    assert items[-1].status == "provider_error"
+    assert "input limit" in items[-1].error
+
+
+@pytest.mark.asyncio
+async def test_owner_rechecked_between_context_notice_and_physical_dispatch():
+    gateway = WindowedGateway()
+    current = True
+    stream = ConsoleSideChatService(gateway).run(
+        **default_run_kwargs(
+            snapshot=_capture([_row("user", "private")]),
+            origin_is_current=lambda: current,
+        )
+    )
+    assert isinstance(await anext(stream), SideChatContextNotice)
+    current = False
+    rest = [item async for item in stream]
+    assert rest[-1].status == "provider_error"
+    assert gateway.stream_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_observed_parent_origin_restricts_changed_opening_settings():
+    original = WindowedGateway(endpoint="https://old.example/v1").resolution
+    snapshot = _capture(
+        [_row("assistant", "only the old provider saw this")],
+        destination=original.resolved_destination,
+    )
+    gate = WindowedGateway()
+    items = await collect(
+        ConsoleSideChatService(gate), **default_run_kwargs(snapshot=snapshot)
+    )
+    assert "0 parent messages" in items[0].summary
+    assert len(gate.messages[0].messages_payload) == 1
+
+
+@pytest.mark.asyncio
+async def test_custom_endpoint_identity_includes_the_registry_entry(monkeypatch):
+    config = {
+        "custom_endpoints": {
+            slug: {
+                "display_name": slug,
+                "family": "openai_compatible",
+                "base_url": "https://proxy.example/v1",
+            }
+            for slug in ["first", "second"]
+        }
+    }
+    gateway = ConsoleProviderGateway(config_provider=lambda: config, environ={})
+    monkeypatch.setattr(
+        gateway, "_schedule_context_window_refresh", lambda _target: None
+    )
+    selected = ConsoleProviderSelection(
+        provider="custom-ep:first", explicit_model="custom-model"
+    )
+    snapshot = _capture([_row("user", "private")], parent=selected, config=config)
+    original = await gateway.resolve_for_send(selected)
+    assert original.ready and snapshot.allows(original)
+    other = await gateway.resolve_for_send(
+        replace(selected, provider="custom-ep:second")
+    )
+    assert other.ready and original.base_url == other.base_url
+    assert not snapshot.allows(other)
+    await gateway.aclose()
+
+
+@pytest.mark.asyncio
+async def test_changed_workspace_refuses_disclosure_before_gateway_resolution():
+    gate = WindowedGateway()
+    kwargs = default_run_kwargs()
+    snapshot = _capture([_row("user", "foreign")])
+    selection = kwargs["provider_selection"]
+    kwargs["provider_selection"] = replace(
+        selection,
+        workspace_context=replace(
+            selection.workspace_context, active_workspace_id="other"
+        ),
+    )
+    items = await collect(ConsoleSideChatService(gate), **kwargs, snapshot=snapshot)
+    assert items[-1].status == "provider_error"
+    assert gate.call_count == 0
+    assert gate.stream_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_qualified_model_retains_origin_workspace_and_uses_its_own_provider_settings():
+    parent = ConsoleProviderSelection(
+        provider="llama_cpp",
+        base_url="http://127.0.0.1:9099",
+        system_prompt="parent instructions",
+        workspace_context=ConsoleWorkspaceContext(active_workspace_id="named"),
+    )
+    snapshot = _capture([_row("user", "from named workspace")], parent=parent)
+    gateway = WindowedGateway()
+    await collect(
+        ConsoleSideChatService(gateway),
+        **default_run_kwargs(
+            provider_selection=parent,
+            sidechat_model="openai/side-model",
+            snapshot=snapshot,
+        ),
+    )
+    selection = gateway.selections[0]
+    assert selection.workspace_context == parent.workspace_context
+    assert selection.base_url is None and selection.system_prompt is None
+    assert len(gateway.messages[0].messages_payload) == 1

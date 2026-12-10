@@ -1,41 +1,30 @@
-"""Ephemeral Console side-chat modal (selection menu phase 2).
-
-Answers questions about selected transcript text without touching the chat
-store: the reply lives only in this modal, streamed through
-:class:`~tldw_chatbook.Chat.console_side_chat.ConsoleSideChatService` in a
-non-exclusive ``console-side-chat`` worker (never the session run group).
-
-Two entry modes:
-
-- ``auto_send_prompt`` (More Details): the rendered prompt is sent
-  automatically on mount.
-- ``None`` (Ask in Side Chat): the quote is shown read-only and the user
-  types a freeform prompt.
-
-Escape / backdrop / Close cancel any in-flight stream and dismiss (safe
-modal contract); Stop and Retry ride the same worker choreography as the
-prompt-improvement flow.
-"""
+"""Independent Console side question with opt-in note and draft retention."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from dataclasses import replace
+from time import monotonic
 
 from loguru import logger
 from textual import events, on
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, HorizontalScroll, Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static, TextArea
 
 from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
 from tldw_chatbook.Chat.console_side_chat import (
+    SIDE_CHAT_BUFFER_CAP,
     ConsoleSideChatService,
+    SideChatContextNotice,
     SideChatOutcome,
+    SideChatSnapshot,
     cap_reply_buffer,
 )
+from tldw_chatbook.Widgets.Console.console_selection_menu import selection_note_buttons
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 from tldw_chatbook.Widgets.status_line import set_status_line
 
@@ -62,11 +51,21 @@ _ID_STOP = "console-side-chat-stop"
 _ID_RETRY = "console-side-chat-retry"
 _ID_CLOSE = "console-side-chat-close"
 
+_RETAIN_ACTIONS = {
+    "console-side-chat-create-note": "create-note",
+    "console-side-chat-create-note-go": "create-and-go",
+    "console-side-chat-add-to-draft": "add-to-draft",
+}
+RetainAnswer = Callable[[str, str, bool, Callable[[], bool]], Awaitable[bool]]
+_PARENT_CHANGED = (
+    "The originating conversation changed or closed. Reopen the side question there."
+)
+
 SIDE_CHAT_WORKER_GROUP = "console-side-chat"
 
 
-class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
-    """Ephemeral side chat about a quoted transcript selection."""
+class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
+    """Ask about a captured conversation, optionally focusing on a selection."""
 
     BUNDLED_CSS = """
     ConsoleSideChatModal {
@@ -74,59 +73,51 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
     }
 
     #console-side-chat-modal {
-        width: 92;
-        height: 30;
-        border: tall $tldw-boundary;
-        background: $panel;
-        color: $text;
-        padding: 1 2;
+        width: $ds-size-92;
+        max-width: $ds-width-full;
+        height: $ds-size-30;
+        max-height: $ds-height-full;
+        border: tall $ds-control-edge;
+        background: $ds-surface-panel;
+        color: $ds-text-primary;
+        padding: $ds-space-1 $ds-space-2;
     }
 
-    #console-side-chat-identity {
-        height: auto;
-        color: $text-muted;
+    #console-side-chat-identity, #console-side-chat-context,
+    #console-side-chat-answer-label, #console-side-chat-status {
+        height: $ds-height-auto;
+        color: $ds-text-muted;
     }
 
     #console-side-chat-quote {
-        height: 5;
-        border: round $tldw-boundary;
-        padding: 0 1;
-        margin: 1 0;
-        color: $text-muted;
+        height: $ds-size-5;
+        border: round $ds-control-edge;
+        padding: $ds-space-0 $ds-space-inline;
+        margin: $ds-space-stack $ds-space-0;
+        color: $ds-text-muted;
     }
 
     #console-side-chat-prompt {
-        height: 3;
-        margin: 0 0 1 0;
+        height: $ds-control-height;
+        margin-bottom: $ds-space-stack;
     }
 
     #console-side-chat-reply-scroll {
-        height: 1fr;
-        min-height: 3;
-        margin: 0 0 1 0;
+        height: $ds-height-fill;
     }
 
-    #console-side-chat-status {
-        height: auto;
-        min-height: 1;
-        color: $text-muted;
+    #console-side-chat-actions, #console-side-chat-retain-actions {
+        height: $ds-control-height;
     }
 
     #console-side-chat-actions {
-        height: 3;
-        min-height: 3;
-        margin: 1 0 0 0;
         align-horizontal: right;
     }
 
-    #console-side-chat-close,
-    #console-side-chat-retry,
-    #console-side-chat-send,
-    #console-side-chat-stop {
-        width: 10;
-        min-width: 10;
-        height: 3;
-        min-height: 3;
+    #console-side-chat-modal Button {
+        width: $ds-width-auto;
+        min-width: $ds-size-10;
+        height: $ds-control-height;
     }
     """
 
@@ -142,8 +133,18 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
         quote: str,
         auto_send_prompt: str | None,
         callback: Callable[[SideChatOutcome], object] | None = None,
+        snapshot: SideChatSnapshot | None = None,
+        origin_is_current: Callable[[], bool] | None = None,
+        retain_answer: RetainAnswer | None = None,
     ) -> None:
         super().__init__()
+        self._snapshot = snapshot
+        self._origin_is_current = origin_is_current
+        self._retain_answer = retain_answer
+        self._retention_pending = False
+        self._retained: dict[str, tuple[str, bool]] = {}
+        self._partial = True
+        self._started_at = 0.0
         self._service = service
         self._provider_selection = provider_selection
         self._sidechat_model = sidechat_model
@@ -153,6 +154,7 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
         self._sidechat_worker = None
         self._request_counter = 0
         self._active_request_id: int | None = None
+        self._stopping_request: int | None = None
         self._last_prompt: str | None = None
         self._reply_text = ""
 
@@ -164,11 +166,27 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
                 id=_ID_IDENTITY,
                 markup=False,
             )
-            yield Static(self._quote, id=_ID_QUOTE, markup=False)
-            yield TextArea("", id=_ID_PROMPT)
             with VerticalScroll(id="console-side-chat-reply-scroll"):
+                yield Static(
+                    self._snapshot.summary if self._snapshot else "",
+                    id="console-side-chat-context",
+                    markup=False,
+                )
+                yield Static(self._quote, id=_ID_QUOTE, markup=False)
+                yield TextArea("", id=_ID_PROMPT, placeholder="Ask a side question…")
+                yield Static("", id="console-side-chat-answer-label")
                 yield Static("", id=_ID_REPLY, markup=False)
             yield Static("", id=_ID_STATUS, markup=False)
+            yield Static("", id="console-side-chat-retention-status", markup=False)
+            with HorizontalScroll(id="console-side-chat-retain-actions"):
+                yield from selection_note_buttons("console-side-chat")
+                draft = Button(
+                    "Add to parent draft", id="console-side-chat-add-to-draft"
+                )
+                draft.tooltip = (
+                    "Append this answer to the originating chat’s unsent draft."
+                )
+                yield draft
             with Horizontal(id="console-side-chat-actions"):
                 yield Button("Send", id=_ID_SEND, variant="primary")
                 yield Button("Stop", id=_ID_STOP)
@@ -184,6 +202,12 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
             self.query_one(_PROMPT, TextArea).display = not auto_mode
         except NoMatches:
             pass
+        self.query_one(_QUOTE).display = bool(self._quote)
+        self.query_one("#console-side-chat-context").display = (
+            self._snapshot is not None
+        )
+        self._retention_status("")
+        self._sync_answer_actions()
         self._set_action_visible(_SEND, not auto_mode)
         self._set_action_visible(_STOP, False)
         self._set_action_visible(_RETRY, False)
@@ -195,6 +219,7 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
     def on_unmount(self) -> None:
         # The mixin's own on_unmount (opener-ref release) also runs via the
         # composed MRO dispatch.
+        self._request_counter += 1
         self._active_request_id = None
         worker = self._sidechat_worker
         if worker is not None and not worker.is_finished:
@@ -204,22 +229,26 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
     # Worker choreography (mirrors the prompt-improvement flow)
     # ------------------------------------------------------------------
 
-    def _next_request_id(self) -> int:
-        self._request_counter += 1
-        return self._request_counter
+    def _parent_current(self) -> bool:
+        return self._origin_is_current is None or self._origin_is_current()
 
     def _start_sidechat(self, prompt: str) -> None:
+        if self._active_request_id is not None or self._retention_pending:
+            return
+        if not self._parent_current():
+            self._set_status(_PARENT_CHANGED)
+            return
+        self._stopping_request = None
         self._last_prompt = prompt
         self._reply_text = ""
+        self._partial = True
+        self._retained.clear()
+        self._retention_status("")
         self._update_reply("")
-        request_id = self._next_request_id()
-        # Deliberately weaker than the prompts-modal choreography: a
-        # superseded worker is NOT cancelled here. Only Send/Retry can call
-        # this while a stream is live, and _set_streaming hides both, so the
-        # race needs a second press to land before the display update —
-        # unreachable in practice. If it ever fires, the stale worker is
-        # wasted background work only; its deltas/outcome are dropped by the
-        # request-id fence below and in _finish_sidechat.
+        self._sync_answer_actions()
+        self._request_counter += 1
+        self._started_at = monotonic()
+        request_id = self._request_counter
         self._active_request_id = request_id
         self._set_streaming(True)
         self._set_status("Streaming…")
@@ -236,21 +265,45 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
                 prompt=prompt,
                 provider_selection=self._provider_selection,
                 sidechat_model=self._sidechat_model,
+                snapshot=self._snapshot,
+                origin_is_current=lambda: (
+                    self._active_request_id == request_id
+                    and self._stopping_request != request_id
+                    and self._parent_current()
+                ),
             ):
                 if self._active_request_id != request_id:
                     return  # a newer request (or dismissal) owns the UI now
-                if isinstance(item, SideChatOutcome):
+                if self._stopping_request == request_id:
+                    # Preserve the resolved identity when the provider honours
+                    # cancellation, but only keep text already shown at Stop.
+                    if isinstance(item, SideChatOutcome) and item.status == "cancelled":
+                        self._finish_sidechat(
+                            request_id, replace(item, text=self._reply_text)
+                        )
+                    return
+                if not self._parent_current():
+                    self._active_request_id = None
+                    self._set_streaming(False)
+                    self._set_status(_PARENT_CHANGED)
+                    return
+                if isinstance(item, SideChatContextNotice):
+                    set_status_line(self, "#console-side-chat-context", item.summary)
+                elif isinstance(item, SideChatOutcome):
                     self._finish_sidechat(request_id, item)
                     return
-                if isinstance(item, str):
+                elif isinstance(item, str):
                     self._append_delta(item)
         except asyncio.CancelledError:
             # The service yields its cancelled outcome before re-raising;
             # the outcome was handled above, so let cancellation finish.
             raise
-        except Exception:  # noqa: BLE001 - worker guard must surface any failure inline
-            logger.exception("Console side-chat worker failed unexpectedly")
-            if self._active_request_id == request_id:
+        except Exception as exc:  # report the type without logging prompt or reply text
+            logger.warning("Console side-chat worker failed ({})", type(exc).__name__)
+            if (
+                self._active_request_id == request_id
+                and self._stopping_request != request_id
+            ):
                 self._active_request_id = None
                 self._set_streaming(False)
                 self._set_status(
@@ -263,11 +316,18 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
             return
         self._active_request_id = None
         self._set_streaming(False)
-        # Resolution arrives with the outcome; until then the header keeps
-        # the requested identity.
+        if not self._parent_current():
+            self._set_status(_PARENT_CHANGED)
+            return
+        # The resolved identity is also included in the context disclosure.
         if outcome.provider or outcome.model:
             self._update_identity(self._identity_text(outcome.provider, outcome.model))
-        self._update_reply(cap_reply_buffer(outcome.text))
+        self._reply_text = cap_reply_buffer(outcome.text)
+        self._partial = (
+            outcome.status != "complete" or len(self._reply_text) > SIDE_CHAT_BUFFER_CAP
+        )
+        self._update_reply(self._reply_text)
+        self._sync_answer_actions()
         if outcome.status == "complete":
             self._set_status("Complete.")
             self._set_action_visible(_SEND, self._auto_send_prompt is None)
@@ -281,17 +341,28 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
         if self._callback is not None:
             try:
                 self._callback(outcome)
-            except Exception:  # noqa: BLE001 - a failing callback must not break the modal
-                logger.exception("Console side-chat callback failed")
+            except Exception as exc:
+                logger.warning(
+                    "Console side-chat callback failed ({})", type(exc).__name__
+                )
 
     def _stop_streaming(self) -> None:
         worker = self._sidechat_worker
         if self._active_request_id is None or worker is None:
             return
+        request_id = self._active_request_id
+        self._stopping_request = request_id
         self._set_status("Cancelling…")
-        # Keep _active_request_id so the cancelled outcome the service yields
-        # on the way out still lands in the reply area.
         worker.cancel()
+        # A worker cancelled before its first yield may never emit an outcome.
+        # Settle the exact text already shown, even if the provider ignores Stop.
+        self.call_next(
+            self._finish_sidechat,
+            request_id,
+            SideChatOutcome(
+                text=self._reply_text, provider="", model="", status="cancelled"
+            ),
+        )
 
     # ------------------------------------------------------------------
     # Dismissal contract
@@ -303,6 +374,7 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
         self.dismiss_safe_once(None)
 
     async def _cancel_sidechat_worker(self) -> None:
+        self._request_counter += 1  # invalidate retention callbacks before popping
         self._active_request_id = None  # dismissing: in-flight outcomes stale
         worker = self._sidechat_worker
         if worker is not None and not worker.is_finished:
@@ -339,6 +411,112 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
             self._set_status("Type a question first.")
             return
         self._start_sidechat(prompt)
+
+    @on(Button.Pressed, "#console-side-chat-retain-actions Button")
+    def _retain(self, event: Button.Pressed) -> None:
+        event.stop()
+        action = _RETAIN_ACTIONS[event.button.id or ""]
+        if (
+            self._retain_answer is None
+            or self._retention_pending
+            or event.time < self._started_at
+            or self.app.screen is not self
+            or not self._reply_text.strip()
+            or self._already_retained(action)
+        ):
+            return
+        if not self._parent_current():
+            self._retention_status(_PARENT_CHANGED)
+            return
+        self._retention_pending = True
+        self._sync_answer_actions()
+        self._retention_status("Keeping answer…")
+        self.run_worker(
+            self._keep_answer(
+                action, self._reply_text, self._partial, self._request_counter
+            ),
+            group="console-side-chat-retention",
+        )
+
+    async def _keep_answer(
+        self, action: str, answer: str, partial: bool, request_id: int
+    ) -> None:
+        def is_current() -> bool:
+            return (
+                request_id == self._request_counter
+                and self.is_mounted
+                and self.app.screen is self
+                and self._parent_current()
+            )
+
+        try:
+            if not is_current():
+                self._retention_status(_PARENT_CHANGED)
+                return
+            assert self._retain_answer is not None
+            if not await self._retain_answer(action, answer, partial, is_current):
+                self._retention_status("Could not keep this answer. Try again.")
+                return
+            if request_id != self._request_counter or not self.is_mounted:
+                return
+            self._retained[self._retention_destination(action)] = (answer, partial)
+            message = (
+                "Added to parent draft."
+                if action == "add-to-draft"
+                else "Note created."
+            )
+            if partial and self._active_request_id == request_id:
+                message += " You can keep an updated answer when streaming ends."
+            if action == "create-and-go":
+                if is_current():
+                    self.dismiss_safe_once(True)
+                    return
+                message += (
+                    " The original view changed. Open the saved note in its Library."
+                )
+            self._retention_status(message)
+        except ValueError as exc:
+            self._retention_status(str(exc))
+        except Exception as exc:
+            logger.warning(
+                "Console side-chat retention failed ({})", type(exc).__name__
+            )
+            self._retention_status("Could not keep this answer. Try again.")
+        finally:
+            self._retention_pending = False
+            if self.is_mounted and request_id == self._request_counter:
+                self._sync_answer_actions()
+
+    @staticmethod
+    def _retention_destination(action: str) -> str:
+        return "draft" if action == "add-to-draft" else "note"
+
+    def _already_retained(self, action: str) -> bool:
+        saved = self._retained.get(self._retention_destination(action))
+        # Repeat keys during streaming must not create one note per delta.
+        return saved is not None and (
+            self._active_request_id is not None
+            or saved == (self._reply_text, self._partial)
+        )
+
+    def _sync_answer_actions(self) -> None:
+        has_answer = bool(self._reply_text.strip())
+        label = self.query_one("#console-side-chat-answer-label", Static)
+        label.display = has_answer
+        label.update("Partial answer" if self._partial else "Answer")
+        self.query_one("#console-side-chat-retain-actions").display = (
+            has_answer and self._retain_answer is not None
+        )
+        for button_id, action in _RETAIN_ACTIONS.items():
+            self.query_one(f"#{button_id}", Button).disabled = (
+                self._retention_pending or self._already_retained(action)
+            )
+        for selector in (_RETRY, _SEND):
+            self.query_one(selector, Button).disabled = self._retention_pending
+
+    def _retention_status(self, text: str) -> None:
+        if set_status_line(self, "#console-side-chat-retention-status", text):
+            self.query_one("#console-side-chat-retention-status").display = bool(text)
 
     @on(Button.Pressed, _CLOSE)
     async def _close(self, event: Button.Pressed) -> None:
@@ -380,8 +558,11 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
         # Cap the in-memory accumulator too, not just the rendered copy: a
         # multi-gigabyte stream would otherwise grow ``_reply_text``
         # without bound between renders (T4 review).
+        first_visible_delta = not self._reply_text.strip() and bool(delta.strip())
         self._reply_text = cap_reply_buffer(self._reply_text + delta)
-        self._update_reply(cap_reply_buffer(self._reply_text))
+        self._update_reply(self._reply_text)
+        if first_visible_delta:
+            self._sync_answer_actions()
 
     def _update_reply(self, text: str) -> None:
         try:

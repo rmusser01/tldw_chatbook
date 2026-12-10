@@ -15,7 +15,9 @@ supervising an agent run and want your verdict on a specific step recorded.
 
 ## Getting there
 
-Start with a **mouse drag across transcript text**: press and hold on the
+For a question about the current conversation, open the composer's **Menu ▸ Ask a side question…**. You can do this while a reply streams and while your next draft is in the composer.
+
+To ask about a specific passage, start with a **mouse drag across transcript text**: press and hold on the
 first character, drag to the last, and release. The selection highlights
 and the menu opens just below where you released. For keyboard selection,
 select a message with **j/k**, press **s**, adjust the selection, then press
@@ -131,12 +133,23 @@ the placeholder, the selection is appended to the end).
 Opens the same modal but **waits for you**: the quote is shown read-only and
 you type whatever you want to ask about it.
 
-Side chats are **ephemeral by design**. The reply lives in the modal and
-nowhere else — it is never written to your conversation, never persisted, and
-closing the modal discards it. **Stop** cancels a stream in flight, **Retry**
-re-sends, and Escape / clicking the backdrop / **Close** all cancel and
-dismiss. By default the side chat uses your current session's model; set
-"Side chat model" to pin a different (usually cheaper) one.
+Both entry points take a snapshot of recent user and assistant text on the
+current conversation branch when you open the side chat. It captures up to
+16 recent messages and 16,000 characters. The side model’s input budget can
+reduce this further. The modal reports how much history it could use. Your unsent
+draft stays in the composer. The main reply can keep streaming while you ask.
+
+The side chat uses the session model or the **Side chat model** configured in
+Settings. Parent history is included only when the Console can verify that
+the side model uses the same provider and endpoint. Your question and any text you explicitly selected still
+go to the side model. **Stop** stops the side reply. **Retry** uses the same
+question and snapshot.
+
+Choose **Create Note** to save the answer, **Create+Go to Note** to save and
+open it in Library, or **Add to parent draft** to append it after anything
+you have already typed. Review the draft and send it when ready. A stopped
+or failed answer with text is labeled partial. Closing the side chat discards
+the exchange unless you chose a retention action.
 
 ### Create Note and Create+Go to Note
 
@@ -153,8 +166,8 @@ without creating another note. If you switch chats while saving, the note keeps
 its original provenance and Console leaves your new context alone. The same
 applies if you leave Console for another screen while the save is pending.
 
-The 4000-character limit still applies to **Add to chat**, side-chat prompts,
-and review feedback. It does not apply to copying or either note action.
+The 4000-character limit applies to the passage quoted by **Add to chat**,
+a side question, or review feedback. It does not apply to copying or either note action.
 
 ### Review feedback: Request changes, LGTM, Comment
 

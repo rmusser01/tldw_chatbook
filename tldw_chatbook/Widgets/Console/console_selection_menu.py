@@ -50,6 +50,38 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from textual.screen import Screen
     from textual.signal import Signal
 
+
+def selection_note_buttons(
+    id_prefix: str, disabled_reason: str | None = None
+) -> ComposeResult:
+    """Build the shared Create Note actions for a selection or side answer.
+
+    Args:
+        id_prefix: Widget ID prefix for the owning surface.
+        disabled_reason: Optional explanation shown when Notes is unavailable.
+
+    Yields:
+        The stay-in-Console and open-in-Library note buttons.
+    """
+    for label, suffix, help_text in (
+        (
+            "Create Note",
+            "create-note",
+            "Save the complete selection and stay in Console.",
+        ),
+        (
+            "Create+Go to Note",
+            "create-note-go",
+            "Create a note from the selection and open it in Library > Notes.",
+        ),
+    ):
+        button = Button(
+            label, id=f"{id_prefix}-{suffix}", disabled=bool(disabled_reason)
+        )
+        button.tooltip = disabled_reason or help_text
+        yield button
+
+
 # --- Transcript input ownership (ADR-365) -----------------------------------
 # Lives here, not in its own module, to keep the UI-ready module census
 # (ADR-097) flat: this module is already resident with every importer.
@@ -575,23 +607,9 @@ class ConsoleSelectionMenu(Vertical):
             yield Button("Add to chat", id="console-selection-add-to-chat")
         yield Button("More Details", id="console-selection-more-details")
         yield Button("Ask in Side Chat", id="console-selection-ask-side-chat")
-        for label, button_id, help_text in (
-            (
-                "Create Note",
-                "console-selection-create-note",
-                "Save the complete selection and stay in Console.",
-            ),
-            (
-                "Create+Go to Note",
-                "console-selection-create-note-go",
-                "Create a note from the selection and open it in Library > Notes.",
-            ),
-        ):
-            button = Button(
-                label, id=button_id, disabled=bool(self._note_disabled_reason)
-            )
-            button.tooltip = self._note_disabled_reason or help_text
-            yield button
+        yield from selection_note_buttons(
+            "console-selection", self._note_disabled_reason
+        )
         if self._feedback_available:
             gated = not self._run_active
             request = Button(

@@ -95,6 +95,14 @@ class _SelectionNoteRequest(BaseModel):
 
 
 @dataclass(frozen=True, slots=True)
+class SideAnswerNoteSource:
+    """Provenance and last-moment admission for an explicit side-answer save."""
+
+    partial: bool
+    is_current: Callable[[], bool]
+
+
+@dataclass(frozen=True, slots=True)
 class ConsoleTrajectoryLaunch:
     """Presentation data for one lazily opened trajectory view."""
 
@@ -621,11 +629,17 @@ class ConsoleReviewSelectionController:
         self.annotation_previews: dict[str, tuple[str, ...]] = {}
         self.selection_feedback_inflight = False
 
-    def request_selection_action(self, request: Any) -> None:
+    def request_selection_action(
+        self, request: Any, *, side_answer: SideAnswerNoteSource | None = None
+    ) -> Any:
         """Adapt a selection request's value payload to its policy entry point.
 
         Args:
             request: Trace-copy or note-creation message, without DOM authority.
+            side_answer: Captured provenance and authority for side answers.
+
+        Returns:
+            The admitted Notes worker, if any.
         """
         from ...Widgets.Console.console_selection_menu import ConsoleTraceCopyRequested
 
@@ -636,8 +650,9 @@ class ConsoleReviewSelectionController:
                 source_message_ids=request.source_message_ids,
             )
         else:
-            self.request_selection_note(
+            return self.request_selection_note(
                 request.quote,
+                side_answer=side_answer,
                 source_session_id=request.source_session_id,
                 open_note=request.open_note,
             )
@@ -844,13 +859,18 @@ class ConsoleReviewSelectionController:
         *,
         source_session_id: str | None = None,
         open_note: bool = False,
-    ) -> None:
+        side_answer: SideAnswerNoteSource | None = None,
+    ) -> Any:
         """Admit one full selection against its captured source chat.
 
         Args:
             quote: Complete selected text, without the prompt quote cap.
             source_session_id: Original chat, or the current chat for legacy callers.
             open_note: Open the created note after a successful save.
+            side_answer: Captured side-answer origin, when invoked from its modal.
+
+        Returns:
+            The Console-owned save worker on admission, otherwise None.
         """
         try:
             request = _SelectionNoteRequest(
@@ -868,12 +888,13 @@ class ConsoleReviewSelectionController:
             self._notify("A note is already being created for this chat.")
             return
         self._selection_note_inflight.add(session_id)
-        self._run_worker(
+        return self._run_worker(
             self._create_console_selection_note(
                 request.quote,
                 source_session_id=session_id,
                 source_title=title,
                 open_note=request.open_note,
+                side_answer=side_answer,
             ),
             group=f"console-selection-note-{session_id}",
             exclusive=True,
@@ -916,7 +937,8 @@ class ConsoleReviewSelectionController:
         source_session_id: str | None = None,
         source_title: str | None = None,
         open_note: bool = False,
-    ) -> None:
+        side_answer: SideAnswerNoteSource | None = None,
+    ) -> str | None:
         """Retain issued save ownership until it settles, then offer navigation."""
         if source_title is None:
             source = self._selection_note_source(source_session_id)
@@ -935,8 +957,21 @@ class ConsoleReviewSelectionController:
             first_line = request.quote.strip().splitlines()[0]
             title = first_line if len(first_line) <= 48 else first_line[:47] + "…"
             stamp = datetime.now().strftime("%Y-%m-%d")
-            content = f"{request.quote}\n\n— Console selection, {source_title}, {stamp}"
-            save = asyncio.create_task(self._save_selection_note(title, content))
+            provenance = "Console selection"
+            if side_answer is not None:
+                provenance = (
+                    "Side question answer (partial)"
+                    if side_answer.partial
+                    else "Side question answer"
+                )
+            content = f"{request.quote}\n\n— {provenance}, {source_title}, {stamp}"
+
+            async def save_current() -> str | None:
+                if side_answer is not None and not side_answer.is_current():
+                    return None
+                return await self._save_selection_note(title, content)
+
+            save = asyncio.create_task(save_current())
             cancelled = False
             while not save.done():
                 try:
@@ -949,9 +984,16 @@ class ConsoleReviewSelectionController:
             if not note_id:
                 self._notify("Could not create the note.", severity="warning")
                 return
+            if side_answer is not None and not side_answer.is_current():
+                self._notify(
+                    f"Note saved ({escape_markup(note_id)}). Open it in Library > Notes."
+                )
+                return note_id
             self._notify(f"Note created: {escape_markup(title)}")
-            if not open_note:
-                return
+            # A side modal must dismiss before the originating Console can
+            # dispatch navigation. Its owner receives the exact saved ID.
+            if side_answer is not None or not open_note:
+                return note_id
             if (
                 cancelled
                 or self._store_accessor().active_session_id != source_session_id
@@ -986,6 +1028,7 @@ class ConsoleReviewSelectionController:
                 self._notify("Could not create the note.", severity="warning")
         finally:
             self._selection_note_inflight.discard(source_session_id)
+        return note_id
 
     def request_selection_feedback(
         self, action: str, quote: str, anchor_message_id: str | None
