@@ -2432,7 +2432,16 @@ async def test_destination_action_buttons_explain_their_outcome(route):
     [
         ("watchlists_collections", ["Watchlists", "Monitored sources"]),
         ("schedules", ["Schedule Queue", "Next Run"]),
-        ("workflows", ["Workflow library", "Step navigator", "Run unavailable"]),
+        # TASK-46101: 12a15a36ea wired session execution into the app, so
+        # with its services present the readiness line offers a run.
+        (
+            "workflows",
+            [
+                "Workflow library",
+                "Step navigator",
+                "Run a saved revision · session only · keyless llama.cpp to Local Note.",
+            ],
+        ),
     ],
 )
 @pytest.mark.asyncio
@@ -2574,7 +2583,10 @@ async def test_workflows_empty_state_offers_real_authoring_with_disabled_run():
 
     async with host.run_test(size=(180, 45)) as pilot:
         screen = _active_destination_screen(host)
-        await _wait_for_selector(screen, pilot, "#workflows-console-unavailable")
+        # TASK-46101: wait for the recomposed authoring tree (the placeholder
+        # has a Console context too) and the status it paints.
+        await _wait_for_selector(screen, pilot, "#workflow-panes", timeout=30.0)
+        await _wait_for_visible_text(screen, pilot, "No existing Console handoff")
         visible_text = _visible_text(screen)
         for pane in ("workflows-library", "workflows-navigator", "workflows-editor"):
             assert screen.query_one("#" + pane).region.width > 0
@@ -2587,10 +2599,16 @@ async def test_workflows_empty_state_offers_real_authoring_with_disabled_run():
         "Workflow library",
         "Step navigator",
         "No workflows yet",
-        "No active workflow run",
-        "Run unavailable in this authoring release",
+        # TASK-46101: 12a15a36ea wired session execution into the app, so
+        # the readiness line offers a run (Run stays disabled: nothing is
+        # saved yet), and the Console region names the handoff it lacks.
+        # TASK-39170 re-pinned the parity file the same way.
+        "Run a saved revision · session only · keyless llama.cpp to Local Note.",
+        "No existing Console handoff",
     ):
         assert expected in visible_text
+    assert "Run unavailable" not in visible_text
+    assert "No active workflow run" not in visible_text
 
 
 @pytest.mark.parametrize(
