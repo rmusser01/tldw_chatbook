@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -10,7 +11,13 @@ from threading import Event
 from typing import TYPE_CHECKING
 from unicodedata import category
 
-from tldw_chatbook.MCP.redaction import redact_args, redact_mapping
+from tldw_chatbook.MCP.redaction import (
+    REDACTED,
+    _redact_value,
+    looks_like_secret_value,
+    redact_args,
+    redact_mapping,
+)
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.approval_presentation import ApprovalRowView
@@ -18,6 +25,139 @@ if TYPE_CHECKING:
 DetailsIdentity = tuple[str, int, int, str]
 _UNAVAILABLE = "Arguments unavailable"
 _CACHE_PAGES = 2
+_PEM_PRIVATE_KEY_BEGIN_RE = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY")
+_PEM_PRIVATE_KEY_END_RE = re.compile(r"-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY")
+
+
+def _is_new_skill_proposal_arguments(arguments: Mapping[str, object]) -> bool:
+    """Return True when ``arguments`` matches the new-skill proposal payload shape."""
+    if not isinstance(arguments.get("skill_name"), str):
+        return False
+    files = arguments.get("files")
+    if not isinstance(files, list):
+        return False
+    return all(
+        isinstance(entry, Mapping)
+        and isinstance(entry.get("path"), str)
+        and isinstance(entry.get("content"), str)
+        for entry in files
+    )
+
+
+def _redact_proposal_text(text: str) -> str:
+    """Apply value-level secret redaction while preserving literal newlines."""
+    if not text:
+        return text
+    if "\n" not in text and "\r" not in text:
+        return str(_redact_value(text))
+    redacted_lines: list[str] = []
+    in_pem = False
+    for line in text.splitlines(keepends=True):
+        ending = ""
+        body = line
+        if line.endswith("\r\n"):
+            body, ending = line[:-2], "\r\n"
+        elif line.endswith(("\n", "\r")):
+            body, ending = line[:-1], line[-1]
+        if in_pem:
+            if _PEM_PRIVATE_KEY_END_RE.search(body):
+                in_pem = False
+            redacted_lines.append(f"{REDACTED}{ending}")
+            continue
+        if _PEM_PRIVATE_KEY_BEGIN_RE.search(body):
+            if not _PEM_PRIVATE_KEY_END_RE.search(body):
+                in_pem = True
+            redacted_lines.append(f"{REDACTED}{ending}")
+            continue
+        safe_body = str(_redact_value(body)) if body else body
+        redacted_lines.append(f"{safe_body}{ending}")
+    result = "".join(redacted_lines)
+    if looks_like_secret_value(result):
+        return REDACTED
+    return result
+
+
+def _entry_byte_count(entry: Mapping[str, object]) -> int:
+    raw_bytes = entry.get("bytes")
+    if isinstance(raw_bytes, int) and not isinstance(raw_bytes, bool):
+        return raw_bytes
+    content = entry["content"]
+    assert isinstance(content, str)
+    return len(content.encode("utf-8", errors="replace"))
+
+
+def _iter_new_skill_proposal_chunks(
+    argument_sets: Sequence[Mapping[str, object]],
+) -> Iterator[str]:
+    """Yield readable multi-line plain-text chunks for new-skill proposals."""
+    prev_ended_nl = True
+    for set_index, arguments in enumerate(argument_sets):
+        if set_index:
+            yield "\n" if prev_ended_nl else "\n\n"
+        skill_name = _redact_proposal_text(str(arguments["skill_name"]))
+        files = arguments["files"]
+        assert isinstance(files, list)
+
+        header_lines = [f"Skill: {skill_name}"]
+        for key, label in (
+            ("description", "Description"),
+            ("context", "Context"),
+        ):
+            value = arguments.get(key)
+            if isinstance(value, str) and value:
+                header_lines.append(f"{label}: {_redact_proposal_text(value)}")
+
+        allowed_tools = arguments.get("allowed_tools")
+        if isinstance(allowed_tools, (list, tuple)) and allowed_tools:
+            tools_text = ", ".join(
+                _redact_proposal_text(item)
+                for item in allowed_tools
+                if isinstance(item, str) and item
+            )
+            if tools_text:
+                header_lines.append(f"Allowed tools: {tools_text}")
+
+        for key, label in (
+            ("rationale", "Rationale"),
+            ("trust_notice", "Trust"),
+        ):
+            value = arguments.get(key)
+            if isinstance(value, str) and value:
+                header_lines.append(f"{label}: {_redact_proposal_text(value)}")
+
+        raw_total_bytes = arguments.get("total_bytes")
+        total_bytes = (
+            raw_total_bytes
+            if isinstance(raw_total_bytes, int)
+            and not isinstance(raw_total_bytes, bool)
+            else sum(_entry_byte_count(entry) for entry in files)
+        )
+        file_list = (
+            ", ".join(_redact_proposal_text(str(entry["path"])) for entry in files)
+            or "(none)"
+        )
+        header_lines.append(
+            f"Files ({len(files)}, {total_bytes} bytes): {file_list}"
+        )
+        yield "\n".join(header_lines) + "\n"
+        prev_ended_nl = True
+
+        for entry_index, entry in enumerate(files):
+            path = _redact_proposal_text(str(entry["path"]))
+            byte_count = _entry_byte_count(entry)
+            runnability = entry.get("runnability")
+            if isinstance(runnability, str) and runnability.strip():
+                section_header = (
+                    f"=== {path} ({byte_count} bytes, "
+                    f"{_redact_proposal_text(runnability.strip())}) ==="
+                )
+            else:
+                section_header = f"=== {path} ({byte_count} bytes) ==="
+            prefix = "\n" if entry_index == 0 or prev_ended_nl else "\n\n"
+            yield f"{prefix}{section_header}\n"
+            body = _redact_proposal_text(str(entry["content"]))
+            yield body
+            prev_ended_nl = body.endswith(("\n", "\r"))
 
 
 @dataclass(frozen=True)
@@ -51,6 +191,12 @@ def iter_redacted_details(
     encoder = json.JSONEncoder(ensure_ascii=False, indent=2)
 
     def chunks() -> Iterator[str]:
+        if argument_sets and all(
+            _is_new_skill_proposal_arguments(arguments)
+            for arguments in argument_sets
+        ):
+            yield from _iter_new_skill_proposal_chunks(argument_sets)
+            return
         yield "["
         if targets:
             yield from encoder.iterencode({"captured_targets": targets})
