@@ -61,6 +61,8 @@ logger = logger.bind(module="PersonasConversationsController")
 
 #: The read-only transcript view (PersonasConversationTranscriptWidget's own id).
 _CONVERSATION_VIEW_ID = "#personas-conversation-transcript-view"
+#: The transcript's scroll: the work pane's F6 stop while a chat is open.
+_TRANSCRIPT_SCROLL_ID = "#personas-transcript-scroll"
 
 #: Cap on the transcript text staged into a Console handoff body.
 _HANDOFF_TRANSCRIPT_CHAR_LIMIT = 6000
@@ -1247,12 +1249,33 @@ class PersonasConversationsController:
         cancellation.set()
         return True
 
+    def _move_focus_off_resume(self, button: Button) -> None:
+        """Move focus off Resume chat before it disables itself (TASK-33910.60).
+
+        Textual's reset of a disabled focused button hands focus to the next
+        control in the chain, "Send transcript to Console draft", whose Enter
+        leaves Roleplay. Moving focus first makes that reset a no-op, as
+        ``_reland_focus_hidden_by_layout`` does: onto the transcript, the work
+        pane's F6 stop (no F6 stop leaves, spec I2), where Escape's rung 2
+        still cancels the opening; else on ``arrival_focus_target()``.
+        """
+        screen = self.screen
+        if screen.focused is not button:
+            return
+        target = screen.query_one_optional(_TRANSCRIPT_SCROLL_ID)
+        if target is None or target not in screen.focus_chain:
+            target = screen.arrival_focus_target()
+        if target is not None:
+            screen.set_focus(target)
+
     def _set_resume_button_busy(self, busy: bool) -> None:
         """Paint the shared Resume button's local source-side state."""
         try:
             button = self.screen.query_one("#personas-conversation-resume", Button)
         except QueryError:
             return
+        if busy:
+            self._move_focus_off_resume(button)
         button.disabled = busy
         button.label = "Opening Console…" if busy else "Resume chat"
 
@@ -1263,7 +1286,10 @@ class PersonasConversationsController:
             button = self.screen.query_one("#personas-conversation-resume", Button)
         except QueryError:
             return
-        button.disabled = phase in {"opening", "finishing"}
+        busy = phase in {"opening", "finishing"}
+        if busy:
+            self._move_focus_off_resume(button)
+        button.disabled = busy
         button.label = {
             "opening": "Opening…",
             "finishing": "Finishing…",
