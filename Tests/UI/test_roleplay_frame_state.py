@@ -686,6 +686,22 @@ def test_focus_context_classifies_every_roleplay_control(name):
     assert fs.focus_context(focus, layout) == (expected or context)
 
 
+@pytest.mark.parametrize(
+    "control", ["chip", "items grip", "items list", "search box", "card edit"]
+)
+def test_a_control_outside_the_screen_content_holds_no_context(control):
+    """focus_context's first guard (spec 4.2): a control is NONE unless
+    ``#screen-content`` is among its ancestors, whatever its own id or the
+    Roleplay panes it sits in, so a widget outside the screen's content
+    (the app's chrome) never arms a key; the projection fails closed."""
+    _, widget_id, where, role = CLASSIFIED[control]
+    inside = fs.FocusFacts(widget_id, WHERE[where], role)
+    assert fs.focus_context(inside, fs.KeyLayout()) != "NONE"
+    ancestors = tuple(a for a in WHERE[where] if a != fs.SCREEN_CONTENT_ID)
+    outside = fs.FocusFacts(widget_id, ancestors, role)
+    assert fs.focus_context(outside, fs.KeyLayout()) == "NONE"
+
+
 #: The keys bound today and the contexts that arm each (spec 4.6; R7: the
 #: entries and conversations lists arm only the kind keys and ``/``).
 ARMED_IN = {
@@ -710,6 +726,36 @@ def test_letters_are_armed_only_on_navigation_contexts(key, ctx):
     mode = "lore" if key == "space" else "characters"
     state = fs.KeyState(mode=mode, cursor_name="Isolde")
     assert fs.key_armed(key, ctx, state) is (ctx in ARMED_IN[key])
+
+
+_ISOLDE = {"cursor_name": "Isolde"}
+#: (the key, a list state where it has nothing to act on, one where it has).
+UNAVAILABLE = {
+    "s on a kind that does not sort": (
+        "s",
+        {**_ISOLDE, "mode": "lore"},
+        {**_ISOLDE, "mode": "characters"},
+    ),
+    "space on a kind that is not a book": (
+        "space",
+        {**_ISOLDE, "mode": "characters"},
+        {**_ISOLDE, "mode": "lore"},
+    ),
+    "space with no row": ("space", {"mode": "lore"}, {**_ISOLDE, "mode": "lore"}),
+    "m with no row": ("m", {}, _ISOLDE),
+    "del with no row and no marks": ("del", {}, {"marked": 1}),
+}
+
+
+@pytest.mark.parametrize("name", list(UNAVAILABLE))
+def test_a_list_key_with_nothing_to_act_on_is_not_armed(name):
+    """key_armed's availability clause (spec 4.6): on the list, which arms
+    these keys, a key whose ``KeyRow.available`` flag is False is not armed,
+    so check_action refuses it (``s`` on Lore books cycles no sort); the
+    same key is armed once the state gives it something to act on."""
+    key, without, with_it = UNAVAILABLE[name]
+    assert fs.key_armed(key, "LIST", fs.KeyState(**without)) is False
+    assert fs.key_armed(key, "LIST", fs.KeyState(**with_it)) is True
 
 
 def _printable(key_name: str) -> bool:
