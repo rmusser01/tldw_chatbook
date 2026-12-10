@@ -1126,17 +1126,21 @@ async def _wait_for_selector(
     )
 
 
-async def _wait_until(pilot, predicate, what: str, *, seconds: float = 10.0) -> None:
-    """Pause until ``predicate()`` holds, within ``seconds`` of wall-clock time.
+async def _wait_until(
+    pilot, predicate, what: str, *, seconds: float = 10.0, polls: int = 1
+) -> None:
+    """Pause until ``predicate()`` holds on ``polls`` consecutive polls.
 
     The bound is wall-clock seconds, not a pause count: under load each pause
     runs long (TASK-41127). Every ``pilot.pause`` first drains each mounted
     node's queue, so a poll reads the state after their pending handlers.
     """
     deadline = time.monotonic() + seconds
+    held = 0
     while True:
         await pilot.pause(0.01)
-        if predicate():
+        held = held + 1 if predicate() else 0
+        if held >= polls:
             return
         if time.monotonic() >= deadline:
             raise AssertionError(f"Timed out after {seconds:g}s waiting for {what}")
@@ -2713,6 +2717,30 @@ class _ToolsPaneHarness(ConsolidatedCSSApp):
         )
 
 
+def _tools_hub_settled(pane: ToolsHubPanel) -> bool:
+    """Whether the hub's mount-time load has finished mounting (TASK-44965).
+
+    `MCPWorkbench` starts its load a refresh after mount. The load first
+    mounts the deferred Tools/Permissions/Audit canvases, then may recompose
+    the rail (`MCPRail.sync_state`). Ending `run_test` while one of these is
+    still composing prunes a Select's children before the Select's Mount runs,
+    and Textual's `Select._on_mount` raises NoMatches for the removed
+    SelectOverlay (Select(id='mcp-audit-filter-decision') in the Audit
+    canvas). The same predicate as `hub_settled` in test_screen_navigation.py,
+    plus no recompose pending.
+    """
+    workbench = pane.workbench
+    if workbench is None or workbench.is_loading or workbench._reloading:
+        return False
+    canvases = workbench.query(
+        "#mcp-mode-canvas-tools, #mcp-mode-canvas-permissions, #mcp-mode-canvas-audit"
+    )
+    return len(canvases) == 3 and all(
+        node.is_mounted and not node._recompose_required
+        for node in pane.walk_children(with_self=True)
+    )
+
+
 class _PaneHostStub:
     """Bare app-instance stand-in for pane tests that never mount (the pane
     only forwards app_instance to the workbench it composes, which these
@@ -2747,6 +2775,14 @@ async def test_tools_hub_embeds_mcp_workbench(request):
         assert (
             "Unified MCP management is not embedded in this shell yet."
             not in _visible_text(pane)
+        )
+        # TASK-44965: do not end run_test mid-load; see `_tools_hub_settled`.
+        await _wait_until(
+            pilot,
+            lambda: _tools_hub_settled(pane),
+            "the Tools & MCP hub's mount-time load to finish mounting",
+            seconds=30.0,
+            polls=2,
         )
 
 
