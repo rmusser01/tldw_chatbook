@@ -589,7 +589,9 @@ _BUDGETS: dict[str, int] = {
     # code review item 4 +14: ``persisted_parents_for_session`` reads the
     # tree's persisted parents without copying a node, for resume marker
     # placement. 22,309 -> 22,323, exact measurement.
-    "tldw_chatbook/Chat/console_chat_store.py": 22408,
+    # 2026-12-10, owner decision 2026-10-04 (expand limits): TASK-34100.3.1 rebased onto
+    # dev 2fc70869d4 -- dev measures 22404, this branch adds 14: 22418, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22418,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1467,7 +1469,9 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits), 2026-12-03: TASK-34100.3.1
     # re-review item 1 +6 (AC#4: a finished NULL run is not an attempt),
     # 10,485 -> 10,491, exact measurement.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10196,
+    # 2026-12-10, owner decision 2026-10-04 (expand limits): TASK-34100.3.1 rebased onto
+    # dev 2fc70869d4 -- dev measures 10189, this branch adds 314: 10503, exact.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10503,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
