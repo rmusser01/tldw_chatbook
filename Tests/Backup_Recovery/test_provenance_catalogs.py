@@ -72,7 +72,7 @@ def test_collections_provenance_catalog_matches_native_constructor(
         adapter = next(
             a for a in core_adapters() if a.owner_id == "db.library_collections"
         )
-        assert (5, actual) in adapter.schema_policy().schema_sql
+        assert (6, actual) in adapter.schema_policy().schema_sql
         assert adapter.validate(path) == ()
     finally:
         db.close()
@@ -108,4 +108,53 @@ def test_provenance_migration_gate_refuses_unrelated_authority(owner):
                 sqlite3.SQLITE_FUNCTION, None, "load_extension", None, None
             )
             == sqlite3.SQLITE_DENY
+        )
+
+
+def test_reading_bookmark_migration_gate_is_limited_to_each_installed_table():
+    from tldw_chatbook.Backup_Recovery.sqlite_validation import _Restrictions
+
+    with closing(sqlite3.connect(":memory:")) as connection:
+        gate = _Restrictions(connection)
+        gate.migrating = True
+        gate.migration_owner = "db.library_collections"
+        table = "reading_bookmark_records"
+        assert (
+            gate.authorize(sqlite3.SQLITE_CREATE_TABLE, table, None, "main", None)
+            == sqlite3.SQLITE_DENY
+        )
+        gate.bookmark_table = table
+        assert (
+            gate.authorize(sqlite3.SQLITE_CREATE_TABLE, table, None, "main", None)
+            == sqlite3.SQLITE_OK
+        )
+        assert (
+            gate.authorize(
+                sqlite3.SQLITE_CREATE_TABLE, "reading_bookmark_rows", None, "main", None
+            )
+            == sqlite3.SQLITE_DENY
+        )
+        assert (
+            gate.authorize(sqlite3.SQLITE_INSERT, table, None, "main", None)
+            == sqlite3.SQLITE_DENY
+        )
+        assert (
+            gate.authorize(sqlite3.SQLITE_DROP_TABLE, table, None, "main", None)
+            == sqlite3.SQLITE_DENY
+        )
+        assert (
+            gate.authorize(
+                sqlite3.SQLITE_CREATE_INDEX, "other_index", table, "main", None
+            )
+            == sqlite3.SQLITE_DENY
+        )
+        assert (
+            gate.authorize(
+                sqlite3.SQLITE_CREATE_INDEX,
+                "sqlite_autoindex_reading_bookmark_records_2",
+                table,
+                "main",
+                None,
+            )
+            == sqlite3.SQLITE_OK
         )

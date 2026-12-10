@@ -42,9 +42,21 @@ class LibraryCollectionsDB(SQLiteStoreKernel, BaseDB):
     makes the held connection safe here -- each thread owns exactly one.
     """
 
-    _CURRENT_SCHEMA_VERSION = 5
+    _CURRENT_SCHEMA_VERSION = 6
     _WAL_SETUP_TIMEOUT_SECONDS = 5.0
 
+    _BOOKMARK_TABLES = frozenset(
+        {
+            "reading_bookmark_bindings",
+            "reading_bookmark_records",
+            "reading_bookmark_rows",
+            "reading_bookmark_receipts",
+        }
+    )
+    _BOOKMARK_MIGRATION_PATH = (
+        Path(__file__).with_name("migrations")
+        / "library_collections_v5_to_v6_reading_bookmarks.sql"
+    )
     _CAPTURE_TABLE_NAMES = frozenset(
         {
             "collection_capture_highlights",
@@ -604,9 +616,15 @@ class LibraryCollectionsDB(SQLiteStoreKernel, BaseDB):
                 raise LibraryCollectionsSchemaError("unsupported_schema_version")
             if current_version > self._CURRENT_SCHEMA_VERSION:
                 raise LibraryCollectionsSchemaError("schema_too_new")
-            if current_version == 5:
+            if current_version >= 5:
                 columns = {row[1] for row in conn.execute("PRAGMA table_info(collection_capture_items)")}
                 if "url_provenance" not in columns:
+                    raise LibraryCollectionsSchemaError("unsupported_hybrid_schema")
+            if current_version == 6:
+                tables = {
+                    row[0] for row in conn.execute("SELECT name FROM sqlite_schema WHERE type='table'")
+                }
+                if not self._BOOKMARK_TABLES <= tables:
                     raise LibraryCollectionsSchemaError("unsupported_hybrid_schema")
 
             if current_version == 0:
@@ -652,6 +670,11 @@ class LibraryCollectionsDB(SQLiteStoreKernel, BaseDB):
             # shape as the capture DDL above.
             for statement in self._REVIEW_SET_SCHEMA_DDL:
                 conn.execute(statement)
+            if current_version < 6:
+                migration = self._BOOKMARK_MIGRATION_PATH.read_text(encoding="utf-8")
+                for statement in migration.split(";"):
+                    if statement.strip():
+                        conn.execute(statement)
             conn.execute(
                 "INSERT OR IGNORE INTO schema_version (version) VALUES (?)",
                 (self._CURRENT_SCHEMA_VERSION,),
@@ -696,6 +719,7 @@ class LibraryCollectionsDB(SQLiteStoreKernel, BaseDB):
         if (
             version != self._CURRENT_SCHEMA_VERSION
             or not self._CAPTURE_TABLE_NAMES <= tables
+            or not self._BOOKMARK_TABLES <= tables
             or not self._CAPTURE_TRIGGER_NAMES <= triggers
             or not {
                 "extraction_owner_token",

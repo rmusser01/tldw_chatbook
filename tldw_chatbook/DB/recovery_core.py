@@ -506,6 +506,8 @@ class _CoreAdapter:
             COLLECTIONS_V4_SCHEMA,
             COLLECTIONS_V4_TO_V5_SQL,
             COLLECTIONS_V5_SCHEMAS,
+            COLLECTIONS_V5_TO_V6_SQL,
+            COLLECTIONS_V6_SCHEMAS,
             CORE_SCHEMAS,
             INGEST_JOBS_V7_TO_V8_SQL,
             INGEST_JOBS_V8_TABLE_SQL,
@@ -578,10 +580,14 @@ class _CoreAdapter:
                 (91, 92, CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL),
             )
         elif self.owner_id == "db.library_collections":
-            versions = (5, 4)
-            schemas = tuple((5, schema) for schema in COLLECTIONS_V5_SCHEMAS)
+            versions = (6, 5, 4)
+            schemas = tuple((6, schema) for schema in COLLECTIONS_V6_SCHEMAS)
+            schemas += tuple((5, schema) for schema in COLLECTIONS_V5_SCHEMAS)
             schemas += ((4, COLLECTIONS_V4_SCHEMA),)
-            migrations = ((4, 5, COLLECTIONS_V4_TO_V5_SQL),)
+            migrations = (
+                (4, 5, COLLECTIONS_V4_TO_V5_SQL),
+                (5, 6, COLLECTIONS_V5_TO_V6_SQL),
+            )
         elif self.owner_id == "db.prompts.primary":
             schemas += ((4, PROMPTS_V4_SCHEMA), (5, PROMPTS_V5_SCHEMA))
             versions += (4, 5)
