@@ -1801,22 +1801,34 @@ class LibraryRagSearchController:
     async def _refresh_library_rag_query_status_widgets(
         self,
         panel_state: LibraryRagPanelState,
-    ) -> None:
+    ) -> bool:
         """Sync the Run button and the query region's conditional status block.
 
         Keep the always-present quiet line mounted: snapshot sync can run
         during the conditional callout's awaited remove/mount below. Both
         paths write the disclosure and gate together, before yielding, so
         this refresh cannot overwrite a newer snapshot's pair (task-2530).
+
+        Returns:
+            Whether the query controls are still mounted and not pruning, so
+            the caller stops with this refresh once they are going.
         """
         owner = getattr(self, "_active_rag_refresh_panel", None) or self
-        query_controls = owner.query_one("#library-rag-query-controls", Vertical)
+        # TASK-44962: a recompose or removal prunes leaf first, so the
+        # controls or Run can be gone while the panel is still found.
+        controls = owner.query("#library-rag-query-controls")
+        if not controls or not controls[0].is_attached or controls[0]._pruning:
+            return False
+        query_controls = controls[0]
+        run_buttons = query_controls.query("#library-rag-run-query")
+        if not run_buttons or run_buttons[0]._pruning:
+            return False
         query_controls.set_class(
             library_rag_query_shows_full_recovery(panel_state.query_state),
             "has-recovery",
         )
 
-        run_button = query_controls.query_one("#library-rag-run-query", Button)
+        run_button = run_buttons[0]
         self._sync_library_rag_query_gate_widgets(panel_state, run_button, query_controls)
 
         for widget_id in (
@@ -1840,6 +1852,7 @@ class LibraryRagSearchController:
             and query_controls.query("#library-rag-query-quiet-line")
         ):  # TASK-41711: the exit fence
             await query_controls.mount(*callouts, after="#library-rag-query-quiet-line")
+        return query_controls.is_attached and not query_controls._pruning
 
     async def _refresh_library_rag_answer_widgets(
         self,

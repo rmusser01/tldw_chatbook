@@ -1134,6 +1134,17 @@ class ResearchWorkspaceScreen(BaseAppScreen):
     async def _refresh_source_workbench(self) -> None:
         capture = self.controller.capture_request()
         region = self.query_one("#research-sources-pane", ResearchSourcesRegion)
+
+        def current() -> bool:
+            # TASK-44962: Textual prunes a screen's children before its
+            # Unmount cancels this worker, so a read landing in that window
+            # must not query the retiring region (NoMatches).
+            return (
+                region.is_attached
+                and not region._pruning
+                and self.controller.is_current_request(capture)
+            )
+
         region.query_one("#research-source-recovery", Static).update(
             f"Loading {capture.ref.data_source.value.title()} sources..."
         )
@@ -1146,7 +1157,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
                     "Recent source receipts could not be loaded; owner sources can still refresh.",
                     severity="warning",
                 )
-        if not self.controller.is_current_request(capture):
+        if not current():
             return
         region.sync_receipts(operations, incomplete=len(operations) == 20)
         try:
@@ -1163,14 +1174,14 @@ class ResearchWorkspaceScreen(BaseAppScreen):
             if not readiness_current or not self.controller.is_current_request(capture):
                 return
         except CapabilityUnavailableError as exc:
-            if self.controller.is_current_request(capture):
+            if current():
                 region.clear_source_projection(
                     authority=capture.ref.data_source.value.title(),
                     reason=f"{exc.capability.user_message} {exc.capability.recovery_action}".strip(),
                 )
             return
         except Exception:
-            if self.controller.is_current_request(capture):
+            if current():
                 region.clear_source_projection(
                     authority=capture.ref.data_source.value.title(),
                     reason=(
@@ -1179,7 +1190,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
                     ),
                 )
             return
-        if not self.controller.is_current_request(capture):
+        if not current():
             return
         region.sync_workspace(
             page,

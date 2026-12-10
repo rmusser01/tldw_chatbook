@@ -1615,6 +1615,9 @@ MINIMUM_FILES = 3191
 # enters at the tail as a whole file. The floor is the measured entry count
 # (re-counted 2026-12-10, and 2026-12-11 after rebasing onto dev 4d35801ee9).
 MINIMUM_FILES = 3192
+# TASK-44962: register the three mid-prune refresh regressions. The floor is the
+# measured entry count (re-counted 2026-12-11 after rebasing onto B3 101509dc77).
+MINIMUM_FILES = 3195
 
 
 def read_census(path: Path) -> list[str]:

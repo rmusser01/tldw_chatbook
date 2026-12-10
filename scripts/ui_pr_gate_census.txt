@@ -4504,3 +4504,7 @@ Tests/UI/test_personas_editor_save_in_place.py
 # roleplay_frame_state; mounts nothing), whole file, appended at the tail so
 # no existing entry changes shard.
 Tests/UI/test_roleplay_guide_keys.py
+# TASK-44962: Sources and RAG query-status refreshes landing mid-prune end quietly.
+Tests/UI/test_screen_navigation.py::test_sources_refresh_landing_after_the_screen_began_unmounting_ends_quietly
+Tests/UI/test_screen_navigation.py::test_rag_query_status_refresh_ends_quietly_when_its_controls_left_mid_prune
+Tests/UI/test_screen_navigation.py::test_rag_query_status_refresh_stops_when_a_prune_starts_during_its_removals

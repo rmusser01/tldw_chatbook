@@ -33023,10 +33023,10 @@ class LibraryScreen(BaseAppScreen):
             panel_state = self._library_rag_panel_state()
             self._rag_search_controller._active_rag_refresh_panel = resume_panel
             try:
-                await self._refresh_library_rag_query_status_widgets(panel_state)
+                synced = await self._refresh_library_rag_query_status_widgets(panel_state)
             finally:
                 self._rag_search_controller._active_rag_refresh_panel = None
-            if resume_anchor is not None and (not resume_anchor.is_attached or resume_anchor._pruning or not scope_owner.query("#library-rag-scope-summary")):
+            if not synced or (resume_anchor is not None and (not resume_anchor.is_attached or resume_anchor._pruning or not scope_owner.query("#library-rag-scope-summary"))):
                 return
             scope_container = scope_owner.query_one("#library-rag-source-scope", Vertical)
             scope_owner.query_one("#library-rag-scope-summary", Static).update(self._library_rag_scope_summary(panel_state))
@@ -33076,7 +33076,7 @@ class LibraryScreen(BaseAppScreen):
     async def _refresh_library_rag_query_status_widgets(
         self,
         panel_state: LibraryRagPanelState,
-    ) -> None:
+    ) -> bool:
         return (
             await self._rag_search_controller._refresh_library_rag_query_status_widgets(
                 panel_state

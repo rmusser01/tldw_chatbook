@@ -4863,6 +4863,134 @@ async def test_research_workspace_runs_round_trip_restores_independent_context(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "held_read", ["receipts-read", "owner-read", "owner-failure", "owner-denied"]
+)
+async def test_sources_refresh_landing_after_the_screen_began_unmounting_ends_quietly(
+    held_read,
+):
+    """TASK-44962 AC#1: Textual prunes a screen's children before the screen's
+    Unmount cancels its workers. A Sources refresh whose read returns in that
+    window must end without writing to the retiring region. It used to query
+    the removed receipts list, and the WorkerFailed (NoMatches) ended the app
+    on navigate-away (the round trip above lost it under xdist load). The
+    receipts list's own exit is held after it left the DOM, so the screen
+    stays mid-prune while the held read is released; the owner-read cases
+    cover the refresh's later owner reads and both of their failure branches.
+    """
+    import threading
+
+    from textual.app import App
+
+    from tldw_chatbook.Research_Workspace import (
+        CapabilityUnavailableError,
+        QualifiedWorkspaceRef,
+        ResearchCapability,
+        ResearchSourcePage,
+        ResearchWorkspaceController,
+        ResearchWorkspaceSummary,
+        WorkspaceDataSource,
+    )
+    from tldw_chatbook.UI.Research_Workspace_Modules import ResearchSourcesRegion
+    from tldw_chatbook.UI.Research_Workspace_Modules.source_receipt import (
+        ResearchSourceReceiptList,
+    )
+    from tldw_chatbook.UI.Screens.research_workspace_screen import (
+        ResearchWorkspaceScreen,
+    )
+
+    ref = QualifiedWorkspaceRef(WorkspaceDataSource.LOCAL, "workspace-1")
+    read_started = threading.Event()
+    release_read = threading.Event()
+    owner_started = asyncio.Event()
+    release_owner = asyncio.Event()
+
+    def list_recent(**kwargs):
+        if held_read == "receipts-read":
+            read_started.set()
+            release_read.wait(timeout=30)
+        return ()
+
+    class Port:
+        async def list_workspaces(self, *, include_archived=False):
+            return (ResearchWorkspaceSummary(ref, "Workspace"),)
+
+        async def capabilities(self, owner_ref):
+            return {}
+
+        async def list_sources(self, owner_ref, *, limit=100, offset=0):
+            return ResearchSourcePage(
+                items=(), limit=limit, offset=offset, total=0, desired_source_ids=()
+            )
+
+        async def get_readiness(self, owner_ref, *, source_ids=()):
+            if held_read.startswith("owner-"):
+                owner_started.set()
+                await release_owner.wait()
+            if held_read == "owner-failure":
+                raise OSError("owner went away")
+            if held_read == "owner-denied":
+                raise CapabilityUnavailableError(
+                    ResearchCapability(
+                        False, "owner_offline", "Owner is unavailable.", "local"
+                    )
+                )
+            return ()
+
+    screen = ResearchWorkspaceScreen(
+        SimpleNamespace(),
+        controller=ResearchWorkspaceController({WorkspaceDataSource.LOCAL: Port()}),
+        operation_store=SimpleNamespace(list_recent=list_recent),
+    )
+
+    class _ScreenHost(App[None]):
+        async def on_mount(self) -> None:
+            await self.push_screen(screen)
+
+    app = _ScreenHost()
+    receipts_gone = asyncio.Event()
+    release_prune = asyncio.Event()
+
+    async with app.run_test(size=(120, 30)) as pilot:
+        assert await _settle(
+            pilot,
+            lambda: read_started.is_set() or owner_started.is_set(),
+            timeout=30,
+        )
+        (worker,) = [
+            worker
+            for worker in app.workers
+            if worker.group == "research-workspace-sources" and not worker.is_finished
+        ]
+        region = screen.query_one("#research-sources-pane", ResearchSourcesRegion)
+        receipts = region.query_one(
+            "#research-source-receipts", ResearchSourceReceiptList
+        )
+        finish_exit = receipts._message_loop_exit
+
+        async def leave_then_hold() -> None:
+            await finish_exit()
+            receipts_gone.set()
+            await release_prune.wait()
+
+        receipts._message_loop_exit = leave_then_hold
+        try:
+            popping = app.pop_screen()
+            await asyncio.wait_for(receipts_gone.wait(), timeout=15)
+            assert region.is_attached and region._pruning
+            assert not region.query("#research-source-receipts")
+            release_read.set()
+            release_owner.set()
+            await asyncio.wait_for(worker.wait(), timeout=15)
+        finally:
+            release_read.set()
+            release_owner.set()
+            release_prune.set()
+        await asyncio.wait_for(popping, timeout=15)
+        assert not region.is_attached
+
+
+@pytest.mark.asyncio
 async def test_library_screen_round_trip_returns_to_landing_with_rag_draft():
     """A generic Library return lands at the hub without losing a RAG draft.
 
@@ -5430,6 +5558,8 @@ async def test_mcp_deep_link_with_explicit_context_lands_on_tools_hub(request):
         settings = app.screen
         assert settings.active_category == SettingsCategoryId.TOOLS.value
         pane = settings.query_one("#settings-tools-hub", ToolsHubPanel)
+        # TASK-44962: the hub panel mounts before it builds its workbench.
+        await _settle(pilot, lambda: pane.workbench is not None, timeout=30)
         assert pane.workbench is not None
         # The caller's mode lands too: the hub pane applies the initial view
         # state at the end of the workbench's initial reload worker (see
@@ -5483,6 +5613,8 @@ async def test_tools_settings_deep_link_with_profile_payload_lands(request):
         settings = app.screen
         assert settings.active_category == SettingsCategoryId.TOOLS.value
         pane = settings.query_one("#settings-tools-hub", ToolsHubPanel)
+        # TASK-44962: the hub panel mounts before it builds its workbench.
+        await _settle(pilot, lambda: pane.workbench is not None, timeout=30)
         assert pane.workbench is not None
         deadline = time.monotonic() + 5.0
         while (
@@ -5772,8 +5904,9 @@ async def test_rag_resume_does_not_restore_answer_after_mode_recompose(
             status_refresh = screen._refresh_library_rag_query_status_widgets
 
             async def refresh_then_pause(panel_state):
-                await status_refresh(panel_state)
+                synced = await status_refresh(panel_state)
                 await pause_resume_worker()
+                return synced
 
             monkeypatch.setattr(
                 screen, "_refresh_library_rag_query_status_widgets", refresh_then_pause
@@ -5830,6 +5963,179 @@ async def test_rag_resume_does_not_restore_answer_after_mode_recompose(
         assert resume_worker is not None
         await asyncio.wait_for(resume_worker.wait(), timeout=15)
         assert not panel.query("#library-rag-answer")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gone", ["run-button", "query-controls"])
+async def test_rag_query_status_refresh_ends_quietly_when_its_controls_left_mid_prune(
+    monkeypatch, gone
+):
+    """TASK-44962 AC#2: a non-resume panel refresh (a query edit, a search
+    outcome or an answer landing) can run while the panel's children are
+    being pruned. It checked only that the panel was present, then looked the
+    query controls and Run up with ``query_one``: NoMatches, a WorkerFailed.
+    The refresh is held behind the panel lock while a mode change's recompose
+    prunes the children, and the pruned target's exit is held after it left
+    the DOM, so the panel stays mounted with that control gone.
+    """
+    app = _build_unsplashed_test_app(configured_default="search")
+
+    async with app.run_test(size=(170, 48)) as pilot:
+
+        def settled() -> bool:
+            return bool(
+                type(app.screen).__name__ == "LibraryScreen"
+                and app.screen.query("#library-rag-run-query")
+                and app.screen.query("#library-rag-history-empty")
+                and not app.screen._rag_search_state.panel_refresh_lock.locked()
+            )
+
+        await _wait_for_initial_screen(pilot)
+        assert await _settle(pilot, settled, timeout=30), (
+            "the Search canvas never settled"
+        )
+        screen = app.screen
+        panel = screen.query_one("#library-search-rag-panel")
+        target_id = (
+            "library-rag-run-query" if gone == "run-button" else "library-rag-query-controls"
+        )
+        target = panel.query_one(f"#{target_id}")
+        status_calls = []
+        status_refresh = screen._refresh_library_rag_query_status_widgets
+
+        async def recorded_status_refresh(panel_state):
+            status_calls.append(panel_state)
+            return await status_refresh(panel_state)
+
+        monkeypatch.setattr(
+            screen, "_refresh_library_rag_query_status_widgets", recorded_status_refresh
+        )
+        finish_exit = target._message_loop_exit
+        target_gone, release_prune = asyncio.Event(), asyncio.Event()
+
+        async def leave_then_hold():
+            await finish_exit()
+            target_gone.set()
+            await release_prune.wait()
+
+        monkeypatch.setattr(target, "_message_loop_exit", leave_then_hold)
+
+        try:
+            async with screen._rag_search_state.panel_refresh_lock:
+                worker = screen.run_worker(
+                    screen._refresh_search_rag_panel_state_widgets(
+                        include_results_and_history=False
+                    ),
+                    group="library-rag-test-held-refresh",
+                )
+                panel.sync_state(screen._library_rag_panel_state())
+                await asyncio.wait_for(target_gone.wait(), timeout=15)
+                deadline = time.monotonic() + 15
+                while panel.query("#library-rag-source-scope"):
+                    assert time.monotonic() < deadline, "the scope never left"
+                    await asyncio.sleep(0.02)
+                assert panel.is_attached and not panel._pruning
+                assert not panel.query(f"#{target_id}")
+            await asyncio.wait_for(worker.wait(), timeout=15)
+        finally:
+            release_prune.set()
+        assert len(status_calls) == 1
+        assert await _settle(
+            pilot,
+            lambda: (
+                panel.query("#library-rag-run-query")
+                and not screen._rag_search_state.panel_refresh_lock.locked()
+            ),
+        )
+
+
+@pytest.mark.asyncio
+async def test_rag_query_status_refresh_stops_when_a_prune_starts_during_its_removals(
+    monkeypatch,
+):
+    """TASK-44962 AC#2, the prune landing inside the refresh: the query-status
+    refresh awaits each old callout's removal, and a mode change's recompose
+    can start pruning the panel's children meanwhile. The refresh must report
+    the controls as going, so the panel refresh stops before it looks up the
+    already-removed scope region (NoMatches).
+    """
+    from textual.widgets import Static
+
+    from tldw_chatbook.UI.Library_Modules import library_rag_search_controller
+
+    monkeypatch.setattr(
+        library_rag_search_controller,
+        "library_rag_query_status_children",
+        lambda _state: [Static(id="library-rag-query-blocked-callout")],
+    )
+    app = _build_unsplashed_test_app(configured_default="search")
+
+    async with app.run_test(size=(170, 48)) as pilot:
+
+        def settled() -> bool:
+            return bool(
+                type(app.screen).__name__ == "LibraryScreen"
+                and app.screen.query("#library-rag-run-query")
+                and app.screen.query("#library-rag-history-empty")
+                and not app.screen._rag_search_state.panel_refresh_lock.locked()
+            )
+
+        await _wait_for_initial_screen(pilot)
+        assert await _settle(pilot, settled, timeout=30), (
+            "the Search canvas never settled"
+        )
+        screen = app.screen
+        panel = screen.query_one("#library-search-rag-panel")
+        lock = screen._rag_search_state.panel_refresh_lock
+        async with lock:
+            await screen._refresh_library_rag_query_status_widgets(
+                screen._library_rag_panel_state()
+            )
+        callout = panel.query_one("#library-rag-query-blocked-callout")
+        real_remove = callout.remove
+        removing, release_remove = asyncio.Event(), asyncio.Event()
+
+        async def held_remove():
+            removing.set()
+            await release_remove.wait()
+            await real_remove()
+
+        monkeypatch.setattr(callout, "remove", held_remove)
+        run_button = panel.query_one("#library-rag-run-query")
+        finish_exit = run_button._message_loop_exit
+        run_gone, release_prune = asyncio.Event(), asyncio.Event()
+
+        async def leave_then_hold():
+            await finish_exit()
+            run_gone.set()
+            await release_prune.wait()
+
+        monkeypatch.setattr(run_button, "_message_loop_exit", leave_then_hold)
+
+        try:
+            worker = screen.run_worker(
+                screen._refresh_search_rag_panel_state_widgets(
+                    include_results_and_history=False
+                ),
+                group="library-rag-test-held-refresh",
+            )
+            await asyncio.wait_for(removing.wait(), timeout=15)
+            panel.sync_state(screen._library_rag_panel_state())
+            await asyncio.wait_for(run_gone.wait(), timeout=15)
+            deadline = time.monotonic() + 15
+            while panel.query("#library-rag-source-scope"):
+                assert time.monotonic() < deadline, "the scope never left"
+                await asyncio.sleep(0.02)
+            assert panel.is_attached and not panel._pruning
+            release_remove.set()
+            await asyncio.wait_for(worker.wait(), timeout=15)
+        finally:
+            release_remove.set()
+            release_prune.set()
+        assert await _settle(
+            pilot,
+            lambda: panel.query("#library-rag-run-query") and not lock.locked(),
+        )
 
 
 def test_the_retired_ingest_route_resolves_to_library():
