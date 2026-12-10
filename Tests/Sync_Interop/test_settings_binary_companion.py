@@ -14,9 +14,7 @@ import pytest
 from textual.widgets import Button
 
 from Tests.Sync_Interop import test_settings_database_notes_companion as devices
-from Tests.Sync_Interop.test_notes_companion_conformance import (
-    companion_client as companion_client,
-)
+from Tests.Sync_Interop.test_notes_companion_conformance import companion_installation
 from Tests.Sync_Interop.test_settings_chat_companion import _open
 from Tests.UI.library_quit_guard_support import _until
 from Tests.UI.test_settings_configuration_hub import _click_scrolled_settings_button
@@ -36,9 +34,9 @@ pytestmark = [
 
 
 @pytest.fixture
-def binary_home(companion_client, monkeypatch):
+def binary_home(tmp_path, monkeypatch):
     """Start the paired checkout using its own interpreter, databases and blob store."""
-    c = companion_client
+    c = companion_installation(tmp_path)
     env = c.server_environment()
     env.pop("TLDW_TEST_MODE", None)
     env.update(

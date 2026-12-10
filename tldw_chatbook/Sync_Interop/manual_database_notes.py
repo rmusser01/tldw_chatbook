@@ -23,6 +23,7 @@ from .manual_product_source import (
     _default_dataset,
     _device_matches,
     _source as product_source,
+    reservation_feature,
 )
 from . import notes_purge_sync
 from .notes_first_link import (
@@ -222,17 +223,19 @@ class _NativeSource(NativeProductSource):
                 and self.selection is None
                 and (
                     not profile.profile_bootstrapped and profile.dataset is None
-                    or profile.capabilities.compatibility_flags.get("manual_profile_reservation_v1") is True
+                    or reservation_feature(profile.capabilities.compatibility_flags) is not None
                 )
             ):
                 # Legacy Settings enrolled an independent preview-only dataset. The
                 # explicit selection may initialize the account's native Notes home.
                 self.service._enforce("sync.v2.dry_run.server")
+                instance = (
+                    {"manual_product_dataset_id": profile.active_dataset_id}
+                    if profile.active_dataset_id and profile.capabilities.compatibility_flags.get("manual_profile_reservation_v1") is True
+                    else {}
+                )
                 profile = await client.bootstrap_sync_v2_profile(
-                    SyncV2ProfileBootstrapRequest(
-                        device_id=self.device,
-                        requested_domains=[DOMAIN],
-                    )
+                    SyncV2ProfileBootstrapRequest(device_id=self.device, requested_domains=[DOMAIN], client_instance=instance)
                 )
                 self.check()
             dataset = _default_dataset(profile, self.device, self.domains).dataset_id

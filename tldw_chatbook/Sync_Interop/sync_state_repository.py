@@ -10,7 +10,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Literal, Mapping, TYPE_CHECKING
+from typing import Any, Literal, Mapping, TYPE_CHECKING
 
 from tldw_chatbook.DB import declare_store
 from tldw_chatbook.Backup_Recovery.participants import (

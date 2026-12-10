@@ -24,6 +24,7 @@ from .manual_product_source import (
     _default_dataset,
     _device_matches,
     _source,
+    reservation_feature,
 )
 from .native_device_sequence import reserve_device_sequence
 from .notes_first_link import api_block_reason
@@ -167,14 +168,17 @@ class _ChatSource(NativeProductSource):
                 and self.selection is None
                 and (
                     not profile.profile_bootstrapped and profile.dataset is None
-                    or profile.capabilities.compatibility_flags.get("manual_profile_reservation_v1") is True
+                    or reservation_feature(profile.capabilities.compatibility_flags) is not None
                 )
             ):
                 self.service._enforce("sync.v2.dry_run.server")
+                instance = (
+                    {"manual_product_dataset_id": profile.active_dataset_id}
+                    if profile.active_dataset_id and profile.capabilities.compatibility_flags.get("manual_profile_reservation_v1") is True
+                    else {}
+                )
                 profile = await client.bootstrap_sync_v2_profile(
-                    SyncV2ProfileBootstrapRequest(
-                        device_id=self.device, requested_domains=list(DOMAINS)
-                    )
+                    SyncV2ProfileBootstrapRequest(device_id=self.device, requested_domains=list(DOMAINS), client_instance=instance)
                 )
                 self.check()
             dataset = _default_dataset(profile, self.device, DOMAINS).dataset_id
@@ -759,6 +763,11 @@ async def run(
                     await client.enable_sync_v2_chat_attachment_version(
                         device_id=source.device,
                         server_owner_user_id=source.selection["server_owner_user_id"],
+                        dataset_id=(
+                            source.selection["dataset_id"]
+                            if source.profile["capabilities"].get("compatibility_flags", {}).get("manual_profile_reservation_v1") is True
+                            else None
+                        ),
                     )
             owner = await asyncio.to_thread(_local, source, source.attach)
             if not (_checkpoint(source, "capture") or {}).get("complete"):

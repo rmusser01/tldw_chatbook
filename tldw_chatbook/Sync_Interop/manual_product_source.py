@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 import hashlib
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,6 +23,14 @@ if TYPE_CHECKING:
 
 class _Blocked(PermissionError):
     """An admission check failed with a user-safe reason code."""
+
+
+def reservation_feature(flags: Mapping[str, object]) -> str | None:
+    """Select a server-negotiated bootstrap that never opens a product stream."""
+    for feature in ("manual_profile_reservation_v1", "reading_bookmarks_v1"):
+        if flags.get(feature) is True:
+            return feature
+    return None
 
 
 def _device_matches(profile, device: str) -> None:

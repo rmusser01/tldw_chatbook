@@ -716,11 +716,14 @@ class ServerSyncService:
             raise ValueError("Server does not advertise any requested Sync v2 domains.")
 
         if enrollment_only:
-            if not authenticated_principal_id or scope_type != "personal" or workspace_scope not in (None, "workspace-default"):
+            from .manual_product_source import reservation_feature
+
+            if (
+                not authenticated_principal_id or scope_type != "personal"
+                or workspace_scope not in (None, "workspace-default")
+            ):
                 raise SyncV2EnrollmentError("Manual Sync setup requires the authenticated default personal home.")
-            flags = capabilities_record.get("compatibility_flags", {})
-            reservation = next((key for key in ("manual_profile_reservation_v1", "reading_bookmarks_v1")
-                                if flags.get(key) is True), None)
+            reservation = reservation_feature(capabilities_record.get("compatibility_flags", {}))
             if reservation is None:
                 raise SyncV2EnrollmentError(
                     "Upgrade the home server to prepare Manual Sync. It must support device setup before product selection."
