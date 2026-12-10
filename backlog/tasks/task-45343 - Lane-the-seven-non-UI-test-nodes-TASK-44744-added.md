@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-12-06 23:26
-updated_date: 2026-12-09 22:52
+updated_date: 2026-12-10 00:26
 labels:
 - follow-up
 ---
@@ -64,6 +64,11 @@ Five of the seven nodes were on no PR lane and now are; the two finite-retiremen
 - **Files changed:**
   - `.github/workflows/derived-artifacts.yml`
   - `Tests/CI/test_ci_queue_pressure_contract.py`
+- **Follow-up round (2026-12-10, stacked on TASK-45340/45341/45342's branch):** four more fleet-wake nodes joined `recovered-suites` right after the four above. They are TASK-45341's `test_dispose_retires_agent_runs_after_a_cancelled_progress_intakes_read_ends` and the TASK-45340/45341 past-the-grace nodes: `test_a_delivery_read_past_the_grace_is_named_in_the_retirement_refusal`, `test_a_settlement_past_the_grace_starts_no_agent_runs_call_after_retirement` and `test_a_queued_intake_read_past_the_grace_keeps_agent_runs_unretired`.
+  - All four are `@private_profile_test` and pass under the step's `--storage-lease-guard`: 4 passed in 11.4 s serially at load 7. The neighbourhood with the eight wake nodes and the retry file gave 15 passed.
+  - Collected by the lane's exact argv: 2282/2283, the four right after `test_a_refusal_ready_when_the_turn_completes_does_not_stop_the_session`.
+  - Margin: the job's max is still 33.0 of 40 over 25 runs to 12-09. At 2.6x the four add about 0.5 min, so about 34.2 at worst with all eight.
+  - `Tests/CI` at `-n 4` gave 2445 passed, 2 skipped.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

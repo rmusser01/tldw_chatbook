@@ -956,6 +956,12 @@ RECOVERED_SUITES_TARGETS = (
     "Tests/Chat/test_console_fleet_wake.py::test_a_cancelled_mount_seed_ends_only_after_its_agent_runs_read",
     "Tests/Chat/test_console_fleet_wake.py::test_a_cancel_while_joining_the_deadline_watcher_still_settles_the_wake",
     "Tests/Chat/test_console_fleet_wake.py::test_a_refusal_ready_when_the_turn_completes_does_not_stop_the_session",
+    # TASK-45343: TASK-45341's progress-intake dispose pin and the
+    # TASK-45340/45341 past-the-grace pins (private-profile children too).
+    "Tests/Chat/test_console_fleet_wake.py::test_dispose_retires_agent_runs_after_a_cancelled_progress_intakes_read_ends",
+    "Tests/Chat/test_console_fleet_wake.py::test_a_delivery_read_past_the_grace_is_named_in_the_retirement_refusal",
+    "Tests/Chat/test_console_fleet_wake.py::test_a_settlement_past_the_grace_starts_no_agent_runs_call_after_retirement",
+    "Tests/Chat/test_console_fleet_wake.py::test_a_queued_intake_read_past_the_grace_keeps_agent_runs_unretired",
     # TASK-41138's refused-wake retry file (3 private-profile tests), on no
     # lane before TASK-41516.
     "Tests/Chat/test_fleet_wake_retry.py",
