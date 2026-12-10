@@ -4560,3 +4560,13 @@ Tests/UI/test_library_file_notes_git_diff.py
 # folder name; linking (picked, or adopted from config at activation) opens
 # the file list, and the first linked resolve drops the unlinked hysteresis.
 Tests/UI/test_library_folder_files_unlinked_layout.py
+# TASK-34000.30 final review M1 (2026-12-10): the three Folder files files
+# this PR edited ran in no PR lane and the light job's cap cut them. Whole
+# files, each green 3/3 serially in the CI shape: the pre-link rail and the
+# compact empty state with the folder row's wait geometry (riders); the
+# folder picker's keyboard doors from the empty state through a link to an
+# edited file (w5_picker_keyboard, under bootstrap_profile); the empty
+# state's copy and the Use <folder> shown / hidden / relative pins (wave).
+Tests/UI/test_library_notes_riders_r_file_notes.py
+Tests/UI/test_library_notes_w5_picker_keyboard.py
+Tests/UI/test_library_notes_wave_file_notes.py

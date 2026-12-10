@@ -39,8 +39,11 @@ editor it first returns to the **Files** tree (the footer reads `esc files`),
 and the next press leaves Folder files for Library notes (`esc notes`). Either
 switch first saves any unsaved edits on the side you're leaving. Back in
 Library notes, the list shows any change a Notes action finished while you
-were in Folder files, and focus returns to the note row you left. An export
-that is still writing keeps showing "Export…" in Info until it finishes.
+were in Folder files, and focus returns to the note row you left. When that
+change needs the list to reload, it reloads from the top: the first 20 notes
+of the top level and of each open folder. A row you left further down, and
+the list's scroll position, are not restored then. An export that is still
+writing keeps showing "Export…" in Info until it finishes.
 
 The first editable file opened during a wide Notes work session closes Library
 navigation automatically once to make room. That temporary close does not
