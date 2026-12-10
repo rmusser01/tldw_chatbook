@@ -277,7 +277,6 @@ SEND_LABEL_QUEUE = "Queue"
 #: rather than promising a queue that never opens.
 QUEUE_REASON_PREPARING = "Queue opens once this turn is accepted"
 QUEUE_REASON_RECEIVED_PREPARING = "Preparing this turn; draft kept until acceptance."
-QUEUE_REASON_FULL = "Queue full — manage it to make room"
 QUEUE_REASON_RUN_HOLD = "Wait for the current run to finish"
 
 #: TASK-33620.1: the global emergency stop's hold as the Console shows it: the
@@ -288,7 +287,6 @@ CONSOLE_EMERGENCY_STOP_HEADER_LABEL = "Held · emergency stop"
 CONSOLE_EMERGENCY_STOP_HEADER_SHORT_LABEL = "Held"
 CONSOLE_EMERGENCY_STOP_STRIP_LABEL = "Emergency stop: runs and schedules held"
 CONSOLE_EMERGENCY_STOP_CLEAR_LABEL = "Clear"
-CONSOLE_EMERGENCY_STOP_SEND_REASON = "Send held — emergency stop is on"
 #: Owner decision 2026-11-20: Send itself reads this, at every width. The send
 #: gate checks the stop first, so a Held Send's tooltip and reason name it over
 #: any other blocker, and the tooltip says how to resume (review, 2026-11-22).
@@ -296,6 +294,14 @@ CONSOLE_EMERGENCY_STOP_SEND_LABEL = "Held"
 CONSOLE_EMERGENCY_STOP_SEND_TOOLTIP = (
     "Send held — emergency stop is on. Clear it in the status strip or with "
     "/emergency-stop clear."
+)
+
+from tldw_chatbook.Chat.console_glyphs import (  # noqa: E402, F401
+    CONSOLE_EMERGENCY_STOP_SEND_REASON,
+    QUEUE_REASON_FULL,
+    _SETUP_STRIP_COPY,
+    _SETUP_STRIP_FALLBACK,
+    format_console_reason_chrome,
 )
 
 
@@ -337,24 +343,6 @@ CAPACITY_SEND_COPY = (
     "Console send blocked: Replies fill this model's context window. Lower the "
     "response maximum or choose another model before sending."
 )
-#: The Send strip per blocker code. Chosen from the code the reason was
-#: built for, never from its words: "model" in "Providers & Models" and in
-#: "<model> can't accept images" both read "choose a model" before. A code
-#: absent here (``provider_setup``, or none) reads as generic setup.
-_SETUP_STRIP_COPY: Mapping[str, str] = {
-    "subscription_pending": "Checking Claude subscription credential",
-    "subscription_login": "Send blocked — log in with Claude Code",
-    "credential_rejected": "Send blocked — key rejected; update the API key",
-    "credential_missing": "Send blocked — add an API key to continue",
-    "endpoint_not_saved": "Send blocked — save the endpoint to continue",
-    "model_missing": "Send blocked — choose a model to continue",
-    "provider_missing": "Send blocked — choose a provider to continue",
-    "endpoint_unreachable": "Send blocked — retry the connection to continue",
-    # TASK-34100.2 review F2/F6: names its fix; fits the strip whole
-    # (TASK-33005.7).
-    CONSOLE_BLOCKER_MODEL_LIMITS: "Send blocked — fix model limits to continue",
-}
-_SETUP_STRIP_FALLBACK = "Send blocked — finish provider setup to continue"
 
 
 @dataclass(frozen=True, slots=True)
@@ -520,8 +508,6 @@ def console_send_gate_setup_copy(readiness: ConsoleSettingsReadiness) -> str:
         "retry_connection": "Console send blocked: Retry the provider connection before sending.",
         "adjust_model_limits": CAPACITY_SEND_COPY,  # TASK-34100.2
     }.get(action or "", "Console send blocked: Finish provider setup before sending.")
-
-
 def build_console_disabled_reason(
     *,
     action_id: str,
@@ -533,6 +519,7 @@ def build_console_disabled_reason(
     send_label: str = "Send",
     queue_blocked_reason: str = "",
     attachment_block: ConsoleAttachmentBlock | None = None,
+    dash: str = "—",
 ) -> str:
     """Return concise disabled copy for Console action controls.
 
@@ -574,6 +561,21 @@ def build_console_disabled_reason(
     """
     if action_id != "send":
         return ""
+    if dash != "—":
+        return format_console_reason_chrome(
+            build_console_disabled_reason(
+                action_id=action_id,
+                has_draft=has_draft,
+                send_blocked=send_blocked,
+                setup_blocked_reason=setup_blocked_reason,
+                wake_turn_active=wake_turn_active,
+                dispatch_recovery_blocked=dispatch_recovery_blocked,
+                send_label=send_label,
+                queue_blocked_reason=queue_blocked_reason,
+                attachment_block=attachment_block,
+            ),
+            dash=dash,
+        )
 
     if send_blocked and send_label == CONSOLE_EMERGENCY_STOP_SEND_LABEL:
         return CONSOLE_EMERGENCY_STOP_SEND_REASON
@@ -617,7 +619,7 @@ def build_console_disabled_reason(
     if not has_draft:
         if send_label == SEND_LABEL_QUEUE:
             return "Type to queue"
-        return "Send disabled: type a message"
+        return ""
     return ""
 
 

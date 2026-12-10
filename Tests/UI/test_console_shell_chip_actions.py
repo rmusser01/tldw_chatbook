@@ -44,9 +44,9 @@ _CSS = (
 
 @pytest.mark.unit
 def test_provider_model_assistant_segments_are_actionable():
-    """task-1670/1672: both provider/model views and the assistant segment
-    must be activatable, not inert labels."""
-    for name in ("provider", "model", "assistant"):
+    """task-1670/1672 + ADR-376 Task 8: merged model, persistent library,
+    folded-flags overflow, and non-default assistant segments stay activatable."""
+    for name in ("model", "assistant", "library", "flags-overflow"):
         assert ConsoleStatusText.SEGMENT_MESSAGES.get(name) is not None, name
     assert hasattr(ConsoleModelChip, "OpenRequested")
     assert hasattr(ConsoleAssistantChip, "OpenRequested")

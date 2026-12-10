@@ -64,6 +64,7 @@ from tldw_chatbook.Widgets.Console import (
     ConsoleSetupModal,
     ConsoleStagedContextTray,
 )
+from tldw_chatbook.Widgets.Console.console_status_chips import ConsoleStatusChips
 from tldw_chatbook.Widgets.Console.console_library_search_modal import (
     ConsoleLibrarySearchModal,
 )
@@ -566,8 +567,8 @@ async def test_console_native_composer_spans_below_workbench_with_single_input_s
         assert composer.region.y + composer.region.height <= console.size.height
         assert command_input.display is False
         assert visible_draft.region.width > 20
-        # task-17651/17654: dense-form composer — zero chrome rows, 1-8 total.
-        assert 1 <= composer.region.height <= 8
+        # task-17651 / ADR-376 (F-02): dense-form composer — zero chrome rows, 1-6 total.
+        assert 1 <= composer.region.height <= 6
         assert visible_draft.region.height == 1
         composer.load_draft("visible composer text")
         await pilot.pause(0.1)
@@ -588,14 +589,14 @@ async def test_console_native_composer_spans_below_workbench_with_single_input_s
                     <= composer.region.y + composer.region.height
                 )
         assert str(send_button.label) == "Send"
-        assert str(stop_button.label) == "Stop"
+        assert str(stop_button.label) == "■ Stop"
         assert str(mic_button.label) == "Dictate"
         # Attach and Save Chatbook are composer-Menu rows now, not row
         # buttons. The overflow button itself is labeled in words
         # (task-2154.14 DS-01/DS-02): a bare ☰ glyph had a tooltip-only
         # identity, and the tooltip under-sold the menu's contents.
         menu_button = composer.query_one("#console-composer-menu", Button)
-        assert str(menu_button.label) == "Menu"
+        assert str(menu_button.label) == "+ Menu"
         assert menu_button.tooltip == (
             "Composer menu: prompts, attach, save as Chatbook, "
             "generate image or caption, impersonate."
@@ -1140,8 +1141,12 @@ async def test_console_stop_button_tooltip_scopes_to_this_tab():
         stop = console.query_one("#console-stop-generation")
         assert str(stop.tooltip) == "Stop this tab's run."
 
-        collapsed_stop = console.query_one("#console-collapsed-stop-generation")
-        assert str(collapsed_stop.tooltip) == "Stop this tab's run."
+        stop_trigger = console.query_one("#console-stop-menu-trigger")
+        assert (
+            str(stop_trigger.tooltip)
+            == "Run & sub-agent actions (Redirect, Stop all sub-agents)."
+        )
+        assert list(console.query("#console-collapsed-stop-generation")) == []
 
 
 @pytest.mark.asyncio
@@ -1162,11 +1167,11 @@ async def test_console_native_composer_auto_expands_for_long_drafts():
 
         visible_plain = visible_draft.renderable.plain
         assert composer.draft_text() == long_draft
-        # task-17651/17654: growth is draft rows alone (no chrome), capped at 8.
+        # task-17651 / ADR-376 (F-02): growth is draft rows alone (no chrome), capped at 6.
         assert composer.region.height > 1
-        assert composer.region.height <= 8
+        assert composer.region.height <= 6
         assert visible_draft.region.height > 1
-        assert visible_draft.region.height <= 8
+        assert visible_draft.region.height <= 6
         assert "\n" in visible_plain
         assert "Pasted text |" not in visible_plain
         assert "long composer qa" in visible_plain
@@ -1194,8 +1199,8 @@ async def test_console_large_paste_collapses_visible_token_but_preserves_payload
         visible_plain = visible_draft.renderable.plain
         assert composer.draft_text() == pasted_text
         assert command_input.value == pasted_text
-        assert composer.region.height <= 8
-        assert visible_draft.region.height <= 8
+        assert composer.region.height <= 6
+        assert visible_draft.region.height <= 6
         assert expected_token in visible_plain
         assert pasted_text not in visible_plain
         assert len(visible_plain) < len(pasted_text)
@@ -1270,7 +1275,7 @@ def test_console_typing_and_small_paste_render_contiguously_with_explicit_origin
 def test_console_composer_empty_placeholder_is_task_oriented():
     renderable = ConsoleComposerBar._draft_renderable("")
 
-    assert renderable.plain == "Ask, command, or paste task..."
+    assert renderable.plain == "Ask, / commands, ! shell, or Ctrl+J newline…"
 
 
 @pytest.mark.asyncio
@@ -3523,7 +3528,10 @@ async def test_console_composer_status_renders_session_metadata_as_plain_text():
 
 
 @pytest.mark.asyncio
-async def test_console_native_control_bar_and_staged_context_reflect_pending_handoff():
+@private_profile_test
+async def test_console_native_control_bar_and_staged_context_reflect_pending_handoff(
+    request,
+):
     app = _build_test_app()
     app.pending_handoffs.stage(
         HandoffChannel.CONSOLE_LIVE_WORK,
@@ -3547,11 +3555,18 @@ async def test_console_native_control_bar_and_staged_context_reflect_pending_han
         assert not app.pending_handoffs.has_pending(HandoffChannel.CONSOLE_LIVE_WORK)
         await _open_console_inspector(console, pilot)
 
+        strip = console.query_one("#console-status-chips", ConsoleStatusChips)
+        chip_text = strip.rendered_plain_text()
+        assert strip.segment_visible("model")
+        assert strip.segment_visible("library")
+        assert strip.segment_visible("sources")
+        assert "Provider:" not in chip_text
+        assert "Model:" not in chip_text
+        assert "Assistant: General" not in chip_text
+        assert "Library:" in chip_text
+        assert "Sources: 1" in chip_text
+
         text = _visible_text(console)
-        assert "Provider:" in text
-        assert "Model:" in text
-        assert "Assistant: General" in text
-        assert "Library · Auto off · Agent access off" in text
         assert "Sources: 1" in text
         assert "Transformer notes" in text
         assert "ready" in text

@@ -997,10 +997,9 @@ async def test_consent_survives_the_modal_push_suspend(monkeypatch, request):
         # timing cannot drift apart.
         _CONSENT_POLL_SECONDS = 0.25
 
-        from textual.widgets import Switch
-
-        speak = console.query_one("#console-auto-speak", Switch)
-        speak.value = True
+        assert await pilot.click("#console-dictation-menu-trigger")
+        await pilot.pause(0.05)
+        assert await pilot.click("#console-voice-popover-auto-speak")
 
         modal = None
         for _ in range(120):

@@ -221,10 +221,10 @@ if TYPE_CHECKING:
     from ...Chat.console_voice_controls import ControlKind
     from ...TTS.profile_types import CharacterRef
     from ...Widgets.Console.console_control_bar import (
+        ConsoleAutoSpeakChanged,
         ConsoleAutoSpeakResumeRequested,
         ConsoleAutoSpeakRetryRequested,
     )
-    from ...Widgets.Console.console_speech_controls import ConsoleAutoSpeakChanged
     from ...Widgets.Console.console_voice_preview import (
         VoicePreviewProjection,
         VoiceStatusAnnouncementThrottle,

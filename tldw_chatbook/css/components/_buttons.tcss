@@ -15,11 +15,7 @@ Button {
 }
 
 /* Shared hover state with readable, non-obscuring cues */
-Button:hover {
-    background: $ds-hover-bg;
-    color: $ds-hover-fg;
-    text-style: $ds-text-strong;
-}
+Button:hover { background: $ds-hover-bg; color: $ds-hover-fg; text-style: $ds-text-strong; }
 
 /* Enhanced focus state with visible, non-obscuring cues, hovered or not.
    TASK-33003.6: the fill is the house focus tint ($ds-focus-bg) wherever that
@@ -29,21 +25,21 @@ Button:hover {
    (paradise_virtua primary 3.69 -> 3.64:1), so a focused variant now paints
    exactly its resting fill and the text style carries its focus. */
 Button:focus,
-Button:hover:focus {
-    background: $tldw-focus-fill;
-    background-tint: transparent;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-    outline: none;
-}
+Button:hover:focus { background: $tldw-focus-fill; background-tint: transparent; color: $ds-focus-fg; text-style: bold underline; outline: none; }
 
 /* TASK-33003.6: a variant keeps its fill on focus; the tint above made a
    focused primary darker, so it read as disabled. Same specificity as
    `Button:hover:focus` and later, so these win hovered too. */
-Button.-primary:focus { background: $primary; }
-Button.-success:focus { background: $success; }
-Button.-warning:focus { background: $warning; }
-Button.-error:focus { background: $error; }
+Button.-primary:focus { background: $primary; color: $button-color-foreground; }
+Button.-success:focus { background: $success; color: $button-color-foreground; }
+Button.-style-default.-warning,
+Button.-style-default.-warning:hover,
+Button.-warning:focus,
+Button.-warning:hover:focus { background: $warning; color: $tldw-warning-btn-fg; }
+Button.-style-default.-error,
+Button.-style-default.-error:hover,
+Button.-error:focus,
+Button.-error:hover:focus { background: $error; color: $tldw-error-btn-fg; }
 
 /* Disabled state.
    TASK-25822: the darkened surface plus muted-but-readable text IS the cue --
@@ -51,18 +47,9 @@ Button.-error:focus { background: $error; }
    the control look absent. Two non-colour cues remain (surface + weight). */
 Button:disabled,
 Button.-style-default:disabled,
-Button.-style-flat:disabled {
-    opacity: 100%;
-    text-opacity: 100%;
-    text-style: none;
-    background: $ds-disabled-bg;
-    color: $ds-text-disabled-readable;
-}
+Button.-style-flat:disabled { opacity: 100%; text-opacity: 100%; text-style: none; background: $ds-disabled-bg; color: $ds-text-disabled-readable; }
 
-Button:disabled:hover {
-    background: $ds-disabled-bg;
-    text-style: none;
-}
+Button:disabled:hover { background: $ds-disabled-bg; text-style: none; }
 
 .sidebar-toggle {
     width: $ds-width-fill;              /* Equal flexible width */
@@ -76,36 +63,16 @@ Button:disabled:hover {
 }
 .sidebar-toggle:hover { background: $ds-surface-raised; }
 
-.action-button {
-    margin-right: $ds-space-inline;
-    min-width: $ds-size-12;
-}
+.action-button { margin-right: $ds-space-inline; min-width: $ds-size-12; }
 
-.action-button.primary {
-    background: $primary;
-    color: $text;
-}
+.action-button.primary { background: $primary; color: $text; }
 
-.action-button.primary.large {
-    min-width: $ds-size-20;
-    height: $ds-size-3;
-    text-style: $ds-text-strong;
-}
+.action-button.primary.large { min-width: $ds-size-20; height: $ds-size-3; text-style: $ds-text-strong; }
 
-.button-group {
-    width: $ds-width-full;
-    height: auto;
-    margin: $ds-space-section $ds-space-0;
-}
+.button-group { width: $ds-width-full; height: auto; margin: $ds-space-section $ds-space-0; }
 
-.button-group-left {
-    align: left top;
-}
+.button-group-left { align: left top; }
 
-.button-group-center {
-    align: center top;
-}
+.button-group-center { align: center top; }
 
-.button-group-right {
-    align: right top;
-}
+.button-group-right { align: right top; }

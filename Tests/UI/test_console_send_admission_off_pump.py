@@ -780,13 +780,16 @@ async def test_a_raw_command_leaves_the_composer_once_whichever_send_starts_it(
     command; Enter only captured it, so an accepted command stayed in the
     composer and a refused one was restored beside it ("! pwd! pwd", dev
     dce291d0fa). All three now capture first, so the captured draft is
-    committed before the command starts.
+    committed before the command starts. Under ADR-376 (F-08 #3), clicking
+    ``#console-send-message`` requires raw CLI to be armed (a locked button
+    stays ``Locked`` with ``disabled=True``), so button presses arm first.
     """
     from unittest.mock import AsyncMock, Mock
 
     from textual.widgets import Button
 
     from Tests.UI.test_console_command_composer import _type_raw_cli_prefix
+    from tldw_chatbook.Chat.console_raw_cli import RawCliRuntime
 
     host, gateway, _timeline = build()
     async with host.run_test(size=(160, 45)) as pilot:
@@ -794,15 +797,31 @@ async def test_a_raw_command_leaves_the_composer_once_whichever_send_starts_it(
         composer.load_draft("")
         _type_raw_cli_prefix(composer)
         composer.insert_pasted_text("pwd")
+        send_button = console.query_one("#console-send-message", Button)
+        runtime: RawCliRuntime | None = None
+        if trigger == "button":
+            # ADR-376 F-08 #3: locked Raw CLI disables the primary button.
+            await pilot.pause()
+            assert str(send_button.label) == "Locked"
+            assert send_button.disabled is True
+            runtime = RawCliRuntime(lambda: True)
+            assert runtime.arm().armed is True
+            host.app_instance.raw_cli_runtime = runtime
+            composer.refresh_raw_cli_authority()
+            await pilot.pause()
+            assert str(send_button.label) == "Run (Host)"
+            assert send_button.disabled is False
         started = []
         real_start = console._raw_cli.start_user_command
         if accepted:
             console._raw_cli.start_user_command = Mock(
                 side_effect=lambda stash: started.append(stash) or True
             )
-        else:  # the real controller: raw CLI is not armed in this profile
+        else:  # the real controller refuses cleanly (locked or disarmed mid-flight)
 
             def start(stash):
+                if runtime is not None:
+                    runtime.disarm()
                 started.append(stash)
                 return real_start(stash)
 
@@ -811,7 +830,7 @@ async def test_a_raw_command_leaves_the_composer_once_whichever_send_starts_it(
         if trigger == "enter":
             press(host, "enter", "\r")
         elif trigger == "button":
-            console.query_one("#console-send-message", Button).press()
+            send_button.press()
         else:
             console.post_message(WorkbenchActionRequested("send"))
         await until(lambda: bool(started))

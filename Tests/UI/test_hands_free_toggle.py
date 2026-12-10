@@ -36,22 +36,30 @@ async def test_switch_renders_and_toggles_hands_free(
                 break
         await pilot.pause(0.5)
         s = app.screen
-        sw = s.query_one("#console-hands-free-switch", Switch)
-        assert sw.value is False, "switch starts off when hands-free inactive"
+        composer = s.query_one("#console-native-composer")
+        voice_pop = s.query_one("#console-voice-popover")
+        hf_row = voice_pop.query_one("#console-voice-popover-hands-free")
+        mic = composer.query_one("#console-dictation")
+        assert "Hands-free: Off" in str(hf_row.label)
+        assert not mic.has_class("console-voice-options-active")
 
-        sw.focus()
-        await pilot.press("enter")
+        await pilot.click("#console-dictation-menu-trigger")
+        await pilot.pause(0.1)
+        assert voice_pop.display is True
+        await pilot.click("#console-voice-popover-hands-free")
         # TASK-33626.1: turning Hands-free on asks the Speak replies consent.
         await accept_hands_free_consent(app, pilot)
         await pilot.pause(0.4)
-        # hands-free session should now be active (or at minimum the switch
-        # reflects the requested state)
-        assert sw.value is True, "switch flips on after activation"
+        # hands-free session should now be active and indicator + popover label reflect On
+        assert "Hands-free: On" in str(hf_row.label)
+        assert mic.has_class("console-voice-options-active")
         active = s._console_hands_free is not None
-        assert active is True, "hands-free session started via switch"
+        assert active is True, "hands-free session started via voice popover"
 
-        # exit via the switch again
-        sw.focus()
-        await pilot.press("enter")
+        # exit via the voice popover again
+        await pilot.click("#console-dictation-menu-trigger")
+        await pilot.pause(0.1)
+        await pilot.click("#console-voice-popover-hands-free")
         await pilot.pause(0.4)
-        assert s._console_hands_free is None, "hands-free session ended via switch"
+        assert s._console_hands_free is None, "hands-free session ended via voice popover"
+        assert "Hands-free: Off" in str(hf_row.label)

@@ -50,7 +50,6 @@ from tldw_chatbook.UI.Console_Modules.send_price import (
 )
 from tldw_chatbook.Widgets.Console.console_status_chips import ConsoleStatusChips
 from tldw_chatbook.Widgets.Console.console_composer_bar import (
-    BASE_ACTIONS_WIDTH,
     ConsoleComposerBar,
     send_button_width_for,
 )
@@ -168,9 +167,9 @@ async def test_composer_price_affordance_tracks_send_queue_attachment_and_width(
         assert calls == []
 
         composer.load_draft("priced draft")
-        # TASK-23018: the affordance (label + width) is decided without ever
-        # deriving the price; the derivation waits for the pointer.
-        assert send_button.label.plain == "Send | $"
+        # TASK-23018 / ADR-210 Step 1: Send stays a fixed width on typing
+        # (never widens with "| $"), while price derivation waits for pointer hover.
+        assert send_button.label.plain == "Send"
         assert calls == []
         assert send_button.tooltip == ConsoleComposerBar.SEND_READY_TOOLTIP
 
@@ -180,12 +179,12 @@ async def test_composer_price_affordance_tracks_send_queue_attachment_and_width(
             "Next request: up to ~$0.01\nDraft: priced draft"
         )
         assert calls == ["priced draft"]
-        assert send_button.styles.width.value == send_button_width_for("Send | $")
-        assert actions.styles.width.value == BASE_ACTIONS_WIDTH + send_button_width_for("Send | $") - 6
+        assert send_button.styles.width.value == send_button_width_for("Send")
+        assert actions.styles.width.value == 18
 
         composer._sync_current_action_state()
         composer._sync_current_action_state()
-        assert send_button.label.plain == "Send | $"
+        assert send_button.label.plain == "Send"
         assert composer._send_label == "Send"
 
         composer.sync_action_state(
@@ -195,8 +194,8 @@ async def test_composer_price_affordance_tracks_send_queue_attachment_and_width(
             send_blocked=False,
             send_label="Queue",
         )
-        assert send_button.label.plain == "Queue | $"
-        assert send_button.styles.width.value == send_button_width_for("Queue | $")
+        assert send_button.label.plain == "Queue"
+        assert send_button.styles.width.value == send_button_width_for("Queue")
         assert composer._send_label == "Queue"
 
         composer.clear_draft()
@@ -215,7 +214,7 @@ async def test_composer_price_affordance_tracks_send_queue_attachment_and_width(
         app.attachment_staged = True
         composer._sync_current_action_state()
         await pilot.pause()
-        assert send_button.label.plain == "Send | $"
+        assert send_button.label.plain == "Send"
         assert send_button.tooltip == (
             "Next request: up to ~$0.01\nDraft: (attachment only)"
         )
@@ -313,7 +312,7 @@ async def test_composer_price_provider_failure_never_blocks_send():
         composer.load_draft("still sendable")
 
         assert send_button.disabled is False
-        assert send_button.label.plain == "Send | $"
+        assert send_button.label.plain == "Send"
 
         await pilot.hover("#console-send-message")
         assert send_button.disabled is False
@@ -573,7 +572,7 @@ async def test_mounted_console_refreshes_send_price_without_changing_cost_chip()
         composer.load_draft("hello")
         await _settle_successful_full(console, pilot)
 
-        assert send_button.label.plain == "Send | $"
+        assert send_button.label.plain == "Send"
         # TASK-23018: the price is derived on hover, and every resync below
         # happens under this parked pointer -- which is exactly the state the
         # freshness guarantee has to hold in.
@@ -665,7 +664,7 @@ async def test_mounted_console_refreshes_send_price_without_changing_cost_chip()
         composer.set_pending_attachment_label(attachment.label)
         composer._sync_current_action_state()
 
-        assert send_button.label.plain == "Send | $"
+        assert send_button.label.plain == "Send"
         attachment_tooltip = str(send_button.tooltip)
         assert "Next request: cost unavailable" in attachment_tooltip
         assert "Attachments: 1" in attachment_tooltip
@@ -695,7 +694,7 @@ async def test_mounted_console_prices_a_sendable_follow_up_as_queue():
 
         composer.load_draft("queued follow-up")
 
-        assert send_button.label.plain == "Queue | $"
+        assert send_button.label.plain == "Queue"
         await pilot.hover("#console-send-message")
         assert "Next request:" in str(send_button.tooltip)
 
@@ -1162,7 +1161,7 @@ async def test_mounted_console_never_derives_the_send_price_while_typing():
         await pilot.pause()
 
         assert composer.draft_text() == "abcdefgh"
-        assert send_button.label.plain == "Send | $"
+        assert send_button.label.plain == "Send"
         assert send_button.disabled is False
         assert projections == [], (
             "typing re-derived the next send "

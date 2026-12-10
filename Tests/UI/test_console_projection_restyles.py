@@ -273,8 +273,8 @@ async def test_a_stop_availability_flip_restyles_the_stop_button_once(monkeypatc
             has_draft=False, run_active=True, can_save_chatbook=False
         )
 
-        assert stop.variant == "warning"
-        assert stop.has_class("-warning") and not stop.has_class("-default")
+        assert stop.variant == "error"
+        assert stop.has_class("-error") and not stop.has_class("-default")
         assert stop.has_class("console-stop-active")
         assert not stop.classes & {"console-stop-idle", "console-action-disabled"}
         stop_restyles = sum(1 for node in applied if node is stop)
@@ -288,7 +288,7 @@ async def test_a_stop_availability_flip_restyles_the_stop_button_once(monkeypatc
         )
 
         assert stop.variant == "default"
-        assert stop.has_class("-default") and not stop.has_class("-warning")
+        assert stop.has_class("-default") and not stop.has_class("-error")
         assert stop.classes >= {"console-stop-idle", "console-action-disabled"}
         assert sum(1 for node in applied if node is stop) == 1
 

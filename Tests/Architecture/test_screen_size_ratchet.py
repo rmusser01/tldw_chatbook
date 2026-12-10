@@ -419,7 +419,8 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     # exact measurement; the hold moved into the raw-CLI branch.
     # 2026-12-07, TASK-33621.4 / TASK-33620.1 (PR #3739 rebased onto dev 6c52973283):
     # 24682 -> 24686 (+4), exact measurement.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24686, 744),
+    # 2026-12-08, ADR-376 (PR #4010 rebased onto dev): 24686 -> 24447, 740 methods.
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24447, 740),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.

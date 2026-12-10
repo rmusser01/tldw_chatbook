@@ -102,9 +102,19 @@ from ..Console_Modules.frame import (
 from ..Console_Modules.status_row import (
     STATUS_CHIPS_POSITION_ABOVE,
     apply_status_chips_position,
+    initial_status_strip_flags,
+    persistent_authority_text as _status_persistent_authority_text,
     resolve_status_chips_position,
     sync_temporary_segment,
     temporary_segment_state,
+)
+from ..Console_Modules import focus_ring
+from ..Console_Modules.focus_ring import (
+    CONSOLE_WORKBENCH_SHORTCUTS as CONSOLE_WORKBENCH_SHORTCUTS,
+    CONSOLE_WORKBENCH_SHORTCUTS_COVERED as CONSOLE_WORKBENCH_SHORTCUTS_COVERED,
+    CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED as CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED,
+    CONSOLE_WORKBENCH_SHORTCUTS_SINGLE_PANE as CONSOLE_WORKBENCH_SHORTCUTS_SINGLE_PANE,
+    CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL as CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL,
 )
 
 # The Console controller classes themselves are deliberately NOT imported
@@ -139,7 +149,7 @@ from ..Console_Modules.agent import (
     apply_console_agent_status_state,
     project_held_tool_slots,
 )
-from ..Console_Modules.prompt_queue import ConsolePromptQueueRegion
+from ..Console_Modules.deck_tray import AttachmentUndoSlot
 from ..Console_Modules.realtime import CONSOLE_REALTIME_CHIP_MESSAGES
 from ..Console_Modules.review_selection import (
     ConsoleTurnUndoAmbiguousError,
@@ -147,7 +157,6 @@ from ..Console_Modules.review_selection import (
     run_console_turn_undo,
     prepare_console_turn_undo,
 )
-from ..Console_Modules.dispatch_recovery import ConsoleDispatchRecoveryRegion
 from ..Console_Modules.left_rail import (
     CONSOLE_DISCARD_DEFAULT_RETRY_ID,
     CONSOLE_DISMISS_DEFAULT_REFRESH_ID,
@@ -157,7 +166,6 @@ from ..Console_Modules.left_rail import (
     CONSOLE_RETRY_DEFAULT_SAVE_ID,
     CONSOLE_RETRY_GENERATION_SETTINGS_ID,
     ConsoleLeftRail,
-    rail_focus_shortcuts,
 )
 from ..Console_Modules.workspace import (
     CONSOLE_PERSISTED_ROWS_CACHE_TTL_SECONDS as CONSOLE_PERSISTED_ROWS_CACHE_TTL_SECONDS,  # noqa: PLC0414 -- retain the original module export.
@@ -195,6 +203,7 @@ from ..Console_Modules.wiring import (
     environment_scope_stamp,
     console_view_hooks as _console_view_hooks,
 )
+from ..Console_Modules import action_popovers
 from ..Console_Modules import raw_cli as raw_cli_ui
 from ..Console_Modules import composer_run_controls as run_controls
 from ..Console_Modules import wiring
@@ -402,7 +411,6 @@ from ...Chat.console_display_state import (
     build_console_staged_evidence_strip_state,
     coerce_non_negative_int,
     console_image_blocker,
-    console_send_gate_setup_copy,
     console_sent_source_count,
     console_setup_blocked_reason,
     console_setup_blocker,
@@ -433,7 +441,7 @@ from ...Chat.provider_test_evidence import (
     ProviderProbeResult,
     shared_connection_evidence,
 )
-from ...Chat.console_ephemeral import ACTION_SAVE_CHAT, blocked_reason
+from ...Chat.console_ephemeral import blocked_reason
 from ...Chat.console_live_work import (
     ACP_READINESS_ROW_ID,
     PENDING_LAUNCH_CARD_ID,
@@ -552,12 +560,11 @@ from ...Widgets.Chat_Widgets.watchlists_operation_card import (
 )
 from ...Widgets.Console import (
     ConsoleBoundedSection,
-    ConsoleCitationSourcesModal,
+    ConsoleCommandDrawer,
     ConsoleComposerBar,
     ConsoleComposerUndoHistory,
     ConsoleDraftStash,
     ConsoleControlBar,
-    ConsoleSpeechControls,
     ConsoleRailHandle,
     ConsoleRetrievalScopeRow,
     ConsoleRunInspector,
@@ -565,8 +572,10 @@ from ...Widgets.Console import (
     ConsoleSessionSurface,
     ConsoleSetupModal,
     ConsoleStagedContextTray,
-    ConsoleStagedEvidenceStrip,
+    ConsoleStatusOverflowPopover,
+    ConsoleStopPopover,
     ConsoleTranscript,
+    ConsoleVoicePopover,
     ConsoleWorkspaceContextTray,
     ConsoleWorkspaceTree,
     dismiss_message_more_menus,
@@ -582,10 +591,20 @@ from ...Widgets.Console.console_background_effect import (
     acknowledge_console_transcript,
     active_console_transcript,
 )
-from ...Widgets.Console.console_selection_menu import (
-    guard_transcript_action,
-    transcript_focus,
+from ...Widgets.Console.console_deck_tray import (
+    ConsoleDeckTray,
+    clear_deck_attachment_undo,
+    collapse_expanded_deck_tray_on_escape,
+    focused_in_console_deck_tray,
+    handle_console_deck_tray_event,
+    initial_deck_tray_state_for_compose,
+    sync_console_deck_tray,
+    sync_console_deck_tray_if_raw_cli_changed,
+    toggle_console_deck_tray,
+    undo_deck_attachment_if_fresh,
+    undo_last_deck_attachment,
 )
+from ...Widgets.Console.console_selection_menu import guard_transcript_action
 from ...Widgets.Console.console_transcript import (
     derive_console_memory_banner_presentation,
 )
@@ -594,11 +613,9 @@ from ...Widgets.Console.console_settings_summary import (
 )
 from ...Widgets.Console.console_send_authority_summary import COMPACTION_PAUSE_RUN_COPY
 from ...Widgets.Console.console_control_bar import (
+    ConsoleAutoSpeakChanged,
     ConsoleAutoSpeakRetryRequested,
     ConsoleAutoSpeakResumeRequested,
-)
-from ...Widgets.Console.console_speech_controls import (
-    ConsoleAutoSpeakChanged,
     ConsoleHandsFreeToggleRequested,
 )
 from ...Widgets.Console.console_turn_file_card import ConsoleTurnFileCard
@@ -641,9 +658,6 @@ from ...Widgets.Console.console_selection_menu import (
     selection_menus_on_screen,
 )
 from ...Widgets.Console import console_project_instructions as project_instruction_ui
-from ...Widgets.Console.console_citation_sources_modal import (
-    selected_valid_evidence_ordinals,
-)
 from ...Widgets.Console.console_generation_card import generation_card_signature
 from ...Widgets.Console.console_video_card import video_card_signature
 from ...Library.library_rag_state import (
@@ -655,7 +669,9 @@ from ...Widgets.Console.console_status_chips import (
     ConsoleAssistantChip,
     ConsoleCostChip,
     ConsoleEmergencyStopChip,
+    ConsoleFlagsOverflowChip,
     ConsoleHeldSlotsChip,
+    ConsoleLibraryChip,
     ConsoleRunChip,
     ConsoleScopeChip,
     ConsoleSourcesChip,
@@ -663,29 +679,12 @@ from ...Widgets.Console.console_status_chips import (
     ConsoleSystemPromptChip,
     ConsoleTemporaryChip,
     ConsoleToolsChip,
+    ConsoleVoiceFlagChip,
 )
 from ...Widgets.Console.console_retrieval_scope_row import (
     ROW_ID as CONSOLE_RETRIEVAL_SCOPE_ROW_ID,
 )
-from ...Widgets.Console.console_character_picker_modal import (
-    ConsoleCharacterChoice,
-    ConsoleCharacterPickerModal,
-)
-from ...Widgets.Console.console_composer_menu_modal import (
-    ACTION_GENERATE_CAPTION,
-    ACTION_GENERATE_IMAGE,
-    ACTION_ATTACH_CONTEXT,
-    ACTION_IMPERSONATE,
-    ACTION_BUDDY,
-    ACTION_IMPROVE_CURRENT_DRAFT,
-    ACTION_LIBRARY_ACCESS,
-    ACTION_PROMPTS,
-    ACTION_SAVE_PROMPT_DRAFT,
-    ACTION_SAVE_CHATBOOK,
-    ACTION_UNDO_PROMPT_IMPROVEMENT,
-    ConsoleComposerMenuModal,
-)
-from ...Widgets.Console.console_scope_picker_modal import ConsoleScopePickerModal
+from ...Widgets.glyph_fallback import resolve_glyph_text
 from ...Widgets.Console.console_setup_modal import (
     CONSOLE_SETUP_MODAL_DETECTED_WORKBENCH_ACTION,
     CONSOLE_SETUP_MODAL_LOOK_AGAIN_WORKBENCH_ACTION,
@@ -706,6 +705,9 @@ SelectionRequest = ConsoleSelectionNoteRequested | ConsoleTraceCopyRequested
 
 if TYPE_CHECKING:
     from tldw_chatbook.app import TldwCli
+    from tldw_chatbook.Widgets.Console.console_character_picker_modal import (
+        ConsoleCharacterChoice,
+    )
     from tldw_chatbook.Chat.console_environment_state import EnvironmentSnapshot
     from tldw_chatbook.UI.Console_Modules.environment import (
         ConsoleEnvironmentController,
@@ -876,6 +878,7 @@ REMOTE_IMAGE_SCAN_WINDOW = 20
 REMOTE_IMAGE_MAX_BYTES = 8 * 1024 * 1024
 CONSOLE_FOCUS_REGISTRY = WorkbenchFocusRegistry(
     (
+        "console-top-bar",
         "console-left-rail",
         "console-transcript-surface",
         "console-right-rail",
@@ -896,71 +899,74 @@ CONSOLE_FOCUS_REGISTRY = WorkbenchFocusRegistry(
 #: from inside the collapsed rail. Instead the pane stays one entry and
 #: gains a collapsed stand-in for both the visibility test and the focus
 #: target.
-#: Scoped to the RIGHT rail deliberately. The left rail has the same
-#: structural gap -- collapsed, it also drops out of the F6 cycle -- but it
-#: defaults OPEN, so it is not the shipping-state defect TASK-24604 is about,
-#: and `test_console_f6_cycles_visible_workbench_panes` encodes the current
-#: left-rail behaviour as a contract. Widening this map to the left rail
-#: changes which pane F6 lands on first and breaks that contract, which is a
-#: separate decision with its own task, not a side effect of this one.
+#: ADR-376 (F-03): collapsed rail panes fall back to their leaf opener Buttons
+#: so F6 never marks container shells focusable. Both drop out automatically in
+#: single-pane mode when handles are hidden (`display: none`).
 CONSOLE_PANE_COLLAPSED_STAND_IN = {
-    "console-right-rail": "console-inspector-rail-handle",
+    "console-left-rail": "console-context-rail-open",
+    "console-right-rail": "console-inspector-rail-open",
 }
-#: TASK-32321: each rail's FIRST target is a content control, not the
-#: collapse button -- F6 used to land on the one control whose Enter hides
-#: the pane the user just entered (verified live: one F6 + one reflexive
-#: Enter collapsed the whole rail). The collapse buttons stay as fallbacks
-#: one stop later. Right rail follows TASK-24703's alt+i reasoning
-#: (authority summary first); left rail targets the pinned Terminal action.
+#: TASK-32321 / ADR-376 (F-03): leaf focus targets per Console region only
+#: (no container fallbacks for rails, handles, transcript, or top bar).
 CONSOLE_FOCUS_TARGETS_BY_PANE = {
+    "console-top-bar": (
+        "console-control-new-tab",
+        "console-control-settings",
+        "console-control-hooks",
+        "console-control-attach-context",
+        "console-control-run-library-rag",
+        "console-control-help",
+        "console-auto-speak-retry",
+        "console-auto-speak-resume",
+        "console-new-chat-tab",
+        "console-new-temporary-tab",
+    ),
     "console-left-rail": (
         "console-terminal-open",
         "console-context-rail-collapse",
-        "console-left-rail",
     ),
     "console-transcript-surface": (
         "console-native-transcript",
-        "console-transcript-surface",
     ),
     "console-right-rail": (
         "console-send-authority-summary",
         "console-inspector-rail-collapse",
-        "console-right-rail",
     ),
     "console-native-composer": ("console-native-composer",),
 }
-#: TASK-2154.11 (AC-02): Tab/Shift+Tab cycle WITHIN the focused widget's
-#: Console region instead of walking the app-level focus chain (which dragged
-#: the tour through all 15 nav buttons between the composer and the control
-#: bar). Each tuple is one region's root ids; the union of their subtrees is
-#: the region's Tab cycle. F6/Shift+F6 remain the way to move BETWEEN panes.
-#: The control bar pairs with the composer (the Console's two command
-#: surfaces) so its buttons stay keyboard-reachable; the status chips pair
-#: with the transcript region they annotate; each rail handle pairs with its
-#: rail so a collapsed rail's open button still cycles sanely. Hidden panes
-#: (display:none rails/handles) drop out of Textual's focus chain on their
-#: own, so no explicit hidden-pane handling is needed here.
+#: ADR-376 (F-03) / ADR-210: Tab/Shift+Tab cycle WITHIN the focused widget's
+#: reading-order Console region (Top Bar, Left Rail, Transcript, Right Rail,
+#: Control Deck); F6/Shift+F6 move between the 5 regions. Nearest-ancestor
+#: matching in `step_console_tab_region` keeps `#console-native-tab-strip`
+#: scoped to Top Bar despite its DOM nesting under `#console-transcript-region`.
 CONSOLE_TAB_REGIONS: tuple[tuple[str, ...], ...] = (
+    ("console-workbench-header", "console-control-bar", "console-native-tab-strip"),
+    ("console-context-rail-handle", "console-left-rail"),
+    ("console-transcript-region",),
+    ("console-inspector-rail-handle", "console-right-rail"),
     (
-        "console-workbench-header",
-        "console-control-bar",
-        "console-attachment-block",  # TASK-33620.2: its two actions
+        "console-deck-tray",
+        "console-status-chips",
         "console-native-composer",
     ),
-    ("console-context-rail-handle", "console-left-rail"),
-    ("console-transcript-region", "console-status-chips"),
-    ("console-inspector-rail-handle", "console-right-rail"),
+    ("console-stop-popover",),
+    ("console-voice-popover",),
+    ("console-status-overflow-popover",),
+    ("console-command-drawer",),
 )
-#: TASK-2154.11: widgets BETWEEN the four F6 panes (control bar, status chips,
-#: collapsed rail handles, and -- TASK-44917 -- the transcript region's session
-#: tab strip) map to their logical pane, pairing as CONSOLE_TAB_REGIONS, so F6
-#: from one continues the cycle there instead of restarting at visible[0].
+#: Map every Console region/strip root back to its owning F6 pane id so
+#: F6/Shift+F6 advances from the current reading-order region cleanly.
 CONSOLE_FOCUS_PANE_FOR_WIDGET = {
-    "console-workbench-header": "console-native-composer",
-    "console-control-bar": "console-native-composer",
-    "console-attachment-block": "console-native-composer",
-    "console-status-chips": "console-transcript-surface",
+    "console-workbench-header": "console-top-bar",
+    "console-control-bar": "console-top-bar",
+    "console-native-tab-strip": "console-top-bar",
     "console-transcript-region": "console-transcript-surface",
+    "console-deck-tray": "console-native-composer",
+    "console-staged-evidence-strip": "console-native-composer",
+    "console-dispatch-recovery": "console-native-composer",
+    "console-prompt-queue": "console-native-composer",
+    "console-attachment-block": "console-native-composer",
+    "console-status-chips": "console-native-composer",
     "console-context-rail-handle": "console-left-rail",
     "console-inspector-rail-handle": "console-right-rail",
 }
@@ -1039,92 +1045,10 @@ def _consume_console_roleplay_repair_for_current_screen(
         consume()
 
 
-CONSOLE_WORKBENCH_SHORTCUTS = (
-    ("F6", "next pane"),
-    ("F1", "help"),
-    ("Alt+M", "switch model"),  # TASK-33004.7: mockup (a)'s order
-    ("Ctrl+O", "chat settings"),
-    ("Ctrl+K", "switch session"),
-    ("Ctrl+T", "new tab"),
-    # TASK-24604: the rail's own accelerator has to be advertised here or it
-    # is only discoverable by reading the source. This is the footer/F1
-    # vocabulary the Console teaches from.
-    ("Alt+I", "inspect"),
-    # task-32277: same reasoning as Alt+I directly above -- the approval
-    # card had no key binding at all before this, so its accelerator is
-    # only discoverable if the footer teaches it.
-    ("Alt+A", "approval"),
-    ("Alt+C", "context rail"),
-    ("Ctrl+P", "palette"),
-    ("Enter", "send / queue"),  # Enter/Shift+F6 last: 211x44 keeps Alt+I/A/C
-    ("Shift+F6", "previous pane"),
-)
-
-#: TASK-24703: `AppFooterStatus` degrades by keeping a PREFIX of the hint
-#: list, so a hint near the end is the first thing dropped as width falls.
-#: `("Alt+I", "inspect")` sat 9th of 11 and vanished at exactly 80 columns --
-#: the width where the rail's edge handle is also hidden, making Alt+I the
-#: ONLY route in. Below the single-pane threshold it is therefore promoted to
-#: the front instead of merely being present, the same treatment the focus
-#: toggle already gets for the same reason.
-CONSOLE_WORKBENCH_SHORTCUTS_SINGLE_PANE = (
-    ("Alt+I", "inspect"),
-    ("Alt+C", "context rail"),
-    *(
-        pair
-        for pair in CONSOLE_WORKBENCH_SHORTCUTS
-        if pair[0] not in ("Alt+I", "Alt+C")
-    ),
-)
-
-#: TASK-2154.8 (FR-06): while the first-run setup modal locks the composer,
-#: advertising "Enter send" is a lie -- Enter activates the focused setup-card
-#: action instead. The blocked variant hides the send hint and names the real
-#: action. `_register_console_footer_shortcuts` swaps between the two.
-#: Capture finding 3 (ADR-299 rule 5): every other workbench key returns at
-#: once, or only puts focus back on the card, while the card blocks (Alt+M
-#: and Ctrl+O included, R10), so the blocked footer names only F1 and Ctrl+P.
-#: F6 is listed as unavailable so the app-wide cluster leaves it out too.
-CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED = (
-    ("Enter", "continue setup"),  # the real action leads, as collapsed's Esc does
-    *(pair for pair in CONSOLE_WORKBENCH_SHORTCUTS if pair[0] in ("F1", "Ctrl+P")),
-    ("F6", "next pane", False),
-)
-
-#: Capture fix 3 finding 3 (02b): a dialog over the Console (Switch model, over
-#: the card or not) takes Enter, the Console's own keys do not reach it, and
-#: every app key but Ctrl+P and Ctrl+Q is inert under a modal (measured: F1, F6
-#: and Ctrl+Shift+F do nothing there), so while one covers the Console the
-#: footer names only the palette beside the app's Ctrl+Q.
-CONSOLE_WORKBENCH_SHORTCUTS_COVERED = (
-    ("Ctrl+P", "palette"),
-    ("F1", "help", False),
-    ("F6", "next pane", False),
-)
-
-#: TASK-25733: the same lie as the setup-blocked case above, from a different
-#: cause -- with the composer collapsed there is nothing to type into and Enter
-#: sends nothing, yet the footer kept offering "Enter send / queue". Escape is
-#: the way back (see the `expand_collapsed_console_composer` priority binding),
-#: so the send hint is replaced by the one action that matters while hidden.
-CONSOLE_WORKBENCH_SHORTCUTS_COMPOSER_COLLAPSED = (
-    ("Esc", "show composer"),  # the way back leads, so a narrow footer keeps it
-    *(pair for pair in CONSOLE_WORKBENCH_SHORTCUTS if pair[0] != "Enter"),
-)
-
-#: TASK-33622.5: the Terminal owns the center and the composer is collapsed;
-#: a focused viewport forwards every key to the shell but F1/F6/Ctrl+P/Ctrl+Q.
-CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL = (
-    ("Ctrl+]", "release input"),
-    ("F6", "next pane"),
-    ("F1", "help"),
-    ("Ctrl+P", "palette"),
-    ("Shift+F6", "previous pane"),
-)
-
 #: TASK-362: the full Console keyboard vocabulary for the F1 help panel, grouped
-#: by surface. The flat CONSOLE_WORKBENCH_SHORTCUTS above stays the compact
-#: footer set; the transcript j/k/c/e/r keys, F2, Shift+Enter and Alt+M were
+#: by surface. The flat CONSOLE_WORKBENCH_SHORTCUTS re-exported from
+#: `UI.Console_Modules.focus_ring` owns the ranked footer shortcut vocabulary;
+#: the transcript j/k/c/e/r keys, F2, Shift+Enter and Alt+M were
 #: previously undiscoverable anywhere in the app.
 CONSOLE_WORKBENCH_SHORTCUT_GROUPS = (
     (
@@ -1542,6 +1466,16 @@ def _show_console_fleet_coachmark(screen: "ChatScreen") -> None:
     )
 
 
+def _app_focus_mode(owner: Any) -> bool:
+    """Return the app-level focus_mode flag without string-lookup getattr."""
+    if owner is None:
+        return False
+    try:
+        return bool(owner.focus_mode)
+    except AttributeError:
+        return False
+
+
 class ChatScreen(BaseAppScreen):
     """
     Chat screen with comprehensive state management.
@@ -1754,6 +1688,9 @@ class ChatScreen(BaseAppScreen):
         # swallowed by the focused transcript's own bindings, so it rides
         # the alt chord like its sibling.
         Binding("alt+c", "toggle_console_context_rail", "Context", show=True),
+        Binding("alt+d", "toggle_console_deck_tray", "Deck tray", show=False),
+        Binding("alt+full_stop", "toggle_console_command_drawer", "Menu", show=False),
+        Binding("alt+.", "toggle_console_command_drawer", "Menu", show=False),
         Binding("alt+v", "paste_clipboard_image", "Paste image", show=True),
         # ctrl+shift+h, not alt+h: on macOS terminals "alt" is the Option
         # key, which types a composed character (˙) unless the profile
@@ -1775,20 +1712,11 @@ class ChatScreen(BaseAppScreen):
         # can consume/stop it before it ever reaches that far. Priority
         # bindings are resolved by the App BEFORE normal bubbling starts,
         # so this wins regardless of what currently holds focus.
-        # `check_action` below gates it to hands-free-active only, so it
-        # never shadows `expand_collapsed_console_composer` (also
-        # priority=True, for the composer-collapsed case) outside the loop.
+        # `check_action` below gates it to hands-free-active only.
         Binding(
             "escape",
             "exit_console_hands_free",
             "Exit hands-free",
-            show=False,
-            priority=True,
-        ),
-        Binding(
-            "escape",
-            "expand_collapsed_console_composer",
-            "Composer",
             show=False,
             priority=True,
         ),
@@ -1809,6 +1737,7 @@ class ChatScreen(BaseAppScreen):
         Binding("alt+9", "jump_console_tab(9)", "Tab 9", show=False),
     ]
     action_open_code_review_reports = wiring.open_code_review_reports  # u
+    action_toggle_console_command_drawer = action_popovers.toggle_command_drawer
 
     def check_action(
         self,
@@ -1822,16 +1751,8 @@ class ChatScreen(BaseAppScreen):
             parameters: Parsed positional parameters for the action.
 
         Returns:
-            The collapse-action availability, or the superclass result for
-            every other action.
+            Action availability, or the superclass result for every other action.
         """
-        if action == "expand_collapsed_console_composer":
-            # TASK-33622.5: under the Terminal, Escape belongs to the shell.
-            return (
-                self._console_composer_collapsed
-                and not self._console_terminal_open
-                and not self._console_setup_modal_blocking()
-            )
         if action == "stop_console_run":
             return run_controls.stop_available(self)
         if action in {"open_trajectory_view", "open_code_review_reports"}:
@@ -1857,6 +1778,10 @@ class ChatScreen(BaseAppScreen):
     async def action_stop_console_run(self) -> None:
         """Stop this tab's run: the stop key, palette and /stop (TASK-33625.1)."""
         await run_controls.stop_this_tab_run(self)
+
+    def action_toggle_console_deck_tray(self) -> None:
+        """Toggle expanded mode on `#console-deck-tray` (Alt+D & palette)."""
+        toggle_console_deck_tray(self)
 
     def action_abandon_console_tool_call(self) -> None:
         """task-31386: the activity line's "abandon call" click.
@@ -1894,24 +1819,13 @@ class ChatScreen(BaseAppScreen):
         the docs make about hands-free, not about one engine's
         implementation of it.
         """
+        if action_popovers.dismiss_action_popovers(self):
+            return
         if self._dismiss_console_command_popup():
+            return
+        if collapse_expanded_deck_tray_on_escape(self):
             return
         self._hands_free.action_exit_console_hands_free()
-
-    def action_expand_collapsed_console_composer(self) -> None:
-        """Expand the hidden Console composer and return keyboard focus to it.
-
-        An open slash-command popup swallows Escape first and is dismissed
-        instead, leaving the collapsed composer untouched; an open
-        conversation row menu does the same (TASK-25709).
-        """
-        if self._console_setup_modal_blocking():
-            return
-        if self._dismiss_console_command_popup():
-            return
-        if self._dismiss_console_conversation_action_menus():
-            return
-        self._set_console_composer_collapsed(False)
 
     def action_focus_next(self) -> None:
         """Move focus to the next widget within the focused Console region.
@@ -1931,6 +1845,9 @@ class ChatScreen(BaseAppScreen):
         entered; with nothing focused at all, Tab lands on the composer --
         the Console's keyboard home base.
         """
+        composer = self._console_composer_or_none()
+        if composer is not None and self.app.focused is composer:
+            self._ensure_console_command_popup_current()
         if self._accept_console_command_popup():
             return
         if self._focus_console_setup_modal_if_blocking():
@@ -1939,28 +1856,30 @@ class ChatScreen(BaseAppScreen):
         if focused is None:
             self._focus_console_workbench_target("console-native-composer")
             return
-        selector = self._console_tab_region_selector(focused)
-        if selector is None:
+        if not focus_ring.step_console_tab_region(
+            self, focused, CONSOLE_TAB_REGIONS, direction=1
+        ):
             self.focus_next()
-            return
-        self.focus_next(selector)
 
     def action_focus_previous(self) -> None:
         """Move focus to the previous widget within the focused Console region.
 
-        Mirrors ``action_focus_next`` for the reverse direction.
+        Mirrors ``action_focus_next`` for the reverse direction, hiding any
+        open slash-command popup before stepping focus backward.
         """
         if self._focus_console_setup_modal_if_blocking():
             return
+        popup = self._console_command_popup_or_none()
+        if popup is not None and popup.is_open:
+            popup.hide()
         focused = self.app.focused
         if focused is None:
             self._focus_console_workbench_target("console-native-composer")
             return
-        selector = self._console_tab_region_selector(focused)
-        if selector is None:
+        if not focus_ring.step_console_tab_region(
+            self, focused, CONSOLE_TAB_REGIONS, direction=-1
+        ):
             self.focus_previous()
-            return
-        self.focus_previous(selector)
 
     async def handle_model_catalog_refreshed(self, event) -> None:
         """Re-merge options when startup refresh updated the active provider.
@@ -4749,32 +4668,7 @@ class ChatScreen(BaseAppScreen):
             return
         self._focus_console_workbench_target(target_id)
 
-    def _console_footer_is_single_pane(self) -> bool:
-        """Return whether the shell is below the single-pane threshold.
-
-        TASK-24703. Compares columns directly rather than building a rail
-        state: `single_pane` is a pure width comparison in
-        `build_console_rail_state` (`available_columns < CONSOLE_SINGLE_PANE_
-        COLUMNS`), while `_current_console_rail_state` builds an inspector
-        snapshot on the way. The first version of this helper called that,
-        which made footer registration build a SECOND inspector state on
-        every sync -- caught by
-        `test_control_sync_shares_one_inspector_snapshot_with_both_consumers`,
-        whose whole job is that one snapshot is shared.
-
-        Used only to decide hint ORDER, so it never raises: a footer
-        registration is not worth an exception, and an unresolvable width
-        means "not single pane", i.e. the normal ordering.
-        """
-
-        try:
-            available_columns = self._console_rail_available_columns()
-        except Exception:  # noqa: BLE001 - ordering hint only, never fatal
-            return False
-        return (
-            available_columns is not None
-            and available_columns < CONSOLE_SINGLE_PANE_COLUMNS
-        )
+    _console_footer_is_single_pane = focus_ring.console_footer_is_single_pane
 
     def _console_workbench_density(self) -> str:
         """Return the supported Console Workbench density from app config."""
@@ -4822,47 +4716,9 @@ class ChatScreen(BaseAppScreen):
             current = getattr(current, "parent", None)
         return None
 
-    def _console_tab_region_selector(self, focused: object | None) -> str | None:
-        """Return a CSS selector scoping Tab to the focused widget's region.
-
-        TASK-2154.11 (AC-02): walks the focused widget's ancestor chain for a
-        ``CONSOLE_TAB_REGIONS`` root; on a match, returns a selector union of
-        that region's roots and their descendants, which Textual's
-        ``Screen.focus_next``/``focus_previous`` use to filter the focus
-        chain -- so Tab wraps within the region and never crosses into
-        app-level chrome. Returns None when focus sits outside every Console
-        region (nav bar, footer, header), where the default chain applies.
-        """
-        region_roots: tuple[str, ...] | None = None
-        current = focused
-        while current is not None:
-            current_id = getattr(current, "id", None)
-            if current_id is not None:
-                for roots in CONSOLE_TAB_REGIONS:
-                    if current_id in roots:
-                        region_roots = roots
-                        break
-            if region_roots is not None:
-                break
-            current = getattr(current, "parent", None)
-        if region_roots is None:
-            return None
-        return ", ".join(
-            selector for root in region_roots for selector in (f"#{root}", f"#{root} *")
-        )
-
     def _focus_console_workbench_target(self, widget_id: str) -> None:
-        """Focus a visible Console Workbench target if it is available."""
-        for target_id in self._console_workbench_focus_targets(widget_id):
-            if not self._is_console_widget_displayed(target_id):
-                continue
-            widget = _console_widget_or_none(self, f"#{target_id}")
-            if widget is None:
-                continue
-            widget.can_focus = True
-            transcript_focus(widget, widget)
-            self._last_console_workbench_focus_id = widget_id
-            return
+        """Focus a visible, enabled Console Workbench target if available."""
+        focus_ring.focus_console_workbench_target(self, widget_id)
 
     def _console_workbench_focus_targets(self, pane_id: str) -> tuple[str, ...]:
         """Return visible focus candidates for a Console Workbench pane."""
@@ -4874,10 +4730,26 @@ class ChatScreen(BaseAppScreen):
             # center (F6, a closing rail's hand-back, the activation restore).
             return self._terminal.focus_target_ids()
         if pane_id == "console-native-composer":
-            if self._console_composer_collapsed:
-                return ("console-composer-expand",)
             return ("console-native-composer",)
         targets = CONSOLE_FOCUS_TARGETS_BY_PANE.get(pane_id, (pane_id,))
+        if pane_id == "console-top-bar":
+            try:
+                tab_strip = self.query_one("#console-native-tab-strip")
+                session_tab_ids = tuple(
+                    btn.id
+                    for btn in tab_strip.query("Button.console-session-tab")
+                    if getattr(btn, "id", None)
+                )
+            except QueryError:
+                session_tab_ids = ()
+            if session_tab_ids:
+                insert_at = (
+                    targets.index("console-new-chat-tab")
+                    if "console-new-chat-tab" in targets
+                    else len(targets)
+                )
+                return (*targets[:insert_at], *session_tab_ids, *targets[insert_at:])
+            return targets
         # TASK-24604: a collapsed rail's handle is the pane's last-resort
         # target. The caller already skips non-displayed candidates, so this
         # only takes effect when the rail itself is closed.
@@ -4887,19 +4759,10 @@ class ChatScreen(BaseAppScreen):
         return targets
 
     def _console_pane_is_reachable(self, pane_id: str) -> bool:
-        """Return whether F6 can land on a pane in its current form.
-
-        TASK-24604: ``_is_console_widget_displayed`` alone answered "is the
-        rail open", which is not the same question. A collapsed rail is still
-        reachable -- through its handle -- and treating it as hidden dropped
-        the Inspector out of the F6 cycle in its default state.
-        """
-        if self._is_console_widget_displayed(pane_id):
-            return True
-        if pane_id == "console-transcript-surface" and self._console_terminal_open:
-            return self._terminal.owns_widget(self._console_terminal_workspace)
-        stand_in = CONSOLE_PANE_COLLAPSED_STAND_IN.get(pane_id)
-        return stand_in is not None and self._is_console_widget_displayed(stand_in)
+        """Return whether F6 can land on a pane in its current form."""
+        return focus_ring.console_pane_is_reachable(
+            self, pane_id, CONSOLE_PANE_COLLAPSED_STAND_IN.get(pane_id)
+        )
 
     def _focus_console_setup_modal_if_blocking(self) -> bool:
         """Trap pane cycling on the setup modal while it blocks the workbench."""
@@ -4914,13 +4777,9 @@ class ChatScreen(BaseAppScreen):
 
     def _ensure_console_workbench_targets_focusable(self) -> None:
         """Make mounted visible Console Workbench focus targets focusable."""
-        for pane_id in CONSOLE_FOCUS_REGISTRY.pane_order:
-            for widget_id in self._console_workbench_focus_targets(pane_id):
-                if not self._is_console_widget_displayed(widget_id):
-                    continue
-                widget = _console_widget_or_none(self, f"#{widget_id}")
-                if widget is not None:
-                    widget.can_focus = True
+        focus_ring.ensure_console_workbench_targets_focusable(
+            self, CONSOLE_FOCUS_REGISTRY.pane_order
+        )
 
     def _restore_console_workbench_focus(self) -> None:
         """Retain visible control focus, including a collapsed rail handle."""
@@ -4936,125 +4795,49 @@ class ChatScreen(BaseAppScreen):
                 return
             self._focus_open_console_terminal()
             return
-        if self._console_composer_collapsed:
-            self._focus_console_workbench_target("console-native-composer")
-            return
         current = self._console_workbench_focus_id_for_widget(self.app.focused)
-        focused_id = getattr(self.app.focused, "id", None) or current
-        if current is not None and self._is_console_widget_displayed(focused_id):
+        focused_id = getattr(self.app.focused, "id", None)
+        is_visible = (
+            self._is_console_widget_displayed(focused_id)
+            if focused_id
+            else (current is not None and self._console_pane_is_reachable(current))
+        )
+        if current is not None and is_visible:
             self._last_console_workbench_focus_id = current
             return
-        target = run_controls.workbench_restore_target(self)
+        target = focus_ring.workbench_restore_target(self)
         if target is not None:
             self._focus_console_workbench_target(target)
 
-    def _register_console_footer_shortcuts(self) -> None:
-        """Register Console Workbench shortcuts with this screen's own footer.
-
-        Routed through BaseAppScreen's persisting registration so the hints
-        survive any screen-level recompose, which replaces the footer widget.
-        (TASK-259: `_stage_console_library_rag_launch` no longer recomposes
-        the screen, but the fallback path and future recompose sources keep
-        this persisting registration load-bearing.)
-
-        TASK-2154.8 (FR-06): while the setup modal locks the composer, the
-        blocked variant is registered instead -- the "Enter send" hint is
-        replaced by "Enter continue setup", which is what Enter actually does
-        with focus on the setup card's primary action.
-        """
-        if self._console_covered_by_dialog():
-            self.register_footer_shortcuts(
-                source="console", shortcuts=CONSOLE_WORKBENCH_SHORTCUTS_COVERED
-            )
-            return
-        if self._console_setup_modal_blocking():
-            shortcuts = CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED
-        elif self._console_terminal_open:  # TASK-33622.5: no chat send here
-            shortcuts = CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL
-        elif self._console_composer_collapsed:
-            # TASK-25733: same truthfulness rule as the setup-blocked branch --
-            # with no composer mounted, "Enter send" names something the key
-            # cannot do, and Escape (the expand binding) is the action worth
-            # advertising instead.
-            shortcuts = CONSOLE_WORKBENCH_SHORTCUTS_COMPOSER_COLLAPSED
-        elif self._console_footer_is_single_pane():
-            # TASK-24703: below the single-pane threshold the rail's edge
-            # handle is hidden, so Alt+I is the only route in -- and it is
-            # exactly the width where the footer's prefix-keeping degradation
-            # was dropping that hint. Promote it rather than merely keep it.
-            shortcuts = CONSOLE_WORKBENCH_SHORTCUTS_SINGLE_PANE
-        else:
-            shortcuts = CONSOLE_WORKBENCH_SHORTCUTS
-        # task-18812 / ADR-299: advertise the focus toggle in the footer —
-        # the only exit affordance visible in focus mode (no nav bar). The
-        # label names the action the key will perform, per the truthfulness
-        # rule. PREPENDED, not appended: AppFooterStatus's degradation drops
-        # hints from the END of the context when width runs out, and the
-        # Console context is already at that budget at common widths — an
-        # appended focus hint never rendered (caught in live verification
-        # at 160 cols: 153-cell context vs 152 available).
-        focus_label = (
-            "exit focus"
-            if bool(getattr(self.app_instance, "focus_mode", False))
-            else "focus"
-        )
-        shortcuts = (("Ctrl+Shift+F", focus_label), *shortcuts)
-        if self._console_inspector_active():
-            shortcuts = (("n/p", "Sections"), *shortcuts)
-        if self._console_rail_focus_active():  # TASK-32322: the rail's exits
-            home = "terminal" if self._console_terminal_open else "composer"
-            shortcuts = rail_focus_shortcuts(shortcuts, home=home)
-        shortcuts = run_controls.with_transcript_keys(self, shortcuts)  # 33622.4
-        shortcuts = run_controls.with_stop_shortcut(self, shortcuts)
-        self.register_footer_shortcuts(source="console", shortcuts=shortcuts)
-
-    def _console_covered_by_dialog(self) -> bool:
-        """Return whether a modal screen sits above this one in the stack."""
-        stack = self.app.screen_stack
-        return self in stack[:-1] and stack[-1].is_modal
-
-    def _console_rail_focus_active(self) -> bool:
-        """Return whether live focus is inside either mounted rail (TASK-32322)."""
-
-        try:
-            focused = self.app.focused
-        except ScreenStackError:
-            # A late setup refresh can rebuild hints after the last screen pops.
-            return False
-        if not isinstance(focused, Widget):
-            return False
-        for rail_id in ("console-left-rail", "console-right-rail"):
-            try:
-                rail = self.query_one(f"#{rail_id}")
-            except (NoMatches, QueryError):
-                continue
-            if focused is rail or rail in focused.ancestors:
-                return True
-        return False
-
-    def _console_inspector_active(self) -> bool:
-        """Return whether live focus is the Inspector rail or a descendant."""
-
-        try:
-            rail = self.query_one("#console-right-rail", ConsoleInspectorRail)
-        except (NoMatches, QueryError):
-            return False
-        try:
-            focused = self.app.focused
-        except ScreenStackError:
-            return False
-        return isinstance(focused, Widget) and rail.inspector_active(focused)
+    _register_console_footer_shortcuts = focus_ring.register_console_footer_shortcuts
+    _console_covered_by_dialog = focus_ring.console_covered_by_dialog
+    _console_rail_focus_active = focus_ring.console_rail_focus_active
+    _console_inspector_active = focus_ring.console_inspector_active
+    rendered_footer_text = focus_ring.rendered_footer_text
+    persistent_authority_text = _status_persistent_authority_text
 
     def _apply_focus_chrome(self) -> None:
         """Mirror the app-level focus_mode flag onto this screen (task-18812).
 
         Idempotent: sets/removes the ``-focus`` class that suppresses the
-        nav bar and workbench header (CSS: _agentic_terminal.tcss), and
+        nav bar and workbench header (CSS: _agentic_terminal.tcss),
+        pins Library and pending Hooks on the status strip (ADR-071), and
         refreshes the footer hints so the focus toggle's label tracks the
         target state.
         """
-        focused = bool(getattr(self.app_instance, "focus_mode", False))
+        focused = _app_focus_mode(self.app_instance)
         self.set_class(focused, "-focus")
+        pending_hooks = getattr(
+            getattr(self, "_console_hook_review_snapshot", None),
+            "pending_count",
+            0,
+        )
+        try:
+            chips = self.query_one("#console-status-chips", ConsoleStatusChips)
+        except QueryError:
+            pass
+        else:
+            chips.sync_focus_mode(focused, pending_hooks=pending_hooks)
         self._register_console_footer_shortcuts()
 
     async def action_open_console_session_switcher(
@@ -5070,6 +4853,7 @@ class ChatScreen(BaseAppScreen):
 
         if self._console_setup_modal_blocking() or self._console_decision_blocking():
             return
+        action_popovers.dismiss_action_popovers(self, restore_focus=False)
         store = self._console_chat_store
         runtime = self._console_runtime()
         receipt_service = runtime.activity_receipts
@@ -5306,6 +5090,7 @@ class ChatScreen(BaseAppScreen):
         """Open Switch model (Alt+M, ``/model [query]``) with Find set to ``query``."""
         from ..Console_Modules.model_switcher import open_model_switcher
 
+        action_popovers.dismiss_action_popovers(self, restore_focus=False)
         await open_model_switcher(self, query)
 
     def on_console_workspace_details_tray_default_persona_requested(
@@ -5792,11 +5577,20 @@ class ChatScreen(BaseAppScreen):
             if session_id is not None
             else None
         )
+        failures = (
+            session.settings_persistence_failures if session is not None else {}
+        )
+        try:
+            status_chips = self.query_one("#console-status-chips", ConsoleStatusChips)
+        except (NoMatches, QueryError):
+            pass
+        else:
+            status_chips.sync_model_warning(
+                ConsoleSettingsComponent.GENERATION_SETTINGS in failures
+            )
         rail.sync_model_recovery(
             session_id=session_id,
-            failures=(
-                session.settings_persistence_failures if session is not None else {}
-            ),
+            failures=failures,
             default_state=self._console_default_durability_state(),
         )
 
@@ -5886,9 +5680,13 @@ class ChatScreen(BaseAppScreen):
         """
         if self._console_setup_modal_blocking():
             return
+        if action_popovers.dismiss_action_popovers(self):
+            return
         if self._dismiss_console_command_popup():
             return
         if self._dismiss_console_conversation_action_menus():
+            return
+        if collapse_expanded_deck_tray_on_escape(self):
             return
         if self._console_terminal_open:  # TASK-33622.5: composer collapsed
             self._focus_open_console_terminal()
@@ -5937,6 +5735,7 @@ class ChatScreen(BaseAppScreen):
         """
         if self._console_setup_modal_blocking():
             return
+        action_popovers.dismiss_action_popovers(self, restore_focus=False)
         self.run_worker(self._open_console_settings(), exclusive=False)
 
     def action_compact_console_context(self) -> None:
@@ -6159,6 +5958,7 @@ class ChatScreen(BaseAppScreen):
 
     def action_open_console_workspace_switcher(self) -> None:
         """Open the workspace switcher (Alt+W / command palette, TASK-722)."""
+        action_popovers.dismiss_action_popovers(self, restore_focus=False)
         self._workspace._open_console_workspace_switcher()
 
     @on(Button.Pressed, "#console-new-workspace")
@@ -7008,8 +6808,6 @@ class ChatScreen(BaseAppScreen):
         self.console_session_surface: Optional[ConsoleSessionSurface] = None
         self._task_resume_state = TaskResumeState()
         self._watchlists_operation_rows: dict[str, dict[str, Any]] = {}
-        self._console_composer_collapsed = False
-        self._console_composer_layout_revision = 0
         # TASK-35100: tok/s tracker fed once per transcript poll tick from
         # the viewed session's newest assistant row. Live counts use the
         # shared estimator; the settled figure upgrades to the provider's
@@ -9341,11 +9139,11 @@ class ChatScreen(BaseAppScreen):
         return console_sent_source_count(launch, result)
 
     def _clear_console_evidence_sent_notice(self) -> None:
-        """Drop the last send's source receipt and refresh only the strip."""
+        """Drop the last send's source receipt and refresh only the tray."""
         if self._console_evidence_sent_notice is None:
             return
         self._console_evidence_sent_notice = None
-        self._sync_console_staged_evidence_strip()
+        sync_console_deck_tray(self)
 
     def _sync_console_chat_core_state(self) -> ConsoleProviderSelection:
         """Push current workspace/provider selection into native Console services."""
@@ -9865,11 +9663,16 @@ class ChatScreen(BaseAppScreen):
     _console_impersonate_last: dict[str, str]
 
     async def _open_console_composer_menu(self) -> None:
-        """Open the composer overflow menu (task-1680)."""
-        self.app.push_screen(
-            ConsoleComposerMenuModal(**run_controls.composer_menu_state(self)),
-            callback=self._handle_console_composer_menu_choice,
-        )
+        """Open the anchored composer command drawer (ADR-376 Task 9)."""
+        action_popovers.open_command_drawer(self)
+
+    @on(ConsoleCommandDrawer.ActionSelected)
+    def _console_command_drawer_action_selected(
+        self, event: ConsoleCommandDrawer.ActionSelected
+    ) -> None:
+        """Dispatch an action selected in `#console-command-drawer`."""
+        event.stop()
+        self._handle_console_composer_menu_choice(event.action_id)
 
     def _console_pending_attachment_kind(self) -> str:
         """Classify the active session's staged attachment.
@@ -9901,57 +9704,8 @@ class ChatScreen(BaseAppScreen):
         return "other"
 
     def _handle_console_composer_menu_choice(self, action_id: str | None) -> None:
-        """Route the chosen menu action (task-1680)."""
-        if not action_id:
-            return
-        if action_id == ACTION_BUDDY:
-            from ..Navigation.buddy_management import open_buddy_management
-
-            open_buddy_management(self.app)
-            return
-        if action_id == ACTION_SAVE_CHAT:
-            self._session._dispatch_promote_console_temporary_session()
-            return
-        if action_id == ACTION_LIBRARY_ACCESS:
-            # TASK-35160 follow-up: the status line's Library policy readout
-            # moved into the composer menu; this opens the SAME editor its
-            # segment click used to open.
-            self._library_policy.open_access()
-            return
-        if action_id == ACTION_PROMPTS:
-            self._open_console_prompts_modal()
-            return
-        if action_id == ACTION_IMPROVE_CURRENT_DRAFT:
-            self._open_console_prompts_modal(initial_mode="improve")
-            return
-        if action_id == ACTION_SAVE_PROMPT_DRAFT:
-            self.action_save_console_prompt_draft()
-            return
-        if action_id == ACTION_UNDO_PROMPT_IMPROVEMENT:
-            self._undo_console_prompt_improvement()
-            return
-        # Attach and Save Chatbook moved out of the width-bounded action row
-        # into this menu. Both route to the SAME handlers their buttons used,
-        # so the menu is a second entry point rather than a second
-        # implementation -- including Save Chatbook's temporary-chat block,
-        # which `build_composer_menu_entries` already applied by disabling
-        # the row before it could be chosen.
-        if action_id == ACTION_ATTACH_CONTEXT:
-            self.run_worker(self._handle_console_attach_context(), exclusive=False)
-            return
-        if action_id == ACTION_SAVE_CHATBOOK:
-            self._save_console_chatbook_from_visible_action()
-            return
-        if action_id == ACTION_GENERATE_IMAGE:
-            self.run_worker(self._open_console_generate_image_modal(), exclusive=False)
-        elif action_id == ACTION_GENERATE_CAPTION:
-            self._insert_console_caption_prompt()
-        elif action_id == ACTION_IMPERSONATE:
-            self.run_worker(
-                self._run_console_impersonate(),
-                exclusive=True,
-                group="console-impersonate",
-            )
+        """Route the chosen composer action via shared drawer orchestration."""
+        action_popovers.handle_composer_menu_choice(self, action_id)
 
     def _undo_console_prompt_improvement(self) -> bool:
         """Restore the exact pre-improvement draft and persist it for this tab."""
@@ -10497,53 +10251,6 @@ class ChatScreen(BaseAppScreen):
                 state, is_current=is_current, on_restored=on_restored
             )
 
-    def _set_console_composer_collapsed(self, collapsed: bool) -> None:
-        """Synchronize screen-owned collapse state with the mounted composer."""
-        if self._console_setup_modal_blocking():
-            return
-        collapsed = bool(collapsed)
-        composer = self._console_composer_or_none()
-        if composer is None or self._console_composer_collapsed == collapsed:
-            return
-        reading_state = self._capture_console_transcript_reading_state()
-        self._console_composer_collapsed = collapsed
-        self._console_composer_layout_revision += 1
-        revision = self._console_composer_layout_revision
-        if collapsed:
-            self._console_unknown_send_armed = None
-            composer.reset_pending_unfurl()
-            # Unconditional hide (not _sync_console_command_popup): the draft
-            # may still match a completion context and would re-show it.
-            popup = self._console_command_popup_or_none()
-            if popup is not None:
-                popup.hide()
-        composer.set_collapsed(collapsed)
-        composer.refresh(layout=True)
-        self.call_after_refresh(
-            self._finish_console_composer_layout_change,
-            revision,
-            collapsed,
-            reading_state,
-        )
-
-    def _finish_console_composer_layout_change(
-        self,
-        revision: int,
-        expected_collapsed: bool,
-        reading_state: _ConsoleTranscriptReadingState | None,
-    ) -> None:
-        """Finish only the latest requested composer layout transition."""
-        if (
-            revision != self._console_composer_layout_revision
-            or expected_collapsed != self._console_composer_collapsed
-        ):
-            return
-        self._restore_console_transcript_reading_state(reading_state)
-        if expected_collapsed:
-            self._focus_console_workbench_target("console-transcript-surface")
-        else:
-            self._focus_console_workbench_target("console-native-composer")
-
     def _build_console_control_state(
         self,
         pending_launch: Optional[ConsoleLiveWorkLaunch],
@@ -10864,6 +10571,8 @@ class ChatScreen(BaseAppScreen):
 
         if not self._owns_console_screen_stack():  # TASK-34720: one dialog
             return
+        from ...Widgets.Console.console_scope_picker_modal import ConsoleScopePickerModal
+
         self.app.push_screen(
             ConsoleScopePickerModal(
                 target_label,
@@ -11009,6 +10718,38 @@ class ChatScreen(BaseAppScreen):
         """Open the Conversation Inspector's Costs tab from the cost chip (task-5/8)."""
         event.stop()
         self._context_spend._open_console_cost_breakdown()
+
+    @on(ConsoleLibraryChip.OpenRequested)
+    def _console_library_chip_activated(
+        self, event: ConsoleLibraryChip.OpenRequested
+    ) -> None:
+        """Open the Library access policy dialog from the persistent Library slot."""
+        event.stop()
+        self._library_policy.open_access()
+
+    @on(ConsoleFlagsOverflowChip.OpenRequested)
+    def _console_flags_overflow_activated(
+        self, event: ConsoleFlagsOverflowChip.OpenRequested
+    ) -> None:
+        """Open ``#console-status-overflow-popover`` for folded Slot 4 flags."""
+        event.stop()
+        action_popovers.toggle_status_overflow_popover(self)
+
+    @on(ConsoleVoiceFlagChip.OpenRequested)
+    def _console_voice_flag_activated(
+        self, event: ConsoleVoiceFlagChip.OpenRequested
+    ) -> None:
+        """Open ``#console-voice-popover`` from a visible voice status flag."""
+        event.stop()
+        action_popovers.open_voice_popover_from_status(self)
+
+    @on(ConsoleStatusOverflowPopover.FlagSelected)
+    def _console_overflow_flag_selected(
+        self, event: ConsoleStatusOverflowPopover.FlagSelected
+    ) -> None:
+        """Dispatch the chosen folded Slot 4 flag's real destination action."""
+        event.stop()
+        action_popovers.handle_overflow_flag_selected(self, event.segment_name)
 
     def _push_console_inspector(
         self,
@@ -11187,6 +10928,8 @@ class ChatScreen(BaseAppScreen):
             return
         if not self._owns_console_screen_stack():  # TASK-34720: one dialog
             return
+        from ...Widgets.Console.console_character_picker_modal import ConsoleCharacterPickerModal
+
         self.app.push_screen(
             ConsoleCharacterPickerModal(
                 options=options,
@@ -14104,7 +13847,6 @@ class ChatScreen(BaseAppScreen):
             return
         composer.set_draft_focusable(
             not blocking
-            and not self._console_composer_collapsed
             and not self._console_terminal_open
         )
         if blocking and self._is_descendant_or_self(self.app.focused, composer):
@@ -14487,7 +14229,7 @@ class ChatScreen(BaseAppScreen):
         if not self._console_live_work_card_swap_scheduled:
             self._console_live_work_card_swap_scheduled = True
             self.call_later(self._apply_console_live_work_card_swap)
-        self._sync_console_staged_evidence_strip()
+        sync_console_deck_tray(self)
         self._sync_console_staged_context_tray()
         self._request_console_control_bar_sync()
         self._sync_console_workspace_context()
@@ -14502,42 +14244,14 @@ class ChatScreen(BaseAppScreen):
         """Build the composer-level staged-evidence strip state."""
         return build_console_staged_evidence_strip_state(pending_launch)
 
-    def _sync_console_staged_evidence_strip(self) -> None:
-        """Refresh the mounted staged-evidence strip from the launch context."""
-        try:
-            strip = self.query_one(
-                "#console-staged-evidence-strip", ConsoleStagedEvidenceStrip
-            )
-        except QueryError:
-            return
-        strip.sync_state(
-            self._build_console_staged_evidence_strip_state(
-                self._pending_console_launch_context
-            )
-        )
-
-    @on(Button.Pressed, "#console-unstage-evidence")
-    def handle_console_unstage_evidence(self, event: Button.Pressed) -> None:
-        """Drop the whole staged live-work context from the main surface.
-
-        One button clears the entire launch (not per-reference): the bundle
-        is staged, prompted, and captured as ONE unit, so a partial un-stage
-        would advertise a granularity the send path does not have.
-        """
+    @on(ConsoleDeckTray.DeckActionRequested)
+    @on(ConsoleDeckTray.DeckChipRemoveRequested)
+    @on(ConsoleDeckTray.DeckExpandToggled)
+    @on(ConsoleDeckTray.DeckActiveItemChanged)
+    async def _handle_console_deck_tray_message(self, event: Message) -> None:
+        """Delegate Command Deck tray events to the deck tray controller."""
         event.stop()
-        if self._pending_console_launch_context is None:
-            # Nothing is staged, so the strip is stale (a redraw that never
-            # reached this view): heal every staged-evidence surface, not
-            # only the strip (M4; TASK-33620.7), instead of a silent no-op.
-            if not self._sync_console_pending_launch_surfaces():
-                self.refresh(recompose=True)
-            return
-        self._pending_console_launch_context = None
-        self._pending_console_launch_auto_open_inspector = False
-        self._console_evidence_sent_notice = None
-        if not self._sync_console_pending_launch_surfaces():
-            self.refresh(recompose=True)
-        self.notify("Staged evidence cleared")
+        await handle_console_deck_tray_event(self, event)
 
     async def _apply_console_live_work_card_swap(self) -> None:
         """Swap the inspector-rail live-work card to match the launch context.
@@ -14736,7 +14450,6 @@ class ChatScreen(BaseAppScreen):
             # statics below remain mounted but hidden for contract tests.
             yield DestinationHeader(
                 workbench_state.header,
-                before_status=ConsoleSpeechControls(id="console-speech-controls"),
                 id="console-workbench-header",
                 classes="workbench-header console-header-inline",
             )
@@ -14970,7 +14683,6 @@ class ChatScreen(BaseAppScreen):
                     ),
                     default_durability_state=(self._console_default_durability_state()),
                 )
-                left_rail.can_focus = True
                 left_rail.remove_class(
                     *(name for name in left_rail.classes if name.startswith("w-"))
                 )
@@ -15083,7 +14795,6 @@ class ChatScreen(BaseAppScreen):
                     tools_snapshot=inspector_data.current_tools_snapshot(self),
                     mount_tools_section=(rail_state.right_open or rail_state.tools_open),
                 )
-                right_rail.can_focus = True
                 right_rail.remove_class(
                     *(name for name in right_rail.classes if name.startswith("w-"))
                 )
@@ -15152,6 +14863,16 @@ class ChatScreen(BaseAppScreen):
                 ephemeral=temporary,
                 temporary_capture_on=temporary_capture_on,
                 cost_state=initial_cost_state,
+                next_send_estimate=self._context_spend._next_send_chip_estimate(
+                    initial_cost_state
+                ),
+                focus_mode=_app_focus_mode(self.app_instance),
+                pending_hooks=getattr(
+                    getattr(self, "_console_hook_review_snapshot", None),
+                    "pending_count",
+                    0,
+                ),
+                **initial_status_strip_flags(self, settings_session),
                 # FB-08 (TASK-2154.18): same first-frame precedent for the
                 # run chip -- returning to Console while a background run
                 # is still active must show it before the next sync tick.
@@ -15159,60 +14880,23 @@ class ChatScreen(BaseAppScreen):
                 id="console-status-chips",
                 classes="ds-panel",
             )
-            # RAG-40: staged evidence belongs on the MAIN surface -- not only
-            # in an Inspector rail the staging path never opens. task-17661:
-            # ALL transient strips (staged evidence, prompt queue) sit at the
-            # TOP of the control deck, above the status line, so the area
-            # around the composer stays visually quiet.
-            yield ConsoleStagedEvidenceStrip(
-                self._build_console_staged_evidence_strip_state(pending_launch),
-                id="console-staged-evidence-strip",
+            # ADR-376 (F-01, F-02, F-03, F-14): replace the 4 competing deck strips
+            # with the single priority-multiplexed Layer 1 ConsoleDeckTray.
+            yield ConsoleDeckTray(
+                initial_deck_tray_state_for_compose(self, pending_launch),
+                id="console-deck-tray",
                 classes="ds-panel",
             )
-            store = self._console_chat_store
-            recovery = None
-            if store is not None and store.active_session_id is not None:
-                recovery = store.dispatch_recovery_for_presentation(
-                    store.active_session_id
-                )
-            yield ConsoleDispatchRecoveryRegion(
-                recovery,
-                session_id=(store.active_session_id if store is not None else ""),
-                id="console-dispatch-recovery",
-                classes="ds-panel",
-                on_action=self._dispatch_console_recovery_action,
-            )
-            yield ConsolePromptQueueRegion(
-                id="console-prompt-queue",
-                on_manage_requested=self._open_console_prompt_queue,
-                on_primary_requested=(
-                    lambda session_id, revision, action: self.app.run_worker(
-                        self._prompt_queue.handle_primary_intent(
-                            session_id,
-                            action=action,
-                            expected_revision=revision,
-                        ),
-                        # TASK-33621.19: never exclusive -- Pause must not kill a Resume's drain.
-                        group="console-prompt-queue-shelf",
-                    )
-                ),
-            )
-            yield run_controls.attachment_block_strip()  # TASK-33620.2
             if status_chips_position == STATUS_CHIPS_POSITION_ABOVE:
                 yield status_chips
             composer = ConsoleComposerBar(
                 id="console-native-composer",
                 classes="ds-panel",
-                collapsed=self._console_composer_collapsed,
                 collapse_large_pastes=self._console_collapse_large_pastes_enabled(),
                 paste_collapse_threshold=self._console_paste_collapse_threshold(),
                 send_price_tooltip_provider=(
                     lambda draft: self._send_price.tooltip_for_draft(draft)
                 ),
-                # TASK-23018: the cheap half. `sync_action_state` runs on
-                # every printable keystroke and only needs to know WHETHER a
-                # price exists (the Send label's "| $" suffix); the tooltip
-                # itself is derived on hover.
                 send_price_available_provider=(
                     lambda draft: self._send_price.availability_for_draft(draft)
                 ),
@@ -15242,6 +14926,10 @@ class ChatScreen(BaseAppScreen):
             if status_chips_position != STATUS_CHIPS_POSITION_ABOVE:
                 yield status_chips
             yield ConsoleCommandPopup()
+            yield ConsoleCommandDrawer(id="console-command-drawer")
+            yield ConsoleStopPopover(id="console-stop-popover")
+            yield ConsoleVoicePopover(id="console-voice-popover")
+            yield ConsoleStatusOverflowPopover(id="console-status-overflow-popover")
             # Console-scoped first-run blocker. Sits on a dedicated overlay
             # layer over the whole Console shell so the workbench (rail,
             # transcript, tabs, composer) is covered/inert while setup is
@@ -15937,6 +15625,7 @@ class ChatScreen(BaseAppScreen):
             if not isinstance(pendings, (list, tuple)):
                 continue
             store.clear_pending_attachments(session_id)
+            clear_deck_attachment_undo(self, session_id=session_id)
             for pending in pendings:
                 if getattr(
                     pending, "attachment_id", None
@@ -16638,6 +16327,8 @@ class ChatScreen(BaseAppScreen):
         repository_token, repository = self._console_citation_repository_readiness()
         if repository is None:
             return
+        from ...Widgets.Console.console_citation_sources_modal import ConsoleCitationSourcesModal
+
         modal = ConsoleCitationSourcesModal(
             native_message_id=native_message_id,
             persisted_message_id=persisted_message_id,
@@ -16830,6 +16521,12 @@ class ChatScreen(BaseAppScreen):
     ) -> dict[str, int]:
         """Read verified non-governed trace metadata into integer counts."""
         counts: dict[str, int] = {}
+        if not eligible:
+            return counts
+        from ...Widgets.Console.console_citation_sources_modal import (
+            selected_valid_evidence_ordinals,
+        )
+
         for native_message_id, persisted_message_id, current_body, _status in eligible:
             counts[native_message_id] = 0
             try:
@@ -18230,6 +17927,10 @@ class ChatScreen(BaseAppScreen):
                     code=CONSOLE_BLOCKER_LIBRARY_EVIDENCE,
                 )
         readiness_settings, readiness = self._active_console_settings_readiness()
+        from ..Console_Modules.composer_dispatch_gate import (
+            console_send_gate_setup_copy,
+        )
+
         setup_copy = console_send_gate_setup_copy(readiness)
         if setup_copy:
             return ConsoleBlockedReason(setup_copy, code=CONSOLE_BLOCKER_PROVIDER_SETUP)
@@ -18545,6 +18246,13 @@ class ChatScreen(BaseAppScreen):
         try:
             self.query_one("#console-control-hooks", Button).set_class(
                 snapshot.pending_count > 0, "hooks-attention"
+            )
+        except QueryError:
+            pass
+        try:
+            self.query_one("#console-status-chips", ConsoleStatusChips).sync_focus_mode(
+                _app_focus_mode(self.app_instance),
+                pending_hooks=snapshot.pending_count,
             )
         except QueryError:
             pass
@@ -19419,21 +19127,28 @@ class ChatScreen(BaseAppScreen):
                         severity="error",
                     )
                     return
-                worker = (
-                    self._summarize_console_from
-                    if choice.kind == KIND_SUMMARIZE_FROM
-                    else self._summarize_console_up_to
-                )
-                self.run_worker(
-                    worker(
-                        controller,
-                        session_id,
-                        choice.message_id,
-                        captured_path_identity,
-                    ),
-                    exclusive=True,
-                    group=f"console-run-{target_session_id}",
-                )
+                if choice.kind == KIND_SUMMARIZE_FROM:
+                    self.run_worker(
+                        self._summarize_console_from(
+                            controller,
+                            session_id,
+                            choice.message_id,
+                            captured_path_identity,
+                        ),
+                        exclusive=True,
+                        group=f"console-run-{target_session_id}",
+                    )
+                else:
+                    self.run_worker(
+                        self._summarize_console_up_to(
+                            controller,
+                            session_id,
+                            choice.message_id,
+                            captured_path_identity,
+                        ),
+                        exclusive=True,
+                        group=f"console-run-{target_session_id}",
+                    )
                 return
             if choice.kind != KIND_RESTORE:
                 return
@@ -19479,6 +19194,7 @@ class ChatScreen(BaseAppScreen):
         if composer is not None:
             composer.clear_draft()
             self._sync_console_command_popup()
+        clear_deck_attachment_undo(self)
 
     async def _open_console_system_prompt_editor(self) -> None:
         """Delegate to `ConsolePromptsController` (wave-3 console decomposition, task 3)."""
@@ -19566,18 +19282,21 @@ class ChatScreen(BaseAppScreen):
                 )
             )
         )
+        sync_console_deck_tray_if_raw_cli_changed(self)
 
-    @on(Button.Pressed, "#console-composer-collapse")
-    def handle_console_composer_collapse(self, event: Button.Pressed) -> None:
-        """Collapse the Console composer into reading mode."""
+    @on(ConsoleStopPopover.RedirectRequested)
+    async def handle_console_stop_popover_redirect(
+        self, event: ConsoleStopPopover.RedirectRequested
+    ) -> None:
         event.stop()
-        self._set_console_composer_collapsed(True)
+        await run_controls.redirect_from_draft(self)
 
-    @on(Button.Pressed, "#console-composer-expand")
-    def handle_console_composer_expand(self, event: Button.Pressed) -> None:
-        """Expand the Console composer and restore draft focus."""
+    @on(ConsoleStopPopover.StopSubagentsRequested)
+    def handle_console_stop_popover_subagents(
+        self, event: ConsoleStopPopover.StopSubagentsRequested
+    ) -> None:
         event.stop()
-        self._set_console_composer_collapsed(False)
+        action_popovers.handle_stop_subagents_requested(self)
 
     async def handle_console_stop_generation(self, event: Button.Pressed) -> None:
         """Route the Console stop action through native run control."""
@@ -19648,7 +19367,7 @@ class ChatScreen(BaseAppScreen):
                 # even when the sync above coalesced away; the finally
                 # covers stop/sync exceptions leaving the button stuck.
                 def _restore_stop_button(button=stop_button) -> None:
-                    button.label = "Stop"
+                    button.label = resolve_glyph_text("■ Stop")
                     button.disabled = False
 
                 self.call_after_refresh(_restore_stop_button)
@@ -19861,27 +19580,6 @@ class ChatScreen(BaseAppScreen):
             self.app_instance.notify(
                 f"{escape_markup(attachment.display_name)} attached"
             )
-        self._sync_console_control_bar()
-
-    @on(Button.Pressed, "#console-clear-attachment, #console-attachment-block-remove")
-    def handle_console_clear_attachment(self, event: Button.Pressed) -> None:
-        """Remove the pending native Console attachment."""
-        event.stop()
-        store = self._ensure_console_chat_store()
-        had_pending_attachment = False
-        if store.active_session_id is not None:
-            try:
-                had_pending_attachment = (
-                    store.pending_attachment(store.active_session_id) is not None
-                )
-                store.clear_pending_attachment(store.active_session_id)
-            except KeyError:
-                had_pending_attachment = False
-        composer = self._console_composer_or_none()
-        if composer is not None:
-            composer.set_pending_attachment_label(None)
-        if had_pending_attachment:
-            self.app_instance.notify("Attachment cleared")
         self._sync_console_control_bar()
 
     @on(Button.Pressed, "#console-save-chatbook")
@@ -21256,6 +20954,11 @@ class ChatScreen(BaseAppScreen):
     #: hand-built-fixture reason as its neighbors; assignment always lands
     #: on the instance, so screens never share a cache.
     _console_suggestion_usage_cache: tuple[int, dict[str, int]] | None = None
+    _console_deck_tray_active_item_id: str | None = None
+    _console_deck_tray_top_priority: int | None = None
+    _console_deck_tray_expanded: bool = False
+    _console_deck_undo_slot: AttachmentUndoSlot | None = None
+    _last_deck_raw_cli_banner: Any = None
 
     def _sync_console_command_popup(self) -> None:
         """Show/hide the slash-command popup from the current composer draft.
@@ -21353,8 +21056,10 @@ class ChatScreen(BaseAppScreen):
         )
         return True
 
-    def _accept_console_command_popup(self) -> bool:
-        """Insert the highlighted suggestion into the draft. True when accepted.
+    def _accept_console_command_popup(
+        self, suggestion: CommandSuggestion | None = None
+    ) -> bool:
+        """Insert the chosen or highlighted suggestion into the draft.
 
         TASK-24416: the replacement routes through
         `replace_draft_via_completion` so the pre-accept draft stays
@@ -21363,15 +21068,27 @@ class ChatScreen(BaseAppScreen):
         popup = self._console_command_popup_or_none()
         if popup is None or not popup.is_open:
             return False
-        suggestion = popup.accept_selected()
-        if suggestion is None:
+        chosen = popup.accept_selected() if suggestion is None else suggestion
+        if chosen is None:
             return False
         composer = self._console_composer_or_none()
         if composer is None:
             return False
-        composer.replace_draft_via_completion(suggestion.insert_text)
+        popup.hide()
+        composer.replace_draft_via_completion(chosen.insert_text)
         self._sync_console_workbench_actions_from_draft()
         return True
+
+    @on(ConsoleCommandPopup.SuggestionSelected)
+    def _accept_clicked_console_command_suggestion(
+        self, event: ConsoleCommandPopup.SuggestionSelected
+    ) -> None:
+        """Accept a clicked command-popup suggestion and restore composer focus."""
+        event.stop()
+        if self._accept_console_command_popup(event.suggestion):
+            composer = self._console_composer_or_none()
+            if composer is not None:
+                composer.focus()
 
     def on_resize(self, event: Resize) -> None:
         """Keep an open command popup anchored above the composer."""
@@ -21379,11 +21096,15 @@ class ChatScreen(BaseAppScreen):
         popup = self._console_command_popup_or_none()
         if popup is not None and popup.is_open:
             popup.reposition()
+        drawer = action_popovers.command_drawer_or_none(self)
+        if drawer is not None and drawer.is_open:
+            drawer.reposition()
         # A taller/shorter terminal changes the rail body's measured height
         # and with it the conversation browser's adaptive visible-row cap;
         # re-sync so the Chats list re-fills its share of the new space.
         # The sync's own state-equality guard makes no-op resizes cheap.
         self._sync_console_workspace_context()
+        sync_console_deck_tray_if_raw_cli_changed(self)
 
     def _persist_console_composer_draft_after_history_navigation(
         self, composer: ConsoleComposerBar
@@ -21424,8 +21145,11 @@ class ChatScreen(BaseAppScreen):
         """
         if not self._session._console_composer_history_session_synced():
             return
+        if undo_deck_attachment_if_fresh(self):
+            return
         composer = self._console_composer_or_none()
         if composer is None or not composer.undo():
+            undo_last_deck_attachment(self)
             return
         self._persist_console_composer_draft_after_history_navigation(composer)
 
@@ -21552,30 +21276,10 @@ class ChatScreen(BaseAppScreen):
                 send_blocked = (
                     not queue_presentation.send_enabled or dispatch_recovery_blocked
                 )
-                try:
-                    queue_region = self.query_one(
-                        "#console-prompt-queue", ConsolePromptQueueRegion
-                    )
-                except QueryError:
-                    pass
-                else:
-                    queue_region.sync_presentation(active_id, queue_presentation)
                 composer.sync_prompt_queue_state(
                     count=queue_presentation.count,
                     paused=queue_presentation.paused,
                 )
-                try:
-                    recovery_region = self.query_one(
-                        "#console-dispatch-recovery",
-                        ConsoleDispatchRecoveryRegion,
-                    )
-                except QueryError:
-                    pass
-                else:
-                    recovery_region.sync_recovery(
-                        active_id,
-                        controller.store.dispatch_recovery_for_presentation(active_id),
-                    )
         # task-3401.5: an in-flight video generation shows the same Stop
         # affordance (it sets the adapter's cooperative cancel event).
         store_for_videogen = self._console_chat_store
@@ -21612,6 +21316,18 @@ class ChatScreen(BaseAppScreen):
             or bool(held_reason)
         )
 
+        store = self._console_chat_store
+        pendings: list[Any] = []
+        if store is not None and store.active_session_id is not None:
+            try:
+                pendings = store.pending_attachments(store.active_session_id)
+            except KeyError:
+                pendings = []
+        queue_owned = bool(
+            queue_presentation is not None
+            and queue_presentation.send_label in {"Queue", "Queue full"}
+        )
+
         composer.sync_action_state(
             has_draft=composer.has_sendable_payload(),  # TASK-33620.15.22
             run_active=run_active,
@@ -21641,6 +21357,11 @@ class ChatScreen(BaseAppScreen):
             # setup slot and painted as "finish provider setup"; the flag
             # makes the composer name the wake instead.
             wake_turn_active=self._fleet._console_wake_turn_active(active_session_id),
+            has_pending_attachments=bool(pendings),
+            has_staged_evidence=self._has_staged_console_evidence(),
+            emergency_stop_held=bool(held_reason),
+            queue_count=(queue_presentation.count if queue_presentation is not None else 0),
+            queue_owned=queue_owned,
         )
         run_controls.sync_stop_affordances(self)
         run_controls.sync_dictation_presentation(self, composer)
@@ -21655,13 +21376,6 @@ class ChatScreen(BaseAppScreen):
         # the rendered indicator reads exactly "📎 {N} files". The full
         # per-file name list is surfaced via the "<name> attached" toast
         # each staged file already fires, not a composer tooltip.
-        store = self._console_chat_store
-        pendings: list[Any] = []
-        if store is not None and store.active_session_id is not None:
-            try:
-                pendings = store.pending_attachments(store.active_session_id)
-            except KeyError:
-                pendings = []
         if not pendings:
             attachment_label = None
         elif len(pendings) == 1:
@@ -21673,15 +21387,18 @@ class ChatScreen(BaseAppScreen):
             count=len(pendings),
             total=MAX_PENDING_ATTACHMENTS,
         )
+        sync_console_deck_tray(
+            self,
+            queue_presentation=queue_presentation,
+            attachment_block=attachment_block,
+        )
+        action_popovers.sync_stop_popover_actions(self)
 
     def _focus_console_composer_if_needed(self, *, force: bool = False) -> None:
         """Focus the native Console composer when no other control owns focus."""
         if _console_screen_is_torn_down(self):
             return
         if self._console_terminal_open:  # TASK-33622.5: composer collapsed
-            return
-        if self._console_composer_collapsed:
-            self._focus_console_workbench_target("console-native-composer")
             return
         try:
             composer = self.query_one("#console-native-composer", ConsoleComposerBar)
@@ -21745,6 +21462,11 @@ class ChatScreen(BaseAppScreen):
             return
         breakpoints = [(0, "-console-compact"), (CONSOLE_COMPACT_HEIGHT_ROWS, "")]
         apply_scoped_breakpoints(shell, breakpoints, event.size.height)  # TASK-39132
+        from ..Console_Modules.composer_dispatch_gate import (
+            sync_console_compact_height_caps,
+        )
+
+        sync_console_compact_height_caps(self)
         for card in self.query(ChatApprovalCard):
             card._sync_control_layout()
         self._request_console_context_allocation_reconcile()
@@ -21898,6 +21620,18 @@ class ChatScreen(BaseAppScreen):
         focused = (
             event.widget if isinstance(event, DescendantFocus) else self.app.focused
         )
+        composer = self._console_composer_or_none()
+        if (
+            composer is not None
+            and (
+                (isinstance(event, DescendantBlur) and event.widget is composer)
+                or (isinstance(event, DescendantFocus) and event.widget is not composer)
+            )
+            and focused is not composer
+        ):
+            popup = self._console_command_popup_or_none()
+            if popup is not None and popup.is_open:
+                popup.hide()
         sync_console_focus_paint(self, focused)
         run_controls.sync_transcript_keys_footer(self, focused)
 
@@ -21910,6 +21644,10 @@ class ChatScreen(BaseAppScreen):
         if self._console_setup_modal_blocking():
             # Workbench is inert behind the first-run setup modal; never route
             # printable/edit keys into the covered composer.
+            return
+        if event.key == "escape" and action_popovers.dismiss_action_popovers(self):
+            event.stop()
+            event.prevent_default()
             return
         # Task-5 review I2: this branch is deliberately ABOVE the
         # `_should_capture_console_input` focus gate below -- keyboard
@@ -21978,6 +21716,11 @@ class ChatScreen(BaseAppScreen):
             event.prevent_default()
             return
         focused = self.focused
+        if event.key == "ctrl+z" and focused_in_console_deck_tray(self, focused):
+            if undo_deck_attachment_if_fresh(self):
+                event.stop()
+                event.prevent_default()
+                return
         if (
             event.key == "m"
             and isinstance(focused, Button)
@@ -22080,11 +21823,13 @@ class ChatScreen(BaseAppScreen):
                 return True
 
             # Enter, Send and the Workbench send converge here (TASK-33620.15):
-            # an idle chat send is painted "Sending…" first (TASK-33620.5;
-            # commands dispatch unchanged), then sent in a task no pump
-            # awaits; a hook review or a slash command still goes on in a
-            # worker (TASK-33621.28, TASK-33622.16).
-            _send_acknowledgement().request_visible_send(self, guard=send_action_ready)
+            # the single-source dispatch gate governs readiness/refusal while
+            # an idle chat send is painted "Sending…" first (TASK-33620.5).
+            from ..Console_Modules.composer_dispatch_gate import (
+                enter_console_composer_dispatch,
+            )
+
+            enter_console_composer_dispatch(self, composer, send_action_ready)
             return
         if event.key in {"pageup", "pagedown"}:
             # TASK-348: scrollback must be keyboard-reachable. The composer
@@ -22172,6 +21917,7 @@ class ChatScreen(BaseAppScreen):
         """
         event.stop()
         self._sync_console_workbench_actions_from_draft()
+        sync_console_deck_tray_if_raw_cli_changed(self)
         if event.is_insertion:
             self._dismiss_console_guidance()
 
@@ -22730,6 +22476,7 @@ class ChatScreen(BaseAppScreen):
             except Exception:
                 target = None
         self._dismiss_console_selection_menus_outside_transcript(target)
+        action_popovers.handle_popover_outside_mouse_down(self, target)
 
     def on_click(self, event: Click) -> None:
         """Reset pending paste unfurl confirmation when clicking outside the token."""
@@ -22899,6 +22646,10 @@ class ChatScreen(BaseAppScreen):
           leave running/installed across a suspend.
         """
         self._console_attach_visit_generation += 1
+        popup = self._console_command_popup_or_none()
+        if popup is not None and popup.is_open:
+            popup.hide()
+        action_popovers.dismiss_action_popovers(self, restore_focus=False)
         _end_canvas_poll_handoffs(self)
         note_suspend_style_inputs(self)  # TASK-38950
         self._console_discovery_rearm_pending = True
@@ -23029,6 +22780,7 @@ class ChatScreen(BaseAppScreen):
         self._refresh_console_background_effects()
         if (composer := self._console_composer_or_none()) is not None:
             composer.refresh_raw_cli_authority()  # TASK-33622.9: Settings' arm
+            sync_console_deck_tray_if_raw_cli_changed(self)
         # TASK-31520: re-arm what on_screen_suspend quiesced. mount() is
         # idempotency-guarded, so the first visit's mount+resume pair does
         # the wiring once. A run left active while the user was away needs
@@ -23215,12 +22967,16 @@ class ChatScreen(BaseAppScreen):
         """Push native Console task-resume state into its task cards."""
         try:
             task_cards = self.query_one("#console-task-surface", ChatTaskCards)
-            return task_cards.sync_state(
+            changed = task_cards.sync_state(
                 self._task_resume_state,
                 operation_rows=self._watchlists_operation_rows,
             )
         except QueryError:
             return False
+        if changed and getattr(self, "is_mounted", False):
+            self._sync_console_control_bar()
+            self._register_console_footer_shortcuts()
+        return changed
 
     def _follow_console_watchlists_operations(
         self, operation_ids: tuple[str, ...]
@@ -24358,7 +24114,7 @@ class ChatScreen(BaseAppScreen):
 
         if button_id == "console-composer-menu":
             event.stop()
-            await self._open_console_composer_menu()
+            action_popovers.toggle_command_drawer(self, check_setup_block=False)
             return
         if button_id == "console-prompt-improvement-undo":
             event.stop()
@@ -24376,11 +24132,16 @@ class ChatScreen(BaseAppScreen):
             event.stop()
             self._dictation._handle_console_dictation_button()
             return
-        if button_id in {
-            "console-stop-generation",
-            "console-collapsed-stop-generation",
-        }:
+        if button_id == "console-dictation-menu-trigger":
+            event.stop()
+            action_popovers.toggle_voice_popover(self)
+            return
+        if button_id == "console-stop-generation":
             await self.handle_console_stop_generation(event)
+            return
+        if button_id == "console-stop-menu-trigger":
+            event.stop()
+            action_popovers.toggle_stop_popover(self)
             return
         if button_id == "console-redirect-generation":
             event.stop()

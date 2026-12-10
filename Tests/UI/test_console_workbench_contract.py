@@ -211,13 +211,12 @@ def _is_displayed(widget) -> bool:
 
 def _visible_workbench_focus_ids(console: ChatScreen) -> set[str]:
     visible: set[str] = set()
-    for pane_id, target_ids in CONSOLE_FOCUS_TARGETS_BY_PANE.items():
-        pane = console.query_one(f"#{pane_id}")
-        if not _is_displayed(pane):
+    for pane_id in CONSOLE_FOCUS_TARGETS_BY_PANE:
+        if not console._console_pane_is_reachable(pane_id):
             continue
-        for widget_id in target_ids:
+        for widget_id in console._console_workbench_focus_targets(pane_id):
             widget = console.query_one(f"#{widget_id}")
-            if _is_displayed(widget):
+            if _is_displayed(widget) and not getattr(widget, "disabled", False):
                 visible.add(widget_id)
                 break
     return visible
@@ -354,8 +353,9 @@ async def test_console_has_one_canonical_visible_state_action_strip():
             for child in chips.walk_children()
             if _is_displayed(child)
         )
-        assert chip_text.count("Provider:") == 1
-        assert chip_text.count("Model:") == 1
+        assert "llama.cpp/local-model" in chip_text
+        assert "Provider:" not in chip_text
+        assert "Library:" in chip_text
 
 
 @pytest.mark.asyncio
@@ -448,36 +448,34 @@ async def test_console_control_bar_renders_visible_state_chips():
         control_bar = console.query_one("#console-control-bar")
         assert _is_displayed(control_bar)
 
-        # TASK-35160: the readiness chips are segments of one text line now;
-        # the per-chip selector list becomes the segment contract.
+        # TASK-35160 + ADR-376 Task 8: 4 zero-noise slots on one focusable text line.
         strip = console.query_one("#console-status-chips", ConsoleStatusChips)
         line = strip.query_one("#console-status-text", ConsoleStatusText)
-        for name in ("provider", "model", "assistant", "sources", "approvals"):
+        for name in ("model", "cost", "library"):
             assert strip.segment_visible(name), name
         assert _is_displayed(line)
 
-        # TX-04 (TASK-2154.12): the tools segment HIDES at a zero tool count
-        # instead of showing the "not loaded" lazy-loading placeholder.
-        assert not strip.segment_visible("tools")
+        # Zero-noise contract: default/zero values stay off the line.
+        for hidden in ("tools", "sources", "system-prompt", "assistant", "approvals"):
+            assert not strip.segment_visible(hidden), hidden
 
-        # ConsoleStatusText.update() takes a markup string (c5ceca1247), so
-        # read the rendered line.
-        line_text = str(line.render())
-        assert line_text.count("Provider:") == 1
-        assert line_text.count("Model:") == 1
-        assert line_text.count("Assistant:") == 1
-        assert strip.segment_text("assistant") == "Assistant: General"
+        line_text = strip.rendered_plain_text()
+        assert "llama.cpp/local-model" in line_text
+        assert "Library: Auto off" in line_text
+        for noise in (
+            "Provider:",
+            "Model:",
+            "Assistant: General",
+            "Sources: 0",
+            "Approvals: 0 pending",
+        ):
+            assert noise not in line_text, line_text
         assert not console.query("#console-character-chip")
         assert not console.query("#console-persona-chip")
-        # TASK-35160 follow-up: the Library policy readout LEFT the line --
-        # it lives behind the composer menu's "Library access..." entry,
-        # which opens the same policy editor the segment click used to.
-        assert "Library" not in line_text
+        # Both persistent Library status on the strip and Library access... in menu exist.
         assert "Library access…" in [
             entry.label for entry in build_composer_menu_entries()
         ]
-        assert line_text.count("Sources:") == 1
-        assert line_text.count("Approvals:") == 1
 
 
 @pytest.mark.asyncio
@@ -487,15 +485,15 @@ async def test_console_counter_chips_dim_when_zero():
     async with host.run_test(size=(180, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-status-text")
-        # TASK-35160: the counter chips' dim/alert classes are the segments'
-        # dim/alert fields now; the zero-count tools segment is OFF the line
-        # (TX-04) and its segment state carries the same low emphasis.
         strip = console.query_one("#console-status-chips", ConsoleStatusChips)
         segments = {segment.name: segment for segment in strip._build_segments()}
+        # Zero-count counters are omitted entirely in Task 8 zero-noise mode;
+        # persistent Slot 4 Library dims when off, while Slot 2 model stays bright.
         for name in ("sources", "tools", "approvals"):
-            assert segments[name].dim is True, name
-            assert segments[name].alert is False, name
-        assert segments["provider"].dim is False
+            assert name not in segments, name
+        assert segments["library"].dim is True
+        assert segments["library"].alert is False
+        assert segments["model"].dim is False
 
 
 @pytest.mark.asyncio
@@ -548,6 +546,10 @@ async def test_console_approvals_chip_activation_focuses_the_decision_not_submit
     async with host.run_test(size=(140, 42)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-control-bar")
+        for _ in range(50):
+            if console._console_attach_reconciled:
+                break
+            await pilot.pause(0.02)
 
         # Bounded waits, not fixed pauses: in a whole-file `-n 4` run the
         # 0.1 s pauses left focus on the status line (TASK-41959).
@@ -588,18 +590,16 @@ async def test_console_approvals_chip_activation_without_pending_approval_notifi
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-control-bar")
 
+        from tldw_chatbook.Widgets.Console.console_status_chips import (
+            ConsoleApprovalsChip,
+        )
+
         host.notify = Mock()
-        # TASK-35160: focus the line, walk the cursor to the approvals
-        # segment, activate with Enter (the chip's focus+Enter).
+        # Zero pending approvals stays omitted from the zero-noise status line,
+        # while the approvals handler itself still notifies gracefully when triggered.
         line = console.query_one("#console-status-text", ConsoleStatusText)
-        line.focus()
-        await pilot.pause()
-        for _ in range(len(line.segment_spans)):
-            if line.segment_spans[line._cursor][0] == "approvals":
-                break
-            await pilot.press("right")
-        assert line.segment_spans[line._cursor][0] == "approvals"
-        await pilot.press("enter")
+        assert not any(name == "approvals" for name, _s, _e in line.segment_spans)
+        line.post_message(ConsoleApprovalsChip.ReviewRequested())
         await pilot.pause(0.1)
 
         host.notify.assert_called_once()
@@ -677,9 +677,10 @@ async def test_composer_menu_opens_current_draft_directly_in_recommended_review(
 
         await console._open_console_composer_menu()
         await pilot.pause()
-        menu = host.screen_stack[-1]
-        direct = list(menu.query("#console-composer-menu-improve-current-draft"))
-        browse = list(menu.query("#console-composer-menu-prompts"))
+        drawer = console.query_one("#console-command-drawer")
+        assert drawer.is_open is True
+        direct = list(drawer.query("#console-command-drawer-row-improve-current-draft"))
+        browse = list(drawer.query("#console-command-drawer-row-prompts"))
 
         assert len(direct) == 1
         assert str(direct[0].label) == "Improve current draft…"
@@ -733,8 +734,8 @@ async def test_direct_improve_keeps_provider_recovery_when_review_is_unavailable
 
         await console._open_console_composer_menu()
         await pilot.pause()
-        host.screen_stack[-1].query_one(
-            "#console-composer-menu-improve-current-draft"
+        console.query_one("#console-command-drawer").query_one(
+            "#console-command-drawer-row-improve-current-draft"
         ).press()
         await pilot.pause()
         await pilot.pause()
@@ -1593,7 +1594,7 @@ def test_console_disabled_reason_copy_handles_draft_and_ready_states():
             has_draft=False,
             send_blocked=False,
         )
-        == "Send disabled: type a message"
+        == ""
     )
     assert (
         build_console_disabled_reason(
@@ -1941,15 +1942,13 @@ async def test_console_f6_cycles_visible_workbench_panes():
 
 @pytest.mark.asyncio
 async def test_console_f6_from_session_tab_strip_advances_from_transcript_pane():
-    """F6 / Shift+F6 from the session tab strip continue from the transcript.
+    """F6 / Shift+F6 from the session tab strip continue from its owning pane.
 
-    TASK-44917: the strip sits in the transcript's Tab region
-    (``#console-transcript-region``) but outside every F6 pane, so the pane
-    lookup answered "not in a pane" and both keys restarted the cycle -- F6
-    at the context rail, Shift+F6 at the composer -- instead of moving on
-    from the pane the strip belongs to. The expected landings are measured
-    from the transcript itself, so the test does not hard-code which rails
-    happen to be open at this size.
+    TASK-44917 fixed the tab strip falling outside every F6 pane (where both
+    F6 and Shift+F6 restarted the cycle). Under ADR-376, ``#console-native-tab-strip``
+    belongs to the ``console-top-bar`` F6 pane; every focusable button inside
+    the strip must map to ``console-top-bar`` and advance consistently on F6
+    and Shift+F6 rather than restarting.
     """
     app = _build_test_app()
     _configure_native_ready_console(app)
@@ -1967,7 +1966,16 @@ async def test_console_f6_from_session_tab_strip_advances_from_transcript_pane()
             if console._is_descendant_or_self(widget, strip)
         ]
         assert strip_stops, "the session tab strip has no focusable widget"
-        transcript = console.query_one("#console-native-transcript")
+        top_bar_anchor = next(
+            (
+                widget
+                for widget in console.focus_chain
+                if console._console_workbench_focus_id_for_widget(widget)
+                == "console-top-bar"
+                and not console._is_descendant_or_self(widget, strip)
+            ),
+            strip_stops[0],
+        )
 
         async def landing(start, key: str):
             start.focus()
@@ -1979,25 +1987,24 @@ async def test_console_f6_from_session_tab_strip_advances_from_transcript_pane()
             assert focused is not None
             return focused.id, console._console_workbench_focus_id_for_widget(focused)
 
-        after_transcript = await landing(transcript, "f6")
-        before_transcript = await landing(transcript, "shift+f6")
-        # Guard the guard: from the transcript both keys must land somewhere
-        # a restart would not, or this test could not see the defect.
-        assert after_transcript[1] not in (None, "console-left-rail")
-        assert before_transcript[1] not in (None, "console-native-composer")
+        after_top_bar = await landing(top_bar_anchor, "f6")
+        before_top_bar = await landing(top_bar_anchor, "shift+f6")
+        assert after_top_bar[1] not in (None, "console-top-bar")
+        assert before_top_bar[1] not in (None, "console-top-bar")
+        assert after_top_bar[1] != before_top_bar[1]
 
         landings = {
             repr(stop): (await landing(stop, "f6"), await landing(stop, "shift+f6"))
             for stop in strip_stops
         }
         assert landings == {
-            repr(stop): (after_transcript, before_transcript) for stop in strip_stops
-        }, "F6 / Shift+F6 from the tab strip did not move on from the transcript"
+            repr(stop): (after_top_bar, before_top_bar) for stop in strip_stops
+        }, "F6 / Shift+F6 from the tab strip did not move on from console-top-bar"
         for stop in strip_stops:
             assert (
                 console._console_workbench_focus_id_for_widget(stop)
-                == "console-transcript-surface"
-            ), f"{stop!r} is not in the transcript pane"
+                == "console-top-bar"
+            ), f"{stop!r} is not in the console-top-bar pane"
 
 
 @pytest.mark.asyncio
@@ -2069,36 +2076,15 @@ async def test_console_registers_footer_workbench_shortcuts():
         # the harness's default-screen stand-in.
         footer = console.query_one(AppFooterStatus)
 
-        # task-2860: CONSOLE_WORKBENCH_SHORTCUTS advertises F6/F1/Ctrl+P
-        # itself (with Console-specific labels -- "next pane", "help",
-        # "palette"), so those now render verbatim instead of being
-        # silently dropped in favour of the generic global copies; the one
-        # reserved key Console does NOT cover (Ctrl+Q) still gets its
-        # generic global hint.
+        # Spec §8.4 ranked Console workbench shortcuts (focus_mode=False):
+        # active composer keys lead, Ctrl+Shift+F focus sits in secondary,
+        # and F1 keys is pinned last ahead of Ctrl+Q quit.
         assert footer.shortcut_text == (
-            # task-15512: "/ queue" was added by 14cc326e4 (visible prompt
-            # queue); the shortcut genuinely does both now.
-            # Trace is the canonical Console label; `y` launches the ledger.
-            # task-18812 (focus mode): the registration always carries the
-            # Ctrl+Shift+F toggle pair PREPENDED — AppFooterStatus drops
-            # trailing hints first when width runs out, and the focus
-            # toggle is the only exit affordance visible in focus mode.
-            "Ctrl+Shift+F focus | F6 next pane | F1 help | "
-            # TASK-33004.7: the two model surfaces follow F1, as in mockup (a).
-            "Alt+M switch model | Ctrl+O chat settings | "
-            # TASK-24604: Alt+I sits before the palette hint. The Inspect
-            # rail ships CLOSED and F6 could not reach it, so the footer is
-            # where its accelerator has to be taught -- an accelerator only
-            # the source mentions is not a discoverable one.
-            # task-32277: Alt+A follows immediately after, same reasoning --
-            # the approval card had no key binding at all before this.
-            "Ctrl+K switch session | Ctrl+T new "
-            # TASK-32320's Alt+C was missing here (red on dev before 33004.7).
-            "tab | Alt+I inspect | Alt+A approval | Alt+C context rail | "
-            # Y trace belongs only to the transcript's active footer.
-            "Ctrl+P palette | Enter send / queue | "
-            # Review reports, like Trace, is advertised in transcript mode.
-            "Shift+F6 previous pane | Ctrl+Q quit"
+            "Enter send | Ctrl+J newline | / commands | "
+            "Alt+M model | Ctrl+K chats | F6 pane | "
+            "Ctrl+P palette | Ctrl+Shift+F focus | "
+            "Alt+I inspect | Alt+C context | Ctrl+O settings | "
+            "Ctrl+T new tab | Shift+F6 previous pane | F1 keys | Ctrl+Q quit"
         )
 
         await console.remove()

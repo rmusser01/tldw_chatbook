@@ -1,49 +1,60 @@
-"""TASK-25835: don't advertise Enter-to-send with no composer on screen.
+"""TASK-25835 / ADR-210 Step 1: footer hints stay truthful when Enter cannot send.
 
-Collapsing the composer leaves the footer still offering "Enter send / queue"
-while there is nothing to type into and Enter sends nothing. The screen already
-solved this exact class for the setup modal --
-CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED exists because "while the first-run
-setup modal locks the composer, advertising 'Enter send' is a lie" -- but the
-collapsed case had no equivalent.
+Previously, collapsing the composer could leave "Enter send / queue" behind
+with nothing to type into. ADR-210 Step 1 retired composer collapse in favor
+of Focus mode (``Ctrl+Shift+F``), where the composer stays live, while
+Terminal, Setup-blocked, and Modal-covered states still replace the composer
+hint honestly.
 """
 
 from __future__ import annotations
 
 
 def _labels(shortcuts):
-    return {key: label for key, label in shortcuts}
+    return {pair[0]: pair[1] for pair in shortcuts}
 
 
-def test_collapsed_variant_drops_the_send_hint() -> None:
+def test_collapsed_composer_footer_variant_retired_and_focus_mode_keeps_send() -> None:
+    from tldw_chatbook.UI.Screens import chat_screen
+
+    assert not hasattr(chat_screen, "CONSOLE_WORKBENCH_SHORTCUTS_COMPOSER_COLLAPSED")
+    base = _labels(chat_screen.CONSOLE_WORKBENCH_SHORTCUTS)
+    assert base["Enter"] == "send"
+    assert base["F6"] == "pane"
+
+
+def test_non_composer_variants_drop_send_hint_and_name_way_back() -> None:
+    """States that hide or block the composer never claim Enter sends to chat."""
     from tldw_chatbook.UI.Screens.chat_screen import (
-        CONSOLE_WORKBENCH_SHORTCUTS,
-        CONSOLE_WORKBENCH_SHORTCUTS_COMPOSER_COLLAPSED,
+        CONSOLE_WORKBENCH_SHORTCUTS_COVERED,
+        CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED,
+        CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL,
     )
 
-    assert _labels(CONSOLE_WORKBENCH_SHORTCUTS)["Enter"] == "send / queue"
-    collapsed = _labels(CONSOLE_WORKBENCH_SHORTCUTS_COMPOSER_COLLAPSED)
-    assert collapsed.get("Enter") != "send / queue"
+    for variant in (
+        CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED,
+        CONSOLE_WORKBENCH_SHORTCUTS_COVERED,
+        CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL,
+    ):
+        assert _labels(variant).get("Enter") not in {"send", "send / queue"}
+
+    assert _labels(CONSOLE_WORKBENCH_SHORTCUTS_SETUP_BLOCKED)["Enter"] == "continue setup"
+    assert _labels(CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL)["Ctrl+]"] == "release input"
+    assert _labels(CONSOLE_WORKBENCH_SHORTCUTS_COVERED)["Ctrl+P"] == "palette"
 
 
-def test_collapsed_variant_names_the_way_back() -> None:
-    """The one action that matters while collapsed is restoring the composer."""
-    from tldw_chatbook.UI.Screens.chat_screen import (
-        CONSOLE_WORKBENCH_SHORTCUTS_COMPOSER_COLLAPSED,
-    )
-
-    labels = _labels(CONSOLE_WORKBENCH_SHORTCUTS_COMPOSER_COLLAPSED)
-    assert "Esc" in labels
-    assert "composer" in labels["Esc"].lower()
-
-
-def test_collapsed_variant_keeps_the_rest_of_the_vocabulary() -> None:
+def test_surviving_footer_variants_keep_the_rest_of_the_vocabulary() -> None:
     from tldw_chatbook.UI.Screens.chat_screen import (
         CONSOLE_WORKBENCH_SHORTCUTS,
-        CONSOLE_WORKBENCH_SHORTCUTS_COMPOSER_COLLAPSED,
+        CONSOLE_WORKBENCH_SHORTCUTS_SINGLE_PANE,
+        CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL,
     )
 
     base = _labels(CONSOLE_WORKBENCH_SHORTCUTS)
-    collapsed = _labels(CONSOLE_WORKBENCH_SHORTCUTS_COMPOSER_COLLAPSED)
-    for key in ("F6", "F1", "Ctrl+K", "Ctrl+T", "Alt+I", "Ctrl+P"):
-        assert collapsed[key] == base[key]
+    single_pane = _labels(CONSOLE_WORKBENCH_SHORTCUTS_SINGLE_PANE)
+    for key in ("Enter", "F6", "F1", "Ctrl+K", "Ctrl+T", "Alt+I", "Ctrl+P"):
+        assert single_pane[key] == base[key]
+
+    terminal = _labels(CONSOLE_WORKBENCH_SHORTCUTS_TERMINAL)
+    for key in ("F6", "F1", "Ctrl+P"):
+        assert terminal[key] == base[key]

@@ -63,6 +63,9 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleRunMarker,
     message_dom_token,
 )
+from tldw_chatbook.UI.Console_Modules.composer_dispatch_gate import (
+    derive_screen_composer_dispatch_gate,
+)
 from tldw_chatbook.UI.Console_Modules.provider_continuation_recovery import (
     blocked_turn_reason,
 )
@@ -466,9 +469,10 @@ def _acknowledged_text(screen: Any, stash: Any, session_id: str) -> str | None:
 
     Slash commands, a typed ``! `` local command and empty drafts take other
     paths (an escaped ``\\! `` draft is chat, sent without its backslash; a
-    pasted ``! `` is chat too). A live run, a question card or a queue turns
-    Enter into Queue or an answer, each of which has its own visible surface;
-    behind a Blocked turn (TASK-33621.2) the send is refused, never sent.
+    pasted ``! `` is chat too). Blocked turns, setup/vision blockers, active
+    holds, queues, and running turns refuse optimistic acknowledgement through
+    :func:`derive_screen_composer_dispatch_gate` so blocked Enter presses
+    never flash fake ``Sending…``.
     """
     if stash is None:
         return None
@@ -479,16 +483,13 @@ def _acknowledged_text(screen: Any, stash: Any, session_id: str) -> str | None:
     controller = getattr(screen, "_console_chat_controller", None)
     if controller is None:
         return None
-    activity = controller.activity_for(session_id)
-    if (
-        activity.accepted_live_turn
-        or activity.occupies_slot
-        or activity.queued_count
-        or controller.run_state_for(session_id).is_stop_allowed
-        or blocked_turn_reason(controller)
-    ):
-        return None
-    return text
+    gate = derive_screen_composer_dispatch_gate(
+        screen,
+        stash=stash,
+        session_id=session_id,
+        blocked_turn_fn=blocked_turn_reason,
+    )
+    return text if gate.can_acknowledge_optimistic else None
 
 
 def schedule_acknowledged_send(screen: Any, pending_send: Any) -> None:

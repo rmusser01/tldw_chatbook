@@ -278,11 +278,6 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
     ),
     (
         "tldw_chatbook/Widgets/Console/console_composer_bar.py",
-        "ConsoleComposerBar._sync_collapsed_presentation",
-        "status",
-    ): "NEEDS-LAYOUT: collapsed-composer status line is height:auto.",
-    (
-        "tldw_chatbook/Widgets/Console/console_composer_bar.py",
         "ConsoleComposerBar._sync_send_disabled_reason",
         "strip",
     ): (

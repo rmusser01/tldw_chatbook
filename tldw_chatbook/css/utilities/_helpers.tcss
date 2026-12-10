@@ -72,6 +72,7 @@
 }
 
 .w-1 { width: $ds-size-1 !important; }
+.w-2 { width: $ds-size-2 !important; }
 .w-3 { width: $ds-size-3 !important; }
 .w-4 { width: $ds-size-4 !important; }
 .w-5 { width: $ds-size-5 !important; }
@@ -96,6 +97,7 @@
 .h-8 { height: $ds-size-8 !important; }
 .h-9 { height: $ds-size-9 !important; }
 .p-inline-1 { padding: $ds-space-0 $ds-space-1 !important; }
+.m-left-1 { margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1 !important; }
 .m-left-2 { margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-2 !important; }
 .m-left-3 { margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-3 !important; }
 .ds-text-error { color: $ds-status-error-readable !important; }

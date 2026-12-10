@@ -40,15 +40,16 @@ def _plain(console: ChatScreen, selector: str) -> str:
 
 
 async def _until_shown(pilot, console: ChatScreen, shown: str) -> None:
-    """Wait for the mode strip's provider chip, then check the status strip's."""
+    """Wait for the mode strip's provider chip, then check Slot 2 model text."""
     for _ in range(100):
         if _plain(console, "#workbench-mode-provider") == shown:
             break
         await pilot.pause(0.05)
     assert _plain(console, "#workbench-mode-provider") == shown
-    # The status strip's provider segment (one text line since TASK-35160).
+    # ADR-376 Task 8: Slot 2 merges provider + model literally as `<provider>/<model>`.
     strip = console.query_one("#console-status-chips", ConsoleStatusChips)
-    assert strip.segment_text("provider").strip() == shown
+    provider_text = shown.removeprefix("Provider: ")
+    assert strip.segment_text("model").strip() == f"{provider_text}/model-a"
 
 
 async def _bump_mcp_tools(pilot, console: ChatScreen) -> None:

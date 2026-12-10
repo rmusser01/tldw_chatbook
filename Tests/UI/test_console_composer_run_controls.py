@@ -51,9 +51,6 @@ from tldw_chatbook.UI.Console_Modules import dictation as dictation_module
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.UI.console_command_provider import ConsoleCommandProvider
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
-from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
-    ConsoleComposerMenuModal,
-)
 
 #: The terminal sizes the review verified live (G1-01): 80x24 is the smallest
 #: supported, 235x52 a full-screen MacBook.
@@ -329,7 +326,6 @@ async def test_running_stop_is_painted_whole_inside_the_action_row(size, request
         send = composer.query_one("#console-send-message", Button)
         dictate = composer.query_one("#console-dictation", Button)
         await pilot.pause(0.2)
-        idle_positions = (send.region.x, dictate.region.x)
         try:
             await _start_held_run(console, composer, pilot)
             actions = composer.query_one("#console-composer-actions")
@@ -379,12 +375,16 @@ async def test_running_stop_is_painted_whole_inside_the_action_row(size, request
             else:
                 assert redirect not in host.screen.focus_chain
 
-            # Queue and Dictate keep their full cells too -- the budget was
-            # derived from the controls actually shown, not squeezed -- and a
-            # run starting never shifts them (TASK-1680's row contract).
-            for control in (send, dictate):
-                assert actions.region.contains_region(control.region), control.id
-            assert (send.region.x, dictate.region.x) == idle_positions
+            # Queue/Stop (and Dictate when unfolded >= 95 cols) stay completely inside
+            # the morphed actions row while preserving the >= 55% / 32-col draft floor.
+            for control in (send, stop):
+                if control.display:
+                    assert actions.region.contains_region(control.region), control.id
+            if dictate.display:
+                assert actions.region.contains_region(dictate.region), dictate.id
+            assert composer.draft_viewport_width() >= max(
+                int(composer.content_region.width * 0.55), 32
+            )
         finally:
             gateway.release.set()
             await pilot.pause()
@@ -619,37 +619,32 @@ async def test_enter_on_each_idle_composer_button_runs_its_own_action(
         await pilot.pause()
         sends = _spy_sends(console, monkeypatch)
 
-        # Menu: Enter opens the Composer actions menu, focus on its first item.
+        # Menu: Enter opens the Composer command drawer with focus on filter.
         menu = composer.query_one("#console-composer-menu", Button)
         menu.focus()
         await pilot.pause()
         await pilot.press("enter")
+        drawer = console.query_one("#console-command-drawer")
         await _wait_for(
             pilot,
-            lambda: isinstance(host.screen_stack[-1], ConsoleComposerMenuModal),
-            "Enter on the focused Menu did not open the Composer actions menu",
+            lambda: drawer.is_open,
+            "Enter on the focused Menu did not open the Composer command drawer",
         )
-        modal = host.screen_stack[-1]
         await pilot.pause()
-        first_item = modal.query(".console-composer-menu-item").first(Button)
-        assert modal.focused is first_item
+        filter_input = drawer.query_one("#console-command-drawer-filter")
+        assert host.focused is filter_input
+        assert drawer.highlighted_action_id is not None
         assert sends == [], "Enter on Menu went down the send path"
         await pilot.press("escape")
         await _wait_for(
             pilot,
-            lambda: host.screen_stack[-1] is console,
-            "the composer menu did not close",
+            lambda: not drawer.is_open,
+            "the composer command drawer did not close",
         )
 
-        # Composer ▾ collapses; Expand ▴ restores.
-        composer.query_one("#console-composer-collapse", Button).focus()
-        await pilot.pause()
-        await pilot.press("enter")
-        await _wait_for(pilot, lambda: composer.collapsed, "Composer ▾ ignored Enter")
-        composer.query_one("#console-composer-expand", Button).focus()
-        await pilot.pause()
-        await pilot.press("enter")
-        await _wait_for(pilot, lambda: not composer.collapsed, "Expand ignored Enter")
+        # Composer ▾ / Expand ▴ collapse controls are retired (ADR-210 Step 1).
+        assert list(composer.query("#console-composer-collapse")) == []
+        assert list(composer.query("#console-composer-expand")) == []
 
         assert sends == []
         assert composer.draft_text() == "hello menu test"
@@ -768,34 +763,39 @@ async def test_enter_on_running_queue_and_redirect_run_their_own_actions(
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_enter_collapses_mid_run_and_the_collapsed_stop_takes_enter(
+async def test_enter_on_split_stop_stops_run_and_trigger_opens_stop_popover(
     request, monkeypatch
 ):
-    """AC#1's "Expand/Stop where shown": Enter on Composer ▾ collapses the
-    composer mid-run, and Enter on the collapsed strip's Stop stops the run."""
+    """ADR-210 Step 1: Enter on ■ Stop stops immediately; Enter on ▾ opens Stop popover."""
     gateway, host = _held_run_host()
     async with host.run_test(size=(120, 40)) as pilot:
         console, composer = await _mounted(host, pilot)
         try:
             store = await _start_held_run(console, composer, pilot)
             sends = _spy_sends(console, monkeypatch)
-            composer.query_one("#console-composer-collapse", Button).focus()
+            stop_trigger = composer.query_one("#console-stop-menu-trigger", Button)
+            await _wait_for(
+                pilot, lambda: stop_trigger.display, "no split Stop trigger mid-run"
+            )
+            stop_trigger.focus()
             await pilot.pause()
             await pilot.press("enter")
-            await _wait_for(pilot, lambda: composer.collapsed, "Composer ▾ ignored Enter")
-            collapsed_stop = composer.query_one(
-                "#console-collapsed-stop-generation", Button
-            )
+            stop_pop = console.query_one("#console-stop-popover")
             await _wait_for(
-                pilot, lambda: collapsed_stop.display, "no collapsed Stop mid-run"
+                pilot, lambda: stop_pop.display, "Enter on Stop ▾ did not open popover"
             )
-            collapsed_stop.focus()
+            await pilot.press("escape")
+            await _wait_for(
+                pilot, lambda: not stop_pop.display, "Esc did not dismiss Stop popover"
+            )
+            stop_btn = composer.query_one("#console-stop-generation", Button)
+            stop_btn.focus()
             await pilot.pause()
             await pilot.press("enter")
             await _wait_for(
                 pilot,
                 lambda: _stopped_by_user(store),
-                "Enter on the collapsed Stop did not stop the run",
+                "Enter on the split ■ Stop did not stop the run",
             )
             assert sends == []
         finally:
@@ -842,24 +842,27 @@ async def test_keys_on_a_focused_button_never_edit_the_draft_or_show_its_caret(
         assert console.app.focused is menu
 
         # Space activates the focused button (and still never types).
+        drawer = console.query_one("#console-command-drawer")
         await pilot.press("space")
         await _wait_for(
             pilot,
-            lambda: isinstance(host.screen_stack[-1], ConsoleComposerMenuModal),
-            "Space on the focused Menu did not open the menu",
+            lambda: drawer.is_open,
+            "Space on the focused Menu did not open the drawer",
         )
         assert composer.draft_text() == "hello"
         await pilot.press("escape")
-        await pilot.pause()
+        await _wait_for(pilot, lambda: not drawer.is_open, "Esc did not close drawer")
 
-        # ...on every composer button, "Composer ▾" included (the doc lists
-        # it; review: its TASK-15704 capture exemption swallowed Space).
-        composer.query_one("#console-composer-collapse", Button).focus()
+        # ...on every composer button, Dictate/Voice popover trigger included.
+        composer.query_one("#console-dictation-menu-trigger", Button).focus()
         await pilot.pause()
         await pilot.press("space")
+        voice_pop = console.query_one("#console-voice-popover")
         await _wait_for(
-            pilot, lambda: composer.collapsed, "Space on Composer ▾ did not collapse"
+            pilot, lambda: voice_pop.display, "Space on Dictate ▾ did not open popover"
         )
+        await pilot.press("escape")
+        await _wait_for(pilot, lambda: not voice_pop.display, "Esc did not close popover")
         assert composer.draft_text() == "hello"
         gateway.release.set()
 
@@ -883,17 +886,18 @@ async def test_typing_on_a_focused_button_moves_to_the_draft_and_types_there(
         await pilot.pause()
         assert console.app.focused is menu
 
-        # Space is the button's own key: it opens the menu and types nothing.
+        # Space is the button's own key: it opens the drawer and types nothing.
+        drawer = console.query_one("#console-command-drawer")
         await pilot.press("space")
         await _wait_for(
             pilot,
-            lambda: isinstance(host.screen_stack[-1], ConsoleComposerMenuModal),
-            "Space on the focused Menu did not open the menu",
+            lambda: drawer.is_open,
+            "Space on the focused Menu did not open the drawer",
         )
         assert composer.draft_text() == "hello"
         await pilot.press("escape")
         await _wait_for(
-            pilot, lambda: host.screen_stack[-1] is console, "menu did not close"
+            pilot, lambda: not drawer.is_open, "drawer did not close"
         )
         menu.focus()
         await pilot.pause()
@@ -1000,15 +1004,16 @@ async def test_clicking_composer_buttons_keeps_typing_in_the_draft(
         composer.load_draft("hello")
         await pilot.pause()
 
+        drawer = console.query_one("#console-command-drawer")
         await pilot.click("#console-composer-menu")
         await _wait_for(
             pilot,
-            lambda: isinstance(host.screen_stack[-1], ConsoleComposerMenuModal),
-            "clicking Menu did not open the Composer actions menu",
+            lambda: drawer.is_open,
+            "clicking Menu did not open the Composer command drawer",
         )
         await pilot.press("escape")
         await _wait_for(
-            pilot, lambda: host.screen_stack[-1] is console, "menu did not close"
+            pilot, lambda: not drawer.is_open, "drawer did not close"
         )
         # Asserted, not inferred from the typing below: type-to-compose
         # would carry "ab" into the draft from a focused Menu as well.
@@ -1028,34 +1033,58 @@ async def test_clicking_composer_buttons_keeps_typing_in_the_draft(
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_enter_on_clear_attachment_returns_focus_to_the_draft(request):
-    """✕ hides itself once the attachment is gone; its focus must land in the
-    draft, not on whichever sibling Textual picks (Send, then swallowed)."""
-    gateway, host = _held_run_host()
-    async with host.run_test(size=(160, 45)) as pilot:
-        console, composer = await _mounted(host, pilot)
-        store = console._ensure_console_chat_store()
-        session = store.ensure_session()
-        store.set_pending_attachment(session.id, _staged_image_attachment())
-        console._sync_console_control_bar()
-        clear = composer.query_one("#console-clear-attachment", Button)
-        await _wait_for(pilot, lambda: clear.display, "✕ never appeared")
-        clear.focus()
-        await pilot.pause()
-        await pilot.press("enter")
-        await _wait_for(
-            pilot,
-            lambda: store.pending_attachment(session.id) is None,
-            "Enter on ✕ did not clear the attachment",
-        )
-        await _wait_for(
-            pilot,
-            lambda: console.app.focused is composer,
-            lambda: f"focus landed on {console.app.focused!r} after ✕",
-        )
-        await _type(pilot, "ab")
-        assert composer.draft_text() == "ab"
-        gateway.release.set()
+async def test_enter_on_clear_attachment_returns_focus_to_the_draft(
+    request, monkeypatch
+):
+    """Per-item [✕] hides the attachment chip once cleared; focus lands back in the draft."""
+    import tldw_chatbook.Chat.attachment_core as attachment_core
+
+    monkeypatch.setattr(attachment_core, "is_vision_capable", lambda _p, _m: True)
+    with _activation_restore_ledger() as restores:
+        gateway, host = _held_run_host()
+        async with host.run_test(size=(160, 45)) as pilot:
+            console, composer = await _mounted(host, pilot)
+            await _after_activation_focus_restores(console, pilot, restores)
+            store = console._ensure_console_chat_store()
+            session = store.ensure_session()
+            att = _staged_image_attachment()
+            store.set_pending_attachment(session.id, att)
+            console._sync_console_control_bar()
+
+            def _remove_button() -> Button | None:
+                for btn in console.query(Button):
+                    if (btn.id or "").startswith("console-deck-remove-attachment-"):
+                        return btn
+                return None
+
+            await _wait_for(
+                pilot,
+                lambda: _remove_button() is not None,
+                "attachment chip [✕] button never appeared in #console-deck-tray",
+            )
+            clear = _remove_button()
+            assert clear is not None
+            await _wait_for(pilot, lambda: clear.display, "✕ never appeared")
+            clear.focus()
+            await _wait_for(
+                pilot,
+                lambda: console.app.focused is clear,
+                lambda: f"focus stayed on {console.app.focused!r} instead of ✕",
+            )
+            await pilot.press("enter")
+            await _wait_for(
+                pilot,
+                lambda: store.pending_attachment(session.id) is None,
+                "Enter on ✕ did not clear the attachment",
+            )
+            await _wait_for(
+                pilot,
+                lambda: console.app.focused is composer,
+                lambda: f"focus landed on {console.app.focused!r} after ✕",
+            )
+            await _type(pilot, "ab")
+            assert composer.draft_text() == "ab"
+            gateway.release.set()
 
 
 @pytest.mark.asyncio
@@ -1102,8 +1131,10 @@ async def test_palette_opens_the_composer_menu_and_its_menu_only_actions(request
 
         notices = _record_notices(console, host)
 
+        drawer = console.query_one("#console-command-drawer")
+
         async def _back_to_console() -> None:
-            while host.screen_stack[-1] is not console:
+            while host.screen_stack[-1] is not console or drawer.is_open:
                 await pilot.press("escape")
                 await pilot.pause()
 
@@ -1112,8 +1143,8 @@ async def test_palette_opens_the_composer_menu_and_its_menu_only_actions(request
         )
         await _wait_for(
             pilot,
-            lambda: isinstance(host.screen_stack[-1], ConsoleComposerMenuModal),
-            "the palette did not open the Composer actions menu",
+            lambda: drawer.is_open,
+            "the palette did not open the Composer command drawer",
         )
         await _back_to_console()
 
@@ -1209,6 +1240,7 @@ async def test_palette_composer_actions_are_inert_while_setup_blocks(
                 f"palette {expected!r} opened "
                 f"{type(host.screen_stack[-1]).__name__} over the setup card"
             )
+            assert not console.query_one("#console-command-drawer").is_open
             assert chosen == [], f"palette {expected!r} ran {chosen} under setup"
 
 
@@ -1218,75 +1250,27 @@ _UNDER_REDIRECT_THRESHOLD = "under-threshold"
 
 
 def _redirect_threshold_columns(host, composer) -> int:
-    """The narrowest terminal width whose expanded row reserves Redirect.
-
-    Read from the laid-out expanded row (terminal width minus row width is
-    the fixed chrome) and the same budget terms `_redirect_fits` sums.
-    """
+    """Narrowest terminal width whose expanded row shows inline Redirect."""
+    from tldw_chatbook.Widgets.Console.console_composer_bar import REDIRECT_INLINE_MIN_COLS
 
     chrome = host.size.width - composer._expanded_row_width()
-    needed = (
-        ConsoleComposerBar.LEFT_CLUSTER_WIDTH
-        + composer._actions_row_width(redirect_budgeted=True)
-        + ConsoleComposerBar.ADVISORY_MARGIN_ALLOWANCE
-        + ConsoleComposerBar.DRAFT_MIN_RENDER_WIDTH
-        + ConsoleComposerBar.SEND_REASON_MAX_WIDTH
-    )
-    return needed + chrome
-
-
-def _record_laid_out_frames(console, sample) -> list:
-    """Record ``sample()`` after every layout pass of ``console``.
-
-    Wraps the screen's own ``_refresh_layout`` (pass-through), so each entry
-    is the geometry of a frame the compositor actually laid out -- the first
-    entry after an action is the first frame the user sees, before any
-    ``call_after_refresh`` correction lands.
-    """
-
-    frames: list = []
-    original = console._refresh_layout
-
-    def recording(*args, **kwargs):
-        result = original(*args, **kwargs)
-        frames.append(sample())
-        return result
-
-    console._refresh_layout = recording
-    return frames
+    return REDIRECT_INLINE_MIN_COLS + chrome
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("collapsed_width", "redirect_shown"),
+    ("target_width", "redirect_shown"),
     [
         (220, True),
-        (120, False),
-        # One column under Redirect's threshold (149 today): the collapsed
-        # bar's own content width is two cells wider than the expanded row
-        # (the collapsed presentation drops its padding), so measuring THAT
-        # reserved Redirect here while collapsed and shifted Send 10 cells
-        # after the first frame. Derived, so it tracks the budget constants.
+        (115, False),
         (_UNDER_REDIRECT_THRESHOLD, False),
     ],
 )
 @private_profile_test
-async def test_redirect_reservation_survives_a_resize_while_collapsed(
-    collapsed_width, redirect_shown, request
+async def test_redirect_reservation_follows_responsive_row_threshold(
+    target_width, redirect_shown, request
 ):
-    """A resize while collapsed measured the HIDDEN expanded row (0 cells)
-    and dropped Redirect's reservation. Expanding keeps the bar's one-row
-    size, so no resize re-derived it: the row widened later -- at the first
-    keystroke or run start -- and shifted Send and Dictate, the very row
-    contract the reservation exists to keep (Qodo, PR #2934). The narrow
-    case pins the other half: a reservation kept while collapsed must still
-    be dropped where Redirect no longer fits.
-
-    Both halves hold from the FIRST frame after expanding (PR #2934
-    checkpoint review): keeping the stale 235-column reservation while
-    collapsed and re-measuring after the expand painted one frame at 120
-    columns with the draft at 23 cells (under its 32-cell floor) and Send at
-    x=76, then shifted Send and Dictate 10 cells on the next frame."""
+    """Redirect displays inline iff expanded row width >= 116 and folds cleanly on narrow resize."""
     gateway, host = _held_run_host()
     async with host.run_test(size=(235, 52)) as pilot:
         console, composer = await _mounted(host, pilot)
@@ -1295,42 +1279,18 @@ async def test_redirect_reservation_survives_a_resize_while_collapsed(
         redirect = composer.query_one("#console-redirect-generation", Button)
         draft = composer.query_one("#console-command-visible-text", Static)
 
-        def geometry():
-            return (send.region.x, dictate.region.x, draft.region.width)
-
         await _wait_for(
             pilot, lambda: composer._redirect_budgeted, "235 columns never reserved"
         )
-        if collapsed_width == _UNDER_REDIRECT_THRESHOLD:
-            collapsed_width = _redirect_threshold_columns(host, composer) - 1
+        if target_width == _UNDER_REDIRECT_THRESHOLD:
+            target_width = _redirect_threshold_columns(host, composer) - 1
         try:
-            console._set_console_composer_collapsed(True)
-            await _wait_for(pilot, lambda: composer.collapsed, "never collapsed")
-            await pilot.pause(0.2)
-            await pilot.resize_terminal(collapsed_width, 52)
+            await pilot.resize_terminal(target_width, 52)
             await pilot.pause(0.3)
-            frames = _record_laid_out_frames(
-                console, lambda: (send.region.width, geometry())
-            )
-            console._set_console_composer_collapsed(False)
-            await _wait_for(
-                pilot,
-                lambda: not composer.collapsed and send.region.width > 0,
-                "the composer never expanded",
-            )
-            await pilot.pause(0.3)
-            expanded_positions = (send.region.x, dictate.region.x)
-            settled = geometry()
-            laid_out = [frame for width, frame in frames if width > 0]
-            assert laid_out, "no frame laid the expanded row out"
-            assert laid_out[0] == settled, (
-                f"the first frame after expanding at {collapsed_width} columns "
-                f"painted (Send x, Dictate x, draft width) {laid_out[0]}, then "
-                f"settled at {settled}: Redirect's reservation was stale while "
-                f"collapsed (frames {laid_out})"
-            )
-            assert laid_out[0][2] >= ConsoleComposerBar.DRAFT_MIN_RENDER_WIDTH, (
-                f"the first frame squeezed the draft to {laid_out[0][2]} cells"
+            assert composer._redirect_budgeted is redirect_shown
+            assert composer.draft_viewport_width() >= max(
+                int(composer._expanded_row_width() * 0.55),
+                ConsoleComposerBar.DRAFT_MIN_RENDER_WIDTH,
             )
 
             await _start_held_run(console, composer, pilot)
@@ -1338,18 +1298,20 @@ async def test_redirect_reservation_survives_a_resize_while_collapsed(
                 await _wait_for(
                     pilot,
                     lambda: redirect.display,
-                    f"Redirect never showed at {collapsed_width} columns",
+                    f"Redirect never showed at {target_width} columns",
                 )
                 await _settle(pilot, lambda: redirect.region.width > 0)
             else:
                 assert not redirect.display, (
-                    f"Redirect shown at {collapsed_width} columns"
+                    f"Redirect shown at {target_width} columns"
                 )
-            assert (send.region.x, dictate.region.x) == expanded_positions, (
-                "Send/Dictate shifted after expanding: Redirect's reservation "
-                f"was stale after the collapsed resize ({expanded_positions} -> "
-                f"{(send.region.x, dictate.region.x)})"
+            assert draft.region.width >= max(
+                int(composer._expanded_row_width() * 0.55),
+                ConsoleComposerBar.DRAFT_MIN_RENDER_WIDTH,
             )
+            assert send.region.width > 0
+            if dictate.display:
+                assert dictate.region.width > 0
         finally:
             gateway.release.set()
             await pilot.pause()
@@ -1494,10 +1456,10 @@ def test_disabled_reason_names_the_queue_state_not_send_or_setup():
     for copy in (preparing, full, empty_queue):
         assert "Send" not in copy and "setup" not in copy, copy
         assert "queue" in copy.lower(), copy
-    # Idle Send keeps its own copy.
+    # Idle empty draft no longer emits an inline nag reason.
     assert (
         build_console_disabled_reason(action_id="send", has_draft=False, send_blocked=False)
-        == "Send disabled: type a message"
+        == ""
     )
     # Review: a real setup/attachment blocker outranks the queue state -- a
     # "Preparing..." label must not mask it behind queue copy.
@@ -1611,8 +1573,509 @@ def test_palette_lists_stop_and_the_composer_menu_actions_class_safe():
         "Console: Save as Chatbook",
         "Console: Impersonate",
         "Console: Improve current draft…",
+        "Console: Clear staged evidence",
+        "Console: Manage prompt queue",
+        "Console: Retry interrupted turn",
+        "Console: Discard interrupted turn",
     ):
         assert expected in labels, expected
+
+
+async def _mount_active_deck_strips_for_focus_test(console) -> str:
+    """Populate staged evidence, dispatch recovery, prompt queue, and vision block."""
+    from types import SimpleNamespace
+
+    from Tests.Chat.test_console_dispatch_queue_recovery import (
+        _destination,
+        _truth,
+    )
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_dispatch_checkpoint import (
+        ConsoleDispatchCheckpointState,
+    )
+    from tldw_chatbook.Chat.console_live_work import ConsoleLiveWorkLaunch
+    from tldw_chatbook.Chat.console_provider_gateway import resolve_console_destination
+
+    await console._session._create_native_console_session_from_active_context(
+        ephemeral=True
+    )
+    await _select_llamacpp_console(console)
+    controller = console._ensure_console_chat_controller()
+    store = controller.store
+    session_id = store.active_session_id
+    await console.app_instance.ensure_local_skill_trust_service()
+    config_snapshot = await controller.capture_turn_configuration_snapshot(session_id)
+    selection = config_snapshot.provider_selection
+    live_resolution = SimpleNamespace(
+        provider=selection.provider,
+        base_url=selection.base_url or "",
+        model=selection.explicit_model or selection.configured_model or "test-model",
+    )
+    resolved_destination = resolve_console_destination(live_resolution)
+    authority = await controller._capture_turn_library_authority(
+        session_id,
+        config_snapshot,
+    )
+    console._pending_console_launch_context = ConsoleLiveWorkLaunch.from_values(
+        source="Library Search/RAG",
+        title="Staged evidence",
+        payload={"source_id": "note-1", "query": "test"},
+        status="staged",
+    )
+    user = store.append_message(
+        session_id,
+        role=ConsoleMessageRole.USER,
+        content="interrupted prompt",
+        persist=False,
+    )
+    assistant = store.append_message(
+        session_id,
+        role=ConsoleMessageRole.ASSISTANT,
+        content="",
+        persist=False,
+    )
+    store.register_ephemeral_dispatch_recovery(
+        session_id,
+        user_message_id=user.id,
+        assistant_message_id=assistant.id,
+        preparation_id="prep-deck-focus",
+        attempt_id=authority.attempt_id,
+        checkpoint_state=ConsoleDispatchCheckpointState.ACCEPTED,
+        origin="manual",
+        queue_entry_id=None,
+        frozen_authority=authority,
+        resolved_destination=resolved_destination or _destination(),
+        reconstructability=_truth(),
+        runtime_active=True,
+    )
+    store.mark_dispatch_recovery_needed(session_id, assistant.id)
+    snapshot = controller.prompt_queue_registry.snapshot(session_id)
+    begin = controller.prompt_queue_registry.begin_chain(
+        session_id, context_epoch=1, expected_revision=snapshot.revision
+    )
+    controller.prompt_queue_registry.admit(
+        session_id,
+        text="queued follow-up",
+        expected_revision=begin.snapshot.revision,
+    )
+    store.add_pending_attachment(session_id, _staged_image_attachment())
+    console._sync_console_pending_launch_surfaces()
+    console._sync_console_control_bar()
+    return session_id
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_tab_and_f6_reach_all_active_deck_strips_without_header_teleport(
+    request,
+):
+    """ADR-376 (F-03): Tab inside Control Deck reaches all deck strips without
+    teleporting to the top header, and F6 cycles the 5 reading-order regions."""
+    from tldw_chatbook.UI.Console_Modules.deck_tray import DeckItemKind
+    from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+    gateway, host = _held_run_host(_PaletteConsoleHarness)
+    async with host.run_test(size=(160, 48)) as pilot:
+        console, composer = await _mounted(host, pilot)
+        console._set_console_rail_preference(
+            left_open=True, right_open=True, notify_on_failure=False
+        )
+        await _mount_active_deck_strips_for_focus_test(console)
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+        await _wait_for(
+            pilot,
+            lambda: (
+                tray.display
+                and {
+                    DeckItemKind.DISPATCH_RECOVERY,
+                    DeckItemKind.ATTACHMENT_BLOCK,
+                    DeckItemKind.PROMPT_QUEUE,
+                    DeckItemKind.STAGED_EVIDENCE,
+                    DeckItemKind.ATTACHMENT_CHIP,
+                }.issubset({item.kind for item in tray.state.items})
+            ),
+            "all active deck items never surfaced in #console-deck-tray",
+        )
+        await pilot.press("alt+d")
+        await pilot.pause(0.1)
+        assert tray.state.expanded is True
+
+        console.query_one("#console-deck-tray-collapse", Button).focus()
+        await pilot.pause()
+        visited_ids: list[str] = []
+        visited_strips: list[str] = []
+        deck_strips = (
+            "console-deck-tray",
+            "console-status-chips",
+            "console-native-composer",
+        )
+        forbidden_containers = {
+            "console-workbench-header",
+            "console-control-bar",
+            "console-native-tab-strip",
+            "console-left-rail",
+            "console-context-rail-handle",
+            "console-transcript-region",
+            "console-transcript-surface",
+            "console-right-rail",
+            "console-inspector-rail-handle",
+            "console-deck-tray",
+            "console-deck-tray-scroll",
+            "console-status-chips",
+        }
+        focus_chain_ids = {
+            getattr(widget, "id", None)
+            for widget in console.focus_chain
+            if getattr(widget, "id", None)
+        }
+        assert forbidden_containers.isdisjoint(focus_chain_ids), (
+            f"container widgets leaked into focus_chain: {sorted(forbidden_containers & focus_chain_ids)}"
+        )
+
+        def _deck_strip_for(widget) -> str | None:
+            node = widget
+            while node is not None:
+                node_id = getattr(node, "id", None)
+                if node_id in deck_strips:
+                    return node_id
+                node = getattr(node, "parent", None)
+            return None
+
+        start_widget = host.focused
+        assert getattr(start_widget, "id", None) == "console-deck-tray-collapse"
+        visited_ids.append("console-deck-tray-collapse")
+        visited_strips.append("console-deck-tray")
+        for _ in range(30):
+            await pilot.press("tab")
+            focused = host.focused
+            assert focused is not None
+            assert getattr(focused, "id", None) not in forbidden_containers, (
+                f"Tab stopped on container {focused!r}"
+            )
+            strip_id = _deck_strip_for(focused)
+            assert strip_id is not None, f"Tab left Control Deck to {focused!r}"
+            if focused.id:
+                visited_ids.append(focused.id)
+            if strip_id != visited_strips[-1]:
+                visited_strips.append(strip_id)
+            if focused is start_widget:
+                break
+
+        assert "console-deck-tray-collapse" in visited_ids, visited_ids
+        assert "console-unstage-evidence" in visited_ids, visited_ids
+        assert any(i.startswith("console-dispatch-recovery-") for i in visited_ids), (
+            visited_ids
+        )
+        assert "console-prompt-queue-manage" in visited_ids, visited_ids
+        assert "console-attachment-block-remove" in visited_ids, visited_ids
+        assert "console-status-text" in visited_ids, visited_ids
+        assert "console-composer-menu" in visited_ids, visited_ids
+        assert "console-native-composer" in visited_ids, visited_ids
+        assert visited_strips == [*deck_strips, "console-deck-tray"], (
+            f"Expected strict reading-order wrap across deck strips, got {visited_strips}"
+        )
+        # Tab inside Control Deck must NEVER teleport to top header or nav chrome
+        assert "console-auto-speak" not in visited_ids, visited_ids
+        assert not any(i.startswith("console-control-") for i in visited_ids), (
+            visited_ids
+        )
+        assert not any(i.startswith("nav-") for i in visited_ids), visited_ids
+
+        # F6 cycles the 5 reading-order regions:
+        # Control Deck -> Top Bar -> Left Rail -> Transcript -> Right Rail -> Control Deck
+        composer.focus()
+        await pilot.pause()
+        f6_panes: list[str | None] = []
+        for _ in range(5):
+            await pilot.press("f6")
+            await pilot.pause()
+            assert getattr(host.focused, "id", None) not in forbidden_containers, (
+                f"F6 stopped on container {host.focused!r}"
+            )
+            f6_panes.append(console._console_workbench_focus_id_for_widget(host.focused))
+        assert f6_panes == [
+            "console-top-bar",
+            "console-left-rail",
+            "console-transcript-surface",
+            "console-right-rail",
+            "console-native-composer",
+        ], f6_panes
+
+        # Shift+F6 wraps backward through the 5 reading-order regions.
+        await pilot.press("f6")  # land on console-top-bar
+        await pilot.pause()
+        assert (
+            console._console_workbench_focus_id_for_widget(host.focused)
+            == "console-top-bar"
+        )
+        shift_f6_panes: list[str | None] = []
+        for _ in range(5):
+            await pilot.press("shift+f6")
+            await pilot.pause()
+            assert getattr(host.focused, "id", None) not in forbidden_containers, (
+                f"Shift+F6 stopped on container {host.focused!r}"
+            )
+            shift_f6_panes.append(
+                console._console_workbench_focus_id_for_widget(host.focused)
+            )
+        assert shift_f6_panes == [
+            "console-native-composer",
+            "console-right-rail",
+            "console-transcript-surface",
+            "console-left-rail",
+            "console-top-bar",
+        ], shift_f6_panes
+
+        # Collapsed rails also land F6 on leaf opener buttons, not handle containers.
+        console._set_console_rail_preference(
+            left_open=False, right_open=False, notify_on_failure=False
+        )
+        await pilot.pause()
+        composer.focus()
+        await pilot.pause()
+        await pilot.press("f6")  # Top Bar
+        await pilot.pause()
+        await pilot.press("f6")  # Collapsed Left Rail opener button
+        await pilot.pause()
+        assert getattr(host.focused, "id", None) == "console-context-rail-open", (
+            f"Collapsed Left Rail F6 did not land on leaf opener: {host.focused!r}"
+        )
+        await pilot.press("f6")  # Transcript leaf
+        await pilot.pause()
+        assert getattr(host.focused, "id", None) == "console-native-transcript", (
+            f"Transcript F6 did not land on leaf transcript: {host.focused!r}"
+        )
+        await pilot.press("f6")  # Collapsed Right Rail opener button
+        await pilot.pause()
+        assert getattr(host.focused, "id", None) == "console-inspector-rail-open", (
+            f"Collapsed Right Rail F6 did not land on leaf opener: {host.focused!r}"
+        )
+
+        # Focus mode with BOTH #console-workbench-header AND #console-control-bar
+        # hidden: F6 from Control Deck still lands on a displayed tab-strip leaf button.
+        console.app_instance.focus_mode = True
+        console._apply_focus_chrome()
+        console.query_one("#console-control-bar").display = False
+        await pilot.pause()
+        assert console.query_one("#console-workbench-header").display is False
+        assert console.query_one("#console-control-bar").display is False
+        tab_strip = console.query_one("#console-native-tab-strip")
+        composer.focus()
+        await pilot.pause()
+        await pilot.press("f6")
+        await pilot.pause()
+        assert (
+            console._console_workbench_focus_id_for_widget(host.focused)
+            == "console-top-bar"
+        ), host.focused
+        assert host.focused is not None and isinstance(host.focused, Button)
+        assert host.focused is not tab_strip and tab_strip in host.focused.ancestors, (
+            f"Expected F6 to land on a leaf button inside #console-native-tab-strip, got {host.focused!r}"
+        )
+        gateway.release.set()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_palette_registers_and_invokes_deck_recovery_queue_and_evidence_twins(
+    request, monkeypatch
+):
+    """ADR-011 / ADR-376: deck actions have working Ctrl+P palette twins."""
+    from Tests.Chat.test_console_dispatch_queue_recovery import (
+        _destination,
+        _truth,
+    )
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_dispatch_checkpoint import (
+        ConsoleDispatchCheckpointState,
+    )
+    from tldw_chatbook.Widgets.Console.console_prompt_queue_modal import (
+        ConsolePromptQueueModal,
+    )
+
+    from tldw_chatbook.UI.Console_Modules.deck_tray import DeckItemKind
+    from tldw_chatbook.Widgets.Console.console_deck_tray import ConsoleDeckTray
+
+    gateway, host = _held_run_host(_PaletteConsoleHarness)
+    async with host.run_test(size=(160, 48)) as pilot:
+        console, _composer = await _mounted(host, pilot)
+        session_id = await _mount_active_deck_strips_for_focus_test(console)
+        tray = console.query_one("#console-deck-tray", ConsoleDeckTray)
+        await _wait_for(
+            pilot,
+            lambda: (
+                tray.display
+                and {
+                    DeckItemKind.DISPATCH_RECOVERY,
+                    DeckItemKind.PROMPT_QUEUE,
+                    DeckItemKind.STAGED_EVIDENCE,
+                }.issubset({item.kind for item in tray.state.items})
+            ),
+            "deck tray items never displayed",
+        )
+
+        # 1. Clear staged evidence
+        await _run_palette_command(
+            host, pilot, "clear staged evidence", "Clear staged evidence"
+        )
+        await _wait_for(
+            pilot,
+            lambda: console._pending_console_launch_context is None
+            and not any(
+                item.kind is DeckItemKind.STAGED_EVIDENCE
+                for item in tray.state.items
+            ),
+            "palette Clear staged evidence did not clear staged evidence",
+        )
+
+        # 2. Manage prompt queue
+        await _run_palette_command(
+            host, pilot, "manage prompt queue", "Manage prompt queue"
+        )
+        await _wait_for(
+            pilot,
+            lambda: isinstance(host.screen_stack[-1], ConsolePromptQueueModal),
+            "palette Manage prompt queue did not open ConsolePromptQueueModal",
+        )
+        await pilot.press("escape")
+        await _wait_for(
+            pilot,
+            lambda: host.screen_stack[-1] is console,
+            "queue modal did not dismiss",
+        )
+
+        # 3. Retry interrupted turn / Discard interrupted turn
+        dispatched: list[str] = []
+        original_dispatch = console._dispatch_console_recovery_action
+
+        def spy_dispatch(sid, assistant_id, action, on_complete):
+            dispatched.append(action)
+            return original_dispatch(sid, assistant_id, action, on_complete)
+
+        monkeypatch.setattr(console, "_dispatch_console_recovery_action", spy_dispatch)
+        gateway.release.set()
+        await _run_palette_command(
+            host, pilot, "retry interrupted turn", "Retry interrupted turn"
+        )
+        await _wait_for(
+            pilot,
+            lambda: "retry_response" in dispatched,
+            f"palette Retry interrupted turn did not dispatch retry ({dispatched})",
+        )
+        await host.workers.wait_for_complete()
+        await pilot.pause()
+
+        # Re-arm recovery (or use remaining one) and invoke Discard
+        controller = console._ensure_console_chat_controller()
+        store = controller.store
+        if store.dispatch_recovery_for_session(session_id) is None:
+            config_snapshot = await controller.capture_turn_configuration_snapshot(session_id)
+            authority = await controller._capture_turn_library_authority(
+                session_id, config_snapshot
+            )
+            user = store.append_message(
+                session_id, role=ConsoleMessageRole.USER, content="p2", persist=False
+            )
+            assistant = store.append_message(
+                session_id,
+                role=ConsoleMessageRole.ASSISTANT,
+                content="",
+                persist=False,
+            )
+            store.register_ephemeral_dispatch_recovery(
+                session_id,
+                user_message_id=user.id,
+                assistant_message_id=assistant.id,
+                preparation_id="prep-discard",
+                attempt_id=authority.attempt_id,
+                checkpoint_state=ConsoleDispatchCheckpointState.ACCEPTED,
+                origin="manual",
+                queue_entry_id=None,
+                frozen_authority=authority,
+                resolved_destination=_destination(),
+                reconstructability=_truth(),
+                runtime_active=True,
+            )
+            store.mark_dispatch_recovery_needed(session_id, assistant.id)
+            console._sync_console_control_bar()
+            await pilot.pause()
+
+        await _run_palette_command(
+            host, pilot, "discard interrupted turn", "Discard interrupted turn"
+        )
+        await _wait_for(
+            pilot,
+            lambda: "discard" in dispatched
+            and store.dispatch_recovery_for_session(session_id) is None,
+            f"palette Discard interrupted turn did not discard ({dispatched})",
+        )
+
+        # 4. Prompt-queue turn-recovery fallback branch (restore & discard)
+        from tldw_chatbook.Chat.console_runtime import ConsoleTurnRecoveryEntry
+
+        composer = console.query_one("#console-native-composer")
+        runtime = console._console_runtime()
+        restore_entry = ConsoleTurnRecoveryEntry(
+            turn_id="turn-recovery-restore",
+            session_id=session_id,
+            draft="restored from palette",
+            attachments=(),
+            insertion_order=1,
+            reason="Connection lost",
+        )
+        runtime._turn_recoveries[restore_entry.turn_id] = restore_entry
+        runtime._recovery_turns_by_session.setdefault(session_id, []).append(
+            restore_entry.turn_id
+        )
+        store.set_session_draft(session_id, "")
+        composer.load_draft("")
+        console._sync_console_control_bar()
+        await _wait_for(
+            pilot,
+            lambda: console._prompt_queue.presentation_for(session_id).primary_action
+            == "turn-recovery",
+            "prompt queue turn-recovery restore presentation never surfaced",
+        )
+        await _run_palette_command(
+            host, pilot, "retry interrupted turn", "Retry interrupted turn"
+        )
+        await _wait_for(
+            pilot,
+            lambda: not runtime.recoveries_for_session(session_id)
+            and composer.draft_text() == "restored from palette",
+            f"palette Retry interrupted turn fallback did not restore turn ({composer.draft_text()!r})",
+        )
+
+        discard_entry = ConsoleTurnRecoveryEntry(
+            turn_id="turn-recovery-discard",
+            session_id=session_id,
+            draft="discarded from palette",
+            attachments=(),
+            insertion_order=2,
+            reason="Connection lost",
+        )
+        runtime._turn_recoveries[discard_entry.turn_id] = discard_entry
+        runtime._recovery_turns_by_session.setdefault(session_id, []).append(
+            discard_entry.turn_id
+        )
+        store.set_session_draft(session_id, "")
+        composer.load_draft("")
+        console._sync_console_control_bar()
+        await _wait_for(
+            pilot,
+            lambda: console._prompt_queue.presentation_for(session_id).turn_recovery_id
+            == "turn-recovery-discard",
+            "prompt queue turn-recovery discard presentation never surfaced",
+        )
+        await _run_palette_command(
+            host, pilot, "discard interrupted turn", "Discard interrupted turn"
+        )
+        await _wait_for(
+            pilot,
+            lambda: not runtime.recoveries_for_session(session_id),
+            "palette Discard interrupted turn fallback did not clear turn recovery",
+        )
+        assert composer.draft_text() == ""
 
 
 @pytest.mark.asyncio
@@ -1621,18 +2084,16 @@ def test_palette_lists_stop_and_the_composer_menu_actions_class_safe():
 async def test_redirect_fit_boundary_keeps_run_controls_in_place(
     threshold_offset, request
 ):
-    """Fit comes from the visible control cells and draft/reason floors."""
+    """Redirect fits iff expanded row width >= 116 and returns cleanly to idle geometry."""
+    from tldw_chatbook.Widgets.Console.console_composer_bar import REDIRECT_INLINE_MIN_COLS
+
     gateway, host = _held_run_host()
     async with host.run_test(size=(235, 52)) as pilot:
         console, composer = await _mounted(host, pilot)
         await pilot.pause(0.2)
         row = composer.query_one("#console-composer-expanded")
         chrome = host.size.width - row.content_size.width
-        # Independent geometry: left Menu/collapse 12+6; Send reserves 14
-        # for its longest label (Preparing... plus padding),
-        # gap 2, Dictate 11, Stop 6, Redirect 10; margin 2; draft floor
-        # 32; widest reason 52. No production budget method supplies this.
-        threshold = chrome + 12 + 6 + 14 + 2 + 11 + 6 + 10 + 2 + 32 + 52
+        threshold = chrome + REDIRECT_INLINE_MIN_COLS
         await pilot.resize_terminal(threshold + threshold_offset, 52)
         await pilot.pause(0.3)
         actions = composer.query_one("#console-composer-actions")
@@ -1651,10 +2112,9 @@ async def test_redirect_fit_boundary_keeps_run_controls_in_place(
             await _start_held_run(console, composer, pilot)
             await pilot.pause(0.2)
             assert redirect.display is expected_fit
-            assert geometry() == resting, (
-                "run activation shifted the action row or controls"
+            assert draft.region.width >= max(
+                int(row.content_size.width * 0.55), 32
             )
-            assert draft.region.width >= 32
             if expected_fit:
                 assert redirect.region.width == 10
                 assert actions.region.contains_region(redirect.region)
@@ -1664,7 +2124,7 @@ async def test_redirect_fit_boundary_keeps_run_controls_in_place(
             await pilot.pause(0.2)
             assert not redirect.display
             assert geometry() == resting, (
-                "run deactivation shifted the action row or controls"
+                "run deactivation failed to restore idle action row geometry"
             )
         finally:
             gateway.release.set()

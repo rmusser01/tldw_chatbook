@@ -15,7 +15,11 @@ from Tests.Audio.fakes.native_duplex_helpers import (
     driver_clock_offset,
 )
 from Tests.Chat.test_console_voice_process import fake_popen, cleanup
-from Tests.UI.hands_free_consent_support import accept_hands_free_consent
+from Tests.UI.hands_free_consent_support import (
+    accept_hands_free_consent,
+    is_hands_free_popover_active,
+    toggle_hands_free_via_popover,
+)
 from Tests.UI.test_console_dictation import _mounted_console, _ready_host
 from Tests.UI.test_console_native_chat_flow import _ReadyResolutionGateway
 
@@ -165,7 +169,7 @@ async def mounted_native_process(monkeypatch, tmp_path, *, interruptions=3):
     try:
         async with host.run_test(size=(140, 42)) as pilot:
             console = await _mounted_console(host, pilot)
-            assert await pilot.click("#console-hands-free-switch")
+            assert await toggle_hands_free_via_popover(pilot)
             await accept_hands_free_consent(host, pilot)
             await eventually(
                 lambda: created and (created[-1].ready or created[-1]._failure)
@@ -405,8 +409,6 @@ async def test_mounted_native_child_progresses_during_parent_gil_holds(
 async def test_native_fault_switches_off_and_preserves_draft_once(
     monkeypatch, tmp_path, kind
 ):
-    from textual.widgets import Switch
-
     async with mounted_native_process(monkeypatch, tmp_path) as h:
         await h.control.command("produce", count=100)
         await h.control.wait(lambda result: len(result["dsp"]) >= 5)
@@ -418,7 +420,7 @@ async def test_native_fault_switches_off_and_preserves_draft_once(
         else:
             assert fault["capture_overflows"] > 0
         await eventually(
-            lambda: not h.console.query_one("#console-hands-free-switch", Switch).value
+            lambda: not is_hands_free_popover_active(h.console)
         )
         composer = h.console.query_one("#console-native-composer")
         await eventually(lambda: "Dinner request" in composer.draft_text())

@@ -36,21 +36,15 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 from textual.containers import Horizontal
-from textual.content import Content
 from textual.css.query import QueryError
 from textual.dom import DOMNode
 from textual.widgets import Button, Static
 
 from ...Chat.console_display_state import ConsoleAttachmentBlock
-from ...Utils.input_validation import escape_markup
 from ...Widgets.Console import console_composer_bar as composer_module
-from ...Widgets.Console import console_speech_controls as speech_module
 from ...Widgets.Console.console_composer_bar import ConsoleComposerBar
-from ...Widgets.Console.console_composer_menu_modal import (
-    ACTION_IMPROVE_CURRENT_DRAFT,
-    build_composer_menu_entries,
-)
 from ...Widgets.Console.console_transcript import ConsoleTranscript
+from .focus_ring import workbench_restore_target
 
 if TYPE_CHECKING:
     from textual.events import Key
@@ -81,13 +75,6 @@ ATTACHMENT_BLOCK_COPY_ID = "console-attachment-block-copy"
 ATTACHMENT_BLOCK_REMOVE_ID = "console-attachment-block-remove"
 ATTACHMENT_BLOCK_SWITCH_ID = "console-attachment-block-switch-model"
 
-#: Why a menu action that the Composer menu would not even list is refused.
-_MENU_ACTION_ABSENT_COPY = {
-    ACTION_IMPROVE_CURRENT_DRAFT: (
-        "Write a draft first — Improve works on the unsent message."
-    ),
-}
-
 
 
 def sync_dictation_presentation(screen: Any, composer: ConsoleComposerBar) -> None:
@@ -117,19 +104,23 @@ def sync_dictation_presentation(screen: Any, composer: ConsoleComposerBar) -> No
                 *composer_module._IDLE_VOICE_LOADER,
             )
         )
-        callbacks.extend(
-            (
-                getattr(speech_module, name, None)
-                if function.__globals__ is namespace and function.__closure__ is closure
-                else None,
-                function,
-                code,
-                defaults,
-                kwdefaults,
-                values,
-            )
-            for name, function, code, defaults, kwdefaults, values, namespace, closure in speech_module._IDLE_COMPOSER_PRESENTATION_CALLBACKS
+        speech_module = sys.modules.get(
+            "tldw_chatbook.Widgets.Console.console_speech_controls"
         )
+        if speech_module is not None:
+            callbacks.extend(
+                (
+                    getattr(speech_module, name, None)
+                    if function.__globals__ is namespace and function.__closure__ is closure
+                    else None,
+                    function,
+                    code,
+                    defaults,
+                    kwdefaults,
+                    values,
+                )
+                for name, function, code, defaults, kwdefaults, values, namespace, closure in speech_module._IDLE_COMPOSER_PRESENTATION_CALLBACKS
+            )
         if all(
             current is function
             and function.__code__ is code
@@ -342,7 +333,6 @@ def type_to_compose(screen: Any, composer: ConsoleComposerBar, event: Key) -> No
         or focused is getattr(screen, "_console_arrival_focus", None)
         or event.key == "space"
         or not ConsoleComposerBar.is_text_entry_key(event)
-        or composer.collapsed
         or screen._resume_navigation_startup_in_progress
         or screen._is_descendant_or_self(focused, composer)
         or focus_in_transcript(focused)
@@ -396,34 +386,6 @@ def hand_paste_to_draft(screen: Any, composer: ConsoleComposerBar) -> None:
     focused = screen.app.focused
     if focused is not composer:
         composer.focus_draft_from(focused)
-
-
-#: The panes `ChatScreen._restore_console_workbench_focus` tries, after the
-#: pane the user last focused, when focus sits outside every Console pane.
-_RESTORE_FALLBACK_PANES = ("console-native-composer", "console-transcript-surface")
-
-
-def workbench_restore_target(screen: Any) -> str | None:
-    """Return the pane the focus restore picks for focus outside the panes.
-
-    One source for the restore and for `claim_arrival_key`, which must make
-    the choice the restore is about to make.
-
-    Args:
-        screen: The Console screen.
-
-    Returns:
-        The first displayed of the last-focused pane, the composer and the
-        transcript, or None when none of them is displayed.
-    """
-
-    for widget_id in (
-        screen._last_console_workbench_focus_id,
-        *_RESTORE_FALLBACK_PANES,
-    ):
-        if widget_id and screen._is_console_widget_displayed(widget_id):
-            return widget_id
-    return None
 
 
 def arm_arrival_focus(screen: Any) -> None:
@@ -488,7 +450,7 @@ def claim_arrival_key(screen: Any, composer: ConsoleComposerBar, event: Key) -> 
         return
     if not ConsoleComposerBar.is_text_entry_key(event):
         return
-    if screen._resume_navigation_startup_in_progress or composer.collapsed:
+    if screen._resume_navigation_startup_in_progress:
         return
     if workbench_restore_target(screen) != "console-native-composer":
         return
@@ -588,58 +550,14 @@ def attachment_block_strip() -> Horizontal:
 
 
 def sync_attachment_block(screen: Any) -> ConsoleAttachmentBlock | None:
-    """Show or hide the vision-block row and return the composer's typed block.
-
-    The block carries the send gate's own verbatim refusal
-    (``_console_attachment_blocked_reason``), so the row, the Send tooltip
-    and a refused Enter all come from one check.
-
-    Args:
-        screen: The Console screen.
-
-    Returns:
-        The block for ``ConsoleComposerBar.sync_action_state``, or None when
-        no staged image is refused.
-    """
-    block = None
-    model = None
+    """Compute the staged-image vision block for ``screen``."""
     reason = screen._console_attachment_blocked_reason()
-    if reason:
-        from ...Chat.attachment_core import vision_block_notice
+    if not reason:
+        return None
+    from ...Chat.attachment_core import vision_block_notice
 
-        settings, _readiness = screen._active_console_settings_readiness()
-        model = settings.model
-        block = ConsoleAttachmentBlock(vision_block_notice(model), reason)
-    # No model chosen: the image still holds Send, but the setup blocker's
-    # "choose a model" owns the strip and the row has no model to name.
-    show = block is not None and bool(model)
-    if not show and not getattr(screen, "_console_attachment_block_shown", False):
-        return block  # hidden already: skip the query on every ordinary sync
-    try:
-        row = screen.query_one(f"#{ATTACHMENT_BLOCK_ID}", Horizontal)
-    except QueryError:
-        return block
-    screen._console_attachment_block_shown = show
-    focused = screen.focused
-    row.set_class(show, "-visible")
-    # A hidden row is disabled too, so no focus write can land on it: Switch
-    # model's picker restores focus to its opener with a deferred focus()
-    # that otherwise ran after this hand-back and left every key going to
-    # the hidden button (live 2026-10-29).
-    row.disabled = not show
-    if not show and focused is not None and row in focused.ancestors_with_self:
-        # A keyboard Remove images (or a Switch model that fixed it) hides the
-        # focused button: hand the keyboard back to the draft, not to nowhere.
-        composer = _composer(screen)
-        if composer is not None:
-            screen.set_focus(composer)
-    if show:
-        copy = row.query_one(f"#{ATTACHMENT_BLOCK_COPY_ID}", Static)
-        notice = Content(block.notice)
-        if copy.content != notice:
-            copy.update(notice)
-        copy.tooltip = escape_markup(block.reason)  # TASK-1513
-    return block
+    settings, _readiness = screen._active_console_settings_readiness()
+    return ConsoleAttachmentBlock(vision_block_notice(settings.model), reason)
 
 
 async def stop_this_tab_run(screen: Any) -> None:
@@ -821,6 +739,26 @@ def composer_menu_state(screen: Any) -> dict[str, Any]:
         "improvement_undo_available": bool(
             composer is not None and composer.improvement_undo_available
         ),
+        **(
+            {
+                "voice_folded": True,
+                "dictation_state": getattr(composer, "_dictation_state", "idle"),
+                "auto_speak_enabled": bool(
+                    getattr(composer, "_auto_speak_enabled", False)
+                ),
+                "auto_speak_paused": bool(
+                    getattr(composer, "_auto_speak_paused", False)
+                ),
+                "hands_free_active": bool(
+                    getattr(composer, "_hands_free_active", False)
+                ),
+                "hands_free_starting": bool(
+                    getattr(composer, "_hands_free_starting", False)
+                ),
+            }
+            if composer is not None and getattr(composer, "voice_folded_into_menu", False)
+            else {}
+        ),
     }
 
 
@@ -887,6 +825,8 @@ def run_composer_menu_action(screen: Any, action_id: str) -> None:
 
     if screen._console_setup_modal_blocking():
         return
+    from .composer_menu_entries import build_composer_menu_entries
+
     entries = {
         entry.action_id: entry
         for entry in build_composer_menu_entries(**composer_menu_state(screen))
@@ -896,9 +836,7 @@ def run_composer_menu_action(screen: Any, action_id: str) -> None:
         reason = (
             entry.description
             if entry is not None
-            else _MENU_ACTION_ABSENT_COPY.get(
-                action_id, "That composer action is not available right now."
-            )
+            else "That composer action is not available right now."
         )
         screen.app_instance.notify(reason, severity="warning")
         return
@@ -1039,6 +977,11 @@ async def _dispatch_console_draft_send(
     ) as diagnostic:
         if session_id is None:
             session_id = self._console_visible_send_session_id()
+        from tldw_chatbook.Widgets.Console.console_deck_tray import (
+            clear_deck_attachment_undo,
+        )
+
+        clear_deck_attachment_undo(self, session_id=session_id)
         if stash is None and draft:  # An image-only send has no draft.
             composer = self._console_composer_or_none()
             stash = composer.capture_draft_for_send() if composer else None

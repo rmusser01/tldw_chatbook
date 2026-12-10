@@ -6452,11 +6452,11 @@ class ConsoleChatController:
 
     def _queued_staged_rider_present(self, session_id: str) -> bool:
         """Return whether a queued text turn would consume a manual attachment rider."""
-
         try:
-            if self.store.pending_attachments(session_id):
-                return True
+            has_pending = bool(self.store.pending_attachments(session_id))
         except KeyError:
+            return True
+        if has_pending or self._has_explicit_staged_evidence(session_id) is not False:
             return True
         provider = self._queued_staged_rider_provider
         if provider is None:

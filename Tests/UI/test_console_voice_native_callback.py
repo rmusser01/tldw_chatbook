@@ -11,7 +11,6 @@ import struct
 import time
 
 import pytest
-from textual.widgets import Switch
 
 from Tests.Audio import test_native_duplex_stream as native_helpers
 from Tests.Audio.fakes.native_duplex_helpers import load_native
@@ -29,7 +28,11 @@ from Tests.Chat.test_console_speculative_voice import (
 )
 from Tests.Chat.test_console_speculative_voice_session import Transcript
 from Tests.integration.test_speculative_voice_pipeline import _frame
-from Tests.UI.hands_free_consent_support import accept_hands_free_consent
+from Tests.UI.hands_free_consent_support import (
+    accept_hands_free_consent,
+    is_hands_free_popover_active,
+    toggle_hands_free_via_popover,
+)
 from tldw_chatbook.Audio.voice_preprocessor import VoicePreprocessor
 from tldw_chatbook.Audio.native_duplex_stream import (
     AudioShutdownUnconfirmed,
@@ -320,16 +323,16 @@ async def test_native_failure_copy_is_actionable_and_content_free(monkeypatch, e
             "resolve_for_send",
             _ReadyResolutionGateway().resolve_for_send,
         )
-        assert await pilot.click("#console-hands-free-switch")
+        assert await toggle_hands_free_via_popover(pilot)
         await accept_hands_free_consent(host, pilot)
         await pilot.pause()
         if edge in {"runtime", "runtime-cleanup"}:
             callbacks["on_runtime_failure"](failure)
         elif edge in {"cleanup", "cleanup-sync"}:
-            assert await pilot.click("#console-hands-free-switch")
+            assert await toggle_hands_free_via_popover(pilot)
         await pilot.pause()
         assert console._console_hands_free is None
-        assert not console.query_one("#console-hands-free-switch", Switch).value
+        assert not is_hands_free_popover_active(console)
         copy = " ".join(notices).lower()
         if edge in {"startup", "startup-sync", "construction"}:
             assert "native duplex unavailable" in copy
@@ -374,7 +377,7 @@ async def test_late_native_cleanup_cannot_notify_or_repaint_replacement(monkeypa
             "resolve_for_send",
             _ReadyResolutionGateway().resolve_for_send,
         )
-        assert await pilot.click("#console-hands-free-switch")
+        assert await toggle_hands_free_via_popover(pilot)
         await accept_hands_free_consent(host, pilot)
         await pilot.pause()
         console.action_exit_console_hands_free()
@@ -385,5 +388,5 @@ async def test_late_native_cleanup_cannot_notify_or_repaint_replacement(monkeypa
         release.set()
         await pilot.pause()
         assert console._console_hands_free is replacement
-        assert console.query_one("#console-hands-free-switch", Switch).value
+        assert is_hands_free_popover_active(console)
         assert notices == []
