@@ -2179,7 +2179,9 @@ def test_unbound_class_call_counter_sees_each_shape(source: str, expected: int) 
 # because Textual 8.2.8 calls it only while forwarding a MouseDown, just before
 # it focuses the click's target. A Textual that also called it for hover or a
 # tooltip would disarm the entry whenever the pointer moved; this goes red
-# first.
+# first. ``PersonasScreen.get_focusable_widget_at`` relies on the same contract
+# (TASK-33910.58): it counts a press for Roleplay's focus fence, so a hover
+# call would stand down a deep-link return or the Voice Profile hand-off.
 
 _PRESS_ONLY_NAME = "get_focusable_widget_at"
 
@@ -2236,5 +2238,7 @@ def test_textual_calls_get_focusable_widget_at_only_to_forward_a_press() -> None
     assert inside >= 1, "Screen._forward_event's MouseDown branch no longer calls it"
     assert outside == [], (
         f"Textual now references {_PRESS_ONLY_NAME} outside a press: {outside}; "
-        "LibraryScreen's override would disarm a waiting Notes entry on hover"
+        "LibraryScreen's override would disarm a waiting Notes entry on hover, "
+        "and PersonasScreen's (TASK-33910.58) would stand down Roleplay's "
+        "focus fence on hover"
     )
