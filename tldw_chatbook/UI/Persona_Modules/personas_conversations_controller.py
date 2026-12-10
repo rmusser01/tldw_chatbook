@@ -1181,6 +1181,7 @@ class PersonasConversationsController:
             return
         cancellation = asyncio.Event()
         self._resume_cancellation = cancellation
+        self._refresh_key_projection()  # rung 2 ("esc cancel") starts here
         activate = (
             activate_descriptor.__get__(app, type(app))
             if callable(activate_descriptor)
@@ -1205,9 +1206,7 @@ class PersonasConversationsController:
             if self._resume_cancellation is cancellation:
                 self._resume_cancellation = None
                 # Escape's rung 2 ("esc cancel") ends with the opening phase.
-                refresh = getattr(self.screen, "_refresh_key_projection", None)
-                if callable(refresh):
-                    refresh()
+                self._refresh_key_projection()
             if self._resume_in_flight_attempts.get(target_id) is attempt:
                 self._resume_in_flight_attempts.pop(target_id, None)
         if result.kind is ConsoleActivationResultKind.OPENED:
@@ -1239,6 +1238,17 @@ class PersonasConversationsController:
     def resume_opening(self) -> bool:
         """Whether a Resume chat is still opening, so ``cancel_resume`` can stop it."""
         return self._resume_cancellation is not None
+
+    def _refresh_key_projection(self) -> None:
+        """Re-project the footer when ``resume_opening`` changes (TASK-33910.62).
+
+        Escape's rung 2 (``esc cancel``) lasts exactly the opening phase, which
+        changes no focus by itself, so both of its edges re-project. Minimal
+        test screens have no projection.
+        """
+        refresh = getattr(self.screen, "_refresh_key_projection", None)
+        if callable(refresh):
+            refresh()
 
     def cancel_resume(self) -> bool:
         """Cancel the caller-owned opening phase before Console commit."""
