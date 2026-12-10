@@ -244,18 +244,31 @@ def test_voice_language():
     - `by_voice_id(voice_id: str) -> SavedMix | None` (lowercases; includes deleted)
     - `by_legacy_key(key: str) -> SavedMix | None` (casefold; includes deleted)
   - `load_mix_store(path: Path | None = None) -> MixStore`. Never writes. `None` means
-    `kokoro_ui_blend_file()`.
+    `kokoro_ui_blend_file()`, resolved on every call (it follows `TLDW_CONFIG_PATH`, so
+    a profile switch is seen; never cache the path). A file over 1 MiB counts as
+    unreadable (`error` set), so a stray huge file can't stall a picker on the UI
+    thread.
   - `save_mix_store(store: MixStore, path: Path | None = None) -> None`. Raises
     `KokoroMixStoreError` when `store.error`. `None` means `write_kokoro_ui_blends`.
   - `new_mix_id() -> str` (12 lowercase hex)
   - `upsert_mix(store: MixStore, mix: SavedMix) -> MixStore`. Validates through
-    `validate_mix` plus the name rules. Raises `KokoroMixError`.
+    `validate_mix` plus the name rules; name uniqueness ignores the mix itself, so a
+    rename to a different case of its own name works. Rejects any `id` that is not 12
+    lowercase hex characters, so a starter ID or a hand-made ID can never be saved.
+    Raises `KokoroMixError`.
+  - `unique_mix_name(store: MixStore, base: str) -> str`. Returns the first of `base`,
+    `"base (2)"`, `"base (3)"`, … that no active mix uses (casefold), with `base`
+    trimmed so the result fits in 80 characters. The old-blend conversion and Duplicate
+    both use it.
   - `soft_delete_mix(store: MixStore, mix_id: str) -> MixStore`
   - `resolve_mix_voice(voice: str, store: MixStore | None = None) -> str`. Turns
     `mix:`/`blend:` into a recipe. Raises `KokoroMixError("Voice mix not found: …")`.
-    Reads the file only when the voice isn't a starter.
+    Reads the file only when the voice isn't a starter. When the store has `error`, a
+    saved-mix lookup raises `KokoroMixError` naming the file problem
+    (`"Kokoro voice mixes file can't be read: …"`) instead of "not found".
   - `kokoro_mix_choices(store: MixStore | None = None) -> list[tuple[str, str]]`: the
-    starters, then the active saved mixes, as `(label, voice_id)`.
+    starters in `STARTER_MIXES` order, then the active saved mixes sorted by
+    `name.casefold()`, as `(label, voice_id)`.
   - `legacy_blend_selection(voice: object, store: MixStore | None = None) -> object`.
     Returns `"blend:<key>"` as its migrated `"mix:<id>"`; any other value is returned
     unchanged.
@@ -295,22 +308,41 @@ def test_voice_language():
     `"zz_bad"` is skipped and the rest are kept.
   - `test_first_save_preserves_legacy_raw`: load the old file, upsert a new mix and save.
     The JSON has `legacy_blends` equal to the original mapping, and the migrated mix is
-    persisted with its `legacy_key`.
+    persisted with its `legacy_key`. A second load-upsert-save keeps `legacy_blends`
+    unchanged.
+  - `test_legacy_entry_with_only_voices`: `{"first": {"voices": [["af_bella", 1.0]]}}` (the
+    shape `Tests/TTS/test_voice_blend_paths.py` uses, with no name or description)
+    converts to a mix named `"first"`.
+  - `test_choices_follow_active_profile_and_ignore_home_decoy`: port
+    `test_voice_blend_paths.py`'s two profile tests (lines ~75–131) to
+    `kokoro_mix_choices()` with no `store` argument. Switching `TLDW_CONFIG_PATH`
+    switches which saved mixes are listed, and a decoy
+    `~/.config/tldw_cli/kokoro_voice_blends.json` is never read.
+  - `test_upsert_rejects_foreign_ids`: IDs `"starter-grace"`, `"ABCDEF012345"` and
+    `"abc"` raise `KokoroMixError`.
+  - `test_unique_mix_name`: with an active `"Grace copy"`,
+    `unique_mix_name(store, "Grace copy") == "Grace copy (2)"`; a name owned only by a
+    deleted mix is free.
+  - `test_saved_mix_with_unreadable_file_names_problem`: with `store.error` set,
+    `resolve_mix_voice("mix:0123456789ab", store)` raises with `"can't be read"` in the
+    message.
+  - `test_oversized_file_is_unreadable`: a 1 MiB + 1 byte file sets `store.error`.
   - `test_unreadable_file_lists_only_starters`: for `"{not json"`, `"[]"` and
     `{"format": "kokoro_voice_mixes", "version": 1, "mixes": [5]}`, `store.error` is set.
     `kokoro_mix_choices(store)` returns exactly the 7 starter entries.
   - `test_save_refuses_unreadable_file`: `pytest.raises(KokoroMixStoreError)`, and the
     file's bytes are unchanged.
   - `test_choice_labels_and_order`: the first entry is `("Grace · starter", "mix:starter-grace")`,
-    and the saved active mixes follow as `("Narrator · mix", "mix:<id>")`. Deleted mixes
-    are absent.
+    and the saved active mixes follow, sorted by name, as `("Narrator · mix", "mix:<id>")`.
+    Deleted mixes are absent.
   - `test_choice_labels_escape_markup`: a mix named `"[b]Loud[/b]"` gets the label
     `escape_markup("[b]Loud[/b]") + " · mix"`.
 - [ ] **Step 2: Run and confirm failure:** `$PT $WT Tests/TTS/test_kokoro_voice_mix_store.py -q -n auto`.
   Expected: import error.
 - [ ] **Step 3: Implement** `kokoro_voice_mix_store.py`.
   - **Detecting the old format:** a top-level dict with no `"format"` key, whose values
-    are dicts carrying a `"voices"` list of `[voice, weight]` pairs.
+    are dicts carrying a `"voices"` list of `[voice, weight]` pairs. `"name"` and
+    `"description"` are optional.
   - **Converting old entries:**
     - ID: `sha1(key.encode()).hexdigest()[:12]`.
     - Name: the key trimmed to 80 characters; casefold collisions get `" (2)"`,
@@ -332,7 +364,10 @@ def test_voice_language():
 **Files:**
 - Modify: `tldw_chatbook/TTS/backends/kokoro.py`
   - `__init__` ~351: drop `enable_voice_mixing`.
-  - `_generate_onnx_stream` ~847–1068.
+  - `_generate_onnx_stream` ~847–1068. Both of its `voice_config` call sites (the
+    streaming one at ~904–909 and the encoded one at ~967–978) take the new voice
+    argument. The debug log at ~884 must log `request.voice` (the recipe or ID), never
+    the voice argument: a blended style is a 510×256 float array.
   - Delete `_parse_voice_config` ~1074–1123 and `_generate_mixed_voice` ~1125–1182.
   - `_generate_pytorch_stream` ~1334–1370.
 - Modify: `tldw_chatbook/TTS/kokoro_pytorch.py:254-273`. `parse_voice_mix` delegates to
@@ -344,7 +379,11 @@ def test_voice_language():
   - `Tests/TTS/test_kokoro_onnx_lifecycle.py`: the `"mixed"` mode voice becomes
     `"af_heart+bf_emma"`, and its fake runtime gains `get_voice_style`.
   - `Tests/TTS/test_kokoro_validation.py:28,109`.
-  - `Tests/TTS/test_kokoro_pytorch_runtime.py`.
+  - `Tests/TTS/test_kokoro_pytorch_runtime.py` (`mix_voices` at ~423/436/543,
+    `backend.enable_voice_mixing = True` at ~537).
+  - `Tests/TTS/test_kokoro_encoded_audio_limits.py:~115–160`. The two tests that set
+    `backend.enable_voice_mixing = True` exercise the per-voice duration limit of the
+    removed audio-layering path. Delete them; the single-voice limit tests stay.
   - `Tests/TTS/test_legacy_backend_registry.py:128`.
 - Create: `Tests/TTS/test_kokoro_mix_real_model.py`
 
@@ -443,6 +482,8 @@ def test_voice_language():
   - Drop `@voice_files.call` from `__init__` and the now-unused imports
     (`default_kokoro_backend_blend_directory`, `voice_files` if unused,
     `secure_private_directory` / `verify_trusted_directory` if unused).
+- Modify: `tldw_chatbook/TTS/loose_voice_lifetime.py:64`. Drop `"voice_blends_dir"` from
+  the root-attribute tuple, since no fenced class has it any more.
 - Modify: `tldw_chatbook/TTS/voice_blend_paths.py`. Delete
   `default_kokoro_backend_blend_directory` if nothing else uses it; grep `Backup_Recovery`
   and `TTS/recovery.py` first. Recovery code that names the old path by string stays.
@@ -507,17 +548,20 @@ def test_voice_language():
 **Interfaces:** none produced. A user's existing config that still holds the key must
 load and save without error; the key is ignored.
 
-- [ ] **Step 1: Write the failing test** `test_voice_mixing_switch_is_gone` in
-  `Tests/UI/test_speech_settings_contracts.py`. No settings contract, model binding or
-  search-index entry names `KOKORO_ENABLE_VOICE_MIXING` or `kokoro-voice-mixing-switch`.
-  Assert over the module-level tables those files export.
-- [ ] **Step 2: Run and confirm failure.**
+- [ ] **Step 1: Update the pinned expectations first:** drop the key and the
+  `kokoro-voice-mixing-switch` control from the save-baseline fixture and the two pinned
+  test lists above. Add `test_saved_config_with_old_mixing_key_still_loads` to
+  `Tests/TTS/test_stts_settings_reconfiguration.py`: a config whose `[app_tts]` holds
+  `KOKORO_ENABLE_VOICE_MIXING = true` loads into Kokoro settings values with no
+  `voice_mixing` entry, and saving them raises nothing.
+- [ ] **Step 2: Run and confirm failure:** the pins now disagree with the code.
 - [ ] **Step 3: Remove the key and the switch** at every site, and update the
   fixtures/pins.
 - [ ] **Step 4: Run** `$PT $WT Tests/UI/test_speech_settings_contracts.py Tests/TTS/test_stts_settings_reconfiguration.py Tests/UI/test_speech_settings_completeness.py Tests/UI/test_speech_kokoro_defaults.py -q -n auto`,
   plus every test file matching `git grep -l "speech_tts_settings_panel\|settings_search_index" -- Tests`.
-  Expected: pass. Then `cd $WT && git grep -n "KOKORO_ENABLE_VOICE_MIXING\|voice-mixing-switch"`.
-  Expected: no hits.
+  Expected: pass. Then
+  `cd $WT && git grep -n "KOKORO_ENABLE_VOICE_MIXING\|voice-mixing-switch" -- tldw_chatbook Tests config.toml`.
+  Expected: no hits. (The spec and this plan mention the key; that's fine.)
 - [ ] **Step 5: Commit**, message `refactor(settings): remove the Kokoro voice-mixing switch`.
 
 ---
@@ -549,7 +593,11 @@ load and save without error; the key is ignored.
 - Update:
   - `Tests/UI/test_stts_profile_library.py:81-108,1183`: the `blend:duet` fixtures
     become mixes;
-  - `Tests/UI/test_speech_kokoro_defaults.py:126`.
+  - `Tests/UI/test_speech_kokoro_defaults.py:126`;
+  - `Tests/TTS/test_voice_blend_paths.py`: delete the three `_kokoro_blend_choices`
+    assertions (~89–131). Task 2's
+    `test_choices_follow_active_profile_and_ignore_home_decoy` carries their
+    guarantees.
 
 **Interfaces:**
 - Consumes: Task 2 (`kokoro_mix_choices`, `legacy_blend_selection`, `load_mix_store`)
@@ -607,8 +655,36 @@ load and save without error; the key is ignored.
   blend-path imports.
 - Delete: `tldw_chatbook/Widgets/voice_blend_dialog.py` and
   `Tests/UI/test_voice_blend_dialog.py`.
-- Modify: `tldw_chatbook/UI/STTS_Window.py:~2083`. The `blends` view mounts
-  `VoiceMixerPane(id="speech-voice-mixer-pane")`.
+- Modify: `tldw_chatbook/UI/STTS_Window.py`. The `blends` view (~2083) mounts
+  `VoiceMixerPane(id="speech-voice-mixer-pane")`, and `editor_pane()` (~2164) maps
+  `"blends"` to `VoiceMixerPane`.
+- Modify: `tldw_chatbook/Backup_Recovery/unsaved_editors.py` `_editor` (~579–610). Add
+  a branch for `_exact(owner, "UI.Speech.voice_mixer_pane", "VoiceMixerPane")` with
+  label `"Voice Mixer"` and `dirty = owner.has_unsaved_editor_state()`. Without it, any
+  backup or maintenance started while the mixer is open is refused as
+  `unknown-editor-state`; today's Voice Blends view has the same problem.
+- Modify: `tldw_chatbook/UI/Wizards/first_run_voice_step_state.py:555`. Move the body of
+  `run_omnivoice_sample` into a provider-neutral
+  `synthesize_wav_sample(*, provider_id, model_id, voice, text, speed, provider_label, extra_params=None, service=None, max_response_bytes=8 * 1024 * 1024) -> VoiceSampleResult`
+  in the same module. It keeps the `validate_voice_sample_text`, size cap and
+  RIFF/WAVE checks. Its error reads `f"{provider_label} returned audio that could not be played."`,
+  so the OmniVoice text is unchanged. `run_omnivoice_sample` becomes a call to it, and
+  its existing tests must still pass unchanged.
+- Remove the old blend controls' bookkeeping:
+  - `UI/Speech/speech_settings_contracts.py` ~481–484: the ownership rows for
+    `add-voice-blend-btn`, `kokoro-voice-blends-list` and any other blend button ID
+    that `git grep "voice-blend"` finds there;
+  - `UI/Speech/speech_settings_model.py:146,160`;
+  - `UI/Speech/speech_settings_group.py:351` (the `kokoro-voice-blends-list` label);
+  - `scripts/markup_interpolation_census.tsv` rows for
+    `SpeechSettingsMixin._export_voice_blends`, `._import_voice_blends`,
+    `._show_add_voice_blend_dialog` and `VoiceBlendDialog.save_blend`;
+  - the diagnostic inventory row for the "Saved Kokoro voice blends could not be
+    loaded" warning deleted with `_kokoro_blend_choices` in Task 6, if preflight
+    reports it.
+
+  Their tests: `Tests/UI/test_speech_settings_contracts.py:113,116,199` and
+  `Tests/UI/test_speech_settings_completeness.py:84`.
 - Derived artifacts:
   - regenerate the CSS bundles with `python tldw_chatbook/css/build_css.py` (including
     `widget_defaults_*` if the pane has `BUNDLED_CSS`);
@@ -616,17 +692,19 @@ load and save without error; the key is ignored.
   - update `Tests/Performance/boot_budget_snapshots/{preimport_payload,boot_css_bytes}.json`
     the way their tests instruct;
   - add any new log sites to the persistent-diagnostic inventory, read before `--write`.
-- Test: `Tests/UI/test_voice_mixer_model.py`, `Tests/UI/test_voice_mixer_pane.py`. Update
+- Test: `Tests/UI/test_voice_mixer_model.py`, `Tests/UI/test_voice_mixer_pane.py`, and a
+  Voice Mixer case in `Tests/Backup_Recovery/test_unsaved_editors.py`. Update
   `Tests/UI/test_speech_settings_completeness.py:24,81-94`.
 
 **Interfaces:**
 - Consumes: Task 1 (`MixTerm`, `parse_recipe`, `format_recipe`, `STARTER_MIXES`,
   `starter_by_id`, `KOKORO_MIX_VOICES`, `voice_language`, `KokoroMixError`) and Task 2
   (`load_mix_store`, `save_mix_store`, `upsert_mix`, `soft_delete_mix`, `new_mix_id`,
-  `SavedMix`, `KokoroMixStoreError`). Also `FileOutputSurface`
+  `unique_mix_name`, `SavedMix`, `KokoroMixStoreError`). Also `FileOutputSurface`
   (`tldw_chatbook/UI/file_output_attempt.py`), `ConfirmationDialog`
-  (`tldw_chatbook/Widgets/confirmation_dialog.py`), `build_legacy_speech_request`, and
-  `get_tts_service().generate_audio_stream(request, internal_model_id)`.
+  (`tldw_chatbook/Widgets/confirmation_dialog.py`), `synthesize_wav_sample` (above),
+  `speech_local_dependency_availability()` (`UI/Lab_Modules/lab_speech_status.py`) and
+  `get_tts_service().get_catalog("kokoro")`.
 - Produces:
   - In `voice_mixer_model.py`:
     - `WEIGHT_MIN = 0.05`, `WEIGHT_MAX = 1.0`, `WEIGHT_STEP = 0.05`
@@ -667,6 +745,9 @@ load and save without error; the key is ignored.
 
     Delete lives in the "My mixes" row only and acts on the selected mix. The editor's
     Delete in the spec sketch is folded into it.
+    Also `VoiceMixerPane.has_unsaved_editor_state() -> bool`: true when the draft
+    (terms, speed, name) differs from the mix it was loaded from, or from the empty
+    draft for a new one.
   - `class KokoroMixUseRequested(Message)` with `voice_id: str`. Posted by both Use
     buttons; Task 8 handles it.
 
@@ -702,17 +783,26 @@ load and save without error; the key is ignored.
   - `test_save_new_then_edit_then_save`. Save as new writes one mix; editing and Save
     updates the same ID; Save as new creates a second ID.
   - `test_duplicate_starter_creates_copy`. Duplicate on Grace gives a saved mix named
-    `"Grace copy"` with the Grace recipe.
+    `"Grace copy"` with the Grace recipe. A second Duplicate gives `"Grace copy (2)"`
+    (via `unique_mix_name`).
+  - `test_save_as_new_with_taken_name_shows_error`. Save as new with an active mix's
+    name shows an inline error naming the clash and writes nothing.
+  - `test_save_write_failure_is_shown`. `write_kokoro_ui_blends` raising
+    `PrivatePathError` (an `OSError`) shows the error inline and in a
+    `notify(..., markup=False)`, and the draft is kept.
+  - `test_unsaved_state_tracks_draft`. A freshly loaded mix reports
+    `has_unsaved_editor_state() is False`; a weight step makes it `True`; Save makes it
+    `False` again.
   - `test_delete_confirms_with_spec_copy_and_soft_deletes`. The confirmation message
     equals the spec §5 text exactly. After confirming, the mix is gone from
     `#voice-mixer-mine-select` and still resolves.
   - `test_markup_name_round_trips_through_mixer`. A name `"[b]x[/]"` saves, lists and
     notifies without `MarkupError`.
-  - `test_preview_disabled_when_kokoro_not_ready`. Fake `get_tts_service` so that
-    `get_catalog("kokoro")` returns health `state="unavailable"`,
-    `diagnostic="Model files missing"`. `#voice-mixer-preview.disabled` is true and its
-    tooltip contains `"Model files missing"`. A `get_catalog` that raises gives the
-    tooltip `"The TTS service is unavailable"`.
+  - `test_preview_disabled_when_kokoro_not_ready`. With
+    `speech_local_dependency_availability` faked to `kokoro=False`,
+    `#voice-mixer-preview.disabled` is true and its tooltip contains
+    `"tldw_chatbook[local_tts]"`. With dependencies present but `get_catalog` raising,
+    the tooltip is `"The TTS service is unavailable"`.
   - `test_preview_plays_in_mixer_and_refuses_overlap`.
     - Fake `get_tts_service` to yield a tiny WAV, and fake
       `FileOutputSurface.play` to record calls.
@@ -729,26 +819,37 @@ load and save without error; the key is ignored.
     delivered only to a mounted playground (`stts_events.py`
     `_deliver_generation_success` returns early otherwise), so a Preview sent through
     it would be silently dropped while the mixer is open.
-    Stream it through `generate_audio_stream`, write a temp file, and play it with a
-    `FileOutputSurface` owned by the pane. This is the pattern in
-    `UI/Wizards/first_run_voice_omnivoice.py::_play_sample`. Run it in an exclusive
-    worker, and stop the surface on unmount.
+    Call `synthesize_wav_sample(provider_id="kokoro", model_id=…, voice=draft.recipe, text=sample, speed=draft.speed, provider_label="Kokoro")`,
+    write the WAV to a temp file, and play it with a `FileOutputSurface` owned by the
+    pane. This is the pattern in `UI/Wizards/first_run_voice_omnivoice.py::_play_sample`
+    (~83–145). Run it in an exclusive worker, show a synthesis error inline, and stop the
+    surface on unmount.
   - **Readiness:** the playground's `_generation_readiness_error`
     (`speech_synthesis_mixin.py:238`) depends on that pane's own catalog state, so the
-    mixer can't call it. It reads the same source directly instead.
-    - On mount, a worker runs
-      `catalog = await (await get_tts_service()).get_catalog("kokoro")`.
-    - Preview is enabled only when `catalog.health.state == "available"`. Otherwise
-      the tooltip is
-      `escape_markup(catalog.health.diagnostic or "Kokoro is not ready; set it up in Settings ▸ Speech")`.
+    mixer can't call it. Kokoro's legacy catalog is static (`legacy_bridge.py:808`
+    returns a fixed object), so it is not a readiness signal on its own. The mixer
+    uses the facts the playground's status rows use:
+    - `speech_local_dependency_availability().kokoro` is false → Preview disabled,
+      tooltip `"Local Kokoro isn't installed (tldw_chatbook[local_tts])"`, the same extra
+      the playground's "Local Kokoro" status row names (`speech_runtime_status.py:~146`).
+    - Otherwise a mount worker runs
+      `catalog = await (await get_tts_service()).get_catalog("kokoro")`. If it raises, the
+      tooltip is `"The TTS service is unavailable"`. If `catalog.health.state != "available"`,
+      the tooltip is `escape_markup(catalog.health.diagnostic or "Kokoro is not ready")`.
     - The Preview model ID is `catalog.models[0].model_id`, falling back to
       `LEGACY_DEFAULT_MODELS["kokoro"]` (`TTS/legacy_catalogs.py`).
+    - Missing model files surface as a synthesis error at Preview time, shown inline,
+      as they do in the playground.
+  - **Save errors:** catch `KokoroMixError` (inline, by the field it names),
+    `KokoroMixStoreError` and `OSError`, which covers `PrivatePathError` (inline plus
+    `notify(..., markup=False)`). The draft is never discarded on failure.
 - [ ] **Step 5: Remove the old pane, dialog and mixin code;** wire the `blends` view to
   `VoiceMixerPane`; update `test_speech_settings_completeness.py`.
 - [ ] **Step 6: Regenerate and update the derived artifacts** (Files). Then run
   `cd $WT && ./scripts/preflight.sh`. Expected: all checks pass. Read any drift before
   regenerating.
-- [ ] **Step 7: Run** `$PT $WT Tests/UI/test_voice_mixer_model.py Tests/UI/test_voice_mixer_pane.py Tests/UI/test_speech_settings_completeness.py Tests/UI/test_speech_profile_navigation.py Tests/Performance -q -n auto`.
+- [ ] **Step 7: Run** `$PT $WT Tests/UI/test_voice_mixer_model.py Tests/UI/test_voice_mixer_pane.py Tests/UI/test_speech_settings_completeness.py Tests/UI/test_speech_settings_contracts.py Tests/UI/test_speech_profile_navigation.py Tests/Backup_Recovery/test_unsaved_editors.py Tests/Performance -q -n auto`,
+  plus the wizard's sample tests (`git grep -l run_omnivoice_sample -- Tests`).
   Then `python scripts/check_markup_interpolation.py`. Expected: pass.
 - [ ] **Step 8: Commit**, message
   `feat(speech): replace Voice Blends with the Kokoro Voice Mixer view`.
@@ -774,13 +875,25 @@ load and save without error; the key is ignored.
   `voice-blends` action label becomes `"Voice Mixer"`, with tooltip
   `"Blend Kokoro voices into your own voice"`. The helper copy becomes
   `"Open provider-neutral Voice Profiles or the Kokoro Voice Mixer."`.
+- Modify: `tldw_chatbook/UI/Speech/speech_settings_group.py:353`. The `"voice-blends"`
+  label becomes `"Voice Mixer"`.
 - Modify: `tldw_chatbook/UI/Speech/speech_playground_pane.py` `_compose_voice_source`
   (~2860). When `self.provider == "kokoro"`, yield a
   `Horizontal(id="kokoro-mixer-row", classes="speech-source-row")` holding a
   `SpeechActionStrip` with
   `WorkbenchAction(id="tts-open-voice-mixer-btn", label="Mix a voice", tooltip="Blend Kokoro voices into your own voice")`.
   Its press posts `SpeechDestinationRequested("voice-blends")`.
-- Test: update `Tests/UI/test_speech_profile_navigation.py:39,54-61,423-440`; add
+  - Build the row by construction (`Horizontal(SpeechActionStrip(...), id=..., classes=...)`),
+    never with `with Horizontal(...)`: `_reconcile_provider_regions` (~1300) calls
+    `_compose_voice_source` outside `compose()` when the provider changes, and the
+    `with` idiom raises `IndexError` there (see the method's docstring).
+  - The `speech-source-row` class is what makes the row come and go when the provider
+    changes (`_show_provider_specific_controls` removes every `.speech-source-row` and
+    re-composes). The row sits under the text box with the Chatterbox reference-clip and
+    Higgs voice-upload rows, the existing home for voice-source controls, rather than
+    inside `SpeechAxisRow` beside the voice select.
+- Test: update `Tests/UI/test_speech_profile_navigation.py:39,54-61,423-440` and
+  `Tests/UI/test_studio_tts_preferences.py:207` (the button label); add
   `Tests/UI/test_voice_mixer_navigation.py`.
 
 **Interfaces:**
@@ -788,7 +901,9 @@ load and save without error; the key is ignored.
 - Produces: none.
 
 - [ ] **Step 1: Write the failing tests** `Tests/UI/test_voice_mixer_navigation.py`, in the
-  harness used by `test_speech_profile_navigation.py`:
+  harness used by `test_speech_profile_navigation.py`. For the rail row, copy the
+  pattern of `Tests/UI/test_speech_voice_cloning_view.py:26-52`, which finds the rail
+  button by `lab_view_key` and asserts `stts_window.current_view`:
   - `test_rail_row_opens_mixer`: press `#lab-speech-row-blends`; one
     `#speech-voice-mixer-pane` is mounted; no `#speech-destination-back` button.
   - `test_voice_tools_button_opens_mixer_without_back`: from the Studio preferences view,
@@ -796,7 +911,9 @@ load and save without error; the key is ignored.
   - `test_profiles_after_mixer_has_no_stale_back`: open the mixer via Voice tools, then
     the rail's Voice Profiles; no `#speech-destination-back` button.
   - `test_playground_link_only_for_kokoro`: `#tts-open-voice-mixer-btn` is present with
-    provider `kokoro` and absent with `openai`. Pressing it mounts the mixer.
+    provider `kokoro` and absent with `openai`. Switching the provider select from
+    `openai` to `kokoro` inside a mounted playground makes it appear, and switching back
+    removes it. Pressing it mounts the mixer.
   - `test_use_selects_mix_in_playground`: post `KokoroMixUseRequested("mix:starter-grace")`.
     The playground mounts with provider `kokoro`, and `#tts-voice-select` value is
     `"mix:starter-grace"`.
@@ -827,8 +944,16 @@ load and save without error; the key is ignored.
   - old blends were converted automatically.
 
   No "Verified against" paragraph.
-- Modify: `Docs/Development/TTS/TTS-Implementation-Summary.md`. Remove the `blend:` / 🎭
-  claims (lines ~29–30, ~236, ~332), or replace them with a pointer to the spec.
+- Modify: `Docs/Development/TTS/TTS-Implementation-Summary.md`. Every blend passage is
+  stale: ~23–30, ~136–141, ~170, ~225–236, the "Voice Blends (Kokoro)" usage section
+  ~311–332, ~390, ~408 and ~415. Replace the usage section with the mixer steps; delete
+  or redirect the rest to the spec.
+- Modify: `Docs/Development/TTS/TTS_MODULE_GUIDE.md`.
+  - ~838: "Voice mixing capabilities (planned)" becomes shipped.
+  - ~846–848: drop the sentence about voice mixing's per-voice duration limit and
+    running mix; that audio-layering path is gone.
+  - ~1225–1230: "Voice Mixing (Kokoro)" shows the recipe grammar and `mix:` IDs instead
+    of `"af_bella:0.6,af_sarah:0.4"`.
 - Modify: the backlog task file for TASK-45821. Tick the ACs, and add the Implementation
   Notes (what changed, the decisions, the files, and what was verified with branch and
   date) via `backlog-py task edit 45821 --notes ...`.

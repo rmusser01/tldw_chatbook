@@ -325,8 +325,10 @@ Errors raise a chatbook error type that names the offending term, not the server
     temporary voice-tool behaviour (Back button, reset on leave) goes.
   - The Studio TTS Preferences ▸ Voice tools button opens the same view, and its
     helper copy says "Voice Mixer".
-  - A "Mix a voice" link beside the playground's voice picker, shown only while Kokoro
-    is the provider, opens the mixer. It works like the server's link on its Voice tab.
+  - A "Mix a voice" link in the playground, shown only while Kokoro is the provider,
+    opens the mixer. It sits under the text box with the other voice-source rows
+    (Chatterbox's reference clip, Higgs's voice upload), which already appear and
+    disappear with the provider. *(Placement refined in plan review.)* It works like the server's link on its Voice tab.
   - The view reuses the existing `blends` view slot and `voice-blends` destination;
     renaming those internal IDs is the builder's call. `VoiceBlendsPane`'s content,
     `VoiceBlendDialog`, and the blend import/export/list code in
@@ -381,7 +383,11 @@ Errors raise a chatbook error type that names the offending term, not the server
   - **Use** switches the Speech playground to Kokoro with this mix selected, and returns
     to the playground.
   - Starters are read-only: Use and Duplicate only. Duplicate creates a saved mix called
-    "<name> copy".
+    "<name> copy", or "<name> copy (2)" and so on when that name is taken.
+- **Unsaved edits and backups.** The mixer tells the backup/maintenance check whether
+  its draft differs from the mix it was loaded from. Today any open Voice Blends view
+  makes that check refuse as "unknown editor state". Leaving the mixer with unsaved
+  edits discards them without asking, as the old dialog did. *(Plan review.)*
 - Follow the repo's markup rules (TASK-1513): mix names are user text, so escape them in
   labels and tooltips, and pass `markup=False` to `notify` calls that include them.
 
