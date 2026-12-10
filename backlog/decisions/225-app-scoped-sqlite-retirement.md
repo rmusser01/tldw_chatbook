@@ -120,3 +120,24 @@ change the logging rule above: the refusal still names owner categories only.
   closed, and retirement is reported incomplete with that call's category,
   as when a handle is in use. With none registered, retirement runs as
   before.
+- **The fence stays closed when retirement is skipped.** Reopening it would
+  let a settlement write AgentRuns during app teardown, the race TASK-44744
+  closed. So a settlement still running at the fence loses its remaining
+  writes even though AgentRuns was not retired, and the next start's
+  `recover()` decides the outcome:
+  - A wake turn that returned normally leaves its attempt `accepted`, because
+    `complete_wake` was refused. Recovery takes it to review: attempt
+    `review_required`, chain `review_required` / `interrupted_work`. The user
+    sees an interrupted-work review for a turn that finished.
+  - A never-accepted attempt (a preflight refusal whose `abort_wake` was
+    refused) stays `prepared`. Recovery takes it to review the same way,
+    instead of aborting it for a retry.
+  - In both cases the child results stay undelivered, and no automatic wake
+    takes them again:
+    - `claim_wake` refuses every claim on a `review_required` chain
+      (`_check_admission`).
+    - The restarted coordinator keeps the chain paused.
+    - The attempt keeps its claims on those results, because the ledger
+      releases claims only when it aborts a `prepared` attempt. A fresh
+      claim of the same results is therefore also refused, as
+      `result_already_claimed`.

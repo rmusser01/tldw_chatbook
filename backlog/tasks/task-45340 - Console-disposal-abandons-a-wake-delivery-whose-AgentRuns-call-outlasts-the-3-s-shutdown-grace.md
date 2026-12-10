@@ -60,6 +60,25 @@ Changes:
 
 Recovery state (pinned): the unsettled attempt goes from accepted to review_required; its chain to review_required with pause_reason interrupted_work; the new coordinator's pause_reason for the conversation is interrupted_work; the child result stays undelivered (wake_delivered_at None), so nothing is replayed or lost. That is the same chain state the old settlement wrote for a cancelled turn (a review pause with interrupted_work); no new recovery state.
 
+The fence stays closed when retirement is skipped (review finding, checked by reading recover() and the wake scheduling path, then pinned). Reopening it would let a settlement write AgentRuns during app teardown. The cost is that a settlement still running at the fence loses its remaining writes, and the next start's recover() decides the outcome:
+- A turn that returned normally leaves its attempt accepted, because complete_wake was refused. recover() takes it to review exactly as above (attempt review_required, chain review_required / interrupted_work). The user sees an interrupted-work review for a turn that finished.
+- A never-accepted attempt (a preflight refusal whose abort_wake was refused) stays prepared. recover() takes it to review too, instead of aborting it for a retry.
+- In both cases the child results stay undelivered, and no automatic wake takes them again:
+  - claim_wake refuses every claim on a review_required chain (_check_admission).
+  - The restarted coordinator keeps the chain in _paused, which _attempt and _deliver skip.
+  - The attempt keeps its rows in automatic_wake_claims, because only _abort_attempt on a prepared attempt deletes them. A fresh claim of the same results is also refused, as result_already_claimed.
+- ADR-225's 2026-12-09 amendment records both cases.
+
+Review follow-up tests (Tests/Chat/test_console_fleet_wake.py unless named):
+- test_a_returned_wakes_fenced_settlement_goes_to_review_and_is_not_woken_again: the wake's turn returns normally (on_terminal(True)), then its settlement is held in read_attempt past the grace. The test pins:
+  - the refusal `(fleet-wake settlement)`, with no retirement attempted;
+  - no ledger call after the fence, and the attempt still accepted;
+  - after a fresh coordinator's recover(): attempt review_required, chain review_required / interrupted_work, the coordinator's pause_reason interrupted_work, and wake_delivered_at None;
+  - a direct claim_wake of the child result on the recovered chain raises AutomaticWorkRefused (interrupted_work), and the result is still undelivered.
+- test_the_deadline_watcher_returns_quietly_at_the_agent_runs_fence: with the fence set, _watch_deadline returns without a Stop signal, a deadline check, a pause or cancelling the delivery.
+- test_a_mount_seed_past_the_grace_is_named_in_the_retirement_refusal: a _seed_owned_history task held inside pending_wake_conversation_ids makes dispose(timeout_seconds=0.2) refuse with exactly `sqlite_retirement_incomplete:AgentRuns (fleet-wake mount seed)` and attempt no retirement.
+- Tests/Agents/test_code_review_boundary_ledger.py::test_review_admission_agent_runs_read_is_registered_and_fenced: while review admission's read_attempt is held, agent_runs_calls() is ("fleet-wake review admission",). After close_agent_runs() and the release, the admission raises AgentRunsClosed, no AgentRuns call starts after the fence, and nothing stays registered.
+
 Evidence (2026-12-09, branch arch/fu-wake-dispose2, not rebased onto newer dev):
 - Red on the code before this change (after TASK-45341): (a) the refusal was the bare `sqlite_retirement_incomplete:AgentRuns`, failing the owner assertion; (b) AssertionError: the settlement started AgentRuns calls after retirement, assert ['snapshot', 'pause'] == [].
 - Category naming removed (temporary edit to the refusal, restored): both tests red, `- sqlite_retirement_incomplete:AgentRuns (fleet-wake delivery)` / `+ sqlite_retirement_incomplete:AgentRuns`, and the same for `(fleet-wake settlement)`.
@@ -71,6 +90,12 @@ Evidence (2026-12-09, branch arch/fu-wake-dispose2, not rebased onto newer dev):
 - Green, then 10/10 serial runs of both new tests (with the earlier id format); after the category change, 5/5 serial runs of all three new fleet-wake tests.
 - After the category change: the covering set below plus test_console_chat_start, test_console_review_owner_lazy, test_console_first_send_review_imports and Tests/UI/test_console_automatic_work_pause (23 files, -n 4 --dist loadfile) gave 802 passed, 4 failed. The 4 are test_console_chat_start.py::test_native_start_child_and_wake_share_original_allowance[generation|deadline] and ::test_native_configured_v2_initialization_and_stop_proposal[False|True]; they fail the same way on a dev-only worktree at the branch base. Preflight passed; ruff gate and ruff F clean; Tests/Architecture test_persistent_diagnostic_inventory, test_derived_artifact_checkers, test_module_size_ratchet and test_console_wave6_inventory (serial): 419 passed, 1 skipped.
 - Covering set (the 13 files of TASK-45341's run plus Tests/Agents/test_code_review_boundary_ledger.py, test_console_code_review_continuation, test_console_code_review_authority, test_console_receipt_bootstrap, test_console_agent_sqlite_ownership, Tests/Architecture/test_module_size_ratchet.py; -n 4 --dist loadfile): 583 passed, 1 failed: Tests/Chat/test_automatic_wake_scheduling.py::test_waiting_conversation_precedes_a_busy_producers_next_wake (assert accepted[waiting_child] < accepted[hot_child]). It passes 5/5 alone; under 4 concurrent loops of 5 runs it failed 5 of 40 on the branch and 6 of 40 on a dev-only worktree at the branch base, on the same assertion: a load-sensitive acceptance-order check on dev, not this change.
+- Review follow-up tests (2026-12-09). Each was shown red with its branch removed by a temporary source edit, then restored:
+  - Gate reopened when retirement is skipped (`_agent_runs_closed = False` after the registered-call check): the returned-turn test failed with `AssertionError: the settlement started AgentRuns calls after the fence`, `assert ['snapshot', 'complete_wake'] == []`.
+  - Watcher's `except AgentRunsClosed: return` removed: the watcher test failed with `assert ([{'session_i...unavailable'}) == ([], [], {})`. A Stop was signalled, and a history_unavailable pause was recorded.
+  - Review admission put back on bare run_owned_db_call_to_end: the review-admission test failed with `assert () == ('fleet-wake ...w admission',)`.
+  - Mount seed put back on bare run_owned_db_call_to_end: the mount-seed test failed with `- sqlite_retirement_incomplete:AgentRuns (fleet-wake mount seed)` / `+ sqlite_retirement_incomplete:AgentRuns`.
+- Green: 10/10 serial runs of the ten FV tests together: the four new tests, the reshaped intake test, the three earlier fence/refusal tests, and the two existing cancelled mount-seed and review-admission join tests. Covering set (the same 23 files, -n 4 --dist loadfile): 807 passed, 4 failed. The 4 are the same test_console_chat_start nodes that fail on dev. Preflight passed; ruff gate exit 0; ruff F clean. No source file changed in this follow-up, so the size ratchet is untouched.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
