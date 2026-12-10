@@ -135,15 +135,33 @@ async def test_waiting_conversation_precedes_a_busy_producers_next_wake(rig):
     gateway = rig[5]
     gate = asyncio.Event()
     gateway.stream_gate = gate
+    # TASK-45642: fairness picks who takes a freed slot (ADR-135 rule 6). When
+    # both slots freed at once, both wakes were admitted together and raced to
+    # acceptance, which nothing orders. So the second wake keeps its slot until
+    # the producer's freed slot has been taken and accepted.
+    second_holds_its_slot = asyncio.Event()
+    stream = gateway.stream_chat
+
+    async def stream_chat(resolution, messages, **kwargs):
+        async for chunk in stream(resolution, messages, **kwargs):
+            if second_child in messages[-1]["content"]:
+                await second_holds_its_slot.wait()
+            yield chunk
+
+    gateway.stream_chat = stream_chat
     try:
         first_child = pending_result(rig, "first")
-        pending_result(second, "second")
+        second_child = pending_result(second, "second")
         waiting_child = pending_result(third, "third")
         assert await _settle(lambda: len(gateway.payloads) == 2)
         chain = rig[2].get_run(first_child)["work_chain_id"]
         hot_child = result_for(rig, chain)
         queue_result(rig, hot_child)
         gate.set()
+        # The waiting conversation and the producer's next wake contend for
+        # the one slot the producer frees; the winner is accepted, then sends.
+        assert await _settle(lambda: len(gateway.payloads) == 3)
+        second_holds_its_slot.set()
         assert await _settle(lambda: len(gateway.payloads) == 4)
         notices = [payload[-1]["content"] for payload in gateway.payloads]
         assert sum(waiting_child in notice for notice in notices) == 1
@@ -164,4 +182,5 @@ async def test_waiting_conversation_precedes_a_busy_producers_next_wake(rig):
         assert accepted[waiting_child] < accepted[hot_child]
     finally:
         gate.set()
+        second_holds_its_slot.set()
         await close_rig(rig)
