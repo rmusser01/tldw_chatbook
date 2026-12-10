@@ -1653,15 +1653,69 @@ async def test_ctrl_enter_does_nothing_on_roleplay(
         for selector in ("#personas-library-rows", "#personas-preview-toggle"):
             screen.query_one(selector).focus()
             await pilot.pause()
+            # The bindings the key would meet from here (the focused chain,
+            # the screen's live map and the app's), not only the class
+            # BINDINGS list, which misses a binding added at run time.
+            assert "ctrl+enter" not in screen.active_bindings, selector
             await pilot.press("ctrl+enter")
             await settle(pilot)
         staged.assert_not_called()
-        assert "ctrl+enter" not in {
-            key for binding in PersonasScreen.BINDINGS for key in binding.key.split(",")
-        }
+        assert "ctrl+enter" not in screen._bindings.key_to_bindings
         footer = screen.query_one(AppFooterStatus)
         assert "ctrl+enter" not in footer.shortcut_text.lower()
         assert "ctrl+enter" not in screen._shortcut_context().render().lower()
+
+
+async def test_ctrl_enter_in_an_open_transcript_hands_nothing_to_the_console(
+    mock_app_instance, volume_348, monkeypatch
+):
+    """G9c with a chat transcript open: Ctrl+Enter from the transcript and
+    from the chats list stages nothing and asks the app for no Console
+    hand-off. ``test_personas_workbench``'s transcript test still ends on an
+    ``open_chat_with_handoff.assert_not_called()`` that follows no key since
+    B3 dropped its press there; this is that press with its check
+    (TASK-33910.65). On dev the key was bound screen-wide; B3 removes it."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_isolde_transcript(pilot, screen, volume_348)
+        handoff = Mock()
+        mock_app_instance.open_chat_with_handoff = handoff
+        staged = AsyncMock()
+        monkeypatch.setattr(screen, "_attach_selection_to_console", staged)
+        for selector in ("#personas-transcript-scroll", "#personas-conversations-list"):
+            widget = screen.query_one(selector)
+            screen.set_focus(widget)
+            await pilot.pause()
+            assert screen.focused is widget
+            await pilot.press("ctrl+enter")
+            await settle(pilot)
+        staged.assert_not_called()
+        handoff.assert_not_called()
+        assert pilot.app.screen is screen
+
+
+async def test_send_to_console_draft_with_nothing_selected_says_why(
+    mock_app_instance, stub_characters, monkeypatch
+):
+    """The Send to Console draft path (``_attach_selection_to_console``, the
+    button's own since B3 retired the key) refuses with nothing selected
+    and says why. ``test_personas_workbench``'s
+    ``test_attach_blocked_without_selection`` checks only that no hand-off
+    ran, which also holds with the guard gone (nothing selected has no body
+    to stage); the toast is the guard's alone (TASK-33910.65)."""
+    async with open_styled_roleplay("mock", mock_app_instance, size=(160, 45)) as pilot:
+        screen = pilot.app.screen
+        handoff = Mock()
+        mock_app_instance.open_chat_with_handoff = handoff
+        assert visible_item_ids(screen) == ()
+        assert screen.state.selected_entity_id is None
+        notices = _record_notices(monkeypatch, screen)
+        await screen._attach_selection_to_console(intent="attach")
+        await settle(pilot)
+        assert notices == ["Select a saved item before using Console actions."]
+        handoff.assert_not_called()
 
 
 async def test_the_dictionary_try_it_sample_keeps_its_own_ctrl_enter(
