@@ -1792,7 +1792,8 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: limits, don't contort code): real input also withdraws an imported
     #: note's reveal (``_withdraw_library_notes_pending_focus_handoffs``):
     #: 33647 -> 33648 lines, methods unchanged at 1318 (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33648, 1318),
+    # TASK-45782 (2026-12-10): measured after integrating the portable sync owners.
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33670, 1320),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

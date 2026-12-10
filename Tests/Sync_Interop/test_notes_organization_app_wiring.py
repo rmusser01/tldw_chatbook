@@ -478,6 +478,7 @@ async def test_production_scope_keyword_save_rolls_back_note_when_group_not_read
     )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_real_per_user_notes_owner_rolls_back_mutation_and_intent_together(
     tmp_path,

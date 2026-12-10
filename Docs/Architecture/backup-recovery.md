@@ -54,6 +54,45 @@ The version 2 group-scope check validates payload membership before adding synth
 4. `start_restore` → journal evidence → `finalize_candidate` (fsync, retire originals); the original capture is held and an encrypted rollback archive created. Unselected stored data is **preserved**, not deleted (ADR-126 rev 4).
 5. Post-restore: `activation.execution_allowed` gates features per owner until restored generations are reviewed; recovered media lands under `<user_data>/recovered_media` with a keep/delete review flow.
 
+### ChaChaNotes archives from both schema histories
+
+ChaChaNotes v91 and v92 were released with two different catalogs. The Console
+history contains conversation replacement lineage and tool preferences. The sync
+history adds Notes receipts and publication state and continues through v97 with
+Chat intents and attachment metadata. Restore matches the complete installed
+catalog and version before choosing migration files. It checks the merged v98
+catalog, foreign keys, Canvas payloads and database integrity before committing.
+An interrupted migration rolls back the entire staged transaction.
+
+The same check covers a Subscriptions database that shares its physical file with
+ChaChaNotes, including its independent Subscriptions stamp. A database with
+manual Note links must carry the shipped link table and both indexes. For a
+profile archive, staging checks that the Study, Quiz, Note bindings and Chat
+attachment payloads match the selected primary bytes after credential handling.
+Those readers then validate the same migrated database. [ADR-376](../../backlog/decisions/376-converge-native-sync-schema-histories.md)
+
+The empty Reading List writer lock beside the selected Collections database and
+resumable Media download prefixes beside the selected Media database stay local.
+Capture records them as exclusions. Replacing the Collections database preserves
+its Reading List lock. The archive includes the Collections bookmark
+tables and the Media database's verified original bytes.
+
+### Permanently deleted synced Notes
+
+An enrolled ChaChaNotes v95 library records the home deletion authority, device identity and latest
+applied deletion receipt. The local Notes device store, excluded from ordinary backups, independently
+retains a content-free receipt for each enrolled source and authority. Before reading restored Notes or
+their search results, Chatbook checks the recovery generation, physical source and witnessed receipt.
+This also detects an older product database copied back over its original inode after this device
+observed a deletion.
+
+A recovered source needs a fresh device enrollment and the home server's complete deletion feed before
+its Notes become available. A matching adopted row is removed even if the old backup shows it active.
+If the backup predates adoption and the row could be an independent local note with the same ID,
+Chatbook keeps it behind the recovery gate and withholds the device acknowledgement pending identity
+review. External Markdown files retain their own lifecycle. The home server retains its separate
+deletion ledger across restores under ADR-377.
+
 Interrupted operations recover through `recover <operation-id> --finish|--rollback|--abort` with typed confirmation; rollback needs the rollback password; retained copies are listable/inspectable.
 
 ## Startup fence and unlock

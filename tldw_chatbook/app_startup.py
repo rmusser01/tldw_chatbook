@@ -79,6 +79,10 @@ def _schedule_deferred_startup_work(
         self._schedule_screen_preimport,
     )
     self.schedule_media_cleanup()
+    poll_notes = getattr(self, "_poll_enrolled_notes_deletions", None)
+    if callable(poll_notes):
+        self.set_timer(notes_delay, poll_notes)
+        self.set_interval(60, poll_notes)
     self._create_deferred_startup_task(
         self._reconcile_interrupted_subscription_work(),
         name="deferred_subscription_interrupt_reconcile",

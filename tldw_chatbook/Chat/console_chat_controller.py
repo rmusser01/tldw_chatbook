@@ -10195,7 +10195,7 @@ class ConsoleChatController:
             from .console_prompt_mixins import MixinAttemptSnapshot
             configuration = replace(configuration, prompt_mixins=MixinAttemptSnapshot())
         turn_selection = configuration.provider_selection
-        if has_pending_attachment:
+        if any(pending.file_type == "image" for pending in attachment_mode_pendings):
             vision_model = configuration.effective_model
             # ONE capability check decides the gate AND the copy: the turn's
             # frozen capture (console_configuration_capture's reader) is
@@ -20062,7 +20062,7 @@ class ConsoleChatController:
         # vision gate a fresh send applies (see ``submit_draft``) must fire
         # here too -- BEFORE any node is created (mutate-last discipline).
         anchor_attachments = tuple(message.attachments)
-        if any(a.data is not None for a in anchor_attachments):
+        if any(a.data is not None and a.is_image for a in anchor_attachments):
             vision_model = configuration.effective_model
             block_reason = vision_block_reason(
                 turn_selection.provider,
@@ -28341,11 +28341,7 @@ class ConsoleChatController:
                 # emit loop's below -- same reasoning as skip_failed just
                 # above.
                 continue
-            usable = [
-                attachment
-                for attachment in message.attachments
-                if attachment.data is not None
-            ]
+            usable = message.provider_images
             if not usable:
                 continue
             take = min(len(usable), budget)
@@ -28412,28 +28408,29 @@ class ConsoleChatController:
                 if session_id is not None
                 else base_text
             )
+            if message.role is ConsoleMessageRole.USER:
+                # Keep regular files with the message. Providers with an image
+                # input only receive their filenames as inert text.
+                file_labels = [
+                    f"[Attached file: {item.display_name or item.mime_type}]"
+                    for item in message.attachments if not item.is_image
+                ]
+                if file_labels:
+                    text = "\n".join(filter(None, [text, *file_labels]))
             take = allowed_counts.get(message.id, 0)
             attachments = ()
             if take > 0:
                 # Partially-budgeted messages retain their images in POSITION
                 # order up to the reserved count (oldest-attached first),
                 # not in reservation order.
-                usable = [
-                    attachment
-                    for attachment in message.attachments
-                    if attachment.data is not None
-                ]
-                attachments = tuple(usable[:take])
+                usable = message.provider_images
+                attachments = usable[:take]
             elif not text:
                 # An image-only user turn whose images all fell outside the
                 # budget (over-cap, or a non-vision model) must not vanish —
                 # a silently dropped turn distorts the conversation shape the
                 # model sees. Emit a text placeholder instead.
-                omitted = [
-                    attachment
-                    for attachment in message.attachments
-                    if attachment.data is not None
-                ]
+                omitted = message.provider_images
                 if message.role is ConsoleMessageRole.USER and omitted:
                     text = (
                         "[image omitted]"

@@ -1433,6 +1433,33 @@ class LifecycleMixin:
             self, strip_thinking_tags=strip_thinking_tags, **kwargs
         )
 
+    def _poll_enrolled_notes_deletions(self) -> None:
+        """Retry a returning replica, keeping at most one deletion pass active."""
+        if getattr(self, "_notes_deletion_poll_active", False):
+            return
+        service = getattr(self, "server_sync_service", None)
+        receive = getattr(service, "reconcile_library_note_purges", None)
+        db = getattr(self, "chachanotes_db", None)
+        if db is None or not callable(receive):
+            return
+        self._notes_deletion_poll_active = True
+
+        async def receive_deletions():
+            try:
+                removed = await receive(db)
+                for screen in self.screen_stack:
+                    refresh = getattr(screen, "on_enrolled_notes_purged", None)
+                    if callable(refresh):
+                        refresh(removed)
+            except Exception:
+                # Durable receipts and confirmed requests survive network and keyring outages.
+                # The Library shows progress and actionable errors when the user opens Trash.
+                return
+            finally:
+                self._notes_deletion_poll_active = False
+
+        self.run_worker(receive_deletions(), group="notes_deletion_feed", exclusive=True)
+
     def schedule_media_cleanup(self) -> None:
         """Schedule periodic media cleanup based on configuration."""
         from tldw_chatbook.Backup_Recovery.activation import execution_allowed

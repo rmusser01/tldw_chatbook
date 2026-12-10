@@ -25,8 +25,8 @@ that coordinator.
   These values do not change the provider-neutral message envelope.
 
 The structural test records 45 live SQL sink identities and 66 boundary call
-identities: 67 model-visible, 14 visibility/ownership-only, and 30
-presentation-only identities in total. These are route-layer identities, not 111
+identities: 68 model-visible, 15 visibility/ownership-only, and 30
+presentation-only identities in total. These are route-layer identities, not 113
 distinct user actions; a public action appears once at its boundary and again at
 the SQL sink it reaches.
 
@@ -291,6 +291,8 @@ FTS and Sync-log triggers are derived indexes/logs, not canonical semantic owner
 ## Exact boundary-call census
 
 - `tldw_chatbook/Character_Chat/Character_Chat_Lib.py::add_message_to_conversation::call:db:add_message` — model-visible
+- `tldw_chatbook/Sync_Interop/chat_replica.py::ChatReplicaOwner._project::call:db:add_message` — model-visible
+- `tldw_chatbook/Sync_Interop/chat_replica.py::ChatReplicaOwner._project::call:db:soft_delete_message` — visibility/ownership-only
 - `tldw_chatbook/Character_Chat/Character_Chat_Lib.py::create_conversation::call:db:add_message` — model-visible
 - `tldw_chatbook/Character_Chat/Character_Chat_Lib.py::edit_message_content::call:db:update_message` — model-visible
 - `tldw_chatbook/Character_Chat/Character_Chat_Lib.py::load_chat_history_from_file_and_save_to_db::call:db:add_message` — model-visible

@@ -300,7 +300,7 @@ class MediaDatabase:
     Requires client_id on initialization. Includes schema versioning.
     """
 
-    _CURRENT_SCHEMA_VERSION = 9  # Define the version this code supports
+    _CURRENT_SCHEMA_VERSION = 10  # Define the version this code supports
     # task-261: idle window within which the per-call `SELECT 1` liveness
     # ping is skipped for a recently-used thread-local connection (see
     # `_get_thread_connection`).
@@ -361,6 +361,11 @@ class MediaDatabase:
                 "Add four active-media partial indexes so the stats-free "
                 "planner stops sorting the whole library per list render"
             ),
+        },
+        9: {
+            "to_version": 10,
+            "function": "_apply_migration_v9_to_v10",
+            "description": "Own original file bytes and Library sync receipts",
         },
     }
 
@@ -2160,6 +2165,14 @@ class MediaDatabase:
             raise DatabaseError(
                 f"Unexpected error during migration v7->v8: {error}"
             ) from error
+
+    def _apply_migration_v9_to_v10(self, conn: sqlite3.Connection) -> None:
+        """Install Media original custody and capture in the native migration transaction."""
+        from importlib.resources import files
+
+        schema = files("tldw_chatbook.DB").joinpath("migrations/media_v9_to_v10_originals.sql")
+        with self.transaction():
+            self._execute_transactional_script(conn, schema.read_text(encoding="utf-8"))
 
     def _apply_migration_v8_to_v9(self, conn: sqlite3.Connection):
         """Add the four active-media partial indexes (TASK-21593).
@@ -4426,6 +4439,7 @@ class MediaDatabase:
         chunk_options: Optional[Dict] = None,
         chunks: Optional[List[Dict[str, Any]]] = None,
         restore_trashed: bool = False,
+        selected_original: Optional[Path] = None,
     ) -> Tuple[Optional[int], Optional[str], str]:
         """Add or update a media record, handle keyword links, optional chunks and full-text sync.
 
@@ -4477,7 +4491,7 @@ class MediaDatabase:
         chunks in place (while still hidden) on identical content --
         with no restore decision anywhere in the call chain.
         """
-        media_id, media_uuid, message = self._add_media_with_keywords_impl(
+        record = dict(
             url=url,
             title=title,
             media_type=media_type,
@@ -4494,6 +4508,12 @@ class MediaDatabase:
             chunks=chunks,
             restore_trashed=restore_trashed,
         )
+        if selected_original is not None:
+            from tldw_chatbook.DB.media_originals import persist_selected_file
+
+            media_id, media_uuid, message = persist_selected_file(self, selected_original, record)
+        else:
+            media_id, media_uuid, message = self._add_media_with_keywords_impl(**record)
         if media_id is not None:
             dispatch_media_post_ingest(self, media_id, media_uuid)
         return media_id, media_uuid, message
@@ -4516,6 +4536,7 @@ class MediaDatabase:
         chunk_options: Optional[Dict] = None,
         chunks: Optional[List[Dict[str, Any]]] = None,
         restore_trashed: bool = False,
+        independent_file: bool = False,
     ) -> Tuple[Optional[int], Optional[str], str]:
         """Transactional body of ``add_media_with_keywords`` (see wrapper above)."""
 
@@ -4721,29 +4742,9 @@ class MediaDatabase:
             with self.transaction() as conn:
                 cur = conn.cursor()
 
-                # Find existing record by URL or content_hash. ``deleted = 0``
-                # excludes hard-tombstoned rows only -- a row the user moved
-                # to trash (``is_trash = 1``) still matches here on purpose
-                # (see ``restoring_from_trash`` below): re-importing a file
-                # whose Media row is trashed must restore it, not silently
-                # skip the write and leave the row permanently un-importable
-                # (task-4022).
-                cur.execute(
-                    "SELECT id, uuid, version, url, content_hash, title, type, author, "
-                    "transcription_model, transcription_provenance_json, is_trash "
-                    "FROM Media WHERE url = ? AND deleted = 0 LIMIT 1",
-                    (url,),
-                )
-                row = cur.fetchone()
+                from tldw_chatbook.DB.media_originals import catalog_identity
 
-                if not row:
-                    cur.execute(
-                        "SELECT id, uuid, version, url, content_hash, title, type, author, "
-                        "transcription_model, transcription_provenance_json, is_trash "
-                        "FROM Media WHERE content_hash = ? AND deleted = 0 LIMIT 1",
-                        (content_hash,),
-                    )
-                    row = cur.fetchone()
+                row, content_hash = catalog_identity(cur, url, content_hash, independent_file)
 
                 # --- Path A: Record exists, handle UPDATE, CANONICALIZATION, or SKIP ---
                 if row:

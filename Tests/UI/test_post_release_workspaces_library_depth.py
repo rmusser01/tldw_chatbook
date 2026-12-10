@@ -390,8 +390,7 @@ async def test_library_workspaces_can_create_and_select_local_workspace(
         assert "Create local workspace" in visible
         # task-32357 AC#1: same two facts, said in the reader's terms.
         assert (
-            "Everything here is stored on this machine · syncing to a server "
-            "isn't available yet." in visible
+            "Workspaces are stored on this machine. Workspace sync is unavailable." in visible
         )
 
 

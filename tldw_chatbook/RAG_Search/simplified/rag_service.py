@@ -1419,7 +1419,7 @@ class RAGService:
                     f"[{correlation_id}] Cache hit for {search_type} query "
                     f"(query_fp={content_fingerprint(query)}, chars={len(query)})"
                 )
-                return results
+                return await self._admitted_note_results(results)
             log_counter("rag_search_cache_miss", labels={"type": search_type})
 
         self._searches_performed += 1
@@ -1461,6 +1461,12 @@ class RAGService:
             else:
                 raise ValueError(f"Unknown search type: {search_type}")
 
+            admitted = await self._admitted_note_results(results)
+            # A temporary restore fence can hide a live Note until reconciliation.
+            # Let the next search retry rather than caching this incomplete answer.
+            cache_admitted = len(admitted) == len(results)
+            results = admitted
+
             # Log result statistics
             if results:
                 scores = [r.score for r in results]
@@ -1496,7 +1502,7 @@ class RAGService:
                 f"[{correlation_id}] Search completed in {elapsed:.2f}s, found {len(results)} results"
             )
 
-            if filter_metadata_is_cacheable:
+            if filter_metadata_is_cacheable and cache_admitted:
                 # For caching, we need to extract a simple context string
                 context = self._extract_context_from_results(results)
                 await self.cache.put_async(
@@ -1536,7 +1542,7 @@ class RAGService:
                 # repeated local FTS query; keep the leg's result on the
                 # error if that query ever gets expensive.
                 try:
-                    return await self._keyword_search(
+                    results = await self._keyword_search(
                         query,
                         top_k,
                         filter_metadata,
@@ -1544,6 +1550,7 @@ class RAGService:
                         keyword_source_types=keyword_source_types,
                         metadata_allowlist=metadata_allowlist,
                     )
+                    return await self._admitted_note_results(results)
                 except Exception as keyword_error:
                     logger.opt(exception=True).error(
                         f"[{correlation_id}] Keyword fallback after store "
@@ -2321,6 +2328,60 @@ class RAGService:
         conn.row_factory = sqlite3.Row
         return conn
 
+    async def _admitted_note_results(self, results: list) -> list:
+        """Check native Notes returned from a vector index or a previously cached search."""
+        note_ids = {}
+        for position, result in enumerate(results):
+            metadata = getattr(result, "metadata", None) or {}
+            if metadata.get("source_type") in (SOURCE_TYPE_NOTE, "notes"):
+                source_id = metadata.get("source_id")
+                if source_id is None:
+                    source_id = str(metadata.get("doc_id") or "").removeprefix("note_")
+                note_ids[position] = str(source_id)
+        if not note_ids:
+            return results
+        live = await asyncio.to_thread(
+            self._readable_result_note_ids, set(note_ids.values())
+        )
+        return [
+            row
+            for pos, row in enumerate(results)
+            if pos not in note_ids or note_ids[pos] in live
+        ]
+
+    def _readable_result_note_ids(self, ids: set[str]) -> set[str]:
+        from tldw_chatbook.Notes.notes_purge_restore import restored_notes_readable
+
+        path = self._resolve_chachanotes_db_path()
+        if path is None:
+            return set()
+        try:
+            with closing(self._connect_chacha_readonly(path)) as conn:
+                conn.execute("BEGIN")
+                if not restored_notes_readable(conn, path):
+                    return set()
+                # Standalone indexes can have their own document IDs. Only a
+                # library with a native deletion scope owns these result IDs.
+                scope = conn.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='note_sync_purge_scopes'"
+                ).fetchone()
+                if (
+                    not scope
+                    or not conn.execute(
+                        "SELECT 1 FROM note_sync_purge_scopes LIMIT 1"
+                    ).fetchone()
+                ):
+                    return ids
+                return {
+                    row[0]
+                    for row in conn.execute(
+                        "SELECT id FROM notes WHERE deleted=0 AND id IN (SELECT value FROM json_each(?))",
+                        (json.dumps(sorted(ids)),),
+                    )
+                }
+        except (sqlite3.Error, ValueError, OSError):
+            return set()
+
     def _chacha_fts_rows(
         self,
         db_path: Path,
@@ -2383,7 +2444,10 @@ class RAGService:
             return rows
 
         with closing(conn):
-            if SOURCE_TYPE_NOTE in selected:
+            from tldw_chatbook.Notes.notes_purge_restore import restored_notes_readable
+
+            conn.execute("BEGIN")
+            if SOURCE_TYPE_NOTE in selected and restored_notes_readable(conn, db_path):
                 note_ids = (
                     None if allowed_ids is None else allowed_ids.get(SOURCE_TYPE_NOTE)
                 )

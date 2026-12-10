@@ -46,6 +46,8 @@ EXPECTED_TABLES = {
     "notes_sync_recovery",
     "notes_sync_legacy_migrations",
     "notes_sync_store_settings",
+    "notes_sync_purged_notes",
+    "notes_sync_deletion_witnesses",
 }
 PINNED_HISTORICAL_V1_DDL_SHA256 = (
     "0f0be956444fd98b1c14dd7626d3d2aca2ac2746092db0c0502cf4d762f980bb"
@@ -1515,3 +1517,35 @@ def test_list_completed_operations_returns_newest_first_bounded(tmp_path: Path) 
     assert rows[0].binding_id == "binding-1"
     with pytest.raises(ValueError):
         store.list_completed_operations("root-1", limit=0)
+
+
+def test_global_purge_drops_bound_and_unbound_folder_recovery_before_ack(tmp_path):
+    from dataclasses import replace
+
+    store = NotesDeviceStateStore(tmp_path / "notes-state.db")
+    root = replace(_root(logical_folder_id="folder-1", state=NotesSyncRootState.ACTIVE), note_scope_id="local_note")
+    store.create_root(root)
+    binding = replace(_binding(), note_scope_id="local_note")
+    store.create_binding(binding)
+    bound = NotesSyncOperationRecord(operation_id="bound",root_id=root.root_id,binding_id=binding.binding_id,
+        kind="update_note",state=NotesSyncOperationState.PENDING,reason_code=None,observation_token="token",
+        expected_note_version=1,expected_file_digest="a"*64)
+    unbound = replace(bound,operation_id="unbound",binding_id=None)
+    survivor = replace(unbound,operation_id="survivor")
+    for op,metadata in ((bound,b"private bound metadata"),(unbound,b'{"note_id":"note-1"}'),
+                        (survivor,b'{"note_id":"independent"}')):
+        store.create_operation(op)
+        store.put_recovery(NotesSyncRecoveryRecord(recovery_id=op.operation_id,operation_id=op.operation_id,
+            payload=b"managed recovery",metadata=metadata,expires_at=500))
+    store.purge_database_note("note-1")
+    assert store.get_binding(binding.binding_id).state is NotesSyncBindingState.DISCONNECTED
+    assert store.load_recovery("survivor").payload == b"managed recovery"
+    with store.transaction() as conn:
+        assert [r[0] for r in conn.execute("SELECT recovery_id FROM notes_sync_recovery")] == ["survivor"]
+    with pytest.raises(NotesDeviceStateError, match="permanently deleted"):
+        store.create_binding(replace(binding,binding_id="retry"))
+    retry = replace(unbound,operation_id="later")
+    store.create_operation(retry)
+    with pytest.raises(NotesDeviceStateError, match="permanently deleted"):
+        store.put_recovery(NotesSyncRecoveryRecord(recovery_id="later",operation_id="later",
+            payload=b"late",metadata=b'{"note_id":"note-1"}',expires_at=500))

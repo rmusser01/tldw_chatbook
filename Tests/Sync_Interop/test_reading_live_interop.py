@@ -244,7 +244,11 @@ async def test_two_native_libraries_exchange_selected_bookmarks(reading_home, tm
         device = enrollment["device_id"]
         before = await api.get_sync_v2_profile(device_id=device)
         assert before.device.registered and before.device.client_type == "chatbook"
-        assert not before.profile_bootstrapped and before.active_dataset_id is None
+        assert before.active_dataset_id == enrollment["dataset_id"]
+        assert before.dataset.domains == []
+        registered_device = next(row for row in home.get("/api/v1/sync/devices").raise_for_status().json()
+                                 if row["device_id"] == device)
+        assert registered_device["capabilities"]["requested_domains"] == []
         assert (
             app.sync_state_repository.is_durable and control.capture().selected is None
         )

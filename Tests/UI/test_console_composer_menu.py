@@ -21,6 +21,7 @@ from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
     ACTION_GENERATE_CAPTION,
     ACTION_GENERATE_IMAGE,
     ACTION_ATTACH_CONTEXT,
+    ACTION_ATTACH_ORIGINAL,
     ACTION_LIBRARY_ACCESS,
     ACTION_IMPERSONATE,
     ACTION_SAVE_CHATBOOK,
@@ -49,6 +50,7 @@ def test_menu_lists_the_requested_actions_in_order():
     assert ids == [
         "prompts",
         ACTION_ATTACH_CONTEXT,
+        ACTION_ATTACH_ORIGINAL,
         ACTION_LIBRARY_ACCESS,
         ACTION_SAVE_CHATBOOK,
         ACTION_GENERATE_IMAGE,
@@ -127,16 +129,18 @@ def test_prompts_preserves_normal_and_temporary_menu_prefixes():
         can_save_chatbook=False,
     )
 
-    assert [entry.action_id for entry in normal[:4]] == [
+    assert [entry.action_id for entry in normal[:5]] == [
         "prompts",
         ACTION_ATTACH_CONTEXT,
+        ACTION_ATTACH_ORIGINAL,
         ACTION_LIBRARY_ACCESS,
         ACTION_SAVE_CHATBOOK,
     ]
-    assert [entry.action_id for entry in temporary[:5]] == [
+    assert [entry.action_id for entry in temporary[:6]] == [
         ACTION_SAVE_CHAT,
         "prompts",
         ACTION_ATTACH_CONTEXT,
+        ACTION_ATTACH_ORIGINAL,
         ACTION_LIBRARY_ACCESS,
         ACTION_SAVE_CHATBOOK,
     ]
@@ -146,7 +150,7 @@ def test_prompts_preserves_normal_and_temporary_menu_prefixes():
     # Existing temporary-chat policy still changes Save Chatbook's visible
     # disabled reason; the new rows (Library access included) must not
     # flatten that distinction.
-    assert normal[3].description != temporary[4].description
+    assert normal[4].description != temporary[5].description
 
 
 @pytest.mark.unit
@@ -162,14 +166,15 @@ def test_prompt_improvement_undo_is_conditional_and_stays_in_hamburger_menu():
     actionable = build_composer_menu_entries(improvement_undo_available=True)
 
     assert action_undo not in {entry.action_id for entry in idle}
-    assert [entry.action_id for entry in actionable[:5]] == [
+    assert [entry.action_id for entry in actionable[:6]] == [
         "prompts",
         ACTION_ATTACH_CONTEXT,
+        ACTION_ATTACH_ORIGINAL,
         ACTION_LIBRARY_ACCESS,
         ACTION_SAVE_CHATBOOK,
         action_undo,
     ]
-    undo = actionable[4]
+    undo = actionable[5]
     assert undo.label == "Undo Prompt change"
     assert undo.description == (
         "Restore the draft captured before the latest Prompt change."
@@ -180,10 +185,11 @@ def test_prompt_improvement_undo_is_conditional_and_stays_in_hamburger_menu():
         ephemeral=True,
         improvement_undo_available=True,
     )
-    assert [entry.action_id for entry in temporary[:6]] == [
+    assert [entry.action_id for entry in temporary[:7]] == [
         ACTION_SAVE_CHAT,
         "prompts",
         ACTION_ATTACH_CONTEXT,
+        ACTION_ATTACH_ORIGINAL,
         ACTION_LIBRARY_ACCESS,
         ACTION_SAVE_CHATBOOK,
         action_undo,

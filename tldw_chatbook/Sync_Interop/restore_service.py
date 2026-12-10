@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
 from tldw_chatbook.Sync_Interop.crypto import unwrap_recovery_bundle
@@ -16,6 +18,7 @@ if TYPE_CHECKING:
     from tldw_chatbook.Notes.notes_organization_repository import (
         NotesOrganizationRepository,
     )
+    from tldw_chatbook.Notes.notes_replica_repository import NotesReplicaRepository
     from tldw_chatbook.tldw_api import SyncV2Envelope
 
 
@@ -29,11 +32,13 @@ class SyncRestoreService:
         local_store: Any,
         dataset_keys: dict[str, bytes] | None = None,
         notes_organization_repository: NotesOrganizationRepository | None = None,
+        notes_replica_repository: NotesReplicaRepository | None = None,
     ) -> None:
         self.server_service = server_service
         self.local_store = local_store
         self.dataset_keys = dataset_keys if dataset_keys is not None else {}
         self.notes_organization_repository = notes_organization_repository
+        self.notes_replica_repository = notes_replica_repository
 
     async def fetch_manifest(
         self,
@@ -69,6 +74,7 @@ class SyncRestoreService:
         self,
         *,
         server_profile_id: str | None = None,
+        authenticated_principal_id: str | None = None,
         dataset_id: str,
         device_id: str,
         domains: list[str],
@@ -83,8 +89,29 @@ class SyncRestoreService:
         # Deferred import: avoid module-scope tldw_api schema import (task-285 phase 2).
         from tldw_chatbook.tldw_api import SyncV2Envelope
 
-        organization_only = bool(domains) and all(
-            domain in NOTES_ORGANIZATION_DOMAINS for domain in domains
+        selected_notes = "notes.note" in domains
+        if selected_notes and cursor is None:
+            # Omitting the cursor resumes the server's delivery watermark, which
+            # may already include a page the local owner has yet to commit.
+            cursor = "0"
+        notes_owner = self.notes_replica_repository if selected_notes else None
+        admission = nullcontext(True)
+        if selected_notes:
+            from tldw_chatbook.Backup_Recovery.activation import execution_scope
+
+            if notes_owner is None or notes_owner.scope != (
+                server_profile_id,
+                authenticated_principal_id,
+                dataset_id,
+            ):
+                raise ValueError("A matching authenticated Notes replica is required")
+            admission = execution_scope(
+                ("config", "runtime.sync_state", "db.chachanotes.primary"),
+                Path(notes_owner.db_path),
+            )
+        server_trusted_only = bool(domains) and all(
+            domain == "notes.note" or domain in NOTES_ORGANIZATION_DOMAINS
+            for domain in domains
         )
         if (
             self.notes_organization_repository is not None
@@ -94,64 +121,87 @@ class SyncRestoreService:
             raise ValueError(
                 "server_profile_id is required to restore Notes organization domains"
             )
-        key = None
-        if not organization_only:
-            key = await self._resolve_dataset_key(
-                dataset_id=dataset_id,
-                dataset_key=dataset_key,
-                recovery_secret=recovery_secret,
-                recovery_key_purpose=recovery_key_purpose,
-                recovery_device_id=recovery_device_id,
-                key_record_id=key_record_id,
+        with admission as allowed:
+            if not allowed:
+                raise PermissionError("Notes replica restore requires active storage")
+            key = None
+            if not server_trusted_only:
+                key = await self._resolve_dataset_key(
+                    dataset_id=dataset_id,
+                    dataset_key=dataset_key,
+                    recovery_secret=recovery_secret,
+                    recovery_key_purpose=recovery_key_purpose,
+                    recovery_device_id=recovery_device_id,
+                    key_record_id=key_record_id,
+                )
+            pulled = self._dump(
+                await self.server_service.pull_v2_envelopes(
+                    dataset_id=dataset_id,
+                    device_id=device_id,
+                    cursor=cursor,
+                    domains=domains,
+                    page_size=page_size,
+                    include_own_changes=True,
+                    **(
+                        {"expected_source": notes_owner.scope[:2]}
+                        if notes_owner is not None
+                        else {}
+                    ),
+                )
             )
-        pulled = self._dump(
-            await self.server_service.pull_v2_envelopes(
+            if selected_notes and notes_owner is not self.notes_replica_repository:
+                raise ValueError("The Notes replica changed during restore")
+            applier = SyncEnvelopeApplier(
+                notes_replica_repository=notes_owner,
                 dataset_id=dataset_id,
-                device_id=device_id,
-                cursor=cursor,
+                dataset_key=key,
+                local_store=self.local_store,
+                notes_organization_repository=self.notes_organization_repository,
+                notes_organization_server_profile_id=server_profile_id,
+            )
+            envelopes = [
+                SyncV2Envelope.model_validate(envelope)
+                for envelope in pulled.get("envelopes", [])
+            ]
+            validate_pulled_response_scope(
+                dataset_id=dataset_id,
+                response_dataset_id=pulled.get("dataset_id"),
+                envelopes=envelopes,
                 domains=domains,
-                page_size=page_size,
-                include_own_changes=True,
             )
-        )
-        applier = SyncEnvelopeApplier(
-            dataset_key=key,
-            local_store=self.local_store,
-            notes_organization_repository=self.notes_organization_repository,
-            notes_organization_server_profile_id=server_profile_id,
-        )
-        envelopes = [
-            SyncV2Envelope.model_validate(envelope)
-            for envelope in pulled.get("envelopes", [])
-        ]
-        validate_pulled_response_scope(
-            dataset_id=dataset_id,
-            response_dataset_id=pulled.get("dataset_id"),
-            envelopes=envelopes,
-            domains=domains,
-        )
-        validate_pull_pagination_state(
-            has_more=pulled.get("has_more", False),
-            next_cursor=pulled.get("next_cursor"),
-            envelope_count=len(envelopes),
-        )
-        results = [applier.apply(envelope) for envelope in envelopes]
-        return {
-            "dataset_id": dataset_id,
-            "domains": list(domains),
-            "applied": sum(
-                1 for result in results if result.get("status") == "applied"
-            ),
-            "rejected": self._rejected_results(envelopes, results),
-            "conflicts": [
-                result["conflict"]
-                for result in results
-                if result.get("status") == "conflict" and "conflict" in result
-            ],
-            "next_cursor": pulled.get("next_cursor"),
-            "has_more": bool(pulled.get("has_more", False)),
-            "results": results,
-        }
+            if not selected_notes and any(
+                env.domain == "notes.note" for env in envelopes
+            ):
+                raise ValueError("An explicit canonical Notes selection is required")
+            validate_pull_pagination_state(
+                has_more=pulled.get("has_more", False),
+                next_cursor=pulled.get("next_cursor"),
+                envelope_count=len(envelopes),
+            )
+            results = []
+            blocked = False
+            for envelope in envelopes:
+                result = applier.apply(envelope)
+                results.append(result)
+                if selected_notes and result["status"] in {"conflict", "rejected"}:
+                    blocked = True
+                    break
+            return {
+                "dataset_id": dataset_id,
+                "domains": list(domains),
+                "applied": sum(
+                    1 for result in results if result.get("status") == "applied"
+                ),
+                "rejected": self._rejected_results(envelopes, results),
+                "conflicts": [
+                    result["conflict"]
+                    for result in results
+                    if result.get("status") == "conflict" and "conflict" in result
+                ],
+                "next_cursor": cursor if blocked else pulled.get("next_cursor"),
+                "has_more": not blocked and bool(pulled.get("has_more", False)),
+                "results": results,
+            }
 
     async def _resolve_dataset_key(
         self,
@@ -234,7 +284,7 @@ class SyncRestoreService:
         results: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
         rejected = []
-        for envelope, result in zip(envelopes, results):
+        for envelope, result in zip(envelopes, results, strict=False):
             if result.get("status") != "rejected":
                 continue
             rejected.append(

@@ -675,6 +675,7 @@ from ...Widgets.Console.console_composer_menu_modal import (
     ACTION_GENERATE_CAPTION,
     ACTION_GENERATE_IMAGE,
     ACTION_ATTACH_CONTEXT,
+    ACTION_ATTACH_ORIGINAL,
     ACTION_IMPERSONATE,
     ACTION_BUDDY,
     ACTION_IMPROVE_CURRENT_DRAFT,
@@ -9889,10 +9890,12 @@ class ChatScreen(BaseAppScreen):
             return "none"
         if not pendings:
             return "none"
+        from tldw_chatbook.Chat.attachment_metadata import is_raster_image
+
         for attachment in pendings:
             mime = str(getattr(attachment, "mime_type", "") or "").lower()
             file_type = str(getattr(attachment, "file_type", "") or "").lower()
-            if mime.startswith("image/") or file_type == "image":
+            if file_type == "image" or is_raster_image(mime):
                 return "image"
         return "other"
 
@@ -9926,12 +9929,11 @@ class ChatScreen(BaseAppScreen):
         if action_id == ACTION_UNDO_PROMPT_IMPROVEMENT:
             self._undo_console_prompt_improvement()
             return
-        # Attach and Save Chatbook moved out of the width-bounded action row
-        # into this menu. Both route to the SAME handlers their buttons used,
-        # so the menu is a second entry point rather than a second
-        # implementation -- including Save Chatbook's temporary-chat block,
-        # which `build_composer_menu_entries` already applied by disabling
-        # the row before it could be chosen.
+        # Both attachment actions share the picker; only the original-file
+        # action requests durable custody of a selected document.
+        if action_id == ACTION_ATTACH_ORIGINAL:
+            self.run_worker(self._handle_console_attach_context(as_file=True), exclusive=False)
+            return
         if action_id == ACTION_ATTACH_CONTEXT:
             self.run_worker(self._handle_console_attach_context(), exclusive=False)
             return
@@ -18159,12 +18161,9 @@ class ChatScreen(BaseAppScreen):
     # -- PR3a-2 Task 4 (task-15664): the survivor tick ---------------------
 
     def _console_pending_image_attachment(self):
-        """Return a staged image attachment, if any staged item qualifies.
+        """Prefer a staged image for the vision gate, then an ordinary file for a file-only send."""
+        from tldw_chatbook.Chat.attachment_core import first_pending_attachment
 
-        Scans the whole staged list (not just the first item) so a
-        multi-attachment session still gates vision-capability/blocked-send
-        checks correctly when the qualifying image isn't staged first.
-        """
         store = self._console_chat_store
         if store is None or store.active_session_id is None:
             return None
@@ -18172,21 +18171,14 @@ class ChatScreen(BaseAppScreen):
             pendings = store.pending_attachments(store.active_session_id)
         except KeyError:
             return None
-        for pending in pendings:
-            if (
-                pending is not None
-                and pending.insert_mode == "attachment"
-                and pending.file_type == "image"
-                and pending.data is not None
-            ):
-                return pending
-        return None
+        return first_pending_attachment(pendings)
 
     def _console_attachment_blocked_reason(self) -> str:
         """Return blocked-send copy when a staged image can't reach the model."""
         from tldw_chatbook.Chat.attachment_core import vision_block_reason
 
-        if self._console_pending_image_attachment() is None:
+        pending = self._console_pending_image_attachment()
+        if pending is None or pending.file_type != "image":
             return ""
         effective_settings, _readiness = self._active_console_settings_readiness()
         return (
@@ -19652,7 +19644,7 @@ class ChatScreen(BaseAppScreen):
     # menu's "Attach file" entry, which routes via ComposerMenuAction).
 
     async def _handle_console_attach_context(
-        self, event: Button.Pressed | None = None
+        self, event: Button.Pressed | None = None, *, as_file: bool = False,
     ) -> None:
         """Open the native Console file picker and stage the selected attachment.
 
@@ -19702,7 +19694,7 @@ class ChatScreen(BaseAppScreen):
         def on_file_selected(file_path: Optional[Path]) -> None:
             if file_path:
                 self.run_worker(
-                    self._process_console_attachment(str(file_path)),
+                    self._process_console_attachment(str(file_path), as_file=as_file),
                     exclusive=True,
                     group="console-attachment",
                 )
@@ -19802,13 +19794,13 @@ class ChatScreen(BaseAppScreen):
         self.app_instance.notify(f"{escape_markup(attachment.display_name)} attached")
         self._sync_console_control_bar()
 
-    async def _process_console_attachment(self, file_path: str) -> None:
+    async def _process_console_attachment(self, file_path: str, *, as_file: bool = False) -> None:
         """Process a picked file and route it into the native Console composer."""
         from tldw_chatbook.Chat.attachment_core import process_attachment_path
 
         try:
             attachment = await asyncio.to_thread(
-                lambda: asyncio.run(process_attachment_path(file_path))
+                lambda: asyncio.run(process_attachment_path(file_path, as_file=as_file))
             )
         except Exception as exc:
             logger.error(f"Console attachment processing failed for {file_path}: {exc}")
@@ -23008,13 +23000,9 @@ class ChatScreen(BaseAppScreen):
         # Reconciliation invokes this resume body again when ready. Publishing
         # hooks before that handoff duplicated the read/repaint and could enter
         # synchronous config admission while FULL's native read was pending.
-        self.call_after_refresh(
-            lambda: self.run_worker(
-                self._refresh_console_hooks,
-                group="console-hook-refresh",
-                exclusive=True,
-            )
-        )
+        from ..Console_Modules.view_workers import schedule_resume_workers
+
+        schedule_resume_workers(self)
         run_controls.schedule_emergency_stop_refresh(self)  # TASK-33620.1
         # task-17652: a Settings change to the status-row position must land
         # on this cached screen without a recompose.

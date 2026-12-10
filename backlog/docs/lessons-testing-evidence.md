@@ -38,6 +38,10 @@
 
 **What to do.** When a claim names a control ("button X now does Y"), pin the control: mount the screen or modal and assert the control's own state and what pressing it does. A pin on a function behind it proves only that function. Before writing the claim, list every gate between the control and the code you changed (enable/disable logic, refusal copy, the action handler) and check each reads the same rule.
 
+## Two installed databases carried version 92 and needed different migrations (TASK-45782, 2026-12-10)
+
+The December 2 client opened a populated dev database and stamped version 97 while leaving the Notes replica receipts table absent. Dev opened a checkpoint version 92 that lacked its Console preferences table. A fixture made by rewriting a version number can reproduce neither installation. Take populated files from both original constructors, then test native open and a detached restore, including preserved edits and receipts. Exercise the real cross-opened files to check that rejection leaves them recoverable. [Historical fixtures and assertions](../../Tests/DB/test_chachanotes_history_convergence.py) · [Restore cases](../../Tests/Backup_Recovery/test_chachanotes_history_restore.py)
+
 ## A new file in the profile passed every PR check and the census guard; only the two-profile capture roundtrip saw it (TASK-45610, 2026-12-10)
 
 **Incident.** #4000 (61c16c1bed) made speech-history edits hold an empty portalocker file, `tldw_chatbook_audio_history.json.lock`, beside the history in the profile's data folder. It added producer census rows for the new `open` (`unsupported | files`), and `Tests/Architecture/test_backup_owner_inventory.py` passed, because that test only checks that each producer symbol has a reviewed row. No owner's `discover()` claimed the file, so every capture of a profile that had edited its speech history came back incomplete with `unsupported_owner`. Nothing on the PR ran a whole-profile capture. The 12-09 nightly's `test_complete_roundtrip.py` (run 48270950218) was the first to fail, two days later. The fix then swapped `audio.history`'s adapter class, which `later_rollback._CREATED_OWNER_CLASSES` pins by exact type; the review caught that, and `test_created_owner_classes_name_the_installed_adapters` now fails in seconds on the next such swap.
@@ -27578,6 +27582,15 @@ original test went RED with its exact CI message, 2 of 2 runs each, and GREEN
 ## A required lane has exact consumers beyond its workflow
 
 **Incident (TASK-36423, 2026-10-24).** The approved project-index lane was added to the required aggregate, but the old-head hosted Fast Lane failed five tests: exact workflow job/verdict expectations omitted it, current ADR103 runner counts stayed at nineteen instead of twenty, and the statement test indexed past its word table at twenty-one with perf-guard. The original hosted log and targeted RED/GREEN are retained in semantic/integration-fix-evidence. Update every exact workflow consumer and current count statement when adding a lane; preserve dated historical counts and support numeric counts beyond a fixed word table. A green focused new-lane contract alone does not qualify those other consumers.
+
+## Restore the whole archive when multiple owners share one database
+
+**ChaChaNotes archive qualification (TASK-45782, 2026-12-10).** Both historical
+primary database fixtures upgraded cleanly in isolation. Restoring a complete
+profile still failed because the archive had four semantic readers of the same
+physical database. Each reader tried to migrate its own historical copy. Run
+the complete archive through ordinary destination resolution and isolated
+publication, and check every shared owner's destination and the restored rows.
 
 ## Use forward slashes in Windows PYTEST_ADDOPTS paths
 

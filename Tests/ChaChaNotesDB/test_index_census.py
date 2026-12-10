@@ -109,6 +109,11 @@ class IndexPin(NamedTuple):
 #: it only as part of a deliberate schema change, in the same commit as the
 #: migration that adds, drops, renames, or reshapes an index. Sorted by name.
 EXPECTED_CHACHANOTES_INDEXES: dict[str, IndexPin] = {
+    "chat_sync_intents_object": IndexPin("chat_sync_intents", False, ("domain","object_id","intent_id")),
+    "chat_sync_undo_message": IndexPin("chat_sync_undo_items", False, ("message_id","tombstone_version")),
+    "chat_sync_review_conversation": IndexPin("chat_sync_review_holds", False, ("conversation_id","server_cursor")),
+    "idx_note_sync_purge_batch": IndexPin("note_sync_purge_items", False, ("scope_id","purge_id","object_id")),
+    "idx_note_sync_purge_local_id": IndexPin("note_sync_purge_items", False, ("local_note_id",)),
     "idx_machine_followup_receipts_conversation": IndexPin(
         "console_machine_followup_receipts", False, ("conversation_id",)
     ),

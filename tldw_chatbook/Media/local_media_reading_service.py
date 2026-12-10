@@ -983,7 +983,9 @@ class LocalMediaReadingService:
                 "content_type": None,
             }
         source_kind, payload = source
-        if source_kind == "file_path":
+        if source_kind == "managed_original":
+            size, content_type = payload.size_bytes, payload.content_type
+        elif source_kind == "file_path":
             path = payload
             size = path.stat().st_size
             content_type = (
@@ -1011,7 +1013,13 @@ class LocalMediaReadingService:
                 f"Local media file is unavailable for media item: {media_id}"
             )
         source_kind, payload = source
-        if source_kind == "file_path":
+        if source_kind == "managed_original":
+            from tldw_chatbook.Media.managed_originals import open_original
+
+            filename, content_type = payload.filename, payload.content_type
+            with open_original(self.media_db, payload) as handle:
+                content = handle.read()
+        elif source_kind == "file_path":
             path = payload
             content = path.read_bytes()
             filename = path.name or f"media_{media_id}"
@@ -1109,10 +1117,13 @@ class LocalMediaReadingService:
                 )
                 continue
             resolved_path = path.resolve()
-            content = resolved_path.read_text(encoding="utf-8", errors="replace")
+            from tldw_chatbook.Media.managed_originals import quick_import_text
+
+            content = quick_import_text(resolved_path, supplied_content)
             file_title = title or resolved_path.stem or resolved_path.name
             media_id, media_uuid, message = db.add_media_with_keywords(
                 url=resolved_path.as_uri(),
+                selected_original=resolved_path,
                 title=file_title,
                 media_type=normalized_media_type,
                 content=content,
@@ -5442,25 +5453,9 @@ class LocalMediaReadingService:
         *,
         file_type: str = "original",
     ) -> tuple[str, Any] | None:
-        normalized_file_type = str(file_type or "original").strip().lower()
-        if normalized_file_type not in {"original", "content", "text"}:
-            return None
-        url = str(row.get("url") or "").strip()
-        path: Path | None = None
-        if url.startswith("file://"):
-            try:
-                parsed = urlparse(url)
-                path = Path(unquote(parsed.path))
-            except Exception:
-                path = None
-        elif url and not url.startswith(("http://", "https://", "local://")):
-            path = Path(url)
-        if path is not None and path.exists() and path.is_file():
-            return ("file_path", path)
-        content = row.get("content")
-        if content not in (None, ""):
-            return ("stored_content", str(content).encode("utf-8"))
-        return None
+        from tldw_chatbook.Media.managed_originals import resolve_reader_source
+
+        return resolve_reader_source(self.media_db, row, file_type)
 
     @staticmethod
     def _safe_local_media_filename(row: Mapping[str, Any]) -> str:

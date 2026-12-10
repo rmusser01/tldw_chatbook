@@ -97,6 +97,7 @@ from tldw_chatbook.Local_Ingestion.ingest_parse_worker import (
 from tldw_chatbook.Local_Ingestion.local_file_ingestion import (
     classify_ingest_source,
     persist_parsed_media,
+    selected_original_for_job,
 )
 from tldw_chatbook.Local_Ingestion.stt_batch_routing import (
     PARAKEET_V2_MODEL,
@@ -4943,25 +4944,24 @@ class LibraryIngestQueueMixin:
                 job, payload = claim
                 try:
                     generic_options = (job.ingest_options or {}).get("generic", {})
+                    if not isinstance(generic_options, dict):
+                        generic_options = {}
                     overwrite_existing = bool(
                         generic_options.get(
                             "overwrite_existing",
                             generic_option_default("overwrite_existing", False),
                         )
-                        if isinstance(generic_options, dict)
-                        else generic_option_default("overwrite_existing", False)
                     )
                     generate_embeddings = bool(
                         generic_options.get(
                             "generate_embeddings",
                             generic_option_default("generate_embeddings", True),
                         )
-                        if isinstance(generic_options, dict)
-                        else generic_option_default("generate_embeddings", True)
                     )
                     media_id, _media_uuid, _message = persist_parsed_media(
                         payload,
                         media_db,
+                        selected_original=selected_original_for_job(job.origin, job.source_path),
                         overwrite_existing=overwrite_existing,
                         generate_embeddings=generate_embeddings,
                     )

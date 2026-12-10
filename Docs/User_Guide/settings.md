@@ -287,8 +287,13 @@ details. **Where changes happen** explains which destination owns each change.
 | Button | What it does |
 |---|---|
 | **Switch Source / Server** | Opens **Switch Runtime Source** with the server URL, masked API token, and connection and activation controls. **Set up manual sync (server can read synced data)** starts unchecked. Check it in the Default workspace to enroll with a compatible server when you choose **Activate Server**. Setup sends no Notes or Chat content. |
-| **Preview manual sync** | Shows the local enrollment and pending outgoing changes. It requires an active server and an enrolled sync profile. |
-| **Run manual sync** | Applies changes after confirmation on supported profiles. Profiles enrolled through this dialog support Preview. Compatible servers also offer **Prepare Notes organization** for enrollment and adoption review. |
+| **Preview manual sync** | Shows how many Database Notes are on this device, how many are in Trash and how many changes are waiting. The preview works from local storage. |
+| **Enable Notes sync** | Checks the selected home and links this device’s Database Notes to the account’s personal library. Choose it on each device you want to sync. |
+| **Sync Notes now** | Sends pending Database Notes and receives new server changes after confirmation. Run it again if Settings reports more work. |
+| **Prepare Notes organization** | Sets up the separate folder and keyword sync workflow on compatible homes and opens adoption review when needed. |
+| **Run manual sync** | Applies the enrolled changes on other supported profiles after confirmation. |
+
+Use **Local → Library → Notes** to create or edit Database Notes on this device. Switch back to the enrolled Server to run **Sync Notes now**. If Settings reports that the home’s deletion ledger is unavailable, its operator must recover that ledger before sync can resume. [Database Notes on a home server](library/notes.md#sync-database-notes-with-a-home-server)
 
 ### Core — Providers & Models
 

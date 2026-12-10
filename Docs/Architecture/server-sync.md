@@ -47,12 +47,41 @@ Notes organization retry identity can guide verification of an existing
 profile. Settings records its encryption policy only after the server confirms
 the same device and dataset.
 
-Enrollment registers only device and dataset metadata. **Preview manual sync**
-reads the local profile and pending outbox counts without contacting the
-server. **Run manual sync** remains unavailable for these enrollment-only
-profiles pending a compatible Notes and Chat transport and local apply path.
-When the server supports the complete Notes organization contract, Settings
-offers **Prepare Notes organization** for the separate bootstrap and adoption flow.
+General enrollment reserves the account’s default personal home with an empty set of content domains. Each product selection is explicit. Adding a selection preserves the products already enabled for this installation. The operator can provision the independent deletion ledger on the reserved home before the first device selects Notes. [Profile enrollment](../../tldw_chatbook/Sync_Interop/manual_database_notes.py) · [Integration decision](../../backlog/decisions/376-converge-native-sync-schema-histories.md)
+
+In Settings, **Preview manual sync** counts active Database Notes, Trash and pending Notes changes on this device without contacting the home. **Enable Notes sync** verifies the selected account’s shared personal dataset, native Notes owner and deletion service, then saves the Notes selection. **Sync Notes now** runs the first link or resumes the last checkpoint. Local Library edits from this installation join the next manual run. [Settings control](../../tldw_chatbook/Sync_Interop/manual_sync_control.py)
+
+Each device enrolls with the same home and enables Notes separately. Settings binds its confirmation to the selected account, workspace and physical database. A blocked run shows its reason and keeps pending work. Chat retains its own enrollment state. **Prepare Notes organization** separately negotiates folders, keywords and their links on compatible homes.
+
+### Personal Chat conversations and messages
+
+Each Chatbook in the Default workspace can choose **Enable Chat sync** in Settings after enrolling with its home. **Sync Chat now** sends and receives saved conversations and messages. Chatbook can reopen a server conversation and continue its selected branch. The server's native Chat history can read and continue a conversation created in Chatbook. Plain message text, speaker, timestamps and parent message IDs travel with the message. Settings verifies that the server can capture its existing library before enabling the selection. [Settings exchange](../../tldw_chatbook/Sync_Interop/manual_chat.py) · [Paired qualification](../../Tests/Sync_Interop/test_settings_chat_companion.py)
+
+ChaChaNotes stores committed local changes, incoming receipts and pending Undo choices. Once a device sends a change, a retry uses the same request. Receipt verification detects a home whose sync journal was restored behind a previously accepted Chat change. Server recovery assumes its Chat database and sync journal are restored together. An ordinary Console Delete stays local while its Undo receipt is open. Undo restores that subtree and closing the receipt publishes the deletion. A duplicate ID, an in-place rewrite of an immutable message, or content that requires another portable owner can pause the affected chat. This includes attachments on a text-only selection, Canvas documents and named assistant or workspace references. Settings reports the hold and keeps independent chats moving. [Product owner](../../tldw_chatbook/Sync_Interop/chat_replica.py) · [Portability checks](../../tldw_chatbook/Sync_Interop/chat_capture.py)
+
+### Chat attachments and Library Media files
+
+**Include Chat attachments** opts this installation into version 2 of `chat.message`. **Sync Chat now** exchanges named files and images in message order. Both peers verify the file length and SHA-256 before the message and its receipt commit. An attachment-only message keeps its parent and opens with its original bytes. The Console's **Attach original file** action keeps the original. Inserting a document's text into a prompt keeps the extracted text. Existing text-only selections continue to exchange supported messages. [Chat attachment owner](../../tldw_chatbook/Sync_Interop/chat_attachments.py) · [Two-product qualification](../../Tests/Sync_Interop/test_settings_binary_companion.py)
+
+**Enable Media file sync** selects the installed Media database independently. **Sync Media files now** exchanges a managed original with its Library record. Chatbook acquires user-selected files during import. The home can acquire a native upload when it retains the original. A later replacement keeps the record ID, and another Chatbook can reopen its local copy offline. A legacy path or URL records provenance only. Affected items appear as missing originals until their owner supplies the file. The transfer uses bounded chunks, checks partial files before resuming, and verifies the complete digest before exposing the file. [Library owner](../../tldw_chatbook/Media/managed_originals.py) · [Media exchange](../../tldw_chatbook/Sync_Interop/media_originals.py) · [File ownership decision](../../backlog/decisions/378-native-chat-attachments-and-managed-media-originals.md)
+
+### First link for populated Database Notes libraries
+
+`ServerSyncService.run_notes_first_link` takes the attached `NotesPublication` for the local product database. A caller can set `max_pages=1`, release its handles, then call the service again with the same enrollment. The result includes the current phase, initial server frontier, applied cursor and any reason the run is held. A private same-ID comparison is available through `review_notes_first_link_collision`. Pass the displayed review ID, frontier and choice to commit it. [Service](../../tldw_chatbook/Sync_Interop/server_sync_service.py) · [Companion examples](../../Tests/Sync_Interop/test_notes_first_link_run_companion.py)
+
+The v94 owner transaction records the local inventory position and edits made during the scan. The engine captures pre-enrollment server rows, pins the Notes journal frontier, applies it, then publishes eligible local-only Notes. A final inventory pass and replay include server edits made after the first frontier. Completion checks the counts of materialized Notes and Trash against the local product witnesses. A revoked device, a changed owner or a home awaiting deletion-ledger recovery stops the run. Edits from a process that cannot prove the enrolled credential stay local and place the affected row under review. [Checkpoint owner](../../tldw_chatbook/Notes/notes_first_link_store.py) · [Remote reader](../../tldw_chatbook/Sync_Interop/notes_first_link_remote.py)
+
+Server Trash with retained content can restore into a new Chatbook. A previously unlinked Note already in local Trash stays there for review. Restoring it locally makes its current contents eligible for the next page.
+
+If another device claims the same ID during upload, the home records the refused request in its conflict list. First link verifies that exact refusal and the accepted object history before offering the two copies for review. **Keep both** gives the local revisions a fresh wire identity. The home keeps the original refusal in its conflict list for its separate resolution workflow. [Collision review](../../tldw_chatbook/Notes/notes_collision_review.py)
+
+### Permanent deletion for enrolled Database Notes
+
+Library → Notes → Recently deleted requests a private preview of the selected Note from its home. The dialog includes the account, the enrolled devices, active and unsent copies, and the home's actual backup-retention statement. Confirming stores one decision in ChaChaNotes v95. A retry uses the same request key. The immutable deletion decision lives in the independently provisioned home ledger. The home reserves the original Note identity permanently. [Purge coordinator](../../tldw_chatbook/Sync_Interop/notes_purge_sync.py) · [User-facing progress](../../tldw_chatbook/Library/notes_purge_status.py)
+
+Chatbook polls for deletions while running and checks for them before first-link content replay. An offline device keeps its last view until it reconnects. It then installs each deletion in the product owner, retires unpublished edits and cleans the local file-sync and search projections before acknowledging. A restored source reconciles the authenticated deletion feed before showing recovered Notes. A home restored to a point before an acknowledgement can ask the same device to acknowledge its saved receipt again. Trash shows each deletion's per-device progress. Its earlier and newer controls use the sequence on a saved receipt, which is available offline for the verified library. [Owner and receipts](../../tldw_chatbook/Notes/notes_purge_store.py) · [Restore admission](../../tldw_chatbook/Notes/notes_purge_restore.py) · [Companion verification](../../Tests/Sync_Interop/test_notes_delete_forever_companion.py)
+
+The search service checks Notes returned from its cache, vector index and full-text queries against the product owner's restore state. Replacing a live database with an older SQLite snapshot therefore hides recovered Notes even if a cached search still contains their text. Other source types can still appear in the same search. [Search admission test](../../Tests/RAG_Search/test_notes_purge_admission.py)
 
 ### Approved Canvas extension, not yet activated
 

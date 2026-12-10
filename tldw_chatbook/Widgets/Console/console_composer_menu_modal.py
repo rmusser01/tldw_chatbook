@@ -40,6 +40,7 @@ ACTION_BUDDY = "buddy"
 #: `@on(Button.Pressed, "#console-<id>")` handlers stay the one
 #: implementation and the menu just becomes a second way in.
 ACTION_ATTACH_CONTEXT = "attach-context"
+ACTION_ATTACH_ORIGINAL = "attach-original"
 #: TASK-35160 follow-up: the status line's Library policy readout moved
 #: here; the entry opens the same two-axis policy editor the line's
 #: segment click used to open.
@@ -160,7 +161,12 @@ def build_composer_menu_entries(
             # actions, so two names, one word apart.
             ACTION_ATTACH_CONTEXT,
             "Attach file",
-            "Attach a file to the draft",
+            "Attach an image or insert a document as editable text",
+        ),
+        ComposerMenuEntry(
+            ACTION_ATTACH_ORIGINAL,
+            "Attach original file",
+            "Keep the selected file and its name with this message",
         ),
         ComposerMenuEntry(
             ACTION_LIBRARY_ACCESS,

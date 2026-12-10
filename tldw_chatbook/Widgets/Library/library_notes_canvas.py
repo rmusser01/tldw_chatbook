@@ -1797,6 +1797,9 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             id=self.authority_id,
             markup=False,
         )
+        if self.mode in {"loading", "list"} and self.trash and self.trash.enrolled_server:
+            yield from self._compose_trash_opener()
+            return
         if self.mode == "loading":
             yield from self._compose_loading()
             return
@@ -1873,6 +1876,18 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
 
     def _authority_copy(self) -> str:
         """Describe Library storage, current status, and the next action."""
+        if (
+            self.mode in {"loading", "list"}
+            and self.trash
+            and self.trash.enrolled_server
+        ):
+            if self.trash.notice:
+                return self.trash.notice
+            if self.trash.loading:
+                return "Checking recently deleted Notes on the selected home…"
+            if self.trash.total or self.trash.deletion_status:
+                return "Selected home · Review recently deleted Database Notes here. Switch to Local to edit Notes."
+            return "Selected home · No recently deleted Database Notes. Switch to Local to edit Notes."
         prefix = self._authority_prefix()
         def line(*parts: str) -> str:
             """Join the non-empty clauses this state actually has."""
@@ -3154,12 +3169,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             yield from self._compose_trash_opener()
 
     def _compose_trash_opener(self) -> ComposeResult:
-        """Name the Trash under the tree, and only while it holds something.
-
-        task-32144: the delete receipt was the ONLY way back from a delete,
-        so dismissing it stranded the note. This row is the standing second
-        net; at zero it is absent rather than disabled -- an empty Trash has
-        nothing to say and a dead affordance is worse than none.
+        """Open recoverable Notes or a saved cross-device deletion receipt.
 
         Composed as the row list's LAST ROW, not as a sibling after it: the
         list is ``height: 1fr``, so a sibling docked to the foot of the pane
@@ -3168,17 +3178,17 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         Media Trash. Every path that has no row list yields it directly.
         """
         trash = self.trash
-        if trash is None or trash.total <= 0:
+        if trash is None or (not trash.total and not trash.deletion_status):
             return
         yield Button(
-            f"Recently deleted ({trash.total})",
+            f"Recently deleted ({trash.total})" if trash.total else "Cross-device deletion status",
             id="library-notes-trash-open",
             classes="library-canvas-action",
             compact=True,
         )
 
     def _compose_trash(self) -> ComposeResult:
-        """Render the soft-deleted notes, each with Restore and Delete forever.
+        """Render local Trash controls or the enrolled home's permanent-deletion action.
 
         Restore commits through the same ``_undo_library_note_delete`` seam
         the receipt's Undo uses, so the row returns to its folder (or
@@ -3200,8 +3210,12 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             markup=False,
         )
         yield Static(
-            "Deleted notes stay here until you restore them. Restore puts a "
-            "note back; Delete forever removes it for good.",
+            (
+                "Delete forever removes the Note from every enrolled device. Switch to Local to restore a Note."
+                if trash.enrolled_server
+                else "Deleted notes stay here until you restore them. Restore puts a "
+                "note back; Delete forever removes it for good."
+            ),
             id="library-notes-trash-purpose",
             markup=False,
         )
@@ -3219,6 +3233,43 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 classes="library-disabled-reason",
                 markup=False,
             )
+        if trash.deletion_status:
+            yield Static(
+                trash.deletion_status,
+                id="library-notes-deletion-status",
+                classes="status-label",
+                markup=False,
+            )
+        if (
+            trash.older_deletion_sequence is not None
+            or trash.selected_deletion_sequence is not None
+        ):
+            with Horizontal(classes="ds-toolbar h-2"):
+                links = (
+                    (
+                        "Earlier deletion",
+                        "older",
+                        trash.older_deletion_sequence is not None,
+                    ),
+                    (
+                        "Newer deletion",
+                        "newer",
+                        trash.newer_deletion_sequence is not None,
+                    ),
+                    (
+                        "Latest deletion",
+                        "latest",
+                        trash.selected_deletion_sequence is not None,
+                    ),
+                )
+                for label, direction, available in links:
+                    if available:
+                        yield Button(
+                            label,
+                            id=f"library-notes-deletion-{direction}",
+                            classes="library-canvas-action library-notes-deletion-navigation",
+                            compact=True,
+                        )
         if trash.failed:
             yield from self._compose_trash_failure()
         if not trash.rows and trash.loading:
@@ -3266,18 +3317,17 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                         classes="library-notes-trash-row-copy",
                         markup=False,
                     )
-                    button = Button(
-                        "Restore",
-                        id=f"library-notes-trash-restore-{index}",
-                        classes=(
-                            "library-canvas-action library-notes-trash-restore"
-                        ),
-                        compact=True,
-                    )
-                    button.note_id = row.note_id
-                    button.note_title = row.title
-                    button.note_version = row.version
-                    yield button
+                    if not trash.enrolled_server:
+                        button = Button(
+                            "Restore",
+                            id=f"library-notes-trash-restore-{index}",
+                            classes="library-canvas-action library-notes-trash-restore",
+                            compact=True,
+                        )
+                        button.note_id = row.note_id
+                        button.note_title = row.title
+                        button.note_version = row.version
+                        yield button
                     purge = Button(
                         "Delete forever",
                         id=f"library-notes-trash-delete-{index}",
@@ -3287,9 +3337,10 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                         ),
                         compact=True,
                     )
-                    # One Tab stop per row (the docstring above); ``x`` is
-                    # its key, gated to the focused row's Restore.
-                    purge.can_focus = False
+                    # In Server mode this is the row's only action.
+                    purge.can_focus = trash.enrolled_server
+                    if trash.enrolled_server:
+                        purge.display = True
                     # The danger class's muted ink, not its 4-cell gap: the
                     # one-cell margin is ``.library-notes-trash-delete``'s
                     # (``features/_library_panels.tcss``).
@@ -3305,7 +3356,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
 
     @on(Click, ".library-notes-trash-row-copy")
     def _trash_title_click_focuses_its_row(self, event: Click) -> None:
-        """A click on a Trash row's title or age focuses that row's Restore.
+        """A click on a Trash row's title or age focuses the row's available action.
 
         TASK-34000.29 (review R0, I-2): Delete forever shows on the focused
         row only, so the mouse reaches it in two clicks -- the title, then
@@ -3318,11 +3369,13 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         row = event.widget.parent if event.widget is not None else None
         if row is None:
             return
-        restore = next(iter(row.query(".library-notes-trash-restore")), None)
-        if restore is None:
+        row_action = next(
+            (action for action in row.query(Button) if action.can_focus), None
+        )
+        if row_action is None:
             return
         event.stop()
-        restore.focus()
+        row_action.focus()
 
     def _compose_trash_failure(self) -> ComposeResult:
         """One failure line and a Retry (review R1 N-2, ruling T8-i).

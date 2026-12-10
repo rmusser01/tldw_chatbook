@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 import os
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
 from functools import partial, wraps
+import json
 from pathlib import Path
 from threading import get_ident
-from typing import TYPE_CHECKING, Any, Mapping, Optional, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Mapping, Optional, Protocol
 
 from tldw_chatbook.Backup_Recovery.runtime_producer_lifetime import (
     ProducerLifetime,
@@ -46,6 +48,13 @@ def _bootstrap_attention_safe_blockers(blockers: tuple[str, ...]) -> bool:
 
 
 if TYPE_CHECKING:
+    from ..DB.ChaChaNotes_DB import CharactersRAGDB
+    from ..DB.Client_Media_DB_v2 import MediaDatabase
+    from ..Notes.notes_publication import NotesPublication
+    from ..Notes.notes_replica_repository import NotesReplicaRepository
+    from .notes_first_link import NotesFirstLinkResult
+    from .notes_first_link_inventory import NotesInventoryAssessment
+    from .notes_purge_sync import NotesPurgeOffer
     from ..tldw_api import ClientChangesPayload, SyncV2Envelope
 
 
@@ -165,6 +174,8 @@ class ServerSyncService:
         state_repository: Any | None = None,
     ) -> None:
         self._producer_lifetime = ProducerLifetime()
+        self.manual_notes_scope_is_current: Callable[[CharactersRAGDB, str, str, str | None], bool] | None = None
+        self.manual_media_scope_is_current: Callable[[MediaDatabase, str, str, str | None], bool] | None = None
         self.client = client
         self.client_provider = client_provider
         self.policy_enforcer = policy_enforcer
@@ -328,7 +339,7 @@ class ServerSyncService:
             raise ValueError("Sync state repository is required")
         if not server_profile_id or not display_name:
             raise ValueError("server_profile_id and display_name are required")
-        self._enforce("sync.v2.profile.bootstrap.server")
+        self._enforce("sync.v2.dry_run.server")
         persisted = self.state_repository.get_sync_v2_profile_state(
             server_profile_id=server_profile_id,
             authenticated_principal_id=authenticated_principal_id,
@@ -360,23 +371,33 @@ class ServerSyncService:
             ):
                 self._validate_notes_organization_dataset(dataset)
                 self._persist_notes_organization_profile(
-                    response,
-                    server_profile_id=server_profile_id,
-                    authenticated_principal_id=authenticated_principal_id,
-                    workspace_scope=workspace_scope,
-                    bootstrap_identity=bootstrap_identity,
+                    response, persisted, bootstrap_identity,
                 )
                 return response
 
         requested = ["notes.note", "chat.conversation", *NOTES_ORGANIZATION_DOMAINS]
+        from .notes_purge_sync import enrollment_features
+
+        device = response.get("device") or {}
+        features = await asyncio.to_thread(
+            enrollment_features,
+            self.state_repository,
+            response.get("capabilities") or {},
+            server_profile_id,
+            authenticated_principal_id,
+            device_id,
+            create=not device.get("registered"),
+        )
         request = SyncV2ProfileBootstrapRequest(
             mode="offline_sync",
             device_id=device_id,
             device_name=display_name,
             client_profile_id=bootstrap_identity,
+            client_instance=features,
             requested_domains=requested,
             supported_adapter_versions={domain: [1] for domain in requested},
         )
+        self._enforce("sync.v2.dry_run.server")
         response = self._dump(await client.bootstrap_sync_v2_profile(request))
         self._validate_notes_organization_capability(response)
         dataset = response.get("dataset")
@@ -390,11 +411,7 @@ class ServerSyncService:
             raise ValueError("Notes organization bootstrap returned another device")
         self._validate_notes_organization_dataset(dataset)
         self._persist_notes_organization_profile(
-            response,
-            server_profile_id=server_profile_id,
-            authenticated_principal_id=authenticated_principal_id,
-            workspace_scope=workspace_scope,
-            bootstrap_identity=bootstrap_identity,
+            response, persisted, bootstrap_identity,
         )
         return response
 
@@ -462,6 +479,15 @@ class ServerSyncService:
         state_repository = self.state_repository
         if state_repository is None:
             raise ValueError("Sync state repository is required")
+        if (
+            persisted
+            and persisted.get("device_id")
+            and persisted["profile_mode"] == SyncV2ProfileMode.LOCAL_FIRST_SYNC.value
+        ):
+            identity = state_repository.update_notes_organization_profile(
+                persisted, bootstrap_identity=bootstrap_identity
+            )
+            return persisted, device_id, identity
         state = state_repository.set_sync_v2_profile_state(
             server_profile_id=server_profile_id,
             authenticated_principal_id=authenticated_principal_id,
@@ -494,37 +520,17 @@ class ServerSyncService:
     def _persist_notes_organization_profile(
         self,
         response: Mapping[str, Any],
-        *,
-        server_profile_id: str,
-        authenticated_principal_id: str | None,
-        workspace_scope: str | None,
-        bootstrap_identity: str | None,
+        enrollment: Mapping[str, Any],
+        bootstrap_identity: str,
     ) -> None:
         if self.state_repository is None:  # pragma: no cover - guarded by caller
             raise ValueError("Sync state repository is required")
-        state_repository = self.state_repository
         dataset = response["dataset"]
-        device = response.get("device") or {}
-        existing = state_repository.get_sync_v2_profile_state(
-            server_profile_id=server_profile_id,
-            authenticated_principal_id=authenticated_principal_id,
-            workspace_scope=workspace_scope,
-        )
-        metadata = dict(existing.get("dry_run_metadata") or {}) if existing else {}
-        if bootstrap_identity:
-            metadata["notes_organization_bootstrap_identity"] = bootstrap_identity
-        metadata["encryption_policy"] = dataset["encryption_policy"]
-        state_repository.set_sync_v2_profile_state(
-            server_profile_id=server_profile_id,
-            authenticated_principal_id=authenticated_principal_id,
-            workspace_scope=workspace_scope,
-            profile_mode=SyncV2ProfileMode.LOCAL_FIRST_SYNC.value,
-            device_id=device.get("device_id"),
-            dataset_id=dataset.get("dataset_id"),
-            dataset_cursors=(existing.get("dataset_cursors") if existing else {}),
-            capabilities=dict(response.get("capabilities") or {}),
-            dry_run_metadata=metadata,
-            last_error=None,
+        self.state_repository.update_notes_organization_profile(
+            enrollment,
+            bootstrap_identity=bootstrap_identity,
+            dataset=dataset,
+            capabilities=response.get("capabilities") or {},
         )
 
     @_sync_call
@@ -706,10 +712,19 @@ class ServerSyncService:
         sync_domains = self._select_advertised_domains(
             requested_domains, supported_domains
         )
-        if not sync_domains:
+        if not enrollment_only and not sync_domains:
             raise ValueError("Server does not advertise any requested Sync v2 domains.")
 
         if enrollment_only:
+            if not authenticated_principal_id or scope_type != "personal" or workspace_scope not in (None, "workspace-default"):
+                raise SyncV2EnrollmentError("Manual Sync setup requires the authenticated default personal home.")
+            flags = capabilities_record.get("compatibility_flags", {})
+            reservation = next((key for key in ("manual_profile_reservation_v1", "reading_bookmarks_v1")
+                                if flags.get(key) is True), None)
+            if reservation is None:
+                raise SyncV2EnrollmentError(
+                    "Upgrade the home server to prepare Manual Sync. It must support device setup before product selection."
+                )
             existing_device_id = self.state_repository.reserve_sync_v2_enrollment_device(
                 server_profile_id=server_profile_id,
                 authenticated_principal_id=authenticated_principal_id,
@@ -722,51 +737,70 @@ class ServerSyncService:
                     "The Sync v2 dataset changed during setup. Try again."
                 )
 
-        device = await client.register_sync_v2_device(
-            SyncV2DeviceRegisterRequest(
-                device_id=existing_device_id,
-                display_name=display_name,
-                client_type="chatbook",
-                client_version=client_version,
-                supported_domains=sync_domains,
-                capabilities={
-                    "dry_run": True,
-                    "protocol_version": "sync-v2-m1",
-                },
-            )
-        )
-        device_record = self._dump(device)
-        device_id = str(device_record["device_id"])
-        if enrollment_only and device_id != existing_device_id:
-            raise SyncV2EnrollmentError(
-                "Manual Sync is unavailable. The server registered a different device."
-            )
+        features = {}
+        if enrollment_only and "notes.note" in sync_domains:
+            from .notes_purge_sync import enrollment_features
 
-        dataset = await client.enroll_sync_v2_dataset(
-            SyncV2DatasetEnrollRequest(
-                dataset_id=existing_dataset_id,
-                device_id=device_id,
-                scope_type=scope_type,
-                workspace_id=None if enrollment_only else workspace_scope,
-                domains=sync_domains,
-                encryption_policy=encryption_policy,
-                metadata={"dry_run": True},
+            features = await asyncio.to_thread(
+                enrollment_features,
+                self.state_repository,
+                capabilities_record,
+                server_profile_id,
+                authenticated_principal_id,
+                existing_device_id,
+                create=not existing_dataset_id,
             )
-        )
-        dataset_record = self._dump(dataset)
-        dataset_id = str(dataset_record["dataset_id"])
+        if enrollment_only:
+            from .manual_database_notes import enroll_default_home
+
+            bound = (
+                self.client_provider.sync_client_for_principal(
+                    server_profile_id, authenticated_principal_id
+                )
+                if self.client_provider is not None
+                else nullcontext(client)
+            )
+            with bound as current:
+                if current is not client:
+                    raise SyncV2EnrollmentError(
+                        "The selected Manual Sync account changed."
+                    )
+                device_id = existing_device_id
+                dataset_id = await enroll_default_home(
+                    current, device_id, display_name, features, reservation=reservation,
+                )
+        else:
+            device = await client.register_sync_v2_device(
+                SyncV2DeviceRegisterRequest(
+                    device_id=existing_device_id,
+                    display_name=display_name,
+                    client_type="chatbook",
+                    client_version=client_version,
+                    supported_domains=sync_domains,
+                    capabilities={
+                        "dry_run": True,
+                        "protocol_version": "sync-v2-m1",
+                        **features,
+                    },
+                )
+            )
+            device_record = self._dump(device)
+            device_id = str(device_record["device_id"])
+            dataset = await client.enroll_sync_v2_dataset(
+                SyncV2DatasetEnrollRequest(
+                    dataset_id=existing_dataset_id,
+                    device_id=device_id,
+                    scope_type=scope_type,
+                    workspace_id=workspace_scope,
+                    domains=sync_domains,
+                    encryption_policy=encryption_policy,
+                    metadata={"dry_run": True},
+                )
+            )
+            dataset_record = self._dump(dataset)
+            dataset_id = str(dataset_record["dataset_id"])
 
         if enrollment_only:
-            if (
-                dataset_record.get("encryption_policy") != encryption_policy
-                or dataset_record.get("scope_type") != scope_type
-                or dataset_record.get("key_setup_required") is not False
-                or set(dataset_record.get("domains") or ()) != set(sync_domains)
-            ):
-                raise SyncV2EnrollmentError(
-                    "Manual Sync is unavailable. The server returned a dataset "
-                    "that does not match the approved enrollment."
-                )
             result = {
                 "dry_run": True,
                 "enrollment_only": True,
@@ -1066,6 +1100,361 @@ class ServerSyncService:
         )
 
     @_sync_call
+    async def assess_notes_first_link_inventory(
+        self,
+        *,
+        notes_replica_repository: NotesReplicaRepository,
+        device_id: str,
+        previous: NotesInventoryAssessment | None = None,
+        workspace_scope: str | None = None,
+        limit: int = 100,
+        max_pages: int = 1000,
+    ) -> NotesInventoryAssessment:
+        """Observe the enrolled server's aggregate inventory against the admitted local Notes owner."""
+        from .notes_first_link_inventory import assess_inventory
+
+        self._enforce("sync.v2.restore_manifest.observe.server")
+        read_enrollment, _ = self._notes_enrollment_source(
+            notes_replica_repository, workspace_scope
+        )
+        return await assess_inventory(
+            notes_replica_repository,
+            self.client_provider,
+            device_id=device_id,
+            read_enrollment=read_enrollment,
+            previous=previous,
+            workspace_scope=workspace_scope,
+            limit=limit,
+            max_pages=max_pages,
+        )
+
+    def _notes_enrollment_source(
+        self, owner: NotesReplicaRepository, workspace_scope: str | None
+    ) -> tuple[Callable[[], dict | None], tuple[int, int] | None]:
+        provider, state = self.client_provider, self.state_repository
+        path = getattr(state, "db_path", None)
+        file = Path(path) if path is not None and str(path) != ":memory:" else None
+
+        def generation() -> tuple[int, int] | None:
+            if file is None:
+                return None
+            stat = file.stat()
+            return stat.st_dev, stat.st_ino
+
+        try:
+            initial = generation()
+        except OSError:
+            return (lambda: None), None
+
+        def read_enrollment() -> dict | None:
+            if (
+                state is not self.state_repository
+                or provider is not self.client_provider
+            ):
+                return None
+            try:
+                if generation() != initial:
+                    return None
+            except OSError:
+                return None
+            read = getattr(state, "get_sync_v2_profile_state", None)
+            if not callable(read):
+                return None
+            from .manual_database_notes import native_notes_profile
+
+            return native_notes_profile(
+                read(
+                    server_profile_id=owner.scope[0],
+                    authenticated_principal_id=owner.scope[1],
+                    workspace_scope=workspace_scope,
+                )
+            )
+
+        return read_enrollment, initial
+
+    def _notes_first_link_authority(
+        self, publication: NotesPublication, workspace_scope: str | None
+    ) -> tuple[str, Callable[[], bool]]:
+        from .notes_first_link_inventory import _enrollment_revision
+
+        read, generation = self._notes_enrollment_source(
+            publication.replica, workspace_scope
+        )
+
+        def revision() -> str | None:
+            if (
+                self.client_provider is None
+                or publication.provider is not self.client_provider
+            ):
+                return None
+            return _enrollment_revision(
+                read(), publication.replica, publication.device_id, workspace_scope
+            )
+
+        selected = revision()
+        if selected is None:
+            raise PermissionError("Notes first-link enrollment is unavailable")
+
+        def admit() -> bool:
+            self._enforce("sync.v2.restore_manifest.observe.server")
+            self._enforce("sync.v2.restore.pull.server")
+            self._enforce("sync.v2.push.server")
+            return revision() == selected
+
+        # Workspace belongs to the binding even if two profile rows share the
+        # same timestamp. The Notes owner also pins server, account and device.
+        return json.dumps(
+            [workspace_scope, generation, selected], separators=(",", ":")
+        ), admit
+
+    def preview_manual_database_notes(
+        self,
+        db: CharactersRAGDB,
+        *,
+        server_profile_id: str,
+        authenticated_principal_id: str | None,
+        workspace_scope: str | None,
+    ) -> dict[str, Any]:
+        """Inspect native coverage and pending Notes locally for the displayed Settings scope."""
+        from .manual_database_notes import preview
+
+        return preview(
+            self,
+            db,
+            dict(
+                server_profile_id=server_profile_id,
+                authenticated_principal_id=authenticated_principal_id,
+                workspace_scope=workspace_scope,
+            ),
+        )
+
+    def list_enrolled_database_notes_trash(
+        self,
+        db: CharactersRAGDB,
+        *,
+        server_profile_id: str,
+        authenticated_principal_id: str | None,
+        workspace_scope: str | None,
+        limit: int,
+        offset: int,
+        expected_target: tuple | None = None,
+    ) -> dict[str, Any] | None:
+        """List only this selected and admitted home replica's witnessed local Trash."""
+        from .manual_database_notes import list_enrolled_trash
+
+        return list_enrolled_trash(
+            self,
+            db,
+            dict(
+                server_profile_id=server_profile_id,
+                authenticated_principal_id=authenticated_principal_id,
+                workspace_scope=workspace_scope,
+            ),
+            limit=limit,
+            offset=offset,
+            expected_target=expected_target,
+        )
+
+    def reattach_manual_database_notes(
+        self,
+        db: CharactersRAGDB,
+        *,
+        server_profile_id: str,
+        authenticated_principal_id: str | None,
+        workspace_scope: str | None,
+    ) -> bool:
+        """Restore local editor capture for a previously selected and still admitted source."""
+        from .manual_database_notes import reattach
+
+        return reattach(
+            self,
+            db,
+            dict(
+                server_profile_id=server_profile_id,
+                authenticated_principal_id=authenticated_principal_id,
+                workspace_scope=workspace_scope,
+            ),
+        )
+
+    @_sync_call
+    async def enable_manual_database_notes(
+        self,
+        db: CharactersRAGDB,
+        *,
+        server_profile_id: str,
+        authenticated_principal_id: str | None,
+        workspace_scope: str | None,
+        expected_target: tuple | None = None,
+    ) -> dict[str, Any]:
+        """Negotiate the default personal Notes home and persist the explicit local selection."""
+        from .manual_database_notes import enable
+
+        return await enable(
+            self,
+            db,
+            dict(
+                server_profile_id=server_profile_id,
+                authenticated_principal_id=authenticated_principal_id,
+                workspace_scope=workspace_scope,
+            ),
+            expected_target=expected_target,
+        )
+
+    @_sync_call
+    async def run_manual_database_notes(
+        self,
+        db: CharactersRAGDB,
+        *,
+        server_profile_id: str,
+        authenticated_principal_id: str | None,
+        workspace_scope: str | None,
+        expected_target: tuple | None = None,
+        page_size: int = 50,
+        max_pages: int = 100,
+    ) -> NotesFirstLinkResult:
+        """Resume the selected native Notes owner from its last durable filtered checkpoint."""
+        from .manual_database_notes import run
+
+        return await run(
+            self,
+            db,
+            dict(
+                server_profile_id=server_profile_id,
+                authenticated_principal_id=authenticated_principal_id,
+                workspace_scope=workspace_scope,
+            ),
+            expected_target=expected_target,
+            page_size=page_size,
+            max_pages=max_pages,
+        )
+
+    @_sync_call
+    async def run_notes_first_link(
+        self,
+        *,
+        publication: NotesPublication,
+        workspace_scope: str | None = None,
+        page_size: int = 50,
+        max_pages: int = 100,
+    ) -> NotesFirstLinkResult:
+        """Advance first link for a selected Notes writer using its persisted server enrollment."""
+        from .notes_first_link import NotesFirstLinkResult, run_notes_first_link
+
+        try:
+            revision, admit = self._notes_first_link_authority(
+                publication, workspace_scope
+            )
+        except PermissionError:
+            return NotesFirstLinkResult("capture", reason="source_unavailable")
+        from .notes_purge_sync import NotesPurgeSync, PurgeUnavailable
+
+        purges = NotesPurgeSync(
+            publication,
+            state_repository=self.state_repository,
+            workspace_scope=workspace_scope,
+            admit=admit,
+        )
+        try:
+            return await run_notes_first_link(
+                publication,
+                enrollment_revision=revision,
+                admit=admit,
+                page_size=page_size,
+                max_pages=max_pages,
+                reconcile_deletions=purges.reconcile,
+            )
+        except PurgeUnavailable:
+            return NotesFirstLinkResult(
+                "capture", reason="notes_purge_recovery_unavailable"
+            )
+
+    @_sync_call
+    async def prepare_library_note_purge(
+        self,
+        db: CharactersRAGDB,
+        note_id: str,
+        version: int,
+        *,
+        expected_target: tuple | None = None,
+    ) -> NotesPurgeOffer | None:
+        """Prepare the enrolled Library action. An independent local library has its own confirmation."""
+        from .notes_purge_sync import for_verified_library
+
+        purges = await for_verified_library(self, db, check_unlinked=True)
+        if purges is None:
+            return None
+        if expected_target is not None:
+            authority = getattr(purges.writer, "check_local_authority", None)
+            if getattr(authority, "target", None) != expected_target:
+                return None
+        self._enforce("sync.v2.push.server")
+        return await purges.preview(note_id, version=version)
+
+    @_sync_call
+    async def latest_library_note_purge(
+        self, db: CharactersRAGDB, *, barrier_sequence: int | None = None
+    ) -> dict | None:
+        """Recover progress for Library Trash after a restart or a peer reconnects."""
+        from .notes_purge_sync import for_verified_library, offline_receipt_status
+
+        if self.client_provider is None:
+            return await asyncio.to_thread(
+                offline_receipt_status, self, db, barrier_sequence
+            )
+        purges = await for_verified_library(self, db)
+        return (
+            await purges.latest_status(barrier_sequence=barrier_sequence)
+            if purges is not None
+            else None
+        )
+
+    @_sync_call
+    async def reconcile_library_note_purges(
+        self, db: CharactersRAGDB
+    ) -> tuple[str, ...]:
+        """Receive outstanding authenticated deletions when this enrolled Library comes online."""
+        from .notes_purge_sync import for_verified_library
+
+        purges = await for_verified_library(self, db)
+        if purges is None:
+            return ()
+        try:
+            await purges.reconcile()
+        except Exception:
+            if not purges.removed_local_ids:
+                raise
+        return tuple(purges.removed_local_ids)
+
+    @_sync_call
+    async def review_notes_first_link_collision(
+        self,
+        *,
+        publication: NotesPublication,
+        object_id: str,
+        workspace_scope: str | None = None,
+        review_id: str | None = None,
+        frontier: int | None = None,
+        choice: Literal["adopt", "keep_both"] | None = None,
+        page_size: int = 100,
+        max_pages: int = 1000,
+    ) -> dict[str, Any]:
+        """Show the private comparison or commit the user's choice against its original witness."""
+        from .notes_first_link import review_notes_first_link_collision
+
+        revision, admit = self._notes_first_link_authority(publication, workspace_scope)
+        return await review_notes_first_link_collision(
+            publication,
+            enrollment_revision=revision,
+            admit=admit,
+            object_id=object_id,
+            review_id=review_id,
+            frontier=frontier,
+            choice=choice,
+            page_size=page_size,
+            max_pages=max_pages,
+        )
+
+    @_sync_call
     async def get_v2_restore_manifest(
         self,
         *,
@@ -1214,6 +1603,7 @@ class ServerSyncService:
         domains: list[str] | None = None,
         page_size: int | None = None,
         include_own_changes: bool = False,
+        expected_source: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
         """Pull non-Personal-Context envelopes through the public transport.
 
@@ -1224,6 +1614,7 @@ class ServerSyncService:
             domains: Optional domain filter to request and validate.
             page_size: Optional maximum number of envelopes to request.
             include_own_changes: Whether restore flows may include envelopes from this device.
+            expected_source: The enrolled server and principal required by a product Notes restore.
 
         Returns:
             Server pull response after dataset, domain, device, and pagination validation.
@@ -1238,14 +1629,21 @@ class ServerSyncService:
             for domain in domains
         ):
             raise ValueError("personal_context_requires_reviewed_first_link")
-        return await self._pull_v2_envelopes(
-            dataset_id=dataset_id,
-            device_id=device_id,
-            cursor=cursor,
-            domains=domains,
-            page_size=page_size,
-            include_own_changes=include_own_changes,
-        )
+        source = nullcontext(None)
+        if expected_source is not None:
+            if self.client is not None or self.client_provider is None:
+                raise ValueError("A bound server source is required for Notes restore")
+            source = self.client_provider.sync_client_for_principal(*expected_source)
+        with source as bound_client:
+            return await self._pull_v2_envelopes(
+                dataset_id=dataset_id,
+                device_id=device_id,
+                cursor=cursor,
+                domains=domains,
+                page_size=page_size,
+                include_own_changes=include_own_changes,
+                bound_client=bound_client,
+            )
 
     async def _pull_v2_envelopes(
         self,
@@ -1256,6 +1654,7 @@ class ServerSyncService:
         domains: list[str] | None = None,
         page_size: int | None = None,
         include_own_changes: bool = False,
+        bound_client: ServerSyncClient | None = None,
     ) -> dict[str, Any]:
         """Validate and dispatch one pull after its caller proves domain authority."""
 
@@ -1263,8 +1662,9 @@ class ServerSyncService:
         from ..tldw_api import SyncV2Envelope
 
         self._enforce("sync.v2.restore.pull.server")
+        client = self._require_client() if bound_client is None else bound_client
         response = self._dump(
-            await self._require_client().pull_sync_v2_envelopes(
+            await client.pull_sync_v2_envelopes(
                 dataset_id=dataset_id,
                 device_id=device_id,
                 cursor=cursor,

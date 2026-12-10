@@ -9,6 +9,11 @@ from typing import Optional
 
 from loguru import logger
 
+from .migration_sql import (
+    split_migration_statements as split_migration_statements,
+    strip_leading_sql_noise as strip_leading_sql_noise,
+)
+
 from tldw_chatbook.DB import sql_identifier_core as _identifier_core
 from tldw_chatbook.DB.sql_identifier_core import (
     escape_identifier as _escape_identifier,
@@ -166,7 +171,33 @@ VALID_TABLES = {
         "note_keywords",
         "note_links",
         "note_organization_receipts",
+        "note_sync_collision_reviews",
+        "chat_sync_binding",
+        "chat_sync_heads",
+        "chat_sync_receipts",
+        "chat_sync_review_holds",
+        "chat_sync_intents",
+        "chat_sync_intent_attachments",
+        "chat_sync_undo_receipts",
+        "chat_sync_undo_items",
+        "sync_native_device_sequences",
+        "note_sync_first_link_changes",
+        "note_sync_first_link_purges",
+        "note_sync_first_links",
+        "note_sync_purge_acks",
+        "note_sync_purge_decisions",
+        "note_sync_purge_items",
+        "note_sync_purge_pending_items",
+        "note_sync_purge_scopes",
+        "note_sync_purges",
+
         "note_sync_publication_intents",
+        "note_sync_publish_bindings",
+        "note_sync_publish_intents",
+        "note_sync_publish_objects",
+        "note_sync_replica_heads",
+        "note_sync_replica_receipts",
+        "note_sync_replica_rows",
         "notes",
         "notes_organization_adoption_reviews",
         "notes_organization_heads",
@@ -202,6 +233,8 @@ VALID_TABLES = {
         "world_books",
     },
     "media": {
+        "media_original_blobs", "media_original_blob_parts", "media_original_files", "media_original_changes",
+        "media_original_receipts", "media_original_home", "media_original_incomplete",
         # task-19867: re-synced against a freshly initialized MediaDatabase
         # (see Tests/DB/test_sql_validation.py's media live-schema guard).
         # Removed as stale: IngestionTriggerTracking, MediaModifications,
@@ -834,68 +867,3 @@ def escape_identifier(identifier: str) -> str:
         str: The escaped identifier
     """
     return _escape_identifier(identifier)
-
-
-def split_migration_statements(script: str, *, error_type: type[Exception]) -> list[str]:
-    """Split a migration script into complete statements.
-
-    Uses ``sqlite3.complete_statement`` over accumulated lines -- the same
-    splitter the new-style migration steps already use for their on-disk
-    ``.sql`` files -- so trigger bodies containing ``;`` stay intact.
-
-    Args:
-        script: The full migration script text.
-        error_type: The caller's schema exception class for incomplete SQL.
-
-    Returns:
-        The statements in source order, each keeping its original text
-        (leading comments included).
-
-    Raises:
-        Exception: The supplied error type if the script ends with an incomplete statement.
-    """
-
-    import sqlite3
-    statements: list[str] = []
-    pending = ""
-    for line in script.splitlines(keepends=True):
-        pending += line
-        if sqlite3.complete_statement(pending):
-            statements.append(pending)
-            pending = ""
-    if pending.strip():
-        raise error_type("Migration script contains an incomplete SQL statement")
-    return statements
-
-
-def strip_leading_sql_noise(statement: str) -> str:
-    """Return ``statement`` without its leading whitespace and comments.
-
-    The migration scripts attach a header comment to the statement that
-    follows it, so the raw chunk cannot be pattern-matched directly. Only the
-    HEAD is trimmed; the statement handed to SQLite is always the original
-    text, so ``sqlite_master.sql`` is unaffected.
-
-    Args:
-        statement: One complete statement, possibly comment-prefixed.
-
-    Returns:
-        The statement text starting at its first SQL token, or ``""`` when the
-        chunk carries no SQL at all.
-    """
-    text = statement
-    while True:
-        text = text.lstrip()
-        if text.startswith("--"):
-            newline = text.find("\n")
-            if newline == -1:
-                return ""
-            text = text[newline + 1 :]
-            continue
-        if text.startswith("/*"):
-            end = text.find("*/")
-            if end == -1:
-                return ""
-            text = text[end + 2 :]
-            continue
-        return text

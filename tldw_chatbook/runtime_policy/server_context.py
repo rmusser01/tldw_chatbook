@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 from uuid import UUID
@@ -302,7 +304,16 @@ class RuntimeServerContextProvider:
                 reason_code="server_profile_missing",
                 active_server_id=active_server_id,
             )
+        return self._context_for_target(
+            active_server_id, target, using_legacy_fallback_target
+        )
 
+    def _context_for_target(
+        self,
+        active_server_id: str,
+        target: ConfiguredServerTarget,
+        using_legacy_fallback_target: bool,
+    ) -> ActiveServerContext:
         auth_token, credential_source = self._resolve_auth_token(
             active_server_id,
             target,
@@ -324,6 +335,43 @@ class RuntimeServerContextProvider:
             capabilities=self._build_capabilities(target),
         )
 
+    def notes_capture_identity(
+        self, expected_server_id: str, expected_principal: str
+    ) -> str:
+        """Prove a local editor's remembered home and credential without acquiring a transport."""
+        from .server_event_scope import event_principal_id_from_active_context
+
+        state = self.runtime_context.state
+        if (
+            state.active_source not in {"local", "server"}
+            or not state.server_configured
+            or state.active_server_id != expected_server_id
+            or state.server_auth_state in {"auth_required", "session_invalid"}
+        ):
+            raise ValueError("The enrolled Database Notes source changed")
+        try:
+            target = self.target_store.get_target(expected_server_id)
+            if target is None:
+                raise ValueError("The enrolled Database Notes target is unavailable")
+            context = self._context_for_target(expected_server_id, target, False)
+        except ServerContextError:
+            raise ValueError(
+                "The enrolled Database Notes credential is unavailable"
+            ) from None
+        if (
+            not expected_principal
+            or event_principal_id_from_active_context(context) != expected_principal
+        ):
+            raise ValueError("The enrolled Database Notes credential changed")
+        # Target IDs may be user-assigned. Retargeting one ID to a new URL
+        # must fence offline edits before they can enter publication custody.
+        return hashlib.sha256(
+            b"\0".join(
+                part.encode()
+                for part in (expected_server_id, target.base_url, target.auth_mode)
+            )
+        ).hexdigest()
+
     def build_client(self) -> TLDWAPIClient:
         context = self.get_active_context()
         self._ensure_client_context_usable(context)
@@ -339,6 +387,27 @@ class RuntimeServerContextProvider:
             auth_token=context.auth_token,
         )
         return self._cached_client
+
+    @contextmanager
+    def sync_client_for_principal(
+        self, expected_server_id: str, expected_principal: str
+    ) -> Iterator[TLDWAPIClient]:
+        """Use the enrolled credential's client and discard results after a source change."""
+        from .server_event_scope import event_principal_id_from_active_context
+
+        try:
+            capture = self._capture_character_authority_context(expected_server_id)
+        except ServerContextError:
+            raise ValueError("The server sync source is unavailable") from None
+        if (
+            not expected_principal
+            or event_principal_id_from_active_context(capture.active_context)
+            != expected_principal
+        ):
+            raise ValueError("The server sync source principal changed")
+        yield capture.client
+        if not self._character_authority_capture_matches(capture):
+            raise ValueError("The server sync source changed during the request")
 
     async def resolve_character_authority_id(
         self,

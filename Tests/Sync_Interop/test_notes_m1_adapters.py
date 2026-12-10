@@ -132,7 +132,15 @@ def test_apply_notes_upsert_rejects_missing_required_payload_fields():
     assert mirror.get("ds_1", "n1") is None
 
 
-def test_apply_notes_upsert_sanitizes_payload_before_store():
+@pytest.mark.parametrize(
+    "links",
+    [
+        {},
+        {"conversation_id": "conv-7", "message_id": "msg-3"},
+        {"conversation_id": None, "message_id": None},
+    ],
+)
+def test_apply_preserves_canonical_markdown_and_backlinks(links):
     from tldw_chatbook.tldw_api import SyncV2Envelope
 
     store = InMemoryNotesStore()
@@ -147,7 +155,7 @@ def test_apply_notes_upsert_sanitizes_payload_before_store():
         object_id="n1",
         operation="upsert",
         adapter_version=1,
-        payload={"title": "T\x00", "content": "<script>alert(1)</script>\x00safe"},
+        payload={"title": "  A & B  ", "content": "  <b>café</b> & thé\n", **links},
         payload_hash="sha256:cur",
         object_revision=1,
         server_cursor=10,
@@ -157,10 +165,192 @@ def test_apply_notes_upsert_sanitizes_payload_before_store():
 
     assert result["status"] == "applied"
     assert store.get("n1") == {
-        "title": "T",
-        "content": "&lt;script&gt;alert(1)&lt;/script&gt;safe",
+        "title": "  A & B  ",
+        "content": "  <b>café</b> & thé\n",
+        **links,
         "deleted": False,
     }
+
+
+def test_build_linked_note_hashes_its_backlinks():
+    from tldw_chatbook.Sync_Interop.hashing import canonical_payload_hash
+
+    payload = {
+        "title": "  Research  ",
+        "content": "A & B",
+        "conversation_id": "conversation-7",
+        "message_id": "message-3",
+    }
+    env = _builder(NotesMirror()).build_notes_note_upsert(note_id="n1", **payload)
+
+    assert env.payload == payload
+    assert env.payload_hash == canonical_payload_hash(payload)
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"title": "  "},
+        {"title": "t" * 256},
+        {"content": ""},
+        {"content": "x" * 5_000_001},
+        {"message_id": 42},
+        {"conversation_id": []},
+        {"unrecognized": "value"},
+    ],
+    ids=[
+        "blank-title",
+        "long-title",
+        "empty-content",
+        "long-content",
+        "message-type",
+        "conversation-type",
+        "unknown-field",
+    ],
+)
+def test_invalid_note_keeps_previous_row_and_mirror(invalid):
+    mirror = NotesMirror()
+    store = InMemoryNotesStore()
+    applier = SyncEnvelopeApplier(
+        local_store=store, notes_mirror=mirror, dataset_id="ds_1"
+    )
+    first = _builder(mirror).build_notes_note_upsert(
+        note_id="n1", title="T", content="B"
+    )
+    first = first.model_copy(update={"object_revision": 1, "server_cursor": 1})
+    assert applier.apply(first)["status"] == "applied"
+    old_head = mirror.get("ds_1", "n1")
+    second = first.model_copy(
+        update={
+            "object_revision": 2,
+            "server_cursor": 2,
+            "payload_hash": "new-hash",
+            "payload": {**first.payload, **invalid},
+        }
+    )
+
+    assert applier.apply(second)["status"] == "conflict"
+    assert store.get("n1") == {"title": "T", "content": "B", "deleted": False}
+    assert mirror.get("ds_1", "n1") == old_head
+
+
+def test_historical_body_alias_can_still_be_pulled():
+    mirror = NotesMirror()
+    store = InMemoryNotesStore()
+    applier = SyncEnvelopeApplier(
+        local_store=store, notes_mirror=mirror, dataset_id="ds_1"
+    )
+    env = _builder(mirror).build_notes_note_upsert(note_id="n1", title="T", content=" ")
+    env = env.model_copy(
+        update={
+            "payload": {"title": "T", "body": " "},
+            "server_cursor": 1,
+            "object_revision": 1,
+        }
+    )
+
+    assert applier.apply(env)["status"] == "applied"
+    assert store.get("n1")["content"] == " "
+
+
+def test_builder_rejects_over_limit_input_without_truncating():
+    with pytest.raises(ValueError, match="Invalid version-1 notes.note payload"):
+        _builder(NotesMirror()).build_notes_note_upsert(
+            note_id="n1", title="T" * 256, content="B"
+        )
+
+
+def test_note_wire_revisions_follow_the_accepted_head():
+    mirror = NotesMirror()
+    builder = _builder(mirror)
+    first = builder.build_notes_note_upsert(note_id="n1", title="T", content="B")
+    assert first.object_revision == 1
+    mirror.record(
+        "ds_1", "n1", object_revision=4, server_cursor=12, object_hash="older"
+    )
+    edited = builder.build_notes_note_upsert(note_id="n1", title="T", content="B+")
+    deleted = builder.build_notes_note_tombstone(note_id="n1")
+    assert (edited.object_revision, deleted.object_revision) == (5, 5)
+
+
+def test_pull_missing_server_revision_leaves_content_and_mirror_unapplied():
+    mirror = NotesMirror()
+    store = InMemoryNotesStore()
+    applier = SyncEnvelopeApplier(
+        local_store=store, notes_mirror=mirror, dataset_id="ds_1"
+    )
+    env = _builder(mirror).build_notes_note_upsert(note_id="n1", title="T", content="B")
+    received = env.model_copy(update={"object_revision": None, "server_cursor": 12})
+    assert applier.apply(received)["status"] == "conflict"
+    assert store.get("n1") is None
+    assert mirror.get("ds_1", "n1") is None
+
+
+def test_note_mutation_id_tracks_the_base_and_explicit_restore():
+    mirror = NotesMirror()
+    builder = _builder(mirror)
+    data = {"note_id": "n1", "title": "A", "content": "same text"}
+    original = builder.build_notes_note_upsert(**data)
+    mirror.record(
+        "ds_1", "n1", object_revision=2, server_cursor=9, object_hash="hash-B"
+    )
+    edit = builder.build_notes_note_upsert(**data)
+    assert edit.client_envelope_id != original.client_envelope_id
+    assert (
+        builder.build_notes_note_upsert(**data).client_envelope_id
+        == edit.client_envelope_id
+    )
+    restore = builder.build_notes_note_upsert(**data, restore_intent=True)
+    assert restore.routing_metadata == {"restore_intent": True}
+    assert (
+        restore.base_server_cursor,
+        restore.base_object_revision,
+        restore.base_object_hash,
+    ) == (9, 2, "hash-B")
+    assert restore.client_envelope_id != edit.client_envelope_id
+    assert (
+        builder.build_notes_note_upsert(**data, restore_intent=True).client_envelope_id
+        == restore.client_envelope_id
+    )
+
+
+def test_restore_cannot_be_built_without_a_known_head():
+    with pytest.raises(ValueError, match="restore"):
+        _builder(NotesMirror()).build_notes_note_upsert(
+            note_id="n1", title="A", content="B", restore_intent=True
+        )
+
+
+def test_tombstone_rebuilt_at_same_head_is_the_same_mutation():
+    builder = _builder(NotesMirror())
+    first = builder.build_notes_note_tombstone(note_id="n1")
+    retry = builder.build_notes_note_tombstone(note_id="n1")
+    assert (retry.client_envelope_id, retry.payload) == (
+        first.client_envelope_id,
+        first.payload,
+    )
+
+
+def test_pull_same_revision_different_hash_keeps_accepted_note():
+    mirror = NotesMirror()
+    store = InMemoryNotesStore()
+    applier = SyncEnvelopeApplier(
+        local_store=store, notes_mirror=mirror, dataset_id="ds_1"
+    )
+    first = _builder(mirror).build_notes_note_upsert(
+        note_id="n1", title="T", content="original"
+    )
+    first = first.model_copy(update={"object_revision": 1, "server_cursor": 8})
+    assert applier.apply(first)["status"] == "applied"
+    divergent = first.model_copy(
+        update={
+            "payload_hash": "different",
+            "payload": {"title": "T", "content": "different"},
+        }
+    )
+    assert applier.apply(divergent)["status"] == "conflict"
+    assert store.get("n1")["content"] == "original"
+    assert mirror.get("ds_1", "n1").object_hash == first.payload_hash
 
 
 def test_apply_notes_tombstone_soft_deletes():

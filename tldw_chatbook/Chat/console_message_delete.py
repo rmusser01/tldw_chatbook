@@ -39,6 +39,7 @@ import functools
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Mapping, TypeVar
+from uuid import uuid4
 
 from loguru import logger
 
@@ -174,6 +175,7 @@ class ConsoleDeletedSubtree:
     completion_generations: Mapping[str, int]
     tool_markers: tuple[tuple[str | None, ConsoleChatMessage], ...]
     tombstones: tuple[tuple[str, int], ...] = ()
+    receipt_id: str | None = None
 
     @property
     def count(self) -> int:
@@ -326,15 +328,48 @@ def delete_subtree_for_undo(
     Raises:
         Exception: Whatever ``store.delete_message`` raised.
     """
-    deleted = capture_deleted_subtree(store, message_id)
-    hold = getattr(store.persistence, "hold_recovered_media_release", None)
+    from . import console_subtree_delete as subtree
+
+    with store._fork_source_transition(store.session_id_for_message(message_id)):
+        store.invalidate_response_rule_source(
+            store.session_id_for_message(message_id), "source_deleted"
+        )
+        store._bump_display_revision_for_message(message_id)
+        plan = subtree.plan_subtree_delete(store, message_id)
+        deleted = capture_deleted_subtree(store, message_id)
+        deleted, rows, held = _write_undoable_subtree(
+            type(store), store.persistence, plan, deleted
+        )
+        subtree.apply_subtree_delete(
+            store, plan, rows, undo_open=bool(deleted.receipt_id)
+        )
+        return deleted, held
+
+
+def _write_undoable_subtree(
+    store_type: type, persistence: Any, plan: Any, deleted: ConsoleDeletedSubtree
+) -> tuple[ConsoleDeletedSubtree, list[dict[str, Any]], tuple[str, ...]]:
+    """Write tombstones and their Undo together and retain media references during the choice."""
+    from . import console_subtree_delete as subtree
+
+    db = getattr(persistence, "db", None)
+    receipt_id = (
+        str(uuid4())
+        if plan.anchor and plan.conversation_id and db is not None
+        else None
+    )
+    hold = getattr(persistence, "hold_recovered_media_release", None)
     with hold() if callable(hold) else nullcontext(None) as held:
-        store.delete_message(message_id)
-    # The hold collects exactly the ids this thread's delete tombstoned.
-    committed = tuple(held) if held is not None else None
+        rows = subtree.write_subtree_delete(
+            store_type, persistence, plan, undo_receipt_id=receipt_id
+        )
+    tombstones = tuple((str(row["message_id"]), int(row["version"])) for row in rows)
     return (
-        with_committed_tombstones(store, deleted, committed_ids=committed),
-        committed or (),
+        replace(
+            deleted, tombstones=tombstones, receipt_id=receipt_id if rows else None
+        ),
+        rows,
+        tuple(held or ()),
     )
 
 
@@ -358,7 +393,9 @@ def restore_deleted_subtree(store: Any, deleted: ConsoleDeletedSubtree) -> None:
             restorer = _restorer(store)
             try:
                 with store._dispatch_branch_mutation(session_id):
-                    restored_rows = restorer(**_restore_kwargs(deleted))
+                    restored_rows = _restore_committed(
+                        store.persistence, restorer, deleted
+                    )
             except Exception as exc:  # noqa: BLE001 - mapped to user-facing copy
                 raise _undo_error(deleted, exc) from exc
             _rebind_versions(deleted, restored_rows)
@@ -397,6 +434,19 @@ def _restore_kwargs(deleted: ConsoleDeletedSubtree) -> dict[str, Any]:
     }
 
 
+def _restore_committed(
+    persistence: Any, restorer: Callable[..., Any], deleted: ConsoleDeletedSubtree
+) -> Any:
+    if deleted.receipt_id is None:
+        return restorer(**_restore_kwargs(deleted))
+    from .console_delete_receipts import settle_delete_receipt
+
+    rows = settle_delete_receipt(persistence, deleted.receipt_id, "undo")
+    if rows is None:
+        raise ConflictError("This Undo choice has already closed.")
+    return rows
+
+
 def _undo_error(
     deleted: ConsoleDeletedSubtree, exc: BaseException
 ) -> ConsoleDeleteUndoError:
@@ -421,7 +471,11 @@ def _undo_error(
 
 def _reconcile_restored(store: Any, deleted: ConsoleDeletedSubtree) -> None:
     """Project the restored rows to Sync v2; best-effort, as for deletes."""
-    if deleted.tombstones and deleted.conversation_id is not None:
+    if (
+        deleted.receipt_id is None
+        and deleted.tombstones
+        and deleted.conversation_id is not None
+    ):
         try:
             store._reconcile_restored_chat_sync_intents(
                 deleted.session_id, deleted.conversation_id
@@ -539,33 +593,30 @@ async def delete_subtree_off_loop(
         )
         plan = subtree.plan_subtree_delete(store, message_id)
         deleted = capture_deleted_subtree(store, message_id)
-        fallback_ids = _node_saved_ids(deleted)
         unwind.pop_all()
     persistence = store.persistence
     database = getattr(persistence, "db", None) if persistence is not None else None
     store_type = type(store)
 
-    def durable() -> tuple[list[dict[str, Any]], tuple[str, ...] | None, Any]:
-        hold = getattr(persistence, "hold_recovered_media_release", None)
-        with hold() if callable(hold) else nullcontext(None) as held:
-            tombstones = subtree.write_subtree_delete(store_type, persistence, plan)
-        # The hold collects exactly the ids this thread's delete tombstoned.
-        committed = tuple(held) if held is not None else None
-        persisted = list(committed) if committed is not None else fallback_ids
-        return tombstones, committed, _committed_tombstones(database, persisted)
+    def durable() -> tuple[
+        ConsoleDeletedSubtree, list[dict[str, Any]], tuple[str, ...]
+    ]:
+        return _write_undoable_subtree(store_type, persistence, plan, deleted)
 
     def settle(
-        result: tuple[list[dict[str, Any]], tuple[str, ...] | None, Any] | None,
+        result: tuple[ConsoleDeletedSubtree, list[dict[str, Any]], tuple[str, ...]]
+        | None,
         error: BaseException | None,
     ) -> tuple[ConsoleDeletedSubtree, tuple[str, ...]]:
         with fences:
             if error is not None:
                 raise error
             assert result is not None
-            tombstones, committed, rows = result
-            subtree.apply_subtree_delete(store, plan, tombstones)
-        undo = deleted if rows is None else replace(deleted, tombstones=rows)
-        return undo, committed or ()
+            undo, rows, held = result
+            subtree.apply_subtree_delete(
+                store, plan, rows, undo_open=bool(undo.receipt_id)
+            )
+        return undo, held
 
     return await run_durable_off_loop(database, durable, settle, store=store)
 
@@ -604,11 +655,11 @@ async def restore_subtree_off_loop(store: Any, deleted: ConsoleDeletedSubtree) -
     session = store._sessions.get(session_id)
     conversation_id = getattr(session, "persisted_conversation_id", None)
     branch_transaction = type(store)._dispatch_branch_transaction
-    kwargs = _restore_kwargs(deleted)
+    persistence = store.persistence
 
     def durable() -> Any:
         with branch_transaction(database, conversation_id):
-            return restorer(**kwargs)
+            return _restore_committed(persistence, restorer, deleted)
 
     def settle(rows: Any, error: BaseException | None) -> None:
         with fences:

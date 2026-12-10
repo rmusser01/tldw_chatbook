@@ -39,6 +39,7 @@ from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 _STILL_SAVING = {
     "delete": "The delete is still being saved.",
     "undo": "Undo is still restoring the messages.",
+    "done": "Your choice is being saved.",
 }
 
 
@@ -92,6 +93,8 @@ class ConsoleMessageDeleteReceiptModal(SafeModalDismissMixin, ModalScreen[str | 
         count: int,
         delete: Callable[[], Awaitable[int | None]] | None = None,
         undo: Callable[[], Awaitable[str]] | None = None,
+        finish: Callable[[], Awaitable[None]] | None = None,
+        saved_chat_title: str | None = None,
     ) -> None:
         """Build the receipt.
 
@@ -114,6 +117,8 @@ class ConsoleMessageDeleteReceiptModal(SafeModalDismissMixin, ModalScreen[str | 
         self._count = count
         self._delete = delete
         self._undo = undo
+        self._finish = finish
+        self._saved_chat_title = saved_chat_title
         #: ``"delete"``/``"undo"`` while that save runs, else ``None``.
         self._working: str | None = "delete" if delete is not None else None
 
@@ -149,6 +154,8 @@ class ConsoleMessageDeleteReceiptModal(SafeModalDismissMixin, ModalScreen[str | 
             if later <= 0
             else "Undo puts them back exactly where they were"
         )
+        if self._saved_chat_title is not None:
+            scope = f"You left this delete open in “{self._saved_chat_title}”."
         return Vertical(
             Static(
                 f"Deleted {self._count} {self._noun()}",
@@ -222,7 +229,28 @@ class ConsoleMessageDeleteReceiptModal(SafeModalDismissMixin, ModalScreen[str | 
             await self._show_receipt()
             return
         self._working = None
-        self.dismiss_safe_once_when_on_top("undo" if outcome == "restored" else None)
+        if outcome == "restored":
+            self.dismiss_safe_once_when_on_top("undo")
+        else:
+            await self._finish_delete()
+
+    async def _finish_delete(self) -> None:
+        """Dismiss only once the user's choice has committed."""
+        if self._finish:
+            self._working = "done"
+            try:
+                await self._finish()
+            except Exception as exc:
+                logger.warning(
+                    "Console delete finalization failed: {}", type(exc).__name__
+                )
+                self.notify(
+                    "Could not save your choice. Try Done again.", severity="warning"
+                )
+                await self._show_receipt()
+                return
+            self._working = None
+        self.dismiss_safe_once_when_on_top(None)
 
     async def _perform_safe_cancel(self, *, source: str) -> None:
         """Done, unless a save is running: then say it can't be stopped."""
@@ -231,7 +259,7 @@ class ConsoleMessageDeleteReceiptModal(SafeModalDismissMixin, ModalScreen[str | 
             for status in self.query("#console-delete-receipt-status").results(Static):
                 status.update(f"{_STILL_SAVING[self._working]}\nIt can't be cancelled.")
             return
-        self.dismiss_safe_once(None)
+        await self._finish_delete()
 
     async def confirm_quit(self) -> bool:
         """Stay while the delete or its Undo is being saved (TASK-33628.5).

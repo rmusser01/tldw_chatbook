@@ -655,6 +655,7 @@ class LocalWorkspaceRegistryService:
         id_factory: Callable[[], str] | None = None,
         now_factory: Callable[[], str] | None = None,
         receipt_token_factory: Callable[[], str] | None = None,
+        active_workspace_changed: Callable[[str | None], None] | None = None,
         agent_provisioner: Callable[
             [WorkspaceRecord], WorkspaceAssistantDefaults | None
         ]
@@ -664,6 +665,7 @@ class LocalWorkspaceRegistryService:
         self._id_factory = id_factory or (lambda: f"workspace-link-{uuid4().hex}")
         self._now_factory = now_factory or registry_now_iso
         self._mutation_generation = 0
+        self._active_workspace_changed = active_workspace_changed
         self._project_index_listeners: set[Callable[[str], None]] = set()
         self._change_review_binding_owner: _ChangeReviewBindingOwner | None = None
         self._receipt_token_factory = receipt_token_factory or (
@@ -1330,7 +1332,7 @@ class LocalWorkspaceRegistryService:
         try:
             with self.db.transaction(immediate=True) as conn:
                 target = conn.execute(
-                    "SELECT archived FROM workspace_records WHERE workspace_id = ?",
+                    "SELECT archived, active FROM workspace_records WHERE workspace_id = ?",
                     (safe_workspace_id,),
                 ).fetchone()
                 if target is None or target["archived"]:
@@ -1353,6 +1355,8 @@ class LocalWorkspaceRegistryService:
         active = self.get_active_workspace()
         if active is None:
             raise WorkspaceRegistryServiceError("Active workspace update failed.")
+        if not target["active"]:
+            self._notify_active_workspace_change(active.workspace_id)
         return active
 
     def clear_active_workspace(self) -> None:
@@ -1372,10 +1376,22 @@ class LocalWorkspaceRegistryService:
         """
         try:
             with self.db.transaction() as conn:
-                conn.execute("UPDATE workspace_records SET active = 0")
+                cleared = conn.execute("UPDATE workspace_records SET active = 0 WHERE active = 1").rowcount
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
         self._bump_mutation_generation()
+        if cleared:
+            self._notify_active_workspace_change(None)
+
+    def _notify_active_workspace_change(self, workspace_id: str | None) -> None:
+        """Notify the app after the active selection has committed."""
+        if self._active_workspace_changed is not None:
+            try:
+                self._active_workspace_changed(workspace_id)
+            except Exception:
+                logger.warning(
+                    "Active workspace observer unavailable (workspace_observer_failed)."
+                )
 
     def get_active_workspace(self) -> WorkspaceRecord | None:
         """Return the active workspace if one is selected."""

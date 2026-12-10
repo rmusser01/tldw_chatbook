@@ -224,6 +224,179 @@ _CHAIN = [
 ]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice", ["undo", "done"])
+async def test_restarted_console_settles_the_exact_open_delete_once(tmp_path, choice):
+    from tldw_chatbook.Chat.console_delete_receipts import (
+        pending_delete_receipt,
+        settle_delete_receipt,
+    )
+    from tldw_chatbook.Chat.console_message_delete import delete_subtree_off_loop
+
+    path = tmp_path / "chat.sqlite"
+    db = CharactersRAGDB(path, "undo-device")
+    conversation_id = _seed(db, _CHAIN)
+    store, _, native = _open_store(db, conversation_id)
+    deleted, _ = await delete_subtree_off_loop(store, native["c2"])
+    db.close_connection()
+
+    reopened = CharactersRAGDB(path, "undo-device")
+    service = ChatPersistenceService(reopened)
+    receipt = pending_delete_receipt(reopened, conversation_id=conversation_id)
+    assert receipt.receipt_id == deleted.receipt_id
+    assert receipt.tombstones == (("c2", 2), ("c3", 2))
+    assert receipt.active_cursor == ("c3", None)
+    assert _deleted(reopened, ["c2", "c3"]) == [1, 1]
+    assert not reopened.get_message_tombstones(["c2", "c3"], final_only=True)
+
+    settled = settle_delete_receipt(service, receipt.receipt_id, choice)
+    assert settled is not None
+    assert pending_delete_receipt(reopened, conversation_id=conversation_id) is None
+    assert settle_delete_receipt(service, receipt.receipt_id, choice) is None
+    assert _deleted(reopened, ["c2", "c3"]) == ([0, 0] if choice == "undo" else [1, 1])
+    assert len(reopened.get_message_tombstones(["c2", "c3"], final_only=True)) == (
+        0 if choice == "undo" else 2
+    )
+    assert reopened.get_conversation_active_cursor(conversation_id) == (
+        "c3" if choice == "undo" else "c1",
+        None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_failed_receipt_insert_rolls_back_messages_and_cursor():
+    from tldw_chatbook.Chat.console_message_delete import delete_subtree_off_loop
+
+    db = CharactersRAGDB(":memory:", "undo-device")
+    conversation_id = _seed(db, _CHAIN)
+    store, session_id, native = _open_store(db, conversation_id)
+    before = _visible(store, session_id)
+    with db.transaction() as conn:
+        conn.execute(
+            "CREATE TRIGGER reject_undo BEFORE INSERT ON chat_sync_undo_receipts "
+            "BEGIN SELECT RAISE(ABORT, 'cannot record Undo'); END"
+        )
+
+    with pytest.raises(Exception, match="cannot record Undo"):
+        await delete_subtree_off_loop(store, native["c2"])
+
+    assert _deleted(db, ["c2", "c3"]) == [0, 0]
+    assert _visible(store, session_id) == before
+    assert db.get_conversation_active_cursor(conversation_id) == ("c3", None)
+
+
+@pytest.mark.asyncio
+async def test_enrolled_console_undo_cancels_and_done_retries_the_same_tombstone(
+    tmp_path,
+):
+    from itertools import count
+
+    from tldw_chatbook.Chat.console_delete_receipts import settle_delete_receipt
+    from tldw_chatbook.Chat.console_message_delete import (
+        delete_subtree_off_loop,
+        restore_subtree_off_loop,
+    )
+    from tldw_chatbook.Sync_Interop.chat_replica import ChatReplicaOwner, ChatSyncHold
+    from tldw_chatbook.tldw_api import SyncV2PushResponse
+
+    db = CharactersRAGDB(tmp_path / "enrolled.db", "device")
+    conversation_id = _seed(db, _CHAIN)
+    store, _, native = _open_store(db, conversation_id)
+    scope = dict(
+        server_profile_id="home",
+        authenticated_principal_id="alice",
+        dataset_id="ds",
+        device_id="one",
+    )
+    owner = ChatReplicaOwner(db, **scope)
+    owner.bind()
+    while not owner.scan_page(limit=2):
+        pass
+    sequence, cursor = count(1), count(1)
+
+    def reserve(_connection):
+        return next(sequence)
+
+    def ack(request):
+        env = request.envelopes[0]
+        response = SyncV2PushResponse(
+            dataset_id="ds",
+            accepted=[
+                dict(
+                    client_envelope_id=env.client_envelope_id,
+                    domain=env.domain,
+                    object_id=env.object_id,
+                    object_revision=env.object_revision,
+                    server_cursor=next(cursor),
+                    apply_status="applied",
+                )
+            ],
+        )
+        owner.acknowledge(request, response)
+        return response
+
+    published = set()
+    while request := owner.next_request(reserve):
+        published.add(request.envelopes[0].object_id)
+        ack(request)
+    assert published == {conversation_id, "c0", "c1", "c2", "c3"}
+    deleted, _ = await delete_subtree_off_loop(store, native["c3"])
+    with pytest.raises(ChatSyncHold, match="chat_undo_open"):
+        owner.next_request(reserve)
+    await restore_subtree_off_loop(store, deleted)
+    assert owner.next_request(reserve) is None
+
+    deleted, _ = await delete_subtree_off_loop(store, native["c3"])
+    settle_delete_receipt(store.persistence, deleted.receipt_id, "done")
+    request = owner.next_request(reserve)
+    env = request.envelopes[0]
+    assert (env.operation, env.object_id, env.base_object_revision) == (
+        "tombstone",
+        "c3",
+        1,
+    )
+    db.close_connection()
+    owner = ChatReplicaOwner(db, **scope)
+    owner.bind()
+    assert owner.next_request(lambda _: pytest.fail("allocated a new retry")) == request
+    response = ack(request)
+    owner.acknowledge(request, response)
+    assert owner.next_request(reserve) is None
+
+
+@pytest.mark.asyncio
+async def test_first_link_while_undo_is_open_exports_the_restored_messages(tmp_path):
+    from itertools import count
+
+    from Tests.Sync_Interop.test_chat_replica import accepted, owner
+    from tldw_chatbook.Chat.console_message_delete import (
+        delete_subtree_off_loop,
+        restore_subtree_off_loop,
+    )
+
+    db = CharactersRAGDB(tmp_path / "first-link.db", "device")
+    conversation_id = _seed(db, _CHAIN)
+    store, _, native = _open_store(db, conversation_id)
+    deleted, _ = await delete_subtree_off_loop(store, native["c2"])
+    replica = owner(db)
+    while not replica.scan_page(limit=2):
+        pass
+    emitted = []
+    sequence, cursor = count(1), count(1)
+
+    def publish():
+        while request := replica.next_request(lambda _: next(sequence)):
+            event = request.envelopes[0]
+            emitted.append((event.object_id, event.operation))
+            replica.acknowledge(request, accepted(request, next(cursor)))
+
+    publish()
+    assert len(emitted) == 3
+    await restore_subtree_off_loop(store, deleted)
+    publish()
+    assert emitted[-2:] == [("c2", "append"), ("c3", "append")]
+
+
 @pytest.mark.parametrize("operation", ["regenerate", "add_variant"])
 def test_restored_reply_can_be_regenerated_after_undo(operation):
     """Undo bumps each row's version twice; the store must learn the new one.

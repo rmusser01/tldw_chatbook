@@ -27,6 +27,14 @@ from __future__ import annotations
 #: The expected column set of every non-shadow table on a fully-migrated
 #: ChaChaNotes DB. Sorted by table name.
 EXPECTED_TABLE_COLUMNS: dict[str, frozenset[str]] = {
+    "chat_sync_binding": frozenset({"singleton","server_profile_id","authenticated_principal_id","dataset_id","device_id","source_dev","source_ino","scan_phase","scan_after","last_published_cursor","projecting"}),
+    "chat_sync_heads": frozenset({"domain","object_id","object_revision","server_cursor","object_hash","local_version","local_hash","deleted"}),
+    "chat_sync_receipts": frozenset({"server_cursor","client_envelope_id","domain","object_id","object_revision","fingerprint"}),
+    "chat_sync_intents": frozenset({"intent_id","domain","object_id","local_version","operation","payload_json","conversation_id","parent_message_id","request_json","client_sequence","hold_code"}),
+    "chat_sync_review_holds": frozenset({"domain","object_id","conversation_id","server_cursor","reason","fingerprint"}),
+    "chat_sync_undo_receipts": frozenset({"receipt_id","conversation_id","anchor_id","previous_active_leaf_id","previous_active_before_message_id","restore_cursor"}),
+    "chat_sync_undo_items": frozenset({"receipt_id","message_id","tombstone_version"}),
+    "sync_native_device_sequences": frozenset({"server_profile_id","authenticated_principal_id","dataset_id","device_id","last_sequence"}),
     "actor_pack_persona_intents": frozenset(
         {
             "intent_id",
@@ -1147,6 +1155,44 @@ EXPECTED_TABLE_COLUMNS: dict[str, frozenset[str]] = {
             "updated_at",
         }
     ),
+    "note_sync_collision_reviews": frozenset({
+        "review_id", "binding_id", "local_note_id", "object_id", "frontier", "local_version",
+        "local_hash", "remote_fingerprint", "choice", "incoming_local_id", "local_object_id",
+    }),
+    "note_sync_purge_scopes": frozenset({"scope_id", "server_profile_id", "authenticated_principal_id", "dataset_id", "authority_id", "owner_id", "dataset_generation", "verified_dev", "verified_ino", "verified_generation", "verified_device_id", "rebind_from", "watermark"}),
+    "note_sync_purge_decisions": frozenset({"binding_id", "scope_id", "idempotency_key", "plan_id", "consent_id", "needs_review"}),
+    "note_sync_purge_pending_items": frozenset({"scope_id", "idempotency_key", "object_id", "incarnation_id", "server_cursor", "object_revision", "object_hash"}),
+    "note_sync_purges": frozenset({"scope_id", "purge_id", "barrier_sequence"}),
+    "note_sync_purge_items": frozenset({"scope_id", "purge_id", "object_id", "incarnation_id", "local_note_id"}),
+    "note_sync_purge_acks": frozenset({"scope_id", "purge_id", "binding_id"}),
+    "note_sync_first_link_changes": frozenset({
+        "binding_id", "local_note_id", "local_version", "operation", "deleted", "payload_json",
+    }),
+    "note_sync_first_link_purges": frozenset({"binding_id", "local_note_id"}),
+    "note_sync_first_links": frozenset({
+        "binding_id", "enrollment_revision", "server_owner_user_id", "adapter_filter", "phase", "capture_after",
+        "frontier", "remote_cursor", "local_through", "local_after", "local_hold",
+        "catch_up_frontier", "inventory_offset", "inventory_projected", "inventory_trashed",
+        "checkpoint_revision", "review_object_id",
+    }),
+    "note_sync_publish_bindings": frozenset({
+        "binding_id", "server_profile_id", "authenticated_principal_id", "dataset_id",
+        "device_id", "source_dev", "source_ino", "last_sequence",
+    }),
+    "note_sync_publish_intents": frozenset({
+        "binding_id", "client_sequence", "local_note_id", "local_version", "operation",
+        "payload_json", "request_json", "blocked_reason",
+    }),
+    "note_sync_publish_objects": frozenset({"local_note_id", "binding_id", "object_id", "purged"}),
+    "note_sync_replica_heads": frozenset({
+        "server_profile_id", "authenticated_principal_id", "dataset_id", "object_id",
+        "local_note_id", "synced_local_version", "object_revision", "object_hash", "server_cursor", "deleted",
+    }),
+    "note_sync_replica_receipts": frozenset({
+        "server_profile_id", "authenticated_principal_id", "dataset_id", "server_cursor",
+        "client_envelope_id", "object_id", "object_revision", "envelope_fingerprint",
+    }),
+    "note_sync_replica_rows": frozenset({"local_note_id"}),
     "note_sync_publication_intents": frozenset(
         {
             "intent_id",
@@ -1184,6 +1230,8 @@ EXPECTED_TABLE_COLUMNS: dict[str, frozenset[str]] = {
             "sync_strategy",
             "sync_excluded",
             "file_extension",
+            "conversation_id",
+            "message_id",
         }
     ),
     "notes_fts": frozenset({"title", "content"}),

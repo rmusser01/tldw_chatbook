@@ -13,6 +13,186 @@ from tldw_chatbook.tldw_api import SyncV2Envelope
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.fixture
+def notes_replica(tmp_path):
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+    from tldw_chatbook.Notes.notes_replica_repository import NotesReplicaRepository
+
+    db = CharactersRAGDB(tmp_path / "notes.db", client_id="device-1")
+    try:
+        yield NotesReplicaRepository(
+            db,
+            server_profile_id="home",
+            authenticated_principal_id="alice",
+            dataset_id="notes-ds",
+        )
+    finally:
+        db.close_connection()
+
+
+def pulled_note(note_id, cursor):
+    from tldw_chatbook.Sync_Interop.hashing import canonical_payload_hash
+
+    payload = {"title": "  Restored  ", "content": "  *exact* & 猫\n"}
+    return SyncV2Envelope(
+        object_id=note_id,
+        dataset_id="notes-ds",
+        device_id="device-2",
+        domain="notes.note",
+        client_envelope_id=f"change-{cursor}",
+        server_cursor=cursor,
+        object_revision=1,
+        operation="upsert",
+        apply_status="applied",
+        payload=payload,
+        payload_hash=canonical_payload_hash(payload),
+    )
+
+
+async def test_new_notes_restore_retries_the_first_page_after_an_id_collision(
+    notes_replica,
+):
+    class WatermarkServer(FakeRestoreServer):
+        delivered = False
+
+        async def pull_v2_envelopes(self, **kwargs):
+            cursor = kwargs.get("cursor")
+            self.envelopes = (
+                []
+                if cursor is None and self.delivered
+                else [pulled_note("collision", 1)]
+            )
+            self.delivered = True
+            return await super().pull_v2_envelopes(**kwargs)
+
+    notes_replica.db.add_note("Existing", "local", note_id="collision")
+    server = WatermarkServer(next_cursor="1")
+    service = SyncRestoreService(
+        server_service=server, local_store=None, notes_replica_repository=notes_replica
+    )
+    cursor = None
+    for _ in range(2):
+        result = await service.restore_selection(
+            server_profile_id="home",
+            authenticated_principal_id="alice",
+            dataset_id="notes-ds",
+            device_id="device-1",
+            domains=["notes.note"],
+            cursor=cursor,
+        )
+        assert result["conflicts"][0]["conflict_type"] == "note_identity_collision"
+        cursor = result["next_cursor"]
+    assert [call[3] for call in server.calls] == ["0", "0"]
+
+
+async def test_selective_restore_rejects_unselected_canonical_notes_before_any_apply(
+    notes_replica,
+):
+    server = FakeRestoreServer(envelopes=[pulled_note("unselected", 1)])
+    service = SyncRestoreService(server_service=server, local_store=notes_replica)
+    with pytest.raises(ValueError, match="explicit.*Notes"):
+        await service.restore_selection(
+            dataset_id="notes-ds",
+            device_id="device-1",
+            domains=[],
+            dataset_key=generate_dataset_key(),
+        )
+    assert notes_replica.db.get_note_by_id("unselected") is None
+
+
+async def test_selective_restore_checks_the_owner_again_when_the_pull_returns(
+    notes_replica,
+):
+    class RebindingServer(FakeRestoreServer):
+        async def pull_v2_envelopes(self, **kwargs):
+            service.notes_replica_repository = None
+            return await super().pull_v2_envelopes(**kwargs)
+
+    server = RebindingServer(envelopes=[pulled_note("late", 1)])
+    service = SyncRestoreService(
+        server_service=server, local_store=None, notes_replica_repository=notes_replica
+    )
+    with pytest.raises(ValueError, match="replica changed"):
+        await service.restore_selection(
+            server_profile_id="home",
+            authenticated_principal_id="alice",
+            dataset_id="notes-ds",
+            device_id="device-1",
+            domains=["notes.note"],
+        )
+    assert notes_replica.db.get_note_by_id("late") is None
+
+
+async def test_selective_notes_restore_retries_from_conflict_without_rewriting_the_prefix(
+    notes_replica,
+):
+    db = notes_replica.db
+    db.add_note("Local", "existing", note_id="collision")
+    server = FakeRestoreServer(
+        envelopes=[
+            pulled_note("first", 3),
+            pulled_note("collision", 4),
+            pulled_note("later", 5),
+        ],
+        next_cursor="5",
+    )
+    service = SyncRestoreService(
+        server_service=server, local_store=None, notes_replica_repository=notes_replica
+    )
+    for _ in range(2):
+        result = await service.restore_selection(
+            server_profile_id="home",
+            authenticated_principal_id="alice",
+            dataset_id="notes-ds",
+            device_id="device-1",
+            domains=["notes.note"],
+            cursor="2",
+        )
+        assert result["next_cursor"] == "2"
+        assert result["conflicts"][0]["conflict_type"] == "note_identity_collision"
+        assert result["has_more"] is False
+        db.close_connection()
+    first = db.get_note_by_id("first")
+    assert (first["title"], first["content"], first["version"]) == (
+        "  Restored  ",
+        "  *exact* & 猫\n",
+        1,
+    )
+    assert db.get_note_by_id("collision")["content"] == "existing"
+    assert db.get_note_by_id("later") is None
+    assert all(call[0] == "pull" for call in server.calls)
+
+
+@pytest.mark.parametrize(
+    ("server_id", "principal", "dataset", "has_owner"),
+    [
+        ("home", "alice", "notes-ds", False),
+        ("foreign", "alice", "notes-ds", True),
+        ("home", "other", "notes-ds", True),
+        ("home", None, "notes-ds", True),
+        ("home", "alice", "other", True),
+    ],
+)
+async def test_selective_notes_restore_requires_bound_owner_before_pull(
+    notes_replica, server_id, principal, dataset, has_owner
+):
+    server = FakeRestoreServer()
+    service = SyncRestoreService(
+        server_service=server,
+        local_store=None,
+        notes_replica_repository=notes_replica if has_owner else None,
+    )
+    with pytest.raises(ValueError, match="Notes replica"):
+        await service.restore_selection(
+            server_profile_id=server_id,
+            authenticated_principal_id=principal,
+            dataset_id=dataset,
+            device_id="device-1",
+            domains=["notes.note"],
+        )
+    assert server.calls == []
+
+
 class FakeRestoreServer:
     def __init__(
         self,
@@ -72,7 +252,10 @@ class FakeRestoreServer:
         domains=None,
         page_size=None,
         include_own_changes=False,
+        expected_source=None,
     ):
+        if domains and "notes.note" in domains:
+            assert expected_source == ("home", "alice")
         self.calls.append(
             (
                 "pull",

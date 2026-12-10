@@ -177,7 +177,8 @@ class TestNoDecorativeMigrationFiles:
             for path in MIGRATIONS_DIR.glob("*.sql")
             if path.name.startswith("chachanotes_")
         }
-        chachanotes_reads = _runtime_read_paths()["ChaChaNotes_DB.py"]
+        readers = _runtime_read_paths()
+        chachanotes_reads = readers["ChaChaNotes_DB.py"] | readers["chachanotes_history.py"]
         not_executed = sorted(on_disk - chachanotes_reads)
         assert not not_executed, (
             f"chachanotes_*.sql files exist that ChaChaNotes_DB.py never "
