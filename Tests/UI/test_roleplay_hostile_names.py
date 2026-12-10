@@ -37,6 +37,7 @@ from Tests.UI.roleplay_frame_harness import (
     StyledRoleplayMockApp,
     click_meta_cells,
     item_at,
+    laid_out,
     open_styled_roleplay,
     painted_option_rows,
     painted_rows,
@@ -412,19 +413,29 @@ async def _assert_message_inert(pilot, dialog: ConfirmationDialog, name: str) ->
     assert app.screen is dialog
 
 
-async def _open_delete_modal(pilot, selector: str) -> ConfirmationDialog:
+async def _delete_modal_laid_out(pilot) -> ConfirmationDialog:
+    """Wait until the delete modal's message and buttons are laid out.
+
+    Not until they exist and then one pause: the checks read the message's
+    painted region and click inside it, and before the modal's first layout
+    that region is empty (lessons-textual; TASK-33910.65).
+    """
     app = pilot.app
-    assert await pilot.click(selector)
     await wait_until(
         pilot,
         lambda: (
             isinstance(app.screen, ConfirmationDialog)
-            and bool(app.screen.query("#confirm-button"))
+            and laid_out(app.screen, ".dialog-message")
+            and laid_out(app.screen, "#confirm-button")
         ),
-        what="the delete modal",
+        what="the delete modal, laid out",
     )
-    await pilot.pause()
     return app.screen
+
+
+async def _open_delete_modal(pilot, selector: str) -> ConfirmationDialog:
+    assert await pilot.click(selector)
+    return await _delete_modal_laid_out(pilot)
 
 
 @pytest.mark.parametrize("name", HOSTILE_NAMES)
@@ -595,16 +606,7 @@ async def test_del_names_a_hostile_cursor_row_literally(
         await select_roleplay_item(pilot, screen, "character:1", load=False)
         await settle(pilot)
         await pilot.press("delete")
-        await wait_until(
-            pilot,
-            lambda: (
-                isinstance(app.screen, ConfirmationDialog)
-                and bool(app.screen.query("#confirm-button"))
-            ),
-            what="the delete modal",
-        )
-        await pilot.pause()
-        dialog = app.screen
+        dialog = await _delete_modal_laid_out(pilot)
         lines = _painted_message(dialog)
         # The modal wraps the sentence at a space; read it as one line.
         assert " ".join(lines).strip() == f"Delete {name}? This cannot be undone here."
