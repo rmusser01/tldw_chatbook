@@ -33242,6 +33242,11 @@ async def test_library_note_same_side_resize_does_no_presentation_work(
         # the navigator; Keywords (65a1437183, #2702, 2026-09-15) and the
         # note's location line (same PR, task-32640) are fixed rows of the
         # editor.
+        # TASK-45801: since #4023 (TASK-45400.2, LIB-02) an empty Notes list
+        # takes the whole stage at 80x24 (70 cells, was 32), so the browse
+        # actions fit one row and the overflow row is gone at both sizes
+        # (asserted below); the row and the authority line's wrap it frees
+        # go to the owner: 8 -> 10 and 15 -> 16.
         (
             "navigator",
             "#library-notes-list",
@@ -33249,14 +33254,13 @@ async def test_library_note_same_side_resize_does_no_presentation_work(
                 "#library-notes-header",
                 "#library-notes-filter-row",
                 "#library-notes-browse-actions",
-                "#library-notes-browse-actions-overflow",
                 "#library-notes-transfer-actions",
                 "#library-notes-tree-actions",
                 "#library-notes-status-row",
             ),
-            (1, 1, 1, 1, 1, 1, 1),
-            8,
-            15,
+            (1, 1, 1, 1, 1, 1),
+            10,
+            16,
         ),
         (
             "editor",
@@ -33330,6 +33334,9 @@ async def test_library_note_compact_surplus_allocation_expands_only_named_owner(
         fixed_heights = tuple(
             screen.query_one(selector).region.height for selector in fixed_selectors
         )
+        browse_overflow_rows = [
+            len(screen.query("#library-notes-browse-actions-overflow"))
+        ]
         authority_selector = (
             "#library-notes-authority"
             if region == "navigator"
@@ -33357,6 +33364,11 @@ async def test_library_note_compact_surplus_allocation_expands_only_named_owner(
             screen.query_one(selector).region.height for selector in fixed_selectors
         )
         assert resized_fixed_heights == fixed_heights
+        if region == "navigator":
+            browse_overflow_rows.append(
+                len(screen.query("#library-notes-browse-actions-overflow"))
+            )
+            assert browse_overflow_rows == [0, 0]
         growth_by_named_region = {
             owner_selector: owner.region.height - owner_height,
             **{

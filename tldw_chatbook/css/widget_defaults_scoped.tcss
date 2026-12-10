@@ -11,9 +11,6 @@
 /* ===== WIDGET: ConsolePromptQueueRegion (UI/Console_Modules/prompt_queue.py) ===== */
 
 
-
-
-
 ConsolePromptQueueRegion #console-prompt-queue-summary {
     width: auto;
     min-width: 20;
@@ -41,7 +38,6 @@ ConsolePromptQueueRegion #console-prompt-queue-pause {
 }
 
 /* ===== WIDGET: LLMManagementWindow (UI/LLM_Management_Window.py) ===== */
-
 
 
 LLMManagementWindow #llm-main-content {
@@ -93,7 +89,6 @@ LLMManagementWindow .input_container {
     height: 3;
     margin: 0 0 1 0;
 }
-
 
 LLMManagementWindow .inline-label {
     width: 28;
@@ -272,7 +267,6 @@ LogsWindow #logs-empty-state {
 /* ===== WIDGET: MCPAuditMode (UI/MCP_Modules/mcp_audit_mode.py) ===== */
 
 
-
 MCPAuditMode #mcp-audit-filter-bar {
     layout: vertical;
     height: auto;
@@ -325,7 +319,6 @@ MCPAuditMode #mcp-audit-findings-empty {
 }
 
 /* ===== WIDGET: MCPInspector (UI/MCP_Modules/mcp_inspector.py) ===== */
-
 
 
 MCPInspector #mcp-inspector-test-panel {
@@ -434,7 +427,6 @@ MCPInspector #mcp-inspector-test-result-raw-scroll {
 /* ===== WIDGET: MCPPermissionsMode (UI/MCP_Modules/mcp_permissions_mode.py) ===== */
 
 
-
 MCPPermissionsMode #mcp-perm-filter-text {
     height: auto;
     min-height: 0;
@@ -524,7 +516,6 @@ MCPRail #mcp-rail-console-warning {
 }
 
 /* ===== WIDGET: MCPServersMode (UI/MCP_Modules/mcp_servers_mode.py) ===== */
-
 
 
 MCPServersMode #mcp-servers-table {
@@ -691,7 +682,6 @@ MCPWorkbench #mcp-hub-grid.mcp-stacked #mcp-hub-inspector {
 /* ===== WIDGET: BaseAppScreen (UI/Navigation/base_app_screen.py) ===== */
 
 
-
 BaseAppScreen #screen-content {
     width: 100%;
     height: 1fr;
@@ -762,7 +752,6 @@ KanbanBoardScreen #kanban-card-inspector {
 /* ===== WIDGET: MainNavigationBar (UI/Navigation/main_navigation.py) ===== */
 
 
-
 MainNavigationBar .main-nav {
     height: 100%;
     width: 1fr;
@@ -822,7 +811,6 @@ MainNavigationBar .nav-group-separator {
     text-style: bold;
 }
 
-
 MainNavigationBar .nav-button.nav-button-clip-ghost,
 MainNavigationBar .nav-button.nav-button-clip-ghost:hover,
 MainNavigationBar .nav-button.nav-button-clip-ghost:focus,
@@ -861,8 +849,6 @@ MainNavigationBar .nav-overflow-hint:focus {
 }
 
 /* ===== WIDGET: LibraryScreen (UI/Screens/library_screen.py) ===== */
-
-
 
 
 LibraryScreen #library-contract-grid {
@@ -937,7 +923,6 @@ LibraryScreen .library-hub-spacer {
     height: 1;
     min-height: 1;
 }
-
 
 LibraryScreen .library-hub-meta {
     color: $text-muted;
@@ -1035,7 +1020,6 @@ LibraryScreen #library-notes-create-viewport {
     overflow-x: hidden;
 }
 
-
 LibraryScreen #library-note-preview-region {
     margin: 0 0 1 0;
     border: solid $surface-lighten-1;
@@ -1046,7 +1030,6 @@ LibraryScreen #library-note-preview-region {
 LibraryScreen #library-note-context-region {
     border: solid $surface-lighten-1;
 }
-
 
 LibraryScreen #library-note-preview-region:focus,
 LibraryScreen #library-note-context-region:focus {
@@ -1326,7 +1309,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-re
     margin: 0;
 }
 
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-meta {
     height: auto;
     min-height: 1;
@@ -1449,7 +1431,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-loading-vi
     overflow-x: hidden;
 }
 
-
 LibraryScreen #library-media-workbench {
     width: 100%;
     height: 1fr;
@@ -1518,7 +1499,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-media-detail-em
 /* ===== WIDGET: ModelCatalogConsentModal (UI/Screens/model_catalog_consent.py) ===== */
 
 
-
 ModelCatalogConsentModal #model-catalog-consent-dialog {
     width: 72;
     height: auto;
@@ -1550,7 +1530,6 @@ ModelCatalogConsentModal #model-catalog-consent-actions Button {
 }
 
 /* ===== WIDGET: PersonasScreen (UI/Screens/personas_screen.py) ===== */
-
 
 
 PersonasScreen #personas-mode-strip {
@@ -1675,7 +1654,6 @@ PersonasScreen #personas-conversation-navigation-actions Button {
     width: 1fr;
 }
 
-
 PersonasScreen #personas-character-attachments {
     height: auto;
     width: 100%;
@@ -1716,9 +1694,6 @@ DefinitionAuditView #scheduling-audit-view-table {
 }
 
 /* ===== WIDGET: AutomationDefinitionForm (UI/Screens/scheduling/forms/automation_definition_form.py) ===== */
-
-
-
 
 
 AutomationDefinitionForm #automation-form-footer {
@@ -1857,7 +1832,6 @@ TaskDetail .scheduling-detail-label {
     width: 10;
 }
 
-
 TaskDetail .scheduling-detail-label-stacked {
     width: auto;
     min-width: 0;
@@ -1921,8 +1895,6 @@ TrajectoryScreen #trajectory-inspector-overflow {
     color: $text-muted;
 }
 
-
-
 TrajectoryScreen #trajectory-hints {
     height: 1;
     color: $text-disabled;
@@ -1961,7 +1933,6 @@ ConsoleActivityOutcomeNotice #console-activity-outcome-dismiss {
 /* ===== WIDGET: ConsoleAppearancePickerModal (Widgets/Console/console_appearance_picker_modal.py) ===== */
 
 
-
 ConsoleAppearancePickerModal #console-appearance-picker-modal {
     width: 64;
     max-width: 100%;
@@ -1989,7 +1960,6 @@ ConsoleAppearancePickerModal #console-appearance-picker-emoji {
     min-height: 3;
     background: $surface-darken-1;
 }
-
 
 ConsoleAppearancePickerModal #console-appearance-picker-emoji .emoji_row {
     height: 3;
@@ -2073,7 +2043,6 @@ ConsoleAppearancePickerModal #console-appearance-picker-cancel {
 }
 
 /* ===== WIDGET: AutoSpeakConsentModal (Widgets/Console/console_auto_speak_consent.py) ===== */
-
 
 
 AutoSpeakConsentModal #console-auto-speak-consent-modal {
@@ -2174,7 +2143,6 @@ ConsoleConversationInspector .console-inspector-selection-row {
 /* ===== WIDGET: ConsoleEditThinkingModal (Widgets/Console/console_edit_message_modal.py) ===== */
 
 
-
 ConsoleEditThinkingModal #console-edit-thinking-modal {
     width: 92;
     height: 28;
@@ -2220,7 +2188,6 @@ ConsoleEditThinkingModal #console-edit-thinking-save {
 /* ===== WIDGET: ConsoleFeedbackCommentModal (Widgets/Console/console_feedback_comment_modal.py) ===== */
 
 
-
 ConsoleFeedbackCommentModal #console-feedback-comment-modal {
     width: 56;
     height: auto;
@@ -2259,7 +2226,6 @@ ConsoleFeedbackCommentModal #console-feedback-comment-submit {
 }
 
 /* ===== WIDGET: ConsoleForkChatModal (Widgets/Console/console_fork_chat_modal.py) ===== */
-
 
 
 ConsoleForkChatModal #console-fork-chat-modal {
@@ -2373,7 +2339,6 @@ ConsoleForkChatModal #console-fork-chat-open {
 /* ===== WIDGET: ConsoleHeldToolSlotsModal (Widgets/Console/console_held_tool_slots.py) ===== */
 
 
-
 ConsoleHeldToolSlotsModal #console-held-tool-slots {
     width: 76;
     height: auto;
@@ -2395,7 +2360,6 @@ ConsoleHeldToolSlotsModal .console-held-tool-slot {
 }
 
 /* ===== WIDGET: ConsoleLibraryAccessModal (Widgets/Console/console_library_access_modal.py) ===== */
-
 
 
 ConsoleLibraryAccessModal #console-library-access {
@@ -2523,7 +2487,6 @@ ProjectInstructionNoticeModal #console-project-notice-actions { height: 1; margi
 /* ===== WIDGET: ConsoleReactionPickerModal (Widgets/Console/console_reaction_picker_modal.py) ===== */
 
 
-
 ConsoleReactionPickerModal #console-reaction-picker-modal {
     width: 76;
     max-width: 100%;
@@ -2635,7 +2598,6 @@ ConsoleReactionPickerModal #console-reaction-picker-actions Button:focus {
 /* ===== WIDGET: ConsoleReviewNotesModal (Widgets/Console/console_review_notes_modal.py) ===== */
 
 
-
 ConsoleReviewNotesModal #console-review-notes-modal {
     width: 76;
     max-height: 90%;
@@ -2733,7 +2695,6 @@ ConsoleSaveMarkdownModal #console-save-markdown-actions {
 /* ===== WIDGET: ConsoleSideChatModal (Widgets/Console/console_side_chat_modal.py) ===== */
 
 
-
 ConsoleSideChatModal #console-side-chat-modal {
     width: 92;
     height: 30;
@@ -2793,7 +2754,6 @@ ConsoleSideChatModal #console-side-chat-stop {
 /* ===== WIDGET: ConsoleSummarizePreviewModal (Widgets/Console/console_summarize_preview_modal.py) ===== */
 
 
-
 ConsoleSummarizePreviewModal #console-summarize-preview-modal {
     width: 64;
     max-width: 95%;
@@ -2811,7 +2771,6 @@ ConsoleSummarizePreviewModal #console-summarize-preview-actions {
 }
 
 /* ===== WIDGET: ConsoleTerminalSessionModal (Widgets/Console/console_terminal_session_modal.py) ===== */
-
 
 
 ConsoleTerminalSessionModal #console-terminal-session-modal {
@@ -2843,7 +2802,6 @@ WorkspaceArchiveReceiptModal #workspace-archive-receipt-actions { height: 3; }
 WorkspaceArchiveReceiptModal #workspace-archive-receipt-actions Button.workspace-archive-receipt-modal-button { width: auto; min-width: 8; margin-right: 1; }
 
 /* ===== WIDGET: PortraitRadio (Widgets/Console/portrait_radio.py) ===== */
-
 
 
 PortraitRadio #console-character-voice-status { color: $text-muted; }
@@ -2897,11 +2855,9 @@ LibraryMediaCanvas Input.library-media-speaker-input {
 /* ===== WIDGET: LibraryNoteFolderNameDialog (Widgets/Library/library_note_folder_dialog.py) ===== */
 
 
-
 LibraryNoteFolderNameDialog #library-note-folder-dialog-actions { height: auto; align-horizontal: right; }
 
 /* ===== WIDGET: LibraryNoteFolderTargetDialog (Widgets/Library/library_note_folder_dialog.py) ===== */
-
 
 
 LibraryNoteFolderTargetDialog #library-note-folder-target-list { height: auto; max-height: 50vh; }
@@ -2915,7 +2871,6 @@ LibraryNoteFolderTargetDialog #library-note-folder-target-pager { height: auto; 
 LibraryNoteFolderTargetDialog #library-note-folder-target-actions { height: auto; align-horizontal: right; }
 
 /* ===== WIDGET: LibraryReviewSetPickerDialog (Widgets/Library/library_review_set_picker.py) ===== */
-
 
 
 LibraryReviewSetPickerDialog #library-review-set-picker-dialog {
@@ -2948,7 +2903,6 @@ BuddyConversationModal #buddy-transcript-navigation { height: 1; }
 BuddyConversationModal #buddy-transcript-navigation Button.buddy-conversation-modal-button { height: 1; min-width: 8; width: auto; }
 BuddyConversationModal #buddy-transcript { height: auto; padding: 1 0; }
 BuddyConversationModal #buddy-reply { height: 5; min-height: 3; }
-
 
 BuddyConversationModal #buddy-actions { height: 3; align-horizontal: right; }
 BuddyConversationModal #buddy-actions Button.buddy-conversation-modal-button { min-width: 8; width: auto; margin-left: 1; }
@@ -3036,7 +2990,6 @@ BugReportDialog #bug-report-actions { dock: bottom; }
 /* ===== WIDGET: ProjectSkillsImportModal (Widgets/project_skills_import_modal.py) ===== */
 
 
-
 ProjectSkillsImportModal #project-skills-modal {
     width: 76;
     height: auto;
@@ -3086,7 +3039,6 @@ ProjectSkillsImportModal #project-skills-actions {
 }
 
 /* ===== WIDGET: WorkspaceCreateModal (Widgets/workspace_create_modal.py) ===== */
-
 
 
 WorkspaceCreateModal #workspace-create-modal {

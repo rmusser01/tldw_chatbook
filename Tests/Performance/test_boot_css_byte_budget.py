@@ -121,6 +121,13 @@ from tldw_chatbook.css import build_css
 #: tightening convention does not fire: the 22,514 B shed is under the
 #: 25,000 B slack, and 583,354 + 25,000 = 608,354 is above this limit, so
 #: "lowering" would raise it.
+#: RE-MEASURED 2026-12-10 (TASK-45801), limit unchanged: dev breached at
+#: 609,424 B. #4017 (Console Inspector tool toggles, +4,183 B of Console
+#: CSS that rides boot by design) crossed the limit by 194 B; #4023 added
+#: 1,140 B of Library-only rules, three of which its own comment said would
+#: leave boot. Those three now do (the Library split claims Input's
+#: component classes), and the generated sheets drop the blank-line runs
+#: comment removal left: 607,704 B, headroom 386.
 MAX_BOOT_PARSED_CSS_BYTES = 608_090
 
 #: Anti-vacuity floor: the app bundle alone is ~470 KB post-split, so a
