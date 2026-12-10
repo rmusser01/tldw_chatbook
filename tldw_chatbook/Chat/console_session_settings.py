@@ -599,6 +599,17 @@ class ConsoleSettingsReadiness:
             and self.blocker not in SEND_OUTCOME_BLOCKERS
         )
 
+    @property
+    def accepts_new_chats(self) -> bool:
+        """Whether new chats may default to this pair, and Home reads it ready.
+
+        A pair that cannot send never becomes the new-chat default. 'No reply'
+        (TASK-34100.5 review round r1) is not that: the model exists and the
+        next send goes, it was only slow (a cold local load), so it never
+        locks the default either.
+        """
+        return self.native_send_supported or self.blocker == "no_reply_on_send"
+
     def __post_init__(self) -> None:
         """Normalize legacy construction and reject contradictory typed states."""
         if type(self.native_send_supported) is not bool:
@@ -3910,7 +3921,9 @@ class ConsoleSendOutcomes:
         first-token window or TASK-34100.3.2's grace after it. Kept per
         provider and model, under that provider's settings scope like a 404;
         the key does not scope it (a slow model is slow whatever key reaches
-        it). A mid-stream stall is not one: the reply had started.
+        it). A mid-stream stall is not one: the reply had started. It ends
+        that model's 404, as any later status ends its ``no_reply``: the last
+        failure is what the word explains (review round r1).
 
         Args:
             provider: The provider the call was sent to.
@@ -3922,6 +3935,7 @@ class ConsoleSendOutcomes:
         key = _send_outcome_provider_key(provider)
         scope = self._scope(key)
         with self._lock:
+            self._not_found.pop((key, model_id), None)
             self._no_reply[(key, model_id)] = scope
 
     def record_key_check(

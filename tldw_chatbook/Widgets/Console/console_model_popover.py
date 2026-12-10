@@ -2505,7 +2505,7 @@ class ConsoleModelPopover(
                 self._new_chat_readiness_resolver or self._default_readiness_resolver
             )
             readiness = resolver(provider, model)
-            if not readiness.native_send_supported:
+            if not readiness.accepts_new_chats:
                 # Named where the rows read another connection (TASK-35190).
                 tested = readiness.connection
                 rows = self._readiness.get(provider_key(provider))

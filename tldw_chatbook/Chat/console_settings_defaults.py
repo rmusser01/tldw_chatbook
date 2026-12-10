@@ -1286,7 +1286,7 @@ def _build_locked_default_mutation(
             defaults,
             app_config=readiness_config,
         )
-        if validation_errors or not readiness.native_send_supported:
+        if validation_errors or not readiness.accepts_new_chats:
             raise ValueError("Selected provider/model is not ready for new chats")
 
     profile_path = (

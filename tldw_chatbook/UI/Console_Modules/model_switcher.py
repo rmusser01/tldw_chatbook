@@ -763,7 +763,7 @@ def _open_switcher(
         if sets_default:
             # As Ctrl+N: a pair that cannot send never becomes the default.
             verdict = readiness(chosen.provider, chosen.model)
-            if not verdict.native_send_supported:
+            if not verdict.accepts_new_chats:
                 raise ValueError(f"Unavailable: {verdict.detail}")
             if not adopt:
                 # Whichever action commits the pick, as the scope line says.

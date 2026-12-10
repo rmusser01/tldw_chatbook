@@ -799,7 +799,7 @@ class HomeScreen(BaseAppScreen):
             return False, False
         # The blockers a connection test produces (the Console's own set).
         failed = readiness.blocker in {"endpoint_unreachable", "credential_rejected"}
-        return bool(readiness.native_send_supported), failed
+        return bool(readiness.accepts_new_chats), failed
 
     def _build_dashboard_input(self) -> HomeDashboardInput:
         test_override = getattr(self.app_instance, "_home_dashboard_test_input", None)

@@ -840,6 +840,7 @@ def test_a_timed_out_first_reply_is_kept_per_provider_and_model() -> None:
 @pytest.mark.usefixtures("_fresh_ledger")
 def test_a_reply_clears_it() -> None:
     CONSOLE_SEND_OUTCOMES.record_no_reply("openai", "gpt-4o")
+    assert CONSOLE_SEND_OUTCOMES.outcome_for("openai", "gpt-4o", KEY) == "no_reply"
 
     CONSOLE_SEND_OUTCOMES.record_success("openai", "gpt-4o", KEY)
 
@@ -852,6 +853,7 @@ def test_a_later_definite_answer_replaces_it(status: int) -> None:
     """The provider answered (even with a refusal): 'no reply' no longer
     explains the last failure, so the header stops saying it."""
     CONSOLE_SEND_OUTCOMES.record_no_reply("openai", "gpt-4o")
+    assert CONSOLE_SEND_OUTCOMES.outcome_for("openai", "gpt-4o", KEY) == "no_reply"
 
     CONSOLE_SEND_OUTCOMES.record_status("openai", "gpt-4o", KEY, status)
 
@@ -861,6 +863,7 @@ def test_a_later_definite_answer_replaces_it(status: int) -> None:
 @pytest.mark.usefixtures("_fresh_ledger")
 def test_a_later_404_reads_as_the_404() -> None:
     CONSOLE_SEND_OUTCOMES.record_no_reply("openai", "gpt-4o")
+    assert CONSOLE_SEND_OUTCOMES.outcome_for("openai", "gpt-4o", KEY) == "no_reply"
 
     CONSOLE_SEND_OUTCOMES.record_status("openai", "gpt-4o", KEY, 404)
 
@@ -868,9 +871,23 @@ def test_a_later_404_reads_as_the_404() -> None:
 
 
 @pytest.mark.usefixtures("_fresh_ledger")
+def test_a_later_no_reply_reads_as_no_reply_after_a_404() -> None:
+    """Review round r1 (G06-CR1-05): the last failure wins both ways. A 404
+    followed by a first reply that never started reads 'no reply', not the
+    stale 'model not found' (``outcome_for`` checks the 404 first)."""
+    CONSOLE_SEND_OUTCOMES.record_status("openai", "gpt-4o", KEY, 404)
+    assert CONSOLE_SEND_OUTCOMES.outcome_for("openai", "gpt-4o", KEY) == "not_found"
+
+    CONSOLE_SEND_OUTCOMES.record_no_reply("openai", "gpt-4o")
+
+    assert CONSOLE_SEND_OUTCOMES.outcome_for("openai", "gpt-4o", KEY) == "no_reply"
+
+
+@pytest.mark.usefixtures("_fresh_ledger")
 def test_clear_forgets_it() -> None:
     """``Tests/conftest.py`` clears the ledger after every test."""
     CONSOLE_SEND_OUTCOMES.record_no_reply("openai", "gpt-4o")
+    assert CONSOLE_SEND_OUTCOMES.outcome_for("openai", "gpt-4o", KEY) == "no_reply"
 
     CONSOLE_SEND_OUTCOMES.clear()
 
@@ -935,6 +952,57 @@ def test_it_explains_the_last_failure_and_never_refuses_the_next_send() -> None:
     assert "no_reply_on_send" in SEND_OUTCOME_BLOCKERS
     assert timed_out.refuses_turn is False
     assert not console_setup_blocker(timed_out).text
+
+
+# Review round r1 (G06-CR1-04): 'no reply' explains a slow last reply and never
+# locks. The model exists and the next send goes, so it may still become the
+# new-chat default (Ctrl+N, Enter-sets-default, Settings' Make default) and Home
+# reads Console as ready to send. A 401 or 404 keeps dev's rule: a pair that
+# cannot send never becomes the default.
+
+
+@pytest.mark.usefixtures("_fresh_ledger")
+def test_a_no_reply_model_still_accepts_new_chats() -> None:
+    assert _timeout_readiness().accepts_new_chats is True  # ready
+    CONSOLE_SEND_OUTCOMES.record_no_reply("openai", "gpt-4o")
+    timed_out = _timeout_readiness()
+
+    assert timed_out.blocker == "no_reply_on_send"
+    assert timed_out.native_send_supported is False  # the word still shows
+    assert timed_out.accepts_new_chats is True
+
+
+@pytest.mark.parametrize("status", [401, 404])
+@pytest.mark.usefixtures("_fresh_ledger")
+def test_a_rejected_key_or_missing_model_still_refuses_new_chats(status) -> None:
+    CONSOLE_SEND_OUTCOMES.record_status("openai", "gpt-4o", KEY, status)
+
+    assert _timeout_readiness().accepts_new_chats is False
+
+
+@pytest.mark.parametrize(("outcome", "refused"), [("no_reply", False), ("404", True)])
+@pytest.mark.usefixtures("_fresh_ledger")
+def test_make_default_for_new_chats_takes_a_no_reply_model(outcome, refused) -> None:
+    """The Settings ▸ Make default gate (``_build_locked_default_mutation``)."""
+    from Tests.Chat.test_console_settings_defaults import (
+        _ANTHROPIC_MODEL,
+        _anthropic_make_default_mutation,
+    )
+
+    if outcome == "no_reply":
+        CONSOLE_SEND_OUTCOMES.record_no_reply("anthropic", _ANTHROPIC_MODEL)
+    else:
+        CONSOLE_SEND_OUTCOMES.record_status("anthropic", _ANTHROPIC_MODEL, "test-key", 404)
+    assert CONSOLE_SEND_OUTCOMES.outcome_for(
+        "anthropic", _ANTHROPIC_MODEL, "test-key"
+    ) == ("no_reply" if outcome == "no_reply" else "not_found")
+
+    if refused:
+        with pytest.raises(ValueError, match="not ready for new chats"):
+            _anthropic_make_default_mutation(0.5, {}, 0.7)
+    else:
+        mutation = _anthropic_make_default_mutation(0.5, {}, 0.7)
+        assert mutation is not None
 
 
 @pytest.mark.usefixtures("_fresh_ledger")
