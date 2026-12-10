@@ -3283,6 +3283,202 @@ def test_settings_manual_sync_rows_use_preview_service():
     assert rows["Pending outgoing"] == "notes: 2; chat: 1"
 
 
+@private_profile_test
+@pytest.mark.asyncio
+async def test_settings_enables_only_notes_and_binds_each_run_to_the_reviewed_home(request):
+    from types import SimpleNamespace
+
+    enabled = []
+    runs = []
+    source = {"server_profile_id": "notes-home", "authenticated_principal_id": "owner-a",
+              "workspace_scope": "default"}
+    target = ("source-file", 1)
+
+    class NotesControl:
+        def preview(self, **scope):
+            selected = scope == source and scope in enabled
+            return SimpleNamespace(
+                status="ready" if selected else "preview-only", can_run=selected,
+                can_enable_notes=not selected, notes_enabled=selected,
+                can_prepare_notes_organization=False, notes_target=target,
+                pending_by_domain={"notes.note": 2}, pending_total=2,
+                user_message="2 Database Notes ready for the first link.",
+            )
+
+        async def enable_notes(self, *, expected_notes_target, **scope):
+            assert expected_notes_target == target
+            enabled.append(scope)
+            return self.preview(**scope)
+
+        async def run_once(self, *, require_database_notes, expected_notes_target, **scope):
+            assert require_database_notes and expected_notes_target == target
+            runs.append(scope)
+            return ManualSyncRunResult("success", "Notes are up to date.", {}, self.preview(**scope))
+
+    app = _build_test_app()
+    app.manual_sync_control_service = NotesControl()
+    host = DestinationHarness(app, "settings")
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = _active_destination_screen(host)
+        screen._active_sync_scope = lambda *args: source.copy()
+        screen._refresh_manual_sync_rows()
+        await _settle_settings_mount_storm(pilot)
+        async def click(button_id):
+            button = screen.query_one(button_id, Button)
+            button.scroll_visible(animate=False)
+            await pilot.pause()
+            assert await pilot.click(button_id)
+            await pilot.pause()
+
+        await click("#settings-manual-sync-enable-notes")
+        assert isinstance(host.screen, ConfirmationDialog)
+        assert "notes-home" in host.screen.message and not enabled and not runs
+        await pilot.click("#confirm-button")
+        await pilot.pause()
+        assert enabled == [source] and not runs
+        assert not screen.query_one("#settings-manual-sync-enable-notes", Button).display
+        await click("#settings-manual-sync-run")
+        assert isinstance(host.screen, ConfirmationDialog)
+        assert "Database Notes" in host.screen.message and "Chat" not in host.screen.message
+        source["authenticated_principal_id"] = "owner-b"
+        await pilot.click("#confirm-button")
+        await pilot.pause()
+        assert not runs
+        assert "changed" in dict(screen.manual_sync_rows)["Manual sync result"].lower()
+        source["authenticated_principal_id"] = "owner-a"
+        screen._refresh_manual_sync_rows()
+        await _settle_settings_mount_storm(pilot)
+        await click("#settings-manual-sync-run")
+        await pilot.click("#confirm-button")
+        await pilot.pause()
+        assert runs == [source]
+        assert not screen.query_one("#settings-manual-sync-run", Button).disabled
+
+
+@private_profile_test
+@pytest.mark.asyncio
+async def test_settings_selects_chat_independently_and_checks_the_confirmed_account(request):
+    from dataclasses import replace
+
+    scope = dict(server_profile_id="personal-home", authenticated_principal_id="alice", workspace_scope=None)
+    preview = ManualSyncPreview("preview-only", False, 0, {}, "Database Notes is available.",
+                                can_enable_notes=True, can_enable_chat=True, chat_target=("chat-owner",))
+    calls = []
+
+    class Control:
+        def preview(self, **kwargs):
+            return preview
+
+        async def enable_chat(self, *, expected_chat_target, **kwargs):
+            nonlocal preview
+            assert expected_chat_target == preview.chat_target
+            calls.append(("enable", kwargs))
+            preview = replace(preview, can_enable_chat=False, chat_enabled=True)
+            return preview
+
+        async def run_chat(self, *, expected_chat_target, **kwargs):
+            assert expected_chat_target == preview.chat_target
+            calls.append(("run", kwargs))
+            return ManualSyncRunResult("success", "Chat is up to date.", {}, preview)
+
+    app = _build_test_app()
+    app.manual_sync_control_service = Control()
+    host = DestinationHarness(app, "settings")
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = _active_destination_screen(host)
+        screen._active_sync_scope = lambda *args: scope.copy()
+
+        async def open_chat():
+            screen._refresh_manual_sync_rows()
+            await _settle_settings_mount_storm(pilot)
+            await _click_scrolled_settings_button(screen, pilot, "#settings-manual-sync-chat")
+            await pilot.pause()
+            assert isinstance(host.screen, ConfirmationDialog)
+            assert "personal-home" in host.screen.message and "Chat" in host.screen.message
+
+        async def confirm():
+            assert await pilot.click("#confirm-button")
+            await host.workers.wait_for_complete()
+            await pilot.pause()
+
+        await open_chat()
+        await confirm()
+        assert calls == [("enable", scope.copy())]
+        assert dict(screen.manual_sync_rows)["Database Notes sync"] == "Available to enable"
+        assert str(screen.query_one("#settings-manual-sync-chat", Button).label) == "Sync Chat now"
+        await open_chat()
+        scope["authenticated_principal_id"] = "bob"
+        await confirm()
+        assert len(calls) == 1
+        assert "changed" in dict(screen.manual_sync_rows)["Manual sync result"].lower()
+        scope["authenticated_principal_id"] = "alice"
+        await open_chat()
+        await confirm()
+        assert calls[-1] == ("run", scope)
+
+
+@private_profile_test
+@pytest.mark.asyncio
+async def test_settings_independently_selects_chat_files_and_media_originals(request):
+    from dataclasses import replace
+
+    scope = dict(server_profile_id="file-home", authenticated_principal_id="alice", workspace_scope=None)
+    preview = ManualSyncPreview("preview-only", False, 0, {}, "Choose a library.",
+        chat_enabled=True, chat_target=("chat",), can_enable_chat_attachments=True,
+        media_target=("media",), can_enable_media=True)
+    calls = []
+
+    class Control:
+        def preview(self, **kwargs):
+            return preview
+
+        async def enable_chat(self, *, expected_chat_target, include_attachments, **kwargs):
+            nonlocal preview
+            assert include_attachments and expected_chat_target == ("chat",)
+            calls.append(("attachments", kwargs))
+            preview = replace(preview, can_enable_chat_attachments=False, chat_attachments_enabled=True)
+            return preview
+
+        async def enable_media(self, *, expected_media_target, **kwargs):
+            nonlocal preview
+            assert expected_media_target == ("media",)
+            calls.append(("enable media", kwargs))
+            preview = replace(preview, can_enable_media=False, media_enabled=True)
+            return preview
+
+        async def run_media(self, *, expected_media_target, **kwargs):
+            assert expected_media_target == ("media",)
+            calls.append(("transfer", kwargs))
+            return ManualSyncRunResult("success", "Media files are up to date.", {}, preview)
+
+    app = _build_test_app()
+    app.manual_sync_control_service = Control()
+    host = DestinationHarness(app, "settings")
+    async with host.run_test(size=(160, 50)) as pilot:
+        screen = _active_destination_screen(host)
+        screen._active_sync_scope = lambda *args: scope.copy()
+        screen._refresh_manual_sync_rows()
+        await _settle_settings_mount_storm(pilot)
+        for selector, choice in (
+            ("#settings-manual-sync-attachments", "Cancel"),
+            ("#settings-manual-sync-attachments", "Include Chat attachments"),
+            ("#settings-manual-sync-media", "Enable Media file sync"),
+            ("#settings-manual-sync-media", "Sync Media files now"),
+        ):
+            await _click_scrolled_settings_button(screen, pilot, selector)
+            await pilot.pause()
+            assert isinstance(host.screen, ConfirmationDialog)
+            assert "file-home" in host.screen.message
+            target = "#cancel-button" if choice == "Cancel" else "#confirm-button"
+            if choice != "Cancel":
+                assert str(host.screen.query_one(target, Button).label) == choice
+            assert await pilot.click(target)
+            await host.workers.wait_for_complete()
+            await pilot.pause()
+        assert calls == [(name, scope) for name in ("attachments", "enable media", "transfer")]
+        assert dict(screen.manual_sync_rows)["Chat attachments"] == "Included"
+
+
 def test_settings_manual_sync_rows_block_without_control_service():
     screen = SettingsScreen(SimpleNamespace(app_config={}))
 
@@ -3290,6 +3486,65 @@ def test_settings_manual_sync_rows_block_without_control_service():
 
     assert rows["Manual sync status"] == "blocked"
     assert rows["Manual sync preview"] == "Manual Sync control is not available."
+
+
+@private_profile_test
+@pytest.mark.asyncio
+async def test_settings_legacy_and_organization_confirmations_keep_their_enrollment(request):
+    from dataclasses import replace
+
+    scope = {"server_profile_id": "home", "authenticated_principal_id": "one", "workspace_scope": None}
+    legacy = ManualSyncPreview(
+        "ready", True, 1, {"chat": 1}, "One outgoing Chat change.",
+        profile={"dataset_id": "old-library", "device_id": "one-device", "updated_at": "enrolled"},
+    )
+    selected = legacy
+    runs = []
+
+    class Control:
+        def preview(self, **kwargs):
+            return selected
+
+        async def run_once(self, **kwargs):
+            runs.append(kwargs)
+            return ManualSyncRunResult("success", "Prepared.", {}, selected)
+
+    app = _build_test_app()
+    app.manual_sync_control_service = Control()
+    host = DestinationHarness(app, "settings")
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = _active_destination_screen(host)
+        screen._active_sync_scope = lambda *args: scope.copy()
+
+        async def open_confirmation(button_id):
+            screen._refresh_manual_sync_rows()
+            await _settle_settings_mount_storm(pilot)
+            button = screen.query_one(button_id, Button)
+            button.scroll_visible(animate=False)
+            await pilot.pause()
+            assert await pilot.click(button_id)
+            await pilot.pause()
+            assert isinstance(host.screen, ConfirmationDialog)
+
+        await open_confirmation("#settings-manual-sync-run")
+        scope["authenticated_principal_id"] = "two"
+        selected = replace(legacy, notes_enabled=True, notes_target=("other owner",))
+        await pilot.click("#confirm-button")
+        await pilot.app.workers.wait_for_complete()
+        assert not runs
+
+        selected = replace(selected, can_prepare_notes_organization=True)
+        await open_confirmation("#settings-manual-sync-prepare-organization")
+        selected = replace(selected, profile={**selected.profile, "dataset_id": "replacement"})
+        await pilot.click("#confirm-button")
+        await pilot.app.workers.wait_for_complete()
+        assert not runs
+
+        await open_confirmation("#settings-manual-sync-prepare-organization")
+        await pilot.click("#confirm-button")
+        await pilot.app.workers.wait_for_complete()
+        assert len(runs) == 1 and runs[0]["prepare_notes_organization_only"]
+        assert runs[0]["authenticated_principal_id"] == "two"
 
 
 @pytest.mark.asyncio
@@ -3392,6 +3647,27 @@ def test_settings_apply_manual_sync_result_updates_rows():
     rows = dict(screen.manual_sync_rows)
     assert rows["Manual sync status"] == "partial-failure"
     assert rows["Manual sync result"] == "Manual Sync partially completed."
+
+
+@pytest.mark.asyncio
+async def test_settings_adoption_review_keeps_its_account_and_dataset():
+    scope = {"server_profile_id": "home", "authenticated_principal_id": "one", "workspace_scope": None}
+    profile = {**scope, "profile_mode": "local_first_sync", "dataset_id": "one-dataset",
+               "device_id": "one-device", "updated_at": "enrolled"}
+    preview = ManualSyncPreview("setup", False, 0, {}, "Organization setup.", profile=profile)
+    control = SimpleNamespace(preview=lambda **kwargs: preview, resolve_notes_organization_adoption=Mock(return_value=True))
+    screen = SettingsScreen(SimpleNamespace(app_config={}, manual_sync_control_service=control))
+    screen._active_sync_scope = lambda *args: scope.copy()
+    screen._manual_sync_run_worker = Mock()
+    review = SyncV2ConflictReviewItem(
+        "notes.folder", "Folder", "A folder needs review.", "", "",
+        {"merge": "available", "rename_local": "available", "keep_local": "available"}, "review",
+    )
+    screen._apply_manual_sync_result(ManualSyncRunResult("conflict", "Review required.", {}, preview, (review,)))
+    scope["authenticated_principal_id"] = "two"
+    await screen._resolve_notes_adoption("merge", "review", None)
+    control.resolve_notes_organization_adoption.assert_not_called()
+    screen._manual_sync_run_worker.assert_not_called()
 
 
 def test_settings_apply_manual_sync_result_includes_conflict_review_summary():
@@ -15153,6 +15429,25 @@ async def test_settings_manual_sync_dialog_readable_fallback_when_counts_unloade
         await pilot.pause()
         assert host.screen is screen
 
+        screen._active_sync_scope = lambda: {
+            "server_profile_id": "home",
+            "authenticated_principal_id": "account",
+            "workspace_scope": None,
+        }
+        app.manual_sync_control_service = SimpleNamespace(
+            preview=lambda **_: ManualSyncPreview(
+                "ready",
+                True,
+                0,
+                {},
+                "Ready",
+                profile={
+                    "profile_mode": "local_first_sync",
+                    "dataset_id": "personal",
+                    "device_id": "device",
+                },
+            )
+        )
         screen.manual_sync_rows = (
             ("Manual sync status", "ready"),
             ("Pending outgoing", "unknown"),

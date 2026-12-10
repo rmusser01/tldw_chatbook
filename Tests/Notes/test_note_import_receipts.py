@@ -502,7 +502,7 @@ def test_notes_sync_state_path_is_profile_local_and_not_a_generic_database_path(
         Path(__file__).parents[2] / "tldw_chatbook/Chatbooks/database_paths.py"
     ).read_text(encoding="utf-8")
     settings_backup = (
-        Path(__file__).parents[2] / "tldw_chatbook/UI/Tools_Settings_Window.py"
+        Path(__file__).parents[2] / "tldw_chatbook/Backup_Recovery/settings_backup_helpers.py"
     ).read_text(encoding="utf-8")
     for source in (generic_paths, settings_backup):
         assert "get_notes_sync_state_db_path" not in source

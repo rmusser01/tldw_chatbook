@@ -48,14 +48,17 @@ from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 pytestmark = pytest.mark.bootstrap_profile
 
 #: Every kind of item the store accepts for staging, and whether the send gate
-#: sends it with an empty draft. Only the image is produced by today's staging
-#: paths (file picker, clipboard, refused-echo resend); a text, code, data, PDF
-#: or document file is inserted into the draft instead. The others are kinds
-#: the store would hold, so Send must not claim to send them either.
+#: sends it with an empty draft. Images and explicitly staged originals carry
+#: byte custody. Editable text inserts and unavailable slots do not.
 _STAGED_KINDS = (
     (
         "image",
         {"file_type": "image", "insert_mode": "attachment", "data": b"\x89PNG"},
+        True,
+    ),
+    (
+        "empty-original",
+        {"file_type": "file", "insert_mode": "attachment", "data": b""},
         True,
     ),
     (
@@ -156,6 +159,53 @@ async def test_a_staged_attachment_gets_the_same_send_readiness_from_either_sync
             assert await console._send_console_message_from_visible_action() is False
             assert len(store.messages_for_session(session_id)) == before, name
             assert len(store.pending_attachments(session_id)) == 1, name
+
+
+@pytest.mark.asyncio
+async def test_original_file_menu_stages_the_picker_result_without_inserting_its_text(
+    tmp_path, monkeypatch
+):
+    from functools import partial
+    from Tests.UI.library_quit_guard_support import _until
+    from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
+        ACTION_ATTACH_ORIGINAL,
+    )
+    from tldw_chatbook.Widgets.enhanced_file_picker import EnhancedFileOpen
+
+    path = tmp_path / "résumé.txt"
+    path.write_bytes(b"keep original\r\n")
+    monkeypatch.setattr(
+        attachment_core,
+        "process_attachment_path",
+        partial(attachment_core.process_attachment_path, allowed_root=str(tmp_path)),
+    )
+    _, host = _ready_host()
+    async with host.run_test(size=(140, 42)) as pilot:
+        console, composer, send, store, session_id = await _ready_console(
+            host, pilot, monkeypatch
+        )
+        console._handle_console_composer_menu_choice(ACTION_ATTACH_ORIGINAL)
+        await _until(
+            pilot,
+            lambda: isinstance(host.screen, EnhancedFileOpen),
+            "original file picker",
+        )
+        host.screen.dismiss(path)
+        await _until(
+            pilot,
+            lambda: bool(store.pending_attachments(session_id)),
+            "original attachment",
+        )
+        path.unlink()
+        (original,) = store.pending_attachments(session_id)
+        assert (original.data, original.display_name, original.mime_type) == (
+            b"keep original\r\n",
+            "résumé.txt",
+            "text/plain",
+        )
+        assert composer.draft_text() == ""
+        await _sync_controls(console, pilot)
+        assert _send_state(send) == (False, False)
 
 
 @pytest.mark.asyncio

@@ -1498,6 +1498,12 @@ _SUBSCRIPTIONS_SCHEMA += (
 
 def _subscriptions_chachanotes_stamps(schema):
     """Return embedded stamps for a matched complete Subscription catalog."""
+    schema = without_note_graph(schema)
+    if schema in _SUBSCRIPTIONS_MERGED_V98_SCHEMAS:
+        return ((98,),)
+    for version, variants in _SUBSCRIPTIONS_CHECKPOINT_SCHEMAS.items():
+        if schema in variants:
+            return ((version,),)
     if schema in _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS:
         return ((92,),)
     if schema in _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS:
@@ -1690,24 +1696,16 @@ from .recovery_core_schema import (
     CHACHANOTES_V90_SCHEMAS,
     CHACHANOTES_V91_SCHEMAS,
     CHACHANOTES_V92_SCHEMAS,
+    CHACHANOTES_V98_SCHEMAS,
+    CHACHANOTES_CHECKPOINT_SCHEMAS,
     _installed_schema_order,
+    with_note_graph,
+    without_note_graph,
 )
 
-(
-    _SUBSCRIPTIONS_CANVAS_V81_SCHEMAS,
-    _SUBSCRIPTIONS_CANVAS_V82_SCHEMAS,
-    _SUBSCRIPTIONS_PORTRAIT_V83_SCHEMAS,
-    _SUBSCRIPTIONS_REGIONS_V84_SCHEMAS,
-    _SUBSCRIPTIONS_ARCHIVE_V85_SCHEMAS,
-    _SUBSCRIPTIONS_MIXINS_V86_SCHEMAS,
-    _SUBSCRIPTIONS_CHILD_SEGMENTS_V87_SCHEMAS,
-    _SUBSCRIPTIONS_LOCATOR_INDEXES_V88_SCHEMAS,
-    _SUBSCRIPTIONS_RESPONSE_REVISION_DROP_V89_SCHEMAS,
-    _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS,
-    _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS,
-    _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS,
-) = (
-    tuple(
+def _shared_subscription_catalogs(chat_schemas):
+    """Compose the two installed Subscriptions layouts with each complete history."""
+    return tuple(
         tuple(
             sorted(
                 chat_schema
@@ -1725,6 +1723,23 @@ from .recovery_core_schema import (
             tuple(_SUBSCRIPTIONS_V2_SOURCE_INDEX_SCHEMA),
         )
     )
+
+
+(
+    _SUBSCRIPTIONS_CANVAS_V81_SCHEMAS,
+    _SUBSCRIPTIONS_CANVAS_V82_SCHEMAS,
+    _SUBSCRIPTIONS_PORTRAIT_V83_SCHEMAS,
+    _SUBSCRIPTIONS_REGIONS_V84_SCHEMAS,
+    _SUBSCRIPTIONS_ARCHIVE_V85_SCHEMAS,
+    _SUBSCRIPTIONS_MIXINS_V86_SCHEMAS,
+    _SUBSCRIPTIONS_CHILD_SEGMENTS_V87_SCHEMAS,
+    _SUBSCRIPTIONS_LOCATOR_INDEXES_V88_SCHEMAS,
+    _SUBSCRIPTIONS_RESPONSE_REVISION_DROP_V89_SCHEMAS,
+    _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS,
+    _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS,
+    _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS,
+) = (
+    _shared_subscription_catalogs(chat_schemas)
     for chat_schemas in (
         CHACHANOTES_V81_SCHEMAS,
         CHACHANOTES_V82_SCHEMAS,
@@ -1740,6 +1755,37 @@ from .recovery_core_schema import (
         CHACHANOTES_V92_SCHEMAS,
     )
 )
+_SUBSCRIPTIONS_CHECKPOINT_SCHEMAS = {
+    stamp: _shared_subscription_catalogs(variants)
+    for stamp, variants in CHACHANOTES_CHECKPOINT_SCHEMAS.items()
+}
+_SUBSCRIPTIONS_MERGED_V98_SCHEMAS = _shared_subscription_catalogs(CHACHANOTES_V98_SCHEMAS)
+
+
+def subscriptions_chachanotes_history(version: int, catalog: tuple[str, ...]) -> str | None:
+    """Identify the embedded history only for an exact installed shared catalog."""
+    catalog = without_note_graph(catalog)
+    if version == 90 and catalog in _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS:
+        return "common"
+    if (
+        version == 91 and catalog in _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS
+        or version == 92 and catalog in _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS
+    ):
+        return "dev"
+    if catalog in _SUBSCRIPTIONS_CHECKPOINT_SCHEMAS.get(version, ()):
+        return "checkpoint"
+    if version == 98 and catalog in _SUBSCRIPTIONS_MERGED_V98_SCHEMAS:
+        return "merged"
+    return None
+
+
+_SUBSCRIPTIONS_FORK_SCHEMAS = (
+    _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS
+    + _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS
+    + _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS
+    + tuple(schema for variants in _SUBSCRIPTIONS_CHECKPOINT_SCHEMAS.values() for schema in variants)
+    + _SUBSCRIPTIONS_MERGED_V98_SCHEMAS
+)
 _SUBSCRIPTIONS_SCHEMA += tuple(
     (2, schema)
     for schema in (
@@ -1752,9 +1798,8 @@ _SUBSCRIPTIONS_SCHEMA += tuple(
         + _SUBSCRIPTIONS_CHILD_SEGMENTS_V87_SCHEMAS
         + _SUBSCRIPTIONS_LOCATOR_INDEXES_V88_SCHEMAS
         + _SUBSCRIPTIONS_RESPONSE_REVISION_DROP_V89_SCHEMAS
-        + _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS
-        + _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS
-        + _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS
+        + _SUBSCRIPTIONS_FORK_SCHEMAS
+        + tuple(with_note_graph(schema) for schema in _SUBSCRIPTIONS_FORK_SCHEMAS)
     )
 )
 

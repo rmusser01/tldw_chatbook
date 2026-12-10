@@ -546,6 +546,7 @@ from ...Library.library_notes_session import (
 )
 from ...Library.library_notes_state import (
     LIBRARY_NOTES_TRASH_PAGE_SIZE,
+    LibraryNotesTrashState,
     library_notes_trash_last_page,
     LibraryNoteDeleteReceipt,
     LibraryNoteEditorState,
@@ -631,7 +632,7 @@ from .canvas_sync import (
     _previous_folder_row_above,
     _sync_library_canvas,
 )
-from .library_notes_state import LibraryNotesState, notes_state_shim_attr
+from .library_notes_state import LibraryNotesState, notes_state_shim_attr, uses_server_notes_source
 from . import library_notes_sync_attention as notes_sync_attention
 from .library_notes_work_session import (
     NotesWorkSessionEvent,
@@ -823,6 +824,7 @@ class LibraryNotesController:
     #: landing's arm: its 2 s settle timer disarms that too, and a reveal that
     #: outlived the window left the note unfocused with no key pressed.
     _import_reveal_note_id: str = ""
+    _trash_deletion_sequence: int | None = None
 
     def __init__(
         self,
@@ -2485,7 +2487,11 @@ class LibraryNotesController:
         if role == "trash-retry":
             for retry in self.query("#library-notes-trash-retry").results(Button):
                 return retry
-        rows = list(self.query(".library-notes-trash-restore").results(Button))
+        selector = (
+            ".library-notes-trash-delete" if getattr(getattr(self, "_library_notes_trash", None), "enrolled_server", False)
+            else ".library-notes-trash-restore"
+        )
+        rows = list(self.query(selector).results(Button))
         if rows:
             index = 0
             if role.startswith("trash-restore:"):
@@ -4021,7 +4027,8 @@ class LibraryNotesController:
         return True
     def _library_notes_canvas_kwargs(self) -> dict[str, Any]:
         """Return every compose input for the mounted Database Notes canvas."""
-        tree_projection = self._build_library_notes_tree_projection()
+        server_source = uses_server_notes_source(self)
+        tree_projection = None if server_source else self._build_library_notes_tree_projection()
         # task-32172 narrowed task-32128's "the tree arriving closes the
         # chooser" pass: the tree composes Sort itself now, so only the one
         # case the canvas still refuses to paint -- a filter window, whose
@@ -4071,6 +4078,12 @@ class LibraryNotesController:
             "load_state": self._library_note_load_state,
             "load_message": self._library_note_load_message,
         }
+        if server_source:
+            trash = values["trash"]
+            if not (trash and trash.enrolled_server):
+                values["trash"] = LibraryNotesTrashState(enrolled_server=True, loading=True)
+            values["mode"] = "trash" if self._library_notes_view == "trash" else "list"
+            return values
         if self._library_selected_row_id == LIBRARY_ROW_CREATE_NOTE:
             values["mode"] = "create"
         elif self._library_notes_view == "import":
@@ -4111,7 +4124,7 @@ class LibraryNotesController:
         values = self._library_notes_canvas_kwargs()
         values.update(
             mode="list",
-            list_state=self._build_library_notes_state(),
+            list_state=None if uses_server_notes_source(self) else self._build_library_notes_state(),
             presentation_state=None,
             title_placeholder_only=False,
         )
@@ -8380,6 +8393,7 @@ class LibraryNotesController:
             return
         self._library_notes_view = "trash"
         # TASK-34000.29 (N-29): the view opens on the newest deletions.
+        self._trash_deletion_sequence = None
         self._library_notes_trash_page = 1
         # Review R2-1: the open owes focus to the first row (or, if its read
         # fails, to Retry) until the user's own input moves it.
@@ -8406,7 +8420,8 @@ class LibraryNotesController:
                 self,
                 "notes",
                 then=lambda: self._focus_library_note_control(
-                    "#library-notes-trash-restore-0"
+                    "#library-notes-trash-delete-0" if getattr(getattr(self, "_library_notes_trash", None), "enrolled_server", False)
+                    else "#library-notes-trash-restore-0"
                 ),
             )
 
@@ -8522,12 +8537,104 @@ class LibraryNotesController:
         prefix = "library-notes-trash-delete-"
         button_id = str(getattr(button, "id", "") or "")
         index = button_id.removeprefix(prefix) if button_id.startswith(prefix) else "0"
+        service = getattr(self.app_instance, "server_sync_service", None)
+        preview = getattr(service, "prepare_library_note_purge", None)
+        db = getattr(self.app_instance, "chachanotes_db", None)
+        trash = getattr(self, "_library_notes_trash", None)
+        enrolled = getattr(trash, "enrolled_server", False)
+        server_source = uses_server_notes_source(self)
+        if callable(preview) and db is not None:
+            if getattr(self, "_trash_purge_preview_pending", False):
+                return
+            self._trash_purge_preview_pending = True
+
+            async def prepare():
+                try:
+                    target = getattr(trash, "enrolled_target", None)
+                    if enrolled and target is None:
+                        offer = None
+                    elif enrolled:
+                        offer = await preview(
+                            db, note_id, version, expected_target=target
+                        )
+                    else:
+                        offer = await preview(db, note_id, version)
+                    shown = getattr(self, "_library_notes_trash", None)
+                    if (
+                        getattr(shown, "enrolled_server", False) != enrolled
+                        or (
+                            enrolled
+                            and (
+                                offer is None
+                                or getattr(shown, "enrolled_target", None) != target
+                                or not any(
+                                    row.note_id == note_id and row.version == version
+                                    for row in shown.rows
+                                )
+                            )
+                        )
+                        or getattr(self.app_instance, "chachanotes_db", None) is not db
+                        or uses_server_notes_source(self) != server_source
+                    ):
+                        self.app_instance.notify(
+                            "The Notes library changed. Open Recently deleted again.",
+                            severity="warning",
+                        )
+                        return
+                    if (
+                        self._library_notes_view == "trash"
+                        and not self._library_notes_mutation_fenced()
+                    ):
+                        LibraryNotesController._show_note_purge_confirmation(
+                            self,
+                            note_id,
+                            title,
+                            version,
+                            index,
+                            button,
+                            offer,
+                        )
+                except Exception as error:
+                    from ...Sync_Interop.notes_purge_sync import PurgeUnavailable
+
+                    message = (
+                        str(error)
+                        if isinstance(error, PurgeUnavailable)
+                        else (
+                            "Could not verify the deletion plan. Reconnect all required services and review the Note again."
+                        )
+                    )
+                    if not uses_server_notes_source(self):
+                        message += " Select the enrolled Server in Settings and reopen Recently deleted for cross-device deletion."
+                    self.app_instance.notify(message, severity="warning", markup=False)
+                finally:
+                    self._trash_purge_preview_pending = False
+
+            self.run_worker(
+                prepare(), exclusive=True, group="library_note_purge_preview"
+            )
+            return
+        if enrolled or server_source:
+            self.app_instance.notify("The enrolled deletion service is unavailable.", severity="warning")
+            return
+        LibraryNotesController._show_note_purge_confirmation(
+            self, note_id, title, version, index, button
+        )
+
+    def _show_note_purge_confirmation(
+        self, note_id, title, version, index, button, offer=None
+    ):
         # Imported here (ADR-097), as the Notes dialogs are.
         from ...Widgets.confirmation_dialog import ConfirmationDialog
+        from ...Library.notes_purge_status import confirmation_text
 
         def answer(confirmed: bool | None) -> None:
             self._trash_purge_confirm_open = False
-            if confirmed:
+            if confirmed and offer is not None:
+                self._confirm_library_notes_trash_delete(
+                    note_id, title, version, index, offer=offer
+                )
+            elif confirmed:
                 self._confirm_library_notes_trash_delete(note_id, title, version, index)
             else:
                 self._cancel_library_notes_trash_delete(index)
@@ -8536,7 +8643,9 @@ class LibraryNotesController:
         self.app.push_screen(
             ConfirmationDialog(
                 title=PURGE_CONFIRM_TITLE,
-                message=purge_confirm_copy(
+                message=confirmation_text(title, offer.plan)
+                if offer is not None
+                else purge_confirm_copy(
                     title,
                     kept_file=bool(getattr(button, "note_kept_file", False)),
                     server_copy=bool(getattr(button, "note_server_copy", False)),
@@ -8630,7 +8739,7 @@ class LibraryNotesController:
         self._trash_landing_settling = ""
 
     def _confirm_library_notes_trash_delete(
-        self, note_id: str, title: str, version: int, index: str
+        self, note_id: str, title: str, version: int, index: str, *, offer=None
     ) -> None:
         """Start the purge the confirm approved, under the Notes interlock.
 
@@ -8660,23 +8769,24 @@ class LibraryNotesController:
         self._library_notes_mutation_in_flight = True
         self.run_worker(
             self._purge_library_note_from_trash(
-                note_id, title, version, trash_focus=role
+                note_id, title, version, trash_focus=role, **({"offer": offer} if offer is not None else {})
             ),
             exclusive=True,
             group="library_note_mutation",
         )
 
     async def _purge_library_note_from_trash(
-        self, note_id: str, title: str, version: int, *, trash_focus: str
+        self, note_id: str, title: str, version: int, *, trash_focus: str, offer=None
     ) -> None:
-        """Delete one note forever through ``NotesScopeService.purge_note``.
+        """Commit the selected Note's scoped deletion and refresh the Trash view.
 
-        Lasting sync is asked inside the purge, at this moment (ruling
+        For a local-only Note, lasting sync is asked at this moment (ruling
         T8b-c). On success: a notice (no receipt -- nothing can undo it),
         the list's own delete receipt for the same note dropped (its Undo
         would restore nothing), and the page re-read (clamped) with focus
         landing on the row that took this one's place. A refusal keeps the
-        row and says why.
+        row and says why. A confirmed home plan retires file bindings and shows
+        the enrolled replicas' acknowledgements through the Notes purge owner.
 
         PR #3423 review I-1: the runtime is resolved with
         ``_prepare_runtime``, never the non-constructing ``_runtime`` peek.
@@ -8699,23 +8809,30 @@ class LibraryNotesController:
                 message = "Delete forever is unavailable."
             else:
                 try:
-                    sync_runtime = await notes_sync_attention._prepare_runtime(self)
-                    if sync_runtime is notes_sync_attention._COULD_NOT_SAY:
-                        raise NotePurgeRefusedError(
-                            reason_code="sync_unknown",
-                            user_message=PURGE_REFUSED_SYNC_UNKNOWN,
+                    if offer is not None:
+                        from ...Library.notes_purge_status import progress_text
+                        outcome = await offer.owner.confirm(offer)
+                        self._trash_deletion_sequence = None
+                        message = progress_text(outcome)
+                        purged = outcome["state"] == "accepted"
+                    else:
+                        sync_runtime = await notes_sync_attention._prepare_runtime(self)
+                        if sync_runtime is notes_sync_attention._COULD_NOT_SAY:
+                            raise NotePurgeRefusedError(
+                                reason_code="sync_unknown",
+                                user_message=PURGE_REFUSED_SYNC_UNKNOWN,
+                            )
+                        purged = bool(
+                            await self._run_library_service_call(
+                                purge_note,
+                                scope="local_note",
+                                note_id=note_id,
+                                version=version,
+                                user_id=self._library_notes_user_id(),
+                                sync_runtime=sync_runtime,
+                            )
                         )
-                    purged = bool(
-                        await self._run_library_service_call(
-                            purge_note,
-                            scope="local_note",
-                            note_id=note_id,
-                            version=version,
-                            user_id=self._library_notes_user_id(),
-                            sync_runtime=sync_runtime,
-                        )
-                    )
-                    if not purged:
+                    if not purged and offer is None:
                         message = "This note is no longer in Recently deleted."
                         reload_page = True
                 except NotePurgeRefusedError as refused:
@@ -8755,7 +8872,7 @@ class LibraryNotesController:
         if not callable(notify):
             return
         if purged:
-            notify(purge_notice(title), markup=False)
+            notify(message if offer is not None else purge_notice(title), markup=False)
         else:
             notify(message, severity="warning", markup=False)
 
@@ -9044,24 +9161,122 @@ class LibraryNotesController:
             focus_role: A Trash role to land focus on once the page is
                 painted (a Previous/Next press), or ``""`` for none.
         """
-        loader = (
-            self._load_library_notes_trash(focus_role=focus_role)
-            if focus_role
-            else self._load_library_notes_trash()
-        )
+        loader = self._load_library_notes_trash
+        if focus_role:
+            loader = partial(loader, focus_role=focus_role)
         self.run_worker(loader, exclusive=True, group="library_notes_trash")
+
+    @on(Button.Pressed, ".library-notes-deletion-navigation")
+    def handle_library_notes_deletion_navigation(self, event: Button.Pressed) -> None:
+        """Inspect a neighboring receipt or resume following the newest decision."""
+        event.stop()
+        trash = self._library_notes_trash
+        if self._library_notes_view != "trash" or trash is None:
+            return
+        sequences = {
+            "library-notes-deletion-older": trash.older_deletion_sequence,
+            "library-notes-deletion-newer": trash.newer_deletion_sequence,
+            "library-notes-deletion-latest": None,
+        }
+        if event.button.id in sequences:
+            self._trash_deletion_sequence = sequences[event.button.id]
+            self._refresh_library_deletion_progress()
+
+    def _refresh_library_deletion_progress(self) -> None:
+        """Refresh the receipt for an open Trash view or an empty Trash opener."""
+        read_status = getattr(
+            getattr(self.app_instance, "server_sync_service", None),
+            "latest_library_note_purge",
+            None,
+        )
+        source_db = getattr(self.app_instance, "chachanotes_db", None)
+        if (
+            self.is_mounted
+            and callable(read_status)
+            and source_db is not None
+            and (
+                self._library_notes_view == "trash"
+                or self._library_notes_trash.total == 0
+            )
+        ):
+            self.run_worker(
+                partial(
+                    LibraryNotesController._load_library_deletion_progress,
+                    self,
+                    read_status,
+                    source_db,
+                    getattr(self, "_trash_deletion_sequence", None),
+                ),
+                exclusive=True,
+                group="library_notes_deletion_progress",
+            )
+
+    async def _load_library_deletion_progress(
+        self, read_status, db, sequence: int | None
+    ) -> None:
+        from ...Library.notes_purge_status import progress_text
+
+        try:
+            result = (
+                await read_status(db)
+                if sequence is None
+                else await read_status(db, barrier_sequence=sequence)
+            )
+            message = progress_text(result) if result else ""
+            receipt = (result or {}).get("barrier_sequence")
+            if receipt is not None:
+                message = f"Deletion {receipt} · {message}"
+        except Exception:
+            if self._library_notes_view != "trash":
+                return
+            message = "Cross-device deletion progress is unavailable."
+            result = None
+        trash = self._library_notes_trash
+        if (
+            self.is_mounted
+            and getattr(self.app_instance, "chachanotes_db", None) is db
+            and trash is not None
+            and getattr(self, "_trash_deletion_sequence", None) == sequence
+        ):
+            updated = dataclasses.replace(
+                trash,
+                deletion_status=message,
+                selected_deletion_sequence=sequence,
+                older_deletion_sequence=result.get("older_sequence")
+                if result
+                else None,
+                newer_deletion_sequence=result.get("newer_sequence")
+                if result
+                else None,
+            )
+            if updated != trash:
+                self._library_notes_trash = updated
+                _sync_library_canvas(self, "notes")
 
     async def _read_library_notes_trash_page(
         self, list_deleted_notes: Any, page: int
     ) -> Mapping[str, Any] | None:
         """One ``list_deleted_notes`` read of ``page``; ``None`` on failure."""
+        offset = (page - 1) * LIBRARY_NOTES_TRASH_PAGE_SIZE
+        if uses_server_notes_source(self):
+            control = getattr(self.app_instance, "manual_sync_control_service", None)
+            read = getattr(control, "list_enrolled_notes_trash", None)
+            if not callable(read):
+                return None
+            try:
+                return await read(limit=LIBRARY_NOTES_TRASH_PAGE_SIZE, offset=offset)
+            except Exception:
+                logger.warning(
+                    "The enrolled Notes Trash is unavailable (notes_sync_trash_unavailable)."
+                )
+                return None
         try:
             result = await self._run_library_service_call(
                 list_deleted_notes,
                 scope="local_note",
                 user_id=self._library_notes_user_id(),
                 limit=LIBRARY_NOTES_TRASH_PAGE_SIZE,
-                offset=(page - 1) * LIBRARY_NOTES_TRASH_PAGE_SIZE,
+                offset=offset,
                 isolate_in_worker=True,
             )
         except Exception:
@@ -9119,9 +9334,8 @@ class LibraryNotesController:
     ) -> None:
         """Read one page of soft-deleted notes, degrading quietly.
 
-        A failed or absent seam leaves the previous snapshot in place rather
-        than publishing an empty one: hiding the "Recently deleted" row
-        because a read failed would claim there is nothing to recover.
+        A failed Local read preserves its snapshot for retry. A failed enrolled
+        read clears the previous account's rows and explains the unavailable view.
 
         TASK-34000.29 (N-29, ruling T8-d): ``page`` (default: the page the
         view is on) is read at ``offset=(page-1)*size`` and clamped READ-SIDE:
@@ -9135,12 +9349,25 @@ class LibraryNotesController:
         """
         service = getattr(self.app_instance, "notes_scope_service", None)
         list_deleted_notes = getattr(service, "list_deleted_notes", None)
-        if not callable(list_deleted_notes):
+        enrolled_server = uses_server_notes_source(self)
+        if not enrolled_server and not callable(list_deleted_notes):
             return
         requested = max(
             int(page if page is not None else self._library_notes_trash_page or 1), 1
         )
         def keep_the_painted_page(tried: int) -> None:
+            if enrolled_server or uses_server_notes_source(self):
+                # The previous page may belong to another account or the Local library.
+                self._library_notes_trash = (
+                    LibraryNotesTrashState(
+                        enrolled_server=True,
+                        notice="Recently deleted is unavailable. Check the selected account and Database Notes sync in Settings.",
+                    )
+                    if uses_server_notes_source(self) else None
+                )
+                if self.is_mounted:
+                    _sync_library_canvas(self, "notes")
+                return
             # Review R0 m-1: a failed read keeps the painted snapshot, so the
             # page the view asks for goes back to the one it shows -- left on
             # the target, the next Next counted from it and did nothing.
@@ -9186,15 +9413,30 @@ class LibraryNotesController:
         self._library_notes_trash_page = requested
         items = result.get("items") or ()
         # Class-forwarded: the loader's tests run it on a fake.
-        purge_scope = await LibraryNotesController._read_library_notes_trash_purge_scope(
-            self, items
+        purge_scope = (
+            {}
+            if enrolled_server
+            else await LibraryNotesController._read_library_notes_trash_purge_scope(
+                self, items
+            )
         )
-        self._library_notes_trash = build_library_notes_trash_state(
+        if enrolled_server != uses_server_notes_source(self):
+            keep_the_painted_page(requested)
+            return
+        trash = build_library_notes_trash_state(
             items,
             total=total if isinstance(total, int) else None,
             page=requested,
             purge_scope=purge_scope,
         )
+        self._library_notes_trash = (
+            dataclasses.replace(
+                trash, enrolled_server=True, enrolled_target=result.get("target")
+            )
+            if enrolled_server
+            else trash
+        )
+        LibraryNotesController._refresh_library_deletion_progress(self)
         if self.is_mounted:
             if focus_role:
                 # Ruling T8-j: this landing settles from here until its

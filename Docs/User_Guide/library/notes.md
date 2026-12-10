@@ -214,6 +214,12 @@ folder and a managed Library Notes folder. Unlike Folder files, both sides
 remain distinct authorities and every reconciliation is reviewed or recovered
 through the lasting-sync runtime.
 
+### Sync Database Notes with a home server
+
+In the Default workspace, open **Settings → Switch Source / Server**. Select your home, check **Set up manual sync**, and activate the server. Choose **Enable Notes sync**, then **Sync Notes now**. Repeat on a second Chatbook with the same server account to share its personal Notes library. The home needs a working Notes deletion ledger and each device needs access to its enrolled credential.
+
+Write or edit under **Local → Library → Notes**. In Server mode, **Sync Notes now** sends those changes and picks up edits saved in the server’s Notes page. Ordinary Trash and restore follow the same path. To delete an enrolled Note permanently, select the Server, open **Library → Notes → Recently deleted** and review the cross-device confirmation. The next run applies the deletion on a returning device. [Settings](../settings.md)
+
 ### Portable organization with Sync v2
 
 For an eligible local-first server profile, Manual Sync can also carry the
@@ -1544,6 +1550,8 @@ Tab from there reaches **Dismiss**, which the footer names as well.
 
 ### Recently deleted
 
+For an enrolled Database Notes library, choose its Server in Settings and open **Recently deleted** to permanently delete a synced Note. The confirmation shows the selected Note and which devices will receive the deletion. A device that is offline applies it when it returns. A device restoring an older backup checks the home’s deletion record before it can display recovered Notes. Use the Local library to restore a Note from ordinary Trash. [Sync Database Notes with a home server](#sync-database-notes-with-a-home-server)
+
 The receipt is the immediate way back, but it is not the only one. Under the
 folder tree, **Recently deleted (N)** counts the notes that have been deleted
 and not yet restored; it is absent while that count is zero.
@@ -1579,7 +1587,7 @@ and **Escape** cancels it without changing anything. There is no Undo
 afterwards: the note, its keyword and folder links and its sync history are
 gone, and focus lands on the row now in its place.
 
-Delete forever removes the note from this device's notes only. A file that a
+For a local-only Note, Delete forever removes it from this device. A file that a
 synced folder wrote for it before that folder was disconnected stays on disk,
 and copies already on a sync server are not removed; the confirm adds "Its
 file in the synced folder stays on disk." or "Copies on your sync server are

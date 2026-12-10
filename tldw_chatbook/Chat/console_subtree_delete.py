@@ -103,7 +103,11 @@ def plan_subtree_delete(store: Any, message_id: str) -> SubtreeDeletePlan:
 
 
 def write_subtree_delete(
-    store_type: type, persistence: Any, plan: SubtreeDeletePlan
+    store_type: type,
+    persistence: Any,
+    plan: SubtreeDeletePlan,
+    *,
+    undo_receipt_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Tombstone the planned subtree durably; reads no store state.
 
@@ -111,6 +115,7 @@ def write_subtree_delete(
         store_type: The store's class, for its stateless write helpers.
         persistence: The store's persistence adapter (``store.persistence``).
         plan: What :func:`plan_subtree_delete` returned.
+        undo_receipt_id: If supplied, hold the committed tombstones until the user settles Undo.
 
     Returns:
         The committed tombstones (empty when nothing was saved).
@@ -123,6 +128,11 @@ def write_subtree_delete(
     tombstones: list[dict[str, Any]] = []
     with store_type._dispatch_branch_transaction(database, plan.conversation_id):
         if plan.anchor is not None and persistence is not None:
+            previous_cursor = (
+                database.get_conversation_active_cursor(plan.conversation_id)
+                if undo_receipt_id and plan.on_active_path
+                else None
+            )
             deleter = getattr(persistence, "delete_message_subtree", None)
             if not callable(deleter):
                 raise RuntimeError("Message deletion could not be persisted.")
@@ -133,6 +143,17 @@ def write_subtree_delete(
                 ),
             ]
             tombstones = deleter(message_id=plan.anchor, subtree_message_ids=saved)
+            if undo_receipt_id and tombstones:
+                from .console_delete_receipts import record_delete_receipt
+
+                record_delete_receipt(
+                    database,
+                    undo_receipt_id,
+                    plan.conversation_id,
+                    plan.anchor,
+                    previous_cursor,
+                    tombstones,
+                )
         if (
             plan.on_active_path
             and plan.conversation_id is not None
@@ -149,7 +170,11 @@ def write_subtree_delete(
 
 
 def apply_subtree_delete(
-    store: Any, plan: SubtreeDeletePlan, tombstones: list[dict[str, Any]]
+    store: Any,
+    plan: SubtreeDeletePlan,
+    tombstones: list[dict[str, Any]],
+    *,
+    undo_open: bool = False,
 ) -> ConsoleChatMessage:
     """Purge the deleted subtree from the store once it is durable (UI thread).
 
@@ -165,7 +190,8 @@ def apply_subtree_delete(
     parent_native_id = plan.parent_native_id
     message = store._message_or_raise(message_id)
     nodes = store._nodes_by_session.get(session_id, {})
-    store._project_sync_v2_message_deletes(tombstones)
+    if not undo_open:
+        store._project_sync_v2_message_deletes(tombstones)
     for node_id in plan.subtree_ids:
         store._invalidate_generation_attempt(node_id)
     if message.persisted_message_id is None and store.response_rule_store is not None:

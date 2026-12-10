@@ -2132,7 +2132,7 @@ class ConsoleMessageController:
         return str(getattr(session, "title", "") or "").strip()
 
     async def _save_console_message_image(self, message_id: str) -> None:
-        """Write ALL of a Console message's image attachments to disk.
+        """Write the selected message's attachments to disk.
 
         In-memory bytes are used first; any attachment still dataless (e.g.
         a metadata-only entry left by screen-state restore) falls back to
@@ -2174,9 +2174,9 @@ class ConsoleMessageController:
             persisted_message_id = message.persisted_message_id
 
             def _fetch_persisted_attachment_data() -> dict[
-                int, tuple[Any, Optional[str]]
+                int, tuple[Any, Optional[str], Optional[str]]
             ]:
-                fetched: dict[int, tuple[Any, Optional[str]]] = {}
+                fetched: dict[int, tuple[Any, Optional[str], Optional[str]]] = {}
                 try:
                     row = (
                         db.get_message_by_id(persisted_message_id)
@@ -2189,7 +2189,11 @@ class ConsoleMessageController:
                     )
                     row = None
                 if row and row.get("image_data") is not None:
-                    fetched[0] = (row.get("image_data"), row.get("image_mime_type"))
+                    fetched[0] = (
+                        row["image_data"],
+                        row.get("image_mime_type"),
+                        row.get("attachment_display_name"),
+                    )
                 getter = getattr(db, "get_attachments_for_messages", None)
                 if callable(getter):
                     try:
@@ -2205,6 +2209,7 @@ class ConsoleMessageController:
                             fetched[position] = (
                                 row_dict.get("data"),
                                 row_dict.get("mime_type"),
+                                row_dict.get("display_name"),
                             )
                 return fetched
 
@@ -2216,16 +2221,20 @@ class ConsoleMessageController:
                         data=fetched[attachment.position][0],
                         mime_type=fetched[attachment.position][1]
                         or attachment.mime_type,
+                        display_name=fetched[attachment.position][2]
+                        or attachment.display_name,
                     )
                     if attachment.data is None and attachment.position in fetched
                     else attachment
                     for attachment in attachments
                 ]
 
-        saveable = [a for a in attachments if a.data]
-        if not saveable:
+        saveable = [a for a in attachments if a.data is not None]
+        has_files = any(not a.is_image for a in saveable)
+        if len(saveable) != len(attachments) or not saveable:
             self.app_instance.notify(
-                "No image data available for this message.", severity="warning"
+                "The complete attachment data is unavailable for this message.",
+                severity="warning",
             )
             return
 
@@ -2240,17 +2249,29 @@ class ConsoleMessageController:
             save_location.mkdir(parents=True, exist_ok=True)
             base_name = f"console_image_{_datetime.now().strftime('%Y%m%d_%H%M%S')}"
             written: list[Path] = []
+            from tldw_chatbook.Chat.attachment_metadata import portable_name
+
             for attachment in saveable:
                 extension = (
                     _mimetypes.guess_extension(attachment.mime_type or "image/png")
-                    or ".png"
+                    or ".bin"
                 )
-                target = save_location / f"{base_name}{extension}"
-                counter = 1
-                while target.exists() or target in written:
-                    target = save_location / f"{base_name}_{counter}{extension}"
-                    counter += 1
-                target.write_bytes(bytes(attachment.data))
+                name = attachment.display_name
+                if not name or not portable_name(name):
+                    name = f"{base_name}{extension}"
+                target = save_location / name
+                stem, suffix = target.stem, target.suffix
+                counter = 0
+                while True:
+                    try:
+                        output = target.open("xb")
+                    except FileExistsError:
+                        counter += 1
+                        target = save_location / f"{stem}_{counter}{suffix}"
+                        continue
+                    with output:
+                        output.write(attachment.data)
+                    break
                 written.append(target)
             return written, save_location
 
@@ -2259,14 +2280,17 @@ class ConsoleMessageController:
         except Exception as exc:
             logger.opt(exception=True).warning("Console save-image write failed.")
             self.app_instance.notify(
-                f"Could not save image: {escape_markup(str(exc))}", severity="error"
+                f"Could not save attachment: {escape_markup(str(exc))}",
+                severity="error",
             )
             return
         if len(written) == 1:
-            self.app_instance.notify(f"Image saved to {escape_markup(str(written[0]))}")
+            kind = "File" if has_files else "Image"
+            self.app_instance.notify(f"{kind} saved to {escape_markup(str(written[0]))}")
         else:
+            kind = "attachments" if has_files else "images"
             self.app_instance.notify(
-                f"Saved {len(written)} images to {escape_markup(str(save_location))}"
+                f"Saved {len(written)} {kind} to {escape_markup(str(save_location))}"
             )
 
     async def save_console_selection_note(self, title: str, content: str) -> str | None:

@@ -10,6 +10,7 @@ import re
 import sqlite3
 from typing import Protocol, cast
 
+from tldw_chatbook.Chat.attachment_metadata import is_raster_image
 from tldw_chatbook.Chat.console_trace_models import new_opaque_id
 from tldw_chatbook.Chat.console_trace_custom_pii import (
     custom_pii_ruleset_for_revision,
@@ -32,6 +33,7 @@ from tldw_chatbook.Chat.console_trace_repository import (
     TraceCallRecord,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.DB.chachanotes_attachments import primary_name_sql
 
 
 _TOKEN_CHARS = re.compile(r"[^a-z0-9]+")
@@ -276,7 +278,8 @@ def project_semantic_revision_provider_messages(
     message_rows = cursor.execute(
         f"""SELECT id, conversation_id, parent_message_id, sender, role, content,
                    image_data, image_mime_type, provider_continuation_json,
-                   thinking_blocks_json, assistant_generation_state
+                   thinking_blocks_json, assistant_generation_state,
+                   {primary_name_sql(CharactersRAGDB._CURRENT_SCHEMA_VERSION)}
               FROM messages
              WHERE id IN ({message_placeholders})""",
         message_ids,
@@ -316,6 +319,7 @@ def project_semantic_revision_provider_messages(
                 else base64.b64encode(bytes(image_data)).decode("ascii")
             ),
             "image_mime_type": row[7],
+            **({"attachment_display_name": row[11]} if row[11] else {}),
             "provider_continuation": _decode_optional_json(row[8]),
             "thinking_blocks": _decode_optional_json(row[9]),
             "assistant_generation_state": row[10],
@@ -592,7 +596,14 @@ def _project_revision_envelope(
     content: object = envelope["content"]
     media: list[dict[str, object]] = []
     primary = envelope["image_data_base64"]
-    if isinstance(primary, str):
+    file_labels = []
+    if isinstance(primary, str) and not is_raster_image(
+        envelope["image_mime_type"] or "image/png"
+    ):
+        file_labels.append(
+            f"[Attached file: {envelope.get('attachment_display_name') or envelope['image_mime_type']}]"
+        )
+    elif isinstance(primary, str):
         media.append(
             {
                 "type": "image_url",
@@ -610,6 +621,11 @@ def _project_revision_envelope(
     for attachment in attachments:
         if not isinstance(attachment, dict):
             raise ValueError("semantic_message_unavailable")
+        if not is_raster_image(attachment.get("mime_type") or "image/png"):
+            file_labels.append(
+                f"[Attached file: {attachment.get('display_name') or attachment['mime_type']}]"
+            )
+            continue
         media.append(
             {
                 "type": "image_url",
@@ -621,6 +637,8 @@ def _project_revision_envelope(
                 },
             }
         )
+    if file_labels:
+        content = "\n".join(filter(None, [content, *file_labels]))
     if media:
         content = ([{"type": "text", "text": content}] if content else []) + media
     return {"role": revision.normalized_role, "content": content}
@@ -896,10 +914,11 @@ class SemanticRevisionCoordinator:
     @staticmethod
     def _message_envelope(cursor: sqlite3.Cursor, message_id: str) -> dict[str, object]:
         row = cursor.execute(
-            """
+            f"""
             SELECT id, conversation_id, parent_message_id, sender, role, content,
                    image_data, image_mime_type, provider_continuation_json,
-                   thinking_blocks_json, assistant_generation_state
+                   thinking_blocks_json, assistant_generation_state,
+                   {primary_name_sql(CharactersRAGDB._CURRENT_SCHEMA_VERSION)}
               FROM messages
              WHERE id = ?
             """,
@@ -938,6 +957,7 @@ class SemanticRevisionCoordinator:
                 else base64.b64encode(bytes(image_data)).decode("ascii")
             ),
             "image_mime_type": row[7],
+            **({"attachment_display_name": row[11]} if row[11] else {}),
             "provider_continuation": _decode_optional_json(row[8]),
             "thinking_blocks": _decode_optional_json(row[9]),
             "assistant_generation_state": row[10],

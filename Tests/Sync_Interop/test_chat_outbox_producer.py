@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 
 import pytest
 
@@ -209,29 +210,25 @@ def test_source_proof_rejects_illegal_nonassistant_persisted_state(tmp_path) -> 
             }
         )
         assert message_id is not None
-        with db.transaction() as connection:
-            connection.execute("DROP TRIGGER messages_sync_update")
-            connection.execute(
-                "UPDATE messages SET assistant_generation_state = 'accepted' "
-                "WHERE id = ?",
-                (message_id,),
-            )
+        source = CharactersRAGDBChatSyncSource(db)
+        intent = {
+            "message_id": str(message_id),
+            "message_version": 1,
+            "payload_hash": canonical_payload_hash(
+                {"assistant_generation_state": None, "content": "visible", "role": "user"}
+            ),
+        }
+        assert source.read_committed_chat_sync_intent(**intent) is not None
 
-        payload_hash = canonical_payload_hash(
-            {
-                "assistant_generation_state": None,
-                "content": "visible",
-                "role": "user",
-            }
-        )
-        assert (
-            CharactersRAGDBChatSyncSource(db).read_committed_chat_sync_intent(
-                message_id=str(message_id),
-                message_version=1,
-                payload_hash=payload_hash,
-            )
-            is None
-        )
+        def historical_message_row(cursor, values):
+            row = sqlite3.Row(cursor, values)
+            if "assistant_generation_state" in row.keys() and row["id"] == message_id:
+                return {**dict(row), "assistant_generation_state": "accepted"}
+            return row
+
+        # The current owner forbids storing this historical role/state combination.
+        db.get_connection().row_factory = historical_message_row
+        assert source.read_committed_chat_sync_intent(**intent) is None
     finally:
         db.close_connection()
 

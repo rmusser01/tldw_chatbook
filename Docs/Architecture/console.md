@@ -534,6 +534,8 @@ Confirmation cards retain the latest payload before their fixed controls mount, 
 
 ## Branching, rewind, and variants
 
+Confirming **Delete** on a message removes its subtree locally and opens an Undo receipt. An enrolled library holds publication until **Done**, Escape, or a backdrop click closes the receipt. Undo restores the saved messages and their original branch cursor in one transaction. Quitting with the receipt open brings the choice back on the next Console visit. Recovered-media cleanup retains references during that choice. [Receipt persistence](../../tldw_chatbook/Chat/console_delete_receipts.py) · [Mounted Console checks](../../Tests/UI/test_console_message_delete_undo.py)
+
 - **Regenerate/swipes** fork a sibling node under the same parent; the anchor branch stays stored and resumable. See [chat-pipeline.md](./chat-pipeline.md) for the full mechanism.
 - **Fork/branch of conversations**: `console_chat_fork.py` fences whole-conversation copies (`ChatPersistenceService.fork_console_conversation_bundle`); authority boundaries are ADR-334.
 - **Image variants** remain a per-message variant set (`ConsoleVariantSet`, `store.add_variant`) browsed with variant-previous/next.

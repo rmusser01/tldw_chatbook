@@ -503,6 +503,7 @@ class LocalNoteImportTarget:
         # semantics). Imported `[[wikilinks]]` are the links the feature
         # exists for, so the relation is maintained here too.
         CharactersRAGDB.replace_note_links(cursor, note_id, payload.content)
+        self._db.capture_note_publication(cursor, note_id, "create")
 
     def _update_note(
         self,
@@ -512,6 +513,7 @@ class LocalNoteImportTarget:
         expected_version: int,
         payload: ParsedNotePayload,
     ) -> bool:
+        self._db.capture_note_publication(cursor, note_id, "baseline")
         result = cursor.execute(
             """
             UPDATE notes
@@ -535,6 +537,7 @@ class LocalNoteImportTarget:
         updated = result.rowcount == 1
         if updated:
             CharactersRAGDB.replace_note_links(cursor, note_id, payload.content)
+            self._db.capture_note_publication(cursor, note_id, "edit")
         return updated
 
     def _sync_keywords(

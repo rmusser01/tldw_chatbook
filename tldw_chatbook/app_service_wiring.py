@@ -244,9 +244,7 @@ from tldw_chatbook.runtime_policy.server_credentials import (
     UnavailableServerCredentialStore,
     build_default_server_credential_store,
 )
-from tldw_chatbook.runtime_policy.server_event_scope import (
-    event_principal_id_from_active_context,  # noqa: F401 - retained original importing/patch slot
-)
+from tldw_chatbook.app_manual_sync import ManualSyncWiringMixin
 from tldw_chatbook.Scheduling.constants import (
     HANDLER_TIMEOUT_SECONDS,
     MISSED_FIRE_GRACE_SECONDS,
@@ -301,13 +299,6 @@ from tldw_chatbook.Subscriptions import (
     WatchlistScopeService,
 )
 from tldw_chatbook.Subscriptions.watchlist_bundle_service import WatchlistBundleService
-from tldw_chatbook.Sync_Interop import (
-    LocalFirstSyncService,
-    ManualSyncControlService,
-    ServerSyncService,
-    SyncRestoreService,
-    SyncScopeService,
-)
 from tldw_chatbook.Text2SQL_Interop import ServerText2SQLService, Text2SQLScopeService
 from tldw_chatbook.Tools_Interop import ServerToolsService, ToolsScopeService
 from tldw_chatbook.Translation_Interop import (
@@ -448,6 +439,30 @@ class _DeferredNotesSyncFacade:
         return getattr(self._target(), attribute)
 
 
+class _DeferredNotesOrganizationService(_DeferredNotesSyncFacade):
+    def notes_organization_ready(
+        self, *, server_profile_id: str, dataset_id: str
+    ) -> bool:
+        """Read the checkpoint without running deferred setup from a Settings preview."""
+        from .DB.base_db import operation_owned_connection
+        from .Notes.notes_organization_repository import NotesOrganizationRepository
+        from .Sync_Interop.notes_organization_sync_service import (
+            NotesOrganizationSyncService,
+        )
+
+        db = self._app.chachanotes_db
+        with operation_owned_connection(db, read_only=True):
+            reader = NotesOrganizationSyncService(
+                state_repository=self._app.sync_state_repository,
+                notes_repository=NotesOrganizationRepository(
+                    db, server_profile_id=server_profile_id
+                ),
+            )
+            return reader.notes_organization_ready(
+                server_profile_id=server_profile_id, dataset_id=dataset_id
+            )
+
+
 def _install_deferred_notes_sync_facades(app: Any) -> bool:
     """Protect the post-ready delay with first-use Notes Sync wiring.
 
@@ -477,7 +492,7 @@ def _install_deferred_notes_sync_facades(app: Any) -> bool:
         ("notes_organization_repository",),
         lock,
     )
-    service = _DeferredNotesSyncFacade(
+    service = _DeferredNotesOrganizationService(
         app,
         ("notes_organization_sync_service",),
         lock,
@@ -770,6 +785,7 @@ def _collections_setup_sources_current(sources):
 
 
 class ServiceWiringMixin(
+    ManualSyncWiringMixin,
     _skill_wiring.SkillServiceWiringMixin,
     _collections_wiring.CollectionsServiceWiringMixin,
 ):
@@ -2188,6 +2204,9 @@ class ServiceWiringMixin(
             )
             self.workspace_registry_service = LocalWorkspaceRegistryService(
                 self.local_workspace_db,
+                active_workspace_changed=getattr(
+                    self, "_manual_notes_workspace_changed", None
+                ),
             )
             self._tool_pack_guard_bootstrap = DeferredWorkspaceToolProfileGuard()
             self.workspace_registry_service.attach_tool_profile_guard(
@@ -3148,42 +3167,7 @@ class ServiceWiringMixin(
             server_service=self.server_text2sql_service,
             policy_enforcer=self.service_policy_enforcer,
         )
-        self.server_sync_service = ServerSyncService.from_server_context_provider(
-            self.server_context_provider,
-            policy_enforcer=self.service_policy_enforcer,
-            state_repository=self.sync_state_repository,
-        )
-        self.sync_scope_service = SyncScopeService(
-            server_service=self.server_sync_service,
-            policy_enforcer=self.service_policy_enforcer,
-            state_repository=self.sync_state_repository,
-        )
-        self.sync_v2_dataset_keys: dict[str, bytes] = {}
-        self.notes_organization_repository = None
-        self.local_first_sync_service = LocalFirstSyncService(
-            server_service=self.server_sync_service,
-            state_repository=self.sync_state_repository,
-            local_store=getattr(self, "sync_v2_local_store", None),
-            dataset_keys=self.sync_v2_dataset_keys,
-            notes_organization_repository=self.notes_organization_repository,
-            personal_context_runtime_loader=(
-                self._load_personal_context_sync_runtime
-            ),
-            # Final review C-1: the purge guard at the only place content
-            # leaves the device, from the ChaChaNotes database.
-            note_exists=self._sync_v2_note_ids_present,
-        )
-        self.sync_restore_service = SyncRestoreService(
-            server_service=self.server_sync_service,
-            local_store=getattr(self, "sync_v2_local_store", None),
-            dataset_keys=self.sync_v2_dataset_keys,
-            notes_organization_repository=self.notes_organization_repository,
-        )
-        self.manual_sync_control_service = ManualSyncControlService(
-            state_repository=self.sync_state_repository,
-            local_first_sync_service=self.local_first_sync_service,
-            dataset_keys=self.sync_v2_dataset_keys,
-        )
+        self._wire_manual_sync()
         from .Sync_Interop.reading_control import ReadingSyncControl
 
         self.reading_bookmark_sync = ReadingSyncControl(self)

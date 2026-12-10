@@ -1080,3 +1080,138 @@ def test_detached_import_refuses_the_personal_context_repository_by_name(
     } == before
     # TASK-40134 AC#11: no archive is produced without the key.
     assert not work.exists() or not any(work.rglob("*.zip"))
+
+
+@pytest.mark.parametrize(("history", "version"), [("dev", 92), ("checkpoint", 97)])
+def test_populated_historical_archive_restores_all_chachanotes_aliases(
+    tmp_path, history, version
+):
+    from contextlib import closing
+
+    from Tests.DB.fixtures.chachanotes_histories import CHAT, NOTE, copy_history
+    from tldw_chatbook.Backup_Recovery.archive_reader import acquire
+    from tldw_chatbook.Backup_Recovery.destinations import resolve_destinations
+    from tldw_chatbook.Backup_Recovery.isolated_restore import restore_isolated
+    from tldw_chatbook.Backup_Recovery.limits import ArchiveLimits
+    from tldw_chatbook.Backup_Recovery.profile_paths import database_leaf
+    from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V98_SCHEMAS
+
+    source, root, _ = _base_profile(tmp_path, core_owners=set())
+    original = copy_history(
+        root / database_leaf("chachanotes_db_path"), history, version
+    )
+    before = original.read_bytes()
+    result = _layout().produce_detached_archive(source, tmp_path / "work", Event())
+    with zipfile.ZipFile(result.archive) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+    (profile,) = manifest["profile_ids"]
+    primary = "db.chachanotes.primary"
+    owners = {
+        primary,
+        "study.local",
+        "quiz.local",
+        "chat.attachments",
+        "notes.sync_bindings",
+    }
+    payloads = {
+        row["owner_id"]: row for row in manifest["files"] if row["owner_id"] in owners
+    }
+    assert set(payloads) == owners
+    assert len({row["sha256"] for row in payloads.values()}) == 1
+    sealed = acquire(
+        result.archive, tmp_path / "inspection", ArchiveLimits(), None, Event()
+    )
+    destination = tmp_path / "destinations"
+    destination.mkdir(mode=0o700)
+    plan = resolve_destinations(
+        sealed,
+        mode="isolated",
+        profile_bases={profile: destination / "restored-profile"},
+        external_destinations={},
+        target=None,
+        profile_names={profile: "Restored"},
+    )
+    assert restore_isolated(sealed, plan, tmp_path / "control", Event())
+    paths = {dict(plan.restore)[row["logical_id"]] for row in payloads.values()}
+    (restored,) = paths
+    assert restored != original
+    with closing(sqlite3.connect(restored)) as db:
+        assert db.execute("SELECT version FROM db_schema_version").fetchone() == (98,)
+        assert (
+            tuple(
+                row[0]
+                for row in db.execute(
+                    "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name"
+                )
+            )
+            in CHACHANOTES_V98_SCHEMAS
+        )
+        assert db.execute(
+            "SELECT content FROM notes WHERE id=?", (NOTE,)
+        ).fetchone() == ("fixture body",)
+        assert db.execute(
+            "SELECT title FROM conversations WHERE id=?", (CHAT,)
+        ).fetchone() == ("fixture chat",)
+        assert db.execute(
+            "SELECT COUNT(*) FROM note_sync_replica_receipts WHERE object_id=?", (NOTE,)
+        ).fetchone() == (int(history == "checkpoint"),)
+        assert db.execute(
+            "SELECT revision FROM console_tool_override_preferences WHERE conversation_id=?",
+            (CHAT,),
+        ).fetchone() == ((4,) if history == "dev" else None)
+    assert original.read_bytes() == before
+
+
+@pytest.mark.parametrize("content", [b"", b"keep these bytes"])
+def test_detached_collections_reading_lock_is_excluded_only_when_empty(
+    tmp_path, content
+):
+    from tldw_chatbook.Backup_Recovery.profile_paths import database_leaf
+
+    source, root, _ = _base_profile(tmp_path, core_owners={"db.library_collections"})
+    name = database_leaf("library_collections_db_path")
+    lock = root / (name + ".reading-sync.lock")
+    lock.write_bytes(content)
+    if content:
+        with pytest.raises(ValueError, match="detached_selector_lock_invalid"):
+            _layout().produce_detached_archive(source, tmp_path / "work", Event())
+    else:
+        result = _layout().produce_detached_archive(source, tmp_path / "work", Event())
+        with zipfile.ZipFile(result.archive) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+        assert any(
+            row["owner_id"] == "db.library_collections" for row in manifest["files"]
+        )
+        assert all(row["relative_path"] != lock.name for row in manifest["files"])
+        assert any(
+            row["logical_id"].endswith(":reading-sync.lock")
+            for row in manifest["exclusions"]
+        )
+    assert lock.read_bytes() == content
+
+
+@pytest.mark.parametrize("member", ["a" * 64, "my-file"])
+def test_detached_media_download_cache_preserves_local_prefix_and_refuses_unknown_data(
+    tmp_path, member
+):
+    from tldw_chatbook.Backup_Recovery.profile_paths import database_leaf
+
+    source, root, _ = _base_profile(tmp_path, core_owners={"db.media.primary"})
+    cache = root / (database_leaf("media_db_path") + ".original-downloads")
+    cache.mkdir(mode=0o700)
+    prefix = cache / member
+    prefix.write_bytes(b"resumable prefix")
+    if member == "my-file":
+        with pytest.raises(ValueError, match="detached_media_download_cache_invalid"):
+            _layout().produce_detached_archive(source, tmp_path / "work", Event())
+    else:
+        result = _layout().produce_detached_archive(source, tmp_path / "work", Event())
+        with zipfile.ZipFile(result.archive) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+        assert any(row["owner_id"] == "db.media.primary" for row in manifest["files"])
+        assert not any(row["relative_path"] == member for row in manifest["files"])
+        assert any(
+            row["logical_id"].endswith(":original-downloads:" + member)
+            for row in manifest["exclusions"]
+        )
+    assert prefix.read_bytes() == b"resumable prefix"

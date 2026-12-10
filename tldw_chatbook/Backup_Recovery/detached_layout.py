@@ -1008,6 +1008,31 @@ def _owner_items(source, selected, root, config, context, owners, normal, cancel
             ):
                 raise ValueError("detached_optional_layout_unsupported")
             original.add(path)
+    from .inventory import media_download_cache
+
+    media = sqlite_paths["db.media.primary"]
+    downloads = media_download_cache(media, storage_logical_id(context, "db.media.primary"))
+    if downloads:
+        if media not in normalized or any(item.status != "intentionally_excluded" for item in downloads):
+            raise ValueError("detached_media_download_cache_invalid")
+        items.extend(downloads)
+        original.update(item.path for item in downloads)
+    collections = sqlite_paths["db.library_collections"]
+    reading_lock = collections.with_name(collections.name + ".reading-sync.lock")
+    if reading_lock.exists():
+        if collections not in normalized:
+            raise ValueError("detached_sqlite_orphan_sidecar")
+        with _regular(reading_lock) as stream:
+            info = os.fstat(stream.fileno())
+            if info.st_nlink != 1 or stream.read(1):
+                raise ValueError("detached_selector_lock_invalid")
+        original.add(reading_lock)
+        items.append(StorageItem(
+            "db.library_collections",
+            storage_logical_id(context, "db.library_collections", "reading-sync.lock"),
+            reading_lock, "intentionally_excluded",
+            (storage_logical_id(context, "db.library_collections"),),
+        ))
     for lock in (
         Path(str(sqlite_paths["tts.profile_store"]) + ".lock"),
         # TASK-45610: the empty portalocker file audio history edits hold.
@@ -1065,7 +1090,7 @@ def _declared_layout(source, selected, root, config, observation=None):
     """Reject unknown durable members before any owner opens application data."""
     from .config_adapter import _CONFIG_HISTORY, _Definition
     from .owner_registry import install_adapters
-    from .profile_paths import DATABASE_PATHS, LOCAL_COMMAND_RUN_LOG_CONTAINER
+    from .profile_paths import DATABASE_PATHS, LOCAL_COMMAND_RUN_LOG_CONTAINER, database_path
 
     owners = {owner.owner_id: owner for owner in install_adapters()}
     from .profile_paths import DATA_ROOT_LOCK_NAME
@@ -1077,6 +1102,8 @@ def _declared_layout(source, selected, root, config, observation=None):
         source / "home" / DATA_ROOT_LOCK_NAME,
         root / ".generated_videos.capacity.lock",
     }
+    collections = database_path(config, "library_collections_db_path")
+    known.add(collections.with_name(collections.name + ".reading-sync.lock"))
     known.update(_restored_cache_paths(config, root))
     known.update(path for paths in _pet_members(source, selected) for path in paths)
     known.update(
@@ -1106,7 +1133,9 @@ def _declared_layout(source, selected, root, config, observation=None):
             known.update(
                 Path(str(value) + suffix) for suffix in ("", "-wal", "-shm", "-journal")
             )
+    media = database_path(config, "media_db_path")
     trees = {
+        media.with_name(media.name + ".original-downloads"),
         source / "cache",
         source / "tmp",
         source / "wezterm",
