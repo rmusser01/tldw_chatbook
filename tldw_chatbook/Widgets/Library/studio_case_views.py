@@ -43,6 +43,7 @@ class FamilyCaseDialog(StudioDialog):
         self.provider = provider
         self.model = model
         self.last_run = None
+        self.detail_run_id = None
 
     def compose(self) -> ComposeResult:
         with VerticalScroll():
@@ -92,16 +93,20 @@ class FamilyCaseDialog(StudioDialog):
     @on(Select.Changed, "#case")
     def choose_case(self, event: Select.Changed) -> None:
         case_id = self.selection("case")
-        if case_id is None or event.value != case_id or not self.active():
+        if event.value != event.select.value or not self.active():
             return
         self.generation += 1
         self.last_run = None
+        self.detail_run_id = None
         self.feedback("")
         self.query_one("#run-history", Button).disabled = True
         self.query_one("#rerun", Button).disabled = True
         self.query_one("#browse-history", Button).disabled = True
         self.query_one("#prior-run", Select).set_options([])
         self.query_one("#run-detail", Static).update("")
+        if case_id is None:
+            self.query_one("#evidence", Static).update("")
+            return
         self.query_one("#evidence", Static).update("Loading evidence…")
         self.run_worker(self.load_case(case_id, self.generation))
 
@@ -133,7 +138,8 @@ class FamilyCaseDialog(StudioDialog):
 
     @on(Button.Pressed, "#rerun")
     def rerun(self) -> None:
-        if not self.active():
+        case_id = self.selection("case")
+        if case_id is None or not self.active():
             return
         provider = self.query_one("#case-provider", Input).value.strip()
         model = self.query_one("#case-model", Input).value.strip()
@@ -143,7 +149,7 @@ class FamilyCaseDialog(StudioDialog):
         request = {
             "project_id": self.project_id,
             "prompt_id": self.prompt_id,
-            "test_case_ids": [self.selection("case")],
+            "test_case_ids": [case_id],
             "model": model,
             "provider": provider,
         }
@@ -194,22 +200,22 @@ class FamilyCaseDialog(StudioDialog):
 
     @on(Select.Changed, "#prior-run")
     def choose_run(self, event: Select.Changed) -> None:
-        if (
-            type(event.value) is int
-            and event.value == self.selection("prior-run")
-            and self.active()
-        ):
-            self.run_worker(
-                self.show_run(event.value, self.generation),
-                group="run-detail",
-                exclusive=True,
-            )
+        if event.value == event.select.value and self.active():
+            self.display_run(self.selection("prior-run"))
 
     @on(Button.Pressed, "#run-history")
     def open_history(self) -> None:
         if self.last_run and self.active():
+            self.display_run(self.last_run)
+
+    def display_run(self, run_id: int | None) -> None:
+        self.detail_run_id = run_id
+        self.query_one("#run-detail", Static).update(
+            "" if run_id is None else "Loading run…"
+        )
+        if run_id is not None:
             self.run_worker(
-                self.show_run(self.last_run, self.generation),
+                self.show_run(run_id, self.generation),
                 group="run-detail",
                 exclusive=True,
             )
@@ -220,5 +226,5 @@ class FamilyCaseDialog(StudioDialog):
             text = run_text(row)
         except Exception:
             text = "Could not open this saved run."
-        if self.active(generation):
+        if self.active(generation) and self.detail_run_id == run_id:
             self.query_one("#run-detail", Static).update(text)

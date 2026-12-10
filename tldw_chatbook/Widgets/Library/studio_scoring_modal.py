@@ -165,7 +165,14 @@ class StudioScoringDialog(StudioDialog):
                 for r in rows
                 if r.get("optimizer_type") == "bootstrap"
             ]
-            self.query_one("#saved-reports", Select).set_options(options)
+            # The receipt may arrive before the new job appears in the list.
+            current = self.optimization_id
+            if current is not None and all(value != current for _, value in options):
+                options.insert(0, (f"#{current} · Bootstrap", current))
+            reports = self.query_one("#saved-reports", Select)
+            reports.set_options(options)
+            if current is not None:
+                reports.value = current
 
     def request(self) -> dict | None:
         ids = self.query_one("#cases", SelectionList).selected
@@ -282,9 +289,18 @@ class StudioScoringDialog(StudioDialog):
 
     @on(Select.Changed, "#saved-reports")
     def select_report(self, event: Select.Changed) -> None:
-        if type(event.value) is int and self.active():
-            self.optimization_id = event.value
-            self.query_one("#refresh-report", Button).disabled = False
+        if event.value != event.select.value or not self.active():
+            return
+        selected = self.selection("saved-reports")
+        if self.optimization_id == selected:
+            return
+        self.optimization_id = selected
+        self.query_one("#refresh-report", Button).disabled = selected is None
+        if selected is None:
+            self.query_one("#report", Static).update("")
+            self.query_one("#pair-run", Select).set_options([])
+            self.query_one("#pair-output", Static).update("")
+        else:
             self.refresh_report()
 
     @on(Button.Pressed, "#refresh-report")
@@ -310,7 +326,12 @@ class StudioScoringDialog(StudioDialog):
     @on(Select.Changed, "#pair-run")
     async def open_run(self, event: Select.Changed) -> None:
         run_id = self.selection("pair-run")
-        if run_id is None or event.value != run_id or not self.active():
+        if event.value != event.select.value or not self.active():
+            return
+        self.query_one("#pair-output", Static).update(
+            "" if run_id is None else "Loading run…"
+        )
+        if run_id is None:
             return
         try:
             detail = run_text(await self.service.get_test_run(run_id))
