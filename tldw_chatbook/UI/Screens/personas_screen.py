@@ -1540,6 +1540,7 @@ class PersonasScreen(BaseAppScreen):
         return (
             self.state.has_unsaved_changes
             or self._persona_visual_has_unsaved_authoring()
+            or self._persona_shared_visual_identity_has_unsaved_authoring()
             or self._visual_identity_has_unsaved_authoring()
             or None
         )
