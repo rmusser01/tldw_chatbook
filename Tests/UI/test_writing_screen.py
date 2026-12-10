@@ -1,955 +1,1254 @@
+from __future__ import annotations
+
 import asyncio
+from pathlib import Path
 import threading
 import time
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from typing import Any, AsyncIterator
 
 import pytest
-from textual.widgets import ListView, Static, TextArea, Tree
+from textual.binding import Binding
+from textual.command import DiscoveryHit, Hit
+from textual.widgets import Button, Input, OptionList, Static
+from textual.widgets.text_area import Selection
 
-from Tests.app_module_patches import patch_app_global
-from Tests.UI.app_factory import _build_test_app
-from tldw_chatbook.Writing_Interop.server_writing_service import (
-    REASON_DIRECT_MANUSCRIPT_SCENE,
-    REASON_SCENE_REPARENT,
-    REASON_TRASH_RESTORE,
-    REASON_VERSION_HISTORY,
-)
-from tldw_chatbook.Writing_Interop.writing_scope_service import WritingScopeService
-from tldw_chatbook.UI.Writing_Modules.writing_controller import WritingController
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
+from tldw_chatbook.UI.Navigation.main_navigation import MainNavigationBar
 from tldw_chatbook.UI.Screens.writing_screen import WritingScreen
-from tldw_chatbook.UI.Writing_Window import WritingWindow
+from tldw_chatbook.UI.Writing_Modules.writing_assistant_controller import (
+    WritingAssistantRequest,
+)
+from tldw_chatbook.UI.Writing_Modules.writing_session_state import (
+    NARROW_WORKBENCH_WIDTH,
+)
+from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
+from tldw_chatbook.Widgets.Writing.writing_agent_panel import WritingAgentPanel
+from tldw_chatbook.Widgets.Writing.writing_leader_popup import WritingLeaderPopup
+from tldw_chatbook.Widgets.Writing.writing_modals import (
+    WritingMetadataModal,
+    WritingNameInputModal,
+    WritingQuickJumpModal,
+    WritingTrashModal,
+    WritingVersionsModal,
+)
+from tldw_chatbook.Widgets.Writing.writing_outline_rail import WritingOutlineRail
+from tldw_chatbook.Widgets.Writing.writing_prose_editor import WritingProseEditor
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+from tldw_chatbook.Writing_Interop.local_writing_service import LocalWritingService
+from tldw_chatbook.Writing_Interop.writing_scope_service import WritingScopeService
 
 
-def test_writing_screen_composes_writing_window():
-    app = SimpleNamespace(writing_scope_service=object())
-    screen = WritingScreen(app)
+class _FakeAssistantBackend:
+    """In-memory deterministic WritingAssistantBackend double for screen tests."""
 
-    widgets = list(screen.compose_content())
+    def __init__(
+        self,
+        *,
+        provider_label: str = "OpenAI / gpt-4o-mini",
+        block_reason: str | None = None,
+        chunks: tuple[str, ...] = ("Tighten ", "the lead."),
+    ) -> None:
+        self.provider_label = provider_label
+        self.block_reason = block_reason
+        self.chunks = chunks
+        self.requests: list[WritingAssistantRequest] = []
+        self.cancelled = 0
 
-    assert len(widgets) == 2  # destination header + writing window
-    assert isinstance(widgets[1], WritingWindow)
+    def resolve_provider_label(self) -> tuple[str, str | None]:
+        return self.provider_label, self.block_reason
 
+    async def stream_reply(
+        self, request: WritingAssistantRequest
+    ) -> AsyncIterator[str]:
+        self.requests.append(request)
+        for chunk in self.chunks:
+            yield chunk
 
-def test_writing_screen_round_trips_window_state():
-    app = SimpleNamespace(writing_scope_service=object())
-    screen = WritingScreen(app)
-    window = WritingWindow(app)
-    window.restore_state({"source": "server"})
-    screen.query_one = lambda *_args, **_kwargs: window
-
-    state = screen.save_state()
-    screen.restore_state({"source": "local"})
-
-    assert state == {"source": "server"}
-    assert window.save_state() == {"source": "local"}
-
-
-def test_writing_screen_applies_state_restored_before_compose():
-    app = SimpleNamespace(writing_scope_service=object())
-    screen = WritingScreen(app)
-
-    screen.restore_state({"source": "server"})
-    widgets = list(screen.compose_content())
-
-    assert widgets[1].save_state() == {"source": "server"}
+    def cancel(self) -> None:
+        self.cancelled += 1
 
 
-class FakeWritingScopeService:
-    def __init__(self, *, server_available=True, restricted_server_history=False):
-        self.capabilities = WritingScopeService(local_service=None, server_service=None)
-        self.restricted_server_history = restricted_server_history
-        self.server_available = server_available
-        self.calls = []
-        self.entities = {
-            "project": SimpleNamespace(
-                id="local-project",
-                title="Local Draft",
-                subtitle="A draft",
-                author="Ada",
-                genre="Speculative",
-                status="draft",
-                synopsis="Project synopsis",
-                target_word_count=90000,
-                word_count=1200,
-                version=1,
-                metadata={"setting": "value"},
-            ),
-            "manuscript": SimpleNamespace(
-                id="manuscript-1",
-                project_id="local-project",
-                title="Book One",
-                status="draft",
-                synopsis="Manuscript synopsis",
-                word_count=1000,
-                sort_order=1,
-                version=1,
-                metadata={},
-            ),
-            "chapter": SimpleNamespace(
-                id="chapter-1",
-                project_id="local-project",
-                manuscript_id="manuscript-1",
-                title="Chapter One",
-                status="draft",
-                synopsis="Chapter synopsis",
-                word_count=500,
-                sort_order=1,
-                version=1,
-                metadata={},
-            ),
-            "scene": SimpleNamespace(
-                id="scene-1",
-                project_id="local-project",
-                chapter_id="chapter-1",
-                manuscript_id=None,
-                title="Opening Scene",
-                status="draft",
-                synopsis="Scene synopsis",
-                content_markdown="Draft A",
-                word_count=25,
-                sort_order=1,
-                version=1,
-                metadata={},
-            ),
-        }
-        self.projects = {
-            "local": [self.entities["project"]],
-            "server": [
-                SimpleNamespace(id="server-project", title="Server Draft", version=2)
+class _MockServerWritingService:
+    """Minimal ServerWritingService stand-in for fidelity and capability tests."""
+
+    def __init__(self, scene_record: dict[str, Any]) -> None:
+        self._scene = dict(scene_record)
+
+    def list_projects(
+        self, limit: int = 200, offset: int = 0, **kwargs: Any
+    ) -> list[dict[str, Any]]:
+        del limit, offset, kwargs
+        return [{"id": "srv-p1", "title": "Server Novel", "version": 1}]
+
+    def get_structure(self, project_id: str) -> dict[str, Any]:
+        return {
+            "source": "server",
+            "project_id": project_id,
+            "manuscripts": [
+                {
+                    "manuscript": {"id": "srv-m1", "title": "Book I", "version": 1},
+                    "chapters": [
+                        {
+                            "chapter": {"id": "srv-c1", "title": "Ch 1", "version": 1},
+                            "scenes": [dict(self._scene)],
+                        }
+                    ],
+                }
             ],
+            "unassigned_chapters": [],
         }
-        self.structure = {
-            "project_id": "local-project",
-            "manuscripts": [{
-                **vars(self.entities["manuscript"]),
-                "chapters": [{**vars(self.entities["chapter"]), "scenes": [vars(self.entities["scene"])]}],
-                "scenes": [],
-            }],
-            "unassigned_chapters": [{
-                "id": "chapter-loose", "title": "Loose Chapter", "version": 1,
-                "scenes": [{"id": "scene-loose", "title": "Loose Scene", "version": 1}],
-            }],
-        }
-        self.versions = [
-            SimpleNamespace(
-                source="local",
-                id="version-1",
-                entity_kind="scene",
-                entity_id="scene-1",
-                project_id="local-project",
-                version_number=1,
-                metadata={"title": "Opening Scene"},
-                body_markdown="Draft A",
-            )
-        ]
-        self.trash_entries = [
-            SimpleNamespace(
-                source="local",
-                entity_kind="project",
-                entity_id="local-project",
-                project_id="local-project",
-                title="Local Draft",
-            ),
-            SimpleNamespace(
-                source="local",
-                entity_kind="manuscript",
-                entity_id="manuscript-1",
-                project_id="local-project",
-                title="Book One",
-            ),
-            SimpleNamespace(
-                source="local",
-                entity_kind="chapter",
-                entity_id="chapter-1",
-                project_id="local-project",
-                title="Chapter One",
-            ),
-            SimpleNamespace(
-                source="local",
-                entity_kind="scene",
-                entity_id="scene-1",
-                project_id="local-project",
-                title="Opening Scene",
-            ),
-        ]
 
-    async def list_projects(self, *, mode, **_kwargs):
-        self.calls.append(("list_projects", mode))
-        if mode == "server" and not self.server_available:
-            raise ValueError("Server writing backend is unavailable")
-        return list(self.projects[mode])
-
-    async def get_structure(self, *, mode, project_id):
-        self.calls.append(("get_structure", mode, project_id))
-        if mode == "server" and not self.server_available:
-            raise ValueError("Server writing backend is unavailable")
-        return self.structure
-
-    async def create_project(self, *, mode, **payload):
-        self.calls.append(("create_project", mode, dict(payload)))
-        return SimpleNamespace(
-            id="server-project-new", title=payload["title"], version=1
-        )
-
-    async def create_manuscript(self, *, project_id, mode, **payload):
-        self.calls.append(("create_manuscript", mode, project_id, dict(payload)))
-        return SimpleNamespace(
-            id="part-new", project_id=project_id, title=payload["title"], version=1
-        )
-
-    async def create_chapter(self, *, project_id, mode, manuscript_id=None, **payload):
-        self.calls.append(
-            ("create_chapter", mode, project_id, manuscript_id, dict(payload))
-        )
-        return SimpleNamespace(
-            id="chapter-new",
-            project_id=project_id,
-            manuscript_id=manuscript_id,
-            title=payload["title"],
-            version=1,
-        )
-
-    async def create_scene(
-        self, *, mode, chapter_id=None, manuscript_id=None, **payload
-    ):
-        self.calls.append(
-            ("create_scene", mode, chapter_id, manuscript_id, dict(payload))
-        )
-        return SimpleNamespace(
-            id="scene-new",
-            chapter_id=chapter_id,
-            manuscript_id=manuscript_id,
-            title=payload["title"],
-            body_markdown=payload.get("body_markdown", ""),
-            version=1,
-        )
-
-    async def get_project(self, *, mode, project_id):
-        self.calls.append(("get_project", mode, project_id))
-        return self.entities["project"]
-
-    async def update_project(
-        self, *, mode, project_id, expected_version=None, **payload
-    ):
-        self.calls.append(
-            ("update_project", mode, project_id, dict(payload), expected_version)
-        )
-        return self.entities["project"]
-
-    async def delete_project(self, *, mode, project_id, expected_version=None):
-        self.calls.append(("delete_project", mode, project_id, expected_version))
-        return SimpleNamespace(id=project_id, deleted=True)
-
-    async def get_manuscript(self, *, mode, manuscript_id):
-        self.calls.append(("get_manuscript", mode, manuscript_id))
-        return self.entities["manuscript"]
-
-    async def update_manuscript(
-        self, *, mode, manuscript_id, expected_version=None, **payload
-    ):
-        self.calls.append(
-            ("update_manuscript", mode, manuscript_id, dict(payload), expected_version)
-        )
-        return self.entities["manuscript"]
-
-    async def delete_manuscript(self, *, mode, manuscript_id, expected_version=None):
-        self.calls.append(("delete_manuscript", mode, manuscript_id, expected_version))
-        return SimpleNamespace(id=manuscript_id, deleted=True)
-
-    async def get_chapter(self, *, mode, chapter_id):
-        self.calls.append(("get_chapter", mode, chapter_id))
-        return self.entities["chapter"]
-
-    async def update_chapter(
-        self, *, mode, chapter_id, expected_version=None, **payload
-    ):
-        self.calls.append(
-            ("update_chapter", mode, chapter_id, dict(payload), expected_version)
-        )
-        return self.entities["chapter"]
-
-    async def delete_chapter(self, *, mode, chapter_id, expected_version=None):
-        self.calls.append(("delete_chapter", mode, chapter_id, expected_version))
-        return SimpleNamespace(id=chapter_id, deleted=True)
-
-    async def get_scene(self, *, mode, scene_id):
-        self.calls.append(("get_scene", mode, scene_id))
-        return self.entities["scene"]
-
-    async def update_scene(self, *, mode, scene_id, expected_version=None, **payload):
-        self.calls.append(
-            ("update_scene", mode, scene_id, dict(payload), expected_version)
-        )
-        if "content_markdown" in payload:
-            self.entities["scene"].content_markdown = payload["content_markdown"]
-        return self.entities["scene"]
-
-    async def delete_scene(self, *, mode, scene_id, expected_version=None):
-        self.calls.append(("delete_scene", mode, scene_id, expected_version))
-        return SimpleNamespace(id=scene_id, deleted=True)
-
-    async def reorder_entities(self, *, mode, project_id, entity_type, items):
-        self.calls.append(
-            ("reorder_entities", mode, project_id, entity_type, list(items))
-        )
-        return True
-
-    async def create_version(self, *, entity_type, entity_id, mode, label=None):
-        self.calls.append(("create_version", mode, entity_type, entity_id, label))
-        return self.versions[0]
-
-    async def list_versions(self, *, entity_type, entity_id, mode):
-        self.calls.append(("list_versions", mode, entity_type, entity_id))
-        return list(self.versions)
-
-    async def restore_version(
-        self, *, mode, entity_type, entity_id, version_number, expected_version=None
-    ):
-        self.calls.append(
-            (
-                "restore_version",
-                mode,
-                entity_type,
-                entity_id,
-                version_number,
-                expected_version,
-            )
-        )
-        self.entities[entity_type].content_markdown = "Draft A"
-        return self.entities[entity_type]
-
-    async def list_trash(self, *, mode, entity_type=None):
-        self.calls.append(("list_trash", mode, entity_type))
-        return list(self.trash_entries)
-
-    async def restore_trash(
-        self, *, mode, entity_type, entity_id, expected_version=None
-    ):
-        self.calls.append(
-            ("restore_trash", mode, entity_type, entity_id, expected_version)
-        )
-        self.trash_entries = [
-            entry for entry in self.trash_entries if entry.entity_id != entity_id
-        ]
-        return self.entities[entity_type]
-
-    def get_capability(self, **kwargs):
-        if self.restricted_server_history and kwargs["mode"] == "server":
-            reason = {
-                "create_version": REASON_VERSION_HISTORY,
-                "restore_deleted": REASON_TRASH_RESTORE,
-            }.get(kwargs["action"])
-            if reason:
-                return SimpleNamespace(supported=False, reason=reason, metadata=kwargs)
-        return self.capabilities.get_capability(**kwargs)
+    def get_scene(self, scene_id: str) -> dict[str, Any]:
+        assert scene_id == self._scene["id"]
+        return dict(self._scene)
 
 
-def _writing_window(scope=None):
-    app = SimpleNamespace(writing_scope_service=scope or FakeWritingScopeService())
-    return WritingWindow(app)
+class _WritingTestApp(ConsolidatedCSSApp):
+    """Lightweight real-CSS app hosting a real WritingScreen(BaseAppScreen)."""
 
-
-@asynccontextmanager
-async def _mounted_production_writing_window(scope=None):
-    """Mount the production Writing screen inside the full production app."""
-    app = _build_test_app()
-    app.writing_scope_service = scope or FakeWritingScopeService()
-    screen = WritingScreen(app)
-
-    def setting_without_splash(section, key=None, default=None):
-        if section == "splash_screen" and key == "enabled":
-            return False
-        return default
-
-    with patch_app_global(
-        "get_cli_setting",
-        side_effect=setting_without_splash,
-    ):
-        async with app.run_test() as pilot:
-            await app.push_screen(screen)
-            await pilot.pause()
-            yield app, screen.query_one(WritingWindow), pilot
-
-
-def test_writing_window_defaults_to_local_source():
-    window = _writing_window()
-
-    assert window.save_state() == {"source": "local"}
-    assert window.current_source == "local"
-
-
-@pytest.mark.asyncio
-async def test_switching_source_reloads_projects_from_selected_source_only():
-    scope = FakeWritingScopeService()
-    window = _writing_window(scope)
-
-    await window.load_projects("local")
-    await window.switch_source("server")
-
-    assert scope.calls == [("list_projects", "local"), ("list_projects", "server")]
-    assert window.source_panel.project_titles == ["Server Draft"]
-    assert window.source_panel.project_ids == ["server-project"]
-    assert window.current_source == "server"
-
-
-@pytest.mark.asyncio
-async def test_missing_server_configuration_shows_unavailable_state_without_local_fallback():
-    scope = FakeWritingScopeService(server_available=False)
-    window = _writing_window(scope)
-
-    await window.load_projects("local")
-    await window.switch_source("server")
-
-    assert scope.calls == [("list_projects", "local"), ("list_projects", "server")]
-    assert window.source_panel.project_titles == []
-    assert "Server writing backend is unavailable" in window.status_message
-
-
-@pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
-async def test_mounted_server_unavailable_state_updates_visible_status():
-    scope = FakeWritingScopeService(server_available=False)
-
-    async with _mounted_production_writing_window(scope) as (app, window, _pilot):
-        await window.load_projects("local")
-        await window.switch_source("server")
-
-        source_status = app.query_one("#writing-source-status", Static)
-        window_status = app.query_one("#writing-status", Static)
-        project_list = app.query_one("#writing-project-list", ListView)
-
-        assert "Server writing backend is unavailable" in str(source_status.render())
-        assert "Server writing backend is unavailable" in str(window_status.render())
-        assert len(project_list.children) == 0
-
-
-@pytest.mark.asyncio
-async def test_outline_renders_project_hierarchy_and_unassigned_chapters():
-    scope = FakeWritingScopeService()
-    window = _writing_window(scope)
-
-    await window.load_project_structure("local-project")
-
-    assert window.outline_tree.labels == [
-        "Local Draft",
-        "Book One",
-        "Chapter One",
-        "Opening Scene",
-        "Unassigned Chapters",
-        "Loose Chapter",
-        "Loose Scene",
+    CSS_PATH = [str(path) for path in APP_STYLESHEETS]
+    BINDINGS = [
+        Binding("ctrl+shift+f", "toggle_focus_mode", "Focus", show=False),
     ]
 
+    def __init__(
+        self,
+        scope: WritingScopeService | None,
+        *,
+        assistant_backend: _FakeAssistantBackend | None = None,
+    ) -> None:
+        super().__init__()
+        self.writing_scope_service = scope
+        self.app_config: dict[str, Any] = {}
+        self.clipboard_copies: list[str] = []
+        self.handoffs: list[tuple[Any, str]] = []
+        self.focus_mode: bool = False
+        self.writing_screen = WritingScreen(
+            self,
+            writing_scope_service=scope,
+            assistant_backend=assistant_backend,
+        )
 
-def test_selecting_outline_node_loads_detail_panel():
-    window = _writing_window()
-    node_data = {
-        "source": "local",
-        "kind": "scene",
-        "id": "scene-1",
-        "project_id": "project-1",
-        "title": "Opening Scene",
-        "version": 3,
+    def copy_to_clipboard(self, text: str) -> None:
+        self.clipboard_copies.append(text)
+
+    def open_chat_with_handoff(
+        self,
+        payload: Any,
+        *,
+        action_label: str = "Use in Chat",
+    ) -> bool:
+        self.handoffs.append((payload, action_label))
+        return True
+
+    def action_toggle_focus_mode(self) -> None:
+        local_toggle = getattr(self.screen, "handle_focus_toggle", None)
+        if callable(local_toggle) and local_toggle():
+            return
+        self.focus_mode = not self.focus_mode
+
+    def on_mount(self) -> None:
+        self.push_screen(self.writing_screen)
+
+
+def _build_scope(
+    tmp_path: Path,
+    *,
+    server_service: Any = None,
+) -> tuple[LocalWritingService, WritingScopeService]:
+    local_service = LocalWritingService(tmp_path / "writing.db")
+    scope = WritingScopeService(
+        local_service=local_service,
+        server_service=server_service,
+    )
+    return local_service, scope
+
+
+@pytest.fixture(autouse=True)
+def _bind_test_config_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    from Tests.Backup_Recovery.config_test_support import install_config_source
+
+    install_config_source(monkeypatch)
+
+
+async def _settle(pilot: Any, screen: WritingScreen) -> None:
+    """Wait for screen workers to complete and flush follow-up UI messages."""
+    await screen.workers.wait_for_complete()
+    await pilot.pause()
+
+
+def _seed_sample_novel(
+    local_service: LocalWritingService,
+    *,
+    scene_text: str = "Opening scene prose.",
+    extra_scene: bool = False,
+) -> dict[str, Any]:
+    proj = local_service.create_project(title="Sample Novel", synopsis="First draft")
+    ms = local_service.create_manuscript(proj["id"], title="Manuscript I")
+    ch = local_service.create_chapter(
+        proj["id"], title="Chapter 1", manuscript_id=ms["id"]
+    )
+    sc1 = local_service.create_scene(
+        ch["id"],
+        title="Scene 1",
+        content_markdown=scene_text,
+        synopsis="Opening beat",
+    )
+    sc2 = None
+    if extra_scene:
+        sc2 = local_service.create_scene(
+            ch["id"],
+            title="Scene 2",
+            content_markdown="Second scene prose.",
+            synopsis="Follow-up beat",
+        )
+    return {
+        "project": proj,
+        "manuscript": ms,
+        "chapter": ch,
+        "scene1": sc1,
+        "scene2": sc2,
     }
 
-    window.select_outline_node(node_data)
 
-    assert window.detail_panel.selected_node == node_data
-    assert window.detail_panel.title == "Opening Scene"
-    assert "scene" in window.detail_panel.detail_text
+@pytest.mark.asyncio
+async def test_empty_state_workbench_create_hierarchy_type_and_persist_to_sqlite(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    app = _WritingTestApp(scope)
+
+    async with app.run_test(size=(130, 32)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        shell = screen.query_one("#writing-editor-shell")
+        empty_state = screen.query_one("#writing-empty-state")
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+
+        # Empty workspace lands in Workbench with empty state visible
+        assert screen.has_class("-writing-workbench")
+        assert shell.has_class("-writing-no-scene")
+        assert empty_state.styles.display != "none"
+        assert editor.styles.display == "none"
+
+        # Create Project from empty-state CTA
+        await pilot.click("#writing-empty-create-project")
+        await pilot.pause()
+        assert isinstance(app.screen, WritingNameInputModal)
+        app.screen.query_one("#writing-name-input", Input).value = "My First Novel"
+        await pilot.click("#writing-name-confirm")
+        await _settle(pilot, screen)
+
+        projects = local_service.list_projects()
+        assert len(projects) == 1
+        assert projects[0]["title"] == "My First Novel"
+
+        # Create Manuscript -> Chapter -> Scene via Leader n m / n c / n s
+        await pilot.press("ctrl+g", "n", "m")
+        await pilot.pause()
+        assert isinstance(app.screen, WritingNameInputModal)
+        app.screen.query_one("#writing-name-input", Input).value = "Book One"
+        await pilot.click("#writing-name-confirm")
+        await _settle(pilot, screen)
+
+        await pilot.press("ctrl+g", "n", "c")
+        await pilot.pause()
+        assert isinstance(app.screen, WritingNameInputModal)
+        app.screen.query_one("#writing-name-input", Input).value = "Chapter One"
+        await pilot.click("#writing-name-confirm")
+        await _settle(pilot, screen)
+
+        await pilot.press("ctrl+g", "n", "s")
+        await pilot.pause()
+        assert isinstance(app.screen, WritingNameInputModal)
+        app.screen.query_one("#writing-name-input", Input).value = "Scene One"
+        await pilot.click("#writing-name-confirm")
+        await _settle(pilot, screen)
+
+        # Editor reveals, focuses, and hides empty state
+        assert not shell.has_class("-writing-no-scene")
+        assert editor.styles.display != "none"
+        assert app.focused is editor
+        scene_id = screen.session_state.scene_id
+        assert scene_id is not None
+
+        # Type prose and save immediately via ctrl+s
+        await pilot.press("h", "e", "l", "l", "o", "space", "s", "q", "l", "i", "t", "e")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        await pilot.press("ctrl+s")
+        await _settle(pilot, screen)
+        assert screen.session_state.dirty is False
+        saved = local_service.get_scene(scene_id)
+        assert saved is not None
+        assert saved["content_markdown"] == "hello sqlite"
+
+        # Edit again and verify 1.5s debounced autosave persists to SQLite
+        await pilot.press("space", "a", "u", "t", "o")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        await pilot.pause(1.8)
+        await _settle(pilot, screen)
+        assert screen.session_state.dirty is False
+        saved_after = local_service.get_scene(scene_id)
+        assert saved_after is not None
+        assert saved_after["content_markdown"] == "hello sqlite auto"
 
 
 @pytest.mark.asyncio
-async def test_controller_autosaves_scene_body_through_scene_autosave():
-    scope = FakeWritingScopeService()
-    controller = WritingController(scope)
+async def test_reopen_with_existing_scene_lands_in_quiet_and_toggles_preserve_editor_state(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    lines = [f"Line {idx:02d}: short steady prose." for idx in range(50)]
+    seeded = _seed_sample_novel(local_service, scene_text="\n".join(lines))
 
-    await controller.autosave_current(
-        "local",
-        "scene",
-        "scene-1",
-        {"body_markdown": "Draft B"},
-        expected_version=1,
-    )
+    app = _WritingTestApp(scope)
+    async with app.run_test(size=(130, 28)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        nav = screen.query_one(MainNavigationBar)
+        outline = screen.query_one("#writing-outline-rail", WritingOutlineRail)
+        agent = screen.query_one("#writing-agent-panel", WritingAgentPanel)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
 
-    assert ("update_scene", "local", "scene-1", {"content_markdown": "Draft B"}, 1) in scope.calls
+        # Restorable scene lands in Quiet mode with chrome & rails hidden
+        assert screen.has_class("-writing-quiet")
+        assert nav.styles.display == "none"
+        assert outline.styles.display == "none"
+        assert agent.styles.display == "none"
+        assert screen.session_state.scene_id == seeded["scene1"]["id"]
 
+        # Populate undo stack, cursor location, selection, and scroll offset
+        editor.focus()
+        await pilot.pause()
+        editor.cursor_location = (20, 0)
+        await pilot.press("x", "y", "z", "space")
+        await pilot.pause()
+        editor.scroll_to(y=10, animate=False)
+        await pilot.pause()
+        editor.selection = Selection((20, 0), (20, 3))
+        await pilot.pause()
 
-@pytest.mark.asyncio
-async def test_controller_autosaves_container_metadata_without_body_fields():
-    scope = FakeWritingScopeService()
-    controller = WritingController(scope)
+        ed_before = editor
+        loc_before = editor.cursor_location
+        sel_before = editor.selection
+        scroll_before = editor.scroll_y
+        text_before = editor.text
 
-    await controller.autosave_current(
-        "local",
-        "project",
-        "local-project",
-        {"title": "Project Revised", "body_markdown": "not allowed"},
-        expected_version=1,
-    )
-    await controller.autosave_current(
-        "local",
-        "manuscript",
-        "manuscript-1",
-        {"title": "Book Revised", "body_markdown": "not allowed"},
-        expected_version=1,
-    )
-    await controller.autosave_current(
-        "local",
-        "chapter",
-        "chapter-1",
-        {"title": "Chapter Revised", "body_markdown": "not allowed"},
-        expected_version=1,
-    )
+        # Toggle Quiet -> Workbench via ctrl+b
+        await pilot.press("ctrl+b")
+        await pilot.pause()
+        assert screen.has_class("-writing-workbench")
+        assert nav.styles.display != "none"
+        assert outline.styles.display != "none"
+        assert agent.styles.display != "none"
+        assert screen.query_one("#writing-prose-editor", WritingProseEditor) is ed_before
+        assert editor.cursor_location == loc_before
+        assert editor.selection == sel_before
+        assert editor.scroll_y == scroll_before
 
-    assert (
-        "update_project",
-        "local",
-        "local-project",
-        {"title": "Project Revised"},
-        1,
-    ) in scope.calls
-    assert (
-        "update_manuscript",
-        "local",
-        "manuscript-1",
-        {"title": "Book Revised"},
-        1,
-    ) in scope.calls
-    assert (
-        "update_chapter",
-        "local",
-        "chapter-1",
-        {"title": "Chapter Revised"},
-        1,
-    ) in scope.calls
+        # Toggle Workbench -> Quiet via ctrl+shift+f (handle_focus_toggle -> True)
+        await pilot.press("ctrl+shift+f")
+        await pilot.pause()
+        assert app.focus_mode is False
+        assert screen.has_class("-writing-quiet")
+        assert nav.styles.display == "none"
+        assert editor.cursor_location == loc_before
+        assert editor.selection == sel_before
+        assert editor.scroll_y == scroll_before
 
+        # Toggle Quiet -> Workbench via Leader w
+        await pilot.press("ctrl+g", "w")
+        await pilot.pause()
+        assert screen.has_class("-writing-workbench")
+        assert screen.query_one("#writing-prose-editor", WritingProseEditor) is ed_before
+        assert editor.text == text_before
+        assert editor.cursor_location == loc_before
+        assert editor.selection == sel_before
 
-def test_detail_panel_enables_body_editor_only_for_scenes():
-    scope = FakeWritingScopeService()
-    panel = _writing_window(scope).detail_panel
-
-    panel.load_entity(
-        {
-            "source": "local",
-            "kind": "scene",
-            "id": "scene-1",
-            "project_id": "local-project",
-        },
-        scope.entities["scene"],
-    )
-    assert panel.body_editor_enabled is True
-    assert panel.detail_text == "Draft A"
-
-    panel.load_entity(
-        {
-            "source": "local",
-            "kind": "chapter",
-            "id": "chapter-1",
-            "project_id": "local-project",
-        },
-        scope.entities["chapter"],
-    )
-    assert panel.body_editor_enabled is False
-    assert "body_markdown" not in panel.detail_text
-    assert "Chapter synopsis" in panel.detail_text
-
-    panel.load_entity(
-        {
-            "source": "local",
-            "kind": "manuscript",
-            "id": "manuscript-1",
-            "project_id": "local-project",
-        },
-        scope.entities["manuscript"],
-    )
-    assert panel.body_editor_enabled is False
-    assert "body_markdown" not in panel.detail_text
-    assert "Manuscript synopsis" in panel.detail_text
-
-
-def test_detail_panel_local_versions_are_available_only_for_non_project_entities():
-    scope = FakeWritingScopeService()
-    panel = _writing_window(scope).detail_panel
-
-    for kind in ("manuscript", "chapter", "scene"):
-        panel.load_entity(
-            {
-                "source": "local",
-                "kind": kind,
-                "id": scope.entities[kind].id,
-                "project_id": "local-project",
-            },
-            scope.entities[kind],
-        )
-        assert panel.create_version_enabled is True
-
-    panel.load_entity(
-        {
-            "source": "local",
-            "kind": "project",
-            "id": "local-project",
-            "project_id": "local-project",
-        },
-        scope.entities["project"],
-    )
-    assert panel.create_version_enabled is False
-
-
-def test_detail_panel_version_list_is_read_only():
-    scope = FakeWritingScopeService()
-    panel = _writing_window(scope).detail_panel
-
-    panel.set_versions(scope.versions)
-
-    assert panel.version_list_read_only is True
-    assert panel.version_labels == ["v1"]
-    assert "Draft A" in panel.version_preview_text
-
-
-def test_detail_panel_non_entity_selection_clears_editable_entity_state():
-    scope = FakeWritingScopeService()
-    panel = _writing_window(scope).detail_panel
-
-    panel.load_entity(
-        {
-            "source": "local",
-            "kind": "scene",
-            "id": "scene-1",
-            "project_id": "local-project",
-        },
-        scope.entities["scene"],
-    )
-    panel.set_versions(scope.versions)
-    panel.load_node(
-        {
-            "source": "local",
-            "kind": "unassigned_chapters",
-            "id": None,
-            "project_id": "local-project",
-            "title": "Unassigned Chapters",
-        }
-    )
-
-    assert panel.entity is None
-    assert panel.selected_version_id is None
-    assert panel.create_version_enabled is False
-    assert panel.current_payload() == {}
+        # Undo history survived every mode transition
+        editor.undo()
+        await pilot.pause()
+        assert editor.text != text_before
 
 
 @pytest.mark.asyncio
-async def test_window_restore_local_version_updates_working_state_and_detail():
-    scope = FakeWritingScopeService()
-    window = _writing_window(scope)
+async def test_three_rung_esc_ladder_command_state_and_measure_cycling(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    _seed_sample_novel(local_service, scene_text="Alpha brave world.")
 
-    await window.load_entity_detail(
-        {
-            "source": "local",
-            "kind": "scene",
-            "id": "scene-1",
-            "project_id": "local-project",
-            "version": 2,
-        }
-    )
-    restored = await window.restore_selected_version("version-1")
+    app = _WritingTestApp(scope)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+        popup = screen.query_one("#writing-leader-popup", WritingLeaderPopup)
+        shell = screen.query_one("#writing-editor-shell")
+        status_strip = screen.query_one("#writing-status-strip", Static)
+        footer = screen.query_one(AppFooterStatus)
 
-    assert restored is scope.entities["scene"]
-    assert (
-        "restore_version", "local", "scene", "scene-1", 1, 1,
-    ) in scope.calls
-    assert window.detail_panel.detail_text == "Draft A"
+        editor.focus()
+        await pilot.pause()
 
+        # Rung 1: Leader Popup open -> Esc closes popup and returns focus to editor
+        await pilot.press("ctrl+g")
+        await pilot.pause()
+        assert popup.is_open is True
+        await pilot.press("escape")
+        await pilot.pause()
+        assert popup.is_open is False
+        assert app.focused is editor
 
-@pytest.mark.asyncio
-async def test_window_local_trash_can_restore_deleted_entities():
-    scope = FakeWritingScopeService()
-    window = _writing_window(scope)
+        # Rung 2: Selection active -> Esc clears selection while staying in editor
+        editor.selection = Selection((0, 6), (0, 11))
+        await pilot.pause()
+        assert editor.has_selection() is True
+        await pilot.press("escape")
+        await pilot.pause()
+        assert editor.has_selection() is False
+        assert app.focused is editor
+        assert screen.in_command_state is False
 
-    entries = await window.load_trash("local-project")
-    for entry in list(entries):
-        await window.restore_trash_entry(entry)
+        # Rung 3: No selection -> Esc enters announced Command state
+        await pilot.press("escape")
+        await pilot.pause()
+        assert screen.in_command_state is True
+        assert app.focused is not editor
+        assert "Command" in str(status_strip.render())
+        assert "Space" in footer.shortcut_text
 
-    assert ("restore_trash", "local", "project", "local-project", None) in scope.calls
-    assert ("restore_trash", "local", "manuscript", "manuscript-1", None) in scope.calls
-    assert ("restore_trash", "local", "chapter", "chapter-1", None) in scope.calls
-    assert ("restore_trash", "local", "scene", "scene-1", None) in scope.calls
-    assert window.detail_panel.trash_entries == []
+        # `i` returns cleanly to editor
+        await pilot.press("i")
+        await pilot.pause()
+        assert screen.in_command_state is False
+        assert app.focused is editor
 
+        # Esc -> Space opens Leader Popup -> `m` cycles measure back to editor
+        assert shell.has_class("-measure-focused")
+        await pilot.press("escape")
+        await pilot.pause()
+        await pilot.press("space")
+        await pilot.pause()
+        assert popup.is_open is True
+        await pilot.press("m")
+        await pilot.pause()
+        assert popup.is_open is False
+        assert shell.has_class("-measure-wide")
+        assert app.focused is editor
 
-@pytest.mark.asyncio
-async def test_server_project_create_update_delete_routes_scope_methods():
-    scope = FakeWritingScopeService()
-    window = _writing_window(scope)
-    window.current_source = "server"
+        await pilot.press("ctrl+g", "m")
+        await pilot.pause()
+        assert shell.has_class("-measure-full")
 
-    await window.create_project({"title": "Server Project"})
-    await window.load_entity_detail(
-        {
-            "source": "server",
-            "kind": "project",
-            "id": "local-project",
-            "project_id": "local-project",
-        }
-    )
-    update_payload = window.detail_panel.current_payload()
-    await window.autosave_selected_entity()
-    await window.delete_selected_entity()
-
-    assert ("create_project", "server", {"title": "Server Project"}) in scope.calls
-    assert (
-        "update_project",
-        "server",
-        "local-project",
-        update_payload,
-        1,
-    ) in scope.calls
-    assert ("delete_project", "server", "local-project", 1) in scope.calls
-
-
-@pytest.mark.asyncio
-async def test_server_child_create_and_chapter_assignment_route_through_scope_methods():
-    scope = FakeWritingScopeService()
-    controller = WritingController(scope)
-
-    await controller.create_child(
-        "server",
-        {"kind": "project", "id": "local-project"},
-        {"title": "Part Two"},
-    )
-    await controller.create_child(
-        "server",
-        {"kind": "manuscript", "id": "part-1", "project_id": "local-project"},
-        {"title": "Server Chapter"},
-    )
-    await controller.create_child(
-        "server",
-        {"kind": "unassigned_chapters", "project_id": "local-project"},
-        {"title": "Loose Server Chapter"},
-    )
-    await controller.assign_chapter(
-        "server",
-        "chapter-1",
-        manuscript_id=None,
-        expected_version=5,
-        sort_order=10,
-    )
-
-    assert (
-        "create_manuscript",
-        "server",
-        "local-project",
-        {"title": "Part Two"},
-    ) in scope.calls
-    assert (
-        "create_chapter",
-        "server",
-        "local-project",
-        "part-1",
-        {"title": "Server Chapter"},
-    ) in scope.calls
-    assert (
-        "create_chapter",
-        "server",
-        "local-project",
-        None,
-        {"title": "Loose Server Chapter"},
-    ) in scope.calls
-    assert ("update_chapter", "server", "chapter-1", {"manuscript_id": None, "sort_order": 10}, 5) in scope.calls
-
-
-def test_server_action_states_expose_unsupported_reason_codes():
-    scope = FakeWritingScopeService()
-    window = _writing_window(scope)
-    window.current_source = "server"
-
-    direct_scene = window.get_action_state("create", "scene", parent_kind="manuscript")
-    version = window.get_action_state("create_version", "scene")
-    trash = window.get_action_state("restore_deleted", "scene")
-    reparent = window.get_action_state("reparent", "scene")
-
-    assert direct_scene.supported is False
-    assert direct_scene.reason == REASON_DIRECT_MANUSCRIPT_SCENE
-    assert version.supported is True
-    assert trash.supported is True
-    assert reparent.supported is False
-    assert reparent.reason == REASON_SCENE_REPARENT
+        await pilot.press("ctrl+g", "m")
+        await pilot.pause()
+        assert shell.has_class("-measure-focused")
 
 
 @pytest.mark.asyncio
-async def test_server_scene_create_is_enabled_only_under_chapter():
-    scope = FakeWritingScopeService()
-    controller = WritingController(scope)
-
-    await controller.create_child(
-        "server",
-        {"kind": "chapter", "id": "chapter-1", "project_id": "local-project"},
-        {"title": "Server Scene", "body_markdown": "Draft"},
+async def test_outline_container_click_toggles_without_replacing_open_scene(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_sample_novel(
+        local_service,
+        scene_text="Alpha prose",
+        extra_scene=True,
     )
 
-    assert (
-        "create_scene",
-        "server",
-        "chapter-1",
-        None,
-        {"title": "Server Scene", "content_markdown": "Draft"},
-    ) in scope.calls
+    app = _WritingTestApp(scope)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+        rail = screen.query_one("#writing-outline-rail", WritingOutlineRail)
+
+        await pilot.press("ctrl+b")
+        await pilot.pause()
+        assert screen.session_state.scene_id == seeded["scene1"]["id"]
+        assert editor.text == "Alpha prose"
+
+        ch_node = rail.find_node("chapter", seeded["chapter"]["id"])
+        assert ch_node is not None
+        was_expanded = ch_node.is_expanded
+
+        # Selecting/activating Chapter toggles expand/collapse without touching active scene
+        rail.focus()
+        rail.move_cursor(ch_node)
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert ch_node.is_expanded is (not was_expanded)
+        assert screen.session_state.scene_id == seeded["scene1"]["id"]
+        assert editor.text == "Alpha prose"
+
+        # Expand back and open Scene 2 after making Scene 1 dirty
+        await pilot.press("enter")
+        await pilot.pause()
+        editor.focus()
+        await pilot.pause()
+        editor.insert(" dirty")
+        await pilot.pause()
+
+        sc2_node = rail.find_node("scene", seeded["scene2"]["id"])
+        assert sc2_node is not None
+        rail.focus()
+        rail.move_cursor(sc2_node)
+        await pilot.pause()
+        await pilot.press("enter")
+        await _settle(pilot, screen)
+
+        # Scene 1 flushed to SQLite before loading Scene 2
+        assert screen.session_state.scene_id == seeded["scene2"]["id"]
+        assert editor.text == "Second scene prose."
+        flushed_sc1 = local_service.get_scene(seeded["scene1"]["id"])
+        assert flushed_sc1 is not None
+        assert "dirty" in flushed_sc1["content_markdown"]
 
 
 @pytest.mark.asyncio
-async def test_restricted_server_versions_and_trash_are_disabled_with_visible_reasons():
-    scope = FakeWritingScopeService(restricted_server_history=True)
-    window = _writing_window(scope)
-    window.current_source = "server"
-
-    await window.load_entity_detail(
-        {
-            "source": "server",
-            "kind": "scene",
-            "id": "scene-1",
-            "project_id": "local-project",
-        }
-    )
-    trash_entries = await window.load_trash("local-project")
-
-    assert window.detail_panel.create_version_enabled is False
-    assert (
-        window.detail_panel.unsupported_reasons["create_version"]
-        == REASON_VERSION_HISTORY
-    )
-    assert trash_entries == []
-    assert (
-        window.detail_panel.unsupported_reasons["restore_deleted"]
-        == REASON_TRASH_RESTORE
-    )
-    assert REASON_TRASH_RESTORE in window.status_message
-
-
-@pytest.mark.asyncio
-async def test_restricted_server_version_reason_survives_autosave_refresh():
-    scope = FakeWritingScopeService(restricted_server_history=True)
-    window = _writing_window(scope)
-    window.current_source = "server"
-
-    await window.load_entity_detail(
-        {
-            "source": "server",
-            "kind": "scene",
-            "id": "scene-1",
-            "project_id": "local-project",
-        }
-    )
-    await window.autosave_selected_entity()
-
-    assert (
-        window.detail_panel.unsupported_reasons["create_version"]
-        == REASON_VERSION_HISTORY
+async def test_leader_versions_delete_trash_metadata_and_outline_reorder(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_sample_novel(
+        local_service,
+        scene_text="Draft V1",
+        extra_scene=True,
     )
 
+    app = _WritingTestApp(scope)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+        rail = screen.query_one("#writing-outline-rail", WritingOutlineRail)
 
-@pytest.mark.asyncio
-async def test_controller_reorder_move_and_search_are_source_specific():
-    scope = FakeWritingScopeService()
-    controller = WritingController(scope)
+        # Create snapshot via ctrl+g v c
+        await pilot.press("ctrl+g", "v", "c")
+        await _settle(pilot, screen)
+        versions = local_service.list_versions("scene", seeded["scene1"]["id"])
+        assert len(versions) >= 1
 
-    await controller.reorder_items(
-        "local",
-        "local-project",
-        "scenes",
-        [{"id": "scene-1", "sort_order": 2, "version": 1}],
-    )
-    await controller.move_scene(
-        "local",
-        "scene-1",
-        manuscript_id="manuscript-1",
-        chapter_id=None,
-        expected_version=1,
-        sort_order=3,
-    )
-    for source in ("local", "server"):
-        search = controller.get_capability(source, action="search_project", entity_kind="project")
-        assert not search.supported
-        assert "Project-wide" in search.reason
+        # Edit to V2 and save
+        editor.focus()
+        await pilot.pause()
+        editor.load_scene_text("Draft V1")
+        editor.cursor_location = (0, len("Draft V1"))
+        editor.insert(" -> V2")
+        await pilot.pause()
+        await pilot.press("ctrl+s")
+        await _settle(pilot, screen)
+        saved_v2 = local_service.get_scene(seeded["scene1"]["id"])
+        assert saved_v2 is not None
+        assert saved_v2["content_markdown"] == "Draft V1 -> V2"
 
-    assert (
-        "reorder_entities",
-        "local",
-        "local-project",
-        "scenes",
-        [{"id": "scene-1", "sort_order": 2, "version": 1}],
-    ) in scope.calls
-    assert ("update_scene", "local", "scene-1",
-            {"manuscript_id": "manuscript-1", "chapter_id": None, "sort_order": 3}, 1) in scope.calls
+        # Restore V1 via ctrl+g v h -> WritingVersionsModal
+        await pilot.press("ctrl+g", "v", "h")
+        await _settle(pilot, screen)
+        assert isinstance(app.screen, WritingVersionsModal)
+        v_list = app.screen.query_one("#writing-versions-list", OptionList)
+        v_list.highlighted = 0
+        await pilot.click("#writing-versions-restore")
+        await _settle(pilot, screen)
+        assert editor.text == "Draft V1"
+        saved_v1 = local_service.get_scene(seeded["scene1"]["id"])
+        assert saved_v1 is not None
+        assert saved_v1["content_markdown"] == "Draft V1"
 
+        # Enter Workbench, focus Scene 2 in outline, reorder above Scene 1 via shift+up
+        await pilot.press("ctrl+b")
+        await pilot.pause()
+        sc2_node = rail.find_node("scene", seeded["scene2"]["id"])
+        assert sc2_node is not None
+        rail.focus()
+        rail.move_cursor(sc2_node)
+        await pilot.pause()
+        await pilot.press("shift+up")
+        await _settle(pilot, screen)
 
-@pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
-async def test_mounted_project_list_renders_and_selects_project():
-    scope = FakeWritingScopeService()
+        structure = local_service.get_structure(seeded["project"]["id"])
+        scenes_after_reorder = structure["manuscripts"][0]["chapters"][0]["scenes"]
+        assert [s["id"] for s in scenes_after_reorder] == [
+            seeded["scene2"]["id"],
+            seeded["scene1"]["id"],
+        ]
 
-    async with _mounted_production_writing_window(scope) as (app, window, _pilot):
-        await window.load_projects("local")
-        project_list = app.query_one("#writing-project-list", ListView)
+        # Delete Scene 2 via `d` -> ConfirmationDialog -> confirm
+        sc2_node = rail.find_node("scene", seeded["scene2"]["id"])
+        assert sc2_node is not None
+        rail.focus()
+        rail.move_cursor(sc2_node)
+        await pilot.pause()
+        await pilot.press("d")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        await pilot.click("#confirm-button")
+        await _settle(pilot, screen)
+        assert rail.find_node("scene", seeded["scene2"]["id"]) is None
 
-        assert len(project_list.children) == 1
-        assert getattr(project_list.children[0], "project_id") == "local-project"
+        # Restore Scene 2 from Trash via ctrl+g t -> WritingTrashModal
+        await pilot.press("ctrl+g", "t")
+        await _settle(pilot, screen)
+        assert isinstance(app.screen, WritingTrashModal)
+        t_list = app.screen.query_one("#writing-trash-list", OptionList)
+        t_list.highlighted = 0
+        await pilot.click("#writing-trash-restore")
+        await _settle(pilot, screen)
+        assert rail.find_node("scene", seeded["scene2"]["id"]) is not None
 
-        await window._handle_project_selected(
-            SimpleNamespace(item=project_list.children[0])
+        # Edit metadata via `e` in outline -> WritingMetadataModal
+        sc1_node = rail.find_node("scene", seeded["scene1"]["id"])
+        assert sc1_node is not None
+        rail.focus()
+        rail.move_cursor(sc1_node)
+        await pilot.pause()
+        await pilot.press("e")
+        await _settle(pilot, screen)
+        assert isinstance(app.screen, WritingMetadataModal)
+        app.screen.query_one("#writing-metadata-title", Input).value = "Scene 1 Revised"
+        await pilot.click("#writing-metadata-save")
+        await _settle(pilot, screen)
+        updated_sc1 = local_service.get_scene(seeded["scene1"]["id"])
+        assert updated_sc1 is not None
+        assert updated_sc1["title"] == "Scene 1 Revised"
+        assert "Scene 1 Revised" in str(
+            screen.query_one("#writing-scene-title", Static).render()
         )
 
-    assert ("get_structure", "local", "local-project") in scope.calls
-    assert window.outline_tree.labels[0] == "Local Draft"
+
+@pytest.mark.asyncio
+async def test_agent_panel_stream_selection_copy_and_console_handoff(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    _seed_sample_novel(
+        local_service,
+        scene_text="First paragraph.\nSecond paragraph target.",
+    )
+    backend = _FakeAssistantBackend(chunks=("Tighten ", "the lead."))
+
+    app = _WritingTestApp(scope, assistant_backend=backend)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+        panel = screen.query_one("#writing-agent-panel", WritingAgentPanel)
+
+        # Select passage in editor and jump to agent via ctrl+j
+        editor.focus()
+        editor.selection = Selection((1, 17), (1, 23))
+        await pilot.pause()
+        await pilot.press("ctrl+j")
+        await pilot.pause()
+
+        assert screen.has_class("-writing-workbench")
+        composer = panel.query_one("#writing-agent-composer", Input)
+        assert app.focused is composer
+
+        composer.value = "Tighten this"
+        await pilot.press("enter")
+        await _settle(pilot, screen)
+
+        assert len(backend.requests) == 1
+        assert backend.requests[0].context.selected_text == "target"
+        assert "First paragraph." in backend.requests[0].context.scene_markdown
+        assert panel.last_assistant_reply() == "Tighten the lead."
+
+        await pilot.click("#writing-agent-copy")
+        await pilot.pause()
+        assert app.clipboard_copies[-1] == "Tighten the lead."
+
+        await pilot.click("#writing-agent-handoff")
+        await pilot.pause()
+        assert len(app.handoffs) == 1
+        payload, label = app.handoffs[0]
+        assert label == "Open in Console"
+        assert payload.source == "writing"
+        assert "First paragraph." in payload.body
+        assert "<selected_passage>\ntarget\n</selected_passage>" in payload.body
+        assert "Tighten the lead." in payload.body
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
-async def test_mounted_outline_tree_renders_and_selects_nodes():
-    async with _mounted_production_writing_window() as (app, window, _pilot):
-        await window.load_project_structure("local-project")
-        tree = app.query_one("#writing-outline-tree", Tree)
+async def test_confirm_quit_flushes_dirty_or_prompts_via_await_quit_prompt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_sample_novel(local_service, scene_text="Initial text.")
 
-        assert len(tree.root.children) == 2
-        scene_node = tree.root.children[0].children[0].children[0]
-        assert scene_node.data["kind"] == "scene"
+    app = _WritingTestApp(scope)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+        editor.focus()
+        editor.insert(" Edited")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
 
-        await window._handle_outline_node_selected(SimpleNamespace(node=scene_node))
-        detail_title = app.query_one("#writing-detail-title", Static)
-        detail_editor = app.query_one("#writing-detail-editor", TextArea)
+        # Case A: dirty buffer flushes cleanly without opening a quit prompt
+        prompt_calls: list[Any] = []
 
-    assert window.detail_panel.title == "Opening Scene"
-    assert "Opening Scene" in str(detail_title.render())
-    assert detail_editor.text == "Draft A"
-    assert detail_editor.read_only is False
+        async def _unexpected_prompt(*args: Any, **kwargs: Any) -> bool:
+            prompt_calls.append((args, kwargs))
+            return False
 
+        monkeypatch.setattr(
+            "tldw_chatbook.UI.Screens.writing_screen.await_quit_prompt",
+            _unexpected_prompt,
+        )
+        assert await screen.confirm_quit() is True
+        assert prompt_calls == []
+        flushed_quit = local_service.get_scene(seeded["scene1"]["id"])
+        assert flushed_quit is not None
+        assert "Edited" in flushed_quit["content_markdown"]
 
-# --- TASK-21125: the controller never calls a sync backend on the loop -----
+        # Case B: failing flush delegates to await_quit_prompt with ConfirmationDialog
+        editor.insert(" FailedFlush")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+
+        async def _failing_flush(*args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr(screen._saver, "flush", _failing_flush)
+
+        answers = iter([False, True])
+
+        async def _fake_quit_prompt(
+            target_app: Any,
+            prompt: Any,
+            *,
+            no_answer: Any,
+            **kwargs: Any,
+        ) -> Any:
+            prompt_calls.append((target_app, prompt, no_answer))
+            return next(answers)
+
+        monkeypatch.setattr(
+            "tldw_chatbook.UI.Screens.writing_screen.await_quit_prompt",
+            _fake_quit_prompt,
+        )
+        assert await screen.confirm_quit() is False
+        assert await screen.confirm_quit() is True
+        assert len(prompt_calls) == 2
+        assert isinstance(prompt_calls[0][1], ConfirmationDialog)
 
 
 @pytest.mark.asyncio
-async def test_controller_runs_sync_service_calls_off_the_event_loop():
+async def test_adr299_footer_hints_server_fidelity_narrow_collapse_and_command_provider(
+    tmp_path: Path,
+) -> None:
+    server_scene = {
+        "id": "srv-sc1",
+        "chapter_id": "srv-c1",
+        "title": "Server Scene",
+        "content_plain": "Converted prose without native markdown.",
+        "version": 3,
+    }
+    local_service, scope = _build_scope(
+        tmp_path,
+        server_service=_MockServerWritingService(server_scene),
+    )
+    _seed_sample_novel(local_service, scene_text="Local prose.")
+
+    app = _WritingTestApp(scope)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        footer = screen.query_one(AppFooterStatus)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+        rail = screen.query_one("#writing-outline-rail", WritingOutlineRail)
+        panel = screen.query_one("#writing-agent-panel", WritingAgentPanel)
+        popup = screen.query_one("#writing-leader-popup", WritingLeaderPopup)
+        status_strip = screen.query_one("#writing-status-strip", Static)
+
+        # Truthful ADR-299 hints per focus zone
+        editor.focus()
+        await pilot.pause()
+        assert "Ctrl+S" in footer.shortcut_text
+        assert "Ctrl+G" in footer.shortcut_text
+        assert "New" not in footer.shortcut_text
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert "Space" in footer.shortcut_text
+        assert "Ctrl+S" not in footer.shortcut_text
+        await pilot.press("i")
+        await pilot.pause()
+
+        await pilot.press("ctrl+b")
+        await pilot.pause()
+        rail.focus()
+        await pilot.pause()
+        assert "Rename" in footer.shortcut_text
+        assert "Delete" in footer.shortcut_text
+        assert "Ctrl+S" not in footer.shortcut_text
+
+        panel.focus_composer()
+        await pilot.pause()
+        assert "Enter" in footer.shortcut_text
+        assert "Rename" not in footer.shortcut_text
+
+        # Narrow resize hides secondary agent rail cleanly, widening restores it
+        await pilot.resize_terminal(NARROW_WORKBENCH_WIDTH - 10, 30)
+        await pilot.pause()
+        assert screen.has_class("-agent-hidden")
+        await pilot.resize_terminal(130, 30)
+        await pilot.pause()
+        assert not screen.has_class("-agent-hidden")
+
+        # Command palette provider exposes Writing actions and executes them
+        providers = [cls for cls in screen.COMMANDS if "WritingCommandProvider" in cls.__name__]
+        assert len(providers) == 1
+        provider = providers[0](screen, None)
+        discovered = [hit async for hit in provider.discover()]
+        assert len(discovered) >= 6
+        assert all(isinstance(hit, DiscoveryHit) for hit in discovered)
+        matches = [hit async for hit in provider.search("workbench")]
+        assert any(isinstance(hit, Hit) for hit in matches)
+
+        # Switching to Server source surfaces lossy fidelity warning & gates unsupported v/t
+        await pilot.press("ctrl+g", "s")
+        await _settle(pilot, screen)
+        assert screen.session_state.source == "server"
+        assert "plain_text_fallback" in str(status_strip.render()).lower()
+        await pilot.press("ctrl+g")
+        await pilot.pause()
+        assert "v" not in popup.available_keys()
+        assert "t" not in popup.available_keys()
+        await pilot.press("escape")
+        await pilot.pause()
+
+        # State round-trip
+        saved_state = screen.save_state()
+        assert saved_state["source"] == "server"
+        screen.restore_state({"mode": "quiet", "prose_measure": "wide"})
+        assert screen.has_class("-writing-quiet")
+        assert screen.query_one("#writing-editor-shell").has_class("-measure-wide")
+
+
+# --- Review Fix Coverage (Critical #1 & Important #1-#6) ---
+
+
+@pytest.mark.asyncio
+async def test_reload_scene_prompts_when_dirty_and_only_discards_on_confirm(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_sample_novel(local_service, scene_text="Stored draft.")
+    app = _WritingTestApp(scope)
+
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+
+        editor.focus()
+        await pilot.pause()
+        await pilot.press("x")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        dirty_text = editor.text
+        assert dirty_text != "Stored draft."
+
+        # Leader r while dirty -> ConfirmationDialog; Cancel preserves unsaved prose
+        await pilot.press("ctrl+g", "r")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        await pilot.click("#cancel-button")
+        await _settle(pilot, screen)
+        assert screen.session_state.dirty is True
+        assert editor.text == dirty_text
+
+        # Leader r -> Confirm discards unsaved edits and reloads SQLite prose
+        await pilot.press("ctrl+g", "r")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        await pilot.click("#confirm-button")
+        await _settle(pilot, screen)
+        assert screen.session_state.dirty is False
+        assert editor.text == "Stored draft."
+        assert local_service.get_scene(seeded["scene1"]["id"])["content_markdown"] == "Stored draft."
+
+
+@pytest.mark.asyncio
+async def test_create_project_and_scene_flush_dirty_edits_and_abort_on_flush_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_sample_novel(local_service, scene_text="Initial text")
+    app = _WritingTestApp(scope)
+
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+        status_strip = screen.query_one("#writing-status-strip", Static)
+        editor.focus()
+        await pilot.pause()
+        await pilot.press("!")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        unsaved_text = editor.text
+
+        # Failing flush aborts creating/switching to a new scene
+        orig_save = screen._controller.save_scene
+
+        async def _failing_save(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr(screen._controller, "save_scene", _failing_save)
+        await pilot.press("ctrl+g", "n", "s")
+        await pilot.pause()
+        assert isinstance(app.screen, WritingNameInputModal)
+        app.screen.query_one("#writing-name-input", Input).value = "Scene Two"
+        await pilot.click("#writing-name-confirm")
+        await _settle(pilot, screen)
+
+        assert screen.session_state.scene_id == seeded["scene1"]["id"]
+        assert editor.text == unsaved_text
+        assert screen.session_state.dirty is True
+        assert "Save failed" in str(status_strip.render())
+        structure = local_service.get_structure(seeded["project"]["id"])
+        assert len(structure["manuscripts"][0]["chapters"][0]["scenes"]) == 1
+
+        # Restore working save: creating a new project flushes scene 1 first
+        monkeypatch.setattr(screen._controller, "save_scene", orig_save)
+        await pilot.press("ctrl+g", "n", "p")
+        await pilot.pause()
+        assert isinstance(app.screen, WritingNameInputModal)
+        app.screen.query_one("#writing-name-input", Input).value = "Second Novel"
+        await pilot.click("#writing-name-confirm")
+        await _settle(pilot, screen)
+
+        persisted_s1 = local_service.get_scene(seeded["scene1"]["id"])
+        assert persisted_s1 is not None
+        assert persisted_s1["content_markdown"] == unsaved_text
+        assert screen.session_state.project_id != seeded["project"]["id"]
+
+
+@pytest.mark.asyncio
+async def test_narrow_workbench_rail_toggles_reveal_and_focus_rails(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    _seed_sample_novel(local_service)
+    app = _WritingTestApp(scope)
+
+    async with app.run_test(size=(NARROW_WORKBENCH_WIDTH - 10, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        panel = screen.query_one("#writing-agent-panel", WritingAgentPanel)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+
+        await pilot.press("ctrl+b")
+        await pilot.pause()
+        assert screen.has_class("-writing-workbench")
+        assert screen.has_class("-outline-hidden")
+        assert screen.has_class("-agent-hidden")
+
+        # ctrl+j at narrow width reveals the collapsed Agent rail and focuses composer/panel
+        await pilot.press("ctrl+j")
+        await pilot.pause()
+        assert screen.session_state.explicit_rail_override is True
+        assert not screen.has_class("-agent-hidden")
+        assert app.focused is panel or (
+            app.focused is not None and panel in app.focused.ancestors
+        )
+
+        # ctrl+j again when focused inside agent hides it and returns focus to editor
+        await pilot.press("ctrl+j")
+        await pilot.pause()
+        assert screen.has_class("-agent-hidden")
+        assert app.focused is editor
+
+        # Leader o at narrow width reveals the collapsed Outline rail cleanly
+        await pilot.press("ctrl+g", "o")
+        await pilot.pause()
+        assert screen.session_state.explicit_rail_override is True
+        assert not screen.has_class("-outline-hidden")
+
+        # Leader o again hides the Outline rail
+        await pilot.press("ctrl+g", "o")
+        await pilot.pause()
+        assert screen.has_class("-outline-hidden")
+
+
+@pytest.mark.asyncio
+async def test_command_state_and_leader_popup_state_do_not_leak_across_focus_or_shortcuts(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    _seed_sample_novel(local_service)
+    app = _WritingTestApp(scope)
+
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        footer = screen.query_one(AppFooterStatus)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+        rail = screen.query_one("#writing-outline-rail", WritingOutlineRail)
+        popup = screen.query_one("#writing-leader-popup", WritingLeaderPopup)
+
+        await pilot.press("ctrl+b")
+        await pilot.pause()
+        editor.focus()
+        await pilot.pause()
+
+        # Enter Command state -> focusing outline/non-editor widget clears Command state
+        await pilot.press("escape")
+        await pilot.pause()
+        assert screen.in_command_state is True
+        assert "Space" in footer.shortcut_text
+
+        rail.focus()
+        await pilot.pause()
+        assert screen.in_command_state is False
+        assert "Space" not in footer.shortcut_text
+        assert "Rename" in footer.shortcut_text
+
+        # ctrl+b while Leader Popup is open closes popup and keeps Esc working
+        await pilot.press("ctrl+g")
+        await pilot.pause()
+        assert popup.is_open is True
+        await pilot.press("ctrl+b")
+        await pilot.pause()
+        assert popup.is_open is False
+        await pilot.press("escape")
+        await pilot.pause()
+        assert screen.in_command_state is True
+        await pilot.press("i")
+        await pilot.pause()
+        assert screen.in_command_state is False
+
+        # ctrl+o while Leader Popup is open closes popup before pushing Quick Jump
+        await pilot.press("ctrl+g")
+        await pilot.pause()
+        assert popup.is_open is True
+        await pilot.press("ctrl+o")
+        await pilot.pause()
+        assert isinstance(app.screen, WritingQuickJumpModal)
+        assert popup.is_open is False
+        await pilot.press("escape")
+        await pilot.pause()
+        await pilot.press("escape")
+        await pilot.pause()
+        assert screen.in_command_state is True
+
+
+@pytest.mark.asyncio
+async def test_status_notices_persist_after_workspace_reload_and_coexist_with_fidelity_warning(
+    tmp_path: Path,
+) -> None:
+    server_scene = {
+        "id": "srv-s1",
+        "title": "Server Scene",
+        "fidelity": "plain_text_fallback",
+        "content_plain": "Converted server prose.",
+        "version": 1,
+    }
+    local_service, scope = _build_scope(
+        tmp_path, server_service=_MockServerWritingService(server_scene)
+    )
+    _seed_sample_novel(local_service, extra_scene=True)
+    backend = _FakeAssistantBackend(chunks=("Sharper draft.",))
+    app = _WritingTestApp(scope, assistant_backend=backend)
+
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        status_strip = screen.query_one("#writing-status-strip", Static)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+
+        # Quick jump switches scene via ctrl+o while flushing dirty edit
+        editor.focus()
+        await pilot.pause()
+        await pilot.press("!")
+        await pilot.pause()
+        await pilot.press("ctrl+o")
+        await pilot.pause()
+        assert isinstance(app.screen, WritingQuickJumpModal)
+        app.screen.query_one("#writing-quick-jump-input", Input).value = "Scene 2"
+        await pilot.pause()
+        await pilot.click("#writing-quick-jump-open")
+        await _settle(pilot, screen)
+        assert screen.session_state.scene_title == "Scene 2"
+
+        # Restore version notice persists after _load_workspace
+        await pilot.press("ctrl+g", "v", "c")
+        await _settle(pilot, screen)
+        assert "Snapshot created" in str(status_strip.render())
+
+        await pilot.press("ctrl+g", "v", "h")
+        await _settle(pilot, screen)
+        assert isinstance(app.screen, WritingVersionsModal)
+        await pilot.click("#writing-versions-restore")
+        await _settle(pilot, screen)
+        assert "Restored v1" in str(status_strip.render())
+
+        # Metadata update notice persists after _load_workspace
+        await pilot.press("ctrl+b")
+        await pilot.pause()
+        rail = screen.query_one("#writing-outline-rail", WritingOutlineRail)
+        rail.focus()
+        await pilot.pause()
+        await pilot.press("e")
+        await _settle(pilot, screen)
+        assert isinstance(app.screen, WritingMetadataModal)
+        app.screen.query_one("#writing-metadata-title", Input).value = "Scene Two Renamed"
+        await pilot.click("#writing-metadata-save")
+        await _settle(pilot, screen)
+        assert "Metadata saved" in str(status_strip.render())
+
+        # Delete notice and trash restore notice persist after _load_workspace
+        rail.focus()
+        await pilot.pause()
+        await pilot.press("d")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        await pilot.click("#confirm-button")
+        await _settle(pilot, screen)
+        assert "Moved to trash" in str(status_strip.render())
+
+        await pilot.press("ctrl+g", "t")
+        await _settle(pilot, screen)
+        assert isinstance(app.screen, WritingTrashModal)
+        await pilot.click("#writing-trash-restore")
+        await _settle(pilot, screen)
+        assert "Restored from trash" in str(status_strip.render())
+
+        # Switch to Server: Reply copied coexists with plain_text_fallback warning
+        await pilot.press("ctrl+g", "s")
+        await _settle(pilot, screen)
+        panel = screen.query_one("#writing-agent-panel", WritingAgentPanel)
+        panel.focus_composer()
+        await pilot.pause()
+        await pilot.press("p", "o", "l", "i", "s", "h", "enter")
+        await _settle(pilot, screen)
+        await pilot.click("#writing-agent-copy")
+        await pilot.pause()
+        strip_text = str(status_strip.render())
+        assert "plain_text_fallback" in strip_text.lower()
+        assert "Reply copied" in strip_text
+
+
+@pytest.mark.asyncio
+async def test_target_word_count_server_empty_state_gate_load_detail_error_and_none_scope(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. None scope degrades gracefully on mount
+    none_app = _WritingTestApp(None)
+    async with none_app.run_test(size=(120, 30)) as pilot:
+        screen = none_app.writing_screen
+        await _settle(pilot, screen)
+        strip_text = str(screen.query_one("#writing-status-strip", Static).render())
+        assert "Writing service unavailable" in strip_text
+
+    # 2. target_word_count renders in status strip & load_entity_detail failure degrades cleanly
+    local_service, scope = _build_scope(tmp_path)
+    proj = local_service.create_project(title="Goal Novel", target_word_count=2500)
+    ms = local_service.create_manuscript(proj["id"], title="Book I")
+    ch = local_service.create_chapter(proj["id"], title="Ch 1", manuscript_id=ms["id"])
+    local_service.create_scene(ch["id"], title="S1", content_markdown="One two three")
+    app = _WritingTestApp(scope)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        strip_text = str(screen.query_one("#writing-status-strip", Static).render())
+        assert "3 / 2,500 w" in strip_text
+
+        async def _broken_detail(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+            raise RuntimeError("corrupt scene payload")
+
+        monkeypatch.setattr(screen._controller, "load_entity_detail", _broken_detail)
+        await screen._load_workspace(target_project_id=proj["id"])
+        await pilot.pause()
+        assert "Scene load failed" in str(screen.query_one("#writing-status-strip", Static).render())
+        assert screen.session_state.scene_id is None
+
+    # 3. Server empty-state Create Scene button respects new_scene capability gate
+    class _ChapterlessServerService:
+        def list_projects(self, **_kwargs: Any) -> list[dict[str, Any]]:
+            return [{"id": "srv-p1", "title": "Server Empty", "version": 1}]
+
+        def get_structure(self, project_id: str) -> dict[str, Any]:
+            return {
+                "source": "server",
+                "project_id": project_id,
+                "manuscripts": [
+                    {
+                        "manuscript": {"id": "srv-m1", "title": "Book I", "version": 1},
+                        "chapters": [],
+                    }
+                ],
+                "unassigned_chapters": [],
+            }
+
+        def get_scene(self, scene_id: str) -> dict[str, Any]:
+            raise AssertionError(f"unexpected get_scene({scene_id})")
+
+    _, srv_scope = _build_scope(tmp_path / "srv", server_service=_ChapterlessServerService())
+    srv_app = _WritingTestApp(srv_scope)
+    async with srv_app.run_test(size=(130, 30)) as pilot:
+        screen = srv_app.writing_screen
+        await _settle(pilot, screen)
+        await pilot.press("ctrl+g", "s")
+        await _settle(pilot, screen)
+        assert screen.session_state.source == "server"
+        create_scene_btn = screen.query_one("#writing-empty-create-scene", Button)
+        assert create_scene_btn.display is False
+
+
+# --- Restored TASK-21125 / TASK-21105 lifecycle regression tests ---
+
+
+@pytest.mark.asyncio
+async def test_controller_runs_sync_service_calls_off_the_event_loop() -> None:
+    from tldw_chatbook.UI.Writing_Modules.writing_controller import WritingController
+
     loop_thread = threading.current_thread().name
     observed: list[str] = []
 
     class _SyncScopeService:
-        def list_projects(self, *, mode=None, **_kwargs):
+        def list_projects(self, *, mode: str | None = None, **_kwargs: Any) -> list[dict[str, Any]]:
+            del mode
             observed.append(threading.current_thread().name)
             return [{"id": "local-project", "title": "Novel"}]
 
-        def get_project(self, *, project_id, mode=None):
+        def get_project(
+            self, project_id: str, *, mode: str | None = None, include_deleted: bool = False
+        ) -> dict[str, Any]:
+            del mode, include_deleted
             observed.append(threading.current_thread().name)
             return {"id": project_id, "title": "Novel", "version": 1}
 
-        def update_project(self, *, project_id, expected_version, mode=None, **payload):
+        def update_project(
+            self,
+            project_id: str,
+            *,
+            expected_version: int | None = None,
+            mode: str | None = None,
+            **payload: Any,
+        ) -> dict[str, Any]:
+            del expected_version, mode
             observed.append(threading.current_thread().name)
-            return {"id": project_id, **dict(payload), "version": 2}
+            return {"id": project_id, **payload, "version": 2}
 
     controller = WritingController(_SyncScopeService())
 
     await controller.load_projects("local")
     await controller.load_entity_detail("local", "project", "local-project")
-    await controller.autosave_current(
-        "local", "project", "local-project", {"title": "Novel"}, 1
+    await controller.save_metadata(
+        "local", "project", "local-project", {"title": "Novel"}, expected_version=1
     )
 
     assert len(observed) == 3
@@ -957,12 +1256,15 @@ async def test_controller_runs_sync_service_calls_off_the_event_loop():
 
 
 @pytest.mark.asyncio
-async def test_controller_awaits_async_service_calls_without_a_thread_hop():
+async def test_controller_awaits_async_service_calls_without_a_thread_hop() -> None:
+    from tldw_chatbook.UI.Writing_Modules.writing_controller import WritingController
+
     loop_thread = threading.current_thread().name
     observed: list[str] = []
 
     class _AsyncScopeService:
-        async def list_projects(self, *, mode=None, **_kwargs):
+        async def list_projects(self, *, mode: str | None = None, **_kwargs: Any) -> list[Any]:
+            del mode
             observed.append(threading.current_thread().name)
             return []
 
@@ -973,11 +1275,8 @@ async def test_controller_awaits_async_service_calls_without_a_thread_hop():
     assert observed == [loop_thread]
 
 
-# --- TASK-21125: shutdown seam and first-use error surface -----------------
-
-
 @pytest.mark.asyncio
-async def test_app_unmount_closes_the_local_writing_service_by_peeking_the_slot():
+async def test_app_unmount_closes_the_local_writing_service_by_peeking_the_slot() -> None:
     """Shutdown releases held connections without constructing a service."""
     import inspect
     import types
@@ -991,18 +1290,16 @@ async def test_app_unmount_closes_the_local_writing_service_by_peeking_the_slot(
     assert 'getattr(self, "local_writing_service", None)' in closer, closer
 
     app = object.__new__(TldwCli)
-    logged = []
+    logged: list[str] = []
     app.loguru_logger = types.SimpleNamespace(error=logged.append)
 
-    # Never wired: nothing to close, and nothing gets constructed.
     await app._close_local_writing_service()
     assert not hasattr(app, "local_writing_service")
 
-    # Wiring failed (the except branch in _wire_writing_services).
     app.local_writing_service = None
     await app._close_local_writing_service()
 
-    closed = []
+    closed: list[str] = []
     app.local_writing_service = types.SimpleNamespace(
         close=lambda: closed.append(threading.current_thread().name)
     )
@@ -1012,7 +1309,7 @@ async def test_app_unmount_closes_the_local_writing_service_by_peeking_the_slot(
     )
     assert logged == []
 
-    def _boom():
+    def _boom() -> None:
         raise RuntimeError("close failed")
 
     app.local_writing_service = types.SimpleNamespace(close=_boom)
@@ -1023,61 +1320,45 @@ async def test_app_unmount_closes_the_local_writing_service_by_peeking_the_slot(
 
 
 @pytest.mark.asyncio
-async def test_unopenable_writing_database_degrades_to_a_status_message(tmp_path):
-    """A broken writing DB must not crash compose/mount (TASK-21105 caution).
-
-    Holding the connection changes only WHERE the connection is cached, not
-    when it is opened: the first failure still surfaces inside the operation
-    the user triggered, where WritingWindow already turns it into a status
-    message.
-    """
-    from tldw_chatbook.Writing_Interop.local_writing_service import (
-        LocalWritingService,
-    )
-    from tldw_chatbook.Writing_Interop.writing_scope_service import (
-        WritingScopeService,
-    )
-
+async def test_unopenable_writing_database_degrades_to_a_status_message(
+    tmp_path: Path,
+) -> None:
+    """A broken writing DB must not crash compose/mount (TASK-21105 caution)."""
     db_path = tmp_path / "writing.db"
     db_path.write_bytes(b"this is not a sqlite database" * 64)
     db_path.chmod(0o600)
 
     service = LocalWritingService(db_path)
     scope = WritingScopeService(local_service=service, server_service=None)
-    screen = WritingScreen(SimpleNamespace(writing_scope_service=scope))
+    standalone = WritingScreen(SimpleNamespace(writing_scope_service=scope))
+    assert standalone.session_state.project_id is None
 
-    # Construction and compose must stay clean of the failure.
-    widgets = list(screen.compose_content())
-    window = widgets[1]
-
+    app = _WritingTestApp(scope)
     try:
-        projects = await window.load_projects("local")
+        async with app.run_test(size=(120, 30)) as pilot:
+            screen = app.writing_screen
+            await _settle(pilot, screen)
+            strip_text = str(screen.query_one("#writing-status-strip", Static).render())
+            assert "Load failed:" in strip_text
 
-        assert projects == []
-        assert window.status_message
-        # Still degrading (not latched into a crash) on the second attempt.
-        assert await window.load_projects("local") == []
+            # Still degrading cleanly (not latched into a crash) on the second attempt
+            await screen._load_workspace(initial=False)
+            await pilot.pause()
+            assert "Load failed:" in str(
+                screen.query_one("#writing-status-strip", Static).render()
+            )
     finally:
         service.close()
 
 
 @pytest.mark.asyncio
 async def test_app_unmount_close_never_freezes_the_loop_or_breaks_an_autosave(
-    tmp_path,
-):
-    """MAJOR-3 regression: the settle wait must not run on the event loop.
-
-    Before the fix, ``on_unmount`` called ``close()`` inline: the loop froze for
-    the whole 5 s settle timeout (a 50 ms ticker fired zero times), and the
-    operation it was waiting for then hit a closed connection and surfaced as
-    ``Task exception was never retrieved``.
-    """
+    tmp_path: Path,
+) -> None:
+    """MAJOR-3 regression: the settle wait must not run on the event loop."""
     import types
 
     from tldw_chatbook.app import TldwCli
-    from tldw_chatbook.Writing_Interop.local_writing_service import (
-        LocalWritingService,
-    )
 
     service = LocalWritingService(tmp_path / "writing.db")
     project = service.create_project(title="Novel")
@@ -1086,7 +1367,7 @@ async def test_app_unmount_close_never_freezes_the_loop_or_breaks_an_autosave(
     release = threading.Event()
     failures: list[BaseException] = []
 
-    def _park_then_write():
+    def _park_then_write() -> None:
         try:
             with service._transaction() as conn:
                 entered.set()
@@ -1095,7 +1376,7 @@ async def test_app_unmount_close_never_freezes_the_loop_or_breaks_an_autosave(
                     "UPDATE writing_projects SET synopsis = 'in flight' WHERE id = ?",
                     (project["id"],),
                 )
-        except BaseException as exc:  # pragma: no cover - failure path
+        except BaseException as exc:
             failures.append(exc)
 
     worker = threading.Thread(target=_park_then_write)
@@ -1104,13 +1385,13 @@ async def test_app_unmount_close_never_freezes_the_loop_or_breaks_an_autosave(
 
     ticks = 0
 
-    async def _ticker():
+    async def _ticker() -> None:
         nonlocal ticks
         while True:
             await asyncio.sleep(0.05)
             ticks += 1
 
-    unhandled: list[dict] = []
+    unhandled: list[dict[str, Any]] = []
     loop = asyncio.get_running_loop()
     previous_handler = loop.get_exception_handler()
     loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
@@ -1135,7 +1416,6 @@ async def test_app_unmount_close_never_freezes_the_loop_or_breaks_an_autosave(
 
     assert not failures, f"the in-flight operation was broken by close(): {failures}"
     assert waited >= 0.25, "close() did not wait for the in-flight operation"
-    # The loop kept running while close() waited.
     assert ticks >= 3, f"the event loop was frozen during close() ({ticks} ticks)"
     assert not unhandled, f"an exception escaped to the loop: {unhandled}"
     assert service.get_project(project["id"])["synopsis"] == "in flight"
@@ -1143,17 +1423,11 @@ async def test_app_unmount_close_never_freezes_the_loop_or_breaks_an_autosave(
 
 
 @pytest.mark.asyncio
-async def test_close_leaves_a_wedged_operations_connection_open(tmp_path, monkeypatch):
-    """A settle timeout must not hand a live operation a closed database.
-
-    Review finding: closing anyway produced the 21101 signature
-    (``ProgrammingError: Cannot operate on a closed database``) inside the
-    wedged operation. The busy thread now keeps its connection.
-    """
+async def test_close_leaves_a_wedged_operations_connection_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A settle timeout must not hand a live operation a closed database."""
     from tldw_chatbook.Writing_Interop import local_writing_service
-    from tldw_chatbook.Writing_Interop.local_writing_service import (
-        LocalWritingService,
-    )
 
     monkeypatch.setattr(local_writing_service, "_LIFECYCLE_SETTLE_TIMEOUT", 0.2)
 
@@ -1164,7 +1438,7 @@ async def test_close_leaves_a_wedged_operations_connection_open(tmp_path, monkey
     release = threading.Event()
     failures: list[BaseException] = []
 
-    def _wedged():
+    def _wedged() -> None:
         try:
             with service._transaction() as conn:
                 entered.set()
@@ -1173,14 +1447,13 @@ async def test_close_leaves_a_wedged_operations_connection_open(tmp_path, monkey
                     "UPDATE writing_projects SET synopsis = 'survived' WHERE id = ?",
                     (project["id"],),
                 )
-        except BaseException as exc:  # pragma: no cover - failure path
+        except BaseException as exc:
             failures.append(exc)
 
     worker = threading.Thread(target=_wedged)
     worker.start()
     assert entered.wait(10)
 
-    # close() gives up waiting well before the operation finishes.
     await asyncio.to_thread(service.close)
     release.set()
     worker.join(10)
@@ -1190,132 +1463,592 @@ async def test_close_leaves_a_wedged_operations_connection_open(tmp_path, monkey
     service.close()
 
 
+# --- Final Whole-Branch Review Regression Tests ---
+
+
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
-async def test_live_writing_sidebar_opens_real_sqlite_outline_and_edits_scene(
-    tmp_path, monkeypatch
-):
-    from tldw_chatbook.Writing_Interop.local_writing_service import LocalWritingService
-    from tldw_chatbook.Writing_Interop.writing_scope_service import WritingScopeService
+async def test_dirty_prose_flushed_across_all_workspace_mutations_and_ancestor_delete_clears_scene(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Critical #1: dirty prose is never silently clobbered by workspace-reloading mutations."""
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_sample_novel(local_service, scene_text="Base", extra_scene=True)
+    proj_id = seeded["project"]["id"]
+    ms_id = seeded["manuscript"]["id"]
+    ch_id = seeded["chapter"]["id"]
+    sc1_id = seeded["scene1"]["id"]
+    sc2_id = seeded["scene2"]["id"]
+    # Also create a trash entry ahead of time for restore-from-trash verification
+    deleted_sc = local_service.create_scene(
+        ch_id, title="Trash Scene", content_markdown="Old deleted prose"
+    )
+    local_service.delete_scene(deleted_sc["id"], expected_version=deleted_sc["version"])
 
-    owner = LocalWritingService(tmp_path / "writing.sqlite")
-    service = WritingScopeService(local_service=owner, server_service=None)
-    project = await service.create_project(mode="local", title="New manuscript")
-    manuscript = await service.create_manuscript(
-        mode="local", project_id=project["id"], title="Part one"
-    )
-    chapter = await service.create_chapter(
-        mode="local",
-        project_id=project["id"],
-        manuscript_id=manuscript["id"],
-        title="Chapter one",
-    )
-    scene = await service.create_scene(
-        mode="local",
-        chapter_id=chapter["id"],
-        title="Opening",
-        content_markdown="Original draft",
-    )
-    try:
-        async with _mounted_production_writing_window(service) as (app, window, pilot):
-            await window.load_projects("local")
-            projects = app.query_one("#writing-project-list", ListView)
-            projects.index = 0
-            projects.focus()
-            await pilot.press("enter")
-            await pilot.pause()
-            assert window.outline_tree.labels == [
-                "New manuscript",
-                "Part one",
-                "Chapter one",
-                "Opening",
-            ]
-            tree = app.query_one("#writing-outline-tree", Tree)
-            node = tree.root.children[0].children[0].children[0]
-            assert node.data["id"] == scene["id"]
-            await window._handle_outline_node_selected(SimpleNamespace(node=node))
-            editor = app.query_one("#writing-detail-editor", TextArea)
-            assert editor.text == "Original draft"
-            editor.text = "Revised draft"
-            await window.autosave_selected_entity()
-            saved = await service.get_scene(mode="local", scene_id=scene["id"])
-            assert saved["content_markdown"] == "Revised draft"
-            version = await window.create_new_version()
-            editor.text = "Later edit"
-            await window.autosave_selected_entity()
-            restored = await window.restore_selected_version(version["id"])
-            assert restored["content_markdown"] == "Revised draft"
-            moved = await window.controller.move_scene(
-                "local",
-                scene["id"],
-                chapter_id=None,
-                manuscript_id=manuscript["id"],
-                expected_version=restored["version"],
+    app = _WritingTestApp(scope)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+        rail = screen.query_one("#writing-outline-rail", WritingOutlineRail)
+
+        def _append_dirty(suffix: str) -> str:
+            editor.cursor_location = (0, len(editor.text))
+            editor.insert(suffix)
+            return editor.text
+
+        editor.focus()
+        await pilot.pause()
+
+        # 1. Creating a manuscript flushes dirty prose first
+        expected_text = _append_dirty(" +ms")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        await screen._execute_create_entity(
+            "manuscript",
+            parent_context={"kind": "project", "id": proj_id},
+            title="Book II",
+            restore_focus="editor",
+        )
+        await _settle(pilot, screen)
+        assert editor.text == expected_text
+        assert local_service.get_scene(sc1_id)["content_markdown"] == expected_text
+
+        # 2. Creating a chapter flushes dirty prose first
+        expected_text = _append_dirty(" +ch")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        await screen._execute_create_entity(
+            "chapter",
+            parent_context={"kind": "manuscript", "id": ms_id, "project_id": proj_id},
+            title="Chapter 2",
+            restore_focus="editor",
+        )
+        await _settle(pilot, screen)
+        assert editor.text == expected_text
+        assert local_service.get_scene(sc1_id)["content_markdown"] == expected_text
+
+        # 3. Editing active scene metadata flushes dirty prose without version conflict
+        expected_text = _append_dirty(" +meta")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        sc1_node = rail.find_node("scene", sc1_id)
+        assert sc1_node is not None and sc1_node.data is not None
+        await screen._save_metadata_update(
+            "local",
+            "scene",
+            sc1_id,
+            sc1_node.data.get("version"),
+            {"title": "Scene 1 Renamed"},
+        )
+        await _settle(pilot, screen)
+        reloaded_sc1 = local_service.get_scene(sc1_id)
+        assert reloaded_sc1 is not None
+        assert reloaded_sc1["title"] == "Scene 1 Renamed"
+        assert reloaded_sc1["content_markdown"] == expected_text
+        assert editor.text == expected_text
+
+        # 4. Reordering siblings (including active dirty scene) flushes prose cleanly
+        expected_text = _append_dirty(" +reorder")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        sc1_node = rail.find_node("scene", sc1_id)
+        assert sc1_node is not None and sc1_node.data is not None
+        await screen._execute_reorder(dict(sc1_node.data), +1)
+        await _settle(pilot, screen)
+        assert editor.text == expected_text
+        assert local_service.get_scene(sc1_id)["content_markdown"] == expected_text
+        reordered = local_service.get_structure(proj_id)["manuscripts"][0]["chapters"][0]["scenes"]
+        assert [s["id"] for s in reordered] == [sc2_id, sc1_id]
+
+        # 5. Restoring a trash entry flushes dirty prose first
+        expected_text = _append_dirty(" +trash")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        trash_entries = local_service.list_trash(entity_type="scene")
+        target_trash = next(item for item in trash_entries if item["id"] == deleted_sc["id"])
+        await screen._restore_trash_entry(target_trash)
+        await _settle(pilot, screen)
+        assert editor.text == expected_text
+        assert local_service.get_scene(sc1_id)["content_markdown"] == expected_text
+
+        # 6. Deleting a sibling scene flushes dirty prose first
+        expected_text = _append_dirty(" +delsib")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        sc2_node = rail.find_node("scene", sc2_id)
+        assert sc2_node is not None and sc2_node.data is not None
+        await screen._execute_delete_entity(dict(sc2_node.data))
+        await _settle(pilot, screen)
+        assert editor.text == expected_text
+        assert local_service.get_scene(sc1_id)["content_markdown"] == expected_text
+
+        # 7. Flush failure aborts workspace-reloading mutation without clobbering dirty edits
+        unsaved_abort = _append_dirty(" +abort")
+        await pilot.pause()
+        orig_save = screen._controller.save_scene
+
+        async def _failing_save(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr(screen._controller, "save_scene", _failing_save)
+        await screen._execute_create_entity(
+            "chapter",
+            parent_context={"kind": "manuscript", "id": ms_id, "project_id": proj_id},
+            title="Aborted Chapter",
+            restore_focus="editor",
+        )
+        await _settle(pilot, screen)
+        assert editor.text == unsaved_abort
+        assert screen.session_state.dirty is True
+        monkeypatch.setattr(screen._controller, "save_scene", orig_save)
+
+        # Flush cleanly via ctrl+s before testing ancestor chapter deletion
+        await pilot.press("ctrl+s")
+        await _settle(pilot, screen)
+        assert screen.session_state.dirty is False
+
+        # 8. Deleting the active scene's ancestor chapter clears scene_id cleanly
+        ch_node = rail.find_node("chapter", ch_id)
+        assert ch_node is not None and ch_node.data is not None
+        await screen._execute_delete_entity(dict(ch_node.data))
+        await _settle(pilot, screen)
+        assert screen.session_state.scene_id is None
+        assert editor.text == ""
+
+        # 9. Deleting an ancestor manuscript containing the active direct scene clears scene_id
+        structure_now = local_service.get_structure(proj_id)
+        ms2_dict = next(
+            entry.get("manuscript", entry)
+            for entry in structure_now["manuscripts"]
+            if entry.get("manuscript", entry)["title"] == "Book II"
+        )
+        direct_sc = local_service.create_scene(
+            None,
+            manuscript_id=ms2_dict["id"],
+            title="Direct In Book II",
+            content_markdown="Direct manuscript prose",
+        )
+        await screen._load_workspace(target_project_id=proj_id, target_scene_id=direct_sc["id"])
+        await _settle(pilot, screen)
+        assert screen.session_state.scene_id == direct_sc["id"]
+        ms2_node = rail.find_node("manuscript", ms2_dict["id"])
+        assert ms2_node is not None and ms2_node.data is not None
+        await screen._execute_delete_entity(dict(ms2_node.data))
+        await _settle(pilot, screen)
+        assert screen.session_state.scene_id is None
+        assert editor.text == ""
+
+
+@pytest.mark.asyncio
+async def test_autosave_cancelled_during_dirty_reload_dialog_and_rearmed_on_cancel(
+    tmp_path: Path,
+) -> None:
+    """Important #1: autosave must not overwrite storage while reload confirmation is open."""
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_sample_novel(local_service, scene_text="Original stored text.")
+    sc1_id = seeded["scene1"]["id"]
+
+    app = _WritingTestApp(scope)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        screen._autosave_delay_seconds = 0.5
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+
+        editor.focus()
+        await pilot.pause()
+        editor.insert("New ")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        assert screen._autosave_timer is not None
+
+        # Open dirty reload confirmation dialog; autosave timer must be cancelled
+        await pilot.press("ctrl+g", "r")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        assert screen._autosave_timer is None
+
+        # Wait longer than _autosave_delay_seconds while dialog stays open
+        await asyncio.sleep(0.65)
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmationDialog)
+        assert local_service.get_scene(sc1_id)["content_markdown"] == "Original stored text."
+
+        # Cancelling the dialog re-arms autosave and later persists the dirty prose
+        await pilot.click("#cancel-button")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+        assert screen._autosave_timer is not None
+
+        await asyncio.sleep(0.65)
+        await _settle(pilot, screen)
+        assert screen.session_state.dirty is False
+        assert "New " in local_service.get_scene(sc1_id)["content_markdown"]
+
+
+@pytest.mark.asyncio
+async def test_post_flush_edit_race_keeps_dirty_and_unsaved_until_resaved(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Important #2: edits arriving after the flushed snapshot keep dirty=True / unsaved."""
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_sample_novel(local_service, scene_text="Start")
+    sc1_id = seeded["scene1"]["id"]
+
+    app = _WritingTestApp(scope)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        screen._autosave_delay_seconds = 5.0
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+
+        editor.focus()
+        await pilot.pause()
+        editor.cursor_location = (0, len(editor.text))
+        editor.insert(" v1")
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+
+        orig_flush = screen._saver.flush
+
+        async def _racing_flush(
+            source: str,
+            scene_id: str,
+            content_provider: Any,
+            *,
+            expected_version: int | None = None,
+        ) -> dict[str, Any] | None:
+            saved = await orig_flush(
+                source,
+                scene_id,
+                content_provider,
+                expected_version=expected_version,
             )
-            assert (moved["chapter_id"], moved["manuscript_id"]) == (
-                None,
-                manuscript["id"],
-            )
-            other = await service.create_project(mode="local", title="Another project")
-            outside = await service.create_manuscript(
-                mode="local", project_id=other["id"], title="Other part"
-            )
-            assigned = await window.controller.assign_chapter(
-                "local",
-                chapter["id"],
-                manuscript_id=None,
-                expected_version=chapter["version"],
-            )
-            assert assigned["manuscript_id"] is None
-            assert await window.controller.reorder_items(
-                "local",
-                project["id"],
-                "chapters",
-                [
-                    {
-                        "id": chapter["id"],
-                        "version": assigned["version"],
-                        "sort_order": 2,
-                    }
-                ],
-            )
-            with pytest.raises(ValueError, match="does not belong"):
-                await window.controller.assign_chapter(
-                    "local",
-                    chapter["id"],
-                    manuscript_id=outside["id"],
-                    expected_version=None,
+            # Simulate a newer edit landing right after the saver finished snapshot v1
+            editor.insert(" +race")
+            screen.on_writing_prose_editor_prose_edited(
+                WritingProseEditor.ProseEdited(
+                    text=editor.text,
+                    word_count=screen._count_words(editor.text),
                 )
-            with pytest.raises(ValueError, match="does not belong"):
-                await window.controller.move_scene(
-                    "local",
-                    scene["id"],
-                    chapter_id=None,
-                    manuscript_id=outside["id"],
-                    expected_version=moved["version"],
-                )
-            assert (await service.get_scene(mode="local", scene_id=scene["id"]))[
-                "manuscript_id"
-            ] == manuscript["id"]
-            assert await window.controller.delete_current(
-                "local", "scene", scene["id"], moved["version"]
             )
-            trashed = await window.load_trash(project["id"])
-            assert [entry["entity_id"] for entry in trashed] == [scene["id"]]
-            assert (await window.restore_trash_entry(trashed[0]))["id"] == scene["id"]
-            original = service.get_structure
+            return saved
 
-            async def unavailable(**kwargs):
-                raise RuntimeError("Writing storage is unavailable")
+        monkeypatch.setattr(screen._saver, "flush", _racing_flush)
+        result = await screen._flush_current_scene()
+        await pilot.pause()
 
-            monkeypatch.setattr(service, "get_structure", unavailable)
-            projects.focus()
-            await pilot.press("enter")
-            await pilot.pause()
-            assert "retry" in window.status_message
-            assert window.current_project_id is None
-            monkeypatch.setattr(service, "get_structure", original)
-            await window.load_project_structure(project["id"])
-            assert window.current_project_id == project["id"]
-    finally:
-        owner.close()
+        assert result is False
+        assert screen.session_state.dirty is True
+        assert screen.session_state.save_status == "unsaved"
+        assert screen._autosave_timer is not None
+        assert local_service.get_scene(sc1_id)["content_markdown"] == "Start v1"
+
+        # Subsequent normal flush persists the newer edit and marks saved
+        monkeypatch.setattr(screen._saver, "flush", orig_flush)
+        assert await screen._flush_current_scene() is True
+        await pilot.pause()
+        assert screen.session_state.dirty is False
+        assert screen.session_state.save_status == "saved"
+        assert local_service.get_scene(sc1_id)["content_markdown"] == "Start v1 +race"
+
+
+@pytest.mark.asyncio
+async def test_scene_switch_and_concurrent_submit_cancel_assistant_stream_cleanly(
+    tmp_path: Path,
+) -> None:
+    """Important #3: scene switches and concurrent submits cancel stale streams cleanly."""
+    local_service, scope = _build_scope(tmp_path)
+    seeded = _seed_sample_novel(
+        local_service,
+        scene_text="Scene 1 prose.",
+        extra_scene=True,
+    )
+    sc1_id = seeded["scene1"]["id"]
+    sc2_id = seeded["scene2"]["id"]
+
+    class _ControllableAssistantBackend(_FakeAssistantBackend):
+        def __init__(self) -> None:
+            super().__init__(chunks=())
+            self.first_started = asyncio.Event()
+            self.release_first = asyncio.Event()
+            self.second_started = asyncio.Event()
+            self.release_second = asyncio.Event()
+            self.third_started = asyncio.Event()
+            self.release_third = asyncio.Event()
+            self.fourth_started = asyncio.Event()
+            self.release_fourth = asyncio.Event()
+            self.call_count = 0
+
+        async def stream_reply(
+            self, request: WritingAssistantRequest
+        ) -> AsyncIterator[str]:
+            self.requests.append(request)
+            self.call_count += 1
+            call_num = self.call_count
+            if call_num == 1:
+                yield "S1-chunk1 "
+                self.first_started.set()
+                await self.release_first.wait()
+                yield "S1-leaked"
+            elif call_num == 2:
+                yield "P2-chunk1 "
+                self.second_started.set()
+                await self.release_second.wait()
+                yield "P2-leaked"
+            elif call_num == 3:
+                yield "Final-part1 "
+                self.third_started.set()
+                await self.release_third.wait()
+                yield "Final-part2"
+            else:
+                yield "Clear-chunk1 "
+                self.fourth_started.set()
+                await self.release_fourth.wait()
+                yield "Clear-leaked"
+
+    backend = _ControllableAssistantBackend()
+    app = _WritingTestApp(scope, assistant_backend=backend)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        panel = screen.query_one("#writing-agent-panel", WritingAgentPanel)
+
+        await pilot.press("ctrl+j")
+        await pilot.pause()
+        composer = panel.query_one("#writing-agent-composer", Input)
+
+        # 1. Start stream on Scene 1, switch to Scene 2 mid-stream
+        composer.value = "First scene prompt"
+        await pilot.press("enter")
+        await asyncio.wait_for(backend.first_started.wait(), timeout=2.0)
+        await pilot.pause()
+
+        await screen._switch_to_scene(sc2_id)
+        backend.release_first.set()
+        await _settle(pilot, screen)
+
+        assert screen.session_state.scene_id == sc2_id
+        assert backend.cancelled >= 1
+        assert screen._assistant.get_thread("local", sc1_id) == []
+        assert screen._assistant.get_thread("local", sc2_id) == []
+        assert panel._turns == []
+        assert panel._streaming is False
+        assert panel._stream_chunks == []
+        assert "S1-leaked" not in str(
+            panel.query_one("#writing-agent-transcript-body", Static).render()
+        )
+
+        # 2. On Scene 2, submit Prompt A, then submit Prompt B mid-stream
+        panel.focus_composer()
+        await pilot.pause()
+        composer.value = "Cancelled prompt A"
+        await pilot.press("enter")
+        await asyncio.wait_for(backend.second_started.wait(), timeout=2.0)
+        await pilot.pause()
+
+        composer.value = "Active prompt B"
+        await pilot.press("enter")
+        await asyncio.wait_for(backend.third_started.wait(), timeout=2.0)
+        backend.release_second.set()
+        backend.release_third.set()
+        await _settle(pilot, screen)
+
+        thread = screen._assistant.get_thread("local", sc2_id)
+        assert [(t.role, t.content) for t in thread] == [
+            ("user", "Active prompt B"),
+            ("assistant", "Final-part1 Final-part2"),
+        ]
+        assert [(t.role, t.content) for t in panel._turns] == [
+            ("user", "Active prompt B"),
+            ("assistant", "Final-part1 Final-part2"),
+        ]
+        assert panel._streaming is False
+        assert panel._stream_chunks == []
+        rendered_transcript = str(
+            panel.query_one("#writing-agent-transcript-body", Static).render()
+        )
+        assert "Cancelled prompt A" not in rendered_transcript
+        assert "P2-chunk1" not in rendered_transcript
+        assert "Active prompt B" in rendered_transcript
+        assert "Final-part1 Final-part2" in rendered_transcript
+
+        # 3. Clicking Clear mid-stream cancels active stream and leaves no stale chunks
+        panel.focus_composer()
+        await pilot.pause()
+        composer.value = "Clear me mid-stream"
+        await pilot.press("enter")
+        await asyncio.wait_for(backend.fourth_started.wait(), timeout=2.0)
+        await pilot.pause()
+
+        await pilot.click("#writing-agent-clear")
+        backend.release_fourth.set()
+        await _settle(pilot, screen)
+
+        assert screen._assistant.get_thread("local", sc2_id) == []
+        assert panel._turns == []
+        assert panel._streaming is False
+        assert panel._stream_chunks == []
+        assert "Clear-leaked" not in str(
+            panel.query_one("#writing-agent-transcript-body", Static).render()
+        )
+
+
+@pytest.mark.asyncio
+async def test_switching_to_direct_manuscript_scene_clears_active_chapter_id(
+    tmp_path: Path,
+) -> None:
+    """Important #4: direct-manuscript scenes must clear stale _active_chapter_id."""
+    local_service, scope = _build_scope(tmp_path)
+    proj = local_service.create_project(title="Mixed Novel")
+    ms1 = local_service.create_manuscript(proj["id"], title="Book I")
+    ch1 = local_service.create_chapter(
+        proj["id"],
+        title="Chapter 1",
+        manuscript_id=ms1["id"],
+        synopsis="Secret chapter synopsis",
+    )
+    sc_ch = local_service.create_scene(
+        ch1["id"],
+        title="Chaptered Scene",
+        content_markdown="Inside chapter one.",
+    )
+    ms2 = local_service.create_manuscript(proj["id"], title="Book II")
+    sc_direct = local_service.create_scene(
+        None,
+        manuscript_id=ms2["id"],
+        title="Prologue Direct",
+        content_markdown="Directly under manuscript two.",
+    )
+    ch_unassigned = local_service.create_chapter(
+        proj["id"],
+        title="Orphan Chapter",
+        manuscript_id=None,
+        synopsis="Orphan synopsis",
+    )
+    sc_unassigned = local_service.create_scene(
+        ch_unassigned["id"],
+        title="Orphan Scene",
+        content_markdown="In unassigned chapter.",
+    )
+
+    backend = _FakeAssistantBackend(chunks=("Noted.",))
+    app = _WritingTestApp(scope, assistant_backend=backend)
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        assert screen.session_state.scene_id == sc_ch["id"]
+        assert screen._active_chapter_id == ch1["id"]
+        assert screen._active_manuscript_id == ms1["id"]
+
+        # Switch to direct-manuscript scene in Book II
+        await screen._switch_to_scene(sc_direct["id"])
+        await _settle(pilot, screen)
+
+        assert screen.session_state.scene_id == sc_direct["id"]
+        assert screen._active_manuscript_id == ms2["id"]
+        assert screen._active_chapter_id is None
+        assert screen.session_state.chapter_title == ""
+
+        # Assistant context must not inherit Chapter 1's title or synopsis
+        ctx = screen._build_assistant_context()
+        assert ctx.chapter_title is None
+        assert ctx.chapter_synopsis is None
+
+        # Creating a new scene from Leader must attach to Book II, not Chapter 1
+        await pilot.press("ctrl+g", "n", "s")
+        await pilot.pause()
+        assert isinstance(app.screen, WritingNameInputModal)
+        app.screen.query_one("#writing-name-input", Input).value = "Direct Followup"
+        await pilot.click("#writing-name-confirm")
+        await _settle(pilot, screen)
+
+        new_scene = local_service.get_scene(screen.session_state.scene_id)
+        assert new_scene is not None
+        assert new_scene["manuscript_id"] == ms2["id"]
+        assert new_scene["chapter_id"] is None
+
+        # Switch to unassigned-chapter scene -> _active_manuscript_id must clear
+        await screen._switch_to_scene(sc_unassigned["id"])
+        await _settle(pilot, screen)
+        assert screen.session_state.scene_id == sc_unassigned["id"]
+        assert screen._active_manuscript_id is None
+        assert screen._active_chapter_id == ch_unassigned["id"]
+        assert screen.session_state.chapter_title == "Orphan Chapter"
+
+
+@pytest.mark.asyncio
+async def test_trashing_active_dirty_scene_flushes_edits_before_delete(
+    tmp_path: Path,
+) -> None:
+    local_service, scope = _build_scope(tmp_path)
+    proj = local_service.create_project(title="Trash Flush Novel")
+    ms = local_service.create_manuscript(proj["id"], title="Book I")
+    ch = local_service.create_chapter(proj["id"], title="Ch 1", manuscript_id=ms["id"])
+    sc = local_service.create_scene(
+        ch["id"],
+        title="Scene 1",
+        content_markdown="Original saved prose.",
+    )
+
+    app = _WritingTestApp(scope, assistant_backend=_FakeAssistantBackend(chunks=("ok",)))
+    async with app.run_test(size=(130, 30)) as pilot:
+        screen = app.writing_screen
+        await _settle(pilot, screen)
+        assert screen.session_state.scene_id == sc["id"]
+
+        # Edit scene without waiting for autosave debounce
+        editor = screen.query_one("#writing-prose-editor", WritingProseEditor)
+        editor.text = "Unsaved edits that must survive trash restore."
+        await pilot.pause()
+        assert screen.session_state.dirty is True
+
+        await screen._execute_delete_entity(
+            {
+                "kind": "scene",
+                "id": sc["id"],
+                "source": "local",
+                "version": sc["version"],
+            }
+        )
+        await _settle(pilot, screen)
+
+        # Restore from trash and confirm the flushed edits were preserved
+        local_service.restore_trash("scene", sc["id"])
+        restored = local_service.get_scene(sc["id"])
+        assert restored is not None
+        assert restored["content_markdown"] == "Unsaved edits that must survive trash restore."
+
+
+@pytest.mark.asyncio
+async def test_single_flight_saver_isolates_same_scene_id_across_sources() -> None:
+    import asyncio
+    from tldw_chatbook.UI.Writing_Modules.writing_controller import SingleFlightSceneSaver
+
+    gate = asyncio.Event()
+    calls: list[tuple[str, str, str]] = []
+
+    class _StubController:
+        async def save_scene(self, source, scene_id, content, *, expected_version=None):
+            calls.append((source, scene_id, content))
+            if source == "local":
+                await gate.wait()
+            return {"id": scene_id, "version": (expected_version or 0) + 1}
+
+    saver = SingleFlightSceneSaver(_StubController())  # type: ignore[arg-type]
+    local_task = asyncio.create_task(
+        saver.flush("local", "shared-id", lambda: "local prose", expected_version=1)
+    )
+    await asyncio.sleep(0)
+    server_task = asyncio.create_task(
+        saver.flush("server", "shared-id", lambda: "server prose", expected_version=1)
+    )
+    await asyncio.sleep(0)
+    gate.set()
+    await asyncio.gather(local_task, server_task)
+    assert calls == [
+        ("local", "shared-id", "local prose"),
+        ("server", "shared-id", "server prose"),
+    ]

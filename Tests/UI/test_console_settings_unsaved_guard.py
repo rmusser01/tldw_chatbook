@@ -25,7 +25,7 @@ from Tests.Chat.test_console_session_settings import (
 )
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app as _build_production_app
-from Tests.UI.consolidated_css import ConsolidatedCSSApp
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.test_console_provider_apply_defaults_flow import (
     _ConsoleFlowHarness,
     _drain_settings_tasks,
@@ -34,7 +34,6 @@ from Tests.UI.test_console_provider_apply_defaults_flow import (
 )
 from Tests.UI.test_console_native_chat_flow import _sync_console_control_bar_now
 from Tests.UI.test_destination_shells import _wait_for_selector
-from tldw_chatbook.app import TldwCli
 from tldw_chatbook.Chat.console_context_policy import ConsoleContextPolicyOverrides
 from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSessionSettings,
@@ -66,7 +65,7 @@ _PROMPT_KEYS = "Enter apply · d discard · Esc keep editing"
 class _GuardHarness(ConsolidatedCSSApp):
     """Mount Chat settings under the production stylesheet."""
 
-    CSS_PATH = TldwCli.CSS_PATH
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     def __init__(self) -> None:
         super().__init__()

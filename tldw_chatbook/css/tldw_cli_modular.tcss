@@ -374,6 +374,14 @@ $ds-approval-decision-width: 28;
 
 $ds-approval-compact-body-height: 6;
 
+
+$ds-writing-measure-focused: 82;
+$ds-writing-measure-wide: 108;
+$ds-writing-list-modal-width: 72;
+$ds-writing-metadata-modal-width: 68;
+$ds-writing-name-modal-width: 56;
+$ds-writing-modal-height: 88%;
+
 /* ===== MODULE: core/_reset.tcss ===== */
 
 
@@ -20119,22 +20127,6 @@ LogsWindow {
 
 /* ===== MODULE: features/_writing.tcss ===== */
 
-
-
-
-#writing-window {
-    layout: vertical;
-}
-
-#writing-status {
-    height: auto;
-    width: $ds-width-full;
-}
-
-#writing-layout {
-    height: $ds-height-fill;
-    width: $ds-width-full;
-}
 
 /* ===== MODULE: features/_workflows.tcss ===== */
     WorkflowEditor TextArea { height: $ds-size-6; min-height: $ds-control-height; }

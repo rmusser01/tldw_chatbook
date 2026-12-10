@@ -10,7 +10,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from textual.app import App
 
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.
@@ -20,6 +19,8 @@ from textual.widgets import Static
 from tldw_chatbook.UI.Navigation.pending_handoff_store import PendingHandoffStore
 from tldw_chatbook.UI.Workbench.workbench_widgets import DestinationHeader
 from Tests.UI.app_factory import _build_test_app
+
+pytestmark = pytest.mark.bootstrap_profile
 
 
 # route -> (screen import path pieces resolved lazily in the test), title
@@ -43,7 +44,8 @@ from Tests.UI.app_factory import _build_test_app
 # an active Textual app. See
 # test_llm_screen_composes_destination_header_in_the_lab_frame below.
 _SIMPLE_SCREEN_ROUTES = (
-    ("writing", "Writing"),
+    # "writing" uses the two-mode harness without DestinationHeader and enters
+    # Horizontal(...) layout in compose_content() which requires an active App.
     # "stts" removed with the Speech Lab-frame adoption: STTSScreen extends
     # LabScreen, whose compose_content() enters
     # `with Horizontal(id="lab-header-row"): ...`, and entering that context
@@ -282,8 +284,7 @@ async def test_folded_screens_box_owning_destination_in_nav():
     expectations = {
         "search": "nav-library",
         "media": "nav-library",
-        "writing": "nav-library",
-        "research": "nav-library",
+        "research": "nav-research",
         "llm": "nav-lab",
         "stts": "nav-lab",
         "evals": "nav-lab",

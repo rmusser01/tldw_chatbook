@@ -4068,8 +4068,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 1,
-      "diagnostic_digest": "a063ccab9a0de255126a",
+      "call_count": 12,
+      "diagnostic_digest": "4b66744b327e48928f2a",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/writing_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -4352,6 +4352,13 @@
       "diagnostic_digest": "5e4abbacb06a7839e4c2",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Workflows_Modules/console_context.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 3,
+      "diagnostic_digest": "623f7dc6724fb8bb2742",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Writing_Modules/writing_assistant_controller.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {

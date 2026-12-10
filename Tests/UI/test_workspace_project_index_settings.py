@@ -9,6 +9,7 @@ from textual.containers import VerticalScroll
 from textual.widgets import Button, Input, Static
 
 from Tests.private_profile import private_profile_test
+from Tests.UI.consolidated_css import APP_STYLESHEETS
 from Tests.Workspaces.test_project_index_service import Rig, POLICY
 
 
@@ -34,7 +35,7 @@ async def wait_for_card(card, pilot):
 
 
 class CardApp(App):
-    CSS_PATH = "../../tldw_chatbook/css/tldw_cli_modular.tcss"
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     def __init__(self, card):
         super().__init__()
@@ -220,7 +221,6 @@ async def test_actual_settings_card_enable_build_clear_preserves_library(
     tmp_path, request, monkeypatch, theme, size
 ):
     import asyncio
-    from pathlib import Path
     from Tests.UI.app_factory import _build_test_app
     from Tests.app_module_patches import patch_app_global
     from Tests.UI.test_settings_workspaces_category import (
@@ -314,10 +314,8 @@ async def test_actual_settings_card_enable_build_clear_preserves_library(
                 invoke, tool, {"query": "deepmountedmarker"}
             )
             assert result.ok and "deepmountedmarker" in result.content
-            qa = (
-                Path(__file__).resolve().parents[2]
-                / ".superpowers/sdd/2026-10-20-workspace-project-keyword-index"
-            )
+            qa = tmp_path / "screenshots"
+            qa.mkdir(parents=True, exist_ok=True)
             assert app.theme == theme and app.current_theme.dark == (
                 theme == "textual-dark"
             )

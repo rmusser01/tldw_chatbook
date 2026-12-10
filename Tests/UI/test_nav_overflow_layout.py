@@ -90,7 +90,9 @@ async def test_open_menu_keeps_last_destination_visible_through_resize(theme):
         await pilot.pause()
         await pilot.press("shift+tab")
         await pilot.pause()
-        last = menu.query_one("#nav-overflow-meetings", Button)
+        last = menu.query_one(
+            f"#nav-overflow-{SHELL_DESTINATION_ORDER[-1].destination_id}", Button
+        )
         assert menu.focused is last
         for size in [(120, 40), (80, 24), (120, 40)]:
             await pilot.resize_terminal(*size)
