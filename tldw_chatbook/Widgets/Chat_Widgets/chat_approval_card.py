@@ -60,6 +60,7 @@ from tldw_chatbook.Utils.input_validation import (
     MAX_APPROVAL_DENIAL_REASON_CHARS,
     escape_markup as escape,
 )
+from tldw_chatbook.Widgets.prune_safe_select import PruneSafeSelect
 
 # Re-export of the shared cap so existing importers keep working; the
 # canonical home (importable without any widget/textual deps) is
@@ -436,8 +437,13 @@ class ApprovalSummary(Static):
             event.prevent_default()
 
 
-class ApprovalChoice(Select):
-    """Distinguish actual overlay selection from programmatic defaults."""
+class ApprovalChoice(PruneSafeSelect):
+    """Distinguish actual overlay selection from programmatic defaults.
+
+    Prune-safe (TASK-45810): `set_batch` rebuilds every row on a new round,
+    phase or presentation revision, so two rebuilds in quick succession can
+    prune a choice the first one has not finished mounting.
+    """
 
     class Deliberate(Message):
         def __init__(self, select: ApprovalChoice, generation: int) -> None:

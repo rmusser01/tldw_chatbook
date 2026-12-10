@@ -374,3 +374,29 @@ def test_importing_the_module_refuses_a_textual_with_a_renamed_method(monkeypatc
     assert type(caught.value).__name__ == PruneSafeSelectCompatibilityError.__name__
     assert "_setup_options_renderables" in str(caught.value)
     assert "TASK-1960" in str(caught.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reconstruct",
+    (_mounted_then_pruned_mid_compose, _pruned_before_its_own_children_mounted),
+)
+async def test_the_approval_cards_decision_choice_survives_a_prune_mid_mount(
+    reconstruct,
+):
+    """TASK-45810: the approval card's per-row decision Select is prune-safe.
+
+    The card's `set_batch` rebuilds every row on a new round, phase or
+    presentation revision, so two rebuilds in quick succession can prune a
+    row's `ApprovalChoice` before it has mounted. As a stock `Select` it then
+    raised `NoMatches` for `SelectOverlay` (12-10 nightly,
+    test_buddy_clock_claim_keeps_render_and_owner_boundaries[finishing]).
+    """
+    from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import ApprovalChoice
+
+    app = _Host(ApprovalChoice)
+    async with app.run_test():
+        select = await reconstruct(app)
+        select._on_mount(events.Mount())
+        # The guard drops only the child lookups; the value still advances.
+        assert select.value == "all"
