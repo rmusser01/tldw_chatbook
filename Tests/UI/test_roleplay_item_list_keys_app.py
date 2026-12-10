@@ -1665,6 +1665,11 @@ async def test_an_open_select_menu_advertises_escape_as_close_menu(
             book = await _lore_book_shown(pilot, screen, volume_348)
             await select_roleplay_item(pilot, screen, book)
             selector = "#personas-lore-entry-position"
+        # The lore detail view mounts on first use (``_build_center_view``),
+        # after the selection returns: query its Select only once it is laid
+        # out (NoMatches at load 52-78 otherwise, 3 of 3 runs alone,
+        # 2026-12-10).
+        await wait_until(pilot, lambda: _laid_out(screen, selector), what=selector)
         select = screen.query_one(selector)
         await wait_until(pilot, lambda: select in screen.focus_chain, what=selector)
         loaded = screen.state.selected_entity_id
@@ -2138,7 +2143,15 @@ async def test_the_stray_chip_survives_its_own_key_and_clears_on_the_next(
             if leave == "down":
                 await pilot.press("down")
             else:
-                screen.query_one("#personas-library-sort").focus()
+                # ``focus()`` is deferred (``call_later``): one pause did not
+                # always reach it at load 106 (2026-12-10).
+                sort = screen.query_one("#personas-library-sort")
+                sort.focus()
+                await wait_until(
+                    pilot,
+                    lambda sort=sort: screen.focused is sort,
+                    what="focus on the sort",
+                )
             await pilot.pause()
             assert not footer.shortcut_text.startswith(chip), leave
             screen.query_one(RoleplayItemList).focus()
