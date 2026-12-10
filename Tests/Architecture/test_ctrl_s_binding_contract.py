@@ -42,9 +42,13 @@ WRITING_EDITOR_SAVE = ("Widgets/Writing/writing_prose_editor.py", "request_save"
 #: Ctrl+S bindings outside Library, each owned by TASK-34000.43 (conform the
 #: rest of the app to the amended ADR-299). Shrink it; never grow it.
 ALLOWLIST = {
-    # TASK-34000.43: Roleplay's editor Save (R41) -- an editor, but its gate
-    # and chip are still Roleplay's own; .43 brings it under the one rule.
-    ("UI/Screens/personas_screen.py", "personas_save"),
+    # Roleplay's editor Save (R41) -- an editor, with Roleplay's own gate and
+    # chip. Frame slice B3 (TASK-33910.5) renamed it from ``personas_save`` and
+    # scoped it to focus under ADR-299's 2026-11-26 refinement (owner decision
+    # O1): bound screen-wide, it presses the focused character or persona
+    # editor's visible Save and elsewhere runs nothing but the "nothing to save
+    # here" chip. TASK-34000.43 leaves Roleplay's editors to the frame slices.
+    ("UI/Screens/personas_screen.py", "roleplay_save"),
     # TASK-34000.43: the folder picker's "Select this folder" -- a modal, not
     # an editor, so it breaks rule (d); .43 moves it off Ctrl+S.
     ("Third_Party/textual_fspicker/base_dialog.py", "select_current_folder"),
