@@ -879,8 +879,9 @@ def deleted_toast(
 
     One noun per count, from ``ITEM_KINDS``: the noun agrees with the count it
     follows ("Deleted 1 chat dictionary.", "Deleted 2 chat dictionaries.",
-    "Deleted 0 of 1 character; failed: Isolde."). The toast is painted with
-    markup off, so names go in as typed.
+    "Deleted 0 of 1 character; failed: Isolde."). Failed names are cleaned
+    as the delete modal cleans them (one line, "Unnamed" for an empty one);
+    the toast is painted with markup off, so markup in a name stays literal.
 
     Args:
         kind: The deleted rows' entity kind.
@@ -894,7 +895,9 @@ def deleted_toast(
     singular, plural_noun, _word = ITEM_KINDS.get(kind, ("item", "items", "Items"))
     if not failed:
         return f"Deleted {plural(deleted, singular, plural_noun)}."
-    names = ", ".join(failed[:DELETE_TOAST_MAX_FAILED])
+    names = ", ".join(
+        _one_line(name) or "Unnamed" for name in failed[:DELETE_TOAST_MAX_FAILED]
+    )
     return (
         f"Deleted {deleted} of {plural(total, singular, plural_noun)}; "
         f"failed: {names}."

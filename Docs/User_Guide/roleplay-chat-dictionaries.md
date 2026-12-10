@@ -485,15 +485,18 @@ order (Enter and Escape, the **Now** keys, then **Find and move**); F1's
   button reads "Server order" (the short form "Server" only where the
   one-row toolbar is tight, at a 160-column terminal). **Ctrl+N** does
   nothing there either: it opens no chooser and creates nothing (the same
-  rule as + New; switch to Personas, Lore or Dictionaries to create those),
-  and **n** and **Del** on the list warn "Server characters are read-only
-  here.", before any Unsaved Changes dialog: nothing asks about your edits
-  for an action that cannot run.
+  rule as + New; switch to Personas, Lore or Dictionaries to create those).
+  **n** (from the list, a kind chip or a pane handle), **Del** on the list
+  and the marks bar's **Delete…** warn "Server characters are read-only
+  here." before any Unsaved Changes dialog: nothing asks about your edits
+  for an action that cannot run. The marks bar's **Export…** gives the same
+  warning.
   Import stays on, but a character card or a Buddy
   pack is refused ("Server characters are read-only here. {file} was not
   imported."); lore books, dictionaries and Actor Packs are not refused.
-  Export, Edit, and Delete are disabled for the same reason. Switch to a
-  local runtime to author characters.
+  The card's Edit and the Inspector's Export, Duplicate and Delete are
+  disabled for the same reason. Switch to a local runtime to author
+  characters.
 - **The Inspector only offers Delete.** A dictionary or a lore book is
   selected; the Console and export actions apply to characters and
   personas only.

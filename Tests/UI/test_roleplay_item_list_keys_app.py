@@ -932,13 +932,13 @@ async def test_a_failed_one_row_delete_toasts_the_total_s_singular_noun(
 async def test_n_and_del_in_server_characters_warn_read_only_before_the_guard(
     mock_app_instance, monkeypatch
 ):
-    """Owner decision O-56: in server Characters, ``n`` and ``del`` (the
-    cursor row, then a mark) each refuse with "Server characters are
-    read-only here." at warning severity, BEFORE the unsaved guard: with the
-    guard armed, no Unsaved Changes dialog asks about an action that cannot
-    run, and the unsaved state is kept. On B3 ``n`` refused as information
-    and ``del`` asked the guard first, refusing only after Close Without
-    Saving."""
+    """Owner decision O-56: in server Characters, ``n``, ``del`` (the cursor
+    row, then a mark) and the marks bar's Delete… each refuse with "Server
+    characters are read-only here." at warning severity, BEFORE the unsaved
+    guard: with the guard armed, no Unsaved Changes dialog asks about an
+    action that cannot run, and the unsaved state is kept. On B3 ``n``
+    refused as information, and ``del`` and Delete… asked the guard first,
+    refusing only after Close Without Saving (Delete… on dev too)."""
     remote = [{"id": n, "name": f"Remote {n:03d}"} for n in range(1, 4)]
     _server_world(mock_app_instance, remote=remote, search=[])
     async with open_styled_roleplay("mock", mock_app_instance, size=(160, 45)) as pilot:
@@ -978,9 +978,25 @@ async def test_n_and_del_in_server_characters_warn_read_only_before_the_guard(
         assert pilot.app.screen is screen, pilot.app.screen
         assert not any(isinstance(s, UnsavedChangesDialog) for s in pilot.app.screen_stack)
         assert toasts == [refusal] * 3, toasts
+        assert item_list.has_focus
+        # The marks bar's Delete… on the same marked set: the key's path.
+        await wait_until(
+            pilot,
+            lambda: _laid_out(screen, "#personas-library-marks-delete"),
+            what="the marks bar's Delete…",
+        )
+        assert await pilot.click("#personas-library-marks-delete")
+        await wait_until(
+            pilot,
+            lambda: len(toasts) >= 4 or isinstance(pilot.app.screen, ModalScreen),
+            what="the marks bar Delete…'s answer",
+        )
+        assert pilot.app.screen is screen, pilot.app.screen
+        assert not any(isinstance(s, UnsavedChangesDialog) for s in pilot.app.screen_stack)
+        assert toasts == [refusal] * 4, toasts
+        assert len(screen._marked_rows) == 1
         assert screen.state.has_unsaved_changes is True
         assert not screen._new_chooser_open
-        assert item_list.has_focus
 
 
 # ---- Frame slice B3: F6 never lands on a control that leaves (R12, spec I2) ----
