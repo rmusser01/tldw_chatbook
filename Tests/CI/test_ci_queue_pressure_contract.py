@@ -950,6 +950,22 @@ RECOVERED_SUITES_TARGETS = (
     "Tests/Chat/test_console_fleet_wake.py::test_a_wake_takes_no_mixin_anchor_from_an_earlier_unsaved_user_row",
     "Tests/Chat/test_console_fleet_wake.py::test_a_failed_wake_reply_is_saved_as_failed",
     "Tests/Chat/test_console_fleet_wake.py::test_a_wake_reply_is_the_durable_active_leaf",
+    # TASK-45343: TASK-44744's wake dispose, mount seed and settlement pins
+    # (private-profile children, like the three above), on no lane before.
+    "Tests/Chat/test_console_fleet_wake.py::test_dispose_retires_agent_runs_after_a_cancelled_deliverys_read_ends",
+    "Tests/Chat/test_console_fleet_wake.py::test_a_cancelled_mount_seed_ends_only_after_its_agent_runs_read",
+    "Tests/Chat/test_console_fleet_wake.py::test_a_cancel_while_joining_the_deadline_watcher_still_settles_the_wake",
+    "Tests/Chat/test_console_fleet_wake.py::test_a_refusal_ready_when_the_turn_completes_does_not_stop_the_session",
+    # TASK-45343: TASK-45341's progress-intake dispose pin and the
+    # TASK-45340/45341 past-the-grace pins (private-profile children too).
+    "Tests/Chat/test_console_fleet_wake.py::test_dispose_retires_agent_runs_after_a_cancelled_progress_intakes_read_ends",
+    "Tests/Chat/test_console_fleet_wake.py::test_a_delivery_read_past_the_grace_is_named_in_the_retirement_refusal",
+    "Tests/Chat/test_console_fleet_wake.py::test_a_settlement_past_the_grace_starts_no_agent_runs_call_after_retirement",
+    "Tests/Chat/test_console_fleet_wake.py::test_a_queued_intake_read_past_the_grace_keeps_agent_runs_unretired",
+    # TASK-45343: TASK-45340's review-fix pins (private-profile children too).
+    "Tests/Chat/test_console_fleet_wake.py::test_a_returned_wakes_fenced_settlement_goes_to_review_and_is_not_woken_again",
+    "Tests/Chat/test_console_fleet_wake.py::test_the_deadline_watcher_returns_quietly_at_the_agent_runs_fence",
+    "Tests/Chat/test_console_fleet_wake.py::test_a_mount_seed_past_the_grace_is_named_in_the_retirement_refusal",
     # TASK-41138's refused-wake retry file (3 private-profile tests), on no
     # lane before TASK-41516.
     "Tests/Chat/test_fleet_wake_retry.py",
@@ -1188,6 +1204,14 @@ ADMISSION_TARGETS = (
     "Tests/Workspaces/test_native_confirmed_undo.py",
     # TASK-42344: exercise the legacy and native lifecycle paths on Linux.
     "Tests/Chat/test_hooks_v2_lifecycle.py",
+    # TASK-45343: TASK-44744's review-admission pin (a cancelled admission
+    # ends only after its AgentRuns read), beside the owned-connection
+    # retirement suites above. Last: it leaves a WorkspaceDB lease, which the
+    # lease-guarded jobs refuse.
+    "Tests/Agents/test_code_review_boundary_ledger.py::test_cancelled_review_admission_ends_only_after_its_agent_runs_read",
+    # TASK-45343: TASK-45340's registered-and-fenced review read (same
+    # fixture, same WorkspaceDB lease), so it stays last beside it.
+    "Tests/Agents/test_code_review_boundary_ledger.py::test_review_admission_agent_runs_read_is_registered_and_fenced",
 )
 
 #: The second admission-sensitive job's invocation, exactly, in order
