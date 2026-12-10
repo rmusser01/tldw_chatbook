@@ -327,7 +327,11 @@ _BUDGETS: dict[str, int] = {
     # 3332 -> 3334 (measured).
     # 2026-12-03, TASK-34000.33 L-33c (same owner decision): a preparation-line
     # change does not disarm "Clear finished": 3334 -> 3336 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3336,
+    # 2026-12-03, TASK-34000.33 L-30b live fix (same owner decision): the
+    # Import footer's resync goes through the screen's own footer pipeline
+    # (`_library_footer_shortcuts`), so a focused path field never advertises
+    # "/ search" or "r retry", which it types: 3336 -> 3360 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3360,
     # Re-pinned to the measured value 2026-09-19 by the core-review ratchet
     # re-baseline (TASK-32809.1), which SUPERSEDES the prior Library-wave
     # stance of holding this row at 371. That stance was correct FOR A

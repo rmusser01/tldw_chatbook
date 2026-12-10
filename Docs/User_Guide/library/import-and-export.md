@@ -188,9 +188,11 @@ From another screen, press **Ctrl+P** and choose **Library: Import…** or
   (`1 queued · 1 done · 1 failed`) rather than adding a contradictory
   `running` synonym.
   While a folder import on this machine still has files waiting, its header
-  carries **"Cancel remaining (N)"**: it stops the N files that have not
-  started (their rows read "⊘ cancelled"); files already importing finish
-  and are kept, and finished ones stay as they are.
+  carries **"Cancel remaining (N)"** on its first line: it stops the N files
+  that have not started (their rows read "⊘ cancelled"); files already
+  importing finish and are kept, and finished ones stay as they are. The
+  button stays put while the batch runs, so it can be clicked mid-import,
+  and the Import pane keeps your scroll position as the queue changes.
   The first import on a profile with no search model yet also downloads
   one — once, from Hugging Face. While it does, a line under the queue's
   "Latest run" line reads "Preparing search index — one-time model
@@ -214,7 +216,9 @@ From another screen, press **Ctrl+P** and choose **Library: Import…** or
   freshly queued rows are the first thing you see after a submit. Queue
   updates keep keyboard focus on the current action. If that action disappears
   or becomes unavailable, focus returns to the source field; a newer focus
-  choice takes precedence.
+  choice takes precedence. The exception is "Cancel remaining": once nothing
+  is left to cancel, focus moves to the next control under that batch's
+  header, so the pane does not jump back to the top.
 - **Fold indicator** — while the form is taller than the pane, a pinned
   "▼ more — scroll for the rest" row holds the bottom edge; it disappears
   once everything fits. Tab and Shift+Tab reveal focused controls above both

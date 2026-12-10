@@ -281,7 +281,13 @@ async def test_registry_ticks_only_reflow_footer_when_retry_availability_changes
         )
         screen._handle_library_ingest_registry_changed()
         assert len(registrations) == 1
-        assert ("r", "retry") in registrations[0][1]
+        # TASK-34000.33 (L-30b live fix): the path field has focus on entry,
+        # and it types "r", so the tick registers the field's typing form --
+        # Retry rides "after esc:" instead of a live "r retry" chip.
+        assert any(
+            pair == ("r", "retry") or (pair[0] == "" and "r retry" in pair[1])
+            for pair in registrations[0][1]
+        ), registrations[0][1]
 
         screen._handle_library_ingest_registry_changed()
         assert len(registrations) == 1

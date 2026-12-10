@@ -739,6 +739,21 @@ class LibraryIngestController:
     def register_footer_shortcuts(self) -> Any:
         return self._screen.register_footer_shortcuts
 
+    #: The state ``_resync_library_ingest_footer`` already built, lent to the
+    #: Import set while the screen's footer pipeline asks for it.
+    _footer_state_hint: Any = None
+
+    @property
+    def _library_footer_shortcuts(self) -> Any:
+        """The screen's whole footer pipeline (TASK-34000.33 L-30b live fix).
+
+        The one ``_register_footer_shortcuts`` registers: the Notes
+        dispatcher, then the route's set with its typing-field form. Read
+        live off the screen like the services above; ``library_screen.py``
+        is frozen for this change, so it is not a constructor dependency.
+        """
+        return self._screen._library_notes_footer_shortcuts
+
     @property
     def run_worker(self) -> Any:
         return self._screen.run_worker
@@ -996,7 +1011,7 @@ class LibraryIngestController:
         """
         shortcuts = list(self.LIBRARY_INGEST_SHORTCUTS)
         if state is None:
-            state = self._build_library_ingest_state()
+            state = self._footer_state_hint or self._build_library_ingest_state()
         form = self._library_ingest_form
         enter = ingest_enter_hint(
             path=form.path,
@@ -1052,7 +1067,16 @@ class LibraryIngestController:
             # previous step's action.
             self._library_ingest_suspended_activity = True
             return
-        shortcuts = self._library_ingest_shortcuts_for_current_state(state)
+        # TASK-34000.33 (L-30b live fix): through the screen's own footer
+        # pipeline, so a focused text field gets its typing form. The raw
+        # Import set advertised "/ search" and "r retry" while the path field
+        # had focus, and the field types both. The state already built for
+        # this keystroke or tick is reused for the Import set.
+        self._footer_state_hint = state
+        try:
+            shortcuts = self._library_footer_shortcuts()
+        finally:
+            self._footer_state_hint = None
         registration = ("library", tuple(shortcuts))
         if self._footer_shortcut_registration != registration:
             self.register_footer_shortcuts(source="library", shortcuts=shortcuts)

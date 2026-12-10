@@ -4445,11 +4445,20 @@ LibraryIngestCanvas .library-ingest-recent-path {
 }
 
 /* task-2221: per-submission batch group headers + the latest-batch tally
-   line that leads the queue section. */
+   line that leads the queue section. TASK-34000.33 (L-30b live fix): the
+   header sits in a row with its "Cancel remaining" button, on the header's
+   first line, so a wrapping header never moves the button. */
+LibraryIngestCanvas .library-ingest-batch-header-row {
+    height: auto;
+    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
+}
 LibraryIngestCanvas .library-ingest-batch-header {
+    width: 1fr;
     height: auto;
     text-style: bold;
-    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
+}
+LibraryIngestCanvas .library-ingest-batch-header-row Button {
+    margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1;
 }
 LibraryIngestCanvas #library-ingest-latest-batch {
     height: auto;
