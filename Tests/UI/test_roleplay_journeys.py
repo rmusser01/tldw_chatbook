@@ -569,8 +569,9 @@ async def test_all_jobs_ctrl4_list_60_tabs_15_escapes_f1_lists_the_footer(
 ):
     """AC#10, keyboard only from Ctrl+4: the items list holds focus inside
     the screen's content; 60 Tabs move through more than one control and
-    never reach the nav bar or leave the content; 15 Escapes never change
-    the screen or the stack and end on the active kind's chip; F1 lists
+    never reach the nav bar or leave the content; Tab goes on to the list
+    (none needed while the chain divides 60); from there 15 Escapes never
+    change the screen or the stack and end on the active kind's chip; F1 lists
     every chip the footer shows there (find and non-find keys alike), and
     Escape closes it back onto Roleplay. A passing journey from B3 on (spec
     5.7.3)."""
@@ -590,6 +591,17 @@ async def test_all_jobs_ctrl4_list_60_tabs_15_escapes_f1_lists_the_footer(
             assert _inside_screen_content(focused), (step, focused)
             visited.add(focused)
         assert len(visited) > 1, visited
+        # Rung 10 runs from the items list. Tab on until the list holds focus
+        # again, so this step holds for any chain length: 60 Tabs end on the
+        # list only while 60 is a multiple of the chain (30 stops today), and
+        # from a kind chip Escape does nothing (rung 11). TASK-33910.65.
+        rows = screen.query_one("#personas-library-rows")
+        for step in range(len(visited)):
+            if app.focused is rows:
+                break
+            await pilot.press("tab")
+            assert _inside_screen_content(app.focused), (step, app.focused)
+        assert app.focused is rows, app.focused
         for step in range(15):
             await pilot.press("escape")
             assert len(app.screen_stack) == depth, step
