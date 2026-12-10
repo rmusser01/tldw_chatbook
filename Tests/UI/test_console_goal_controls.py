@@ -324,6 +324,7 @@ async def restarted_goal(stores, monkeypatch):
         ChatConversationScopeService,
     )
     from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+    from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
     from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
@@ -345,7 +346,8 @@ async def restarted_goal(stores, monkeypatch):
 
     gateway = ConsoleProviderGateway(chat_api_call_fn=provider)
     gateway.resolve_for_send = old_gateway.resolve_for_send
-    store = ConsoleChatStore(persistence=stores[1])
+    persistence = ChatPersistenceService(stores[1].db, workspace_registry=stores[2])
+    store = ConsoleChatStore(persistence=persistence)
     ordinary = store.create_session(workspace_id="workspace")
     ordinary.draft = "keep ordinary draft"
     bridge = ConsoleAgentBridge(
@@ -368,6 +370,7 @@ async def restarted_goal(stores, monkeypatch):
         agent_bridge=bridge,
         agent_runtime_enabled=True,
     )
+    runtime.set_agent_bridge(bridge)
     co = runtime.ensure_goal_coordinator()
     await co.recover()
     return co, co.service.get(goal.id), runtime, backend, ordinary, calls
@@ -547,4 +550,50 @@ async def test_mounted_pause_before_capacity_resume_dispatches_first_iteration(
             assert after.iteration_count == 1 and len(after.checkpoints) == 1
     finally:
         await co.shutdown()
+        await gateway.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_goal_paused_by_the_emergency_stop_says_so_and_waits_for_resume(
+    stores, monkeypatch
+):
+    """Owner decision 2026-11-26 (WAIT FOR RESUME): a goal the stop paused stays
+    paused after Clear, and its view says so and to choose Resume; the user
+    resumes it, as a workflow is resumed (TASK-33620.1.1)."""
+    from Tests.Chat.test_console_goal_scheduling import progress
+    from tldw_chatbook import emergency_stop
+
+    goal, _store, _session, _controller, coordinator, gateway, calls = build_goal_rig(
+        stores, monkeypatch, lambda **kw: progress(1)
+    )
+    stop = emergency_stop.default_emergency_stop_path()
+    emergency_stop.set_emergency_stop(stop, reason="goal held")
+    try:
+        saved = await coordinator.start(goal.id)
+        assert saved.pause_reason == "iteration_emergency_stop"
+        emergency_stop.clear_emergency_stop(stop)
+
+        app = GoalHarness(coordinator, goal.id)
+        async with app.run_test(size=(80, 24)) as pilot:
+            for _ in range(100):
+                if app.screen.snapshot is not None:
+                    break
+                await pilot.pause(0.02)
+            await pilot.pause()
+            reason = " ".join(
+                str(app.screen.query_one("#goal-reason").render()).split()
+            )
+            assert (
+                "Paused by the emergency stop. After the stop is cleared, "
+                "choose Resume to continue." in reason
+            ), reason
+            assert app.screen.query_one("#goal-resume").display
+            await asyncio.sleep(0.3)
+
+        assert coordinator.service.get(goal.id).status == "paused", (
+            "a cleared stop resumed the goal by itself"
+        )
+        assert calls == []
+    finally:
+        await coordinator.shutdown()
         await gateway.aclose()

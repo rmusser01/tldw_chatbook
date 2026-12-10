@@ -6949,14 +6949,12 @@ class ConsoleChatController:
         # first (AC#1), reporting plainly with the clear hint (AC#5) and
         # fail-safe to stopped on an unreadable state (AC#4). This gates new
         # sends; the agent loop holds a running run's tool calls (33620.1.12).
-        from tldw_chatbook.emergency_stop import (
-            default_emergency_stop_path,
-            emergency_stop_state,
-        )
+        from tldw_chatbook.emergency_stop import current_emergency_stop, held_copy
 
-        estop = emergency_stop_state(default_emergency_stop_path())
+        # The one cached path every reader and writer shares (TASK-33620.1.12).
+        estop = current_emergency_stop()
         if estop.active:
-            return estop.visible_copy()
+            return held_copy(estop)
         interrupted = self.store.interrupted_provider_continuation_message(session_id)
         if interrupted is not None and not self.provider_continuation_owner_is_live(
             interrupted.id
@@ -8872,24 +8870,75 @@ class ConsoleChatController:
             raise
 
     def _release_send_cancelled_before_acceptance(
-        self, session_id: str, echoed_user, preparation
+        self, session_id: str, echoed_user, preparation, origin
     ) -> None:
         """Release a send cancelled in an await before its acceptance.
 
         TASK-33620.1.12: the legacy prompt-hook await's release, for the
         awaits before it (the stop re-read, the hook-v2 prompt input). An
         echo left ``complete`` enters the next send's provider context, and a
-        run state left mid-send refuses the tab's next send.
+        run state left mid-send refuses the tab's next send. A wake's or goal
+        iteration's run state belongs to ``submit_draft``'s own handler ("Automatic
+        follow-up paused. Results are saved.", or FAILED), which writes it only
+        while the run is still active, so it is left to that handler.
         """
         if echoed_user is not None:
             self._mark_transient_echo_blocked(echoed_user.id)
         if preparation is not None:
             self._abandon_preparation(preparation.preparation_id)
+        if origin in (
+            ConsoleSubmissionOrigin.AGENT_WAKE,
+            ConsoleSubmissionOrigin.GOAL_ITERATION,
+        ):
+            return
         self._set_run_state(
             ConsoleRunState(
                 ConsoleRunStatus.STOPPED, "Send cancelled before acceptance."
             ),
             session_id=session_id,
+        )
+
+    def _release_queued_echo_held_by_stop(
+        self,
+        session_id: str,
+        echoed_user,
+        preparation,
+        queue_entry_id,
+        pre_send_title,
+        pre_send_conversation_id,
+    ) -> None:
+        """Undo a queued turn the emergency stop refused (TASK-33620.1.21).
+
+        The prompt goes back to its queue, so its echo is removed rather than
+        failed (a failed row would duplicate it once the queue drains), and
+        the context-epoch change that removal causes is handed to the queue,
+        which adopts exactly that change and nothing later.
+        """
+        before = self.store.conversation_context_epoch(session_id)
+        if preparation is not None:
+            self._abandon_preparation(preparation.preparation_id)
+            if self._preparation_by_id(preparation.preparation_id) is not None:
+                # Declined: a durable commit owns the preparation and its echo
+                # now (console_native_commit's precedent); leave both to it,
+                # and hand the queue no rollback.
+                return
+        if echoed_user is not None:
+            try:
+                self.store.get_message(echoed_user.id)
+            except KeyError:
+                pass  # its preparation removed it
+            else:
+                self.store.rollback_transient_send(
+                    session_id,
+                    echoed_user.id,
+                    title=pre_send_title,
+                    persisted_conversation_id=pre_send_conversation_id,
+                )
+        self.prompt_queue_coordinator.acknowledge_held_rollback(
+            session_id,
+            queue_entry_id,
+            before,
+            self.store.conversation_context_epoch(session_id),
         )
 
     def submit_accepted_voice_turn(
@@ -10910,6 +10959,24 @@ class ConsoleChatController:
         ):
             from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
 
+            # TASK-33620.1.1: a wake or goal iteration is durably accepted
+            # here, before the pre-provider re-read below, so its stop check
+            # is here: refused now it is a preflight refusal its coordinator
+            # retries (a wake) or pauses (a goal). Refused after acceptance, a
+            # goal went to recovery and a wake was settled as delivered.
+            from .console_automatic_submission import emergency_stop_turn_refusal
+
+            try:
+                held = await emergency_stop_turn_refusal()
+            except BaseException:
+                self._release_send_cancelled_before_acceptance(
+                    session.id, echoed_user, preparation, origin
+                )
+                raise
+            if held:
+                if preparation is not None:
+                    self._abandon_preparation(preparation.preparation_id)
+                return self._block(session.id, held)
             try:
                 accepted = await coordinator.accept(wake_authorization, session.id)
             except (SQLiteError, OSError, AutomaticWorkRefused):
@@ -11247,22 +11314,41 @@ class ConsoleChatController:
             ]
         # TASK-33620.1.12: a stop that lands after the Console's send gate
         # refuses the turn here, before any UserPromptSubmit hook runs.
-        if origin is ConsoleSubmissionOrigin.MANUAL:
+        # TASK-33620.1.1: every origin not yet accepted (manual, queued, an
+        # agent's chat start) -- the point each passes before its acceptance
+        # and the provider, so it holds them in the window after their own
+        # earlier check. A wake or goal iteration was checked before its
+        # durable acceptance above.
+        held = None
+        if origin not in (
+            ConsoleSubmissionOrigin.AGENT_WAKE,
+            ConsoleSubmissionOrigin.GOAL_ITERATION,
+        ):
             from .console_automatic_submission import emergency_stop_turn_refusal
 
             try:
                 held = await emergency_stop_turn_refusal()
             except BaseException:
                 self._release_send_cancelled_before_acceptance(
-                    session.id, echoed_user, preparation
+                    session.id, echoed_user, preparation, origin
                 )
                 raise
-            if held:
-                if echoed_user is not None:
-                    self._mark_transient_echo_blocked(echoed_user.id)
-                if preparation is not None:
-                    self._abandon_preparation(preparation.preparation_id)
+        if held:
+            if origin is ConsoleSubmissionOrigin.QUEUED:
+                self._release_queued_echo_held_by_stop(
+                    session.id,
+                    echoed_user,
+                    preparation,
+                    queue_entry_id,
+                    pre_send_title,
+                    pre_send_conversation_id,
+                )
                 return self._block(session.id, held)
+            if echoed_user is not None:
+                self._mark_transient_echo_blocked(echoed_user.id)
+            if preparation is not None:
+                self._abandon_preparation(preparation.preparation_id)
+            return self._block(session.id, held)
         hook_owner = getattr(self, "_hooks_v2_submissions", {}).get(
             asyncio.current_task()
         )
@@ -11281,7 +11367,7 @@ class ConsoleChatController:
             return self._block(session.id, "Required hook input failed.")
         except BaseException:
             self._release_send_cancelled_before_acceptance(
-                session.id, echoed_user, preparation
+                session.id, echoed_user, preparation, origin
             )
             raise
         # This await remains before acceptance. A refusal or cancellation must
@@ -19317,6 +19403,12 @@ class ConsoleChatController:
                     ),
                     session_id=session_id,
                 )
+            # TASK-33620.1.1: a summary is a model call; during the emergency
+            # stop it is refused here, right before the call, as a send is.
+            from .console_automatic_submission import emergency_stop_turn_refusal
+
+            if held := await emergency_stop_turn_refusal():
+                return self._summarize_block(session_id, held)
             transaction = await service.summarize_manual(
                 plan=plan_result.plan,
                 admission=admission,
@@ -19632,6 +19724,12 @@ class ConsoleChatController:
                 "Choose an earlier message.",
             )
         prompt_text = get_internal_prompt("console.summarize_note")
+        # TASK-33620.1.1: a summary is a model call; during the emergency stop
+        # it is refused here, right before the call, as a send is.
+        from .console_automatic_submission import emergency_stop_turn_refusal
+
+        if held := await emergency_stop_turn_refusal():
+            return self._summarize_block(session_id, held)
         try:
             summary = await service.summarize_span_to_text(
                 resolution=resolution,
@@ -24397,6 +24495,13 @@ class ConsoleChatController:
         self, session_id: str, *, micro: bool = False
     ) -> tuple[bool, str]:
         """Forward to the documented compaction preflight implementation."""
+        # TASK-33620.1.1: compaction is a model call. During the emergency
+        # stop a background fold is skipped and a manual one is refused with
+        # the stop's copy, as a send is.
+        from .console_automatic_submission import emergency_stop_turn_refusal
+
+        if held := await emergency_stop_turn_refusal():
+            return False, held
         compacted, copy = await self._compaction_preflight.compact_context_now(
             session_id, micro=micro
         )

@@ -296,6 +296,11 @@ def derive_prompt_queue_presentation(
             state_label = "Start refused"
             pause_label = "Try again"
             primary_action = "toggle-pause"
+        elif snapshot.pause_reason is PromptQueuePauseReason.EMERGENCY_STOP:
+            # TASK-33620.1.1: drains again by itself once the stop is cleared.
+            state_label = "Emergency stop"
+            pause_label = "Resume"
+            primary_action = "toggle-pause"
         else:
             state_label = "Paused"
             pause_label = "Resume"

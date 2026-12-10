@@ -1412,23 +1412,39 @@ _ROLLBACK_CALL = (
     "self.store.rollback_transient_send(session.id, echoed_user.id, "
     "title=pre_send_title, persisted_conversation_id=pre_send_conversation_id)"
 )
+#: TASK-33620.1.21: a queued turn the emergency stop refuses goes back to its
+#: queue, so its echo is rolled back (a failed row would duplicate it once the
+#: queue drains after Clear).
+_HELD_ROLLBACK_CALL = (
+    "self.store.rollback_transient_send(session_id, echoed_user.id, "
+    "title=pre_send_title, persisted_conversation_id=pre_send_conversation_id)"
+)
 EXPECTED_ROLLBACK_CONTRACT = tuple(
     sorted(
-        ("_submit_draft_body", guards, _ROLLBACK_CALL)
-        for guards in (
-            ("echoed_user is not None", "thinking_block is not None"),
+        [
+            ("_submit_draft_body", guards, _ROLLBACK_CALL)
+            for guards in (
+                ("echoed_user is not None", "thinking_block is not None"),
+                (
+                    "echoed_user is not None",
+                    "resumed_preparation is None and session.ephemeral "
+                    "and (origin is ConsoleSubmissionOrigin.QUEUED) "
+                    "and (capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON)",
+                ),
+                (
+                    "self._shutdown_requested.is_set()",
+                    "echoed_user is not None",
+                    "except BaseException",
+                ),
+            )
+        ]
+        + [
             (
-                "echoed_user is not None",
-                "resumed_preparation is None and session.ephemeral "
-                "and (origin is ConsoleSubmissionOrigin.QUEUED) "
-                "and (capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON)",
-            ),
-            (
-                "self._shutdown_requested.is_set()",
-                "echoed_user is not None",
-                "except BaseException",
-            ),
-        )
+                "_release_queued_echo_held_by_stop",
+                ("echoed_user is not None",),
+                _HELD_ROLLBACK_CALL,
+            )
+        ]
     )
 )
 

@@ -687,7 +687,6 @@ async def test_a_raw_command_after_a_failed_arrival_read_is_held_until_a_reread(
     unreachable folder, so it is not offered), and the refusal asks for a
     re-read, which records the stop once it can."""
     from tldw_chatbook import emergency_stop
-    from tldw_chatbook.UI.Console_Modules import emergency_stop_hold
 
     broken = [True]
     calls = [0]
@@ -699,8 +698,7 @@ async def test_a_raw_command_after_a_failed_arrival_read_is_held_until_a_reread(
             raise OSError("data folder unavailable")
         return real_path()
 
-    # Both readers fail: the Console's arrival read and the shared reader.
-    monkeypatch.setattr(emergency_stop_hold, "default_emergency_stop_path", stop_path)
+    # The shared resolver fails for both the Console's arrival read and the shared reader.
     monkeypatch.setattr(emergency_stop, "default_emergency_stop_path", stop_path)
     app, _gateway = _console_app(tmp_path)
     async with app.run_test(size=(160, 45), notifications=True) as pilot:

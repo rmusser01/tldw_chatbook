@@ -30,10 +30,16 @@ EMERGENCY_STOP_CLEAR_COMMAND = "/emergency-stop clear"
 
 @dataclass(frozen=True, slots=True)
 class EmergencyStopState:
-    """Whether new work is halted, and why."""
+    """Whether new work is halted, and why.
+
+    ``unavailable`` marks the fail-safe's own state (``stop_state_unavailable``):
+    the stop's state could not be read at all. It is never read from the file,
+    so no reason a user types can impersonate it (TASK-33620.1.1).
+    """
 
     active: bool
     reason: str = ""
+    unavailable: bool = False
 
     def visible_copy(self) -> str:
         """User-facing copy naming the stop and how to clear it (AC#5)."""
@@ -47,34 +53,64 @@ class EmergencyStopState:
         )
 
 
+#: TASK-33620.1.1: the read failure last warned about, as (path, kind, error
+#: type). A held Console view re-reads the stop every few seconds, so the same
+#: failure warns once, until it changes or a read succeeds.
+_LAST_READ_WARNING: tuple[str, str, str] | None = None
+
+
+def _first_read_failure(path: Path, kind: str, error: BaseException) -> bool:
+    """Whether this read failure differs from the one last warned about."""
+    global _LAST_READ_WARNING
+    key = (str(path), kind, type(error).__name__)
+    if key == _LAST_READ_WARNING:
+        return False
+    _LAST_READ_WARNING = key
+    return True
+
+
+def _read_succeeded() -> None:
+    global _LAST_READ_WARNING
+    _LAST_READ_WARNING = None
+
+
 def read_emergency_stop(path: Path) -> EmergencyStopState:
     """Read the sentinel. FAIL-SAFE: any read/parse error => STOPPED (AC#4)."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except FileNotFoundError:
+        _read_succeeded()
         return EmergencyStopState(active=False)
     # TASK-33620.1.12: a file that is not UTF-8 is unreadable too; it used to
     # raise out of the send gate and the Console's still_held check.
     # The error type only: a UnicodeDecodeError's repr carries the file's
     # bytes, which hold the reason the user typed.
     except (OSError, UnicodeDecodeError) as exc:
-        logger.warning(
-            f"emergency-stop read failed ({type(exc).__name__}); failing SAFE to stopped"
-        )
+        if _first_read_failure(path, "unreadable", exc):
+            logger.warning(
+                f"emergency-stop read failed ({type(exc).__name__}); failing SAFE to stopped"
+            )
         return EmergencyStopState(active=True, reason="stop state unreadable")
+    # Any parse failure holds with a fixed reason: a ValueError, and a
+    # RecursionError from deeply nested brackets, which is not a ValueError
+    # and used to escape this reader (TASK-33620.1.1). The error type only:
+    # never the file's content.
     try:
         raw = json.loads(text)
         if not isinstance(raw, dict):
             raise ValueError("not an object")
-    except ValueError as exc:
-        logger.warning(
-            f"emergency-stop file corrupt ({exc!r}); failing SAFE to stopped"
+        state = EmergencyStopState(
+            active=bool(raw.get("active", False)),
+            reason=str(raw.get("reason", "") or ""),
         )
+    except Exception as exc:  # noqa: BLE001 -- never raises (AC#4)
+        if _first_read_failure(path, "corrupt", exc):
+            logger.warning(
+                f"emergency-stop file corrupt ({type(exc).__name__}); failing SAFE to stopped"
+            )
         return EmergencyStopState(active=True, reason="stop state corrupt")
-    return EmergencyStopState(
-        active=bool(raw.get("active", False)),
-        reason=str(raw.get("reason", "") or ""),
-    )
+    _read_succeeded()
+    return state
 
 
 #: TASK-33620.1.12: the reason a hold carries when the stop's state could not
@@ -90,7 +126,9 @@ def stop_state_unavailable() -> EmergencyStopState:
     it is marked ``emergency_stop_unavailable``): a silent hold once let a
     test pass for the wrong reason.
     """
-    return EmergencyStopState(active=True, reason=STATE_UNAVAILABLE_REASON)
+    return EmergencyStopState(
+        active=True, reason=STATE_UNAVAILABLE_REASON, unavailable=True
+    )
 
 
 #: TASK-33620.1.12: the copy for work held because the stop's state could not
@@ -116,7 +154,7 @@ def held_copy(state: EmergencyStopState) -> str:
         all, else the state's visible copy (an unreadable or corrupt file
         keeps it: clearing rewrites that file).
     """
-    if state.reason == STATE_UNAVAILABLE_REASON:
+    if state.unavailable:
         return STATE_UNAVAILABLE_COPY
     return state.visible_copy()
 
@@ -124,31 +162,52 @@ def held_copy(state: EmergencyStopState) -> str:
 #: TASK-33620.1.12: the resolved stop path and the inputs it was resolved
 #: under. Resolving runs the guarded user-data-dir handshake (about 1 ms, and
 #: the config lock), and every agent tool call, hook action and research step
-#: now reads the stop. The path is reused while the resolver, the config's
-#: identity (its generation and effective path) and HOME are unchanged: a
-#: config change that moves the data folder resolves again, or a stop set at
-#: the new location would be missed. A failed resolution is never kept.
+#: now reads the stop. The path is reused while the resolver, the config cache
+#: object and the file it came from (by identity: an external edit re-read
+#: replaces the cache without bumping the generation, TASK-26038), the config's
+#: identity (its generation and effective path) and HOME are unchanged -- the
+#: inputs ``config.get_user_data_dir``'s own memo keys on. A config change that
+#: moves the data folder resolves again, or a stop set at the new location
+#: would be missed. A failed resolution is never kept.
 _RESOLVED_PATH: tuple[tuple, Path] | None = None
 
 
-def _resolved_stop_path() -> Path:
+def _path_inputs() -> tuple:
+    from tldw_chatbook import config
+
+    return (
+        default_emergency_stop_path,
+        config._CONFIG_CACHE,
+        config._CONFIG_CACHE_SOURCE,
+        config.current_config_identity(),
+        os.environ.get("HOME"),
+        os.environ.get("USERPROFILE"),
+    )
+
+
+def _same_inputs(left: tuple, right: tuple) -> bool:
+    # The resolver and the config cache by identity, the rest by value.
+    return left[0] is right[0] and left[1] is right[1] and left[2:] == right[2:]
+
+
+def resolved_emergency_stop_path() -> Path:
     """The stop's path, resolved once per set of inputs (see ``_RESOLVED_PATH``).
+
+    Every reader and writer of the stop resolves through here, so they all use
+    one file even after a move the inputs cannot see (a path posture change).
 
     Raises:
         Exception: Whatever the resolution raises; nothing is cached then.
     """
     global _RESOLVED_PATH
-    resolver = default_emergency_stop_path
     try:
-        from tldw_chatbook.config import current_config_identity
-
-        key = (resolver, current_config_identity(), os.environ.get("HOME"))
+        key = _path_inputs()
     except Exception:  # noqa: BLE001 -- no key: resolve without caching
-        return resolver()
+        return default_emergency_stop_path()
     cached = _RESOLVED_PATH
-    if cached is not None and cached[0] == key:
+    if cached is not None and _same_inputs(cached[0], key):
         return cached[1]
-    path = resolver()
+    path = key[0]()
     _RESOLVED_PATH = (key, path)
     return path
 
@@ -161,7 +220,7 @@ def current_emergency_stop() -> EmergencyStopState:
     does.
     """
     try:
-        path = _resolved_stop_path()
+        path = resolved_emergency_stop_path()
     except Exception:  # noqa: BLE001 -- doubt holds (AC#4)
         return stop_state_unavailable()
     return read_emergency_stop(path)

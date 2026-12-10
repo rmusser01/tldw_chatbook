@@ -122,8 +122,217 @@ def test_an_unknown_stop_path_is_not_resolved_on_the_ui_loop(
         resolved.append(tmp_path / "emergency_stop.json")
         return resolved[-1]
 
-    monkeypatch.setattr(emergency_stop_hold, "default_emergency_stop_path", resolve)
+    # The hold module resolves through the stop module (one shared path).
+    from tldw_chatbook import emergency_stop
+
+    monkeypatch.setattr(emergency_stop, "default_emergency_stop_path", resolve)
     screen = _Screen()
 
     assert emergency_stop_hold.received_send_held(screen) is True
     assert resolved == [], "the stop path was resolved on the UI loop"
+
+
+async def test_a_write_after_a_data_folder_move_lands_where_the_readers_read(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """TASK-33620.1.12: the Console writer and every reader share one path.
+
+    The screen pinned the stop's path at arrival. After a config change moves
+    the data folder, the readers resolve the new location; a write to the
+    pinned path would set a stop no reader sees.
+    """
+    from tldw_chatbook import config, emergency_stop
+
+    old, new = tmp_path / "old.json", tmp_path / "new.json"
+    current = {"path": old}
+    monkeypatch.setattr(
+        emergency_stop, "default_emergency_stop_path", lambda: current["path"]
+    )
+    screen = _Screen()
+    screen._console_emergency_stop_path = old  # pinned at arrival
+    current["path"] = new
+    monkeypatch.setattr(config, "_CONFIG_GENERATION", config._CONFIG_GENERATION + 1)
+
+    assert await emergency_stop_hold._write_off_loop(
+        screen, EmergencyStopState(active=True, reason="after the move")
+    )
+
+    assert emergency_stop.current_emergency_stop().reason == "after the move"
+    assert not old.exists(), "the write went to the pinned arrival path"
+    assert screen._console_emergency_stop_path == new
+
+
+async def test_clearing_the_stop_resumes_the_automatic_turns_it_held(
+    tmp_path: Path,
+) -> None:
+    """TASK-33620.1.1: the Console's held-to-clear transition resumes them.
+
+    Queued prompts the stop paused drain again and a waiting wake is retried;
+    setting the stop, or a view that stays clear, resumes nothing.
+    """
+    resumed: list[str] = []
+
+    class _Queue:
+        async def resume_after_emergency_stop(self):
+            resumed.append("queue")
+
+    class _Wake:
+        def retry_soon(self):
+            resumed.append("wake")
+
+    screen = _Screen()
+    screen._console_chat_controller = SimpleNamespace(
+        prompt_queue_coordinator=_Queue(), fleet_wake=_Wake()
+    )
+    path = tmp_path / "stop.json"
+
+    emergency_stop_hold.note_state(screen, path, EmergencyStopState(active=False))
+    emergency_stop_hold.note_state(screen, path, EmergencyStopState(active=True))
+    await asyncio.sleep(0)
+    assert resumed == [], "setting the stop resumed held work"
+
+    emergency_stop_hold.note_state(screen, path, EmergencyStopState(active=False))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert resumed == ["queue", "wake"]
+
+    emergency_stop_hold.note_state(screen, path, EmergencyStopState(active=False))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert resumed == ["queue", "wake"], "a view that stayed clear resumed again"
+
+
+def _resume_spies(screen) -> list[str]:
+    resumed: list[str] = []
+
+    class _Queue:
+        async def resume_after_emergency_stop(self):
+            resumed.append("queue")
+
+    class _Wake:
+        def retry_soon(self):
+            resumed.append("wake")
+
+    screen._console_chat_controller = SimpleNamespace(
+        prompt_queue_coordinator=_Queue(), fleet_wake=_Wake()
+    )
+    return resumed
+
+
+async def _until(predicate, seconds: float = 3.0) -> bool:
+    for _ in range(int(seconds / 0.01)):
+        if predicate():
+            return True
+        await asyncio.sleep(0.01)
+    return predicate()
+
+
+@pytest.mark.parametrize("how", ["cleared", "deleted"])
+async def test_a_stop_cleared_elsewhere_resumes_held_work_without_user_action(
+    monkeypatch, how
+) -> None:
+    """TASK-33620.1.1: another instance clears the stop, or the file is deleted
+    by hand. While the view says held, the file is re-read off the UI loop
+    every few seconds, so the held-to-clear transition fires by itself."""
+    from tldw_chatbook import emergency_stop
+
+    monkeypatch.setattr(emergency_stop_hold, "HELD_POLL_SECONDS", 0.02)
+    path = emergency_stop.default_emergency_stop_path()
+    set_emergency_stop(path, reason="held here")
+    screen = _Screen()
+    resumed = _resume_spies(screen)
+    emergency_stop_hold.note_state(screen, path, read_emergency_stop(path))
+    assert emergency_stop_hold.held(screen)
+
+    if how == "cleared":
+        emergency_stop.clear_emergency_stop(path)  # another instance
+    else:
+        path.unlink()
+
+    assert await _until(lambda: resumed == ["queue", "wake"]), resumed
+    assert not emergency_stop_hold.held(screen)
+
+
+async def test_the_held_poll_reads_only_while_held_and_stops_on_unmount(
+    monkeypatch,
+) -> None:
+    from tldw_chatbook import emergency_stop
+
+    monkeypatch.setattr(emergency_stop_hold, "HELD_POLL_SECONDS", 0.02)
+    reads: list[int] = []
+    original = emergency_stop_hold._read_default_stop
+
+    def counted():
+        reads.append(1)
+        return original()
+
+    monkeypatch.setattr(emergency_stop_hold, "_read_default_stop", counted)
+    path = emergency_stop.default_emergency_stop_path()
+    screen = _Screen()
+
+    # Not held: nothing polls.
+    emergency_stop_hold.note_state(screen, path, EmergencyStopState(active=False))
+    await asyncio.sleep(0.15)
+    assert reads == [], "the stop was polled while the view said clear"
+
+    # Held: it polls.
+    set_emergency_stop(path, reason="held")
+    emergency_stop_hold.note_state(screen, path, read_emergency_stop(path))
+    assert await _until(lambda: len(reads) >= 2)
+
+    # Cleared elsewhere: it notices, then stops.
+    emergency_stop.clear_emergency_stop(path)
+    assert await _until(lambda: not emergency_stop_hold.held(screen))
+    await asyncio.sleep(0.06)
+    settled = len(reads)
+    await asyncio.sleep(0.15)
+    assert len(reads) == settled, "the stop was polled after the view cleared"
+
+    # Held again, then unmounted: it stops.
+    set_emergency_stop(path, reason="held again")
+    emergency_stop_hold.note_state(screen, path, read_emergency_stop(path))
+    assert await _until(lambda: len(reads) >= settled + 2)
+    screen.is_mounted = False
+    await asyncio.sleep(0.06)
+    settled = len(reads)
+    await asyncio.sleep(0.15)
+    assert len(reads) == settled, "the stop was polled after unmount"
+
+
+async def test_the_held_poll_survives_a_failed_read_and_keeps_polling(
+    monkeypatch,
+) -> None:
+    """An exception from a poll step is logged (its type only, once while it
+    repeats) and the poll goes on: it still notices a stop cleared elsewhere."""
+    from loguru import logger
+
+    from tldw_chatbook import emergency_stop
+
+    monkeypatch.setattr(emergency_stop_hold, "HELD_POLL_SECONDS", 0.02)
+    path = emergency_stop.default_emergency_stop_path()
+    set_emergency_stop(path, reason="held here")
+    screen = _Screen()
+    resumed = _resume_spies(screen)
+    original = emergency_stop_hold.refresh
+    calls: list[int] = []
+
+    async def failing_once(target):
+        calls.append(1)
+        if len(calls) <= 3:
+            raise RuntimeError("private detail /Users/someone/data")
+        return await original(target)
+
+    monkeypatch.setattr(emergency_stop_hold, "refresh", failing_once)
+    lines: list[str] = []
+    sink = logger.add(lambda message: lines.append(str(message)), level="DEBUG")
+    try:
+        emergency_stop_hold.note_state(screen, path, read_emergency_stop(path))
+        assert await _until(lambda: len(calls) >= 4), "the poll died"
+        emergency_stop.clear_emergency_stop(path)
+        assert await _until(lambda: resumed == ["queue", "wake"]), resumed
+    finally:
+        logger.remove(sink)
+
+    failed = [line for line in lines if "emergency-stop poll" in line]
+    assert len(failed) == 1 and "RuntimeError" in failed[0]
+    assert "private detail" not in failed[0]

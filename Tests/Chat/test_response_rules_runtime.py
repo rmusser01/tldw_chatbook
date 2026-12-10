@@ -958,3 +958,135 @@ async def test_committed_rule_reports_existing_maintenance_repair_refusal(native
     assert result.reason == "initial_repair_unavailable"
     assert gateway.payloads == []
     assert rules.state(session.id).phase == "idle"
+
+
+def activate_semantic_and_deterministic(native):
+    """One deterministic (literal) rule and one semantic (judged) rule."""
+    from Tests.Chat.test_response_rules_semantic import semantic
+
+    _runtime, rules, chats, session, _gateway, _controller = native
+    answer = seed(native)
+    origin = source(
+        profile_id=rules.profile_id,
+        session_id=session.id,
+        conversation_id=session.persisted_conversation_id,
+        message_id=answer.persisted_message_id,
+        branch_id=answer.id,
+        message_version=chats.response_rule_source_version(answer.id),
+    )
+    scope = rules.scopes(session.id)[0]
+    literal = learning(origin)
+    rules.store.activate(
+        literal.rule, literal.validation, scope, expected_binding_revision=0
+    )
+    judged = replace(semantic(rule_id="judged"), origin=origin)
+    validation = replace(
+        literal.validation,
+        candidate_digest=judged.candidate.candidate_digest(),
+        detector_digest=judged.candidate.detector_digest(),
+        case_results=tuple(
+            replace(case, check=replace(case.check, rule_id=judged.rule_id))
+            for case in literal.validation.case_results
+        ),
+    )
+    rules.store.activate(judged, validation, scope, expected_binding_revision=0)
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+@pytest.mark.asyncio
+async def test_a_reply_finishing_during_the_emergency_stop_gets_no_judge_call(
+    native, stopped
+):
+    """TASK-33620.1.1 round 8: checking a finished reply against a semantic
+    rule is an automatic judge (model) call. A reply that finishes after the
+    stop is set gets none: its assessment is saved unverified, saying the stop
+    is why, while a deterministic rule is still checked (no model call)."""
+    from tldw_chatbook import emergency_stop
+
+    runtime, rules, _chats, session, gateway, _controller = native
+    activate_semantic_and_deterministic(native)
+    judge = gateway.complete_auxiliary
+    judge_calls: list[object] = []
+
+    async def counted(request_, **kwargs):
+        judge_calls.append(request_)
+        return await judge(request_, **kwargs)
+
+    gateway.complete_auxiliary = counted
+    gateway.reply = "Evidence: this is a scripted result"
+    stop = emergency_stop.default_emergency_stop_path()
+    if stopped:
+        gateway.on_stream = lambda: emergency_stop.set_emergency_stop(
+            stop, reason="set while the reply streams"
+        )
+
+    result = await runtime.wait_for_turn(runtime.accept_turn(request(native)))
+
+    assert result.accepted
+    assessment = rules.state(session.id).assessment
+    checks = {check.rule_id: check for check in assessment.checks}
+    assert checks["rule"].verdict == "pass"  # the deterministic rule ran
+    if not stopped:
+        # Control: without the stop the semantic rule is judged by the model.
+        assert len(judge_calls) == 1
+        return
+    assert judge_calls == [], "a judge call went out during the emergency stop"
+    assert assessment.outcome == "couldnt_verify"
+    assert checks["judged"].reason == "emergency_stop"
+    import json
+
+    row = (
+        rules.store.repository.db.get_connection()
+        .execute(
+            "SELECT assessment_json FROM console_response_rule_assessments"
+            " WHERE assessment_id = ?",
+            (assessment.assessment_id,),
+        )
+        .fetchone()
+    )
+    assert row is not None, "the unverified assessment was not saved"
+    saved = {check["rule_id"]: check for check in json.loads(row[0])["checks"]}
+    assert saved["judged"]["reason"] == "emergency_stop"
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_during_the_stop_read_does_not_leave_checking_shown(
+    native, monkeypatch
+):
+    """TASK-33620.1.1: the stop is read before the check is shown, so a
+    cancellation that lands during that read (a session or profile teardown)
+    cannot leave the chip on "Checking rules"."""
+    from tldw_chatbook.Chat import console_automatic_submission
+
+    runtime, rules, _chats, session, gateway, _controller = native
+    activate_semantic_and_deterministic(native)
+    gateway.reply = "Evidence: this is a scripted result"
+    entered = asyncio.Event()
+
+    async def stop_read_that_never_returns():
+        import inspect
+
+        # Only the rule check's read hangs; every other reader (the send's own
+        # gate, the queue) sees no stop.
+        if not any(
+            frame.filename.endswith("response_rules/runtime.py")
+            for frame in inspect.stack()
+        ):
+            return None
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(
+        console_automatic_submission,
+        "emergency_stop_turn_refusal",
+        stop_read_that_never_returns,
+    )
+    turn = runtime.accept_turn(request(native))
+    async with asyncio.timeout(15):
+        await entered.wait()
+    # The owned check task is what a Stop or a teardown cancels.
+    rules._tasks[session.id].cancel()
+    async with asyncio.timeout(15):
+        await runtime.wait_for_turn(turn)
+
+    assert rules.state(session.id).phase != "checking"

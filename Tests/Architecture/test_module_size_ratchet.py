@@ -494,7 +494,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-06, TASK-33621.235 (growth only, rebased onto TASK-43755):
     # 29130 -> 29141 (+11), exact. The plain path's catch-all keeps a recovery
     # Retry's card before provider entry.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29141,
+    # 2026-12-07, TASK-33620.1.1 (PR #3820 emergency stop holds automatic turns,
+    # compaction, summaries, and rule judging + wake/goal preparation cleanup):
+    # 29141 -> 29246 (+105), exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29246,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1467,7 +1470,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-05, dev ratchet catch-up (PR #3973, rebased onto dev
     # 93a831b28e): 7,751 -> 7,753, dev's exact measurement.
     # 2026-12-07, PR #3919 (agent runtime ownership): 7753 -> 7783.
-    "tldw_chatbook/Agents/agent_service.py": 7783,
+    # 2026-12-08, TASK-33620.1.1 (PR #3820): 7,783 -> 7,777 (-6), exact.
+    "tldw_chatbook/Agents/agent_service.py": 7777,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
     # TASK-36513, 2026-11-03 (size waiver per the burn-down brief: re-pin at

@@ -479,7 +479,7 @@ class HookEngine:
             state = emergency_stop.stop_state_unavailable()
         if not state.active:
             return None
-        return state.reason == emergency_stop.STATE_UNAVAILABLE_REASON
+        return state.unavailable
 
     async def _authority_status(self, handler, event, stage) -> tuple[bool, str | None]:
         try:

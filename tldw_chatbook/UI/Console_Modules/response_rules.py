@@ -59,6 +59,18 @@ def rule_status(state: RuleRuntimeState) -> str:
     if state.reason == "rules_unavailable":
         return reason_copy(state.reason)
     if state.assessment is not None:
+        from tldw_chatbook.Chat.response_rules.evaluator import (
+            EMERGENCY_STOP_UNVERIFIED_REASON,
+        )
+
+        # TASK-33620.1.1: a semantic rule the emergency stop left unjudged
+        # names the stop rather than the generic unavailable copy.
+        stopped = any(
+            c.reason == EMERGENCY_STOP_UNVERIFIED_REASON
+            for c in state.assessment.checks
+        )
+        if stopped and state.assessment.outcome == "couldnt_verify":
+            return "Couldn't verify: the emergency stop was on"
         text = {
             "pass": "Passed active rules",
             "violation": "Rule violation",
@@ -69,7 +81,11 @@ def rule_status(state: RuleRuntimeState) -> str:
             c.verdict == "couldnt_verify" or c.applicability == "unknown"
             for c in state.assessment.checks
         ):
-            text += " · some checks unavailable"
+            text += (
+                " · some checks not run: the emergency stop was on"
+                if stopped
+                else " · some checks unavailable"
+            )
         return text
     if state.learning is not None:
         return (

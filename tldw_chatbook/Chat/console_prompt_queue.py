@@ -73,6 +73,9 @@ class PromptQueuePauseReason(str, Enum):
     STOPPED = "stopped"
     CONTEXT_CHANGED = "context_changed"
     DISPATCH_REFUSED = "dispatch_refused"
+    #: TASK-33620.1.1: the emergency stop holds the queue; it drains again
+    #: after the stop is cleared.
+    EMERGENCY_STOP = "emergency_stop"
 
 
 class PromptQueueReservation(str, Enum):
@@ -1404,6 +1407,40 @@ class ConsolePromptQueueRegistry:
         state.expected_context_epoch = context_epoch
         self._bump(state)
         return self._result(QueueMutationStatus.APPLIED, session_id, state=state)
+
+    def adopt_held_context_baseline(
+        self,
+        session_id: str,
+        *,
+        context_epoch: int,
+        expected_revision: int,
+    ) -> PromptQueueMutationResult:
+        """Adopt the epoch a stop-refused claim's own echo removal produced.
+
+        TASK-33620.1.21: only a chain the emergency stop paused, with nothing
+        claimed; the coordinator checks the epoch transition is exactly that
+        removal's.
+        """
+        context_epoch = self._context_epoch(context_epoch)
+        with self._lock:
+            session_id, state, refusal = self._check(session_id, expected_revision)
+            if refusal is not None:
+                return refusal
+            assert state is not None
+            if (
+                state.mode is not PromptQueueMode.PAUSED
+                or state.pause_reason is not PromptQueuePauseReason.EMERGENCY_STOP
+                or state.claimed is not None
+                or state.total_count == 0
+            ):
+                return self._result(QueueMutationStatus.INVALID, session_id, state=state)
+            if state.expected_context_epoch == context_epoch:
+                return self._result(
+                    QueueMutationStatus.UNCHANGED, session_id, state=state
+                )
+            state.expected_context_epoch = context_epoch
+            self._bump(state)
+            return self._result(QueueMutationStatus.APPLIED, session_id, state=state)
 
     def finalize_empty_chain(
         self,

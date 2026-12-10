@@ -36,6 +36,23 @@ if TYPE_CHECKING:
 
 _check_remaining_unused = require_remaining_unused
 
+#: TASK-33620.1.1: the reason a workflow paused by the emergency stop records.
+EMERGENCY_STOP_PAUSE_REASON = "emergency_stop"
+
+
+async def refuse_during_emergency_stop() -> None:
+    """Refuse new workflow model work while the emergency stop holds."""
+    from .console_automatic_submission import refuse_during_emergency_stop as refuse
+
+    await refuse()
+
+
+async def _emergency_stop_holds() -> bool:
+    from .console_automatic_submission import emergency_stop_turn_refusal
+
+    return await emergency_stop_turn_refusal() is not None
+
+
 @contextmanager
 def _remaining_storage_return(databases):
     """Observe these original worker handles before and after every native scope."""
@@ -601,6 +618,10 @@ class _WorkflowRun:
     preparation_returns: list = field(default_factory=list)
     waves: list = field(default_factory=list)
     accounting_error: object = None
+    #: TASK-33620.1.1: the emergency-stop pause's next retry delay and the
+    #: failure it last warned about (0.0 / None while nothing is failing).
+    emergency_pause_delay: float = 0.0
+    emergency_pause_failure: str | None = None
 
 
 @dataclass(eq=False)
@@ -1417,6 +1438,8 @@ class ConsoleWorkflowCoordinator:
             and WorkflowSetup.model_validate_json(request.canonical_json()) != request
         ):
             raise ValueError("invalid_workflow_setup")
+        # TASK-33620.1.1: planning is a model call; none starts during the stop.
+        await refuse_during_emergency_stop()
 
         async def accept():
             import asyncio
@@ -1637,6 +1660,10 @@ class ConsoleWorkflowCoordinator:
 
         if type(decision) is not WorkflowDecision:
             raise TypeError("WorkflowDecision required")
+        # TASK-33620.1.1: an approved phase launches model work; none starts
+        # during the stop (accepting a finished result's quality does not).
+        if decision.action != "complete":
+            await refuse_during_emergency_stop()
 
         async def accept():
             import asyncio
@@ -2169,6 +2196,11 @@ class ConsoleWorkflowCoordinator:
                             continue
                         await run.wake.wait()
                         continue
+                    # TASK-33620.1.1: no wave launches during the emergency
+                    # stop; the workflow pauses (the ordinary Pause, with the
+                    # stop's reason) and resumes like any paused workflow.
+                    if await self._hold_for_emergency_stop(run):
+                        continue
                     await self._accounting(run, "resume")
                     wave = await run_workflow_wave(
                         run.phase, selected, _retain_waits=True
@@ -2268,6 +2300,75 @@ class ConsoleWorkflowCoordinator:
             await self._publish(run.workflow_id)
         if cancellation is not None:
             raise cancellation
+
+    #: TASK-33620.1.1: a stop pause that cannot apply is retried after this
+    #: delay, doubling up to the cap.
+    EMERGENCY_PAUSE_FIRST_DELAY = 1.0
+    EMERGENCY_PAUSE_MAX_DELAY = 30.0
+
+    async def _hold_for_emergency_stop(self, run) -> bool:
+        """Whether the stop holds this wave (TASK-33620.1.1).
+
+        Held: pause the workflow and report True. Clear: reset the pause
+        backoff, so a later stop starts from the first delay and warns again.
+        """
+        if await _emergency_stop_holds():
+            await self._pause_for_emergency_stop(run)
+            return True
+        self._reset_emergency_pause(run)
+        return False
+
+    async def _pause_for_emergency_stop(self, run):
+        """Pause a running workflow before its next wave (TASK-33620.1.1).
+
+        The ordinary Pause, recorded with the reason ``emergency_stop``: work
+        already committed returns, nothing new launches. A control already in
+        flight (the user's own Pause or Stop) decides instead; a pause that
+        cannot apply is retried with a capped backoff, warning once when the
+        failure starts or changes.
+        """
+        from loguru import logger
+
+        try:
+            snapshot = await self.service.call(self.service.get, run.workflow_id)
+            await self._control(
+                run.workflow_id,
+                snapshot.control_revision,
+                "pause",
+                reason=EMERGENCY_STOP_PAUSE_REASON,
+            )
+        except Exception as error:  # noqa: BLE001 -- the control in flight decides
+            failure = type(error).__name__
+            if failure != run.emergency_pause_failure:
+                logger.warning(
+                    "workflow pause for the emergency stop did not apply "
+                    "(error_type={}); retrying with backoff",
+                    failure,
+                )
+                run.emergency_pause_failure = failure
+            delay = run.emergency_pause_delay or self.EMERGENCY_PAUSE_FIRST_DELAY
+            run.emergency_pause_delay = min(delay * 2, self.EMERGENCY_PAUSE_MAX_DELAY)
+            await self._wait_for_control(run, delay)
+            return
+        self._reset_emergency_pause(run)
+
+    @staticmethod
+    def _reset_emergency_pause(run):
+        run.emergency_pause_delay = 0.0
+        run.emergency_pause_failure = None
+
+    @staticmethod
+    async def _wait_for_control(run, delay):
+        """Wait up to ``delay`` seconds, or until a control wakes the driver."""
+        import asyncio
+
+        if run.wake is None:
+            await asyncio.sleep(delay)
+            return
+        try:
+            await asyncio.wait_for(run.wake.wait(), delay)
+        except TimeoutError:
+            pass
 
     def _release(self, run, binding, publication):
         _execution_release_source(self, binding)
@@ -2454,7 +2555,9 @@ class ConsoleWorkflowCoordinator:
             raise refusal
         return returned[0]
 
-    async def _control(self, workflow_id, expected_control_revision, action):
+    async def _control(
+        self, workflow_id, expected_control_revision, action, *, reason="user_request"
+    ):
         from uuid import uuid4
 
         from tldw_chatbook.Agents.workflow_models import WorkflowDecision
@@ -2497,7 +2600,7 @@ class ConsoleWorkflowCoordinator:
                         phase_id=run.phase.attempt.phase_id,
                         control_revision=expected_control_revision,
                         action=action,
-                        reason="user_request",
+                        reason=reason,
                     )
                     await self._native_control(
                         run, action, decision, expected_control_revision
@@ -2650,6 +2753,10 @@ class ConsoleWorkflowCoordinator:
         from tldw_chatbook.Agents.workflow_models import WorkflowPhaseAttempt
 
         from .console_workflow_preparation import prepare_workflow_planning
+
+        # TASK-33620.1.1: a repair is planned by a model call; none starts
+        # during the stop.
+        await refuse_during_emergency_stop()
 
         async def revise():
             import asyncio
