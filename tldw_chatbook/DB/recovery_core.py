@@ -74,29 +74,9 @@ class _CoreAdapter:
                         owner for owner in dependent_owners if owner not in absent
                     )
         elif self.owner_id == "db.library_collections" and status == "included":
-            from .private_sqlite import connect_private_sqlite
-
-            if not self.validate(path):
-                with closing(
-                    connect_private_sqlite(self.backup_owner_id, path, read_only=True)
-                ) as connection:
-                    kinds = {
-                        row[0].lower()
-                        for row in connection.execute(
-                            "SELECT DISTINCT source_type FROM library_collection_items"
-                        )
-                    }
-                    targets = {
-                        "media": "db.media.primary",
-                        "note": "db.chachanotes.primary",
-                        "conversation": "db.chachanotes.primary",
-                        "prompt": "db.prompts.primary",
-                        "skill": "skills",
-                    }
-                    required = {targets[kind] for kind in kinds if kind in targets}
-                    dependent_owners = tuple(
-                        owner for owner in dependent_owners if owner in required
-                    )
+            # Both legacy and editable memberships survive without their targets.
+            # Restoring this owner copies the references and never activates them.
+            dependent_owners = ()
         elif self.owner_id == "db.library_ingest_jobs" and status == "included":
             from .private_sqlite import connect_private_sqlite
 
@@ -306,6 +286,12 @@ class _CoreAdapter:
                     payload_issues = _canvas_payload_issues(connection, restrictions)
                     if payload_issues:
                         return payload_issues
+                    if self.owner_id == "db.library_collections" and versions[0] == 8:
+                        from .personal_collection_recovery import personal_collection_issues
+
+                        issues = personal_collection_issues(connection, restrictions.expired)
+                        if issues:
+                            return issues
                     if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                         return ("invalid_sqlite_integrity",)
                     return ()
@@ -384,9 +370,8 @@ class _CoreAdapter:
                         "SELECT source_type,source_id FROM library_collection_items"
                     ):
                         target = targets.get(kind.lower())
-                        if target is None:
-                            return ("unsupported_domain_reference",)
-                        references.append((*target, identity))
+                        if target is not None:
+                            references.append((*target, identity))
                 elif self.owner_id == "db.chachanotes.primary":
                     # No normal constructor, filesystem probing from DB text, or
                     # invented owner/tombstone authority is involved in this check.
@@ -442,6 +427,8 @@ class _CoreAdapter:
                         target = candidate
                     else:
                         if key not in item.dependencies or key not in candidates:
+                            if self.owner_id == "db.library_collections":
+                                continue
                             return ("dependency_unavailable",)
                         target = candidates[key]
                     if owner not in peers:
@@ -466,7 +453,7 @@ class _CoreAdapter:
                     ):
                         return ("unsupported_domain_reference",)
                     query = f"SELECT 1 FROM {escape_identifier(table)} WHERE {escape_identifier(column)}=?"
-                    if peer.execute(query, (identity,)).fetchone() is None:
+                    if peer.execute(query, (identity,)).fetchone() is None and self.owner_id != "db.library_collections":
                         return ("invalid_domain_reference",)
                 return ()
         except (OSError, ValueError, sqlite3.Error):
@@ -521,6 +508,8 @@ class _CoreAdapter:
             COLLECTIONS_V6_SCHEMAS,
             COLLECTIONS_V6_TO_V7_SQL,
             COLLECTIONS_V7_SCHEMAS,
+            COLLECTIONS_V7_TO_V8_SQL,
+            COLLECTIONS_V8_SCHEMAS,
             CORE_SCHEMAS,
             INGEST_JOBS_V7_TO_V8_SQL,
             INGEST_JOBS_V8_TABLE_SQL,
@@ -603,8 +592,9 @@ class _CoreAdapter:
             versions = (10, 9)
             migrations = ((9, 10, MEDIA_FILES_V9_TO_V10_SQL),)
         elif self.owner_id == "db.library_collections":
-            versions = (7, 6, 5, 4)
-            schemas = tuple((7, schema) for schema in COLLECTIONS_V7_SCHEMAS)
+            versions = (8, 7, 6, 5, 4)
+            schemas = tuple((8, schema) for schema in COLLECTIONS_V8_SCHEMAS)
+            schemas += tuple((7, schema) for schema in COLLECTIONS_V7_SCHEMAS)
             schemas += tuple((6, schema) for schema in COLLECTIONS_V6_SCHEMAS)
             schemas += tuple((5, schema) for schema in COLLECTIONS_V5_SCHEMAS)
             schemas += ((4, COLLECTIONS_V4_SCHEMA),)
@@ -612,6 +602,7 @@ class _CoreAdapter:
                 (4, 5, COLLECTIONS_V4_TO_V5_SQL),
                 (5, 6, COLLECTIONS_V5_TO_V6_SQL),
                 (6, 7, COLLECTIONS_V6_TO_V7_SQL),
+                (7, 8, COLLECTIONS_V7_TO_V8_SQL),
             )
         elif self.owner_id == "db.prompts.primary":
             schemas += ((4, PROMPTS_V4_SCHEMA), (5, PROMPTS_V5_SCHEMA))

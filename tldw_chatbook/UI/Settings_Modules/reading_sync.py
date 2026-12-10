@@ -1,4 +1,4 @@
-"""Confirmation and content-free results for Settings' Reading List action."""
+"""Settings confirmation, conflict review and results for the Collections library."""
 
 from __future__ import annotations
 
@@ -49,6 +49,10 @@ def _worker_connections(screen, *, content=False):
 def _capture(screen, purpose="bookmarks"):
     with _worker_connections(screen):
         control = screen.app_instance.reading_bookmark_sync
+        if purpose in ("personal-collections", "personal-collections-review"):
+            return control.capture_personal_collections(
+                review=purpose == "personal-collections-review"
+            )
         return (
             control.capture()
             if purpose == "bookmarks"
@@ -70,39 +74,46 @@ def _run(screen, action, decision=None):
 
 async def open_reading_dialog(screen, purpose="bookmarks"):
     """Take the account and library snapshot before showing the confirmation."""
+    personal = purpose in ("personal-collections", "personal-collections-review")
+    subject = "personal collection" if personal else "Reading List"
     try:
         if getattr(screen.app_instance, "collections_capture_repository", None) is None:
             screen.app_instance.ensure_collections_capture_services()
         action = await asyncio.to_thread(_capture, screen, purpose)
-        if purpose == "review":
+        if purpose in ("review", "personal-collections-review"):
             rows = await asyncio.to_thread(_run, screen, action)
             if screen.is_mounted:
-                await _review_dialog(screen, action, rows)
+                await _review_dialog(screen, action, rows, subject=subject)
             return
     except ReadingUnavailable as exc:
         screen.app.notify(str(exc), severity="warning")
         return
     except Exception:
         screen.app.notify(
-            "Reading List sync could not open the local library or enrollment.",
+            "Sync could not open the local library or enrollment.",
             severity="warning",
         )
         return
     if not screen.is_mounted:
         return
     content = purpose == "content"
-    enable = not action.selected if content else action.selected is None
-    what = "Reading List content" if content else "Reading List bookmarks"
+    enable = not action.selected if content or personal else action.selected is None
+    what = {
+        "personal-collections": "personal collections",
+        "content": "Reading List content",
+        "bookmarks": "Reading List bookmarks",
+    }[purpose]
     label = f"Enable {what}" if enable else f"Sync {what}"
     home = escape(action.server)
-    message = (
-        f"Link this local Reading List to your personal library on {home}? "
-        "Manual sync will share URLs, titles, summaries, bookmark notes, status, favorites, tags and dates. "
-        "Transfer starts when you next choose Sync Reading List bookmarks."
-        if enable
-        else f"Exchange bookmarks with {home} now? Both libraries can receive new bookmarks and edits."
-    )
-    if content:
+    if personal:
+        message = (
+            f"Share collection names, descriptions and ordered member references with {home}? "
+            "Transfer starts when you next choose Sync personal collections."
+            if enable
+            else f"Exchange editable personal collections with {home} now? "
+            "You can review any collections edited independently in both libraries."
+        )
+    elif content:
         if enable:
             message = (
                 f"Share highlights and their annotations, linked Notes and Media references, saved searches, "
@@ -114,6 +125,14 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
                 f"Exchange bookmarks, annotations, links, saved searches and kept files with {home} now? "
                 "Independent edits will be available in Review Reading List changes."
             )
+    else:
+        message = (
+            f"Link this local Reading List to your personal library on {home}? "
+            "Manual sync will share URLs, titles, summaries, bookmark notes, status, favorites, tags and dates. "
+            "Transfer starts when you next choose Sync Reading List bookmarks."
+            if enable
+            else f"Exchange bookmarks with {home} now? Both libraries can receive new bookmarks and edits."
+        )
 
     async def confirm():
         screen._run_reading_bookmarks(action)
@@ -129,15 +148,15 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     )
 
 
-async def _review_dialog(screen, action, rows):
+async def _review_dialog(screen, action, rows, *, subject="Reading List"):
     from ..Workflows_Modules.library import ChoiceModal
 
     if not rows:
-        screen.app.notify("There are no Reading List changes to review.")
+        screen.app.notify(f"There are no {subject} changes to review.")
         return
     options = []
     for index, row in enumerate(rows):
-        record = row.get("record") or {}
+        record = row.get("record") or row.get("local") or {}
         label = (
             record.get("name")
             or record.get("title")
@@ -147,32 +166,38 @@ async def _review_dialog(screen, action, rows):
         reason = row["reason"].replace("_", " ")
         options.append(
             (
-                f"{record.get('kind', 'bookmark')} · {str(label)[:80]} · {reason}",
+                f"{record.get('kind', 'collection' if subject == 'personal collection' else 'bookmark')} · {str(label)[:80]} · {reason}",
                 str(index),
             )
         )
     picked = await screen.app.push_screen_wait(
-        ChoiceModal("Review Reading List changes", tuple(options))
+        ChoiceModal(f"Review {subject} changes", tuple(options))
     )
     if picked is None:
         return
     row = rows[int(picked)]
     actionable = row.get("actionable", True)
-    detail = "\n\n".join(
-        heading + "\n" + json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2)
-        for heading, value in (
-            ("Chatbook", row.get("local")),
-            ("Home", row.get("record")),
-        )
+
+    def shown(value):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2)
+
+    missing = row["reason"] == "missing_from_home"
+    home_detail = (
+        "This collection is missing from the home."
+        if missing
+        else shown(row.get("record"))
     )
+    detail = f"Chatbook\n{shown(row.get('local'))}\n\nHome\n{home_detail}"
     choices = (
         (("Keep Chatbook version", "local"), ("Use home version", "home"))
         if actionable
         else (("Close", "close"),)
     )
+    if missing and actionable:
+        choices = (("Restore Chatbook copy on home", "local"), ("Close", "close"))
     chosen = await screen.app.push_screen_wait(
         ChoiceModal(
-            "Compare Reading List versions", choices, detail=detail, scroll_detail=True
+            f"Compare {subject} versions", choices, detail=detail, scroll_detail=True
         )
     )
     if chosen in ("local", "home"):
@@ -186,7 +211,7 @@ async def run_reading_action(screen, action, decision=None):
         screen.app.notify(str(exc), severity="warning")
     except Exception:
         screen.app.notify(
-            "Reading List sync stopped. Check the home connection and enrollment, then retry.",
+            "Sync stopped. Check the home connection and enrollment, then retry.",
             severity="warning",
         )
     else:

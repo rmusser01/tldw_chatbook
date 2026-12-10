@@ -1133,7 +1133,7 @@ class _Restrictions:
                         or action == sqlite3.SQLITE_CREATE_INDEX and second == table
                         and (
                             first == f"sqlite_autoindex_{table}_1"
-                            or table in {"reading_bookmark_records", "reading_content_records"}
+                            or table in {"reading_bookmark_records", "reading_content_records", "personal_collection_imports"}
                             and first == f"sqlite_autoindex_{table}_2"
                         )
                         or action == sqlite3.SQLITE_INSERT and first == "sqlite_master"
@@ -1786,6 +1786,12 @@ def _check(connection, owner, policy, restrictions):
         payload_issues = _canvas_payload_issues(connection, restrictions)
         if payload_issues:
             return payload_issues, None
+        if owner.owner_id == "db.library_collections" and version == 8:
+            from tldw_chatbook.DB.personal_collection_recovery import personal_collection_issues
+
+            issues = personal_collection_issues(connection, restrictions.expired)
+            if issues:
+                return issues, None
         if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
             return ("invalid_sqlite_integrity",), None
         if owner.owner_id == "db.subscriptions" and any(
@@ -2185,8 +2191,12 @@ def _validate_candidate(
                                         raise InterruptedError
                                     if (
                                         installed.owner_id == "db.library_collections"
-                                        and (version, expected) in {(5, 6), (6, 7)}
-                                        and statement.startswith(("CREATE TABLE reading_bookmark_", "CREATE TABLE reading_content_"))
+                                        and (
+                                            (version, expected) in {(5, 6), (6, 7)}
+                                            and statement.startswith(("CREATE TABLE reading_bookmark_", "CREATE TABLE reading_content_"))
+                                            or (version, expected) == (7, 8)
+                                            and statement.startswith("CREATE TABLE personal_collection_")
+                                        )
                                     ):
                                         # Only this installed table and its own implicit indexes.
                                         restrictions.bookmark_table = statement.split()[2]

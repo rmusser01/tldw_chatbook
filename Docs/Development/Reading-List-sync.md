@@ -81,7 +81,7 @@ The following example payloads use aliases for mapped portable references. The e
 
 Chatbook’s **Library → Collections → Legacy Collections data → Export complete JSON** produces `tldw-chatbook-legacy-collections`, version 1. One read transaction exports all parent and membership rows. Parents preserve ID, name, description and creation/update/deletion dates. Members preserve ID, parent ID, source type and ID, title and creation time. The archive orders parents by ID and children by parent and membership ID. The reader can reconstruct its display order from creation time and membership ID. The native schema has no editable position field.
 
-The qualification fixture includes a soft-deleted collection, absent Media and Note targets, and an unknown source type. Keep those rows and their stored order recoverable. Importing an archive as bookmarks would discard the container identity and relationships. [Native archive fixture](../../Tests/Sync_Interop/fixtures/legacy_collections_export_v1.json)
+The qualification fixture includes a soft-deleted collection, absent Media and Note targets, and an unknown source type. The personal collections editor can copy these folders and memberships into editable collections after review. The original rows and complete export remain available. Personal collections sync has its own device selection. [Personal collections guide](Personal-collections-sync.md) · [Native archive fixture](../../Tests/Sync_Interop/fixtures/legacy_collections_export_v1.json)
 
 ## Verification and remaining delivery
 

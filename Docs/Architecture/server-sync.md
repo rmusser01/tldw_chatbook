@@ -69,6 +69,10 @@ ChaChaNotes stores committed local changes, incoming receipts and pending Undo c
 
 Settings binds bookmark sync to the local Collections store and an authenticated personal dataset. A second, per-device selection includes highlights, annotations, saved searches, scoped Note and Media references and explicitly kept archives. `Sync_Interop/reading_control.py` verifies those selections. `reading_exchange.py` transfers conditional writes and scans the home. The native Reading List owners commit the record and its receipt together. Review decisions check the observed local version and the current home head. [Reading List contract](../Development/Reading-List-sync.md)
 
+### Editable personal collections
+
+Settings enrolls named personal collections separately on each device. The native readers edit the same ordered documents used by the exchange. Both owners check the observed version before applying changes. A reviewed import in Library copies mixed v1 collections and preserves their original recovery data. [Personal collections guide](../Development/Personal-collections-sync.md)
+
 ### First link for populated Database Notes libraries
 
 `ServerSyncService.run_notes_first_link` takes the attached `NotesPublication` for the local product database. A caller can set `max_pages=1`, release its handles, then call the service again with the same enrollment. The result includes the current phase, initial server frontier, applied cursor and any reason the run is held. A private same-ID comparison is available through `review_notes_first_link_collision`. Pass the displayed review ID, frontier and choice to commit it. [Service](../../tldw_chatbook/Sync_Interop/server_sync_service.py) · [Companion examples](../../Tests/Sync_Interop/test_notes_first_link_run_companion.py)

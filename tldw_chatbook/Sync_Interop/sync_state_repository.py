@@ -2544,20 +2544,50 @@ class SyncStateRepository(BaseDB):
         selection: Mapping[str, Any],
         authorize: Callable[[], None],
     ) -> bool:
-        """Record bookmark consent only on the enrollment reviewed in Settings."""
+        """Record the existing bookmark-only selection on its reviewed enrollment."""
+        return self.select_collections_product(
+            feature="reading_bookmarks_v1",
+            server_profile_id=server_profile_id,
+            authenticated_principal_id=authenticated_principal_id,
+            workspace_scope=workspace_scope,
+            device_id=device_id,
+            dataset_id=dataset_id,
+            enrollment_revision=enrollment_revision,
+            selection=selection,
+            authorize=authorize,
+        )
+
+    def select_collections_product(
+        self,
+        *,
+        feature: str,
+        server_profile_id: str,
+        authenticated_principal_id: str,
+        workspace_scope: str | None,
+        device_id: str,
+        dataset_id: str,
+        enrollment_revision: str,
+        selection: Mapping[str, Any],
+        authorize: Callable[[], None],
+    ) -> bool:
+        """Record a single product selection on the enrollment reviewed in Settings."""
+        if feature not in ("reading_bookmarks_v1", "personal_collections_v1"):
+            raise ValueError("Unsupported Collections product selection")
+        path = "$." + feature
         with self.transaction() as conn:
             authorize()
             updated = conn.execute(
                 """UPDATE sync_profile_state SET dry_run_metadata =
-                       json_set(dry_run_metadata, '$.reading_bookmarks_v1', json(?))
+                       json_set(dry_run_metadata, ?, json(?))
                    WHERE source_authority='server' AND server_profile_id=?
                      AND authenticated_principal_id=? AND workspace_scope=?
                      AND device_id=? AND dataset_id=? AND updated_at=?
                      AND profile_mode='local_first_sync'
                      AND json_extract(dry_run_metadata,'$.enrollment_only')=1
                      AND json_extract(dry_run_metadata,'$.encryption_policy')='server_trusted_v1'
-                     AND json_type(dry_run_metadata,'$.reading_bookmarks_v1') IS NULL""",
+                     AND json_type(dry_run_metadata,?) IS NULL""",
                 (
+                    path,
                     _json_dumps(selection),
                     _scope_value(server_profile_id),
                     _scope_value(authenticated_principal_id),
@@ -2565,6 +2595,7 @@ class SyncStateRepository(BaseDB):
                     device_id,
                     dataset_id,
                     enrollment_revision,
+                    path,
                 ),
             ).rowcount
             authorize()

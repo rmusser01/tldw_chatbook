@@ -19104,6 +19104,9 @@ class SettingsScreen(BaseAppScreen):
                             yield Button("Reading List content…", id="settings-reading-content")
                         with Horizontal(classes="settings-action-row"):
                             yield Button("Review Reading List changes…", id="settings-reading-review")
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button("Personal collections…", id="settings-personal-collections")
+                            yield Button("Review personal collection changes…", id="settings-personal-collections-review")
             with Collapsible(
                 title="Advanced / Diagnostics",
                 collapsed=self._overview_sync_details_collapsed,
@@ -26921,9 +26924,11 @@ class SettingsScreen(BaseAppScreen):
     @on(Button.Pressed, "#settings-reading-bookmarks")
     @on(Button.Pressed, "#settings-reading-content")
     @on(Button.Pressed, "#settings-reading-review")
+    @on(Button.Pressed, "#settings-personal-collections")
+    @on(Button.Pressed, "#settings-personal-collections-review")
     def handle_reading_bookmarks(self, event: Button.Pressed) -> None:
         event.stop()
-        self._prepare_reading_bookmarks(event.button.id.removeprefix("settings-reading-"))
+        self._prepare_reading_bookmarks(event.button.id.removeprefix("settings-").removeprefix("reading-"))
 
     @work(exclusive=True, group="settings-reading-bookmark-dialog")
     async def _prepare_reading_bookmarks(self, purpose="bookmarks") -> None:
