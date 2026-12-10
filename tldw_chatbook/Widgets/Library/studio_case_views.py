@@ -78,7 +78,10 @@ class FamilyCaseDialog(StudioDialog):
                 self.feedback("Could not load this version’s family cases.")
             return
         if self.active():
-            self.query_one("#case", Select).set_options(
+            picker = self.query_one_optional("#case", Select)
+            if picker is None:
+                return
+            picker.set_options(
                 [
                     (
                         f"#{r['id']} · {r.get('name') or r.get('description') or 'Reviewed case'}",
@@ -127,14 +130,14 @@ class FamilyCaseDialog(StudioDialog):
                 evidence += f"\nExpected answer: {expected}"
         except Exception:
             if self.active(generation):
-                self.query_one("#evidence", Static).update(
-                    "Could not read this case’s reviewed evidence."
+                self.update_text(
+                    "#evidence", "Could not read this case’s reviewed evidence."
                 )
             return
         if self.active(generation):
-            self.query_one("#evidence", Static).update(evidence)
-            self.query_one("#rerun", Button).disabled = False
-            self.query_one("#browse-history", Button).disabled = False
+            self.update_text("#evidence", evidence)
+            self.query("#rerun").set(disabled=False)
+            self.query("#browse-history").set(disabled=False)
 
     @on(Button.Pressed, "#rerun")
     def rerun(self) -> None:
@@ -173,10 +176,10 @@ class FamilyCaseDialog(StudioDialog):
             if self.active(generation):
                 self.last_run = row["id"]
                 self.feedback(summary)
-                self.query_one("#run-history", Button).disabled = self.last_run is None
+                self.query("#run-history").set(disabled=self.last_run is None)
         finally:
             if self.active(generation):
-                self.query_one("#rerun", Button).disabled = False
+                self.query("#rerun").set(disabled=False)
 
     @on(Button.Pressed, "#browse-history")
     async def browse_history(self) -> None:
@@ -194,7 +197,10 @@ class FamilyCaseDialog(StudioDialog):
                 for r in rows
                 if r.get("test_case_id") == case_id
             ]
-            self.query_one("#prior-run", Select).set_options(options)
+            history = self.query_one_optional("#prior-run", Select)
+            if history is None:
+                return
+            history.set_options(options)
             if not options:
                 self.feedback("No saved runs for this case.")
 
@@ -227,4 +233,4 @@ class FamilyCaseDialog(StudioDialog):
         except Exception:
             text = "Could not open this saved run."
         if self.active(generation) and self.detail_run_id == run_id:
-            self.query_one("#run-detail", Static).update(text)
+            self.update_text("#run-detail", text)

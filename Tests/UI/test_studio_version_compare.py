@@ -645,3 +645,27 @@ async def test_clearing_report_selection_removes_prior_report():
         await pilot.pause()
         assert str(app.screen.query_one("#report", Static).content) == ""
         assert app.screen.query_one("#refresh-report", Button).disabled
+
+
+@pytest.mark.asyncio
+async def test_late_comparison_reply_survives_removed_result_control():
+    service = studio_service()
+    baseline = asyncio.get_running_loop().create_future()
+
+    async def execute(request):
+        if request["prompt_id"] == 18:
+            return await baseline
+        return {"output": "Candidate answer"}
+
+    service.execute_prompt.side_effect = execute
+    app = StudioApp(service)
+    async with app.run_test() as pilot:
+        await choose_versions(app, pilot)
+        app.screen.query_one("#compare", Button).press()
+        await pilot.pause()
+        await app.screen.query_one("#baseline-output", Static).remove()
+        baseline.set_result({"output": "Baseline answer"})
+        await pilot.pause()
+        app.screen.query_one("#save-candidate", Button).press()
+        await pilot.pause()
+        assert app.screen.query_one("#confirm-case", Button).is_attached
