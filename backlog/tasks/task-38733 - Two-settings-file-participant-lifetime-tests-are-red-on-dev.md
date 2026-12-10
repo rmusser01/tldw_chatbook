@@ -50,8 +50,16 @@ There are two separate causes. The second is a product defect, fixed in `raw_par
   - #2804 (2be30c2ca7, merged 9b66dfb8a5, 2026-09-23) moved `flush_file(fd)` inside the `try` that marks the state uncertain on any exception.
   - #2805 (5084abdef9 plus this test, merged as 50f6096db4, 2026-09-25) had moved `state.files.remove(text)` ahead of the barrier, so that a rejected writeback still retires the operation. Its pre-merge sync (e43e0ce7de) kept #2804's uncertain marking.
   - The test has been red since 50f6096db4.
-- Fix: `state.files.remove(text)` runs once the wrapper is provably closed, then `flush_file(fd)` runs outside the uncertain-marking `try`. A failed wrapper close still marks the state uncertain, and an unclosed wrapper still raises `raw_resources_not_retired`.
-- A rejected barrier raises before any publication: every `w` caller publishes with `replace` only after the `with` block, and the caller's cleanup removes the unpublished temporary. So it is not unresolved evidence. The verified descriptor still closes in the outer `finally`, and the operation retires. Append callers (prompt history) already mark their own append uncertainty.
+- Fix: `state.files.remove(text)` runs once the wrapper is provably closed, and only then does `flush_file(fd)` run. A failed wrapper close still marks the state uncertain, and an unclosed wrapper still raises `raw_resources_not_retired`.
+- A rejected barrier is handled by what was written.
+  - **The operation's own unpublished temporary** (`w` on a path in `state.created_files`): the operation retires. Every caller publishes that temporary with `replace` only after the `with` block, and its cleanup removes it on error, so it is not unresolved evidence.
+  - **An append, or an in-place `w` of the destination** (prompt history's append, the emoji picker's recents file): the bytes are already in the destination, so the barrier failure still marks the operation uncertain.
+  - The first version of this fix dropped that marking for every barrier failure. Review round 1 found that an append was then guarded only by prompt history's own `append_started` marking, and no test pinned it.
+  - `test_refused_append_barrier_holds_the_operation_uncertain` (`test_async_file_participant_lifetimes.py`) now pins the module's own guard. It runs in a child process because an uncertain operation is held for the life of the process.
+  - Evidence for it, with `run.sh ... -n 0` plus the writeback node:
+    - first fix, with prompt history's marking disabled: red (`AssertionError: append retired`);
+    - final fix, with that marking still disabled: 2 passed;
+    - final fix, with the marking restored: 2 passed.
 
 **Evidence.**
 - Red on dev 9fc2b5ae5b (`run.sh <base> pytest <both nodes> -n 0`): both failed as above.
@@ -62,4 +70,4 @@ There are two separate causes. The second is a product defect, fixed in `raw_par
 
 **Lane:** the file runs on no PR lane; this task's criteria do not ask for one.
 
-**Files:** `tldw_chatbook/Backup_Recovery/raw_participants.py`, `Tests/Backup_Recovery/test_settings_file_participant_lifetimes.py`.
+**Files:** `tldw_chatbook/Backup_Recovery/raw_participants.py`, `Tests/Backup_Recovery/test_settings_file_participant_lifetimes.py`, `Tests/Backup_Recovery/test_async_file_participant_lifetimes.py`.

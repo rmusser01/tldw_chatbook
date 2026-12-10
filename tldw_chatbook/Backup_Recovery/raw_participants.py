@@ -1325,12 +1325,17 @@ def file(operation, path, mode):
                 # DIRECTORY, so without this the entry was made durable
                 # while the blocks it points at were not -- the classic
                 # rename-without-fsync corruption, on the user's own MCP,
-                # chat-source and dictionary state. A rejected barrier raises
-                # before any publication and the caller's cleanup removes the
-                # unpublished temporary, so it is not unresolved evidence: the
-                # verified descriptor still closes in the outer finally and
-                # the operation retires (TASK-38733).
-                flush_file(fd)
+                # chat-source and dictionary state.
+                try:
+                    flush_file(fd)
+                except BaseException:
+                    # Only this operation's own unpublished temporary may
+                    # retire: every caller publishes it after the `with` and
+                    # removes it on error (TASK-38733). An append or in-place
+                    # rewrite has already changed the destination's bytes.
+                    if not (mode == "w" and path in state.created_files):
+                        state.uncertain = True
+                    raise
     finally:
         # closefd=False makes descriptor lifetime independent of wrapper GC.
         if native is not None and not native.closed:

@@ -492,6 +492,43 @@ sys.stdin.readline()
 """
 
 
+# An uncertain operation is held for the life of the process, so this runs in a
+# child: in-process it would leave `raw._states` non-empty for later tests.
+_REFUSED_APPEND_BARRIER_CHILD = r"""
+import asyncio, sys
+from pathlib import Path
+from tldw_chatbook.Backup_Recovery import bootstrap, raw_participants as raw
+from tldw_chatbook.Chat import prompt_history
+bootstrap.default_bootstrap_root = lambda: Path(sys.argv[1])
+from loguru import logger
+logger.remove()
+history = prompt_history.PromptHistory(prompt_history.default_prompt_history_path())
+def refuse(fd):
+    raise OSError('writeback failed')
+async def main():
+    assert await history.append('one') is True
+    raw.flush_file = refuse
+    assert await history.append('two') is False
+asyncio.run(main())
+assert any(state.uncertain for state in raw._states.values()), 'append retired'
+"""
+
+
+def test_refused_append_barrier_holds_the_operation_uncertain(local_root):
+    """An append's bytes are already in the live file when its barrier fails.
+
+    `raw.file` itself must hold such an operation uncertain: prompt history's
+    own `append_started` marking is a second guard, not the only one.
+    """
+    child = subprocess.run(
+        [sys.executable, "-c", _REFUSED_APPEND_BARRIER_CHILD, str(local_root)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert child.returncode == 0, child.stderr
+
+
 @pytest.mark.parametrize("failure", ["before", "after"])
 def test_history_uncertain_native_close_keeps_independent_exclusion(
     tmp_path, local_root, launch, failure
