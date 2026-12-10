@@ -17307,7 +17307,7 @@ class PersonasScreen(BaseAppScreen):
         A key reaches this handler before its own (non-priority) binding
         runs, so the press that sets the chip never clears it. A key a text
         field types never reaches the screen, so there the field's change
-        ends it (``on_input_changed``, ``_handle_search_changed``).
+        ends it (the change handlers; see ``_end_stray_save_chip``).
         """
         self._note_focus_intent()
         self._end_stray_save_chip()
