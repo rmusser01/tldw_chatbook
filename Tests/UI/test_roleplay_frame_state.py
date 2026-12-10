@@ -555,7 +555,8 @@ WHERE = {
         "personas-shell",
         "screen-content",
     ),
-    "nav bar": ("main-navigation",),
+    # The app's nav bar (MainNavigationBar has no id): outside the content.
+    "nav bar": ("nav-destination-strip",),
     "nowhere": (),
 }
 #: (the context, widget id, where, role) on the three-pane layout.
@@ -1384,8 +1385,10 @@ _CHAR_SHOWN = {_CHAR_SAVE: True}
 _PERSONA_SHOWN = {_PERSONA_SAVE: True}
 _CHAR_VIEW = WHERE["char editor"]
 _PERSONA_VIEW = WHERE["persona editor"]
+#: The visual identity browser's action row (``PersonasVisualIdentityPackWidget``).
+_VISUAL_ACTIONS = "personas-visual-identity-actions"
 #: (widget id, its ancestors, the shown Saves, what Ctrl+S does: the pressed
-#: id or the state chip).
+#: id or the state chip). Each case's focus role is in ``SAVE_ROLES``.
 SAVE_CASES = {
     "character field": (
         "personas-char-editor-name",
@@ -1402,7 +1405,7 @@ SAVE_CASES = {
     ),
     "character visual identity (R10)": (
         "personas-visual-identity-save",
-        ("personas-char-editor-visual-identity-host", *_CHAR_VIEW),
+        (_VISUAL_ACTIONS, "personas-char-editor-visual-identity-host", *_CHAR_VIEW),
         _CHAR_SHOWN,
         fs.SAVE_NOTHING_CHIP,
     ),
@@ -1425,9 +1428,15 @@ SAVE_CASES = {
         _PERSONA_SHOWN,
         _PERSONA_SAVE,
     ),
+    # The persona editor mounts the same browser as the character's, so its
+    # Save has the same id, under the persona's host.
     "persona shared visual identity": (
-        "personas-shared-visual-identity-save",
-        ("personas-editor-shared-visual-identity-host", *_PERSONA_VIEW),
+        "personas-visual-identity-save",
+        (
+            _VISUAL_ACTIONS,
+            "personas-editor-shared-visual-identity-host",
+            *_PERSONA_VIEW,
+        ),
         _PERSONA_SHOWN,
         fs.SAVE_NOTHING_CHIP,
     ),
@@ -1478,6 +1487,19 @@ SAVE_CASES = {
         fs.SAVE_NO_CHANGES_CHIP,
     ),
 }
+#: Each SAVE_CASES control's focus role, as ``_focus_role`` reads its widget:
+#: the name fields are Inputs, the Enabled switch a Switch, the visual pack's
+#: results an OptionList, the policy rules a ListView; the rest are Buttons.
+SAVE_ROLES = {
+    "character field": "text",
+    "persona field": "text",
+    "a Save whose container is hidden": "text",
+    "a disabled Save": "text",
+    "persona switch": "form",
+    "persona visual pack": "list",
+    "persona tool policy": "list",
+    "the items list while editing": "list",
+}
 
 
 @pytest.mark.parametrize("name", list(SAVE_CASES))
@@ -1486,9 +1508,9 @@ def test_editor_save_contexts_by_editors(name):
     that holds focus, from a field or a button of it; a self-saving section
     inside the view is elsewhere until B11 (R10, K22); elsewhere it presses
     nothing and names why. The footer shows ``ctrl+s save`` exactly where
-    it presses."""
+    it presses, the typing line of a field included."""
     widget_id, ancestors, shown, expected = SAVE_CASES[name]
-    focus = fs.FocusFacts(widget_id, ancestors, "button")
+    focus = fs.FocusFacts(widget_id, ancestors, SAVE_ROLES.get(name, "button"))
     editing = "persona" if _PERSONA_SAVE in shown else "character"
     state = fs.KeyState(editing=editing if shown else "", save_buttons=shown)
     target = fs.editor_save(focus, state)
@@ -1519,3 +1541,98 @@ def test_f1_says_where_ctrl_s_works():
         "ctrl+s saves the character or persona editor you are in; anywhere "
         "else it does nothing."
     ) in help_state.notes
+
+
+# ---- The fixtures above name only widgets the Roleplay screen builds ----
+
+#: The modules that build the Roleplay screen's widgets, its chrome included.
+#: ``roleplay_frame_state.py`` is left out: it names ids in its own tables, so
+#: a fixture could agree with a typo there.
+_ID_MODULES = (
+    "UI/Screens/personas_screen.py",
+    "UI/Navigation/base_app_screen.py",
+    "UI/Navigation/main_navigation.py",
+    "UI/Persona_Modules",
+    "Widgets/Persona_Widgets",
+)
+#: Textual's TabbedContent names each tab ``--content-tab-<its pane's id>``.
+_CONTENT_TAB = "--content-tab-"
+
+
+def _built_ids() -> tuple[set[str], set[str]]:
+    """The ids the Roleplay modules give widgets, and the literal heads of
+    the ids they build from an f-string (``f"personas-mode-{mode}"``)."""
+    package = ROOT / "tldw_chatbook"
+    paths = []
+    for name in _ID_MODULES:
+        path = package / name
+        paths += sorted(path.rglob("*.py")) if path.is_dir() else [path]
+    ids: set[str] = set()
+    heads: set[str] = set()
+    for path in paths:
+        if path == MODULE:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            value = None
+            if isinstance(node, ast.keyword) and node.arg in ("id", "button_id"):
+                value = node.value
+            elif (  # ``kwargs.setdefault("id", ...)`` in a widget's __init__
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "setdefault"
+                and [type(arg) for arg in node.args] == [ast.Constant, ast.Constant]
+                and node.args[0].value == "id"
+            ):
+                value = node.args[1]
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                ids.add(value.value)
+            elif isinstance(value, ast.JoinedStr) and value.values:
+                head = value.values[0]
+                if isinstance(head, ast.Constant) and head.value:
+                    heads.add(head.value)
+    return ids, heads
+
+
+def _fixture_ids() -> dict[str, set[str]]:
+    """Every widget id the fixtures above name, with where each comes from."""
+    named: dict[str, set[str]] = {}
+
+    def add(source: str, *widget_ids: str | None) -> None:
+        for widget_id in widget_ids:
+            if widget_id:
+                named.setdefault(widget_id, set()).add(source)
+
+    for where, ancestors in WHERE.items():
+        add(f"WHERE[{where!r}]", *ancestors)
+    for name, (_, widget_id, _, _) in CLASSIFIED.items():
+        add(f"CLASSIFIED[{name!r}]", widget_id)
+    for name, (widget_id, _) in _FIELDS.items():
+        add(f"_FIELDS[{name!r}]", widget_id)
+    for name, (widget_id, _, _) in _FOOTER_CONTROLS.items():
+        add(f"_FOOTER_CONTROLS[{name!r}]", widget_id)
+    for name, (_, _, expected) in ESCAPE_CASES.items():
+        add(f"ESCAPE_CASES[{name!r}]", expected[2] if expected else None)
+    for name, (widget_id, ancestors, shown, _) in SAVE_CASES.items():
+        add(f"SAVE_CASES[{name!r}]", widget_id, *ancestors, *shown)
+    return named
+
+
+def test_the_fixtures_name_only_ids_the_roleplay_screen_builds():
+    """A fixture that names an id no widget has pins the projection against a
+    layout that does not exist (the nav bar's ``main-navigation`` and a
+    ``personas-shared-visual-identity-save`` stood in for real ids): every
+    id the fixtures name is one the Roleplay modules give a widget."""
+    ids, heads = _built_ids()
+
+    def built(widget_id: str) -> bool:
+        if widget_id.startswith(_CONTENT_TAB):
+            return widget_id.removeprefix(_CONTENT_TAB) in ids
+        return widget_id in ids or any(map(widget_id.startswith, heads))
+
+    named = _fixture_ids()
+    assert len(named) > 60  # the sweep reads the fixtures, not nothing
+    assert {
+        widget_id: sorted(sources)
+        for widget_id, sources in named.items()
+        if not built(widget_id)
+    } == {}
