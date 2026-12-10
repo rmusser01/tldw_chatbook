@@ -48,14 +48,28 @@ class CredentialReviewRow:
 
 @dataclass(frozen=True)
 class CredentialReview:
-    """Review's findings; ``unavailable`` names why the pass could not run."""
+    """Review's findings; ``unavailable`` names why the pass could not run.
+
+    ``rows`` are listed for the user to acknowledge. ``settled`` holds the
+    codes of credentials a working keychain answered "nothing stored" for
+    (``credential_missing``): the safety copy still reports them, but they
+    provably hold no value, so Review acknowledges them itself instead of
+    listing them (review r2, vr2-N1).
+    """
 
     rows: tuple[CredentialReviewRow, ...]
     unavailable: str | None = None
+    settled: tuple[str, ...] = ()
 
     @property
     def codes(self) -> tuple[str, ...]:
+        """The codes listed for the user to acknowledge."""
         return tuple(row.code for row in self.rows)
+
+    @property
+    def found(self) -> tuple[str, ...]:
+        """Every code the safety copy will report: listed and settled."""
+        return (*self.codes, *self.settled)
 
 
 _PURPOSES = {
@@ -341,7 +355,13 @@ def review_rollback_credentials(
         if os.path.lexists(stage):
             shutil.rmtree(stage)
     rows = []
+    settled = []
     for code in dict.fromkeys(issues):
+        if code.startswith("credential_missing:"):
+            # A working keychain answered "nothing stored": there is no value
+            # to keep and nothing for the user to decide (review r2).
+            settled.append(code)
+            continue
         identity = code.split(":", 1)[1] if ":" in code else ""
         record = records.get(identity)
         if record is not None:
@@ -355,4 +375,4 @@ def review_rollback_credentials(
 
             label = owner_label(item.owner) if item is not None else "Saved settings"
         rows.append(CredentialReviewRow(code, label, _cause(code)))
-    return CredentialReview(tuple(rows))
+    return CredentialReview(tuple(rows), settled=tuple(settled))
