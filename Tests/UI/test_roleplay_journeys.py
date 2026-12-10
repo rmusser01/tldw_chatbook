@@ -373,17 +373,27 @@ async def test_arrival_never_swallows_the_next_nav_focus(volume_348):
 async def test_sixty_tabs_never_reach_a_navigation_button(size, volume_348):
     """AC#2: from arrival, 60 Tabs and then 60 Shift+Tabs stay inside the
     screen's content (on dev Tab walks out through the footer into the nav
-    bar)."""
+    bar). Each press moves focus, and each direction reaches every focusable
+    stop in the content: a Tab that does not move, or one that cycles only
+    part of the content, passed here before (TASK-33910.65)."""
     async with roleplay_full_app(
         size=size, entry="ctrl+4", character_db=volume_348
     ) as pilot:
         app = pilot.app
+        stops = {w for w in app.screen.focus_chain if _inside_screen_content(w)}
+        # 30 stops at both sizes today; past 60, 60 presses cannot reach them all.
+        assert 1 < len(stops) <= 60, len(stops)
         for key in ("tab", "shift+tab"):
+            reached = set()
             for step in range(60):
+                before = app.focused
                 await pilot.press(key)
                 focused = app.focused
                 assert not isinstance(focused, NavigationButton), (key, step, focused)
                 assert _inside_screen_content(focused), (key, step, focused)
+                assert focused is not before, (key, step, focused)
+                reached.add(focused)
+            assert reached == stops, (key, stops ^ reached)
 
 
 # ---- Frame slice B3: the Escape ladder never leaves the screen (spec 4.5, I3; AC#2) ----
