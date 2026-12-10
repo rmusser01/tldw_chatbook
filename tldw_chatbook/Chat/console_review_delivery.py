@@ -81,7 +81,6 @@ async def resolve_accepted_review_capacity(
 ):
     """Resolve only this accepted review target before capacity/schema freeze."""
     from tldw_chatbook.Agents.code_review_models import ReviewRefused
-    from tldw_chatbook.DB.base_db import run_owned_db_call_to_end
 
     receipt = authorization.review_boundary
     context = authorization.context
@@ -122,7 +121,11 @@ async def resolve_accepted_review_capacity(
 
     async def validate():
         validate_binding()
-        snapshot = await run_owned_db_call_to_end(context.ledger._db, validate_attempt)
+        snapshot = await controller._fleet_wake._agent_runs_call(
+            "review admission",
+            context.ledger._db,
+            validate_attempt,
+        )
         # Source/native guards use composition's off-loop owner; all locks
         # are released before the optional metadata await.
         await asyncio.to_thread(
@@ -160,6 +163,7 @@ async def admit_review_wake(
             authorization.conversation_id,
             authorization.work_chain_id,
             "review_preflight_cancelled",
+            path="review admission",
         )
         raise
     except Exception as exc:  # noqa: BLE001 - accepted work must fail closed
@@ -172,7 +176,10 @@ async def admit_review_wake(
         )
         controller.code_review.diagnostic = reason
         await controller._fleet_wake._pause(
-            authorization.conversation_id, authorization.work_chain_id, reason
+            authorization.conversation_id,
+            authorization.work_chain_id,
+            reason,
+            path="review admission",
         )
         return controller._block(
             session.id, f"Review continuation blocked: {reason}. Reports are saved."

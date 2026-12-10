@@ -542,6 +542,588 @@ async def test_dispose_retires_agent_runs_after_a_cancelled_deliverys_read_ends(
 
 @pytest.mark.asyncio
 @private_profile_test
+async def test_dispose_retires_agent_runs_after_a_cancelled_progress_intakes_read_ends(
+    tmp_path, request, monkeypatch
+):
+    """TASK-45341: disposal cancels a progress intake inside its AgentRuns read.
+
+    The intake's read is held on its worker thread. It is released only once
+    disposal's drain is waiting on the intake task and the intake has been
+    cancelled; otherwise only at the retirement fence, where the intake is then
+    still registered. So an intake that disposal neither cancels nor joins in
+    its drain makes it refuse the retirement, every run.
+    """
+    from tldw_chatbook.Agents.fleet_messages import MessageIdentity
+    from tldw_chatbook.Chat import console_activity_receipts
+
+    chacha, app, runs_db, store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    runtime = ConsoleRuntime(app, canvas_enabled_reader=lambda: False)
+    runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
+    runtime.set_chat_controller(controller)
+    runtime._agent_runs_db = runs_db
+    wake = controller.fleet_wake
+    ledger = runs_db.automatic_work
+    entered, release, returned = (threading.Event() for _ in range(3))
+    original_read = ledger.progress_source_conversation
+
+    def held_read(*args, **kwargs):
+        try:
+            with runs_db.connection():
+                entered.set()
+                assert release.wait(10), "the held AgentRuns read was not released"
+            return original_read(*args, **kwargs)
+        finally:
+            returned.set()
+
+    monkeypatch.setattr(ledger, "progress_source_conversation", held_read)
+    retire = console_activity_receipts.retire_agent_runs_db
+    read_running_at_retire = []
+
+    async def recording_retire(database):
+        read_running_at_retire.append(not returned.is_set())
+        try:
+            return await retire(database)
+        finally:
+            release.set()
+
+    monkeypatch.setattr(
+        console_activity_receipts, "retire_agent_runs_db", recording_retire
+    )
+    parent_id, run_id = _terminal_subagent_run(runs_db, session.id)
+    identity = MessageIdentity(
+        f"handle-{run_id}",
+        run_id,
+        parent_id,
+        runs_db.get_run(parent_id)["work_chain_id"],
+        "worker",
+    )
+    wake.on_progress_enqueued("progress-owner", "message-1", identity)
+    intake, helpers = None, []
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        (intake,) = (
+            task
+            for task in asyncio.all_tasks()
+            if getattr(task.get_coro(), "__name__", "") == "_intake_progress"
+        )
+
+        bounded_wait = runtime._bounded_wait
+
+        async def release_once_cancelled():
+            if await _settle(lambda: intake.cancelling() > 0):
+                release.set()
+
+        async def drain_then_release(tasks, *, timeout_seconds):
+            if intake in tasks and not helpers:
+                # The drain joins the intake: once it is cancelled, its read may end.
+                helpers.append(asyncio.create_task(release_once_cancelled()))
+            return await bounded_wait(tasks, timeout_seconds=timeout_seconds)
+
+        close_agent_runs = wake.close_agent_runs
+
+        def close_then_release():
+            close_agent_runs()
+            release.set()  # Not joined: the check that follows still sees it.
+
+        monkeypatch.setattr(runtime, "_bounded_wait", drain_then_release)
+        monkeypatch.setattr(wake, "close_agent_runs", close_then_release)
+        await runtime.dispose()
+        assert read_running_at_retire == [False]
+        assert intake.done()
+    finally:
+        release.set()
+        await asyncio.gather(
+            *helpers,
+            *(task for task in (intake,) if task is not None),
+            return_exceptions=True,
+        )
+        assert await asyncio.to_thread(returned.wait, 10)
+        runs_db.close()
+        chacha.close()
+
+
+def _runtime_for(app, store, controller, runs_db):
+    runtime = ConsoleRuntime(app, canvas_enabled_reader=lambda: False)
+    runtime.set_chat_store(store)
+    bind_runtime_app(controller, runtime)
+    runtime.set_chat_controller(controller)
+    runtime._agent_runs_db = runs_db
+    return runtime
+
+
+def _spy_retirement(monkeypatch):
+    """Record each AgentRuns retirement disposal attempts; it still runs."""
+    from tldw_chatbook.Chat import console_activity_receipts
+
+    retire = console_activity_receipts.retire_agent_runs_db
+    retirements = []
+
+    async def recording_retire(database):
+        retirements.append(database)
+        return await retire(database)
+
+    monkeypatch.setattr(
+        console_activity_receipts, "retire_agent_runs_db", recording_retire
+    )
+    return retirements
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_delivery_read_past_the_grace_is_named_in_the_retirement_refusal(
+    tmp_path, request, monkeypatch
+):
+    """TASK-45340 #1/#2: quit keeps its bounded grace and reports, not waits.
+
+    A cancelled delivery still inside its AgentRuns read when the grace runs
+    out is abandoned, AgentRuns is not retired under it, and the refusal
+    names its owner category, never an id.
+    """
+    from tldw_chatbook.DB.base_db import SqliteRetirementIncomplete
+
+    chacha, app, runs_db, store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    runtime = _runtime_for(app, store, controller, runs_db)
+    wake = controller.fleet_wake
+    ledger = runs_db.automatic_work
+    entered, release, returned = (threading.Event() for _ in range(3))
+    original_read = ledger.pending_progress_sources
+
+    def held_read(*args):
+        try:
+            with runs_db.connection():
+                entered.set()
+                assert release.wait(10), "the held AgentRuns read was not released"
+            return original_read(*args)
+        finally:
+            returned.set()
+
+    monkeypatch.setattr(ledger, "pending_progress_sources", held_read)
+    retirements = _spy_retirement(monkeypatch)
+    _, run_id = _terminal_subagent_run(runs_db, session.id)
+    wake.on_fleet_drained(_drain(session.id, _survivor(run_id)))
+    delivery = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        (delivery,) = tuple(wake._delivery_tasks)
+        with pytest.raises(SqliteRetirementIncomplete) as refused:
+            await runtime.dispose(timeout_seconds=0.2)
+        message = str(refused.value)
+        assert message == "sqlite_retirement_incomplete:AgentRuns (fleet-wake delivery)"
+        assert session.id not in message, "owner categories only (ADR-225)"
+        assert retirements == [], "AgentRuns was retired under the delivery's read"
+    finally:
+        release.set()
+        if delivery is not None:
+            await asyncio.gather(delivery, return_exceptions=True)
+        assert not entered.is_set() or await asyncio.to_thread(returned.wait, 10)
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_settlement_past_the_grace_starts_no_agent_runs_call_after_retirement(
+    tmp_path, request, monkeypatch
+):
+    """TASK-45340 #3: the retirement fence, and the next start's recovery.
+
+    A cancelled accepted wake's settlement is held inside ``read_attempt`` past
+    the grace. AgentRuns is not retired under it and the refusal names it.
+    Released only after disposal returns, it starts no AgentRuns call once
+    disposal has set the fence, and the next start's ``recover()`` takes the
+    unsettled attempt to review: attempt ``review_required``, chain
+    ``review_required`` with ``interrupted_work``, the result kept undelivered.
+    """
+    from tldw_chatbook.DB.base_db import SqliteRetirementIncomplete
+
+    chacha, app, runs_db, store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    runtime = _runtime_for(app, store, controller, runs_db)
+    wake = controller.fleet_wake
+    ledger = runs_db.automatic_work
+
+    async def idle_watcher(_authorization, _delivery_task):
+        await asyncio.Event().wait()  # keeps the deadline check out of AgentRuns
+
+    monkeypatch.setattr(wake, "_watch_deadline", idle_watcher)
+    accepted, turns = asyncio.Event(), []
+
+    def submitter(notice, *, session_id, wake_authorization, on_terminal):
+        async def turn():
+            assert await wake.accept(wake_authorization, session_id)
+            accepted.set()
+            await asyncio.Event().wait()  # in flight until quit cancels it
+
+        turns.append(asyncio.create_task(turn()))
+        return "turn"
+
+    wake.bind_runtime_submitter(submitter)
+    hold, entered, release, returned, fenced = (
+        threading.Event() for _ in range(5)
+    )
+    original_read = ledger.read_attempt
+
+    def held_read(*args, **kwargs):
+        if not hold.is_set():
+            return original_read(*args, **kwargs)
+        try:
+            with runs_db.connection():
+                entered.set()
+                assert release.wait(10), "the held AgentRuns read was not released"
+            return original_read(*args, **kwargs)
+        finally:
+            returned.set()
+
+    monkeypatch.setattr(ledger, "read_attempt", held_read)
+    late = []
+    for name in ("snapshot", "complete_wake", "abort_wake", "pause"):
+
+        def recording(*args, _name=name, _call=getattr(ledger, name), **kwargs):
+            if fenced.is_set():
+                late.append(_name)
+            return _call(*args, **kwargs)
+
+        monkeypatch.setattr(ledger, name, recording)
+    retirements = _spy_retirement(monkeypatch)
+    close_agent_runs = wake.close_agent_runs
+
+    def close_then_mark():
+        close_agent_runs()
+        fenced.set()
+
+    monkeypatch.setattr(wake, "close_agent_runs", close_then_mark)
+    _, child = _terminal_subagent_run(runs_db, session.id)
+    wake.on_fleet_drained(_drain(session.id, _survivor(child)))
+    delivery = restarted = None
+    try:
+        await asyncio.wait_for(accepted.wait(), 5)
+        authorization = wake._active[session.id].authorization
+        (delivery,) = tuple(wake._delivery_tasks)
+        hold.set()
+        with pytest.raises(SqliteRetirementIncomplete) as refused:
+            await runtime.dispose(timeout_seconds=0.2)
+        assert entered.is_set() and fenced.is_set()
+        assert retirements == [], "AgentRuns was retired under the settlement's read"
+        release.set()
+        await asyncio.wait_for(asyncio.gather(delivery, return_exceptions=True), 10)
+        assert late == [], "the settlement started AgentRuns calls after the fence"
+        message = str(refused.value)
+        assert message == "sqlite_retirement_incomplete:AgentRuns (fleet-wake settlement)"
+        for identifier in (session.id, authorization.conversation_id, authorization.attempt_id):
+            assert identifier not in message, "owner categories only (ADR-225)"
+        attempt = original_read(authorization.attempt_id, owner_id=wake._owner_id)
+        assert attempt.state == "accepted", "precondition: the attempt is unsettled"
+
+        restarted = ConsoleFleetWakeCoordinator(controller)
+        await restarted.recover()
+        attempt = original_read(authorization.attempt_id, owner_id=wake._owner_id)
+        snapshot = ledger.snapshot(authorization.work_chain_id)
+        assert attempt.state == "review_required"
+        assert (snapshot.status, snapshot.pause_reason) == (
+            "review_required",
+            "interrupted_work",
+        )
+        assert restarted.pause_reason(session.id) == "interrupted_work"
+        assert runs_db.get_run(child)["wake_delivered_at"] is None
+    finally:
+        release.set()
+        for turn in turns:
+            turn.cancel()
+        await asyncio.gather(
+            *turns,
+            *(task for task in (delivery,) if task is not None),
+            return_exceptions=True,
+        )
+        if restarted is not None:
+            restarted.dispose()
+        assert not entered.is_set() or await asyncio.to_thread(returned.wait, 10)
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_returned_wakes_fenced_settlement_goes_to_review_and_is_not_woken_again(
+    tmp_path, request, monkeypatch
+):
+    """TASK-45340: a wake turn that returned, whose settlement the fence cuts.
+
+    The turn completes normally; its settlement is then held inside
+    ``read_attempt`` past the grace. AgentRuns stays unretired, and the fence,
+    kept closed although retirement was skipped, refuses ``complete_wake``. The
+    next start's ``recover()`` takes the attempt to review (``review_required``,
+    chain ``review_required`` / ``interrupted_work``), the child result stays
+    undelivered, and no automatic wake can take it again: the restarted
+    coordinator keeps the chain paused and the ledger refuses a fresh claim.
+    """
+    from uuid import uuid4
+
+    from tldw_chatbook.Agents.automatic_work_budget import (
+        AutomaticWorkLimits,
+        AutomaticWorkRefused,
+    )
+    from tldw_chatbook.DB.base_db import SqliteRetirementIncomplete
+
+    chacha, app, runs_db, store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    runtime = _runtime_for(app, store, controller, runs_db)
+    wake = controller.fleet_wake
+    ledger = runs_db.automatic_work
+
+    async def idle_watcher(_authorization, _delivery_task):
+        await asyncio.Event().wait()  # keeps the deadline check out of AgentRuns
+
+    monkeypatch.setattr(wake, "_watch_deadline", idle_watcher)
+    accepted, finish, turns = asyncio.Event(), asyncio.Event(), []
+
+    def submitter(notice, *, session_id, wake_authorization, on_terminal):
+        async def turn():
+            assert await wake.accept(wake_authorization, session_id)
+            accepted.set()
+            await finish.wait()
+            on_terminal(True)  # the turn returned normally
+
+        turns.append(asyncio.create_task(turn()))
+        return "turn"
+
+    wake.bind_runtime_submitter(submitter)
+    hold, entered, release, returned, fenced = (threading.Event() for _ in range(5))
+    original_read = ledger.read_attempt
+
+    def held_read(*args, **kwargs):
+        if not hold.is_set():
+            return original_read(*args, **kwargs)
+        try:
+            with runs_db.connection():
+                entered.set()
+                assert release.wait(10), "the held AgentRuns read was not released"
+            return original_read(*args, **kwargs)
+        finally:
+            returned.set()
+
+    monkeypatch.setattr(ledger, "read_attempt", held_read)
+    late = []
+    for name in ("snapshot", "complete_wake", "abort_wake", "pause"):
+
+        def recording(*args, _name=name, _call=getattr(ledger, name), **kwargs):
+            if fenced.is_set():
+                late.append(_name)
+            return _call(*args, **kwargs)
+
+        monkeypatch.setattr(ledger, name, recording)
+    retirements = _spy_retirement(monkeypatch)
+    close_agent_runs = wake.close_agent_runs
+
+    def close_then_mark():
+        close_agent_runs()
+        fenced.set()
+
+    monkeypatch.setattr(wake, "close_agent_runs", close_then_mark)
+    _, child = _terminal_subagent_run(runs_db, session.id)
+    wake.on_fleet_drained(_drain(session.id, _survivor(child)))
+    delivery = restarted = None
+    try:
+        await asyncio.wait_for(accepted.wait(), 5)
+        authorization = wake._active[session.id].authorization
+        (delivery,) = tuple(wake._delivery_tasks)
+        hold.set()
+        finish.set()
+        assert await asyncio.to_thread(entered.wait, 5), "the settlement never read"
+        assert turns[0].done(), "precondition: the turn returned"
+        with pytest.raises(SqliteRetirementIncomplete) as refused:
+            await runtime.dispose(timeout_seconds=0.2)
+        assert str(refused.value) == (
+            "sqlite_retirement_incomplete:AgentRuns (fleet-wake settlement)"
+        )
+        assert fenced.is_set() and retirements == []
+        release.set()
+        await asyncio.wait_for(asyncio.gather(delivery, return_exceptions=True), 10)
+        assert late == [], "the settlement started AgentRuns calls after the fence"
+        attempt = original_read(authorization.attempt_id, owner_id=wake._owner_id)
+        assert attempt.state == "accepted", "complete_wake ran despite the fence"
+
+        restarted = ConsoleFleetWakeCoordinator(controller)
+        await restarted.recover()
+        attempt = original_read(authorization.attempt_id, owner_id=wake._owner_id)
+        snapshot = ledger.snapshot(authorization.work_chain_id)
+        assert attempt.state == "review_required"
+        assert (snapshot.status, snapshot.pause_reason) == (
+            "review_required",
+            "interrupted_work",
+        )
+        assert runs_db.get_run(child)["wake_delivered_at"] is None
+        assert restarted.pause_reason(session.id) == "interrupted_work"
+        with pytest.raises(AutomaticWorkRefused, match="interrupted_work"):
+            ledger.claim_wake(
+                authorization.work_chain_id,
+                attempt_id=uuid4().hex,
+                owner_id=restarted._owner_id,
+                session_id=session.id,
+                run_ids=(child,),
+                limits=AutomaticWorkLimits.from_settings(),
+            )
+        assert runs_db.get_run(child)["wake_delivered_at"] is None
+    finally:
+        finish.set()
+        release.set()
+        for turn in turns:
+            turn.cancel()
+        await asyncio.gather(
+            *turns,
+            *(task for task in (delivery,) if task is not None),
+            return_exceptions=True,
+        )
+        if restarted is not None:
+            restarted.dispose()
+        assert not entered.is_set() or await asyncio.to_thread(returned.wait, 10)
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_the_deadline_watcher_returns_quietly_at_the_agent_runs_fence(
+    tmp_path, request, monkeypatch
+):
+    """TASK-45340: a deadline check that meets the fence at quit is no refusal.
+
+    The watcher returns without pausing the chain, signalling Stop or
+    cancelling the delivery.
+    """
+    chacha, _app, runs_db, _store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    wake = controller.fleet_wake
+    stops, checks = [], []
+    monkeypatch.setattr(
+        controller, "_signal_stop", lambda **kwargs: stops.append(kwargs)
+    )
+    authorization = SimpleNamespace(
+        accepted=True,
+        session_id=session.id,
+        conversation_id=session.id,
+        work_chain_id="chain-1",
+        context=SimpleNamespace(
+            ledger=runs_db.automatic_work, check=lambda: checks.append("check")
+        ),
+    )
+    paused = dict(wake._paused)
+    delivery = asyncio.create_task(asyncio.Event().wait())
+    try:
+        wake.close_agent_runs()
+        await asyncio.wait_for(wake._watch_deadline(authorization, delivery), 5)
+        assert (stops, checks, wake._paused) == ([], [], paused)
+        assert not delivery.done(), "the watcher cancelled the delivery at quit"
+    finally:
+        delivery.cancel()
+        await asyncio.gather(delivery, return_exceptions=True)
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_queued_intake_read_past_the_grace_keeps_agent_runs_unretired(
+    tmp_path, request, monkeypatch
+):
+    """TASK-45341 #1: a read still queued for its worker thread blocks retirement.
+
+    The intake's read is registered but has not started on a worker thread
+    when the grace runs out: the stand-in for ``run_owned_db_call_to_end``
+    keeps it queued and, like the real call, does not give up on a cancel.
+    Disposal must not close AgentRuns under it: the refusal names the intake
+    and every AgentRuns handle stays open. Released after disposal returns,
+    the read runs and closes the handle it opened.
+    """
+    from tldw_chatbook.Agents.fleet_messages import MessageIdentity
+    from tldw_chatbook.Chat import console_fleet_wake
+    from tldw_chatbook.DB.base_db import SqliteRetirementIncomplete
+
+    chacha, app, runs_db, store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    runtime = _runtime_for(app, store, controller, runs_db)
+    wake = controller.fleet_wake
+    ledger = runs_db.automatic_work
+    retirements = _spy_retirement(monkeypatch)
+    queued, dequeue, read_ran = asyncio.Event(), asyncio.Event(), threading.Event()
+    real_call = console_fleet_wake.run_owned_db_call_to_end
+    original_read = ledger.progress_source_conversation
+
+    def recorded_read(*args, **kwargs):
+        read_ran.set()
+        return original_read(*args, **kwargs)
+
+    async def queued_call(database, operation, *args, **kwargs):
+        if operation is not recorded_read:
+            return await real_call(database, operation, *args, **kwargs)
+        queued.set()
+        cancelled = False
+        waiting = asyncio.ensure_future(dequeue.wait())
+        while not waiting.done():
+            try:
+                await asyncio.shield(waiting)
+            except asyncio.CancelledError:
+                cancelled = True
+        result = await real_call(database, operation, *args, **kwargs)
+        if cancelled:
+            raise asyncio.CancelledError
+        return result
+
+    monkeypatch.setattr(ledger, "progress_source_conversation", recorded_read)
+    monkeypatch.setattr(console_fleet_wake, "run_owned_db_call_to_end", queued_call)
+    parent_id, run_id = _terminal_subagent_run(runs_db, session.id)
+    identity = MessageIdentity(
+        f"handle-{run_id}",
+        run_id,
+        parent_id,
+        runs_db.get_run(parent_id)["work_chain_id"],
+        "worker",
+    )
+    registry = runs_db._connection_quiescence
+    with runs_db.connection():
+        pass  # this thread's handle, which a retirement would close
+    wake.on_progress_enqueued("progress-owner", "message-1", identity)
+    intake = None
+    try:
+        await asyncio.wait_for(queued.wait(), 5)
+        (intake,) = (
+            task
+            for task in asyncio.all_tasks()
+            if getattr(task.get_coro(), "__name__", "") == "_intake_progress"
+        )
+        handles = registry.connection_count()
+        assert handles >= 1, "precondition: an open AgentRuns handle"
+        with pytest.raises(SqliteRetirementIncomplete) as refused:
+            await runtime.dispose(timeout_seconds=0.2)
+        assert str(refused.value) == (
+            "sqlite_retirement_incomplete:AgentRuns (fleet-wake intake)"
+        )
+        assert not read_ran.is_set(), "precondition: the read is still queued"
+        assert retirements == [], "AgentRuns was retired under a queued read"
+        assert registry.connection_count() == handles, "a handle was closed"
+
+        dequeue.set()
+        await asyncio.wait_for(asyncio.gather(intake, return_exceptions=True), 10)
+        assert read_ran.is_set()
+        assert registry.connection_count() == handles, "the read left a handle open"
+    finally:
+        dequeue.set()
+        if intake is not None:
+            await asyncio.gather(intake, return_exceptions=True)
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
 async def test_a_cancelled_mount_seed_ends_only_after_its_agent_runs_read(
     tmp_path, request, monkeypatch
 ):
@@ -569,6 +1151,54 @@ async def test_a_cancelled_mount_seed_ends_only_after_its_agent_runs_read(
         with pytest.raises(asyncio.CancelledError):
             await seed
         assert runs_db.close_idle_connections()
+    finally:
+        release.set()
+        await asyncio.gather(seed, return_exceptions=True)
+        if entered.is_set():
+            assert await asyncio.to_thread(returned.wait, 10)
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_mount_seed_past_the_grace_is_named_in_the_retirement_refusal(
+    tmp_path, request, monkeypatch
+):
+    """TASK-45340: the mount seed's AgentRuns read is registered as its owner.
+
+    A seed held inside its read when disposal reaches the fence keeps AgentRuns
+    unretired, and the refusal names ``(fleet-wake mount seed)``.
+    """
+    from tldw_chatbook.DB.base_db import SqliteRetirementIncomplete
+
+    chacha, app, runs_db, store, _session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    runtime = _runtime_for(app, store, controller, runs_db)
+    entered, release, returned = (threading.Event() for _ in range(3))
+    original_read = runs_db.pending_wake_conversation_ids
+
+    def held_read():
+        try:
+            with runs_db.connection():
+                entered.set()
+                assert release.wait(10), "the held AgentRuns read was not released"
+            return original_read()
+        finally:
+            returned.set()
+
+    monkeypatch.setattr(runs_db, "pending_wake_conversation_ids", held_read)
+    retirements = _spy_retirement(monkeypatch)
+    seed = asyncio.create_task(controller.fleet_wake._seed_owned_history())
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        with pytest.raises(SqliteRetirementIncomplete) as refused:
+            await runtime.dispose(timeout_seconds=0.2)
+        assert str(refused.value) == (
+            "sqlite_retirement_incomplete:AgentRuns (fleet-wake mount seed)"
+        )
+        assert retirements == [], "AgentRuns was retired under the seed's read"
     finally:
         release.set()
         await asyncio.gather(seed, return_exceptions=True)

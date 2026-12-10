@@ -833,3 +833,133 @@ async def test_cancelled_review_admission_ends_only_after_its_agent_runs_read(
             if entered.is_set():
                 assert await asyncio.to_thread(returned.wait, 10)
             await gateway.aclose()
+
+
+@pytest.mark.asyncio
+async def test_review_admission_agent_runs_read_is_registered_and_fenced(
+    ledger_case, monkeypatch
+):
+    """TASK-45340: review admission reads AgentRuns through the fleet-wake seam.
+
+    While its read runs, the coordinator names it ``fleet-wake review
+    admission``, the owner a quit refusal reports. Once disposal's fence is
+    set, the admission's next AgentRuns call does not start: it raises
+    ``AgentRunsClosed`` instead.
+    """
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    import httpx
+
+    from Tests.Chat.test_console_review_wake_transport import MODEL, profile, selection
+    from tldw_chatbook.Agents.automatic_work_runtime import AutomaticWorkContext
+    from tldw_chatbook.Chat import console_fleet_wake
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_fleet_wake import (
+        _WAKE_AUTHORIZATION_KEY,
+        AgentRunsClosed,
+        AgentWakeAuthorization,
+        ConsoleFleetWakeCoordinator,
+        _WakeDelivery,
+    )
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+
+    c = ledger_case
+    c.claim()
+    assert c.ledger.accept_wake("attempt-1", owner_id=c.owner_id)
+    context = AutomaticWorkContext(c.ledger, c.chain_id, c.owner_id, "attempt-1")
+    context.mark_accepted()
+
+    async def metadata(request):
+        return httpx.Response(
+            200, json={"data": [{"id": MODEL, "context_length": 32000}]}
+        )
+
+    entered, release, returned, fenced = (threading.Event() for _ in range(4))
+    original_read = c.ledger.read_attempt
+    real_call = console_fleet_wake.run_owned_db_call_to_end
+    late = []
+
+    async def recording_call(database, operation, *args, **kwargs):
+        if fenced.is_set():
+            late.append(getattr(operation, "__name__", "?"))
+        return await real_call(database, operation, *args, **kwargs)
+
+    def held_read(*args, **kwargs):
+        if entered.is_set():
+            return original_read(*args, **kwargs)
+        try:
+            with c.ledger._db.connection():
+                entered.set()
+                assert release.wait(10), "the held AgentRuns read was not released"
+            return original_read(*args, **kwargs)
+        finally:
+            returned.set()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(metadata)) as client:
+        gateway = ConsoleProviderGateway(
+            config_provider=profile, environ={}, http_client=client
+        )
+        controller = SimpleNamespace(
+            store=c.chat_store,
+            code_review=c.coordinator,
+            _code_review=c.coordinator,
+            provider_gateway=gateway,
+            _disposed=False,
+            _shutdown_requested=threading.Event(),
+            _session_close_generations={},
+            max_parallel_runs=3,
+            PROVIDER_VALIDATION_TIMEOUT_SECONDS=1,
+        )
+        fleet = controller._fleet_wake = ConsoleFleetWakeCoordinator(controller)
+        fleet._owner_id = c.owner_id
+        authorization = AgentWakeAuthorization(
+            fleet,
+            "chat",
+            _key=_WAKE_AUTHORIZATION_KEY,
+            conversation_id="chat",
+            work_chain_id=c.chain_id,
+            attempt_id="attempt-1",
+            owner_id=c.owner_id,
+            context=context,
+            review_boundary=c.live_boundary,
+        )
+        authorization.accepted = True
+        fleet._active["chat"] = _WakeDelivery("chat", authorization=authorization)
+        task = None
+        try:
+            resolution = await gateway.resolve_for_send(selection())
+            monkeypatch.setattr(c.ledger, "read_attempt", held_read)
+            monkeypatch.setattr(
+                console_fleet_wake, "run_owned_db_call_to_end", recording_call
+            )
+            task = asyncio.create_task(
+                ConsoleChatController._resolve_accepted_review_capacity(
+                    controller,
+                    c.chat_store._session_or_raise("chat"),
+                    authorization,
+                    resolution,
+                    SimpleNamespace(
+                        resolved_destination=resolution.resolved_destination
+                    ),
+                )
+            )
+            assert await asyncio.to_thread(entered.wait, 5)
+            assert fleet.agent_runs_calls() == ("fleet-wake review admission",)
+            fleet.close_agent_runs()
+            fenced.set()
+            release.set()
+            with pytest.raises(AgentRunsClosed):
+                await asyncio.wait_for(task, 10)
+            assert late == [], (
+                "a review admission AgentRuns call started after the fence"
+            )
+            assert fleet.agent_runs_calls() == ()
+        finally:
+            release.set()
+            if task is not None:
+                await asyncio.gather(task, return_exceptions=True)
+            if entered.is_set():
+                assert await asyncio.to_thread(returned.wait, 10)
+            await gateway.aclose()

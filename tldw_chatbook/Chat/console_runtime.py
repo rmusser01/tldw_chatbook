@@ -6799,11 +6799,13 @@ class ConsoleRuntime:
             drain_tasks.add(task)
         # A cancelled wake delivery settles its attempt in AgentRuns from its
         # `finally`; it must finish before that file retires (TASK-42028),
-        # including one a session close cancelled (TASK-42074).
+        # including one a session close cancelled (TASK-42074), and a
+        # cancelled progress intake ends after its AgentRuns read (TASK-45341).
         if _recovery_owner is not None:
             with _recovery_owner._registry_lock:
                 drain_tasks.update(_recovery_owner._delivery_tasks)
                 drain_tasks.update(_recovery_owner._fenced_delivery_tasks)
+                drain_tasks.update(_recovery_owner._intake_tasks)
 
         bridge = self._agent_bridge
         fence_fleet = getattr(bridge, "fence_fleet", None)
@@ -6955,7 +6957,12 @@ class ConsoleRuntime:
         from ..DB.base_db import SqliteRetirementIncomplete
         from .console_activity_receipts import retire_agent_runs_db
 
-        receipt_retirement_incomplete = not await retire_agent_runs_db(runs_db)
+        # TASK-45340/45341: wake work starts no AgentRuns call from here on; while
+        # one (running or queued) is past the grace, AgentRuns is not retired.
+        if _recovery_owner is not None:
+            _recovery_owner.close_agent_runs()
+        abandoned = () if _recovery_owner is None else _recovery_owner.agent_runs_calls()
+        receipt_retirement_incomplete = bool(abandoned) or not await retire_agent_runs_db(runs_db)
 
         async def dispose_scratch() -> None:
             try:
@@ -7025,7 +7032,10 @@ class ConsoleRuntime:
         ):
             raise asyncio.CancelledError
         if receipt_retirement_incomplete:
-            raise SqliteRetirementIncomplete("sqlite_retirement_incomplete:AgentRuns")
+            raise SqliteRetirementIncomplete(
+                "sqlite_retirement_incomplete:AgentRuns"
+                + "".join(f" ({owner})" for owner in abandoned)
+            )
 
 
 def _attach(app: Any, runtime: ConsoleRuntime | None) -> None:

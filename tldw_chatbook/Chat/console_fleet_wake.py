@@ -56,6 +56,14 @@ _WAKE_CHILD_STATUSES = frozenset({"done", "error", "cancelled"})
 COMPACTION_ASK_PAUSE = "compaction_ask"
 
 
+class AgentRunsClosed(RuntimeError):
+    """Console disposal is retiring AgentRuns, so no new call starts there.
+
+    TASK-45340: an attempt this leaves unsettled is the next start's
+    ``recover()``'s, which takes it to review.
+    """
+
+
 def autowake_enabled() -> bool:
     """Read the ``[agents] autowake_enabled`` kill switch (default ON).
 
@@ -306,6 +314,13 @@ class ConsoleFleetWakeCoordinator:
         # delivery that never settles is not kept alive; quit still joins
         # the ones that are settling before AgentRuns retires (TASK-42074).
         self._fenced_delivery_tasks: weakref.WeakSet[asyncio.Task] = weakref.WeakSet()
+        # Progress intakes read AgentRuns too: dispose() cancels them and
+        # runtime disposal joins them beside the deliveries (TASK-45341).
+        self._intake_tasks: set[asyncio.Task] = set()
+        # Owners of the AgentRuns calls in flight, named if retirement is
+        # refused; once closed, no new call starts (TASK-45340).
+        self._agent_runs_calls: list[str] = []
+        self._agent_runs_closed = False
         self._recovery_task = None
         self._recovery_requested = False
         self._recovery_failure_reason: str | None = None
@@ -607,16 +622,26 @@ class ConsoleFleetWakeCoordinator:
             return
         coroutine = self._intake_progress(owner_key, message_id, identity)
         try:
-            loop.create_task(coroutine)
+            task = loop.create_task(coroutine)
         except RuntimeError:
             coroutine.close()
+            return
+        with self._registry_lock:
+            disposed = self._disposed
+            if not disposed:
+                self._intake_tasks.add(task)
+        if disposed:
+            task.cancel()
+            return
+        task.add_done_callback(self._forget_intake_task)
 
     async def _intake_progress(self, owner_key, message_id, identity):
         if self._disposed or not getattr(identity, "chain_id", None):
             return
         try:
             ledger = self._runs_db().automatic_work
-            conversation_id = await run_owned_db_call(
+            conversation_id = await self._agent_runs_call(
+                "intake",
                 ledger._db,
                 ledger.progress_source_conversation,
                 identity.run_id,
@@ -979,7 +1004,9 @@ class ConsoleFleetWakeCoordinator:
             return False
         authorization.acceptance_started = True
         ledger = authorization.context.ledger
-        accepted = await run_owned_db_call_to_end(ledger._db,
+        accepted = await self._agent_runs_call(
+            "delivery",
+            ledger._db,
             ledger.accept_wake,
             authorization.attempt_id,
             owner_id=self._owner_id,
@@ -987,7 +1014,9 @@ class ConsoleFleetWakeCoordinator:
         )
         if not accepted:
             raise AutomaticWorkRefused("attempt_not_prepared")
-        await run_owned_db_call_to_end(authorization.context.ledger._db, authorization.context.mark_accepted)
+        await self._agent_runs_call(
+            "delivery", authorization.context.ledger._db, authorization.context.mark_accepted
+        )
         authorization.accepted = True
         if not self.authorizes(authorization, session_id):
             raise AutomaticWorkRefused("wake_owner_released")
@@ -1007,7 +1036,9 @@ class ConsoleFleetWakeCoordinator:
         """
         self._retry_after[conversation_id] = time.monotonic() + self.RETRY_DELAY_SECONDS
 
-    async def _pause(self, conversation_id, chain_id, reason, *, review=False):
+    async def _pause(
+        self, conversation_id, chain_id, reason, *, review=False, path="delivery"
+    ):
         # The loaded owner only: the lazy ``code_review`` property would build
         # (and import) the review stack on ordinary wake paths.
         review_owner = getattr(self._controller, "_code_review", None)
@@ -1022,7 +1053,9 @@ class ConsoleFleetWakeCoordinator:
         if chain_id is not None:
             try:
                 ledger = self._runs_db().automatic_work
-                await run_owned_db_call_to_end(ledger._db,
+                await self._agent_runs_call(
+                    path,
+                    ledger._db,
                     ledger.pause,
                     chain_id,
                     reason,
@@ -1123,7 +1156,13 @@ class ConsoleFleetWakeCoordinator:
             await asyncio.sleep(0.25)
             if authorization.accepted:
                 try:
-                    await run_owned_db_call_to_end(authorization.context.ledger._db, authorization.context.check)
+                    await self._agent_runs_call(
+                        "delivery",
+                        authorization.context.ledger._db,
+                        authorization.context.check,
+                    )
+                except AgentRunsClosed:
+                    return  # Quit, not a refusal: no Stop.
                 except AutomaticWorkRefused:
                     self._controller._signal_stop(session_id=authorization.session_id)
                     delivery_task.cancel()
@@ -1165,8 +1204,8 @@ class ConsoleFleetWakeCoordinator:
             with self._registry_lock:
                 bucket = dict(self._pending.get(conversation_id) or {})
             db = self._runs_db()
-            rows = await run_owned_db_call_to_end(
-                db, self._rows_for, conversation_id, bucket, database=db
+            rows = await self._agent_runs_call(
+                "delivery", db, self._rows_for, conversation_id, bucket, database=db
             )
             rows.sort(key=lambda row: (row.get("updated_at") or "", str(row["id"])))
             eligible = []
@@ -1179,7 +1218,8 @@ class ConsoleFleetWakeCoordinator:
                 if (conversation_id, candidate) not in self._paused:
                     eligible.append(row)
             progress = self._fresh_progress(conversation_id, session_id)
-            progress_sources = await run_owned_db_call_to_end(
+            progress_sources = await self._agent_runs_call(
+                "delivery",
                 ledger._db,
                 ledger.pending_progress_sources,
                 conversation_id,
@@ -1254,7 +1294,8 @@ class ConsoleFleetWakeCoordinator:
                     return
                 progress_owner_key = progress_binding[1] if message_ids else None
             claim_task = asyncio.create_task(
-                run_owned_db_call(
+                self._agent_runs_call(
+                    "delivery",
                     ledger._db,
                     ledger.claim_wake,
                     chain_id,
@@ -1436,19 +1477,24 @@ class ConsoleFleetWakeCoordinator:
         cid, chain_id = authorization.conversation_id, authorization.work_chain_id
         ledger = authorization.context.ledger
         try:
-            attempt = await run_owned_db_call_to_end(ledger._db,
-                ledger.read_attempt, authorization.attempt_id, owner_id=self._owner_id
+            attempt = await self._agent_runs_call(
+                "settlement", ledger._db,
+                ledger.read_attempt, authorization.attempt_id, owner_id=self._owner_id,
             )
             if attempt.state == "prepared" and authorization.preflight_refused:
-                await run_owned_db_call_to_end(ledger._db,
-                    ledger.abort_wake, attempt.id, owner_id=self._owner_id
+                await self._agent_runs_call(
+                    "settlement", ledger._db,
+                    ledger.abort_wake, attempt.id, owner_id=self._owner_id,
                 )
                 self._retry_after[cid] = time.monotonic() + self.RETRY_DELAY_SECONDS
                 return
-            snapshot = await run_owned_db_call_to_end(ledger._db, ledger.snapshot, chain_id)
+            snapshot = await self._agent_runs_call(
+                "settlement", ledger._db, ledger.snapshot, chain_id
+            )
             if attempt.state == "accepted" and returned and snapshot.status == "active":
-                await run_owned_db_call_to_end(ledger._db,
-                    ledger.complete_wake, attempt.id, owner_id=self._owner_id
+                await self._agent_runs_call(
+                    "settlement", ledger._db,
+                    ledger.complete_wake, attempt.id, owner_id=self._owner_id,
                 )
                 with self._registry_lock:
                     bucket = self._pending.get(cid, {})
@@ -1481,9 +1527,14 @@ class ConsoleFleetWakeCoordinator:
                 snapshot.pause_reason or "interrupted_work",
                 review=snapshot.status == "active"
                 or snapshot.status == "review_required",
+                path="settlement",
             )
         except Exception:  # noqa: BLE001 - bookkeeping and UI fail closed
-            await self._pause(cid, chain_id, "completion_unrecorded", review=True)
+            # AgentRunsClosed too: the pause stays in memory, and the next
+            # start's recover() takes the unsettled attempt to review.
+            await self._pause(
+                cid, chain_id, "completion_unrecorded", review=True, path="settlement"
+            )
 
     async def _seed_owned_history(self) -> int:
         """Seed one captured ledger, retire its worker, and request live retry."""
@@ -1495,8 +1546,8 @@ class ConsoleFleetWakeCoordinator:
                 database = database_getter()
                 if database is None:
                     return 0
-                seeded = await run_owned_db_call_to_end(
-                    database, self.seed_from_marks, database=database
+                seeded = await self._agent_runs_call(
+                    "mount seed", database, self.seed_from_marks, database=database
                 )
             if seeded:
                 self.retry_soon()
@@ -1787,7 +1838,9 @@ class ConsoleFleetWakeCoordinator:
         Cancelled deliveries stay in ``_delivery_tasks`` until they finish
         (``_forget_delivery_task``): their ``finally`` still settles the
         attempt in AgentRuns, and runtime disposal joins them before it
-        retires that file (TASK-42028).
+        retires that file (TASK-42028). Progress intakes are cancelled and
+        joined the same way; each ends only after its AgentRuns read
+        (TASK-45341).
         """
         with self._registry_lock:
             if self._disposed:
@@ -1797,7 +1850,7 @@ class ConsoleFleetWakeCoordinator:
             self._pending.clear()
             self._pending_progress.clear()
             self._progress_owners.clear()
-            tasks = tuple(self._delivery_tasks)
+            tasks = (*self._delivery_tasks, *self._intake_tasks)
             sink = self.buddy_sink
         for task in tasks:
             try:
@@ -1807,7 +1860,56 @@ class ConsoleFleetWakeCoordinator:
         if sink is not None:
             sink.clear_wakes()
 
+    def close_agent_runs(self) -> None:
+        """Start no AgentRuns call from now on (TASK-45340).
+
+        Runtime disposal calls this just before it retires AgentRuns, after
+        its bounded drain; a call then raises ``AgentRunsClosed`` instead.
+        """
+        with self._registry_lock:
+            self._agent_runs_closed = True
+
+    def agent_runs_calls(self) -> tuple[str, ...]:
+        """Name the owner category of each AgentRuns call still running.
+
+        Returns:
+            One ``"fleet-wake <path>"`` per distinct category, first seen
+            first, for a retirement refusal: never an id or content (ADR-225).
+        """
+        with self._registry_lock:
+            return tuple(dict.fromkeys(f"fleet-wake {path}" for path in self._agent_runs_calls))
+
     # -- internals ------------------------------------------------------------
+
+    async def _agent_runs_call(self, path, database, operation, /, *args, **kwargs):
+        """``run_owned_db_call_to_end`` for one AgentRuns call this coordinator starts.
+
+        The call's owner category is registered while it runs, so a
+        retirement refusal can name it (TASK-45340).
+
+        Args:
+            path: The owner category: delivery, settlement, intake, review
+                admission or mount seed.
+            database: As for ``run_owned_db_call_to_end``.
+            operation: As for ``run_owned_db_call_to_end``.
+            *args: Positional arguments for ``operation``.
+            **kwargs: Keyword arguments for ``operation``.
+
+        Returns:
+            The callback's result.
+
+        Raises:
+            AgentRunsClosed: ``close_agent_runs`` has run; nothing started.
+        """
+        with self._registry_lock:
+            if self._agent_runs_closed:
+                raise AgentRunsClosed(path)
+            self._agent_runs_calls.append(path)
+        try:
+            return await run_owned_db_call_to_end(database, operation, *args, **kwargs)
+        finally:
+            with self._registry_lock:
+                self._agent_runs_calls.remove(path)
 
     def _resolve_session_id(self, conversation_id: str) -> str | None:
         store = getattr(self._controller, "store", None)
@@ -1994,3 +2096,8 @@ class ConsoleFleetWakeCoordinator:
 
         with self._registry_lock:
             self._delivery_tasks.pop(task, None)
+
+    def _forget_intake_task(self, task: asyncio.Task) -> None:
+        """Drop one finished progress intake."""
+        with self._registry_lock:
+            self._intake_tasks.discard(task)

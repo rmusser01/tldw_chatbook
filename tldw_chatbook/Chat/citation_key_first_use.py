@@ -183,25 +183,12 @@ def acquire_local_fingerprint_codec(repository, key_provider):
 
 async def run_citation_db_call(database: Any, operation: Callable, /, *args):
     """Retain an issued finite citation DB callback through cancellation."""
-    from tldw_chatbook.DB.base_db import run_owned_db_call
+    from tldw_chatbook.DB.base_db import run_owned_db_call_to_end
 
     # Memory fixtures own their connection on this thread.
     if database is None or getattr(database, "is_memory_db", False):
         return operation(*args)
-    worker = asyncio.create_task(run_owned_db_call(database, operation, *args))
-    try:
-        return await asyncio.shield(worker)
-    except asyncio.CancelledError:
-        while not worker.done():
-            try:
-                await asyncio.shield(worker)
-            except asyncio.CancelledError:
-                continue
-            except Exception:
-                break
-        if not worker.cancelled():
-            worker.exception()
-        raise
+    return await run_owned_db_call_to_end(database, operation, *args)
 
 
 async def ensure_fingerprint_key_off_loop(repository: Any) -> None:
