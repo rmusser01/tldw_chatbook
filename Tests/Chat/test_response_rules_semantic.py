@@ -1,7 +1,10 @@
 """Independently labelled grounding and closed-batch assessment contracts."""
 
 import json
+import subprocess
+import sys
 from dataclasses import replace
+from textwrap import dedent
 
 import pytest
 
@@ -10,6 +13,22 @@ from Tests.Chat.test_console_provider_gateway import _auxiliary_resolution
 from tldw_chatbook.Chat.console_provider_gateway import AuxiliaryCompletionResult
 from tldw_chatbook.Chat.response_rules.evaluator import ResponseRuleEvaluator
 from tldw_chatbook.Chat.response_rules.models import RuleEvidence
+
+
+def test_starting_response_rules_does_not_build_the_semantic_judge_schema():
+    probe = dedent(
+        """
+        from pydantic import BaseModel
+        from tldw_chatbook.Chat.response_rules.runtime import ResponseRuleRuntime
+
+        assert not [
+            cls for cls in BaseModel.__subclasses__()
+            if cls.__module__.startswith("tldw_chatbook.Chat.response_rules.")
+            and cls.__name__ == "_ClosedJudgeModel"
+        ], "starting the runtime built the semantic judge schema"
+        """
+    )
+    subprocess.run([sys.executable, "-c", probe], check=True)
 
 
 class ScriptedJudge:
