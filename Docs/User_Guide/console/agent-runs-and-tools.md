@@ -2288,6 +2288,39 @@ appears above the transcript:
   **Deny**, and the note: "It runs with a scrubbed environment in a temporary
   folder (not the skill's own folder); only its output comes back."
 
+#### Proposing a brand-new skill from Console (`propose_new_skill`)
+
+In an ordinary, non-ephemeral, local-skills-backed Console session with full
+agent tools enabled, the foreground primary agent can propose a brand-new local
+skill bundle (`SKILL.md` plus optional text supporting files and scripts)
+through `propose_new_skill`
+([ADR-376](../../../backlog/decisions/376-console-new-skill-proposals-and-bundle-authoring.md)):
+
+- **Foreground primary and create-only:** Sub-agents, ephemeral sessions, goal
+  runs, workflow tasks, light-tool-surface turns, and server-only skill scopes
+  never advertise or run `propose_new_skill`. Proposals cannot overwrite an
+  existing local skill, built-in skill, plugin-owned skill, or built-in tool
+  name, and any credential-like text is refused before an approval card is shown.
+- **Inspecting full file contents in Details:** At most **1 proposal per turn**
+  and **3 proposals per run** can prompt for approval. The **Approval required**
+  card offers only **Allow once** and **Deny** (no session or "Always" grant).
+  Open **Details** to read the skill metadata, rationale, trust notice, and the
+  literal multi-line contents of `SKILL.md` and every proposed supporting file
+  (`=== <path> (<bytes>, <runnability>) ===`), paging with **Previous** and
+  **Next**.
+- **Untrusted creation — never runnable in the same turn:** Choosing **Deny**
+  writes nothing to disk and counts toward the consecutive-denial breaker.
+  Choosing **Allow once** writes the bundle via `LocalSkillsService` as
+  **untrusted** (`trust_approved=False`). Neither the new `$name` skill nor any
+  script inside it can execute in that turn.
+- **Reviewing and approving in Library ▸ Skills:** When creation succeeds,
+  Console shows a non-authorizing notification (`Created untrusted skill
+  '<name>'. Review and approve it in Library > Skills before running.`) without
+  stealing focus or auto-navigating mid-run. Open **Library ▸ Skills** (or
+  trigger the skill handoff), inspect or edit the bundle if desired, and
+  complete **Review changes** → **Approve** in the Trust panel before running
+  `$name`.
+
 ### Creating and editing characters
 
 Ask in plain words: "make me a character who runs a night market stall", or

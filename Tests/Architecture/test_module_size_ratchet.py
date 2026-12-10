@@ -81,7 +81,9 @@ _BUDGETS: dict[str, int] = {
     # rather than squeeze unrelated code): 1156 -> 1165 (+9), run start's
     # ordinary-turn check before it imports the review composition.
     # 2026-11-14: re-measured after rebasing onto dev 14e13291aa (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 1165 -> 1164.
-    "tldw_chatbook/Chat/console_agent_reply.py": 1164,
+    # 2026-12-10, ADR-376 (exact measurement): 1164 -> 1206 (+42) -- foreground
+    # NewSkillProposalGate wiring, review-hook composition, and handoff callback.
+    "tldw_chatbook/Chat/console_agent_reply.py": 1206,
     "tldw_chatbook/Chat/console_settings_persistence.py": 788,
     "tldw_chatbook/Chat/console_memory_banner.py": 207,
     "tldw_chatbook/Chat/console_trace_maintenance_runtime.py": 193,
@@ -281,9 +283,13 @@ _BUDGETS: dict[str, int] = {
     # console_compaction_gate.py and console_fleet_wake.py.
     # 2026-11-12: re-measured after rebasing onto dev 4b90eb860b (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 28743 -> 28755.
     # 2026-11-15: re-measured after rebasing onto dev 2ff0e9a5e5 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 28746 -> 28753.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28753,
+    # 2026-12-10, ADR-376 (exact measurement): 28753 -> 28798 (+45) -- controller
+    # on_new_skill_created handoff marshaling and build_new_skill_proposal_review_hook re-export.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28798,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
-    "tldw_chatbook/Chat/console_interrupt_rounds.py": 6298,
+    # 2026-12-10, ADR-376 (exact measurement): 6298 -> 6348 (+50) -- batch-capped
+    # build_new_skill_proposal_review_hook (1 proposal per turn, approve_once/deny only).
+    "tldw_chatbook/Chat/console_interrupt_rounds.py": 6348,
     # PR3295, 2026-10-31: explicit user size waiver; measured integrated owner.
     # 2026-10-31 PR3295 R1: user-waived cap; exact remembered-prompt-delta measurement.
     "tldw_chatbook/Chat/console_context_compaction.py": 4217,
@@ -941,7 +947,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-15, TASK-40716 rebased onto dev ecad404bd4 (owner rule: raise by
     # the change's own lines): 7677 -> 7686 (+9) -- the unproven-cleanup
     # retention and immediate return in the tool-call wait.
-    "tldw_chatbook/Agents/agent_service.py": 7686,
+    # 2026-12-10, ADR-376 (exact measurement): 7686 -> 7757 (+71) -- foreground-primary
+    # runtime:propose_new_skill dispatch, pre-dispatch rejection, and gate lifecycle.
+    "tldw_chatbook/Agents/agent_service.py": 7757,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
     # TASK-36513, 2026-11-03 (size waiver per the burn-down brief: re-pin at
@@ -1102,7 +1110,9 @@ _BUDGETS: dict[str, int] = {
     # 7043): TASK-40717's +4 and TASK-40716's +20, so 7067 -- exact measurement.
     # 2026-11-15, TASK-40325 (owner size waiver): the bounded app exit on a
     # hung rule helper, +11 over dev 2ff0e9a5e5's 7,067; exact measurement.
-    "tldw_chatbook/Chat/console_runtime.py": 7078,
+    # 2026-12-10, ADR-376 (exact measurement): 7078 -> 7084 (+6) -- forward
+    # on_new_skill_created callback through ConsoleRuntime.
+    "tldw_chatbook/Chat/console_runtime.py": 7084,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

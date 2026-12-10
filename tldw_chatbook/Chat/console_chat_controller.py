@@ -26683,13 +26683,20 @@ class ConsoleChatController:
             return
         app = getattr(self, "app", None)
         call_from_thread = getattr(app, "call_from_thread", None)
-        if callable(call_from_thread):
-            if getattr(app, "_thread_id", None) == threading.get_ident():
-                callback(name)
-            else:
-                call_from_thread(callback, name)
-            return
-        callback(name)
+        try:
+            if callable(call_from_thread):
+                if getattr(app, "_thread_id", None) == threading.get_ident():
+                    callback(name)
+                else:
+                    call_from_thread(callback, name)
+                return
+            callback(name)
+        except Exception as exc:
+            logger.debug(
+                "Ignoring UI handoff callback failure after creating skill {}: {}",
+                name,
+                exc,
+            )
 
     @checked_generation
     @_close_remote_sessions_at_run_end

@@ -573,7 +573,6 @@ async def _run_agent_reply(
         has_foreground_approval_ui = bool(
             self.set_pending_approval is not None
             or self._interrupt_host.has_retained_decision_target(session_id)
-            or self.app is not None
         )
         local_skills_for_proposal = resolve_local_skills_service(
             self._skills_service,

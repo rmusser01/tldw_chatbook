@@ -3836,6 +3836,11 @@ def _on_console_new_skill_created(self, skill_name: str) -> None:
         "skill_name": cleaned,
     }
     app = getattr(self, "app_instance", None)
+    if app is None:
+        try:
+            app = getattr(self, "app", None)
+        except Exception:
+            app = None
     notify = getattr(app, "notify", None)
     if callable(notify):
         notify(

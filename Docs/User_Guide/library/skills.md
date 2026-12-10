@@ -259,6 +259,8 @@ Basic fields:
   create a new Skill instead.
 - **Description** — optional list summary.
 - **Instructions** — the Skill's `SKILL.md` body.
+- **Supporting files & scripts** — inline authoring for text supporting files
+  and runnable scripts (see [Supporting files & scripts](#supporting-files--scripts) below).
 - **You can invoke** and **Agent can invoke** — independent choices. Turning
   both off makes the Skill reference-only; the editor says so explicitly.
 - **Argument hint** — shown when user invocation is enabled.
@@ -274,7 +276,7 @@ Advanced adds:
   permission. Imported unavailable names remain visible and selected. Merely
   opening, filtering, or switching views does not rewrite the stored ordered
   allowlist, including duplicates and unknown names.
-- **Supporting files** and technical warnings.
+- **Technical warnings** and read-only supporting-file summary.
 - **Imported model metadata** — read-only and shown only when present; it is
   preserved when saving but is not a runtime model selector.
 
@@ -297,11 +299,14 @@ Actions follow the draft lifecycle instead of showing one permanent toolbar:
 **More actions** contains **Delete** only for a clean saved Skill. Esc closes
 the disclosure before leaving the editor. Delete confirms inline with
 `Delete "name"? This removes the skill's directory and cannot be undone.`
-(naming the supporting files too, when it has any). Save status lines:
-`Saved. Review trust before using this Skill with the agent.`, "A skill with
-this name already exists.", "Skill name must use
-lowercase letters, numbers, and hyphens.", "This skill is blocked by trust
-review — approve it in the trust panel before saving.", or "Couldn't save
+(naming the supporting files too, when it has any). Save status lines match your live trust posture —
+`Saved — review and approve in the Trust panel below before running.`,
+`Saved — set up skill trust below before running.`,
+`Saved — unlock skill trust below to review and approve.`, or
+`Saved. Review trust before using this Skill with the agent.` — alongside
+error messages such as "A skill with this name already exists.", "Skill name
+must use lowercase letters, numbers, and hyphens.", "This skill is blocked by
+trust review — approve it in the trust panel before saving.", or "Couldn't save
 this skill. Try again." If the skill changed elsewhere while you were
 editing, a banner offers one way out: "This skill changed elsewhere —
 Reload discards your edit and refetches it." with a **Reload** button.
@@ -311,8 +316,37 @@ unsaved changes to "<name>"?' instead, with **Keep editing** selected.
 **Discard changes** returns to the saved Skill list
 without writing the draft; **Cancel** abandons a new Skill and returns to Browse
 Skills. After an existing Skill saves, keyboard focus moves from Save to **Back
-to list**. A field or pane selected while saving keeps focus. Text entered
-while the write is running stays marked unsaved; save again to persist it.
+to list**. A field or pane selected while saving keeps focus. Text entered while the write is running stays marked unsaved; save again to persist it.
+
+#### Supporting files & scripts
+
+In both **New skill** and **Edit** modes, the **Supporting files & scripts**
+section below the instruction body lets you author text files and helper scripts
+directly inside the skill bundle:
+
+- **Add a custom file:** enter a bundle-relative POSIX path (for example,
+  `scripts/tool.py` or `references/api.md`) and press **Add file**.
+- **Add a starter script:** press **+ Python script** or **+ Shell script** to
+  stage a non-colliding starter under `scripts/` and open it in the file editor.
+- **Remove a file:** select an editable file and press **Remove file** to stage
+  its deletion. Removing the last file in a subdirectory prunes empty ancestor
+  folders inside the skill directory when saved.
+- **Live runnability notes:** selecting a file displays whether it is runnable as
+  a skill script. Scripts resolved on the scrubbed POSIX sandbox `PATH`
+  (`/usr/bin:/bin`, such as `/usr/bin/python3` or `/bin/sh`) report
+  `Runnable via <interpreter> (stdlib, POSIX sandbox)`; non-POSIX hosts report
+  `Reference file (script execution is POSIX-only)`; non-script files (such as
+  Markdown references) report `Reference / supporting file`.
+- **Atomic save and binary preservation:** staged additions, edits, and
+  deletions are committed atomically alongside `SKILL.md` when you press
+  **Save skill** or **Save changes** (or **Ctrl+S**). Case-insensitive path
+  collisions and NUL bytes are rejected inline; failed creates clean up partial
+  directories automatically; existing **binary** files in the bundle stay
+  read-only and are preserved untouched across saves.
+- **Post-save Trust CTA:** saving a new or modified bundle lands untrusted and
+  updates the status line with the exact next action for your trust state
+  (**Set up skill trust**, **Unlock**, or **Review changes** → **Approve** in
+  the Trust panel below).
 
 ### Files
 
@@ -435,6 +469,9 @@ through (Esc also cancels the passphrase dialogs).
   this panel is where you approve it.
 - [Skills script execution](../../Features/Skills-Script-Execution.md) —
   deep dive on how bundled scripts run and are sandboxed.
+- [ADR-376](../../../backlog/decisions/376-console-new-skill-proposals-and-bundle-authoring.md) —
+  architecture decision governing Library bundle authoring and Console
+  `propose_new_skill` boundaries.
 - [Library](../library.md) — the surrounding screen; [Prompts](prompts.md)
   are the simpler cousin (inserted text, no trust or execution).
 - Trust itself lives in a local, passphrase-protected store on this
@@ -536,3 +573,9 @@ controls when everything fits on one page).*
 preview with **Customize** and **Enabled**, "Built-in · Disabled" rows, and
 "overrides built-in" on a customized copy; the trust banner now says only
 the skills you added read "needs review").*
+
+*Verified against feat/skill-authoring-and-console-proposals — 2026-12-10
+(ADR-376: added inline **Supporting files & scripts** authoring with **Add file**,
+**+ Python script**, **+ Shell script**, **Remove file**, live POSIX/stdlib
+runnability notes, atomic save with `SKILL.md`, binary preservation, and
+post-save Trust CTA status copy).*

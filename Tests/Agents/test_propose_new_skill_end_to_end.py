@@ -795,3 +795,140 @@ def test_chat_screen_open_library_skill_handoff_and_non_authorizing_notification
         "destination": "skills",
         "skill_name": "my-new-tool",
     }
+
+
+@pytest.mark.unit
+def test_new_skill_handoff_defensive_ui_boundaries(tmp_path: Path) -> None:
+    # 1. _on_console_new_skill_created falls back to `self.app` when `app_instance` is absent
+    #    and survives unmounted screens where Textual's `.app` property raises NoActiveAppError.
+    screen_unmounted = ChatScreen.__new__(ChatScreen)
+    screen_unmounted.app_instance = None
+    screen_unmounted._on_console_new_skill_created("unmounted-skill")
+    assert screen_unmounted._last_created_skill_handoff == {
+        "destination": "skills",
+        "skill_name": "unmounted-skill",
+    }
+
+    app_notifications: list[str] = []
+
+    class _ScreenWithApp(ChatScreen):
+        @property
+        def app(self):  # type: ignore[override]
+            return SimpleNamespace(
+                notify=lambda message, **_kwargs: app_notifications.append(str(message))
+            )
+
+    screen = _ScreenWithApp.__new__(_ScreenWithApp)
+    screen.app_instance = None
+    screen._on_console_new_skill_created("fallback-skill")
+    assert len(app_notifications) == 1
+    assert "fallback-skill" in app_notifications[0]
+
+    # 2. _handle_new_skill_created isolates UI callback failures from committed skill state.
+    store_root = tmp_path / "skills_store"
+    _trust, _local, scope_service = _build_local_skills_stack(store_root)
+    db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
+    store = ConsoleChatStore()
+    gateway = _ScriptedGateway([])
+    bridge = ConsoleAgentBridge(
+        agent_runs_db=db,
+        store=store,
+        provider_gateway=gateway,
+        skills_service=scope_service,
+    )
+    controller = ConsoleChatController(
+        store=store,
+        provider_gateway=gateway,
+        agent_bridge=bridge,
+        skills_service=scope_service,
+        library_provider_factory=None,
+    )
+    try:
+        def _boom(_name: str) -> None:
+            raise RuntimeError("UI closed")
+
+        controller.on_new_skill_created = _boom
+        controller._handle_new_skill_created("resilient-skill")
+        assert controller.last_created_skill_handoff == {
+            "destination": "skills",
+            "skill_name": "resilient-skill",
+        }
+
+        # 3. `controller.app` alone without `set_pending_approval` or retained decision target
+        #    does not count as foreground approval UI.
+        gateway_with_app = _ScriptedGateway([["Done."]])
+        bridge_with_app = ConsoleAgentBridge(
+            agent_runs_db=db,
+            store=store,
+            provider_gateway=gateway_with_app,
+            skills_service=scope_service,
+        )
+        ctrl_with_app = ConsoleChatController(
+            store=store,
+            provider_gateway=gateway_with_app,
+            agent_bridge=bridge_with_app,
+            skills_service=scope_service,
+            library_provider_factory=None,
+        )
+        ctrl_with_app.app = SimpleNamespace(
+            call_from_thread=lambda fn, *args, **kwargs: fn(*args, **kwargs)
+        )
+        ctrl_with_app.set_pending_approval = None
+        session = store.ensure_session()
+        store.append_message(session.id, role=ConsoleMessageRole.USER, content="Create.")
+        assistant_msg = store.append_message(
+            session.id, role=ConsoleMessageRole.ASSISTANT, content=""
+        )
+        turn_ctx = ConsoleTurnExecutionContext(
+            configuration=ConsoleTurnConfigurationSnapshot(
+                session_id=session.id,
+                provider_selection=ConsoleProviderSelection(
+                    provider="openai", explicit_model="gpt-4o"
+                ),
+                scratch_space=ctrl_with_app._scratch_spaces.snapshot(session.id),
+                tool_configuration={
+                    "native_tool_calls_enabled": True,
+                    "session_ephemeral": False,
+                },
+                skill_context_maximum={"backend": "local", "available_skills": []},
+            ),
+            library_authority=ConsoleTurnLibraryAuthority(
+                policy=ConsoleLibraryPolicySnapshot(
+                    auto_retrieve=ConsoleAutoRetrieve.AUTOMATIC,
+                    assistant_access=ConsoleAssistantLibraryAccess.BLOCKED,
+                    policy_revision=1,
+                    source="durable",
+                ),
+                direct_library_tools=False,
+                source_types=AUTOMATIC_LIBRARY_SOURCE_TYPES,
+                scope_snapshot=ConsoleLibraryItemScopeSnapshot((), (), True),
+                provider_intent=ConsoleProviderIntent("openai", "gpt-4o", None),
+                attempt_id="attempt-app-only",
+            ),
+            resolved_destination=ConsoleResolvedDestination(
+                provider="openai",
+                model="gpt-4o",
+                endpoint_identity="https://api.openai.com",
+                egress_class=ConsoleEgressClass.PUBLIC_NETWORK,
+            ),
+        )
+        try:
+            asyncio.run(
+                ctrl_with_app._run_agent_reply(
+                    resolution=_native_resolution(),
+                    provider_messages=[{"role": "user", "content": "Create."}],
+                    assistant_message_id=assistant_msg.id,
+                    prepare_retry=False,
+                    variant_mode=False,
+                    turn_context=turn_ctx,
+                    work_origin=WorkOrigin.MANUAL,
+                )
+            )
+        finally:
+            ctrl_with_app._scratch_spaces.dispose()
+        assert PROPOSE_NEW_SKILL_TOOL_NAME not in _advertised_tool_names(
+            gateway_with_app.tools_seen[0]
+        )
+    finally:
+        controller._scratch_spaces.dispose()
+        db.close()
