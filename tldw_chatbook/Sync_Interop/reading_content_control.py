@@ -16,15 +16,17 @@ async def _verify_review(transport, scope, review, check, *, protocol=None):
     scan = {k: v for k, v in scope.items() if not parent or k != "owner_epoch"}
     missing = protocol is not None and review.get("reason") == "missing_from_home"
     after, seen, found = None, set(), False
+    home_local_only = 0
     while True:
         check()
         body = await transport.request(
             "POST", route + "/scan", json={**scan, "limit": 100, "after": after}
         )
         check()
-        items, after, _ = bookmarks.read_page(
+        items, after, held = bookmarks.read_page(
             body, scope, after=after, limit=100, validate=validate
         )
+        home_local_only += held
         for uid, head, record in items:
             if uid == review["id"]:
                 found = head == review["head"] and record == review["record"]
@@ -43,6 +45,8 @@ async def _verify_review(transport, scope, review, check, *, protocol=None):
         if after in seen:
             raise ValueError("The home repeated a sync continuation")
         seen.add(after)
+    if missing and home_local_only:
+        raise ReadingUnavailable("Some home records could not be read. Sync again before restoring this copy.")
     if not found and not missing:
         raise ReadingUnavailable("The reviewed home record is no longer available.")
 

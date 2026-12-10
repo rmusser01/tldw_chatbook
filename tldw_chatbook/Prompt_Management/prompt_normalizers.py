@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from tldw_chatbook.DB.prompt_replica_rows import valid_stored_keywords
+
 from .prompt_artifact_codec import decode_prompt_artifact, deserialize_definition
 from .prompt_restore_errors import PromptRestoreError, PromptRestoreErrorCode
 from .prompt_source_capabilities import (
@@ -109,13 +111,12 @@ def _history_positive_int(value: Any, *, field: str) -> int:
     return value
 
 
-def _history_canonical_keywords(value: Any) -> tuple[list[str], bool]:
-    if type(value) is not list or not all(type(item) is str for item in value):
+def _history_canonical_keywords(
+    value: Any, *, captured: bool
+) -> tuple[list[str], bool]:
+    if not valid_stored_keywords(value):
         return [], False
-    canonical = sorted(
-        {normalized for item in value if (normalized := " ".join(item.split()).lower())}
-    )
-    if len(canonical) != len(value) or list(value) != canonical:
+    if not captured and any(item != item.lower() for item in value):
         return [], False
     return list(value), True
 
@@ -191,7 +192,9 @@ def _classify_history_artifact(
     if prompt_format is None:
         prompt_format = "legacy"
     normalized["prompt_format"] = prompt_format
-    if prompt_format == "legacy":
+    if prompt_format == "legacy" and (
+        artifact_type == "mixin" or payload.get("prompt_definition") is None
+    ):
         if artifact_type == "mixin":
             _set_history_compatibility(
                 normalized, state="unsupported_schema", definition_state="unsupported"
@@ -206,7 +209,7 @@ def _classify_history_artifact(
             normalized, state="compatible", definition_state="legacy"
         )
         return
-    if prompt_format != "structured":
+    if prompt_format not in ("legacy", "structured"):
         _set_history_compatibility(
             normalized, state="unknown_format", definition_state="unsupported"
         )
@@ -221,7 +224,11 @@ def _classify_history_artifact(
         )
         return
     expected_version = 3 if artifact_type == "mixin" else 2
-    if type(schema_version) is not int or schema_version != expected_version:
+    if (
+        prompt_format == "legacy"
+        or type(schema_version) is not int
+        or schema_version != expected_version
+    ):
         _set_history_compatibility(
             normalized, state="unsupported_schema", definition_state="unsupported"
         )
@@ -390,7 +397,9 @@ def _normalize_prompt_history_row(
 
     keywords_valid = True
     if "keywords" in snapshot:
-        keywords, keywords_valid = _history_canonical_keywords(snapshot["keywords"])
+        keywords, keywords_valid = _history_canonical_keywords(
+            snapshot["keywords"], captured=snapshot.get("keywords_captured") is True
+        )
         if keywords_valid:
             normalized["keywords"] = keywords
             normalized["keywords_captured"] = True
@@ -460,6 +469,16 @@ def normalize_prompt_record(record: Any, *, backend: str) -> dict[str, Any]:
         raise ValueError("Prompt record must include uuid, id, or name.")
 
     backend_value = str(backend)
+    keywords = data.get("keywords")
+    if (
+        backend_value == "local"
+        and isinstance(keywords, list)
+        and all(isinstance(word, str) for word in keywords)
+    ):
+        # These are dictionary entries and are also the editor's membership precondition.
+        keywords = list(keywords)
+    else:
+        keywords = _normalize_keywords(keywords)
     normalized: dict[str, Any] = {
         "id": f"{backend_value}:prompt:{source_id}",
         "backend": backend_value,
@@ -475,7 +494,7 @@ def normalize_prompt_record(record: Any, *, backend: str) -> dict[str, Any]:
         "prompt_format": data.get("prompt_format") or "legacy",
         "prompt_schema_version": data.get("prompt_schema_version"),
         "prompt_definition": data.get("prompt_definition"),
-        "keywords": _normalize_keywords(data.get("keywords")),
+        "keywords": keywords,
         "deleted": bool(data.get("deleted", False)),
         "version": data.get("version"),
         "last_modified": data.get("last_modified"),
@@ -603,7 +622,9 @@ def normalize_prompt_history_page(
         for item in raw_items
     ]
     change_ids = [item["change_id"] for item in items]
-    if any(newer <= older for newer, older in zip(change_ids, change_ids[1:])):
+    if any(
+        newer <= older for newer, older in zip(change_ids, change_ids[1:], strict=False)
+    ):
         raise ValueError(
             "Invalid retained history page: items must use descending change IDs."
         )
@@ -671,6 +692,9 @@ def _prepare_retained_snapshot_for_restore(
         )
 
     update_data = _history_restore_fields(snapshot)
+    if snapshot["prompt_format"] == "structured":
+        update_data = validate_console_artifact_payload(update_data, capabilities)
+        validate_prompt_request_size(update_data, capabilities)
     raw_payload = record.get("payload") if isinstance(record, Mapping) else None
     durable_prompt_definition = update_data["prompt_definition"]
     if isinstance(raw_payload, Mapping):
@@ -682,9 +706,6 @@ def _prepare_retained_snapshot_for_restore(
                 update_data[field] = raw_payload[field]
         if isinstance(raw_payload.get("prompt_definition"), str):
             durable_prompt_definition = raw_payload["prompt_definition"]
-    if snapshot["prompt_format"] == "structured":
-        update_data = validate_console_artifact_payload(update_data, capabilities)
-        validate_prompt_request_size(update_data, capabilities)
     return {
         "update_data": update_data,
         "keywords": snapshot["keywords"],

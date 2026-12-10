@@ -90,6 +90,7 @@ def configure_home(config: Path) -> None:
         "health",
         "auth",
         "reading",
+        "prompts",
         "sync",
     }
     config.write_text(

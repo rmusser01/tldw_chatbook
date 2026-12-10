@@ -1,4 +1,4 @@
-"""Device consent, manual exchange and conflict review for editable personal collections."""
+"""Consent and conflict review for separately selected native library products."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from .reading_exchange import ReadingConflict, exchange
 
 
 @dataclass(frozen=True, repr=False)
-class PersonalCollectionsAction:
+class LibraryProductAction:
     enrollment: ReadingAction
     review: bool = False
 
@@ -30,7 +30,7 @@ class PersonalCollectionsAction:
         return self.enrollment.selected is not None
 
 
-def _selection_key(selection: dict) -> str:
+def _selection_key(selection: dict, feature: str = contract.FEATURE) -> str:
     # Keep the original enrollment format when SQLite returns alphabetized JSON.
     fields = (
         "source",
@@ -41,7 +41,7 @@ def _selection_key(selection: dict) -> str:
         "device",
         "revision",
     )
-    return _digest(contract.FEATURE, {name: selection[name] for name in fields})
+    return _digest(feature, {name: selection[name] for name in fields})
 
 
 def personal_collection_import_scope(app) -> dict | None:
@@ -84,22 +84,31 @@ def personal_collection_import_scope(app) -> dict | None:
     }
 
 
-async def perform_personal_collections(
-    control, action, transport, identity, selection, selected, check, decision
+async def perform_library_product(
+    protocol, control, action, transport, identity, selection, selected, check, decision
 ):
     """Use the reviewed home binding and retain conditional receipts on both products."""
-    from ..Library.personal_collections import PersonalCollections
+    from . import prompt_contract
 
     enrollment = action.enrollment
-    owner = PersonalCollections(control.app.collections_capture_repository).for_sync(
-        control.home_binding(enrollment, selection), _selection_key(selection), check
-    )
+    binding = control.home_binding(enrollment, selection)
+    key = _selection_key(selection, protocol.FEATURE)
+    if protocol is prompt_contract:
+        from ..Prompt_Management.prompt_sync import PromptSync
+
+        owner = PromptSync(control.app.prompts_db, binding, key, check)
+        singular, plural = "prompt", "prompts and recipes"
+    else:
+        from ..Library.personal_collections import PersonalCollections
+
+        owner = PersonalCollections(control.app.collections_capture_repository).for_sync(binding, key, check)
+        singular, plural = "collection", "personal collections"
     epoch = selection["owner_epoch"]
     scope = {**identity, "owner_epoch": epoch}
     if enrollment.selected is None:
         if not owner.can_bind():
             raise ReadingUnavailable(
-                "This personal collection library is already linked to another home."
+                f"This {singular} library is already linked to another home."
             )
         if not selected:
             actual_epoch, enabled = await remote_selection(
@@ -107,16 +116,16 @@ async def perform_personal_collections(
                 identity,
                 enable=True,
                 owner_epoch=epoch,
-                route=contract.ROUTE,
+                route=protocol.ROUTE,
             )
             check()
             if not enabled or actual_epoch != epoch:
                 raise ReadingUnavailable(
-                    "The home collection library changed during enrollment."
+                    f"The home {singular} library changed during enrollment."
                 )
         owner.select()
-        if not control.app.sync_state_repository.select_collections_product(
-            feature=contract.FEATURE,
+        if not control.app.sync_state_repository.select_library_product(
+            feature=protocol.FEATURE,
             **enrollment.scope,
             dataset_id=enrollment.enrollment,
             device_id=enrollment.device,
@@ -127,10 +136,10 @@ async def perform_personal_collections(
             raise ReadingUnavailable(
                 "The personal enrollment changed. Reopen Settings."
             )
-        return "Personal collections enabled. Choose Sync personal collections to exchange them."
+        return f"{plural.capitalize()} enabled. Choose Sync {plural} to exchange them."
     if enrollment.selected != selection or not selected or not owner.selected():
         raise ReadingUnavailable(
-            "The personal collection library or its enrollment changed. Sync is paused."
+            f"The {singular} library or its enrollment changed. Sync is paused."
         )
     if action.review:
         current = owner.reviews()
@@ -144,9 +153,9 @@ async def perform_personal_collections(
             or not reviewed.get("actionable", True)
         ):
             raise ReadingUnavailable(
-                "The collection changed. Sync and review the current versions."
+                f"The {singular} changed. Sync and review the current versions."
             )
-        await _verify_review(transport, scope, reviewed, check, protocol=contract)
+        await _verify_review(transport, scope, reviewed, check, protocol=protocol)
         check()
         try:
             status = owner.resolve(
@@ -156,15 +165,18 @@ async def perform_personal_collections(
             status = "held"
         if status != "applied":
             raise ReadingUnavailable(
-                "The collection changed during review. Sync and review again."
+                f"The {singular} changed during review. Sync and review again."
             )
-        return "Saved the reviewed collection. Sync personal collections to share your choice."
+        return f"Saved the reviewed {singular}. Sync {plural} to share your choice."
     try:
         result = await exchange(
-            owner, transport, **scope, check=check, protocol=contract
+            owner, transport, **scope, check=check, protocol=protocol
         )
     except ReadingConflict:
         raise ReadingUnavailable(
-            "A collection changed on the home during the scan. Sync again to get its current version."
+            f"A {singular} changed on the home during the scan. Sync again to get its current version."
         ) from None
-    return f"Personal collections sent {result.sent}, received {result.received}, held for review {result.held}."
+    message = f"{plural.capitalize()} sent {result.sent}, received {result.received}, held for review {result.held}."
+    if result.home_local_only:
+        message += f" {result.home_local_only} home records could not be transferred."
+    return message

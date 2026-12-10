@@ -1,4 +1,4 @@
-"""Settings enrollment for manual sync of Reading List and personal collections."""
+"""Settings enrollment for manual sync of native personal libraries."""
 
 from __future__ import annotations
 
@@ -118,18 +118,19 @@ async def remote_selection(
 
 
 @contextmanager
-def reading_run_lock(database: Path):
+def reading_run_lock(database: Path, *, prompts: bool = False):
     """Serialize exchange across processes. The OS releases the lock after a crash."""
     import portalocker
     from ..Utils.private_paths import open_private_lock_stream
 
-    path = database.with_name(database.name + ".reading-sync.lock")
+    suffix = ".prompt-sync.lock" if prompts else ".reading-sync.lock"
+    path = database.with_name(database.name + suffix)
     with open_private_lock_stream(path) as file:
         try:
             portalocker.lock(file, portalocker.LOCK_EX | portalocker.LOCK_NB)
         except portalocker.exceptions.LockException:
             raise ReadingUnavailable(
-                "Another sync is using this Collections library."
+                "Another sync is using this library."
             ) from None
         try:
             yield
@@ -199,6 +200,22 @@ class ReadingSyncControl:
     def __init__(self, app):
         self.app = app
 
+    def _product_store(self, feature):
+        from .personal_collection_contract import FEATURE as collections_feature
+        from .prompt_contract import FEATURE as prompts_feature
+
+        if feature == prompts_feature:
+            db = getattr(self.app, "prompts_db", None)
+            if db is None:
+                raise ReadingUnavailable("The local Prompt Library is unavailable.")
+            return "db.prompts.primary", "db.prompts.primary", db
+        if feature not in (FEATURE, collections_feature):
+            raise ReadingUnavailable("This sync feature is unavailable.")
+        repo = getattr(self.app, "collections_capture_repository", None)
+        if repo is None:
+            raise ReadingUnavailable("The local Collections library is unavailable.")
+        return "db.library_collections", repo.authority_key, repo.db
+
     def capture(self, *, feature: str = FEATURE):
         from ..Backup_Recovery.activation import replacement_data_identity
         from ..runtime_policy.server_event_scope import (
@@ -207,10 +224,6 @@ class ReadingSyncControl:
         from ..Workspaces.registry_service import DEFAULT_WORKSPACE_ID
 
         app = self.app
-        from .personal_collection_contract import FEATURE as personal_feature
-
-        if feature not in (FEATURE, personal_feature):
-            raise ReadingUnavailable("This Collections product is unavailable.")
         runtime, revision = app.runtime_policy.snapshot()
         if runtime.active_source != "server" or not runtime.active_server_id:
             raise ReadingUnavailable("Activate your home server in Settings first.")
@@ -252,17 +265,15 @@ class ReadingSyncControl:
             raise ReadingUnavailable(
                 "Set up personal Manual Sync for this server in Switch Source / Server."
             )
-        repo = getattr(app, "collections_capture_repository", None)
-        if repo is None:
-            raise ReadingUnavailable("The local Collections library is unavailable.")
+        _, authority, db = self._product_store(feature)
         source = _digest(
             context.active_server_id,
             context.base_url,
             context.target.authority_scope_id,
             principal,
             workspace,
-            repo.authority_key,
-            _file_identity(repo.db),
+            authority,
+            _file_identity(db),
             _file_identity(state),
             replacement_data_identity(),
         )
@@ -368,27 +379,36 @@ class ReadingSyncControl:
 
     def capture_personal_collections(self, *, review: bool = False):
         from .personal_collection_contract import FEATURE as personal_feature
-        from .personal_collection_control import PersonalCollectionsAction
+        from .personal_collection_control import LibraryProductAction
 
         action = self.capture(feature=personal_feature)
         if review and action.selected is None:
             raise ReadingUnavailable(
                 "Enable personal collections and sync before reviewing changes."
             )
-        return PersonalCollectionsAction(action, review)
+        return LibraryProductAction(action, review)
+
+    def capture_prompts(self, *, review: bool = False):
+        from .personal_collection_control import LibraryProductAction
+        from .prompt_contract import FEATURE as prompts_feature
+
+        action = self.capture(feature=prompts_feature)
+        if review and action.selected is None:
+            raise ReadingUnavailable("Enable prompts and recipes and sync before reviewing changes.")
+        return LibraryProductAction(action, review)
 
     async def perform(self, action, *, decision=None):
         from ..Backup_Recovery.activation import execution_scope
         from .reading_content_contract import FEATURE as content_feature
         from .personal_collection_control import (
-            PersonalCollectionsAction,
-            perform_personal_collections,
+            LibraryProductAction,
+            perform_library_product,
         )
-        from .personal_collection_contract import ROUTE as personal_route
+        from . import personal_collection_contract, prompt_contract
         from ..runtime_policy.bootstrap import build_runtime_api_client
 
         content = action if isinstance(action, ReadingContentAction) else None
-        personal = action if isinstance(action, PersonalCollectionsAction) else None
+        personal = action if isinstance(action, LibraryProductAction) else None
         if content is not None:
             action = content.bookmarks
         elif personal is not None:
@@ -400,9 +420,9 @@ class ReadingSyncControl:
                 app.manual_sync_control_service._producer_lifetime.operation()
             )
             self._check(action)
-            repo = app.collections_capture_repository
+            owner_id, _, db = self._product_store(action.feature)
             for owners, store in (
-                (("config", "runtime.sync_state", "db.library_collections"), repo.db),
+                (("config", "runtime.sync_state", owner_id), db),
                 (("config", "runtime.sync_state"), state),
             ):
                 if not stack.enter_context(
@@ -411,7 +431,7 @@ class ReadingSyncControl:
                     raise ReadingUnavailable(
                         "Backup recovery has paused sync for this library."
                     )
-            stack.enter_context(reading_run_lock(Path(repo.db.db_path)))
+            stack.enter_context(reading_run_lock(Path(db.db_path), prompts=action.feature == prompt_contract.FEATURE))
             context = app.server_context_provider.get_active_context()
 
             def check():
@@ -446,7 +466,8 @@ class ReadingSyncControl:
                     feature=content_feature if content is not None else action.feature,
                 )
                 identity = {"device_id": action.device, "dataset_id": dataset}
-                route = personal_route if personal is not None else ROUTE
+                protocol = prompt_contract if action.feature == prompt_contract.FEATURE else personal_collection_contract
+                route = protocol.ROUTE if personal is not None else ROUTE
                 epoch, selected = await remote_selection(
                     transport, identity, route=route
                 )
@@ -461,7 +482,8 @@ class ReadingSyncControl:
                     revision=action.revision,
                 )
                 if personal is not None:
-                    return await perform_personal_collections(
+                    return await perform_library_product(
+                        protocol,
                         self,
                         personal,
                         transport,

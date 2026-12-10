@@ -704,7 +704,7 @@ def test_absent_lazy_default_core_stores_are_reported_and_not_manufactured(
     assert all(path.read_bytes() == raw for path, raw in before.items())
 
 
-def test_missing_default_store_referenced_by_included_collection_still_refuses(
+def test_detached_collection_preserves_a_reference_to_a_missing_media_store(
     tmp_path,
 ):
     source, root, _old = _base_profile(
@@ -717,11 +717,17 @@ def test_missing_default_store_referenced_by_included_collection_still_refuses(
         connection.execute(
             "INSERT INTO library_collection_items(membership_id,collection_id,source_type,source_id,created_at) VALUES ('member','collection','media','missing','now')"
         )
-    with pytest.raises(ValueError, match="dependency_unavailable"):
-        _layout().produce_detached_archive(
-            source.absolute(), (tmp_path / "work").absolute(), Event()
-        )
-    assert not (tmp_path / "work.tldw-backup.zip").exists()
+    result = _layout().produce_detached_archive(source.absolute(), (tmp_path / "work").absolute(), Event())
+    with zipfile.ZipFile(result.archive) as archive:
+        files = json.loads(archive.read("manifest.json"))["files"]
+        assert all(row["owner_id"] != "db.media.primary" for row in files)
+        [collection] = [row for row in files if row["owner_id"] == "db.library_collections"]
+        recovered = tmp_path / "recovered-collection.db"
+        recovered.write_bytes(archive.read(collection["payload"]))
+    with sqlite3.connect(recovered) as connection:
+        assert connection.execute(
+            "SELECT collection_id,source_type,source_id FROM library_collection_items WHERE membership_id='member'"
+        ).fetchone() == ("collection", "media", "missing")
 
 
 @pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal", ".lock"])
@@ -1163,14 +1169,16 @@ def test_populated_historical_archive_restores_all_chachanotes_aliases(
 
 
 @pytest.mark.parametrize("content", [b"", b"keep these bytes"])
-def test_detached_collections_reading_lock_is_excluded_only_when_empty(
-    tmp_path, content
-):
+@pytest.mark.parametrize("owner,key,suffix", [
+    ("db.library_collections", "library_collections_db_path", "reading-sync.lock"),
+    ("db.prompts.primary", "prompts_db_path", "prompt-sync.lock"),
+])
+def test_detached_library_sync_lock_is_excluded_only_when_empty(tmp_path, content, owner, key, suffix):
     from tldw_chatbook.Backup_Recovery.profile_paths import database_leaf
 
-    source, root, _ = _base_profile(tmp_path, core_owners={"db.library_collections"})
-    name = database_leaf("library_collections_db_path")
-    lock = root / (name + ".reading-sync.lock")
+    source, root, _ = _base_profile(tmp_path, core_owners={owner})
+    name = database_leaf(key)
+    lock = root / (name + "." + suffix)
     lock.write_bytes(content)
     if content:
         with pytest.raises(ValueError, match="detached_selector_lock_invalid"):
@@ -1180,11 +1188,11 @@ def test_detached_collections_reading_lock_is_excluded_only_when_empty(
         with zipfile.ZipFile(result.archive) as archive:
             manifest = json.loads(archive.read("manifest.json"))
         assert any(
-            row["owner_id"] == "db.library_collections" for row in manifest["files"]
+            row["owner_id"] == owner for row in manifest["files"]
         )
         assert all(row["relative_path"] != lock.name for row in manifest["files"])
         assert any(
-            row["logical_id"].endswith(":reading-sync.lock")
+            row["logical_id"].endswith(":" + suffix)
             for row in manifest["exclusions"]
         )
     assert lock.read_bytes() == content
