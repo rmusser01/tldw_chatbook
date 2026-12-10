@@ -17488,8 +17488,10 @@ class PersonasScreen(BaseAppScreen):
         Mirrors the chat screen's "don't steal focus from an active input"
         rule. Editor fields are exempt: focus moves are requested exactly when
         the editor is being dismissed (save/cancel), so they are not active.
+        Roleplay's own focus, never a modal's (``app.focused`` is the active
+        screen's; TASK-33910.61, as ``PersonasLibraryPane`` reads it).
         """
-        focused = self.app.focused
+        focused = self.focused
         if not isinstance(focused, (Input, TextArea)):
             return False
         return not any(

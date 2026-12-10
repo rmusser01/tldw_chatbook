@@ -2262,3 +2262,57 @@ async def test_focus_on_a_marks_action_that_a_resize_hides_moves_to_the_list(
         expected = button if kept else screen.query_one(RoleplayItemList)
         assert screen.focused is expected, screen.focused
         assert len(screen._marked_rows) == 2
+
+
+# ---- B3 follow-up TASK-33910.61: the focus-steal check reads Roleplay's own focus ----
+
+
+class _FieldModal(ModalScreen):
+    """A modal with its own text field over Roleplay (a rename prompt's place)."""
+
+    def compose(self):
+        yield Input(id="field-modal-input")
+        yield Button("OK", id="field-modal-ok")
+
+
+#: (Roleplay's own focus, the modal's focus, a Roleplay focus move is blocked).
+_STEAL_UNDER_MODAL_CASES = {
+    "modal field": ("#personas-library-sort", "#field-modal-input", False),
+    "Roleplay field": ("#personas-library-search", "#field-modal-ok", True),
+}
+
+
+@pytest.mark.parametrize("case", list(_STEAL_UNDER_MODAL_CASES))
+async def test_the_focus_steal_check_reads_roleplays_focus_under_a_modal(
+    case, mock_app_instance, volume_348
+):
+    """TASK-33910.61: ``_focus_steal_blocked`` reads Roleplay's own focus, as
+    ``PersonasLibraryPane`` does since B3 (AC#17). A modal's focused field
+    neither blocks a Roleplay focus move nor, with the modal's button
+    focused, lets one take Roleplay's search box. On dev and B3 it read
+    ``app.focused``, the modal's focus, which got both wrong; this change
+    fixes it."""
+    own_id, modal_id, blocked = _STEAL_UNDER_MODAL_CASES[case]
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        own = screen.query_one(own_id)
+        screen.set_focus(own)
+        await settle(pilot)
+        modal = _FieldModal()
+        pilot.app.push_screen(modal)
+        await wait_until(
+            pilot,
+            lambda: pilot.app.screen is modal and _laid_out(modal, modal_id),
+            what="the modal",
+        )
+        modal.set_focus(modal.query_one(modal_id))
+        await pilot.pause()
+        assert pilot.app.focused is modal.query_one(modal_id)
+        assert screen.focused is own
+        assert screen._focus_steal_blocked() is blocked
+        screen._focus_library_list()
+        await pilot.pause()
+        expected = own if blocked else screen.query_one(RoleplayItemList)
+        assert screen.focused is expected, screen.focused
