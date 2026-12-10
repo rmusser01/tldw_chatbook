@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-23T22:44:00Z'
-updated_date: '2026-12-10T23:20:59Z'
+updated_date: '2026-12-10T23:48:59Z'
 labels:
   - follow-up
   - performance
@@ -36,7 +36,7 @@ Owner ruling (2026-10-23): keep the 100 ms bound and treat this attach work as a
 <!-- AC:BEGIN -->
 - [ ] #1 No synchronous segment of a Console attach blocks the UI thread for more than 100 ms on the compact gates' fixtures
 - [ ] #2 All 14 compact-setup gate nodes pass 20 of 20 runs under parallel load
-- [ ] #3 The compact-setup gate files run on a PR lane
+- [x] #3 The compact-setup gate files run on a PR lane
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -128,4 +128,6 @@ A two-core Linux run on dev 91f85e4513 captured a missed compact-setup probe at 
 Tool-cost hydration now queues the existing checked full Console refresh after installing the merged costs. The focused callback test failed against dev and passes with the fix. It preserves pending cost maxima and requires one queued refresh with both values already visible. Files: tldw_chatbook/UI/Console_Modules/context_spend.py and Tests/Chat/test_console_tool_cost_isolation.py.
 
 Hosted Linux run 48666583993 reproduced the same tool-cost callback lock wait in compose and mount. The probes ran 262 ms and 305 ms after queuing. The follow-up preserves the paint order inside checked configuration admission and uses whole-sync replay when admission refuses. The materialization tests await the real attach and checked presentation before inspecting the cost output. All 17 compact cases and four tool-cost tests passed locally. The six related cost-chip cases passed with those four tests on replay.
+
+Kept the fully deferred repaint after the immediate checked variant missed one compact deadline (missing_providers) on Linux run 48671555198. The selected production code and Perf Guard inputs match passing combined Linux run 48668621463. The two pricing fixtures now prepare the same off-loop skill-trust dependency used by normal Console sends. The final 26-case compact and pricing selection passed under four local workers. The PR lane already runs the compact gates. The broader UI-thread and 20-round criteria stay open.
 <!-- SECTION:NOTES:END -->
