@@ -778,7 +778,12 @@ _BUDGETS: dict[str, int] = {
     # .54, typing ends the stray Ctrl+S chip (_end_stray_save_chip,
     # on_input_changed): +12; .57, the header paint re-lands focus off the
     # hidden blocked chip: +3 (17,723 -> 17,737, exact measurement).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17737,
+    # Fix round 1: owner decision (expand limits, never contort code),
+    # TASK-33910.54, 2026-12-10. The conversations search and any TextArea
+    # end the stray Ctrl+S chip (on_text_area_changed), only the focused
+    # field's change counts, and action_roleplay_save's docstring says so:
+    # +10 (17,737 -> 17,747, exact measurement).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17747,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a

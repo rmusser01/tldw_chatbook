@@ -7444,6 +7444,7 @@ class PersonasScreen(BaseAppScreen):
         self, message: ConversationSearchChanged
     ) -> None:
         message.stop()
+        self._end_stray_save_chip()  # the box's letters never reach on_key
         # F14: debounce the conversation search like the library search --
         # every Input.Changed re-arms the timer, so only the final query of a
         # typing burst starts a Keyword generation (the controller's search
@@ -17287,8 +17288,8 @@ class PersonasScreen(BaseAppScreen):
         decision O1, R10): the character or persona Edit view, outside its
         self-saving sections. Pressing the button reuses its validation and
         messages. Anywhere else nothing runs and the footer leads with the
-        state chip (``ctrl+s: nothing to save here``) until the next key or
-        focus move (spec 4.8 L6).
+        state chip (``ctrl+s: nothing to save here``) until the next key,
+        focus move or typed change in the focused field (spec 4.8 L6).
         """
         target = frame_state.editor_save(self._focus_facts(), self._key_state())
         button = None
@@ -17311,11 +17312,20 @@ class PersonasScreen(BaseAppScreen):
         self._note_focus_intent()
         self._end_stray_save_chip()
 
-    def on_input_changed(self, _event: Input.Changed) -> None:
-        """A typed change ends the stray chip (TASK-33910.54): the preview
-        input's letters never reach ``on_key``. The items search's change is
-        stopped in its pane and arrives as ``PersonaSearchChanged``."""
-        self._end_stray_save_chip()
+    def on_input_changed(self, event: Input.Changed) -> None:
+        """A typed change ends the stray chip (TASK-33910.54): a field's
+        letters never reach ``on_key``. Only the focused field's change
+        counts; a value the app sets elsewhere (a detail load, an editor
+        populating, the preview's clear after a send) is no typing. The
+        items and chats searches stop theirs in their panes and re-post
+        them (``PersonaSearchChanged``, ``ConversationSearchChanged``)."""
+        if event.input is self.focused:
+            self._end_stray_save_chip()
+
+    def on_text_area_changed(self, event: TextArea.Changed) -> None:
+        """A TextArea's typed change ends the stray chip, as an Input's."""
+        if event.text_area is self.focused:
+            self._end_stray_save_chip()
 
     def _end_stray_save_chip(self) -> None:
         """Drop the stray Ctrl+S chip and re-project the footer, only when it
