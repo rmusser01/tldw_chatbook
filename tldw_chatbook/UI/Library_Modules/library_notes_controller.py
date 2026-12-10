@@ -771,6 +771,11 @@ class LibraryNotesController:
     #: unlinked layout as hysteresis (``_library_file_notes_layout_previous``).
     _file_notes_layout_was_unlinked: bool = False
 
+    #: TASK-34000.30 final review I-1: the user focus-intent generation at the
+    #: last unlinked Folder files resolve. Equal at the first linked resolve,
+    #: no click or key has moved focus since the arrival landed it.
+    _file_notes_unlinked_focus_generation: int = -1
+
     #: TASK-34000.29 (N-29, ruling T8-d): a Trash page read a Previous/Next
     #: press asked for while a Restore held the interlock -- the pressed
     #: control's role, run once by the release. Queued, never dropped: the
@@ -3155,6 +3160,11 @@ class LibraryNotesController:
         ):
             previous = None
         unlinked = workspace.root is None
+        crossed_to_linked = self._file_notes_layout_was_unlinked and not unlinked
+        if unlinked:
+            self._file_notes_unlinked_focus_generation = (
+                self._library_notes_focus_intent_generation
+            )
         previous = self._library_file_notes_layout_previous(
             previous, unlinked=unlinked
         )
@@ -3182,6 +3192,42 @@ class LibraryNotesController:
         )
         workspace.sync_reader_layout(layout, manual_reopen=manual_reopen)
         self._library_file_notes_reader_layout = layout
+        if crossed_to_linked:
+            self.call_after_refresh(
+                self._reland_library_file_notes_arrival_focus,
+                self._file_notes_unlinked_focus_generation,
+            )
+    def _reland_library_file_notes_arrival_focus(self, generation: int) -> None:
+        """Land Folder files' arrival target once a link has opened its panes.
+
+        TASK-34000.30 final review I-1: a folder adopted from config (or
+        picked) after the arrival's focus restore links under the empty state
+        that restore focused. Hiding it reset focus to nothing; or the
+        restore, run while the file list was still shut, settled for
+        Change…. The first linked resolve lands the arrival target again --
+        the Files search box when its pane is open, else Change… -- but only
+        when focus is on nothing, on a hidden control, or still on the
+        Change… the arrival chose with no user focus move since.
+
+        Args:
+            generation: The focus-intent generation at the last unlinked
+                resolve.
+        """
+        if self._library_notes_source != LIBRARY_NOTES_SOURCE_FILES:
+            return
+        workspace = self._library_file_notes_workspace
+        if workspace is None or workspace.root is None or not workspace.is_mounted:
+            return
+        focused = self.focused
+        if focused is not None and all(
+            node.display for node in focused.ancestors_with_self
+            if isinstance(node, Widget)
+        ):
+            untouched = generation == self._library_notes_focus_intent_generation
+            if not (untouched and focused.id == "file-notes-choose-root"):
+                return
+        self._library_notes_authority_focus["files"] = None
+        self._restore_library_notes_authority_focus("files")
     def _mirror_library_notes_reader_preference(
         self,
         key: Literal["library_open", "items_open"],

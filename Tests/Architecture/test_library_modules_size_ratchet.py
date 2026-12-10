@@ -984,7 +984,10 @@ _BUDGETS: dict[str, int] = {
     # files empty state and rail budget -- the Files arrival focus, the
     # unlinked resolve and ``_library_file_notes_layout_previous``:
     # 9467 -> 9500 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9500,
+    # 2026-12-10, TASK-34000.30 final review I-1 (same owner decision): the
+    # first linked Folder files resolve lands the arrival focus again
+    # (``_reland_library_file_notes_arrival_focus``): 9500 -> 9546 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9546,
     # See the dev-side-controller note above the character-repair row. Dev
     # landed this file at 195 lines; the +3 is this merge's own port -- the
     # `apply_navigation_context` gate read the flat `_library_prompts_

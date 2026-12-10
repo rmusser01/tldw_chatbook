@@ -188,15 +188,23 @@ async def test_folder_files_chooses_a_folder_and_edits_a_file_by_key_presses(
                 lambda: workspace.root == root.resolve(),
                 "the chosen folder never became the Folder files root",
             )
+            tree = workspace.query_one("#file-notes-tree", Tree)
+            # TASK-34000.30 final review I-2: the file list opens one posted
+            # re-resolve after the link, and the tree always exists -- a
+            # focus before the list shows does not take, and Down/Enter went
+            # to whatever held focus. Wait for the shown list and the focus.
             await _wait_until(
                 pilot,
-                lambda: bool(workspace.query("#file-notes-tree")),
-                "the Folder files tree never mounted",
+                lambda: workspace._reader_shell.items.display
+                and tree.region.width > 0,
+                "the Folder files list never opened after the link",
             )
-
-            tree = workspace.query_one("#file-notes-tree", Tree)
             tree.focus()
-            await pilot.pause()
+            await _wait_until(
+                pilot,
+                lambda: pilot.app.focused is tree,
+                "the Folder files tree never took focus",
+            )
             for _ in range(12):
                 if workspace.current_path == "daily.md":
                     break

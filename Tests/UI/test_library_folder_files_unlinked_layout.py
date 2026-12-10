@@ -61,6 +61,24 @@ async def _switch(screen, pilot, source: str) -> None:
     await pilot.pause()
 
 
+async def _settled(pilot, probe, laid_out, message: str):
+    """Return ``probe()`` once it reads the same across a pause, laid out.
+
+    Review N-2: a bare ``pilot.pause()`` declares the app idle on a busy
+    host while its reflow is still pending, and the geometry read after it
+    can be a frame old. Waits on the layout only -- on dev it settles too,
+    so the assertions after it fail with their own messages.
+    """
+    last = object()
+    for _ in range(150):
+        current = probe()
+        if laid_out() and current == last:
+            return current
+        last = current
+        await pilot.pause(0.02)
+    raise AssertionError(message)
+
+
 @pytest.mark.parametrize("size", SIZES, ids=[f"{w}x{h}" for w, h in SIZES])
 async def test_unlinked_folder_files_rail_sits_where_the_notes_rail_sits(size) -> None:
     """AC#10. RED on dev: no rail at 120x36, and y +3/+4 at 160x45."""
@@ -71,10 +89,22 @@ async def test_unlinked_folder_files_rail_sits_where_the_notes_rail_sits(size) -
             app = pilot.app
             screen = app.screen
             await _switch(screen, pilot, "database")
-            database_anchor = _anchor(screen.query_one(".library-notes-route"))
+            database_shell = screen.query_one(".library-notes-route")
+            database_anchor, _region = await _settled(
+                pilot,
+                lambda: (_anchor(database_shell), database_shell.region),
+                lambda: database_shell.region.width > 0,
+                "Database Notes never settled its layout",
+            )
             await _switch(screen, pilot, "files")
             shell = workspace._reader_shell
             assert shell is not None
+            await _settled(
+                pilot,
+                lambda: (_anchor(shell), shell.work.region, workspace.region),
+                lambda: workspace.region.width > 0,
+                "Folder files never settled its layout",
+            )
             files_anchor = _anchor(shell)
             width = size[0]
             if width < 64:
@@ -100,6 +130,14 @@ async def test_unlinked_folder_files_rail_sits_where_the_notes_rail_sits(size) -
             ):
                 assert not workspace.query_one(selector).display, selector
             title = workspace.query_one("#file-notes-unlinked-title")
+
+            def title_painted() -> bool:
+                if title.region.width == 0:
+                    return False
+                strips = list(app.screen._compositor.render_strips())
+                return "No folder linked" in strips[title.region.y].text
+
+            await _wait_until(pilot, title_painted, "the empty state never painted")
             work = shell.work.region
             centre = _painted_centre(app, title, "No folder linked")
             assert abs(centre - (work.x + work.width / 2)) <= 1, (centre, work)
@@ -270,20 +308,38 @@ async def test_a_keyboard_cancel_before_any_link_lands_on_the_visible_choose_fol
         replica.close()
 
 
+@pytest.mark.parametrize("door", ["choose", "use"])
 async def test_the_wait_before_any_link_hands_focus_to_its_way_out(
     blocked_root_change,  # noqa: F811  (the imported fixture, by name)
     monkeypatch,
+    door,
 ) -> None:
     """Review I-1: the change disables the focused Choose folder…, and focus
     fell to nothing for the whole wait. The way out takes it once it shows,
     as the app's move (no user focus intent is recorded).
 
+    Review N-1 (``use``): Enter on Use <folder> starts the same change and
+    hides that button, which dropped focus to nothing too.
+
     Args:
         blocked_root_change: the crit-8 fixture; the change stays in flight.
         monkeypatch: records focus writes and isolates the shared config.
+        door: which empty-state button starts the change.
     """
+    import tldw_chatbook.Widgets.Library.library_file_notes_workspace as workspace_module
+
     _old_root, new_root, blocked = blocked_root_change
     _keep_the_link_out_of_the_shared_config(monkeypatch)
+    if door == "use":
+        # The configured folder is the one whose scan never finishes.
+        monkeypatch.setattr(
+            workspace_module,
+            "get_cli_setting",
+            lambda section, key=None, default=None: (
+                str(new_root) if (section, key) == ("notes", "sync_directory")
+                else default
+            ),
+        )
     replica = FileNotesReplica(":memory:")
     workspace = LibraryFileNotesWorkspace(root=None, replica=replica)
     try:
@@ -299,7 +355,25 @@ async def test_the_wait_before_any_link_hands_focus_to_its_way_out(
             # window that counts every focus move as the app's stays open and
             # would make the intent check below pass whoever moved focus.
             screen._notes_state.resize_settling = False
-            wait = await _start_blocked_root_change(pilot, workspace, blocked, new_root)
+            if door == "use":
+                use = workspace.query_one("#file-notes-empty-use-sync-folder", Button)
+                await _wait_until(
+                    pilot, lambda: use.display, "Use <folder> was never offered"
+                )
+                screen.set_focus(use)
+                await pilot.pause()
+                await pilot.press("enter")
+                await _wait_until(
+                    pilot,
+                    lambda: blocked.started.is_set()
+                    and workspace._structural_wait is not None,
+                    "Use <folder> never started the folder change",
+                )
+                wait = workspace._structural_wait
+            else:
+                wait = await _start_blocked_root_change(
+                    pilot, workspace, blocked, new_root
+                )
             intent = screen._notes_state.focus_intent_generation
             await _reveal_structural_cancel(pilot, workspace, wait)
             await _wait_until(
@@ -462,6 +536,148 @@ async def test_a_folder_linked_in_config_opens_the_file_list_on_arrival(
                 empty.display for empty in workspace.query("#file-notes-unlinked-empty")
             )
             assert workspace.query_one("#file-notes-root-row").display
+    finally:
+        await workspace.shutdown()
+        replica.close()
+
+
+@pytest.mark.parametrize("delay", [0.5, 2.0], ids=["read-0.5s", "read-2.0s"])
+async def test_a_folder_linked_in_config_lands_arrival_focus_on_the_files_search(
+    delay, tmp_path, monkeypatch
+) -> None:
+    """Final review I-1: the first visit with ``[file_notes] root`` set.
+
+    The root is adopted on a worker thread. Read slowly (2.0 s), the
+    arrival's focus restore ran first and focused the empty state's Choose
+    folder…; the adoption hid it and Textual reset focus to nothing. Read
+    sooner (0.5 s), the restore ran while the file list was still shut and
+    settled for Change…, where dev's arrival landed in the Files search box.
+    The first linked resolve lands the arrival target again. Every focus
+    write is recorded: none may target a hidden control.
+
+    Args:
+        delay: How long the worker-thread config read takes.
+        tmp_path: holds the configured folder.
+        monkeypatch: slows the read and records focus writes.
+    """
+    import threading
+    import time
+
+    from textual.screen import Screen
+
+    import tldw_chatbook.Widgets.Library.library_file_notes_workspace as workspace_module
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "note.md").write_text("note", encoding="utf-8")
+
+    def configured_root(section, key=None, default=None):
+        if (section, key) == ("file_notes", "root"):
+            if threading.current_thread() is not threading.main_thread():
+                time.sleep(delay)
+            return str(vault)
+        return default
+
+    monkeypatch.setattr(workspace_module, "get_cli_setting", configured_root)
+    writes: list[tuple[str | None, bool]] = []
+    original = Screen.set_focus
+
+    def recording(self, widget, *args, **kwargs):
+        writes.append((None, True) if widget is None else (widget.id, _shown(widget)))
+        return original(self, widget, *args, **kwargs)
+
+    monkeypatch.setattr(Screen, "set_focus", recording)
+    replica = FileNotesReplica(":memory:")
+    workspace = LibraryFileNotesWorkspace(replica=replica)
+    try:
+        async with _production_workspace_context(workspace, size=(120, 36)) as pilot:
+            screen = pilot.app.screen
+            await _wait_until(
+                pilot,
+                lambda: workspace.root is not None
+                and "note.md" in workspace.entries,
+                "the configured folder was never scanned",
+            )
+            await _wait_until(
+                pilot,
+                lambda: _focused_id(screen) == "file-notes-search",
+                "arrival focus never reached the Files search box",
+                attempts=250,
+            )
+            for _ in range(4):
+                await pilot.pause()
+            assert _focused_id(screen) == "file-notes-search", writes
+            assert _shown(screen.focused), writes
+            hidden = [widget_id for widget_id, shown in writes if not shown]
+            assert hidden == [], f"focus was written to hidden controls: {writes}"
+    finally:
+        await workspace.shutdown()
+        replica.close()
+
+
+async def test_an_arrival_that_settled_for_change_moves_to_the_opened_search(
+    tmp_path, monkeypatch
+) -> None:
+    """Final review I-1, the 0.5 s interleaving, forced: the arrival's focus
+    restore runs after the folder is adopted but before the link's
+    re-resolve opens the file list, so it settles for Change…. That
+    re-resolve lands the arrival target -- the now-open Files search box --
+    because no click or key moved focus since. The order is forced by
+    holding back every Folder files layout resolve until the restore ran.
+
+    Args:
+        tmp_path: holds the folder that gets linked.
+        monkeypatch: holds back the layout resolves.
+    """
+    from tldw_chatbook.Widgets.Library.library_adaptive_reader_shell import (
+        AdaptiveReaderShellResized,
+    )
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "note.md").write_text("note", encoding="utf-8")
+    replica = FileNotesReplica(":memory:")
+    workspace = LibraryFileNotesWorkspace(root=None, replica=replica)
+    try:
+        async with _production_workspace_context(workspace, size=(120, 36)) as pilot:
+            screen = pilot.app.screen
+            await _wait_until(
+                pilot,
+                lambda: _focused_id(screen) == "file-notes-empty-choose",
+                "Choose folder… was never focused on arrival",
+            )
+            controller = screen._notes_controller
+            resolve = controller._sync_library_file_notes_reader_layout_from_shell
+            hold = {"on": True, "held": 0}
+
+            def holding(*args, **kwargs):
+                if hold["on"]:
+                    hold["held"] += 1
+                    return None
+                return resolve(*args, **kwargs)
+
+            monkeypatch.setattr(
+                controller, "_sync_library_file_notes_reader_layout_from_shell", holding
+            )
+            assert await workspace.set_root(vault, persist=False)
+            await pilot.pause()
+            assert hold["held"], "the link never asked for a re-resolve"
+            assert not workspace._reader_shell.items.display
+            # The arrival's own restore, run in the window: the list is shut.
+            assert screen._restore_library_notes_authority_focus("files")
+            await _wait_until(
+                pilot,
+                lambda: _focused_id(screen) == "file-notes-choose-root",
+                "the restore did not settle for Change…",
+            )
+            hold["on"] = False
+            workspace.post_message(AdaptiveReaderShellResized())
+            await _wait_until(
+                pilot,
+                lambda: _focused_id(screen) == "file-notes-search",
+                "the link's re-resolve left focus on Change…",
+            )
+            assert _shown(screen.focused)
     finally:
         await workspace.shutdown()
         replica.close()

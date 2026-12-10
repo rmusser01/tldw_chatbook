@@ -3719,7 +3719,19 @@ class LibraryFileNotesWorkspace(Vertical):
         # TASK-34000.30 (N-37): pre-link, the empty state's Choose folder…
         # follows the row's own gate, and the rows above the body are hidden
         # -- except during a folder change, whose wait controls live there.
-        if choose.disabled and self.screen.focused is self._unlinked_choose:
+        focused = self.screen.focused
+        if (
+            self._root is None
+            and (choose.disabled or self._structural_wait is not None)
+            and focused is not None
+            and any(
+                empty in focused.ancestors_with_self
+                for empty in self.query("#file-notes-unlinked-empty")
+            )
+        ):
+            # Review I-1 / N-1: a change started from the empty state takes
+            # both its buttons away (Choose folder… disabled, Use <folder>
+            # hidden), so whichever held focus drops it to nothing.
             self._unlinked_focus_owed = True
         self._unlinked_choose.disabled = choose.disabled
         unlinked = self._root is None and self._structural_wait is None
@@ -9075,7 +9087,14 @@ class LibraryFileNotesWorkspace(Vertical):
         event.stop()
         binding = self._session_binding
         service = self._session_git_service()
-        if binding is None or service is None or self._navigator_mode != "git":
+        if (
+            binding is None
+            or service is None
+            or self._navigator_mode != "git"
+            # Review M6: a press queued behind an admitted Stage/Unstage (two
+            # presses in one frame) would read the index mid-update.
+            or self._session_owner.mutation_active(binding)
+        ):
             return
         # Review M1: say so at once, beside the button; the label is the
         # row's display copy (controls already visible escapes) on a

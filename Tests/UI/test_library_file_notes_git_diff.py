@@ -85,7 +85,11 @@ async def test_view_diff_asks_for_each_side_the_selected_row_has() -> None:
             "rows did not mount",
         )
         view = panel.query_one("#file-notes-git-view-diff-selected", Button)
-        assert view.display and not view.disabled
+        # Rows mounting is not the selection settling: wait for the offer
+        # (it flaked 1 in 4 on a loaded host as a bare read).
+        await _wait_until(
+            pilot, lambda: view.display and not view.disabled, "View diff not offered"
+        )
         view.press()
         await _wait_until(pilot, lambda: bool(app.messages), "no DiffRequested")
         assert (app.messages[-1].group_id, app.messages[-1].sides) == (4, (False,))
@@ -105,7 +109,11 @@ async def test_view_diff_asks_for_each_side_the_selected_row_has() -> None:
         await _wait_until(
             pilot, lambda: panel.selected_group_id == 9, "row 9 not selected"
         )
-        assert view.display and not view.disabled
+        await _wait_until(
+            pilot,
+            lambda: view.display and not view.disabled,
+            "View diff not offered for the conflict row",
+        )
         view.press()
         await _wait_until(pilot, lambda: len(app.messages) == 3, "no conflict request")
         assert (app.messages[-1].group_id, app.messages[-1].sides) == (9, (False,))
@@ -811,4 +819,47 @@ async def test_a_review_diff_that_cannot_start_says_so(
         monkeypatch.undo()
     await workspace.shutdown()
     owner.shutdown()
+    replica.close()
+
+
+@pytest.mark.asyncio
+async def test_a_view_diff_queued_behind_an_admitted_stage_reads_nothing(
+    tmp_path: Path,
+) -> None:
+    """Review M6 (parked from the N-36 UI review): View diff is disabled while
+    the index updates, but two presses inside one frame queue its request
+    behind Stage's, so the handler runs after Stage was admitted -- and a
+    read there can land before the post-Stage refresh. The handler refuses
+    while the session mutation is active. RED before: the read started."""
+    from tldw_chatbook.Widgets.Library.library_file_notes_git_diff_dialog import (
+        SessionGitDiffDialog,
+    )
+
+    root, owner, binding, replica, git_service, workspace = _workspace_fixture(tmp_path)
+    calls = _diff_service(git_service)
+    async with _WorkspaceHarness(workspace).run_test(size=(120, 40)) as pilot:
+        view = await _open_fake_session_git(workspace, git_service, pilot)
+        git_service.action_release = asyncio.Event()
+        stage = workspace.query_one("#file-notes-git-stage-selected", Button)
+        # Both presses in one frame: neither handler has run yet.
+        stage.press()
+        view.press()
+        await _wait_until(
+            pilot, lambda: owner.mutation_active(binding), "Stage was not admitted"
+        )
+        for _ in range(4):
+            await pilot.pause()
+        assert git_service.stage_calls == [(1,)]
+        assert calls == [], "a diff read started while the index was updating"
+        assert not _diff_workers(workspace)
+        assert not isinstance(pilot.app.screen, SessionGitDiffDialog)
+        action = workspace.query_one("#file-notes-git-action-status", Static)
+        assert "Loading diff" not in _text(action)
+        git_service.action_release.set()
+        await _wait_until(
+            pilot,
+            lambda: not owner.mutation_active(binding),
+            "the Stage never settled",
+        )
+    await workspace.shutdown()
     replica.close()
