@@ -158,13 +158,13 @@ cron entry on `dev`.
   Fast Lane's admission-sensitive half (two jobs since TASK-35575, three since Roleplay frame B2b), the Dreams
   tracking tests, the Dreams and Guardian boundary contracts, the
   Architecture guard contracts, the architecture-review tests, the
-  recovered suites, the MCP workbench files and native plugin recovery UI are
-  jobs of their own
+  recovered suites, the MCP workbench files, native plugin recovery UI, and
+  project-index contracts are jobs of their own
   (TASK-34916, TASK-34929, TASK-34986, TASK-38989, PR #3399, owner decision
   2026-11-06, TASK-38716, owner decision 2026-11-28, TASK-41217, owner decision
-  2026-11-18), so an
+  2026-11-18, TASK-36423), so an
   ordinary unlabeled,
-  non-GGUF PR now requests 34 test runners in parallel, 35 with perf-guard
+  non-GGUF PR now requests 35 test runners in parallel, 36 with perf-guard
   (see the dated notes below).
 - That figure is not a global maximum. The two path-scoped GGUF
   evidence matrices can add six jobs, and a synchronize event on a PR carrying
@@ -412,7 +412,7 @@ Even ideal balance at 27 shards has a lower-bound forecast of 1027.70 seconds un
 
 ## Amendment (2026-10-28, TASK-37266..37268): enroll native publication and export controls
 
-Current UI lane: 17 shards. The current total is 34 eligible test jobs per PR
+Current UI lane: 17 shards. The current total is 35 eligible test jobs per PR
 (2026-11-02: includes the third admission-sensitive lane; 2026-11-06: and the
 Architecture guard contracts job, TASK-38989, and the architecture-review
 tests' own job, `pr-fast-lane-arch`, split out of the PR Fast Lane at its
@@ -422,7 +422,8 @@ shards, below; 2026-11-13: and two more Console P0 profile jobs, TASK-40724;
 2026-11-17: and four more UI shards, below; 2026-11-24: and a fourth Console
 P0 profile job, TASK-42533, below; 2026-11-28: and the MCP workbench files'
 own job, `pr-fast-lane-mcp-workbench`, TASK-38716, below; 2026-11-30: and 25
-fewer UI shards, TASK-43400, below).
+fewer UI shards, TASK-43400, below; 2026-11-11: and project-index contracts,
+TASK-36423, below).
 As of this amendment, the `max-parallel: 17` ceiling (18 since 2026-11-07,
 19 since 2026-11-15, 21 since 2026-11-17, below), minimal dependencies, serial execution, 20-minute job cap,
 180-second test timeout and fail-closed required aggregation remain unchanged.
@@ -505,7 +506,6 @@ entries, on dev 3a6498ae14, 2026-11-09), with weights from the 22 latest PR
 runs whose UI shards all finished and 92 untimed entries at their local serial
 seconds: 430 worst-case pytest min, and `--rebalance 12.7` projects 13.1-14.4
 min a job across the 36 shards.
-
 
 ## Amendment (2026-11-13, TASK-40724): independent Console P0 profiles
 
@@ -980,3 +980,21 @@ slowest hosted runner as on the fastest. No runner is added.
 (Dated note, 2026-12-03: since TASK-43230 the job runs on the nightly and on
 PRs into main. Without this change the nightly of 2026-12-01 cancelled it at
 its 20-min cap.)
+
+## Amendment (2026-11-11, TASK-36423): qualified project-index contracts
+
+The project-index allocation positives require the actual SQLite 3.49.1
+source and compile options delivered by Windows CPython 3.12.10. Restore the
+draft's bounded 17-selector job on that pinned runtime with core and test
+dependencies. The runtime assertion precedes pytest, so an unqualified
+runner cannot skip all positives. Its 20-minute job and 180-second test caps
+remain in force. The mounted semantic consent control runs there with the
+other project-index checks. Ubuntu's UI census remains at 17 shards with
+17 concurrent UI jobs (after TASK-43400; historically 36 shards / 18 concurrent
+at the time of TASK-36423).
+
+The project-index job waits for preflight and the existing required
+aggregate checks its verdict. The change adds one eligible test job and one
+peak runner (35 eligible test jobs, 35 concurrent test runners, 36 with
+perf-guard). Existing lane topology, checks, and historical counts are
+retained. Hosted qualification still applies to the actual integration head.

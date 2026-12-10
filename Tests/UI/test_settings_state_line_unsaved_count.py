@@ -1533,6 +1533,7 @@ _READ_ONLY_WORKER_GROUPS = {
     "project-index-cleanup",
     "project-index-load",
     "raw-config-inspect",
+    "semantic-consent-*",
     "server-switch-test",
     "settings-audio-cpp-package-scan",
     "settings-category-panes",

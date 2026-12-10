@@ -418,3 +418,7 @@ installed `personal_context.repository` backup owner in `Personal_Context/recove
 ## Light-surface upgrade signals (TASK-34100.5.3.2)
 
 | C104 | tldw_chatbook/Agents/full_agent_tools_upgrade | _read_runs_signal | agents.full_agent_tools_upgrade | read_only_uri | one-time agent-use detection | Migrated via `connect_private_sqlite`. The once-per-profile Full agent tools upgrade reads whether an existing runs database (the Console's sibling `agent_runs.db`, and the served mobile companion's `mobile/runs.db`) holds a live sub-agent definition, a sub-agent run or a non-light tool-call step that was not refused, without creating, migrating, reconciling or writing it (an absent file is no signal). A progress-handler time budget bounds the read; the read-only WAL view includes committed frames. No backup or recovery authority. |
+
+## Workspace project index peer preflight
+
+| C105 | tldw_chatbook/DB/Workspace_Project_Index_DB | WorkspaceProjectIndexDB._probe_peer | db.workspace_project_index | read_only_uri | existing-only peer catalog preflight | Migrated via `connect_private_sqlite`. Serial, must-exist mode=ro inspection of each validated namespace before a write-capable group unit opens its target; native close and inventory precede the next peer or target. The absent-gate legacy bootstrap uses the same read-only site to refuse existing v4 without creating control. |

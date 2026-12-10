@@ -2573,3 +2573,29 @@ def _retire_spare_workspace_worker():
     retire = getattr(module, "retire_spare_worker", None) if module is not None else None
     if callable(retire):
         retire()
+
+
+def is_qualified_project_semantic_sqlite() -> bool:
+    """Return whether this SQLite runtime matches the qualified semantic envelope."""
+    from contextlib import closing
+    import sqlite3
+
+    from tldw_chatbook.DB.project_index_allocation import _SOURCE_ID
+
+    with closing(sqlite3.connect(":memory:")) as conn:
+        source = conn.execute("SELECT sqlite_source_id()").fetchone()[0]
+        options = {row[0] for row in conn.execute("PRAGMA compile_options")}
+    return (
+        sqlite3.sqlite_version == "3.49.1"
+        and source == _SOURCE_ID
+        and {"TEMP_STORE=1", "MAX_PAGE_SIZE=65536", "THREADSAFE=1"} <= options
+    )
+
+
+@pytest.fixture
+def qualified_project_semantic_sqlite():
+    """Run native-positive semantic allocations only on their source envelope."""
+    if not is_qualified_project_semantic_sqlite():
+        pytest.skip(
+            "native-positive project semantics require SQLite 3.49.1 with the exact qualified source ID and TEMP_STORE=1/MAX_PAGE_SIZE=65536/THREADSAFE=1"
+        )
