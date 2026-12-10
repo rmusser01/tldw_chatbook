@@ -1,0 +1,399 @@
+"""Settings enrollment and owner admission for manual Reading List sync."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+from pathlib import Path
+import stat
+
+from .reading_contract import FEATURE, ROUTE, check_scope, portable_id
+from .reading_exchange import ReadingTransport, exchange
+
+
+class ReadingUnavailable(RuntimeError):
+    """Safe, content-free message for the Settings surface."""
+
+
+def _digest(*parts):
+    return sha256(
+        json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _profile_dict(value):
+    return (
+        value
+        if isinstance(value, dict)
+        else value.model_dump(mode="json", exclude_unset=True)
+    )
+
+
+def _check_capability(profile):
+    caps = profile.get("capabilities") or {}
+    encryption = caps.get("encryption") or {}
+    if (
+        (caps.get("compatibility_flags") or {}).get(FEATURE) is not True
+        or encryption.get("ready") is not True
+        or encryption.get("policy") != "server_trusted_v1"
+    ):
+        raise ReadingUnavailable(
+            "This home does not advertise server-trusted Reading List bookmark sync."
+        )
+
+
+async def remote_target(
+    client, *, device_id, allow_bootstrap=False, check=lambda: None
+):
+    """Resolve a registered Chatbook and its authenticated default personal dataset."""
+    from ..tldw_api.sync_schemas import SyncV2ProfileBootstrapRequest
+
+    check()
+    profile = _profile_dict(await client.get_sync_v2_profile(device_id=device_id))
+    check()
+    _check_capability(profile)
+    user = profile.get("user_id")
+    if not isinstance(user, str) or not user.strip():
+        raise ReadingUnavailable(
+            "The home could not identify the signed-in Reading List account."
+        )
+    device = profile.get("device") or {}
+    if (
+        device.get("device_id") != device_id
+        or device.get("registered") is not True
+        or device.get("client_type") != "chatbook"
+    ):
+        raise ReadingUnavailable(
+            "The home could not verify this enrolled Chatbook device."
+        )
+    if (
+        allow_bootstrap
+        and profile.get("profile_bootstrapped") is False
+        and not profile.get("dataset")
+        and not profile.get("active_dataset_id")
+    ):
+        request = SyncV2ProfileBootstrapRequest(
+            device_id=device_id, requested_domains=[], client_instance={FEATURE: True}
+        )
+        profile = _profile_dict(await client.bootstrap_sync_v2_profile(request))
+        check()
+        _check_capability(profile)
+    dataset = profile.get("dataset") or {}
+    identity = dataset.get("dataset_id")
+    device = profile.get("device") or {}
+    if (
+        profile.get("user_id") != user
+        or profile.get("profile_bootstrapped") is not True
+        or not isinstance(identity, str)
+        or not identity.strip()
+        or identity != profile.get("active_dataset_id")
+        or dataset.get("scope") != "personal"
+        or dataset.get("default_personal") is not True
+        or dataset.get("client_family") != "chatbook"
+        or dataset.get("encryption_policy") != "server_trusted_v1"
+        or device.get("device_id") != device_id
+        or device.get("registered") is not True
+        or device.get("client_type") != "chatbook"
+    ):
+        raise ReadingUnavailable(
+            "The personal Reading List dataset or its registered device has changed."
+        )
+    return user, identity
+
+
+async def remote_selection(transport, identity, *, enable=False, owner_epoch=None):
+    """Return the Collections store incarnation and this device's product selection."""
+    if enable:
+        identity = {**identity, "owner_epoch": portable_id(owner_epoch)}
+        reply = await transport.request("POST", ROUTE + "/enable", json=identity)
+    else:
+        reply = await transport.request("GET", ROUTE + "/readiness", params=identity)
+    check_scope(reply, identity)
+    selected = reply.get("selected")
+    if type(selected) is not bool or (enable and not selected):
+        raise ValueError("Invalid Reading List selection")
+    return portable_id(reply.get("owner_epoch")), selected
+
+
+@contextmanager
+def reading_run_lock(database: Path):
+    """Serialize exchange across processes. The OS releases the lock after a crash."""
+    import portalocker
+    from ..Utils.private_paths import open_private_lock_stream
+
+    path = database.with_name(database.name + ".reading-sync.lock")
+    with open_private_lock_stream(path) as file:
+        try:
+            portalocker.lock(file, portalocker.LOCK_EX | portalocker.LOCK_NB)
+        except portalocker.exceptions.LockException:
+            raise ReadingUnavailable("Another Reading List sync is running.") from None
+        try:
+            yield
+        finally:
+            portalocker.unlock(file)
+
+
+def _file_identity(store):
+    if store.is_memory_db:
+        raise ReadingUnavailable(
+            "Reading List sync requires an on-disk library and enrollment."
+        )
+    path = Path(store.db_path)
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ReadingUnavailable("The Reading List database has changed.")
+    return [str(path), info.st_dev, info.st_ino]
+
+
+def _session(context, revision):
+    return _digest(
+        revision,
+        context.active_server_id,
+        context.base_url,
+        context.target.authority_scope_id,
+        context.auth_method,
+        context.auth_token,
+    )
+
+
+@dataclass(frozen=True, repr=False)
+class ReadingAction:
+    server: str
+    principal: str
+    workspace: str | None
+    enrollment: str
+    revision: str
+    device: str
+    source: str
+    session: str
+    selected: dict | None
+
+    @property
+    def scope(self):
+        return dict(
+            server_profile_id=self.server,
+            authenticated_principal_id=self.principal,
+            workspace_scope=self.workspace,
+        )
+
+
+class ReadingSyncControl:
+    """Capture a single Settings action, then recheck it at every network and owner boundary."""
+
+    def __init__(self, app):
+        self.app = app
+
+    def capture(self):
+        from ..Backup_Recovery.activation import replacement_data_identity
+        from ..runtime_policy.server_event_scope import (
+            event_principal_id_from_active_context,
+        )
+        from ..Workspaces.registry_service import DEFAULT_WORKSPACE_ID
+
+        app = self.app
+        runtime, revision = app.runtime_policy.snapshot()
+        if runtime.active_source != "server" or not runtime.active_server_id:
+            raise ReadingUnavailable("Activate your home server in Settings first.")
+        context = app.server_context_provider.get_active_context()
+        principal = event_principal_id_from_active_context(context)
+        if (
+            not principal
+            or context.active_server_id != runtime.active_server_id
+            or runtime.server_reachability == "unreachable"
+            or runtime.server_auth_state in {"auth_required", "session_invalid"}
+        ):
+            raise ReadingUnavailable(
+                "Reading List sync needs an authenticated home server."
+            )
+        workspace = app.workspace_registry_service.get_active_workspace()
+        workspace = workspace.workspace_id if workspace is not None else None
+        if workspace not in (None, DEFAULT_WORKSPACE_ID):
+            raise ReadingUnavailable(
+                "Switch to the Default workspace to sync personal Reading List bookmarks."
+            )
+        state = app.sync_state_repository
+        if not state.is_durable:
+            raise ReadingUnavailable("Reading List sync needs an on-disk enrollment.")
+        profile = (
+            state.get_sync_v2_profile_state(
+                server_profile_id=context.active_server_id,
+                authenticated_principal_id=principal,
+                workspace_scope=workspace,
+            )
+            or {}
+        )
+        metadata = profile.get("dry_run_metadata") or {}
+        if (
+            profile.get("profile_mode") != "local_first_sync"
+            or metadata.get("enrollment_only") is not True
+            or metadata.get("encryption_policy") != "server_trusted_v1"
+            or not profile.get("device_id")
+            or not profile.get("dataset_id")
+            or not profile.get("updated_at")
+        ):
+            raise ReadingUnavailable(
+                "Set up personal Manual Sync for this server in Switch Source / Server."
+            )
+        repo = getattr(app, "collections_capture_repository", None)
+        if repo is None:
+            raise ReadingUnavailable("The local Reading List library is unavailable.")
+        source = _digest(
+            context.active_server_id,
+            context.base_url,
+            context.target.authority_scope_id,
+            principal,
+            workspace,
+            repo.authority_key,
+            _file_identity(repo.db),
+            _file_identity(state),
+            replacement_data_identity(),
+        )
+        session = _session(context, revision)
+        selection = metadata.get(FEATURE)
+        if selection is not None and (
+            not isinstance(selection, dict) or selection.get("source") != source
+        ):
+            raise ReadingUnavailable(
+                "The library or stored consent has changed. Review the personal enrollment."
+            )
+        return ReadingAction(
+            context.active_server_id,
+            principal,
+            workspace,
+            profile["dataset_id"],
+            profile["updated_at"],
+            profile["device_id"],
+            source,
+            session,
+            selection,
+        )
+
+    def _check(self, action):
+        if self.capture() != action:
+            raise ReadingUnavailable(
+                "The active library, enrollment, or account changed. Review Settings again."
+            )
+
+    async def perform(self, action):
+        from ..Backup_Recovery.activation import execution_scope
+        from ..Library.reading_bookmark_owner import ReadingBookmarkOwner
+        from ..runtime_policy.bootstrap import build_runtime_api_client
+
+        app = self.app
+        state = app.sync_state_repository
+        with ExitStack() as stack:
+            stack.enter_context(
+                app.manual_sync_control_service._producer_lifetime.operation()
+            )
+            self._check(action)
+            repo = app.collections_capture_repository
+            for owners, store in (
+                (("config", "runtime.sync_state", "db.library_collections"), repo.db),
+                (("config", "runtime.sync_state"), state),
+            ):
+                if not stack.enter_context(
+                    execution_scope(owners, Path(store.db_path))
+                ):
+                    raise ReadingUnavailable(
+                        "Backup recovery has paused Reading List sync."
+                    )
+            stack.enter_context(reading_run_lock(Path(repo.db.db_path)))
+            context = app.server_context_provider.get_active_context()
+
+            def check():
+                self._check(action)
+                actions = (
+                    ("sync.v2.dry_run.server", "sync.v2.profile.bootstrap.server")
+                    if action.selected is None
+                    else (
+                        "sync.v2.restore_manifest.observe.server",
+                        "sync.v2.restore.pull.server",
+                        "sync.v2.push.server",
+                    )
+                )
+                for action_id in actions:
+                    app.server_sync_service._enforce(action_id)
+
+            if _session(context, app.runtime_policy.snapshot()[1]) != action.session:
+                raise ReadingUnavailable("The signed-in account has changed.")
+            check()
+            client = build_runtime_api_client(
+                endpoint_url=context.base_url,
+                auth_method=context.auth_method,
+                auth_token=context.auth_token,
+            )
+            try:
+                transport = ReadingTransport(client)
+                user, dataset = await remote_target(
+                    client,
+                    device_id=action.device,
+                    allow_bootstrap=action.selected is None,
+                    check=check,
+                )
+                identity = {"device_id": action.device, "dataset_id": dataset}
+                epoch, selected = await remote_selection(transport, identity)
+                check()
+                selection = dict(
+                    source=action.source,
+                    user=user,
+                    dataset=dataset,
+                    owner_epoch=epoch,
+                    enrollment=action.enrollment,
+                    device=action.device,
+                    revision=action.revision,
+                )
+                binding = _digest(
+                    action.server,
+                    context.base_url,
+                    context.target.authority_scope_id,
+                    action.principal,
+                    user,
+                    dataset,
+                    epoch,
+                )
+                owner = ReadingBookmarkOwner(repo, binding, check)
+                if action.selected is None:
+                    if not owner.can_bind():
+                        raise ReadingUnavailable(
+                            "This local Reading List is already linked to a different home."
+                        )
+                    if not selected:
+                        new_epoch, _ = await remote_selection(
+                            transport, identity, enable=True, owner_epoch=epoch
+                        )
+                        check()
+                        if new_epoch != epoch:
+                            raise ReadingUnavailable(
+                                "The home Reading List was replaced during enrollment."
+                            )
+                    owner.bind()
+                    if not state.select_reading_bookmarks(
+                        **action.scope,
+                        dataset_id=action.enrollment,
+                        device_id=action.device,
+                        enrollment_revision=action.revision,
+                        selection=selection,
+                        authorize=check,
+                    ):
+                        raise ReadingUnavailable(
+                            "The personal enrollment changed during confirmation."
+                        )
+                    return "Reading List bookmarks enabled. Choose Sync Reading List bookmarks to exchange them."
+                if selection != action.selected or not selected:
+                    raise ReadingUnavailable(
+                        "The home Reading List or its selection changed. Sync is paused."
+                    )
+                result = await exchange(
+                    owner, transport, **identity, owner_epoch=epoch, check=check
+                )
+                counts = owner.local_only_counts()
+                extras = sum(counts.values())
+                return (
+                    f"Sent {result.sent}, received {result.received}, held for review {result.held}. "
+                    f"Chatbook counted {extras} local-only entries. "
+                    f"The home counted {result.home_local_only} skipped bookmarks, searches, highlights or Note links."
+                )
+            finally:
+                await client.close()
