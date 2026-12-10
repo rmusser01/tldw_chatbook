@@ -595,8 +595,14 @@ class _InstanceLock(_Definition):
         )
 
 
-def _empty_private_lock(item):
-    """Exclude only an exact empty private lock; anything else at its name blocks."""
+def _empty_lock(item, *, private):
+    """Exclude only an exact empty lock file; anything else at its name blocks.
+
+    ``private`` also requires this user's 0o600 file. Without it the check is
+    the TTS store lock's (TTS/recovery.py): any empty regular single-link file.
+    The audio history writer never resets an existing lock's mode, so a copied
+    profile whose lock arrived wider must not block every backup.
+    """
     import stat
 
     from tldw_chatbook.Utils.platform_files import os
@@ -612,8 +618,13 @@ def _empty_private_lock(item):
             info = os.stat(item.path.name, dir_fd=parent, follow_symlinks=False)
             valid = (
                 stat.S_ISREG(info.st_mode)
-                and info.st_uid == os.geteuid()
-                and stat.S_IMODE(info.st_mode) == 0o600
+                and (
+                    not private
+                    or (
+                        info.st_uid == os.geteuid()
+                        and stat.S_IMODE(info.st_mode) == 0o600
+                    )
+                )
                 and info.st_nlink == 1
                 and info.st_size == 0
             )
@@ -629,22 +640,23 @@ class _ConfigLock(_RawDeclaration):
         """Exclude only the exact empty private lock created by config writes."""
         selected = discovery_context(config).config_path
         return (
-            _empty_private_lock(
-                self._item(config, selected.with_name(selected.name + ".lock"))
+            _empty_lock(
+                self._item(config, selected.with_name(selected.name + ".lock")),
+                private=True,
             ),
         )
 
 
 class _AudioHistory(_Definition):
     def discover(self, config):
-        """The history file, plus the empty private lock its edits hold.
+        """The history file, plus the empty lock its edits hold.
 
         TASK-45610: LocalAudioServicesService._edit_history serializes edits
         across app processes with a portalocker file beside the history (#4000).
         """
         path = self._definition_path(config)
         lock = self._item(config, path.with_name(path.name + ".lock"), "lock")
-        return super().discover(config) + (_empty_private_lock(lock),)
+        return super().discover(config) + (_empty_lock(lock, private=False),)
 
 
 class _ChatbookScratch(_Definition):

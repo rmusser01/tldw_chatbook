@@ -19,8 +19,9 @@ Since #4000 (61c16c1bed, "Serialize local speech history edits across app proces
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 A capture of a profile whose audio history lock is the empty private file the writer creates is complete and leaves the lock out of the backup
-- [ ] #2 Anything else at the lock's name (bytes in it, a wider mode, a link) still blocks capture as unsupported
+- [ ] #2 Anything else at the lock's name (bytes in it, a directory, a symlink, a second hard link) still blocks capture; a wider mode alone does not, since the writer never resets an existing lock's mode
 - [ ] #3 A detached restore source with the empty lock is accepted, and one with bytes in it is refused
 - [ ] #4 The three test_complete_roundtrip tests pass on dev
 - [ ] #5 The persistence producer census row for LocalAudioServicesService._edit_history's open names the lock's owner and exclusion
+- [ ] #6 A later rollback of a restore that created the audio history file is still accepted
 <!-- AC:END -->

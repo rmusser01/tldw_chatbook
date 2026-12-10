@@ -694,7 +694,7 @@ _CREATED_OWNER_CLASSES = {
     "persona.visual_identity": ("Persona_Visual.recovery", "_Assets"),
     "eval.definitions": ("Evals.recovery", "_DefinitionsAdapter"),
     "personas": ("Backup_Recovery.config_adapter", "_Definition"),
-    "audio.history": ("Backup_Recovery.config_adapter", "_Definition"),
+    "audio.history": ("Backup_Recovery.config_adapter", "_AudioHistory"),
     "chat.dictionary_history": ("Backup_Recovery.config_adapter", "_Definition"),
     "chat.grammars": ("Backup_Recovery.config_adapter", "_Definition"),
     "chat.prompt_history": ("Backup_Recovery.config_adapter", "_Definition"),
