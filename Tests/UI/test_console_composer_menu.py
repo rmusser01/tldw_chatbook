@@ -1208,7 +1208,7 @@ def _bare_promote_screen(store):
     invalidated: list[bool] = []
 
     dispatched: list[object] = []
-    screen.run_worker = lambda coroutine, **_kwargs: dispatched.append(coroutine)
+    screen.run_worker = lambda work, **_kwargs: dispatched.append(work)
 
     notifications: list[tuple[str, str]] = []
 
@@ -1227,13 +1227,7 @@ def _bare_promote_screen(store):
         session._console_active_session_is_ephemeral()
     )
     session._invalidate_persisted_rows_cache_fn = lambda: invalidated.append(True)
-    # Never awaited in these tests (only the coroutine OBJECT is captured
-    # and closed) -- mirrors the pre-move test, which relied on the real
-    # `ChatScreen._sync_native_console_chat_ui` bound method for the exact
-    # same reason: calling it only creates the coroutine, it never runs.
-    session._sync_native_console_chat_ui_fn = lambda: (
-        screen._sync_native_console_chat_ui()
-    )
+    session._sync_native_console_chat_ui_fn = screen._sync_native_console_chat_ui
     screen._session = session
 
     return screen, chip_calls, invalidated, dispatched, notifications
@@ -1254,11 +1248,9 @@ def test_promote_console_temporary_session_saves_and_refreshes_the_chip():
     outside. This asserts the store call happened and the session came back
     non-temporary, not merely that a notification fired.
 
-    F5 (final review): ``_promote_console_temporary_session`` is now async
-    and offloads the store call via ``asyncio.to_thread`` -- driven directly
-    with ``asyncio.run`` here (bypassing ``run_worker`` dispatch entirely,
-    which is covered separately below) so this test still exercises the
-    real save logic synchronously to completion.
+    Drive the save coroutine directly so the store call completes before
+    the assertions. The fixture records the Console refresh for Textual
+    to start as a separate worker.
     """
 
     class _Store:
@@ -1286,8 +1278,7 @@ def test_promote_console_temporary_session_saves_and_refreshes_the_chip():
     assert store._session.ephemeral is False, "the session must come back non-temporary"
     assert chip_calls == [False], "the chip refresh must see the now-saved session"
     assert invalidated == [True]
-    assert len(dispatched) == 1, "_sync_native_console_chat_ui must run as a worker"
-    dispatched[0].close()
+    assert dispatched == [screen._sync_native_console_chat_ui]
     assert notifications == [("Chat saved.", "information")]
 
 
