@@ -233,6 +233,26 @@ def test_a_request_number_is_accepted_on_prepare_and_its_reply_only():
             protocol.encode_frame(wrong)
 
 
+@pytest.mark.parametrize(
+    "frame",
+    [
+        _frame("/tmp/db", number=0),
+        {"version": 1, "operation": "prepare", "status": "timeout", "sequence": 5},
+    ],
+)
+def test_numbered_frames_are_validated_once_per_codec_boundary(monkeypatch, frame):
+    numbers = []
+    validate = protocol.validate_payload
+
+    def observe(payload):
+        numbers.append(payload.get("sequence"))
+        return validate(payload)
+
+    monkeypatch.setattr(protocol, "validate_payload", observe)
+    assert protocol.decode_frame(protocol.encode_frame(frame)) == frame
+    assert numbers == [frame["sequence"], frame["sequence"]]
+
+
 @pytest.mark.parametrize("pinned", [None, True, False])
 def test_sharing_is_the_posix_default_and_off_under_pytest(monkeypatch, pinned):
     monkeypatch.setattr(process, "_SHARE_PREPARE_HELPER", pinned)
