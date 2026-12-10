@@ -14,8 +14,8 @@ E = Path(__file__).resolve().parent
 OUT = E / "paired-postsave-current31-rag-path-firstsend-r1"
 ROOT = Path(os.environ["FIRSTSEND_SOURCE"])
 PYTHON = Path(sys.executable)
-BASE_HEAD = "b2ecb269f0b01355e40ff65c99afedf8fa561491"
-CANDIDATE_HEAD = "b2ecb269f0b01355e40ff65c99afedf8fa561491"
+BASE_HEAD = "dd2ef076d9492add70a9334fe8eefc19985dda39"
+CANDIDATE_HEAD = "dd2ef076d9492add70a9334fe8eefc19985dda39"
 HEAD = None
 ROLE = None
 COMPOSER_LOCATOR = "Ask, command, or"
@@ -161,7 +161,7 @@ async def run(number, plan, native):
 async def main():
     global HEAD, ROLE
     assert not OUT.exists(), "never overwrite a measurement packet"
-    assert CANDIDATE_HEAD == "b2ecb269f0b01355e40ff65c99afedf8fa561491"
+    assert CANDIDATE_HEAD == "dd2ef076d9492add70a9334fe8eefc19985dda39"
     assert subprocess.check_output(["git", "branch", "--show-current"], cwd=ROOT, text=True).strip() == "codex/console-postsave-current31"
     assert subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() == CANDIDATE_HEAD
     assert not subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip()

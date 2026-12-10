@@ -12,7 +12,7 @@ def normalize(v,root):
     if isinstance(v,dict):return {k:normalize(x,root) for k,x in v.items()}
     return v
 import runpy
-assert hashlib.sha256((E/'postsave-current31-config-guard-r4.py').read_bytes()).hexdigest()=='e6dd4feafa440baa05e9dde3033121c443ebd9b2a6b46f64e5b918eb192968f6'
+assert hashlib.sha256((E/'postsave-current31-config-guard-r4.py').read_bytes()).hexdigest()=='3bfda94a213ef7dae0bc72fa38822e03a3eeae5e38609639e1dd545d322b9567'
 guard=runpy.run_path(str(E/'postsave-current31-config-guard-r4.py'),run_name='complete_config_guard')
 guard['self_check']()
 refconfig=guard['reference']()['configuration']
@@ -78,7 +78,7 @@ result={'head':M['baseline_head'],'qualified':True,'posts':1,'observed_rows':len
         'scope':'Instrumented first send, inclusive and overlapping thread CPU or wall time, one loopback stub cohort.'}
 assert hashlib.sha256(json.dumps(result['benchmark_reference'],sort_keys=True,separators=(',',':')).encode()).hexdigest()=='30cae6483407d0324edbe72acd00589075dd0c70c58c6db1fb7db0ef30c30ec9'
 site_fields = {"open_site", "store_site", "feature_site", "feature_caller_site", "worker_body_site"}
-launches = [x for x in rows if x["file"] == "tldw_chatbook/DB/private_sqlite_process.py" and x["function"] == "HelperLease.start" and x["event"] == "start"]
+launches = [x for x in rows if x["file"] == "tldw_chatbook/DB/private_sqlite_process.py" and x["function"] in {"HelperLease.start", "SharedPrepareHelper.prepare", "SharedPrepareHelper._start"} and x["event"] == "start"]
 launch_rows = {id(x) for x in launches}
 assert launches and all(site_fields.intersection(x) == (site_fields if id(x) in launch_rows else set()) for x in rows)
 for entry in launches:
@@ -89,7 +89,10 @@ for entry in launches:
         relative, line = entry[field].rsplit(":", 1)
         assert relative.startswith("tldw_chatbook/") and relative in pinned and line.isdecimal()
         assert 1 <= int(line) <= len((G / relative).read_bytes().splitlines())
-result["helper_launches_observed"] = len(launches)
+result["one_shot_start_entries"] = sum(x["function"] == "HelperLease.start" for x in launches)
+result["shared_prepare_entries"] = sum(x["function"] == "SharedPrepareHelper.prepare" for x in launches)
+result["shared_process_starts"] = sum(x["file"] == 'tldw_chatbook/DB/private_sqlite_process.py' and x["function"] == "SharedPrepareHelper._start" and x["event"] == "line" and x["at"] == 1070 for x in rows)
+assert result["shared_prepare_entries"] > 0
 target=E/'postsave-current31-rag-path-diagnostic-qualified.json'
 
 with target.open('x') as f: json.dump(result,f,indent=2)

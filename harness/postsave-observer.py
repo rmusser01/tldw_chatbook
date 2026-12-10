@@ -86,6 +86,7 @@ EXTRA["DB/private_sqlite_process.py"].update({"HelperLease.initial_response", "H
 EXTRA["DB/private_sqlite.py"] = {"prepare_in_helper", "_helper_result", "_owned_helper", "verify_expected_named_identity", "_prepare_source_artifacts"}
 EXTRA["DB/private_sqlite_protocol.py"] = {"PrepareResult.from_payload", "FileIdentity.from_payload", "FileIdentity.__post_init__", "FileIdentity.to_payload", "validate_payload", "encode_frame", "read_frame_from", "_check_nesting"}
 
+EXTRA["DB/private_sqlite_process.py"].update(('SharedPrepareHelper.prepare', 'SharedPrepareHelper._start', '_round_trip', 'SharedPrepareHelper._current', '_SharedAnswer.initial_response'))
 from importlib.util import find_spec
 
 TEXTUAL_ROOT = Path(find_spec('textual').origin).parent
@@ -169,7 +170,7 @@ class Observer:
             event = "durable_commit_succeeded"
         if not self.active:
             return
-        if filename == "console_provider_gateway.py" and current_line == 3635:
+        if filename == "console_provider_gateway.py" and current_line == 3640:
             self.active = False
             event = "trace_reservation_entered"
         if event == 'start' and code.co_qualname == 'ConsoleChatController._hook_admission_reason':
@@ -187,7 +188,7 @@ class Observer:
             task = asyncio.current_task()
         except RuntimeError:
             task = None
-        sites = self.helper_sites(code) if event == "start" and code.co_qualname == "HelperLease.start" and self.code_paths.get(code.co_filename) == "tldw_chatbook/DB/private_sqlite_process.py" else {}
+        sites = self.helper_sites(code) if event == "start" and code.co_qualname in {"HelperLease.start", "SharedPrepareHelper.prepare", "SharedPrepareHelper._start"} and self.code_paths.get(code.co_filename) == "tldw_chatbook/DB/private_sqlite_process.py" else {}
         self.rows.append({**sites, "event": event, "ns": time.monotonic_ns(), "cpu_ns": time.thread_time_ns(), "handoff_seconds": sys.getswitchinterval(), "thread": threading.get_ident(), "task": id(task) if task is not None else None, "function": code.co_qualname if callee is None else code.co_qualname + " -> native:" + callee, "file": code.co_filename[len(str(self.root)) + 1:] if code.co_filename.startswith(str(self.root) + "/") else "<textual>/" + code.co_filename[len(str(TEXTUAL_ROOT)) + 1:] if code.co_filename.startswith(str(TEXTUAL_ROOT) + "/") else "<stdlib>/" + code.co_filename.rsplit("/", 1)[-1], "line": code.co_firstlineno, "at": current_line})
 
     def start(self):
@@ -203,6 +204,8 @@ class Observer:
                 if code.co_qualname in HOOK_LINES or code.co_qualname in {'_posture', '_content', '_mount_read_only', 'Path.resolve', '_joinrealpath', 'StorageLease.execution_context', 'StorageLease.execution_scope', '_reuse_evidence', '_derived_reuse', '_ordinary_hold', '_Acquisition.__init__', '_Acquisition.close'}:
                     mask |= events.CALL | events.C_RETURN | events.C_RAISE
                 if code.co_qualname in HOOK_LINES | UI_LINES or code.co_name in {"prepare_console_tools", "run_preparation_read", "invoke", "refresh_presentation_if_scope_changed", "refresh_if_scope_changed"}:
+                    mask |= events.LINE
+                if code.co_qualname == "SharedPrepareHelper._start" and self.code_paths.get(code.co_filename) == 'tldw_chatbook/DB/private_sqlite_process.py':
                     mask |= events.LINE
                 monitor.set_local_events(self.tool, code, mask)
             self.record(code, "start")

@@ -1,6 +1,6 @@
 # Current-dev first-send diagnostic
 
-This one-shot run measures one instrumented first send at b2ecb269 on GitHub
+This one-shot run measures one instrumented first send at dd2ef076 on GitHub
 Actions macOS 26. The local HTTP/SSE fixture, exact rendered-input and reply
 checks, original readiness, config, ordered schema and trace, bounded
 observer, strict logs, normal shutdown and native ownership checks are
