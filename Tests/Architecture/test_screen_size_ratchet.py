@@ -1773,7 +1773,12 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: and past its close (bounded), until its landing holds. Rebased onto dev
     #: bacc7da38f: dev's row 33569/1316 + this change's +52 lines = 33621;
     #: methods unchanged at 1316.
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33621, 1316),
+    #: 2026-12-05, TASK-43528 (same 2026-10-04 ruling; rebased onto dev
+    #: de9ca3f02b): the two real-input sites withdraw Media's first-row
+    #: request (+5 lines), and the media host gains
+    #: ``library_focus_is_held`` (+16 lines, +1 method): 33621 -> 33642
+    #: lines, 1316 -> 1317 methods (measured).
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33642, 1317),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

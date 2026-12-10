@@ -7826,12 +7826,30 @@ class LibraryScreen(BaseAppScreen):
         self._mark_library_notes_user_interaction()
         if (
             self._library_pending_list_entry_focus
-            and self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
+            and self._library_selected_row_id in (LIBRARY_ROW_BROWSE_NOTES, LIBRARY_ROW_BROWSE_MEDIA)
         ):
             # Disarm entry focus before Textual lands the click (r15lf-rev3).
             self._disarm_library_list_entry_focus()
+        # TASK-43528: and Media's first-row request, before the click's focus
+        # write: ``on_mouse_down`` reaches the screen some hops after it.
+        self._media_state.first_row_landing_owed = False
         self._library_input_focus = super().get_focusable_widget_at(x, y)
         return self._library_input_focus
+
+    def _library_focus_is_held(self) -> bool:
+        """Whether a live control holds focus by someone's choice (TASK-43528).
+
+        False with nothing focused, and for a pane grip unless the user's own
+        click or Tab put focus there: Textual parks focus on a grip when a
+        repaint removes the focused control (TASK-41600's rule for Notes).
+        """
+        focused = self.focused
+        if focused is None or not focused.is_attached:
+            return False
+        return (
+            not focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            or focused is self._library_input_focus
+        )
 
     def _reset_focus(
         self, widget: Widget, avoiding: list[Widget] | None = None
@@ -7857,8 +7875,6 @@ class LibraryScreen(BaseAppScreen):
         self._advance_library_ordinary_emergency_user_interaction(target)
         self._mark_library_notes_user_interaction()
         self._withdraw_library_notes_pending_focus_handoffs()
-        if self._library_pending_list_entry_focus:
-            self._disarm_library_list_entry_focus()
 
     def on_mouse_scroll_down(self, event: events.MouseScrollDown) -> None:
         """Let wheel scrolling supersede resize and list-return memory."""
@@ -7867,8 +7883,6 @@ class LibraryScreen(BaseAppScreen):
         )
         self._mark_library_notes_user_interaction()
         self._withdraw_library_notes_pending_focus_handoffs()
-        if self._library_pending_list_entry_focus:
-            self._disarm_library_list_entry_focus()
 
     def on_mouse_scroll_up(self, event: events.MouseScrollUp) -> None:
         """Let wheel scrolling supersede resize and list-return memory."""
@@ -7877,8 +7891,6 @@ class LibraryScreen(BaseAppScreen):
         )
         self._mark_library_notes_user_interaction()
         self._withdraw_library_notes_pending_focus_handoffs()
-        if self._library_pending_list_entry_focus:
-            self._disarm_library_list_entry_focus()
 
     def _notes_footer_tier(
         self,
@@ -8769,8 +8781,6 @@ class LibraryScreen(BaseAppScreen):
             self._advance_library_ordinary_emergency_user_interaction(focused)
         self._mark_library_notes_user_interaction()
         self._withdraw_library_notes_pending_focus_handoffs()
-        if self._library_pending_list_entry_focus:
-            self._disarm_library_list_entry_focus()
         if emergency_tab:
             event.stop()
             event.prevent_default()
@@ -22910,6 +22920,11 @@ class LibraryScreen(BaseAppScreen):
             self._library_notes_filter_row_handoff = (handoff[0], False)
         # TASK-38981: and a pick's landing in the opened item.
         self._library_stage_pick_landing = None
+        # TASK-43528: and Media's first-row request, which waits on its page,
+        # plus any armed list-entry retry (including priority Tab / Shift+F6).
+        self._media_state.first_row_landing_owed = False
+        if getattr(self, "_library_pending_list_entry_focus", False):
+            self._disarm_library_list_entry_focus()
         # TASK-34000.29 (ruling T8-d): the Trash view's landing after a page
         # or a Restore (``LibraryNotesController._trash_focus_role``).
         controller = getattr(self, "_notes_controller", None)
@@ -33441,7 +33456,7 @@ class LibraryScreen(BaseAppScreen):
     # TASK-41757 (owner ruling 2026-11-22, "the screen implements protocols"):
     # the media controller's host protocols (`LibraryMediaHost` and the four it
     # extends, `library_media_controller.py`). The `action_`/`request_` members
-    # are already public; these 41 forward to the methods above on each access
+    # are already public; these 42 forward to the methods above on each access
     # (`_Forward`), so a patch of a private name reaches the media controller.
     acknowledge_library_destination_change = _Forward("_acknowledge_library_destination_change")
     active_review_set_banner = _Forward("_active_review_set_banner")
@@ -33459,6 +33474,7 @@ class LibraryScreen(BaseAppScreen):
     land_stage_pick = _Forward("_land_stage_pick")
     library_adaptive_reader_allocation_is_current = _Forward("_library_adaptive_reader_allocation_is_current")
     library_entry_route_key = _Forward("_library_entry_route_key")
+    library_focus_is_held = _Forward("_library_focus_is_held")
     library_open_choice_strip = _Forward("_library_open_choice_strip")
     library_source_total = _Forward("_library_source_total")
     library_workspace_depth_state = _Forward("_library_workspace_depth_state")
