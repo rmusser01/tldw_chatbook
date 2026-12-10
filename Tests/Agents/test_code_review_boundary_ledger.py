@@ -14,24 +14,6 @@ native_dispatch = native_helpers.native_dispatch
 pytestmark = pytest.mark.bootstrap_profile
 
 
-@pytest.fixture(autouse=True)
-def _close_file_tools_registry(monkeypatch):
-    """Close the file-tools WorkspaceDB a dispatch run opens (TASK-45641).
-
-    ``dispatch_case``'s run resolves its run-log root through
-    ``allowed_file_roots``, which builds and caches the process-wide default
-    registry and so keeps its WorkspaceDB open. Each test gets its own, closed
-    here; the process's cached instance, if any, is restored untouched.
-    """
-    from tldw_chatbook.Tools import workspace_file_roots
-
-    monkeypatch.setattr(workspace_file_roots, "_default_registry_instance", None)
-    yield
-    owned = workspace_file_roots._default_registry_instance
-    if owned is not None:
-        owned.db.close()
-
-
 @pytest.fixture
 def ledger_case(native_dispatch):
     from Tests.Agents.test_code_review_reports import coverage

@@ -40,6 +40,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -1201,21 +1202,23 @@ async def test_a_child_settlement_starts_no_attention_read_after_the_agent_runs_
     wake.capture_loop_if_running()
     reads, refused = [], []
     original_read = runs_db.undelivered_wake_runs
-    agent_runs_call = wake._agent_runs_call
+    agent_runs_owner = wake._agent_runs_owner
 
     def recorded_read(*args):
         reads.append(args)
         return original_read(*args)
 
-    async def recorded_call(path, *args, **kwargs):
+    @contextmanager
+    def recorded_owner(path):
         try:
-            return await agent_runs_call(path, *args, **kwargs)
+            with agent_runs_owner(path):
+                yield
         except console_fleet_wake.AgentRunsClosed:
             refused.append(path)
             raise
 
     monkeypatch.setattr(runs_db, "undelivered_wake_runs", recorded_read)
-    monkeypatch.setattr(wake, "_agent_runs_call", recorded_call)
+    monkeypatch.setattr(wake, "_agent_runs_owner", recorded_owner)
     _, stuck = _terminal_subagent_run(runs_db, session.id, status="stuck")
     wake.close_agent_runs()
     try:
@@ -1262,6 +1265,76 @@ async def test_an_excluded_child_clears_attention_exactly_when_no_wake_run_is_ow
         assert await _settle(lambda: read_ids and not wake._intake_tasks)
         assert read_ids == [owed_ids]
         assert (session.id in fleet_unseen_conversation_ids(app)) is owed
+    finally:
+        await _close_controller_rig(chacha, runs_db, controller)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+@pytest.mark.parametrize("receipts", [False, True], ids=["plain-mark", "receipt-service"])
+async def test_an_excluded_last_child_leaves_its_drains_badge(
+    tmp_path, request, monkeypatch, receipts
+):
+    """TASK-45640 #3: the excluded last child's clear still precedes its drain.
+
+    The bridge fires ``FleetChildSettled`` and then, for the last child,
+    ``FleetDrained`` on that child's thread
+    (``ConsoleAgentBridge._on_fleet_child_settled``). Here a stuck survivor
+    settles, then a superseded last child; neither is owed a wake. The
+    attention consumer marks the drain, and the badge stays: the last child's
+    clear ran before that mark, as it always has.
+    """
+    from tldw_chatbook.Chat.console_activity_receipts import (
+        ConsoleActivityReceiptService,
+    )
+    from tldw_chatbook.Chat.console_fleet_attention import (
+        ConsoleFleetAttentionConsumer,
+        fleet_unseen_conversation_ids,
+    )
+
+    chacha, app, runs_db, _store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    wake = controller.fleet_wake
+    wake.capture_loop_if_running()
+    service = None
+    if receipts:
+        service = ConsoleActivityReceiptService(
+            runs_db, app.conversation_local_marks_service
+        )
+        service.hydrate_from_storage()
+        app.console_runtime = SimpleNamespace(activity_receipts=service)
+    attention = ConsoleFleetAttentionConsumer(app, receipt_service=service)
+    read_ids = []
+    original_read = runs_db.undelivered_wake_runs
+
+    def recorded_read(*args):
+        rows = original_read(*args)
+        read_ids.append([row["id"] for row in rows])
+        return rows
+
+    monkeypatch.setattr(runs_db, "undelivered_wake_runs", recorded_read)
+    _, stuck = _terminal_subagent_run(runs_db, session.id, status="stuck")
+    _, superseded = _terminal_subagent_run(runs_db, session.id, status="superseded")
+    first = _survivor(stuck, status="stuck", session_id=session.id)
+    last = _survivor(superseded, status="superseded", session_id=session.id)
+
+    def settle_the_last_child():
+        wake.on_child_settled(FleetChildSettled(session.id, last))
+        attention(_drain(session.id, first, last))
+
+    try:
+        wake.on_child_settled(FleetChildSettled(session.id, first))
+        child = threading.Thread(target=settle_the_last_child)
+        child.start()
+        await asyncio.to_thread(child.join, 10)
+        assert not child.is_alive(), "the last child's settlement did not finish"
+        # Both reads have returned and every intake, clear included, has ended.
+        assert await _settle(lambda: len(read_ids) == 2 and not wake._intake_tasks)
+        assert read_ids == [[], []]
+        assert session.id in fleet_unseen_conversation_ids(app), (
+            "the excluded last child cleared the badge its own drain set"
+        )
     finally:
         await _close_controller_rig(chacha, runs_db, controller)
 
