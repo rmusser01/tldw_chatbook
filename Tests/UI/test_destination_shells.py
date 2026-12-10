@@ -68,6 +68,13 @@ from tldw_chatbook.UI.Screens.workflows_screen import WorkflowsScreen
 from tldw_chatbook.UI.Screens import library_screen as library_screen_module
 from tldw_chatbook.UI.Screens import watchlists_collections_screen as wc_screen_module
 
+# `_build_test_app()` reads config through the guarded loader, which refuses
+# a per-test sandbox (RecoveryRequired "raw_source_selection_changed",
+# TASK-36381). Without this, 65 of the file's 90 tests failed on dev at that
+# read, in CI too (PR #3990's dev smoke, 2026-12-04), before reaching their
+# assertions (TASK-44963). Private-profile tests still run in their own child.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 SCREEN_BY_ROUTE = {
     "library": LibraryScreen,
