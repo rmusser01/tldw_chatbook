@@ -5775,6 +5775,89 @@ async def test_tools_settings_deep_link_with_profile_payload_lands(request):
 
 
 @pytest.mark.asyncio
+@private_profile_test
+@pytest.mark.parametrize("gone", ["servers-canvas", "detail-toolbar"])
+async def test_mcp_canvas_delete_disarm_landing_mid_prune_ends_quietly(
+    request, monkeypatch, gone
+):
+    """TASK-41905: a mode change disarms the Servers canvas's delete
+    confirmation from a worker that first waits for the workbench's
+    ``_sync_children_lock``. Textual prunes the workbench's children before
+    its Unmount cancels that worker, so the lock can come back after the
+    Servers canvas (or its detail toolbar) left: ``query_one`` raised
+    NoMatches and the WorkerFailed ended the app (both deep-link nodes lost it
+    at teardown). The lock is held while Settings is navigated away from, and
+    the pruned target's exit is held after it left the DOM.
+    """
+    from tldw_chatbook.UI.MCP_Modules.mcp_servers_mode import MCPServersMode
+    from tldw_chatbook.UI.Screens.settings_tools_hub import ToolsHubPanel
+
+    app = _build_unsplashed_test_app()
+
+    def hub_settled() -> bool:
+        if type(app.screen).__name__ != "SettingsScreen":
+            return False
+        panes = list(app.screen.query(ToolsHubPanel))
+        workbench = panes[0].workbench if panes else None
+        if workbench is None or workbench.is_loading or workbench._reloading:
+            return False
+        canvases = workbench.query(
+            "#mcp-mode-canvas-tools, #mcp-mode-canvas-permissions, "
+            "#mcp-mode-canvas-audit"
+        )
+        return len(canvases) == 3 and all(
+            node.is_mounted for node in workbench.walk_children()
+        )
+
+    async with app.run_test(size=(170, 48)) as pilot:
+        await _wait_for_initial_screen(pilot)
+        app.post_message(NavigateToScreen("mcp"))
+        assert await _settle(pilot, hub_settled, timeout=30), "the hub never settled"
+        workbench = app.screen.query_one(ToolsHubPanel).workbench
+        servers = workbench.query_one(MCPServersMode)
+        target = (
+            servers
+            if gone == "servers-canvas"
+            else servers.query_one("#mcp-detail-toolbar")
+        )
+        finish_exit = target._message_loop_exit
+        target_gone, release_prune = asyncio.Event(), asyncio.Event()
+
+        async def leave_then_hold():
+            await finish_exit()
+            target_gone.set()
+            await release_prune.wait()
+
+        monkeypatch.setattr(target, "_message_loop_exit", leave_then_hold)
+        lock = workbench._sync_children_lock
+        await lock.acquire()
+        held = True
+        try:
+            workbench.set_mode("audit")
+            (worker,) = [
+                worker
+                for worker in app.workers
+                if worker.node is workbench
+                and worker.group == "mcp-detail-disarm"
+                and not worker.is_finished
+            ]
+            app.post_message(NavigateToScreen("home"))
+            await asyncio.wait_for(target_gone.wait(), timeout=15)
+            assert workbench.is_attached and workbench._pruning
+            assert servers.is_attached is (gone == "detail-toolbar")
+            lock.release()
+            held = False
+            await asyncio.wait_for(worker.wait(), timeout=15)
+        finally:
+            if held:
+                lock.release()
+            release_prune.set()
+        assert await _settle(
+            pilot, lambda: type(app.screen).__name__ == "HomeScreen", timeout=30
+        )
+
+
+@pytest.mark.asyncio
 async def test_search_all_palette_command_lands_on_library_with_honest_toast():
     """RAG UX v2 PR-1, Task 2: the "Search All Content" quick-action palette
     command dispatches through the "search" alias (Task 1), so it must

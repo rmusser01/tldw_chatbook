@@ -1621,6 +1621,9 @@ MINIMUM_FILES = 3195
 # TASK-44962 AC#5: register the two Workflows teardown-race regressions. The floor is
 # the measured entry count (re-counted 2026-12-11 after rebasing onto B3 101509dc77).
 MINIMUM_FILES = 3197
+# TASK-41905: the disarm regression and both MCP deep-link nodes join the lane. The floor is
+# the measured entry count (re-counted 2026-12-11 after rebasing onto B3 101509dc77).
+MINIMUM_FILES = 3200
 
 
 def read_census(path: Path) -> list[str]:

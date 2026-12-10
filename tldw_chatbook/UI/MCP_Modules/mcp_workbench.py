@@ -4125,9 +4125,15 @@ class MCPWorkbench(Container):
         # concurrently running `_sync_children()` doing the same via
         # `show_detail()` -- same DuplicateIds hazard the lock exists for.
         async with self._sync_children_lock:
-            await self.query_one(MCPServersMode).disarm_delete(
-                retired_revision=retired_revision
-            )
+            # TASK-41905: Textual prunes this workbench's children before its
+            # Unmount cancels this worker, so the lock can come back with the
+            # Servers canvas, or its toolbar, already gone.
+            if not self.is_attached or self._pruning:
+                return
+            servers = self.query(MCPServersMode)
+            if not servers:
+                return
+            await servers[0].disarm_delete(retired_revision=retired_revision)
 
     def get_view_state(self) -> dict[str, Any]:
         return {

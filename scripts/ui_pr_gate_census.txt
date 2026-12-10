@@ -4511,3 +4511,7 @@ Tests/UI/test_screen_navigation.py::test_rag_query_status_refresh_stops_when_a_p
 # TASK-44962 AC#5: Workflows console-context and layout callbacks landing mid-prune or pre-mount end quietly.
 Tests/UI/test_screen_navigation.py::test_workflows_console_context_read_landing_mid_prune_ends_quietly
 Tests/UI/test_screen_navigation.py::test_workflows_layout_before_the_authoring_panes_mount_is_quiet
+# TASK-41905: the canvas-delete disarm ends quietly mid-prune, so both MCP deep-link nodes rejoin the lane.
+Tests/UI/test_screen_navigation.py::test_mcp_canvas_delete_disarm_landing_mid_prune_ends_quietly
+Tests/UI/test_screen_navigation.py::test_mcp_deep_link_with_explicit_context_lands_on_tools_hub
+Tests/UI/test_screen_navigation.py::test_tools_settings_deep_link_with_profile_payload_lands
