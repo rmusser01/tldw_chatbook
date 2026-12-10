@@ -1242,8 +1242,8 @@ class PersonasConversationsController:
     def _refresh_key_projection(self) -> None:
         """Re-project the footer when ``resume_opening`` changes (TASK-33910.62).
 
-        Escape's rung 2 (``esc cancel``) lasts exactly the opening phase, which
-        changes no focus by itself, so both of its edges re-project. Minimal
+        Escape's rung 2 (``esc cancel``) lasts exactly the opening phase, whose
+        flag changes fire no focus event, so both of its edges re-project. Minimal
         test screens have no projection.
         """
         refresh = getattr(self.screen, "_refresh_key_projection", None)
