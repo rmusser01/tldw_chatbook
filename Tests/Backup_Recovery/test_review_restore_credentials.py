@@ -176,11 +176,15 @@ try:
     if KEYCHAIN == 'secure':
         # Nothing stored: the four records of the shipped binding read as
         # missing, which proves there is nothing to keep. Review r2 (vr2-N1):
-        # they are not listed and need no tick. This config names no
-        # generation slot, so each optional one reads None and is not a
-        # credential at all.
+        # they are not listed and need no tick; the safety copy still reports
+        # them, so the plan Review returns acknowledges them itself. This
+        # config names no generation slot, so each optional one reads None
+        # and is not a credential at all.
         prefix = 'credential_missing'
         assert codes == () and not labels, labels
+        assert len(found.settled) == 4, found
+        assert all(code.startswith(prefix + ':') for code in found.settled)
+        assert set(found.settled) <= set(plan.acknowledged_credential_issues)
     else:
         # Every credential the safety copy cannot keep is named before Confirm.
         for purpose in ('API key', 'bearer token', 'access token', 'refresh token'):
@@ -220,6 +224,7 @@ try:
 
     plan, again = review(codes)
     assert set(again.codes) == set(codes)
+    assert set(plan.acknowledged_credential_issues) == set(again.found)
     # Two more Reviews with only the acknowledgements changed: no new pass,
     # no new copy.
     assert len(passes) == 1 and len(copies) == copied, (passes, len(copies), copied)
@@ -228,6 +233,7 @@ try:
     plan, changed = review(codes)
     assert len(passes) == 2 and len(copies) > copied, (passes, len(copies), copied)
     assert set(changed.codes) == set(codes)
+    assert set(plan.acknowledged_credential_issues) == set(changed.found)
     credential_review.review_rollback_credentials = actual_pass
     storage_admission.copy_capture_file = actual_copy
     result = succeeded(service, service.start_restore(inspection, plan,
@@ -252,7 +258,8 @@ def test_review_names_safety_copy_omissions_and_acknowledged_replace_completes(
     ``recovery_required``: with ``credential_unreadable`` codes keyring-off,
     and with ``credential_missing`` codes on a working keychain holding none.
     Since review r2 (vr2-N1) the ``[secure]`` Review lists nothing: a keychain
-    that answers "nothing stored" leaves the safety copy nothing to keep.
+    that answers "nothing stored" leaves the safety copy nothing to keep, so
+    Review acknowledges those itself and the Replace completes with no tick.
     """
     _run(
         tmp_path,
