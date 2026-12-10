@@ -1606,7 +1606,11 @@ _BUDGETS: dict[str, int] = {
     # files empty state and rail budget -- the centred empty state, the rows
     # it hides, the re-resolve on link and the folder row's refit after a
     # hide: 10124 -> 10261 (measured).
-    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 10261,
+    # 2026-12-10, TASK-34000.30 N-37 review fix round 1 (same owner decision):
+    # focus never lands in the hidden folder row before a link -- the wait's
+    # way out, then the empty state's Choose folder…, take it (review I-1):
+    # 10261 -> 10335 (measured).
+    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 10335,
     # 2026-11-02: +3 shared store-error import (TASK-36949.5).
     # TASK-38714 re-review, 2026-11-05: 9429 -> 9436 (+7). A failed
     # connection build closes the connection it opened instead of leaking it.

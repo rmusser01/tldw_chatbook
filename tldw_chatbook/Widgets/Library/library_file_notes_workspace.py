@@ -1235,8 +1235,9 @@ class LibraryFileNotesWorkspace(Vertical):
     }
 
     /* task-32173: before a folder is linked the body holds the Library
-       rail and nothing else, so it must not claim eight rows back from
-       the empty state's own copy on a short terminal. */
+       rail and the centred empty state (TASK-34000.30, N-37), so it must not
+       claim eight rows back from the folder row a folder change shows on a
+       short terminal. */
     #file-notes-body.-no-root {
         min-height: 0;
     }
@@ -1725,6 +1726,10 @@ class LibraryFileNotesWorkspace(Vertical):
         self._root_change_extension: float | None = None
         self._root_change_extension_used = False
         self._root_action_reason = ""
+        # TASK-34000.30 (N-37) review I-1: a folder change started before a
+        # link disabled the focused empty-state Choose folder…, so focus fell
+        # to nothing; the change's way out, then that button, take it back.
+        self._unlinked_focus_owed = False
 
         self._entries: dict[str, FileNoteEntry] = {}
         # TASK-34938: pre-folded entry paths for the replica-less search
@@ -2234,6 +2239,62 @@ class LibraryFileNotesWorkspace(Vertical):
         """
         if self._reader_shell_external:
             self.post_message(AdaptiveReaderShellResized())
+
+    def _land_unlinked_focus(self) -> None:
+        """Keep a keyboard user's focus on a control they can see pre-link.
+
+        TASK-34000.30 (N-37) review I-1: before a folder is linked the rows
+        above the body hide once a folder change ends, and hiding the focused
+        Cancel or Choose another let Textual reset focus onto a sibling whose
+        own display was on -- inside the hidden row. And the change disables
+        the focused empty-state Choose folder…, which dropped focus to
+        nothing for the whole wait. Focus in the hidden rows moves to the
+        empty state's Choose folder…; focus the change dropped goes to its
+        way out while it waits, then back to Choose folder…. A control the
+        user moved to elsewhere is never taken. Marked as the app's move,
+        so Library records no user focus intent.
+        """
+        if not self._active or not self.is_mounted or self._root is not None:
+            return
+        screen = self.screen
+        focused = screen.focused
+        in_rows = focused is not None and any(
+            row is focused or row in focused.ancestors
+            for row in self.query("#file-notes-authority, #file-notes-root-row")
+        )
+        if self._structural_wait is None:
+            if not (in_rows or (focused is None and self._unlinked_focus_owed)):
+                return
+            candidates: tuple[Widget, ...] = (self._unlinked_choose,)
+        else:
+            if focused is not None or not self._unlinked_focus_owed:
+                return
+            candidates = tuple(
+                self.query(
+                    "#library-structural-wait-cancel, "
+                    "#file-notes-root-keep-waiting, "
+                    "#file-notes-root-choose-another"
+                )
+            )
+        target = next(
+            (
+                candidate
+                for candidate in candidates
+                if candidate.focusable
+                and all(
+                    node.display
+                    for node in candidate.ancestors_with_self
+                    if isinstance(node, Widget)
+                )
+            ),
+            None,
+        )
+        if target is None:
+            return
+        self._unlinked_focus_owed = False
+        if hasattr(screen, "_library_notes_programmatic_focus_target"):
+            screen._library_notes_programmatic_focus_target = target
+        screen.set_focus(target, scroll_visible=False)
 
     def _navigator_hides_work(self, layout: AdaptiveReaderEffectiveLayout) -> bool:
         """Whether the narrow navigator's work pane would be a sliver."""
@@ -3658,8 +3719,17 @@ class LibraryFileNotesWorkspace(Vertical):
         # TASK-34000.30 (N-37): pre-link, the empty state's Choose folder…
         # follows the row's own gate, and the rows above the body are hidden
         # -- except during a folder change, whose wait controls live there.
+        if choose.disabled and self.screen.focused is self._unlinked_choose:
+            self._unlinked_focus_owed = True
         self._unlinked_choose.disabled = choose.disabled
         unlinked = self._root is None and self._structural_wait is None
+        if unlinked:
+            # Review I-1: off the rows BEFORE they hide. Hiding a focused
+            # control let Textual pick a sibling whose own display was on,
+            # inside the hidden row.
+            self._land_unlinked_focus()
+        elif self._root is not None:
+            self._unlinked_focus_owed = False
         for selector in ("#file-notes-authority", "#file-notes-root-row"):
             try:
                 self.query_one(selector).display = not unlinked
@@ -3698,18 +3768,17 @@ class LibraryFileNotesWorkspace(Vertical):
         self._show_root_row_button("#file-notes-root-choose-another", slow)
         sync_folder = None if self._root is not None else self._configured_sync_folder()
         # TASK-34000.30 (N-37, ruling R3): a Button label parses Rich markup,
-        # and the folder name is the user's (CLAUDE.md, TASK-1513) -- escaped
-        # once here for both buttons, which also closes the root row's own gap.
+        # and the folder name is the user's (CLAUDE.md, TASK-1513).
         use_label = (
             None
             if sync_folder is None
             else f"Use {escape_markup(_folder_label(sync_folder))}"
         )
-        self._show_root_row_button(
-            "#file-notes-use-sync-folder",
-            wait is None and sync_folder is not None,
-            label=use_label,
-        )
+        # The row's own Use never shows now: the row is hidden whenever a
+        # folder could be offered, and the empty state's Use is the offer.
+        # Review I-1: no control in a hidden row keeps its own display on,
+        # or Textual's focus reset can land on it.
+        self._show_root_row_button("#file-notes-use-sync-folder", False)
         self._show_root_row_button(
             "#file-notes-empty-use-sync-folder",
             wait is None and sync_folder is not None,
@@ -3752,6 +3821,8 @@ class LibraryFileNotesWorkspace(Vertical):
             choose.display = False
             self._render_status_channels()
             self.call_after_refresh(self._fit_root_status)
+            # Review I-1: the way out takes the focus the change dropped.
+            self._land_unlinked_focus()
             return
         if self._root is None:
             reason = self._root_action_reason
@@ -3767,12 +3838,15 @@ class LibraryFileNotesWorkspace(Vertical):
             status.set_class(False, "-warning")
             status.set_class(False, "-offline")
             details.display = False
+            # Hidden with its row (review I-1: never a focus-reset landing);
+            # the empty state's Choose folder… is the control here.
             self._show_root_row_button(
-                "#file-notes-choose-root", True, label="Choose folder…"
+                "#file-notes-choose-root", False, label="Choose folder…"
             )
             self._render_status_channels()
             if reason:
                 self.call_after_refresh(self._fit_root_status)
+            self.call_after_refresh(self._land_unlinked_focus)
             return
         status.set_class(False, "-empty-root")
         is_offline = self._root_offline if offline is None else offline

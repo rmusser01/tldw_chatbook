@@ -11,6 +11,7 @@ boot's Database Notes route.
 from __future__ import annotations
 
 import pytest
+from textual.widget import Widget
 from textual.widgets import Button
 
 import Tests.UI._optional_module_stubs  # noqa: F401
@@ -31,7 +32,7 @@ from tldw_chatbook.Widgets.Library.library_file_notes_workspace import (
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
-SIZES = [(60, 24), (80, 24), (100, 30), (120, 36), (160, 45), (235, 52)]
+SIZES = [(60, 24), (64, 24), (80, 24), (100, 30), (120, 36), (160, 45), (235, 52)]
 
 
 def _anchor(shell) -> tuple[int, int] | None:
@@ -82,7 +83,8 @@ async def test_unlinked_folder_files_rail_sits_where_the_notes_rail_sits(size) -
                 assert shell.work.region.width >= workspace.region.width - 1
             else:
                 assert files_anchor == database_anchor, (files_anchor, database_anchor)
-            if width >= 120:
+            if width >= 80:
+                # Owner ruling: open down to about 80 columns (120x36 included).
                 assert shell.library.display and shell.library.region.width > 0
 
             empties = [
@@ -179,6 +181,200 @@ def _keep_the_link_out_of_the_shared_config(monkeypatch) -> list[dict]:
         workspace_module, "remember_browse_directory", lambda *args, **kwargs: None
     )
     return saved
+
+
+def _shown(widget) -> bool:
+    """Whether ``widget`` and every ancestor up to its screen is displayed."""
+    return all(
+        node.display for node in widget.ancestors_with_self if isinstance(node, Widget)
+    )
+
+
+def _record_focus_writes(screen, monkeypatch) -> list[tuple[str | None, bool]]:
+    """Record every ``set_focus`` write on ``screen``, and whether it showed.
+
+    Textual's own focus reset goes through ``set_focus`` too, so a landing on
+    a control inside a hidden row is caught at the moment it is written
+    (gc.md: a focus claim checks every write, not where focus ends).
+    """
+    writes: list[tuple[str | None, bool]] = []
+    original = screen.set_focus
+
+    def recording(widget, *args, **kwargs):
+        writes.append(
+            (None, True) if widget is None else (widget.id, _shown(widget))
+        )
+        return original(widget, *args, **kwargs)
+
+    monkeypatch.setattr(screen, "set_focus", recording)
+    return writes
+
+
+def _focused_id(screen) -> str | None:
+    return getattr(screen.focused, "id", None)
+
+
+async def test_a_keyboard_cancel_before_any_link_lands_on_the_visible_choose_folder(
+    blocked_root_change,  # noqa: F811  (the imported fixture, by name)
+    monkeypatch,
+) -> None:
+    """Review I-1: Cancel hides the folder row it sits in, with focus on it.
+
+    Textual moved that focus to a sibling whose own ``display`` was on --
+    the row's Choose folder…, inside the hidden row -- so the focus ring
+    vanished and Tab started from a control nobody could see. It lands on
+    the empty state's Choose folder… instead.
+
+    Args:
+        blocked_root_change: the crit-8 fixture; the change waits until
+            Cancel ends it.
+        monkeypatch: records focus writes and isolates the shared config.
+    """
+    _old_root, new_root, blocked = blocked_root_change
+    _keep_the_link_out_of_the_shared_config(monkeypatch)
+    replica = FileNotesReplica(":memory:")
+    workspace = LibraryFileNotesWorkspace(root=None, replica=replica)
+    try:
+        async with _production_workspace_context(workspace, size=(120, 36)) as pilot:
+            screen = pilot.app.screen
+            await _wait_until(
+                pilot,
+                lambda: _focused_id(screen) == "file-notes-empty-choose",
+                "Choose folder… was never focused on arrival",
+            )
+            wait = await _start_blocked_root_change(pilot, workspace, blocked, new_root)
+            await _reveal_structural_cancel(pilot, workspace, wait)
+            cancel = workspace.query_one("#library-structural-wait-cancel", Button)
+            screen.set_focus(cancel)
+            await pilot.pause()
+            assert screen.focused is cancel
+            writes = _record_focus_writes(screen, monkeypatch)
+
+            await pilot.press("enter")
+            await _wait_until(
+                pilot,
+                lambda: workspace._structural_wait is None,
+                "Cancel did not end the folder change",
+            )
+            for _ in range(4):
+                await pilot.pause()
+
+            assert not workspace.query_one("#file-notes-root-row").display
+            focused = screen.focused
+            assert _focused_id(screen) == "file-notes-empty-choose", writes
+            assert _shown(focused), writes
+            hidden = [widget_id for widget_id, shown in writes if not shown]
+            assert hidden == [], f"focus was written to hidden controls: {writes}"
+    finally:
+        await workspace.shutdown()
+        replica.close()
+
+
+async def test_the_wait_before_any_link_hands_focus_to_its_way_out(
+    blocked_root_change,  # noqa: F811  (the imported fixture, by name)
+    monkeypatch,
+) -> None:
+    """Review I-1: the change disables the focused Choose folder…, and focus
+    fell to nothing for the whole wait. The way out takes it once it shows,
+    as the app's move (no user focus intent is recorded).
+
+    Args:
+        blocked_root_change: the crit-8 fixture; the change stays in flight.
+        monkeypatch: records focus writes and isolates the shared config.
+    """
+    _old_root, new_root, blocked = blocked_root_change
+    _keep_the_link_out_of_the_shared_config(monkeypatch)
+    replica = FileNotesReplica(":memory:")
+    workspace = LibraryFileNotesWorkspace(root=None, replica=replica)
+    try:
+        async with _production_workspace_context(workspace, size=(120, 36)) as pilot:
+            screen = pilot.app.screen
+            await _wait_until(
+                pilot,
+                lambda: _focused_id(screen) == "file-notes-empty-choose",
+                "Choose folder… was never focused on arrival",
+            )
+            writes = _record_focus_writes(screen, monkeypatch)
+            # A settled session: the harness never types, so the post-resize
+            # window that counts every focus move as the app's stays open and
+            # would make the intent check below pass whoever moved focus.
+            screen._notes_state.resize_settling = False
+            wait = await _start_blocked_root_change(pilot, workspace, blocked, new_root)
+            intent = screen._notes_state.focus_intent_generation
+            await _reveal_structural_cancel(pilot, workspace, wait)
+            await _wait_until(
+                pilot,
+                lambda: _focused_id(screen) == "library-structural-wait-cancel",
+                "the wait's Cancel never took focus (it stayed on nothing)",
+            )
+            await pilot.pause()
+            assert _shown(screen.focused)
+            assert screen._notes_state.focus_intent_generation == intent
+            hidden = [widget_id for widget_id, shown in writes if not shown]
+            assert hidden == [], f"focus was written to hidden controls: {writes}"
+    finally:
+        await workspace.shutdown()
+        replica.close()
+
+
+async def test_choose_another_before_any_link_returns_to_the_visible_choose_folder(
+    blocked_root_change,  # noqa: F811  (the imported fixture, by name)
+    monkeypatch,
+) -> None:
+    """Review I-1: Choose another hides the row too, then opens the picker;
+    dismissing the picker restores focus to whatever the row's hide left --
+    which was the hidden row's own Choose folder….
+
+    Args:
+        blocked_root_change: the crit-8 fixture; the change waits until
+            Choose another abandons it.
+        monkeypatch: records focus writes and isolates the shared config.
+    """
+    _old_root, new_root, blocked = blocked_root_change
+    _keep_the_link_out_of_the_shared_config(monkeypatch)
+    replica = FileNotesReplica(":memory:")
+    workspace = LibraryFileNotesWorkspace(root=None, replica=replica)
+    try:
+        async with _production_workspace_context(workspace, size=(120, 36)) as pilot:
+            screen = pilot.app.screen
+            await _wait_until(
+                pilot,
+                lambda: _focused_id(screen) == "file-notes-empty-choose",
+                "Choose folder… was never focused on arrival",
+            )
+            wait = await _start_blocked_root_change(pilot, workspace, blocked, new_root)
+            await _reveal_structural_cancel(pilot, workspace, wait)
+            another = workspace.query_one("#file-notes-root-choose-another", Button)
+            screen.set_focus(another)
+            await pilot.pause()
+            assert screen.focused is another
+            writes = _record_focus_writes(screen, monkeypatch)
+
+            await pilot.press("enter")
+            await _wait_until(
+                pilot,
+                lambda: pilot.app.screen is not screen,
+                "Choose another never opened the folder picker",
+            )
+            await pilot.press("escape")
+            await _wait_until(
+                pilot,
+                lambda: pilot.app.screen is screen,
+                "the folder picker never closed",
+            )
+            for _ in range(4):
+                await pilot.pause()
+
+            assert workspace._structural_wait is None
+            assert not workspace.query_one("#file-notes-root-row").display
+            focused = screen.focused
+            assert _focused_id(screen) == "file-notes-empty-choose", writes
+            assert _shown(focused), writes
+            hidden = [widget_id for widget_id, shown in writes if not shown]
+            assert hidden == [], f"focus was written to hidden controls: {writes}"
+    finally:
+        await workspace.shutdown()
+        replica.close()
 
 
 async def test_linking_after_the_empty_state_opens_the_file_list(

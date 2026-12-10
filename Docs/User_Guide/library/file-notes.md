@@ -66,12 +66,12 @@ Using compact **‹ Files** does not reset it.
   the rest of the screen, so you can leave for Media, Prompts or Skills
   without going back through Notes first. Before a folder is linked, the rail
   sits where it sits on every other Library route — on the canvas's first row
-  — and opens down to about 80 columns (120x36 included); at 60 columns it
-  closes and the empty state takes the whole width. Its collapse grip is there
-  from the start. Once a folder is linked, the folder row appears above the
-  body, so the rail starts two rows lower; the file list and the editor then
-  share the width with it, so under about 120 columns it starts collapsed to
-  its grip.
+  — with its collapse grip beside it, and opens down to about 80 columns
+  (120x36 included). Below about 80 columns it starts collapsed to its grip,
+  and at 60 columns there is no rail or grip: the empty state takes the whole
+  width. Once a folder is linked, the folder row appears above the body, so
+  the rail starts two rows lower; the file list and the editor then share the
+  width with it, so under about 120 columns it starts collapsed to its grip.
 - **Folder link row** (top) — before setup this row is hidden, and the work
   area shows one centred empty state instead: "No folder linked", the sentence
   "Folder files edits Markdown files in a folder on disk, in place. Nothing is
