@@ -1017,22 +1017,21 @@ def _owner_items(source, selected, root, config, context, owners, normal, cancel
             raise ValueError("detached_media_download_cache_invalid")
         items.extend(downloads)
         original.update(item.path for item in downloads)
-    collections = sqlite_paths["db.library_collections"]
-    reading_lock = collections.with_name(collections.name + ".reading-sync.lock")
-    if reading_lock.exists():
-        if collections not in normalized:
-            raise ValueError("detached_sqlite_orphan_sidecar")
-        with _regular(reading_lock) as stream:
-            info = os.fstat(stream.fileno())
-            if info.st_nlink != 1 or stream.read(1):
-                raise ValueError("detached_selector_lock_invalid")
-        original.add(reading_lock)
-        items.append(StorageItem(
-            "db.library_collections",
-            storage_logical_id(context, "db.library_collections", "reading-sync.lock"),
-            reading_lock, "intentionally_excluded",
-            (storage_logical_id(context, "db.library_collections"),),
-        ))
+    for owner_id, suffix in (("db.library_collections", "reading-sync.lock"), ("db.prompts.primary", "prompt-sync.lock")):
+        database = sqlite_paths[owner_id]
+        sync_lock = database.with_name(f"{database.name}.{suffix}")
+        if sync_lock.exists():
+            if database not in normalized:
+                raise ValueError("detached_sqlite_orphan_sidecar")
+            with _regular(sync_lock) as stream:
+                info = os.fstat(stream.fileno())
+                if info.st_nlink != 1 or stream.read(1):
+                    raise ValueError("detached_selector_lock_invalid")
+            original.add(sync_lock)
+            items.append(StorageItem(
+                owner_id, storage_logical_id(context, owner_id, suffix),
+                sync_lock, "intentionally_excluded", (storage_logical_id(context, owner_id),),
+            ))
     for lock in (
         Path(str(sqlite_paths["tts.profile_store"]) + ".lock"),
         # TASK-45610: the empty portalocker file audio history edits hold.
@@ -1102,8 +1101,9 @@ def _declared_layout(source, selected, root, config, observation=None):
         source / "home" / DATA_ROOT_LOCK_NAME,
         root / ".generated_videos.capacity.lock",
     }
-    collections = database_path(config, "library_collections_db_path")
-    known.add(collections.with_name(collections.name + ".reading-sync.lock"))
+    for key, suffix in (("library_collections_db_path", "reading-sync.lock"), ("prompts_db_path", "prompt-sync.lock")):
+        database = database_path(config, key)
+        known.add(database.with_name(f"{database.name}.{suffix}"))
     known.update(_restored_cache_paths(config, root))
     known.update(path for paths in _pet_members(source, selected) for path in paths)
     known.update(

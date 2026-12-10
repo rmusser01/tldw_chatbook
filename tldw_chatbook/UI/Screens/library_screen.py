@@ -3097,7 +3097,7 @@ class LibraryScreen(BaseAppScreen):
                 lambda *a, **k: self._library_list_canvas_showing_list(*a, **k)
             ),
             library_note_keywords_from_input=(
-                lambda *a, **k: self._library_note_keywords_from_input(*a, **k)
+                lambda raw: self._library_note_keywords_from_input(raw, quoted_csv=True)
             ),
             open_library_export_canvas=(
                 lambda *a, **k: self._open_library_export_canvas(*a, **k)
@@ -13463,18 +13463,27 @@ class LibraryScreen(BaseAppScreen):
             text = text[:max_length]
         return text
 
-    def _library_note_keywords_from_input(self, raw_value: str) -> list[str] | None:
+    def _library_note_keywords_from_input(
+        self, raw_value: str, *, quoted_csv: bool = False
+    ) -> list[str] | None:
         """Parse and sanitize the Library note editor's keywords Input.
 
         Args:
             raw_value: The raw ``#library-note-keywords`` Input value.
+            quoted_csv: Recognize quoted Prompt keywords containing commas.
 
         Returns:
             A list of sanitized, non-empty keyword tokens (each capped at
             100 characters), or ``None`` when no keywords were entered --
             matching the ``save_note`` seam's "omit keywords" contract.
         """
-        parsed = [item.strip() for item in (raw_value or "").split(",") if item.strip()]
+        if quoted_csv:
+            from csv import reader
+
+            tokens = next(reader([raw_value or ""], skipinitialspace=True))
+        else:
+            tokens = (raw_value or "").split(",")
+        parsed = [item.strip() for item in tokens if item.strip()]
         if not parsed:
             return None
         sanitized = [
@@ -25751,6 +25760,7 @@ class LibraryScreen(BaseAppScreen):
         self._prompts_state.view = "list"
         self._invalidate_library_prompt_detail_generation()
         self._prompts_state.detail = None
+        self._prompts_state.persisted_detail = None
         self._prompts_state.loaded_id = None
         self._prompts_state.detail_selected_name = ""
         self._prompts_state.original_name = ""

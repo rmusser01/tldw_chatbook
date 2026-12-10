@@ -513,7 +513,7 @@ def test_prompt_v4_staged_migration_preserves_source_and_prompt_data(
     candidate = tmp_path / "candidate.db"
     copyfile(source, candidate)
     assert validate_candidate(owner, candidate, Event(), migrate=True) == ()
-    assert validation.validated_schema_version(owner, candidate, Event()) == 6
+    assert validation.validated_schema_version(owner, candidate, Event()) == 7
     assert source.read_bytes() == before
     with closing(sqlite3.connect(candidate)) as db:
         assert db.execute("SELECT * FROM Prompts ORDER BY id").fetchall() == expected
@@ -965,7 +965,7 @@ def test_native_rag_indexing_cannot_supply_foreign_policy(
     )
 
 
-def test_prompt_v5_to_v6_recovery_migration_preserves_rows(tmp_path, monkeypatch):
+def test_prompt_v5_to_current_recovery_migration_preserves_rows(tmp_path, monkeypatch):
     from tldw_chatbook.DB.Prompts_DB import PromptsDatabase
 
     path = tmp_path / "v5.db"
@@ -983,9 +983,9 @@ def test_prompt_v5_to_v6_recovery_migration_preserves_rows(tmp_path, monkeypatch
         links = conn.execute("SELECT * FROM PromptKeywordLinks").fetchall()
         history = conn.execute("SELECT * FROM sync_log ORDER BY change_id").fetchall()
     owner = next(a for a in core_adapters() if a.owner_id == "db.prompts.primary")
-    assert max(owner.schema_policy().versions) == 6
+    assert max(owner.schema_policy().versions) == PromptsDatabase._CURRENT_SCHEMA_VERSION
     assert validate_candidate(owner, path, Event(), migrate=True) == ()
-    assert validation.validated_schema_version(owner, path, Event()) == 6
+    assert validation.validated_schema_version(owner, path, Event()) == PromptsDatabase._CURRENT_SCHEMA_VERSION
     with closing(sqlite3.connect(path)) as conn:
         assert conn.execute(
             "SELECT seq FROM sqlite_sequence WHERE name='Prompts'"

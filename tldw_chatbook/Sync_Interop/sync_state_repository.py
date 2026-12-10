@@ -2545,7 +2545,7 @@ class SyncStateRepository(BaseDB):
         authorize: Callable[[], None],
     ) -> bool:
         """Record the existing bookmark-only selection on its reviewed enrollment."""
-        return self.select_collections_product(
+        return self.select_library_product(
             feature="reading_bookmarks_v1",
             server_profile_id=server_profile_id,
             authenticated_principal_id=authenticated_principal_id,
@@ -2557,7 +2557,7 @@ class SyncStateRepository(BaseDB):
             authorize=authorize,
         )
 
-    def select_collections_product(
+    def select_library_product(
         self,
         *,
         feature: str,
@@ -2571,8 +2571,8 @@ class SyncStateRepository(BaseDB):
         authorize: Callable[[], None],
     ) -> bool:
         """Record a single product selection on the enrollment reviewed in Settings."""
-        if feature not in ("reading_bookmarks_v1", "personal_collections_v1"):
-            raise ValueError("Unsupported Collections product selection")
+        if feature not in ("reading_bookmarks_v1", "personal_collections_v1", "prompt_artifacts_v1"):
+            raise ValueError("Unsupported library product selection")
         path = "$." + feature
         with self.transaction() as conn:
             authorize()
@@ -2600,6 +2600,8 @@ class SyncStateRepository(BaseDB):
             ).rowcount
             authorize()
         return updated == 1
+
+    select_collections_product = select_library_product
 
     def list_sync_v2_profile_states(self) -> list[dict[str, Any]]:
         """Return persisted server-profile scopes for durable owner routing."""

@@ -71,8 +71,9 @@ from tldw_chatbook.UI.Library_Modules.library_prompts_state import (
 #: BLOCKED, so 43 move. Pinned here so a field silently added to or dropped
 #: from the dataclass fails loudly instead of quietly resizing the shim
 #: surface this file checks. TASK-38544 adds the private ``mixin_draft`` and
-#: ``mixin_source_identity`` fields, retaining their representation exclusions.
-_EXPECTED_PROMPT_STATE_FIELD_COUNT = 45
+#: ``mixin_source_identity`` fields. TASK-1602.15 retains ``persisted_detail``
+#: separately from mounted drafts for conditional, field-level saves.
+_EXPECTED_PROMPT_STATE_FIELD_COUNT = 46
 
 #: The 3 WIRING fields the state PR deliberately left on ``LibraryScreen``
 #: (the ``_conversation_reader_controller``/``_library_collections_capture_

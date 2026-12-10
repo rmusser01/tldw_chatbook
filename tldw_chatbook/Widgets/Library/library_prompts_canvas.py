@@ -395,6 +395,17 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
         for button in self.query("#library-prompts-new-mixin"):
             button.disabled = self.mutation_in_flight or self.browse_loading
 
+    def _show_lane_text(self, mode: str, *, is_mixin: bool) -> bool:
+        """Show editable Basic lanes or a foreign artifact's read-only Advanced text."""
+        return not is_mixin and (
+            mode == "basic"
+            or (
+                mode == "advanced"
+                and self.editor_state is not None
+                and bool(self.editor_state.compatibility_reason)
+            )
+        )
+
     async def set_editor_mode(self, mode: str) -> None:
         """Switch mounted Prompt presentations without rebuilding either draft."""
         is_mixin = (
@@ -406,6 +417,12 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
             )
         )
         requested = coerce_prompt_editor_mode(mode)
+        effective = (
+            "advanced"
+            if is_mixin or (requested == "basic" and self.basic_unavailable_reason)
+            else requested
+        )
+        show_text = self._show_lane_text(effective, is_mixin=is_mixin)
         focused = self.app.focused
         basic_region = self.query_one("#library-prompt-basic-region")
         advanced_region = self.query_one("#library-prompt-advanced-region")
@@ -414,10 +431,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
         focused_will_hide = bool(
             focused is not None
             and (
-                (
-                    requested in {"advanced", "info"}
-                    and basic_region in focused.ancestors_with_self
-                )
+                (not show_text and basic_region in focused.ancestors_with_self)
                 or (
                     requested == "basic"
                     and (
@@ -431,14 +445,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
         if focused_will_hide:
             self.screen.set_focus(None)
         self.editor_mode = requested
-        effective = (
-            "advanced"
-            if is_mixin or (requested == "basic" and self.basic_unavailable_reason)
-            else requested
-        )
-        self.query_one("#library-prompt-basic-region").display = (
-            effective == "basic" and not is_mixin
-        )
+        basic_region.display = show_text
         self.query_one("#library-prompt-advanced-region").display = (
             effective == "advanced" and not is_mixin
         )
@@ -455,7 +462,11 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
         }
         for selector in ("#library-prompt-system", "#library-prompt-user"):
             self.query_one(selector, TextArea).read_only = (
-                effective != "basic" or self.bulk_read_only or self.identity_mismatch
+                effective != "basic"
+                or self.editor_state is None
+                or self.editor_state.block_editor_state is None
+                or self.bulk_read_only
+                or self.identity_mismatch
             )
         for btn_id, mode_key, active_label, inactive_label in (
             ("#library-prompt-mode-basic", "basic", "✓ Basic", "Basic"),
@@ -486,7 +497,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
             live_focus is not None
             and (
                 (
-                    effective_mode in {"advanced", "info"}
+                    not self.query_one("#library-prompt-basic-region").display
                     and self.query_one("#library-prompt-basic-region")
                     in live_focus.ancestors_with_self
                 )
@@ -584,7 +595,14 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
         clean_saved = not self.conflict and not is_new and not self.dirty
         save = self.query_one("#library-prompt-save", Button)
         save.display = not self.conflict and (is_new or self.dirty)
-        save.disabled = busy or (not is_new and not self.can_update_original)
+        save.disabled = (
+            busy
+            or self.identity_mismatch
+            or (
+                not is_new
+                and not (self.can_update_original or state.can_update_metadata)
+            )
+        )
         use_console = self.query_one("#library-prompt-insert-console", Button)
         use_console.display = clean_saved
         use_console.disabled = busy or (
@@ -601,7 +619,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
         more.display = clean_saved
         more.disabled = busy
         save_new = self.query_one("#library-prompt-conflict-save-new", Button)
-        save_new.display = self.conflict
+        save_new.display = self.conflict and not state.can_update_metadata
         save_new.disabled = busy
         reload_button = self.query_one("#library-prompt-conflict-reload", Button)
         reload_button.display = self.conflict
@@ -1586,18 +1604,14 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                 artifact_status.display = effective_mode == "advanced"
                 yield artifact_status
                 block_state = editor_state.block_editor_state
-                basic_system = (
-                    block_state.definition.lanes[0].blocks[0].content
-                    if block_state is not None
-                    and len(block_state.definition.lanes[0].blocks) == 1
-                    else ""
-                )
-                basic_user = (
-                    block_state.definition.lanes[1].blocks[0].content
-                    if block_state is not None
-                    and len(block_state.definition.lanes[1].blocks) == 1
-                    else ""
-                )
+                basic_system = editor_state.compiled_system_preview
+                basic_user = editor_state.compiled_user_preview
+                if block_state is not None:
+                    system, user = block_state.definition.lanes
+                    basic_system = (
+                        system.blocks[0].content if len(system.blocks) == 1 else ""
+                    )
+                    basic_user = user.blocks[0].content if len(user.blocks) == 1 else ""
                 advanced_region = Vertical(id="library-prompt-advanced-region")
                 advanced_region.display = effective_mode == "advanced" and not is_mixin
                 with advanced_region:
@@ -1645,7 +1659,12 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                             )
                         yield convert
                 basic_region = Vertical(id="library-prompt-basic-region")
-                basic_region.display = effective_mode == "basic" and not is_mixin
+                basic_region.display = self._show_lane_text(
+                    effective_mode, is_mixin=is_mixin
+                )
+                lanes_read_only = (
+                    effective_mode != "basic" or block_state is None or item_locked
+                )
                 with basic_region:
                     yield Static(
                         "Instructions",
@@ -1660,7 +1679,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                     )
                     yield TextArea(
                         basic_system,
-                        read_only=effective_mode != "basic" or item_locked,
+                        read_only=lanes_read_only,
                         id="library-prompt-system",
                     )
                     yield Static(
@@ -1676,7 +1695,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                     )
                     yield TextArea(
                         basic_user,
-                        read_only=effective_mode != "basic" or item_locked,
+                        read_only=lanes_read_only,
                         id="library-prompt-user",
                     )
                 keywords = Input(
@@ -1729,8 +1748,12 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                     )
                 if self.conflict:
                     yield Static(
-                        "This item changed elsewhere — Reload the current version or "
-                        "save your kept blocks as a new item.",
+                        (
+                            "This item changed elsewhere. Reload its current metadata."
+                            if editor_state.can_update_metadata
+                            else "This item changed elsewhere — Reload the current version or "
+                            "save your kept blocks as a new item."
+                        ),
                         id="library-prompt-conflict-copy",
                         classes="destination-purpose",
                         markup=False,
@@ -1813,9 +1836,11 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
             with Vertical(id="library-prompt-editor-actions"):
                 is_new = editor_state.prompt_id is None
                 save = Button(
-                    ("Save mix-in" if is_mixin else "Save prompt")
-                    if is_new
-                    else "Save changes",
+                    (
+                        ("Save mix-in" if is_mixin else "Save prompt")
+                        if is_new
+                        else "Save changes"
+                    ),
                     id="library-prompt-save",
                     classes="library-canvas-action console-action-primary",
                     compact=True,
@@ -1824,9 +1849,12 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                         or self.write_in_flight
                         or (
                             not is_new
-                            and (
-                                (block_state is None and not is_mixin)
-                                or not self.can_update_original
+                            and not (
+                                editor_state.can_update_metadata
+                                or (
+                                    self.can_update_original
+                                    and (block_state is not None or is_mixin)
+                                )
                             )
                         )
                     ),
@@ -1851,7 +1879,7 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                     compact=True,
                     disabled=item_locked,
                 )
-                save_new.display = self.conflict
+                save_new.display = self.conflict and not editor_state.can_update_metadata
                 yield save_new
                 reload_button = Button(
                     "Reload",

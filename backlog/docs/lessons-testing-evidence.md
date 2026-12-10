@@ -27670,3 +27670,7 @@ selector after `build_css.py`; claim a shared token in the split exactly (the
 Roleplay split's `input--placeholder` is the precedent) and keep every such
 selector anchored to the screen, as `Tests/UI/test_css_generated_comments.py`
 now checks for the Library split.
+
+### Check the visible content when a synced document uses a compatibility view
+
+During Prompt Library sync qualification, a fresh offline Chatbook had the exact server recipe in SQLite. Its mounted editor reported read-only text areas, yet both were hidden and empty. The paired test now opens the received artifact, verifies that each text area occupies space on screen, and compares its displayed text with the native server record. [Paired Prompt Library test](../../Tests/Sync_Interop/test_prompt_artifacts_live.py)

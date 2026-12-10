@@ -1,33 +1,5 @@
-# Prompts_DB_v2.py
-#########################################
-# Prompts_DB_v2 Library
-# Manages Prompts_DB_v2 operations for specific instances, handling sync metadata internally.
-# Requires a client_id during Database initialization.
-# Standalone functions require a PromptsDatabase instance passed as an argument.
-#
-# Manages SQLite database interactions for prompts and related metadata.
-#
-# This library provides a `PromptsDatabase` class to encapsulate operations for a specific
-# SQLite database file. It handles connection management (thread-locally),
-# schema initialization and versioning, CRUD operations, Full-Text Search (FTS)
-# updates, and internal logging of changes for synchronization purposes via a
-# `sync_log` table.
-#
-# Key Features:
-# - Instance-based: Each `PromptsDatabase` object connects to a specific DB file.
-# - Client ID Tracking: Requires a `client_id` for attributing changes.
-# - Internal Sync Logging: Automatically logs creates, updates, deletes, links,
-#   and unlinks to the `sync_log` table for external sync processing.
-# - Internal FTS Updates: Manages associated FTS5 tables (`prompts_fts`, `prompt_keywords_fts`)
-#   within the Python code during relevant operations.
-# - Schema Versioning: Checks and applies schema updates upon initialization.
-# - Thread-Safety: Uses thread-local storage for database connections.
-# - Soft Deletes: Implements soft deletes (`deleted=1`) for Prompts and Keywords.
-# - Transaction Management: Provides a context manager for atomic operations.
-# - Standalone Functions: Offers utility functions that operate on a `PromptsDatabase`
-#   instance (e.g., searching, fetching related data, exporting).
-####
-#
+"""Native Prompt Library, keyword membership, retained history, search and sync."""
+
 import json
 import sqlite3
 import sys as _export_sys
@@ -51,6 +23,7 @@ from loguru import logger as logging
 # Local Imports
 from tldw_chatbook.DB import declare_store
 from .keyword_store import KeywordStore, KeywordStoreSpec
+from . import prompt_replica_rows
 from .library_search_engine import LibrarySearchSpec, library_search_page
 from .sql_validation import validate_table_name, validate_column_name
 from .sql_logging import preview_params
@@ -143,7 +116,7 @@ class PromptNameConflictError(ConflictError):
 # --- Database Class ---
 @declare_store("db.prompts.primary", closer="close_connection")
 class PromptsDatabase:
-    _CURRENT_SCHEMA_VERSION = 6
+    _CURRENT_SCHEMA_VERSION = 7
     _PROMPT_HISTORY_INDEX_NAME = "idx_sync_log_prompt_history"
     _PROMPT_HISTORY_INDEX_COLUMNS = (
         ("entity", False),
@@ -413,6 +386,7 @@ class PromptsDatabase:
 
         # Initialize thread-local storage for connections
         self._local = threading.local()
+        self._has_prompt_sync = self._CURRENT_SCHEMA_VERSION >= 7
 
         # Flag to track successful initialization before logging completion
         initialization_successful = False
@@ -745,10 +719,13 @@ class PromptsDatabase:
         in_outer = conn.in_transaction
         try:
             if not in_outer:
+                self._local.changed_prompts = set()
                 conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
                 logging.debug("Started transaction.")
             yield conn  # yield connection
             if not in_outer:
+                if self._has_prompt_sync:
+                    prompt_replica_rows.capture_native_changes(conn, self._local.changed_prompts)
                 conn.commit()
                 logging.debug("Committed transaction.")
         # TASK-32801.5: BaseException, not Exception. A CancelledError or
@@ -774,6 +751,9 @@ class PromptsDatabase:
                         type(rb_err).__name__,
                     )
             raise e
+        finally:
+            if not in_outer:
+                self._local.changed_prompts = None
 
     # --- Schema Initialization and Migration ---
     def _get_db_version(self, conn: sqlite3.Connection) -> int:
@@ -822,7 +802,14 @@ class PromptsDatabase:
             "function": "_apply_migration_v5_to_v6",
             "description": "Add literal mix-in artifact type",
         },
+        6: {
+            "to_version": 7,
+            "function": "_apply_migration_v6_to_v7",
+            "description": "Add native Prompt and Recipe sync",
+        },
     }
+
+    _apply_migration_v6_to_v7 = prompt_replica_rows.migrate_artifact_sync
 
     def _apply_schema_v1(self, conn: sqlite3.Connection):
         logging.info(
@@ -1211,17 +1198,22 @@ class PromptsDatabase:
     def _normalize_keyword(self, keyword: str) -> str:
         return re.sub(r"\s+", " ", keyword.strip().lower())
 
-    def _canonicalize_prompt_keywords(self, keywords_list: Any) -> List[str]:
-        """Validate and canonicalize a Prompt's requested keyword membership."""
+    def _canonicalize_prompt_keywords(
+        self, keywords_list: Any, *, retained: list[str] | None = None
+    ) -> List[str]:
+        """Normalize new user entries and keep existing dictionary spellings."""
         if not isinstance(keywords_list, list):
             raise InputError("keywords must be a list of strings.")
 
+        stored = set(retained or ())
         normalized_keywords = set()
         for keyword in keywords_list:
             if not isinstance(keyword, str):
                 raise InputError("keyword list members must be strings.")
             if keyword.strip():
-                normalized_keywords.add(self._normalize_keyword(keyword))
+                normalized_keywords.add(
+                    keyword if keyword in stored else self._normalize_keyword(keyword)
+                )
         return sorted(normalized_keywords)
 
     def _normalize_prompt_format(self, prompt_format: Optional[str]) -> str:
@@ -1344,6 +1336,12 @@ class PromptsDatabase:
             )
             if cursor.lastrowid is None:
                 raise DatabaseError("Failed to get change ID for sync event.")
+            changed = getattr(self._local, "changed_prompts", None)
+            if changed is not None:
+                if entity == "Prompts":
+                    changed.add(entity_uuid)
+                elif entity == "PromptKeywordLinks" and payload:
+                    changed.add(payload["prompt_uuid"])
             return int(cursor.lastrowid)
         except sqlite3.Error as e:
             logging.error(
@@ -1824,17 +1822,19 @@ class PromptsDatabase:
         prompt_id: int,
         update_data: Dict[str, Any],
         expected_version: Optional[int] = None,
+        *,
+        expected_keywords: list[str] | None = None,
+        preserve_stored_name: bool = False,
     ) -> Tuple[Optional[str], str]:
-        """
-        Updates an existing prompt identified by its ID.
-        Handles name changes and ensures the new name doesn't conflict with other existing prompts.
+        """Update one Prompt and its supplied keyword membership conditionally.
 
         Args:
             prompt_id: The ID of the prompt to update.
-            update_data: A dictionary containing fields to update (name, author, details, system_prompt, user_prompt).
-                         Keywords are handled separately by `update_keywords_for_prompt`.
+            update_data: Prompt fields and, when supplied, the replacement keyword list.
             expected_version: The version captured by the caller, when updating an
                 existing working copy. The comparison occurs in this transaction.
+            expected_keywords: Exact stored keyword spellings seen when opening the working copy.
+            preserve_stored_name: Keep a name read from a retained native snapshot verbatim.
 
         Returns:
             A tuple (updated_prompt_uuid, message_string).
@@ -1850,12 +1850,18 @@ class PromptsDatabase:
             not update_data["name"] or not update_data["name"].strip()
         ):
             raise InputError("Prompt name cannot be empty if provided for update.")
+        expected_version = self._normalize_expected_version(expected_version)
+        if expected_keywords is not None:
+            if not isinstance(expected_keywords, list) or any(
+                not isinstance(word, str) for word in expected_keywords
+            ):
+                raise InputError("expected_keywords must be a list of stored keyword strings.")
+            expected_keywords = sorted(expected_keywords)
         normalized_keywords = None
         if "keywords" in update_data:
             normalized_keywords = self._canonicalize_prompt_keywords(
-                update_data["keywords"]
+                update_data["keywords"], retained=expected_keywords
             )
-        expected_version = self._normalize_expected_version(expected_version)
         normalized_artifact_type = None
         if "artifact_type" in update_data:
             normalized_artifact_type = self._normalize_artifact_type(
@@ -1874,23 +1880,18 @@ class PromptsDatabase:
             # Racing saves wait for the lock, then fail the version check (TASK-38686).
             with self.transaction(immediate=True) as conn:
                 cursor = conn.cursor()
-                # Get current state of the prompt being updated
                 cursor.execute(
-                    "SELECT uuid, name, version, deleted FROM Prompts WHERE id = ?",
+                    "SELECT uuid, name, version FROM Prompts WHERE id = ?",
                     (prompt_id,),
                 )
                 existing_prompt_state = cursor.fetchone()
 
                 if not existing_prompt_state:
-                    return (
-                        None,
-                        f"Prompt with ID {prompt_id} not found.",
-                    )  # Or raise InputError("Prompt not found")
+                    return None, f"Prompt with ID {prompt_id} not found."
 
                 original_uuid = existing_prompt_state["uuid"]
                 original_name = existing_prompt_state["name"]
                 current_version = existing_prompt_state["version"]
-                is_deleted = existing_prompt_state["deleted"]
 
                 if expected_version is not None and expected_version != int(
                     current_version
@@ -1899,14 +1900,17 @@ class PromptsDatabase:
                         "Prompt changed after it was opened.", "Prompts", prompt_id
                     )
 
-                if is_deleted:  # Optional: decide if updating a soft-deleted prompt should undelete it.
-                    # For now, let's assume we are updating an active prompt or an explicitly fetched soft-deleted one.
-                    # If this method should also undelete, set 'deleted = 0' in the update.
-                    pass
+                if expected_keywords is not None and sorted(
+                    self.fetch_keywords_for_prompt(prompt_id)
+                ) != expected_keywords:
+                    raise ExpectedVersionConflictError(
+                        "Prompt keywords changed after it was opened.", "Prompts", prompt_id
+                    )
 
-                new_name = update_data.get("name", original_name).strip()
+                new_name = update_data.get("name", original_name)
+                if "name" in update_data and not preserve_stored_name:
+                    new_name = new_name.strip()
 
-                # If name is changing, check for conflict with *other* prompts
                 if new_name != original_name:
                     cursor.execute(
                         "SELECT id FROM Prompts WHERE name = ? AND id != ? AND deleted = 0",
@@ -1923,11 +1927,7 @@ class PromptsDatabase:
                 set_clauses = []
                 params = []
 
-                # Build SET clause dynamically
-                if (
-                    "name" in update_data
-                    and update_data["name"].strip() != original_name
-                ):  # Only if actually changing
+                if new_name != original_name:
                     set_clauses.append("name = ?")
                     params.append(new_name)
                 if "author" in update_data:
@@ -1962,9 +1962,6 @@ class PromptsDatabase:
                     ["last_modified = ?", "version = ?", "client_id = ?", "deleted = 0"]
                 )  # Ensure it's marked active
                 params.extend([current_time, new_version, client_id])
-
-                if not set_clauses:  # Nothing to update besides version/timestamp
-                    return original_uuid, "No changes detected to update."
 
                 sql_set_clause = ", ".join(set_clauses)
                 update_sql = (
@@ -2005,11 +2002,11 @@ class PromptsDatabase:
                     updated_payload.get("user_prompt"),
                 )
 
-                # Handle keywords if provided in update_data (assuming 'keywords' is a list of strings)
                 if normalized_keywords is not None:
-                    self.update_keywords_for_prompt(
-                        prompt_id, normalized_keywords
-                    )  # Call existing method
+                    if expected_keywords is None:
+                        self.update_keywords_for_prompt(prompt_id, normalized_keywords)
+                    else:
+                        prompt_replica_rows.replace_stored_keywords(self, prompt_id, normalized_keywords)
 
                 self._finalize_prompt_sync_snapshot(
                     conn,
@@ -2149,7 +2146,7 @@ class PromptsDatabase:
         ):
             raise DatabaseError("Prompt keyword recovery metadata is unavailable.")
         keywords = [row["keyword"] for row in rows]
-        if self._canonicalize_prompt_keywords(keywords) != keywords:
+        if not prompt_replica_rows.valid_stored_keywords(keywords):
             raise DatabaseError("Prompt keyword recovery metadata is unavailable.")
         for row in rows:
             self._require_canonical_uuid(
@@ -2190,8 +2187,8 @@ class PromptsDatabase:
         ):
             raise DatabaseError("Prompt tombstone recovery metadata is unavailable.")
 
-        keywords = self._canonicalize_prompt_keywords(payload["keywords"])
-        if payload["keywords"] != keywords:
+        keywords = payload["keywords"]
+        if not prompt_replica_rows.valid_stored_keywords(keywords):
             raise DatabaseError("Prompt tombstone recovery metadata is unavailable.")
         if conn.execute(
             "SELECT COUNT(*) FROM PromptKeywordLinks WHERE prompt_id = ?",
@@ -2211,6 +2208,7 @@ class PromptsDatabase:
             ).fetchone()
             if (
                 keyword_row is None
+                or keyword_row["keyword"] != keyword
                 or type(keyword_row["version"]) is not int
                 or not 1 <= keyword_row["version"] <= self._SQLITE_SIGNED_INTEGER_MAX
                 or int(keyword_row["deleted"]) not in (0, 1)
@@ -4005,37 +4003,23 @@ class PromptsDatabase:
                     "Retained snapshot is missing restorable Prompt fields."
                 )
 
-            current_keywords = sorted(
-                row["keyword"]
-                for row in conn.execute(
-                    """
-                    SELECT keyword
-                    FROM PromptKeywordsTable AS keyword_table
-                    JOIN PromptKeywordLinks AS link
-                      ON link.keyword_id = keyword_table.id
-                    WHERE link.prompt_id = ? AND keyword_table.deleted = 0
-                    """,
-                    (int(current_row["id"]),),
-                ).fetchall()
-            )
+            prompt_id = int(current_row["id"])
+            current_keywords = sorted(self.fetch_keywords_for_prompt(prompt_id))
             if keywords_captured:
-                desired_keywords = self._canonicalize_prompt_keywords(
-                    validated_snapshot.get("keywords")
-                )
+                desired_keywords = validated_snapshot.get("keywords")
+                if not prompt_replica_rows.valid_stored_keywords(desired_keywords):
+                    raise InputError("Invalid retained keyword membership.")
             else:
                 desired_keywords = current_keywords
 
-            candidate = dict(update_data)
-            candidate["keywords"] = desired_keywords
+            candidate = {field: update_data[field] for field in required_fields}
             desired_definition = self._serialize_prompt_definition(
                 validated_snapshot.get(
                     "durable_prompt_definition", candidate["prompt_definition"]
                 )
             )
             desired_values = {
-                "name": candidate["name"].strip()
-                if isinstance(candidate["name"], str)
-                else candidate["name"],
+                "name": candidate["name"],
                 "author": candidate["author"],
                 "details": candidate["details"],
                 "system_prompt": candidate["system_prompt"],
@@ -4066,10 +4050,16 @@ class PromptsDatabase:
                     "retained_current_keywords": not keywords_captured,
                 }
 
+            if desired_keywords != current_keywords:
+                if not prompt_replica_rows.keyword_spellings_available(conn, desired_keywords):
+                    raise InputError("The retained keyword spelling conflicts with the current dictionary.")
+                prompt_replica_rows.replace_stored_keywords(self, prompt_id, desired_keywords)
+            candidate["prompt_definition"] = desired_definition
             self.update_prompt_by_id(
-                int(current_row["id"]),
+                prompt_id,
                 candidate,
                 expected_version=current_version,
+                preserve_stored_name=True,
             )
             return {
                 "outcome": "restored",

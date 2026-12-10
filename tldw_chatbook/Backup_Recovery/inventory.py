@@ -160,7 +160,7 @@ def _sqlite_sidecars(declared, adapters):
     transient regardless of capture selection: each declared main path of such
     an owner is claimed, not just selected included stores. Sidecars without a
     registered schema-policy owner, and unsafe aliases, remain explicit
-    blocking items. Existing Reading List locks and Media transfer prefixes stay
+    blocking items. Existing library sync locks and Media transfer prefixes stay
     with their product owners so replacing a database preserves these paths.
     """
     sqlite_owners = {
@@ -178,16 +178,19 @@ def _sqlite_sidecars(declared, adapters):
         if item.owner == "db.media.primary" and stat.S_ISREG(main.st_mode):
             sidecars.extend(media_download_cache(main_path, logical_prefix))
         suffixes = ("-wal", "-shm")
-        if item.owner == "db.library_collections":
-            suffixes += (".reading-sync.lock",)
+        sync_suffix = {
+            "db.library_collections": ".reading-sync.lock", "db.prompts.primary": ".prompt-sync.lock",
+        }.get(item.owner)
+        if sync_suffix:
+            suffixes += (sync_suffix,)
         for suffix in suffixes:
             path = main_path.with_name(main_path.name + suffix)
-            reading_lock = suffix == ".reading-sync.lock"
+            sync_lock = suffix == sync_suffix
             safe = stat.S_ISREG(main.st_mode) and path not in declared_paths
             try:
                 info = os.stat(path, follow_symlinks=False)
             except FileNotFoundError:
-                if reading_lock:
+                if sync_lock:
                     continue
             else:
                 safe = (
@@ -195,13 +198,13 @@ def _sqlite_sidecars(declared, adapters):
                     and stat.S_ISREG(info.st_mode)
                     and info.st_uid == os.geteuid()
                     and info.st_nlink == 1
-                    and (not reading_lock or info.st_size == 0)
+                    and (not sync_lock or info.st_size == 0)
                 )
             claimed.add(path)
             sidecars.append(
                 StorageItem(
-                    item.owner if reading_lock else "sqlite.transient",
-                    logical_prefix + (":reading-sync.lock" if reading_lock else ":sqlite" + suffix),
+                    item.owner if sync_lock else "sqlite.transient",
+                    logical_prefix + (":" + suffix[1:] if sync_lock else ":sqlite" + suffix),
                     path,
                     "intentionally_excluded" if safe else "unsupported",
                     (logical_prefix,),

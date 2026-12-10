@@ -1,4 +1,4 @@
-"""Settings confirmation, conflict review and results for the Collections library."""
+"""Settings confirmation, conflict review and results for enrolled personal libraries."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from ...Widgets.confirmation_dialog import ConfirmationDialog
 
 
 @contextmanager
-def _worker_connections(screen, *, content=False):
+def _worker_connections(screen, *, content=False, prompts=False):
     from ..Screens.settings_screen import _workspace_worker_connection
     from ...DB.Library_Collections_DB import LibraryCollectionsDB
 
@@ -28,6 +28,13 @@ def _worker_connections(screen, *, content=False):
         stack.enter_context(_workspace_worker_connection(screen))
         if owns_connection:
             stack.callback(db.close)
+        if prompts:
+            from ...DB.Prompts_DB import PromptsDatabase
+
+            prompt_db = getattr(screen.app_instance, "prompts_db", None)
+            if (isinstance(prompt_db, PromptsDatabase) and not prompt_db.is_memory_db
+                    and getattr(prompt_db._local, "conn", None) is None):
+                stack.callback(prompt_db.close_connection)
         if content:
             from ...DB.ChaChaNotes_DB import CharactersRAGDB
             from ...DB.Client_Media_DB_v2 import MediaDatabase
@@ -47,8 +54,11 @@ def _worker_connections(screen, *, content=False):
 
 
 def _capture(screen, purpose="bookmarks"):
-    with _worker_connections(screen):
+    prompts = purpose in ("prompts", "prompts-review")
+    with _worker_connections(screen, prompts=prompts):
         control = screen.app_instance.reading_bookmark_sync
+        if prompts:
+            return control.capture_prompts(review=purpose == "prompts-review")
         if purpose in ("personal-collections", "personal-collections-review"):
             return control.capture_personal_collections(
                 review=purpose == "personal-collections-review"
@@ -63,7 +73,10 @@ def _capture(screen, purpose="bookmarks"):
 def _run(screen, action, decision=None):
     from ...Sync_Interop.reading_control import ReadingContentAction
 
-    with _worker_connections(screen, content=isinstance(action, ReadingContentAction)):
+    from ...Sync_Interop.prompt_contract import FEATURE as prompts_feature
+
+    prompts = getattr(getattr(action, "enrollment", None), "feature", None) == prompts_feature
+    with _worker_connections(screen, content=isinstance(action, ReadingContentAction), prompts=prompts):
         control = screen.app_instance.reading_bookmark_sync
         return asyncio.run(
             control.perform(action)
@@ -75,12 +88,13 @@ def _run(screen, action, decision=None):
 async def open_reading_dialog(screen, purpose="bookmarks"):
     """Take the account and library snapshot before showing the confirmation."""
     personal = purpose in ("personal-collections", "personal-collections-review")
-    subject = "personal collection" if personal else "Reading List"
+    prompts = purpose in ("prompts", "prompts-review")
+    subject = "prompt" if prompts else "personal collection" if personal else "Reading List"
     try:
-        if getattr(screen.app_instance, "collections_capture_repository", None) is None:
+        if not prompts and getattr(screen.app_instance, "collections_capture_repository", None) is None:
             screen.app_instance.ensure_collections_capture_services()
         action = await asyncio.to_thread(_capture, screen, purpose)
-        if purpose in ("review", "personal-collections-review"):
+        if purpose in ("review", "personal-collections-review", "prompts-review"):
             rows = await asyncio.to_thread(_run, screen, action)
             if screen.is_mounted:
                 await _review_dialog(screen, action, rows, subject=subject)
@@ -97,15 +111,23 @@ async def open_reading_dialog(screen, purpose="bookmarks"):
     if not screen.is_mounted:
         return
     content = purpose == "content"
-    enable = not action.selected if content or personal else action.selected is None
+    enable = not action.selected if content or personal or prompts else action.selected is None
     what = {
+        "prompts": "prompts and recipes",
         "personal-collections": "personal collections",
         "content": "Reading List content",
         "bookmarks": "Reading List bookmarks",
     }[purpose]
     label = f"Enable {what}" if enable else f"Sync {what}"
     home = escape(action.server)
-    if personal:
+    if prompts:
+        message = (
+            f"Share saved prompts and recipes with {home}, including their system and user text, "
+            "definitions, keywords and trash state? Transfer starts when you next choose Sync prompts and recipes."
+            if enable
+            else f"Exchange saved prompts and recipes with {home} now? You can compare independent edits in Review prompt changes."
+        )
+    elif personal:
         message = (
             f"Share collection names, descriptions and ordered member references with {home}? "
             "Transfer starts when you next choose Sync personal collections."
@@ -164,9 +186,12 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
             or row["id"]
         )
         reason = row["reason"].replace("_", " ")
+        kind = record.get("artifact_type") or record.get("kind") or {
+            "personal collection": "collection", "prompt": "prompt",
+        }.get(subject, "bookmark")
         options.append(
             (
-                f"{record.get('kind', 'collection' if subject == 'personal collection' else 'bookmark')} · {str(label)[:80]} · {reason}",
+                f"{kind} · {str(label)[:80]} · {reason}",
                 str(index),
             )
         )
@@ -183,11 +208,13 @@ async def _review_dialog(screen, action, rows, *, subject="Reading List"):
 
     missing = row["reason"] == "missing_from_home"
     home_detail = (
-        "This collection is missing from the home."
+        f"This {'prompt' if subject == 'prompt' else 'collection'} is missing from the home."
         if missing
         else shown(row.get("record"))
     )
     detail = f"Chatbook\n{shown(row.get('local'))}\n\nHome\n{home_detail}"
+    if not actionable and subject == "prompt":
+        detail += "\n\nResolve the named conflict in the Prompt Library, then sync again."
     choices = (
         (("Keep Chatbook version", "local"), ("Use home version", "home"))
         if actionable

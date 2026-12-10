@@ -45,7 +45,7 @@ class ReadingTransport:
             raise
 
 
-async def _apply_personal_collection(
+async def _apply_versioned_record(
     owner, transport, route, scope, obj, head, record, check
 ):
     """A restored home can advance down a different history before this device reconnects."""
@@ -177,6 +177,9 @@ async def exchange(
                 check_scope(readiness, scope)
                 if readiness.get("selected") is not True:
                     raise ValueError("Reading List selection has changed") from None
+                rejected = getattr(owner, "rejected", None)
+                if rejected is not None:
+                    rejected(request)
                 held_ids.add(obj)
                 result.held += 1
         after = local_ids[-1]
@@ -223,7 +226,7 @@ async def exchange(
             check()
             try:
                 if protocol is not None:
-                    status = await _apply_personal_collection(
+                    status = await _apply_versioned_record(
                         owner, transport, route, scope, obj, head, record, check
                     )
                 else:
@@ -247,7 +250,7 @@ async def exchange(
                 raise ValueError("Unknown Reading List apply result")
         if cursor is None:
             check()
-            if protocol is not None:
+            if protocol is not None and not result.home_local_only:
                 missing = owner.review_missing(scanned)
                 result.held += len(missing - held_ids)
             return result

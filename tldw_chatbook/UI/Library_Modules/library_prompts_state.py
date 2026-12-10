@@ -230,6 +230,8 @@ class LibraryPromptsState:
     # strip replaces the list toolbar row (the Notes Sort pattern).
     sort_choices_visible: bool = False
     detail: Mapping[str, Any] | None = None
+    # The visible detail can contain unsaved fields retained across mode switches.
+    persisted_detail: Mapping[str, Any] | None = field(default=None, repr=False)
     loaded_id: int | None = None
     detail_generation: int = 0
     detail_loading: bool = False

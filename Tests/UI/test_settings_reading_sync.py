@@ -97,6 +97,10 @@ async def test_settings_overview_button_cancel_and_confirm(request):
             ("descriptions", "ordered member references"),
             "Compare personal collection versions",
         ),
+        (
+            "capture_prompts", "#settings-prompts", "#settings-prompts-review",
+            "Enable prompts and recipes", ("system and user text", "keywords"), "Compare prompt versions",
+        ),
     ],
 )
 async def test_content_consent_and_review_are_separate_mounted_settings_actions(
