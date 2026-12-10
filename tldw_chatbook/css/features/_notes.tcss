@@ -79,3 +79,50 @@ App.-wide-viewport #file-notes-history-dialog {
     height: $ds-size-1;
     margin-top: $ds-space-1;
 }
+
+/* TASK-34000.30 N-36 / ADR-097: the Session Git diff dialog is a rarely
+   opened Library modal too, so its rules do NOT ride the boot parse either:
+   build_css.py splits every `file-notes-git-diff-*` block out of this module
+   into screen_modal_file_notes_git_diff.tcss, which SessionGitDiffDialog's
+   own CSS_PATH loads on first open. Its wide-tier rule (cap 170, the
+   conflict-compare dialog's sibling) splits with it: both modal owners
+   claim `-wide-viewport`, a shared token, so each tier rule follows the id
+   beside it. The screen is centered through its own id, as above. */
+#file-notes-git-diff-dialog-screen {
+    align: center middle;
+}
+
+#file-notes-git-diff-dialog {
+    width: $ds-size-110;
+    max-width: $ds-percent-95;
+    height: $ds-percent-90;
+    min-height: $ds-size-12;
+    max-height: $ds-percent-95;
+    border: round $primary;
+    background: $surface;
+    padding: $ds-space-1 $ds-space-2;
+}
+
+/* The wide tier (viewport >= 150 columns, components/_agentic_terminal.tcss). */
+App.-wide-viewport #file-notes-git-diff-dialog {
+  width: $ds-percent-85;
+  max-width: $ds-size-170;
+}
+
+#file-notes-git-diff-title {
+    height: auto;
+    text-style: bold;
+}
+
+#file-notes-git-diff-text {
+    height: 1fr;
+    min-height: $ds-size-4;
+    margin-top: $ds-space-1;
+}
+
+#file-notes-git-diff-close {
+    width: auto;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    margin-top: $ds-space-1;
+}

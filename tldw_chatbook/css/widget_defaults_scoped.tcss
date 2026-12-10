@@ -2809,39 +2809,6 @@ PortraitRadio #console-character-voice-status.voice-failed { color: $text-error;
 PortraitRadio #console-character-voice-meter { color: $primary; }
 PortraitRadio #console-character-voice-meter.voice-suppressed { visibility: hidden; }
 
-/* ===== WIDGET: SessionGitDiffDialog (Widgets/Library/library_file_notes_git_diff_dialog.py) ===== */
-
-
-
-SessionGitDiffDialog #file-notes-git-diff-dialog {
-    width: 110;
-    max-width: 95%;
-    height: 90%;
-    min-height: 12;
-    max-height: 95%;
-    border: round $primary;
-    background: $surface;
-    padding: 1 2;
-}
-
-SessionGitDiffDialog #file-notes-git-diff-title {
-    height: auto;
-    text-style: bold;
-}
-
-SessionGitDiffDialog #file-notes-git-diff-text {
-    height: 1fr;
-    min-height: 4;
-    margin-top: 1;
-}
-
-SessionGitDiffDialog #file-notes-git-diff-close {
-    width: auto;
-    height: 1;
-    min-height: 1;
-    margin-top: 1;
-}
-
 /* ===== WIDGET: LibraryMediaCanvas (Widgets/Library/library_media_canvas.py) ===== */
 
 

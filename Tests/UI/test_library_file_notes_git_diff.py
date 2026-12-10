@@ -307,6 +307,14 @@ async def test_view_diff_reads_a_dash_named_file_and_a_staged_file_from_real_git
             view = workspace.query_one("#file-notes-git-view-diff-selected", Button)
 
             dialog = await _open_diff(pilot, workspace)
+            # Guard (ADR-097): its rules are off the boot bundle, in the sheet
+            # its own CSS_PATH loads on first open; they still apply.
+            box = dialog.query_one("#file-notes-git-diff-dialog")
+            await _wait_until(
+                pilot,
+                lambda: (box.outer_size.width, box.region.x) == (110, 5),
+                f"the dialog is unstyled: {box.outer_size} at {box.region}",
+            )
             title = dialog.query_one("#file-notes-git-diff-title", Static)
             assert _text(title) == "Diff · -n.md"
             text = dialog.query_one("#file-notes-git-diff-text", TextArea)

@@ -81,6 +81,10 @@ from tldw_chatbook.Widgets.Console.console_reaction_picker_modal import (
 from tldw_chatbook.Widgets.Console.console_system_prompt_modal import (
     ConsoleSystemPromptModal,
 )
+from tldw_chatbook.Notes.file_notes_git_diff import SessionGitDiff
+from tldw_chatbook.Widgets.Library.library_file_notes_git_diff_dialog import (
+    SessionGitDiffDialog,
+)
 from tldw_chatbook.Widgets.Library.library_file_notes_workspace import (
     FileNotesHistoryDialog,
 )
@@ -124,6 +128,13 @@ WIDE_TIER_SPLITS = (
         "screen_modal_file_notes_history.tcss",
         "#file-notes-history-dialog",
     ),
+    # TASK-34000.30 N-36: the Session Git diff dialog's, through its
+    # CSS_PATH, so its 170-column tier costs no boot bytes (ADR-097).
+    (
+        "features/_notes.tcss",
+        "screen_modal_file_notes_git_diff.tcss",
+        "#file-notes-git-diff-dialog",
+    ),
     (
         "features/_workflows.tcss",
         "screen_feature_workflows.tcss",
@@ -131,10 +142,11 @@ WIDE_TIER_SPLITS = (
     ),
 )
 
-#: Source modules, then the built sheets they produce.
+#: Source modules, then the built sheets they produce. Each source once:
+#: features/_notes.tcss holds two modals' tier rules (TASK-34000.30 N-36).
 WIDE_TIER_SOURCES = (
     WIDE_TIER_SOURCE,
-    *(CSS_ROOT / source for source, _built, _anchor in WIDE_TIER_SPLITS),
+    *dict.fromkeys(CSS_ROOT / source for source, _built, _anchor in WIDE_TIER_SPLITS),
 )
 WIDE_TIER_BUILT = (
     WIDE_TIER_BUNDLE,
@@ -624,6 +636,12 @@ def _build_file_notes_history_modal(_app: object) -> FileNotesHistoryDialog:
     return FileNotesHistoryDialog("note.md", (), "note-restored.md", None, 0)  # type: ignore[arg-type]
 
 
+def _build_session_git_diff_modal(_app: object) -> SessionGitDiffDialog:
+    return SessionGitDiffDialog(
+        "note.md", (SessionGitDiff(False, "ready", text="-old\n+new\n"),)
+    )
+
+
 _WORKFLOW_REVISION = Revision(
     "fixture-workflow",
     "fixture-revision",
@@ -690,6 +708,8 @@ SPOT_REPRESENTATIVES: dict[str, tuple[int, tuple[int, int | None]]] = {
     "#file-notes-history-dialog": (150, (90, 95)),
     ".workflow-run-dialog": (170, (100, 90)),
     "WorkflowRunSetup .workflow-run-dialog": (170, (100, 90)),
+    # TASK-34000.30 N-36: base and tier both come from its own split sheet.
+    "#file-notes-git-diff-dialog": (170, (110, 95)),
 }
 SPOT_BUILDERS = {
     WIDE_TIER_CAPS[170]: _build_prompts_modal,
@@ -714,6 +734,7 @@ SPOT_BUILDERS = {
     "#file-notes-history-dialog": _build_file_notes_history_modal,
     ".workflow-run-dialog": _build_workflow_run_confirmation_modal,
     "WorkflowRunSetup .workflow-run-dialog": _build_workflow_run_setup_modal,
+    "#file-notes-git-diff-dialog": _build_session_git_diff_modal,
 }
 
 #: TASK-38641 / TASK-36522: every spot entry from the portrait dialogs on is

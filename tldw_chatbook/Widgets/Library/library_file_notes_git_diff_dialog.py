@@ -12,6 +12,7 @@ terminal-dangerous character a visible escape before it is painted.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 
 from textual import on
 from textual.app import ComposeResult
@@ -47,43 +48,15 @@ class SessionGitDiffDialog(SafeModalDismissMixin, ModalScreen[None]):
     BINDINGS = [("escape", "request_safe_cancel", "Close")]
     SAFE_MODAL_CONTENT = "#file-notes-git-diff-dialog"
 
-    # Rides the widget-defaults bundle (TASK-21115): no stylesheet source of
-    # its own at first open. The wide tier (cap 170) lives with its siblings
-    # in components/_agentic_terminal.tcss.
-    BUNDLED_CSS = """
-    SessionGitDiffDialog {
-        align: center middle;
-    }
-
-    #file-notes-git-diff-dialog {
-        width: 110;
-        max-width: 95%;
-        height: 90%;
-        min-height: 12;
-        max-height: 95%;
-        border: round $primary;
-        background: $surface;
-        padding: 1 2;
-    }
-
-    #file-notes-git-diff-title {
-        height: auto;
-        text-style: bold;
-    }
-
-    #file-notes-git-diff-text {
-        height: 1fr;
-        min-height: 4;
-        margin-top: 1;
-    }
-
-    #file-notes-git-diff-close {
-        width: auto;
-        height: 1;
-        min-height: 1;
-        margin-top: 1;
-    }
-    """
+    # ADR-097: no boot bytes. build_css.py splits this dialog's
+    # `file-notes-git-diff*` rules (wide tier, cap 170, included) out of
+    # features/_notes.tcss into the sheet this CSS_PATH loads on first open,
+    # as FileNotesHistoryDialog does (MODAL_OWNED_SPLIT_SHEETS).
+    CSS_PATH = str(
+        Path(__file__).resolve().parents[2]
+        / "css"
+        / "screen_modal_file_notes_git_diff.tcss"
+    )
 
     def __init__(self, label: str, diffs: Sequence[SessionGitDiff]) -> None:
         """Hold one row's display label and its bounded diffs.

@@ -1753,12 +1753,6 @@ LibraryEmergencyReturn {
     border: none;
 }
 
-/* ===== WIDGET: SessionGitDiffDialog (Widgets/Library/library_file_notes_git_diff_dialog.py) ===== */
-
-SessionGitDiffDialog {
-    align: center middle;
-}
-
 /* ===== WIDGET: LibraryNoteFolderNameDialog (Widgets/Library/library_note_folder_dialog.py) ===== */
 
 LibraryNoteFolderNameDialog { align: center middle; }

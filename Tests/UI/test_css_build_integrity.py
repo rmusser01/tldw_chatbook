@@ -883,6 +883,39 @@ def test_split_partition_is_lossless_and_ownership_is_conservative(request) -> N
 
 
 @private_profile_test
+def test_a_token_several_owners_claim_is_shared(request) -> None:
+    """TASK-34000.30 N-36: two modal owners of one module both claim the
+    ``-wide-viewport`` tier token, so each dialog's wide-tier rule leaves the
+    boot bundle with that dialog's sheet. A shared token decides nothing:
+    the block's other tokens name its owner. A block of shared tokens only,
+    or one naming both owners, stays in the bundle."""
+    spec = css_builder.ScreenOwnedSplit(
+        modules=("features/_synthetic.tcss",),
+        sheets={"alpha": "screen_modal_alpha.tcss", "beta": "screen_modal_beta.tcss"},
+        prefixes={
+            "alpha": ("alpha", "-wide-viewport"),
+            "beta": ("beta", "-wide-viewport"),
+        },
+        pinned=frozenset(),
+    )
+    css = (
+        "App.-wide-viewport #alpha-dialog { width: 85%; }\n"
+        "App.-wide-viewport #beta-dialog { width: 85%; }\n"
+        "App.-wide-viewport { color: red; }\n"
+        "App.-wide-viewport #alpha-x #beta-y { color: blue; }\n"
+    )
+    remainder, moved = css_builder.split_owned_module(css, spec)
+
+    assert "#alpha-dialog" in moved.get("alpha", "")
+    assert "#beta-dialog" in moved.get("beta", ""), (
+        f"beta's wide-tier rule stayed in the bundle: {remainder!r}"
+    )
+    assert "#beta-dialog" not in moved.get("alpha", "")
+    assert "App.-wide-viewport { color: red; }" in remainder
+    assert "#alpha-x #beta-y" in remainder
+
+
+@private_profile_test
 def test_split_demotes_moved_blocks_that_later_kept_blocks_tie_with(request) -> None:
     """Intra-module cascade-order safety, both directions.
 
