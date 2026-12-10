@@ -2100,6 +2100,110 @@ async def test_escape_in_a_work_field_lands_on_a_control_of_its_body(
         assert focused in screen.focus_chain
 
 
+async def test_escape_in_an_emptied_box_over_a_no_match_list_leaves_the_field(
+    mock_app_instance, volume_348, monkeypatch
+):
+    """Spec 4.5: rung 8 runs in the search box only while a search narrows
+    the list and nothing matches (owner decision D9). Emptying the box ends
+    the search at once, but the no-match block stays until the next read
+    lands; Escape in that window is rung 3 and leaves the box for the list,
+    with nothing to clear (TASK-33910.65: the no-match-and-no-search case,
+    a B3 review coverage wish). A long debounce holds the read back so the
+    window cannot close before the key under load. New with B3: dev's
+    Escape in the box only blurred it."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        item_list = screen.query_one(RoleplayItemList)
+        search = screen.query_one("#personas-library-search", Input)
+        search.focus()
+        await settle(pilot)
+        await _search_settled(pilot, screen, "zzqx")
+        assert screen._key_state().no_match_showing
+        monkeypatch.setattr(
+            personas_screen_module, "PERSONAS_SEARCH_DEBOUNCE_SECONDS", 600
+        )
+        search.value = ""
+        await wait_until(
+            pilot, lambda: screen.state.search_query == "", what="the emptied box"
+        )
+        await pilot.pause()
+        state = screen._key_state()
+        assert (state.search_active, state.no_match_showing) == (False, True)
+        assert screen._search_debounce_timer is not None  # the read is held
+        assert screen.focused is search
+        await pilot.press("escape")
+        await pilot.pause()
+        assert screen.focused is item_list, screen.focused
+        assert search.value == "" and screen.state.search_query == ""
+
+
+async def _fifteen_escapes_keep_the_screen(pilot, screen, start: str) -> None:
+    """Press Escape 15 times: the screen and the stack stay, and the ladder
+    ends on the active kind's chip (rung 10), where Escape does nothing."""
+    app = pilot.app
+    depth = len(app.screen_stack)
+    for step in range(15):
+        await pilot.press("escape")
+        assert len(app.screen_stack) == depth, (start, step)
+        assert app.screen is screen, (start, step, app.screen)
+    await settle(pilot)
+    assert screen.focused is screen.query_one("#personas-mode-characters"), (
+        start,
+        screen.focused,
+    )
+
+
+async def test_fifteen_escapes_from_an_open_transcript_never_leave_the_screen(
+    mock_app_instance, volume_348
+):
+    """AC#2 / I3 from a chat transcript (TASK-33910.65; the journeys file's
+    sweep starts elsewhere): focus in the open transcript, the first Escape
+    is rung 4, closing the transcript onto the chats list (a displayed
+    control); then rung 7 to the list and rung 10 to the kind chip, and
+    nothing after. Its preconditions are asserted, which
+    ``test_personas_workbench``'s transcript case leaves out. On dev Escape
+    in the transcript went back too, and from the chats list did nothing."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _open_isolde_transcript(pilot, screen, volume_348)
+        transcript = screen.query_one("#personas-conversation-transcript-view")
+        scroll = screen.query_one("#personas-transcript-scroll")
+        assert transcript.display and scroll in screen.focus_chain
+        screen.set_focus(scroll)
+        await pilot.pause()
+        assert screen.focused is scroll
+        await pilot.press("escape")
+        conversations = screen.query_one("#personas-conversations-list")
+        await wait_until(pilot, lambda: not transcript.display, what="rung 4")
+        await settle(pilot)
+        assert screen.focused is conversations, screen.focused
+        assert conversations in screen.focus_chain
+        await _fifteen_escapes_keep_the_screen(pilot, screen, "transcript")
+        assert not transcript.display
+
+
+async def test_fifteen_escapes_at_60_columns_never_leave_the_screen(
+    mock_app_instance, volume_348
+):
+    """AC#2 / I3 in the one-pane layout (TASK-33910.65): at 60x24 arrival is
+    on the work stage, and 15 Escapes go to the list (rung 7 shows the items
+    stage first), then to the kind chip, and nothing after, never leaving
+    the screen. On dev Escape on a work-pane button did nothing."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(60, 24), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        pane = screen.query_one("#personas-library-pane")
+        assert not pane.display and screen.query_one("#personas-work-area").display
+        assert screen.focused is not None and pane not in screen.focused.ancestors
+        await _fifteen_escapes_keep_the_screen(pilot, screen, "60x24")
+        assert pane.display
+
+
 # ---- Frame slice B3: the footer follows focus (spec 4.8; AC#3, the slice gates) ----
 
 
