@@ -838,6 +838,7 @@ class LibraryShellServices(Protocol):
     ) -> None: ...
     def library_adaptive_reader_allocation_is_current(self, reader: Widget) -> bool: ...
     def library_entry_route_key(self) -> tuple[object, ...]: ...
+    def library_focus_is_held(self) -> bool: ...
     def library_open_choice_strip(self) -> tuple[str, str, str] | None: ...
     def library_source_total(self, source_type: str) -> int | None: ...
     async def open_library_export_canvas(self, scope: ExportScope) -> None: ...
@@ -1456,6 +1457,10 @@ class LibraryMediaController:
     @property
     def _library_entry_route_key(self) -> Any:
         return self._screen.library_entry_route_key
+
+    @property
+    def _library_focus_is_held(self) -> Any:
+        return self._screen.library_focus_is_held
 
     @property
     def _library_open_choice_strip(self) -> Any:
@@ -7589,6 +7594,7 @@ class LibraryMediaController:
             else None
         )
         focused_media_id = None
+        restores_focused_control = False
         if (
             not exact_pending_return
             and pending_entry_focus_generation is None
@@ -7605,6 +7611,7 @@ class LibraryMediaController:
         ):
             focus_identity = f"#{focused_id}"
             focused_media_id = getattr(focused, "media_id", None)
+            restores_focused_control = True
         if exact_pending_return:
             exact_generation = self._library_list_entry_focus_generation
 
@@ -7644,15 +7651,29 @@ class LibraryMediaController:
         elif focus_identity == "#library-media-row-0":
 
             def focus_first_row_or_arm_entry() -> None:
-                self._focus_library_control(focus_identity)
-                focused = self.focused
-                if (
-                    self.is_attached and not controller.loading
-                    and not self._library_pending_list_entry_focus
+                # TASK-43528: the request was made by a rail press or a
+                # deep-link Back and waited for this page. The user's own
+                # key, click or wheel since then withdrew it, as it ends the
+                # list entry: focus held on a live control stays there. Read
+                # here, after the repaint, so an input that arrives while
+                # the canvas repaints still counts. With nothing focused, or
+                # a pane grip nobody chose, there is no move to override.
+                # Not when this restores a first row that held focus: the
+                # repaint removed that row and Textual's reset moved focus,
+                # so what holds it now is not the user's choice.
+                on_media_list = (
+                    self.is_attached and self._media_state.view == "list"
                     and self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
-                    and self._media_state.view == "list"
-                    and not self.query(".library-media-row")
-                    and (focused is None or not focused.is_attached)
+                )
+                if not restores_focused_control and (
+                    not on_media_list
+                    or (not self._media_state.first_row_landing_owed and self._library_focus_is_held())
+                ):
+                    return
+                self._focus_library_control(focus_identity)
+                if (
+                    on_media_list and not controller.loading and not self._library_pending_list_entry_focus
+                    and not self.query(".library-media-row") and not self._library_focus_is_held()
                 ):
                     # TASK-43527: a settled page with no row has no row 0 to
                     # focus. When nothing holds focus (the entry gave up on a
@@ -7685,7 +7706,15 @@ class LibraryMediaController:
         viewer = self._mounted_library_media_viewer()
         if viewer is not None:
             viewer.sync_list_failed(self._library_media_list_unselectable())
-        synced_media_canvas = _sync_library_canvas(self, "media", then=then)
+        # TASK-45086: the armed entry's re-request does nothing once the
+        # entry is disarmed, so it joins a follow-up already queued (a page
+        # result's first-row restore) and never takes its place.
+        synced_media_canvas = _sync_library_canvas(
+            self,
+            "media",
+            then=then,
+            then_composes=pending_entry_focus_generation is not None,
+        )
         if not synced_media_canvas and pending_entry_focus_generation is not None:
             # Projection-suppressed and failed targeted syncs do not run the
             # queued callback (the media-trash path below releases the same
@@ -7706,6 +7735,11 @@ class LibraryMediaController:
         *,
         focus_identity: str | None,
     ) -> Any | None:
+        # TASK-43528: a first-row request waits on its page. It is owed until
+        # the user's own input withdraws it; a newer request replaces it.
+        self._media_state.first_row_landing_owed = (
+            focus_identity == "#library-media-row-0"
+        )
         return self._library_media_browse_controller.request(
             scope, focus_identity=focus_identity
         )

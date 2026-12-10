@@ -637,26 +637,40 @@ async def test_down_from_an_empty_box_over_an_empty_tree_leaves_focus_in_the_box
     [
         ("action_focus_next", None),
         ("action_focus_previous", None),
+        ("action_focus_previous_workbench_pane", None),
         ("on_mouse_scroll_down", SimpleNamespace(widget=None)),
         ("on_mouse_scroll_up", SimpleNamespace(widget=None)),
     ],
 )
-async def test_input_on_key_never_sees_withdraws_a_pending_down(site, event) -> None:
-    """R2-2 (screen-level): the note fields' PRIORITY Tab/Shift+Tab reach the
-    screen's focus actions without passing ``on_key``, and the wheel has its
-    own handlers -- each withdraws a pending Down's move to the first row,
-    and (PR #3259 CI fix round 1) Back's pending hand-off to its row."""
+async def test_input_on_key_never_sees_withdraws_a_pending_down(
+    site, event, monkeypatch
+) -> None:
+    """R2-2 (screen-level): the note fields' PRIORITY Tab/Shift+Tab and Shift+F6
+    reach the screen's focus actions without passing ``on_key``, and the wheel
+    has its own handlers -- each withdraws a pending Down's move to the first
+    row, Back's pending hand-off to its row, Media's first-row request, and any
+    armed list-entry focus retry."""
+    import tldw_chatbook.UI.Screens.library_screen as library_screen_module
+
+    monkeypatch.setattr(
+        library_screen_module, "focus_relative_workbench_pane", lambda *_a, **_kw: None
+    )
     screen = SimpleNamespace(
         _library_notes_filter_row_handoff=("thes", True),
+        _media_state=SimpleNamespace(first_row_landing_owed=True),
         _notes_state=SimpleNamespace(
             pending_focus_identity=object(),
             pending_focus_waits_for_snapshot=True,
             pending_focus_generation=7,
         ),
-        _library_pending_list_entry_focus=False,
+        _library_pending_list_entry_focus=True,
         _mark_library_notes_user_interaction=lambda: None,
         _advance_library_ordinary_emergency_user_interaction=lambda _w: None,
         _move_library_screen_focus=lambda _d: None,
+        _library_workbench_focus_targets=lambda: (),
+    )
+    screen._disarm_library_list_entry_focus = lambda: setattr(
+        screen, "_library_pending_list_entry_focus", False
     )
     screen._withdraw_library_notes_pending_focus_handoffs = partial(
         LibraryScreen._withdraw_library_notes_pending_focus_handoffs, screen
@@ -667,3 +681,5 @@ async def test_input_on_key_never_sees_withdraws_a_pending_down(site, event) -> 
     assert screen._notes_state.pending_focus_identity is None
     assert screen._notes_state.pending_focus_waits_for_snapshot is False
     assert screen._notes_state.pending_focus_generation is None
+    assert screen._media_state.first_row_landing_owed is False
+    assert screen._library_pending_list_entry_focus is False

@@ -116,7 +116,12 @@ _BUDGETS: dict[str, int] = {
     # own +16; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 1314 -> 1330 (polish-1b's
     # own +16; same owner decision: expand limits, don't contort code).
-    "tldw_chatbook/UI/Library_Modules/canvas_sync.py": 1330,
+    # 2026-12-04, TASK-45086 (owner rule: raise by the change's own lines):
+    # `_sync_library_canvas` takes `then_composes`, so a follow-up that may
+    # have nothing left to do joins a queued one instead of replacing it.
+    # +8 (one parameter, four docstring lines, three comment lines): the
+    # file measures 1324 -> 1332 and the row moves 1330 -> 1338.
+    "tldw_chatbook/UI/Library_Modules/canvas_sync.py": 1338,
     "tldw_chatbook/Notes/notes_sync_startup.py": 34,
     "tldw_chatbook/UI/Console_Modules/session_prompt_seed.py": 109,
     "tldw_chatbook/Widgets/Console/console_selection_geometry.py": 52,
