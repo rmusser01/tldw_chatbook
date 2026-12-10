@@ -888,6 +888,7 @@ EXPECTED_ACTION_IDS_BY_CAPABILITY = {
         sync.v2.dry_run.server
         sync.v2.keys.retrieve.server
         sync.v2.keys.store.server
+        sync.v2.profile.bootstrap.server
         sync.v2.push.server
         sync.v2.restore.pull.server
         sync.v2.restore_manifest.observe.server
@@ -1893,6 +1894,7 @@ def test_policy_engine_denies_unknown_action_ids_without_raising():
         "sync.v2.dry_run.server",
         "sync.v2.keys.retrieve.server",
         "sync.v2.keys.store.server",
+        "sync.v2.profile.bootstrap.server",
         "sync.v2.push.server",
         "sync.v2.restore.pull.server",
         "sync.v2.restore_manifest.observe.server",
