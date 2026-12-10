@@ -26,6 +26,7 @@ Tests/Backup_Recovery/test_config_companion_missing_record_evidence.py pins the 
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
+(Written after the work; the steps it followed.)
 1. Confirm the failures are only the sha256 pin (all six fail at the same assertion).
 2. Read c99e271b77's diff of bootstrap.py and check that _records is not in it.
 3. Re-pin, with a comment naming the commit and what moved, and let the test's own code-object comparison of _records confirm the body is unchanged.

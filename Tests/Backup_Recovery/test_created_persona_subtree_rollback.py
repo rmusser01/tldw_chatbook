@@ -608,7 +608,9 @@ def test_native_persona_retirement_keeps_ancestor_exclusion(
 # The created-source profile also holds every single-file owner of
 # later_rollback._CREATED_FILE_OWNERS besides the persona store: created-target
 # has none, so the restore creates each, and nested-target holds its own copy
-# of each, which the rollback must bring back (TASK-41521).
+# of each, which the rollback must bring back (TASK-41521). Every profile
+# write_single_files fills also holds the empty audio history lock the app's
+# speech-history edits leave (TASK-45610); capture excludes it.
 #   recreated-target  as created-target, but one created file is replaced
 #                   after the restore (same bytes, new inode): the later
 #                   rollback refuses to retire it (TASK-41521 review)
@@ -809,6 +811,7 @@ try:
         assert not (root/'actor_packs').exists() and not (root/'visual_identities').exists()
         assert not store.exists()
         assert set(read_single_files(root).values())=={None},read_single_files(root)
+        assert not audio_lock(root).exists()
         operation=restore(service,shared/'created.tldw-backup.zip')
         incoming=json.loads((shared/'created-trees.json').read_text())
         assert incoming and trees(root)==incoming,'restore did not create both trees'
@@ -825,6 +828,7 @@ try:
         assert not store.exists(),'rollback kept the created persona store'
         kept={owner for owner,text in read_single_files(root).items() if text is not None}
         assert not kept,'rollback kept created single files: '+repr(sorted(kept))
+        assert audio_lock(root).is_file(),'rollback retired the lock it did not create'
     elif route=='recreated-target':
         root=Path(produce('populate')['root'])
         operation=restore(service,shared/'created.tldw-backup.zip')
