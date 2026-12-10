@@ -10,8 +10,8 @@ spec = importlib.util.spec_from_file_location("merged_live_launcher", original)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 module.ROOTS = {
-    "baseline": (Path(os.environ["FIRSTSEND_SOURCE"]), "dd2ef076d9492add70a9334fe8eefc19985dda39"),
-    "candidate": (Path(os.environ["FIRSTSEND_SOURCE"]), "dd2ef076d9492add70a9334fe8eefc19985dda39"),
+    "baseline": (Path(os.environ["FIRSTSEND_SOURCE"]), "2fc70869d4672c2f14384a0e037c991d0edef374"),
+    "candidate": (Path(os.environ["FIRSTSEND_SOURCE"]), "2fc70869d4672c2f14384a0e037c991d0edef374"),
 }
 module.__file__ = __file__
 original_app = module.app
