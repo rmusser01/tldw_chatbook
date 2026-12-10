@@ -10,10 +10,11 @@ from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 from markdown_it import MarkdownIt
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import ValidationError
 
 from .models import (
     MAX_EFFECTIVE_RULES,
+    MAX_JUDGE_INPUT_BYTES,
     MAX_HELPER_OUTPUT_TOKENS,
     MAX_HELPER_SECONDS,
     RuleAssessment,
@@ -30,42 +31,10 @@ if TYPE_CHECKING:
         ConsoleProviderResolution,
     )
 
+    from ._judge_reply import _JudgeCheck
     from .resources import RuleHelperLease
 
-MAX_JUDGE_INPUT_BYTES = 64 * 1024
 MAX_JUDGE_RESULT_BYTES = 64 * 1024
-
-
-class _ClosedJudgeModel(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, strict=True, hide_input_in_errors=True
-    )
-
-
-class _JudgeReference(_ClosedJudgeModel):
-    ref: str = Field(min_length=1, max_length=256)
-    excerpt: str = Field(max_length=MAX_JUDGE_INPUT_BYTES)
-
-
-class _JudgeCheck(_ClosedJudgeModel):
-    case_id: str = Field(min_length=1, max_length=256)
-    rule_id: str = Field(min_length=1, max_length=256)
-    revision: int = Field(gt=0)
-    applicability: Literal["applicable", "inapplicable", "unknown"]
-    verdict: Literal["pass", "violation", "couldnt_verify"] | None
-    basis: Literal["response", "execution_current", "execution_history"]
-    reason: str = Field(max_length=512)
-    references: list[_JudgeReference] = Field(max_length=16)
-
-    @model_validator(mode="after")
-    def coherent_verdict(self):
-        if (self.applicability == "applicable") != (self.verdict is not None):
-            raise ValueError("incoherent_judge_verdict")
-        return self
-
-
-class _JudgeBatch(_ClosedJudgeModel):
-    checks: list[_JudgeCheck] = Field(max_length=64)
 
 
 def _unique_keys(pairs):
@@ -266,6 +235,8 @@ class ResponseRuleEvaluator:
             if len(result.text.encode("utf-8")) > MAX_JUDGE_RESULT_BYTES:
                 return unavailable("judge_result_unavailable")
             document = json.loads(result.text, object_pairs_hook=_unique_keys)
+            from ._judge_reply import _JudgeBatch
+
             batch = _JudgeBatch.model_validate(document)
             expected = {
                 (case_id, rule.rule_id, rule.revision)
