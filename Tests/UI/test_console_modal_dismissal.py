@@ -172,6 +172,7 @@ from tldw_chatbook.Widgets.Console.console_rewind_modal import (
     ConsoleRewindModal,
 )
 from tldw_chatbook.Widgets.Console.console_run_log_modal import ConsoleRunLogModal
+from tldw_chatbook.Widgets.Console.console_skill_cost_modal import ConsoleSkillCostModal
 from tldw_chatbook.Widgets.Console.console_save_as_modal import ConsoleSaveAsModal
 from tldw_chatbook.Widgets.Console.console_save_markdown_modal import (
     ConsoleSaveMarkdownModal,
@@ -204,6 +205,9 @@ from tldw_chatbook.Widgets.Console.console_system_prompt_modal import (
 )
 from tldw_chatbook.Widgets.Console.console_terminal_session_modal import (
     ConsoleTerminalSessionModal,
+)
+from tldw_chatbook.Widgets.Console.console_tool_details_modal import (
+    ConsoleToolDetailsModal,
 )
 from tldw_chatbook.Widgets.Console.console_video_capacity_modal import (
     ConsoleVideoCapacityModal,
@@ -649,6 +653,16 @@ TASK2_MODAL_CONTRACTS = (
         "#console-run-log-modal",
         None,
         "Console run log action",
+        None,
+        "none",
+        _RESTORE_OPENER,
+    ),
+    _Task2ModalContract(
+        ConsoleSkillCostModal,
+        lambda: ConsoleSkillCostModal("Current Console session"),
+        "#console-skill-cost-modal",
+        None,
+        "Console skill cost command",
         None,
         "none",
         _RESTORE_OPENER,
@@ -1188,6 +1202,7 @@ _ROOT_INVENTORY_ONLY_MODAL_TYPES = (
     ConsolePromptDraftSaveDialog,
     ConsoleSaveMarkdownModal,
     ConsoleTerminalSessionModal,
+    ConsoleToolDetailsModal,
     ResponseRulesModal,
     WorkspaceArchiveReceiptModal,
     ConsoleWorkflowSetup,
@@ -1700,7 +1715,9 @@ def test_console_modal_inventory_matches_runtime_ast_and_transitive_launches() -
     # TASK-39147 adds the three safe-dismissal workflow dialogs.
     # TASK-41307 adds the held tool slots list (TASK-41730 names it).
     # TASK-33620.8.3 adds the citation-records question: 81 -> 82.
-    assert len(reachable_modal_types) == 82
+    # TASK-38931 adds ConsoleSkillCostModal: 82 -> 83.
+    # ADR-375 adds ConsoleToolDetailsModal: 83 -> 84.
+    assert len(reachable_modal_types) == 84
     all_contract_types = (
         console_contract_types
         | {contract.modal_type for contract in TASK4_MODAL_CONTRACTS}
@@ -1846,7 +1863,7 @@ class _SyntheticDeclaredOwner:
 
 
 def test_task2_modal_contract_table_is_complete_and_adopted() -> None:
-    assert len(TASK2_MODAL_CONTRACTS) == 17
+    assert len(TASK2_MODAL_CONTRACTS) == 18
     assert {contract.modal_type.__name__ for contract in TASK2_MODAL_CONTRACTS} == {
         "ConsoleHeldToolSlotsModal",
         "ConsoleWorkspaceFilesModal",
@@ -1862,6 +1879,7 @@ def test_task2_modal_contract_table_is_complete_and_adopted() -> None:
         "ConsolePromptQueueModal",
         "ConsoleReviewNotesModal",
         "ConsoleRunLogModal",
+        "ConsoleSkillCostModal",
         "ConsoleScopePickerModal",
         "ConsoleSideChatModal",
         "ConsoleStylePickerModal",

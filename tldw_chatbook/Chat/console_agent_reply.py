@@ -639,6 +639,8 @@ async def _run_agent_reply(
             host.ConsoleTurnPreparationState.DISPATCH_STARTED,
         ):
             raise RuntimeError("Prepared turn changed before provider dispatch.")
+        if stream_signals is not None and stream_signals.skill_use_observer is not None:
+            stream_signals.skill_use_observer()
         if generation_token is None:
             generation_token = self.store.begin_generation_attempt(
                 assistant_message_id,

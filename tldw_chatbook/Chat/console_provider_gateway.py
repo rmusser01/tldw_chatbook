@@ -99,6 +99,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceProvenance,
     request_route_provenance,
     stream_fallback_route_provenance,
+    validate_request_trace_binding as _validate_request_trace_binding,
 )
 from tldw_chatbook.Chat.console_trace_final_values import (
     ProviderOverlayProvenance,
@@ -526,56 +527,6 @@ class _ProviderAdapterAdmission:
             self._consumed = True
 
 
-def _validate_request_trace_binding(
-    request: PreparedConsoleRequest | PreparedProviderRequest,
-    *,
-    route: ConsoleRequestRoute | None,
-    route_actor_id: str | None,
-    route_chain_id: str | None,
-    capture_mode: ConsoleTraceCaptureMode,
-) -> None:
-    """Fail closed unless preparation provenance matches this dispatch."""
-
-    if type(capture_mode) is not ConsoleTraceCaptureMode:
-        raise TypeError("capture_mode must be ConsoleTraceCaptureMode")
-    provenance = request.provenance
-    if capture_mode is ConsoleTraceCaptureMode.CAPTURE_OFF:
-        if provenance is not None:
-            raise TraceProvenanceAlignmentError(
-                "Capture Off cannot dispatch a capture-on prepared request"
-            )
-        return
-    if provenance is None:
-        raise TraceProvenanceAlignmentError(
-            "Capture On requires prepared request provenance"
-        )
-    route_descriptor = (
-        request_route_provenance(
-            route,
-            actor_id=route_actor_id,
-            chain_id=route_chain_id,
-        )
-        if route is not None
-        else None
-    )
-    route_descriptors = tuple(
-        item
-        for item in provenance.metadata
-        if type(item) is RequestRouteTraceProvenance
-    )
-    if (
-        route_descriptor is None
-        or len(route_descriptors) != 1
-        # A child's turn is checked by the adapter; an action is checked by
-        # the trace runtime that plans it (TASK-42560).
-        or replace(route_descriptors[0], parent_revision_id=None, action=None)
-        != route_descriptor
-    ):
-        raise TraceProvenanceAlignmentError(
-            "capture-on request route provenance is missing or mismatched"
-        )
-
-
 def _thinking_stream_capability(
     execution_key: str,
     *,
@@ -786,6 +737,10 @@ class ConsoleProviderStreamSignals:
     # The agent bridge's primary calls pass it to the gateway until one runs
     # it: a Retry response's move to dispatch_started (TASK-33621.209).
     before_provider_dispatch: Callable[[], Awaitable[None]] | None = field(
+        default=None, repr=False, kw_only=True
+    )
+    # Manual $skill usage observer invoked once dispatch actually starts (TASK-38931).
+    skill_use_observer: Callable[[], None] | None = field(
         default=None, repr=False, kw_only=True
     )
     # Usage for the provider call currently in flight. Key-merged, because a
@@ -6019,6 +5974,7 @@ class ConsoleProviderGateway:
         provisional_trace_attempt: ProvisionalTraceAttempt | None = None,
         before_provider_dispatch: Callable[[], Awaitable[None]] | None = None,
         emission_observer: Callable[[bool], None] | None = None,
+        prepared_observer: Callable[[PreparedProviderRequest], None] | None = None,
     ) -> AsyncIterator[ProviderStreamItem]:
         """Dispatch streaming for a resolved Console provider.
 
@@ -6187,6 +6143,11 @@ class ConsoleProviderGateway:
                     else None
                 ),
             )
+            if prepared_observer is not None:
+                try:
+                    prepared_observer(prepared)
+                except Exception:  # noqa: BLE001 - observation must not affect dispatch
+                    pass
             capture_off_admission: _ProviderAdapterAdmission | None = None
             resuming_stream_fallback = False
             if capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON:

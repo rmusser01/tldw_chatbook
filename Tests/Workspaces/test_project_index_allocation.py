@@ -11,6 +11,7 @@ import pytest
 
 from Tests.private_profile import private_profile_test
 
+from tldw_chatbook.DB import project_index_allocation as allocation
 from tldw_chatbook.DB.project_index_allocation import (
     admit_connection,
     allocation_gate,
@@ -442,7 +443,6 @@ async def test_pending_read_handoff_precedes_writer_reacquisition(
     """A real waiting status read gets a native gate window between writer units."""
     from contextlib import contextmanager
     from types import SimpleNamespace
-    import importlib
 
     from Tests.Workspaces.test_project_index_service import Rig
     from tldw_chatbook.DB.Workspace_Project_Index_DB import index_store_path
@@ -460,8 +460,7 @@ async def test_pending_read_handoff_precedes_writer_reacquisition(
     order = []
     errors = []
     result = []
-    module = importlib.import_module("tldw_chatbook.DB.Workspace_Project_Index_DB")
-    original_gate = module.allocation_gate
+    original_gate = allocation.allocation_gate
 
     @contextmanager
     def observed_gate(*args, **kwargs):
@@ -478,7 +477,7 @@ async def test_pending_read_handoff_precedes_writer_reacquisition(
                 missed.set()
             raise
 
-    monkeypatch.setattr(module, "allocation_gate", observed_gate)
+    monkeypatch.setattr(allocation, "allocation_gate", observed_gate)
 
     def writer():
         try:
@@ -629,13 +628,13 @@ def test_group_semantic_peer_qualifies_keyword_target_before_native_open(
     first.close_native()
     second = module.WorkspaceProjectIndexDB(namespace(first.db_path.parent.parent, "b"))
     observed = []
-    original = module.admit_connection
+    original = allocation.admit_connection
 
     def recorded(conn, path, group, **kwargs):
         observed.append(path)
         return original(conn, path, group, **kwargs)
 
-    monkeypatch.setattr(module, "admit_connection", recorded)
+    monkeypatch.setattr(allocation, "admit_connection", recorded)
     try:
         with second.transaction() as conn:
             conn.execute("CREATE TABLE peer_keyword(value TEXT)")
@@ -653,7 +652,7 @@ def test_pure_keyword_group_uses_keyword_allowance(tmp_path, monkeypatch):
     first.close_native()
     second = module.WorkspaceProjectIndexDB(namespace(group, "b"))
     monkeypatch.setattr(
-        module,
+        allocation,
         "admit_connection",
         lambda *args, **kwargs: pytest.fail("pure keyword must not qualify source"),
     )
@@ -752,7 +751,7 @@ def test_retained_generation_after_revoke_qualifies_peer_and_closes_probes(
     first.close_native()
     observed = []
     opened = []
-    original_admit = module.admit_connection
+    original_admit = allocation.admit_connection
     original_connect = module.connect_private_sqlite
 
     def recorded_admit(conn, path, group, **kwargs):
@@ -765,7 +764,7 @@ def test_retained_generation_after_revoke_qualifies_peer_and_closes_probes(
             opened.append(conn)
         return conn
 
-    monkeypatch.setattr(module, "admit_connection", recorded_admit)
+    monkeypatch.setattr(allocation, "admit_connection", recorded_admit)
     monkeypatch.setattr(module, "connect_private_sqlite", recorded_connect)
     second = module.WorkspaceProjectIndexDB(namespace(first.db_path.parent.parent, "b"))
     try:
@@ -912,7 +911,7 @@ def test_disabled_settings_without_generations_keep_keyword_allowance(
     )
     first.close_native()
     monkeypatch.setattr(
-        module,
+        allocation,
         "admit_connection",
         lambda *args, **kwargs: pytest.fail("disabled metadata is keyword-only"),
     )

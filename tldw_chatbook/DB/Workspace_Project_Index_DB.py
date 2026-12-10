@@ -19,20 +19,6 @@ from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
 from tldw_chatbook.DB.store_kernel import SQLiteStoreKernel
 from tldw_chatbook.Utils.path_validation import fold_path_part
 from tldw_chatbook.Utils.timestamps import utc_now_iso
-from tldw_chatbook.DB.project_index_allocation import (
-    admit_connection,
-    admit_keyword_connection,
-    allocation_gate,
-    allocation_store,
-    assert_store_unoccupied,
-    existing_namespace_paths,
-    legacy_namespace_paths,
-    retain_uncertain,
-    verify_legacy_pre_open,
-    verify_legacy_settlement,
-    verify_pre_open,
-    verify_settlement,
-)
 from tldw_chatbook.Workspaces.project_index.models import (
     MAX_CACHE_BYTES,
     MAX_ENTRIES,
@@ -421,6 +407,13 @@ class WorkspaceProjectIndexDB(SQLiteStoreKernel):
     @staticmethod
     def _probe_peer(peer: Path, group: Path, *, gated: bool) -> tuple[int, bool]:
         """Read one existing catalog and prove native close before the next peer."""
+        from tldw_chatbook.DB.project_index_allocation import (
+            verify_legacy_pre_open,
+            verify_legacy_settlement,
+            verify_pre_open,
+            verify_settlement,
+        )
+
         (verify_pre_open if gated else verify_legacy_pre_open)(peer, group)
         conn = None
         try:
@@ -480,6 +473,8 @@ class WorkspaceProjectIndexDB(SQLiteStoreKernel):
     @classmethod
     def _refuse_v4_without_control(cls, group: Path) -> None:
         """Do not create a missing gate over an already-v4 group."""
+        from tldw_chatbook.DB.project_index_allocation import legacy_namespace_paths
+
         if group in _UNCERTAIN_PEER_CONNECTIONS:
             raise ProjectIndexRetirementUnproven("index_peer_retirement_unproven")
         for peer in legacy_namespace_paths(group):
@@ -489,6 +484,8 @@ class WorkspaceProjectIndexDB(SQLiteStoreKernel):
 
     def _group_has_semantics(self, group: Path) -> bool:
         """Inspect closed peers serially before this unit opens its target."""
+        from tldw_chatbook.DB.project_index_allocation import existing_namespace_paths
+
         qualified = False
         for peer in existing_namespace_paths(group):
             _, semantic = self._probe_peer(peer, group, gated=True)
@@ -505,6 +502,17 @@ class WorkspaceProjectIndexDB(SQLiteStoreKernel):
             # Historical standalone keyword fixtures have no binding owner.
             yield
             return
+        from tldw_chatbook.DB.project_index_allocation import (
+            allocation_gate,
+            allocation_store,
+            assert_store_unoccupied,
+            retain_uncertain,
+            verify_legacy_pre_open,
+            verify_legacy_settlement,
+            verify_pre_open,
+            verify_settlement,
+        )
+
         depth = getattr(self._thread_local, "allocation_depth", 0)
         if depth:
             if write and not self._thread_local.allocation_write:
@@ -592,6 +600,11 @@ class WorkspaceProjectIndexDB(SQLiteStoreKernel):
             with super().transaction(immediate=immediate) as conn:
                 yield conn
             return
+        from tldw_chatbook.DB.project_index_allocation import (
+            admit_connection,
+            admit_keyword_connection,
+        )
+
         with self.sql_unit(write=True):
             conn = self._held_connection()
             if (

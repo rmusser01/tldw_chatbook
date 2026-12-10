@@ -1207,12 +1207,13 @@ async def test_admitted_capacity_generations_clear_and_rebuild_with_bounded_peak
 ):
     from hashlib import sha256
     import tldw_chatbook.DB.Workspace_Project_Index_DB as db_module
+    from tldw_chatbook.DB import project_index_allocation as allocation
     import tldw_chatbook.Workspaces.project_index.service as service_module
 
     limit = 12 * 1024**2
     monkeypatch.setattr(db_module, "MAX_CACHE_BYTES", limit)
     monkeypatch.setattr(service_module, "MAX_CACHE_BYTES", limit)
-    original_admit = db_module.admit_keyword_connection
+    original_admit = allocation.admit_keyword_connection
     admitted_budgets = []
 
     def observed_admission(conn, path, group, *, budget):
@@ -1220,7 +1221,7 @@ async def test_admitted_capacity_generations_clear_and_rebuild_with_bounded_peak
         assert budget == limit
         return original_admit(conn, path, group, budget=budget)
 
-    monkeypatch.setattr(db_module, "admit_keyword_connection", observed_admission)
+    monkeypatch.setattr(allocation, "admit_keyword_connection", observed_admission)
     rig = Rig(tmp_path)
     original_key = rig.key
     samples = []

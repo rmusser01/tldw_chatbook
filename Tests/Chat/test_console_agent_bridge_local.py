@@ -339,6 +339,7 @@ def test_skill_run_child_still_approval_gated(tmp_path):
     approval_calls = []
 
     def request_approvals(pending):
+        assert not fetched
         approval_calls.append(pending)
         return {"web_fetch": "approve_once"}
 
@@ -347,13 +348,14 @@ def test_skill_run_child_still_approval_gated(tmp_path):
     # child runs on its own thread. Addressed per agent instead of one
     # ordered queue; the child is keyed by the task text `_StubSkillsService`
     # renders for it. The replies themselves are unchanged.
+    child_task = "RENDERED[web-research](the question)"
     chat = FleetChat(
         [
             _fence("web-research", {"args": "the question"}),  # primary: skill
             "primary final",
         ],
         {
-            "RENDERED[web-research](the question)": [
+            child_task: [
                 _fence("web_fetch", {"url": "http://example.com/"}),  # child: local
                 "child synthesis",  # child final
             ]
@@ -367,6 +369,10 @@ def test_skill_run_child_still_approval_gated(tmp_path):
         review_tool_calls=build_local_review_hook(provider, request_approvals),
         review_state_scope=provider.stamp_scope,
     )
+    surfaces = []
+    service._console_request_surface_observer = lambda *surface: surfaces.append(
+        surface
+    )
     _run_id, outcome = service.run_turn(
         conversation_id="c",
         messages=[{"role": "user", "content": "research it"}],
@@ -375,6 +381,7 @@ def test_skill_run_child_still_approval_gated(tmp_path):
             system_prompt="s",
             allowed_tools=(
                 "web-research",
+                "web_fetch",
                 "calculator",
                 "get_current_datetime",
                 SPAWN_TOOL_NAME,
@@ -384,6 +391,17 @@ def test_skill_run_child_still_approval_gated(tmp_path):
         api_endpoint="llama_cpp",  # fence-protocol endpoint (harness pattern)
     )
     assert outcome.status == RUN_DONE
+    [(schemas, native, protocol)] = surfaces
+    assert not native
+    assert any(schema.id == "skill:web-research" for schema in schemas)
+    assert '"name": "web-research"' in protocol
+    assert '"name": "web_fetch"' in protocol
+    assert protocol in chat.parent_calls[0]["messages_payload"][0]["content"]
+    child_request = chat.child_calls[child_task][0]
+    child_system = child_request["messages_payload"][0]["content"]
+    assert '"name": "web_fetch"' in child_system
+    assert '"name": "calculator"' not in child_system
+    assert '"name": "web-research"' not in child_system
     # The child's web_fetch call hit the shared review hook exactly once.
     assert len(approval_calls) == 1
     assert len(approval_calls[0]) == 1
