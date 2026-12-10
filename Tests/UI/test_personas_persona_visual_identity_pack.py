@@ -11,10 +11,11 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.containers import Container
 from textual.widgets import Button, Static
+from textual.worker import WorkerCancelled
 
 import tldw_chatbook.UI.CCP_Modules.ccp_character_handler as character_handler_module
 import tldw_chatbook.UI.Screens.personas_screen as personas_screen_module
-from Tests.UI.background_signals import wait_for_signal
+from Tests.UI.background_signals import await_background_task, wait_for_signal
 from Tests.UI.test_personas_workbench import (
     CHARACTERS,
     PROFILE,
@@ -41,6 +42,13 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_persona_visual_pack_widget i
 from tldw_chatbook.Widgets.Persona_Widgets.personas_visual_identity_pack_widget import (
     PersonasVisualIdentityPackWidget,
 )
+
+# The mounted PersonasTestApp composes AppFooterStatus, which reads config
+# through the guarded readers; under the per-test config redirect that read
+# fails closed with RecoveryRequired("raw_source_selection_changed") while the
+# app composes, so every mounted test fails (Tests/conftest.py,
+# keep_bootstrap_profile).
+pytestmark = pytest.mark.bootstrap_profile
 
 
 def _pack(*, bound: bool = True) -> VisualIdentityPackMetadata:
@@ -192,18 +200,71 @@ class _Candidate:
         self.cancelled = True
 
 
+#: Bound for one editor-open step's workers. They are a few thread-backed
+#: loads; under load they take seconds, and a stuck one fails here, far inside
+#: the per-test timeout, instead of killing the pytest process.
+_STEP_WORKERS_TIMEOUT_SECONDS = 30.0
+
+
+async def _await_step_workers(workers, *, what: str) -> None:
+    """Await exactly ``workers``, bounded, naming any still unfinished.
+
+    ``app.workers.wait_for_complete()`` gathers every app worker, so one that
+    never ends hangs the run: a ``_drain_to_thread`` fake that held every call
+    kept the editor's own Persona Visual load running forever (TASK-33910.52).
+    An empty selection returns at once; ``wait_for_complete([])`` would gather
+    every worker. A worker cancelled by its exclusive replacement is done;
+    a failed one raises. On expiry the waits are left pending, not cancelled:
+    cancelling one would cancel the worker it awaits, and app teardown
+    cancels the workers anyway.
+    """
+    workers = list(workers)
+    if not workers:
+        return
+
+    async def settle(worker) -> None:
+        try:
+            await worker.wait()
+        except WorkerCancelled:
+            pass
+
+    waits = [asyncio.ensure_future(settle(worker)) for worker in workers]
+    done, pending = await asyncio.wait(waits, timeout=_STEP_WORKERS_TIMEOUT_SECONDS)
+    for waiter in done:
+        waiter.result()
+    if pending:
+        unfinished = ", ".join(
+            f"{worker.name or '?'} ({worker.group}, {worker.state.name})"
+            for worker in workers
+            if not worker.is_finished
+        )
+        raise AssertionError(
+            f"timed out after {_STEP_WORKERS_TIMEOUT_SECONDS}s waiting for "
+            f"{what}; unfinished: {unfinished}"
+        )
+
+
 async def _open_persona_editor(pilot):
     screen = await _mounted(pilot)
     await pilot.click("#personas-mode-personas")
     await pilot.pause()
-    await pilot.app.workers.wait_for_complete()
+    # The app just mounted: every live worker is the mount's or the switch's.
+    await _await_step_workers(
+        pilot.app.workers, what="the Personas mount and mode switch"
+    )
     from Tests.UI.roleplay_frame_harness import select_roleplay_item
 
+    before = set(pilot.app.workers)
     await select_roleplay_item(pilot, pilot.app.screen, "persona:p-1", via="click")
     await pilot.pause()
     screen.post_message(EditPersonaProfileRequested("p-1"))
+    # The screen runs the edit-request handler to completion before the
+    # pause's queued callback, so every worker the handler starts exists now.
     await pilot.pause()
-    await pilot.app.workers.wait_for_complete()
+    await _await_step_workers(
+        (worker for worker in pilot.app.workers if worker not in before),
+        what="the persona editor's open",
+    )
     await pilot.pause()
     return screen
 
@@ -605,8 +666,14 @@ async def test_duplicate_persona_save_is_rejected_until_first_publish_drains(
     )
     started = asyncio.Event()
     release = asyncio.Event()
+    drain_to_thread = personas_screen_module._drain_to_thread
 
-    async def blocked_publish(*_args, **_kwargs):
+    async def blocked_publish(*args, **kwargs):
+        # Hold only the publish. Opening the editor drains its own Persona
+        # Visual load through this seam; holding that too left the load
+        # running forever (TASK-33910.52).
+        if kwargs.get("task_name") != "personas-persona-reaction-pack-publish":
+            return await drain_to_thread(*args, **kwargs)
         started.set()
         await release.wait()
         return personas_screen_module._DrainedTaskResult(completed=True, value=result)
@@ -625,9 +692,15 @@ async def test_duplicate_persona_save_is_rejected_until_first_publish_drains(
 
         first = asyncio.create_task(screen._save_persona_shared_visual_identity_pack())
         await wait_for_signal(started, what="persona visual pack publish start")
-        assert await screen._save_persona_shared_visual_identity_pack() is False
+        # Bounded: an admitted duplicate would sit in the held publish.
+        duplicate = asyncio.create_task(
+            screen._save_persona_shared_visual_identity_pack()
+        )
+        assert (
+            await await_background_task(duplicate, what="the duplicate save") is False
+        )
         release.set()
-        assert await first is True
+        assert await await_background_task(first, what="the first save") is True
 
 
 @pytest.mark.asyncio
