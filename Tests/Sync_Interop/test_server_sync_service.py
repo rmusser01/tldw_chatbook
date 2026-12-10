@@ -934,6 +934,7 @@ def test_server_sync_service_re_resolves_provider_without_service_local_client_c
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # The real SDK opens the profile's TLS trust settings.
 async def test_server_sync_service_from_config_returns_provider_backed_service() -> (
     None
 ):
