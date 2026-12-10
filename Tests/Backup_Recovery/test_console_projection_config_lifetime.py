@@ -37,9 +37,11 @@ async def tabs():
  retired()
  await asyncio.sleep(0)
 screen._sync_console_native_session_tabs=tabs
-# Since PR #3023 (3e618d7119, AC10) a tick publishes the session tabs before
-# its projection, so the session change lands on the transcript's await, the
-# first stubbed await after the checked projection.
+# Since PR #3023 (14e13bb82c; AC10 of
+# Docs/superpowers/plans/2026-10-11-pr3023-current-dev-integration.md) a tick
+# publishes the session tabs before its projection, so the session change
+# lands on the transcript's await, the first stubbed await after the checked
+# projection.
 async def transcript():
  retired()
  assert config.save_setting_to_cli_config('general','users_name','after session change')
@@ -53,8 +55,9 @@ async def main():
   assert case=='selector_change'
  else:assert case=='current'
  assert owners[0] is not None,'summary reads precede the checked projection lifetime'
- # Since 638dc66611 (PR #3166) the control bar builds the rail state after the
- # inspector's, so the summary leads the projection and the rail closes it.
+ # Since 638dc66611 (TASK-35610, PR #3166) the control bar builds the rail
+ # state after the inspector's, so the summary leads the projection and the
+ # rail closes it.
  if case=='current':
   assert owners[1] is owners[0],'rail reacquires config outside the summary lifetime'
   assert events==[('summary','fixture'),('control','fixture'),('rail','fixture'),('control','fixture'),('rail','after session change')],events
@@ -71,6 +74,7 @@ async def main():
   assert events==[('summary','fixture')] and len(owners)==1,events
  assert not scheduled and not workers and not screen._console_sync_in_progress
  assert raw.current_operation() is None and not storage._raw_operations
+ assert all(owner not in raw._states for owner in owners),'projection lifetime left participant state'
  if case!='selector_change':
   participant=raw._raw_participant(config)
   participant.close_admission()

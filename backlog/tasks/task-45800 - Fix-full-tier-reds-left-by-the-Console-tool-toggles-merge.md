@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-10 18:56'
-updated_date: '2026-12-10 21:15'
+updated_date: '2026-12-10 21:33'
 labels:
   - ci
   - dev-red
@@ -35,7 +35,8 @@ The 12-10 Nightly regression (run 48514724422, dev 498a527f00) is red in four te
 - [x] #7 The screen pre-import pass passes its module ratchet on Linux CI's measurement, with the module that grew it named and its source PR cited (a raise needs the owner's ADR-097 sign-off before this is ticked)
 - [x] #8 The first-send warm-up passes its module ratchet on Linux CI's measurement, with the modules that grew it named and their source PR cited (a raise needs the owner's ADR-097 sign-off before this is ticked)
 - [x] #9 The fast PR lane's pinned target list matches its workflow step exactly, so both CI queue-pressure contract tests pass
-- [x] #10 Every case in `Tests/Backup_Recovery/test_console_canvas_config_order.py` and `Tests/Backup_Recovery/test_console_projection_config_lifetime.py` passes with its assertions unchanged, and the commit that broke them is named
+- [x] #10 Every case in `Tests/Backup_Recovery/test_console_canvas_config_order.py` passes with its assertions unchanged, and the commit that broke them is named
+- [x] #11 Every case in `Tests/Backup_Recovery/test_console_projection_config_lifetime.py` passes. Only the assertions moved by a named, intended product change are re-pinned (3e618d7119 / PR #3023 plan AC10, 638dc66611 / TASK-35610, 267413eb56 / TASK-35444). No expected list accepts either order. Each re-pinned check is shown red under a mutation of the behaviour it guards
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -98,4 +99,22 @@ Round 4 (fourth commit, on the coordinator's rebase onto dev 9fc2b5ae5b, PR #406
   - Making a pause-refused policy read latch Canvas off makes both native-pause cases fail.
   - Reading the Canvas policy inside `bind_canvas_native_view`'s publication lock makes `[ensure]` hit the lock-cycle watchdog.
 - Round-4 files: `Tests/CI/test_ci_queue_pressure_contract.py`, `Tests/Backup_Recovery/test_console_canvas_config_order.py`, `Tests/Backup_Recovery/test_console_projection_config_lifetime.py`.
+
+Round 5 (fifth commit; record fixes after the round-4 review `_arch-sdd/fu-DRA-rev2.md`, which approved the round with no test loosened).
+
+- **AC #10 split (I1).** The old #10 claimed "assertions unchanged" for both files, but that was true only of the canvas file. #10 now covers the canvas file alone. The new #11 covers the projection file's re-pins. Evidence for #11 (the reviewer ran M1 to M6; my round-4 mutations are the same as M2 and M3):
+  - M3: a config operation held across the transcript await turns `[current]` red with "config retained across await".
+  - M4: the rail visibility check moved before the transcript await turns `[current]` red on the events list.
+  - M5: TASK-35444 reverted turns `[current]` red with "post-await rail must use fresh independent config".
+  - M6: the summary given a lifetime of its own turns `[current]` red with "rail reacquires config outside the summary lifetime".
+  - M2: a pause refusal made to latch turns both native-pause cases red.
+  - M1, plus my `bind` mutation: a policy read inside `_canvas_native_lock` sends each deadlock case to the watchdog. I reproduced M1 myself in round 5: `[materialize]` hits `native_config_canvas_lock_cycle`.
+- **Error-path retirement (m1).** Every case now also asserts `all(owner not in raw._states for owner in owners)` after the tick. I tested it with a mutation in `run_console_config_sync` that keeps a failed projection's participant state after its exit:
+  - With the new check, all three error cases fail on "projection lifetime left participant state", and `[current]` and the paused case pass.
+  - Without it (the round-4 file), only `ui_error` failed, through the drain check, so `config_error` and `selector_change` hid the leak.
+- **Comments (m2, m3).** The fast-lane entry cites TASK-45810 (#4062). The projection comments cite the PR #3023 plan's AC10 (`Docs/superpowers/plans/2026-10-11-pr3023-current-dev-integration.md`) and TASK-35610.
+- **Lesson (m4).** I appended an entry to the end of `backlog/docs/lessons-testing-evidence.md`. It records the second test that 5e56aac410's lock-free warm read silently disabled; TASK-41033 recorded the first.
+- **Open tasks this work covers (I2).** TASK-33620.15.1.2.2 (the four canvas reds) is closed with evidence pointing at 6d03cc8e03. TASK-33620.15.1.2.1 (the projection cases) has ACs #1 and #3 ticked and stays In Progress. Its AC #2 asks each case to go red under the held-operation mutation, and the three error cases cannot: they raise inside the projection and never reach an await. Its notes say so.
+- **Handed to the coordinator.** Neither Backup_Recovery file is in any PR lane, which is why they sat red unnoticed for about 80 and 55 days. Adding whole-file lane entries is a workflow edit, so the coordinator will add them in the lanes PR.
+- Round-5 files: `Tests/Backup_Recovery/test_console_projection_config_lifetime.py`, `Tests/CI/test_ci_queue_pressure_contract.py`, `backlog/docs/lessons-testing-evidence.md`, this task, and TASK-33620.15.1.2.1 / .2.2.
 <!-- SECTION:NOTES:END -->
