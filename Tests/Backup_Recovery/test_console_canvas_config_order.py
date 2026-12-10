@@ -37,6 +37,11 @@ def ensure():
 workers=[threading.Thread(target=ensure,name=f'native-authority-{i}',daemon=True) for i in range(2)]
 def contend(context):
  assert raw.runtime_operation() is not None
+ # A warm config read takes no lock since 5e56aac410 (TASK-32804.1), so the
+ # workers would never reach the lock this pins. Drop the caches, as a real
+ # write does, so their policy reads take the guarded path (TASK-41033 did
+ # the same in test_canvas_policy_worker.py).
+ config._invalidate_config_caches()
  for worker in workers:worker.start()
  assert entered.wait(3),'native reader did not enter'
  runtime.bind_canvas_native_view(scope_resolver=resolver)
@@ -190,7 +195,11 @@ def reader():
  if outcome=='error':raise OSError('synthetic policy read failure')
  if outcome=='base_error':raise KeyboardInterrupt('synthetic cancellation')
  return False
-if outcome=='native_pause':pause=storage._begin_local_pause()
+if outcome=='native_pause':
+ # A warm read never meets a pause since 5e56aac410 (TASK-32804.1): drop the
+ # caches, as a real write does, so this policy read is the one refused.
+ config._invalidate_config_caches()
+ pause=storage._begin_local_pause()
 else:runtime._canvas_enabled_reader=reader
 try:
  try:

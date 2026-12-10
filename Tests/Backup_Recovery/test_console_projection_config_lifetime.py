@@ -29,13 +29,22 @@ def control(context):
  events.append(('control',config.get_cli_setting('general','users_name')))
  return original_read(context)
 screen._build_console_control_state=control
-async def tabs():
+def retired():
  assert raw.current_operation() is None,'config retained across await'
  assert not storage._raw_operations
  assert all(owner not in raw._states for owner in owners)
- assert config.save_setting_to_cli_config('general','users_name','after session change')
+async def tabs():
+ retired()
  await asyncio.sleep(0)
 screen._sync_console_native_session_tabs=tabs
+# Since PR #3023 (3e618d7119, AC10) a tick publishes the session tabs before
+# its projection, so the session change lands on the transcript's await, the
+# first stubbed await after the checked projection.
+async def transcript():
+ retired()
+ assert config.save_setting_to_cli_config('general','users_name','after session change')
+ await asyncio.sleep(0)
+screen._sync_native_console_transcript=transcript
 async def main():
  try:await screen._sync_native_console_chat_ui()
  except ValueError as error:
@@ -43,18 +52,23 @@ async def main():
  except bootstrap.RecoveryRequired:
   assert case=='selector_change'
  else:assert case=='current'
- assert owners[0] is not None,'rail reads precede the checked projection lifetime'
- assert owners[1] is owners[0],'summary reacquires config outside the rail lifetime'
+ assert owners[0] is not None,'summary reads precede the checked projection lifetime'
+ # Since 638dc66611 (PR #3166) the control bar builds the rail state after the
+ # inspector's, so the summary leads the projection and the rail closes it.
  if case=='current':
-  assert events==[('rail','fixture'),('summary','fixture'),('control','fixture'),('control','fixture'),('rail','after session change')],events
+  assert owners[1] is owners[0],'rail reacquires config outside the summary lifetime'
+  assert events==[('summary','fixture'),('control','fixture'),('rail','fixture'),('control','fixture'),('rail','after session change')],events
   assert all(owner is owners[0] for owner in operations[:2])
   assert operations[2:]==[None,None],'mode-bar reads must remain outside the projection lifetime'
-  assert owners[-1] is None,'post-await rail must use fresh independent config'
+  # Since TASK-35444 (267413eb56, PR #3175) the post-await rail visibility
+  # reads checked config, not a live load_settings(): its own lifetime.
+  assert owners[-1] is not None and owners[-1] is not owners[0],'post-await rail must use fresh independent config'
+  assert owners[-1] not in raw._states
   assert visible==['fixture','after session change']
   assert rendered==[('fixture','fixture')]
  else:
   assert not rendered and not operations and not visible
-  assert events==[('rail','fixture'),('summary','fixture')]
+  assert events==[('summary','fixture')] and len(owners)==1,events
  assert not scheduled and not workers and not screen._console_sync_in_progress
  assert raw.current_operation() is None and not storage._raw_operations
  if case!='selector_change':
@@ -93,7 +107,7 @@ async def main():''',
     "assert native_requested and not rendered and not operations and not projection_reads",
 ).replace(
     "assert rendered==[(expected,expected)]",
-    "assert rendered==[(expected,expected)]\n assert projection_reads==['rail','summary','rail']",
+    "assert rendered==[(expected,expected)]\n assert projection_reads==['summary','rail','rail']",
 )
 
 

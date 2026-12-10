@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-10 18:56'
-updated_date: '2026-12-10 19:53'
+updated_date: '2026-12-10 21:15'
 labels:
   - ci
   - dev-red
@@ -34,6 +34,8 @@ The 12-10 Nightly regression (run 48514724422, dev 498a527f00) is red in four te
 - [x] #6 The package-wide code-identity ratchet passes, with every `__func__` read added since its last pin either removed or named and justified
 - [x] #7 The screen pre-import pass passes its module ratchet on Linux CI's measurement, with the module that grew it named and its source PR cited (a raise needs the owner's ADR-097 sign-off before this is ticked)
 - [x] #8 The first-send warm-up passes its module ratchet on Linux CI's measurement, with the modules that grew it named and their source PR cited (a raise needs the owner's ADR-097 sign-off before this is ticked)
+- [x] #9 The fast PR lane's pinned target list matches its workflow step exactly, so both CI queue-pressure contract tests pass
+- [x] #10 Every case in `Tests/Backup_Recovery/test_console_canvas_config_order.py` and `Tests/Backup_Recovery/test_console_projection_config_lifetime.py` passes with its assertions unchanged, and the commit that broke them is named
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -49,6 +51,10 @@ The 12-10 Nightly regression (run 48514724422, dev 498a527f00) is red in four te
 Round 2 (2026-12-10, coordinator follow-up; second commit):
 7. `_ui_ready` census: measure on dev before and after #4035 and find the PR whose residents crossed 1041 (Perf Guard dev-push history); defer the cost if that is small and clearly correct, else re-pin to the CI-measured value with an ADR-097 ledger row and a refreshed snapshot.
 8. Code-identity ratchet: measure `__func__` before and after #4035; remove the reads if a direct comparison is clearly equivalent, else re-pin with the justification.
+
+Round 4 (2026-12-10, after the coordinator's rebase onto dev 9fc2b5ae5b, PR #4065):
+9. Add #4062's fast-lane file to `FAST_LANE_TARGETS` and diff the whole list against the workflow step (no workflow edit).
+10. Bisect the two Backup_Recovery files' failures to the breaking commit; fix the product if it regressed, or the test if it drifted, without loosening an assertion.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -77,4 +83,19 @@ Round 3 (third commit). ADR-097 raises need the owner's explicit sign-off, and n
 - **First-send warm-up (AC8), 203 vs 202.** It reads 201 before #3513 and 203 after it. The listed entry `Workspaces.project_index.runtime` now loads `DB.project_index_allocation` (module scope in `Workspace_Project_Index_DB.py` and `service.py`) and `Utils.project_index_lifetime` (via `project_index/lifetime.py`). Linux Perf Guard: 201 of 202 before, 203 since. Paydown rejected: these are the index's connection-admission gate and binding lifetime (spawn lock, close). Deferring them is lifetime surgery, and it would move their import into the first project send that the warm-up pre-pays. `MAX_FIRST_SEND_WARMUP_ADDED_MODULES` raised 202 -> 203.
 - Snapshots `preimport_payload.json` and `first_send_warmup.json` refreshed with `scripts/update_boot_budget_snapshots.py --only preimport --only first-send`. Red/green: both tests failed on head ("559 ... (ratchet limit 558)", "203 ... (ratchet limit 202)"). After the raise, the four guard files pass 38/38 twice.
 - Round-3 files: `Tests/Performance/test_screen_preimport_payload_budget.py`, `Tests/Performance/boot_budget_snapshots/preimport_payload.json`, `Tests/Performance/boot_budget_snapshots/first_send_warmup.json`, `Tests/Performance/test_ui_ready_module_census.py` (pending note), `backlog/decisions/097-boot-budget-ratchets.md`.
+
+Round 4 (fourth commit, on the coordinator's rebase onto dev 9fc2b5ae5b, PR #4065). #4065's light tier ran these files because round 1 edited the shared `_SYNC` fixture. None of these reds came from this task's changes. The two Backup_Recovery files fail identically at 39cd08d568, before #4017.
+
+- **Fast-lane pin (AC9).** PR #4062 (9fc2b5ae5b) added `Tests/Widgets/test_prune_safe_select.py` to the workflow's fast-lane step, but not to `FAST_LANE_TARGETS`. A whole-list diff against the step found only that entry. It is now added at the step's position; no workflow edit.
+- **Canvas config order (AC10, 4 cases).** The tests passed at e02604a459 and at 6095db2f5f, and failed from 5e56aac410 (TASK-32804.1, landed by #2739 as 037a43dd32, 2026-09-21). Since that commit a warm config read takes no lock and meets no admission. As a result, the deadlock case's workers never reached `_config_file_lock` ("native reader did not enter"), and the native-pause refusal read cached "enabled" without ever meeting the pause. That is the intended design: binding and materializing do not touch storage. The test had drifted, so both scripts now drop the config caches first, as a real write does, so each policy read takes the guarded path the test pins. TASK-41033 (0fb0170760) fixed `test_canvas_policy_worker.py` the same way. No assertion changed.
+- **Projection lifetime (AC10, 5 cases).** The file broke at #3023 (14e13bb82c, 2026-10-16), and the shared fixture then hid it behind successive stub drifts (`_fleet`, `app_instance`). The repairs to the shared fixture (994903abff and later) were made for the sibling file only. Three deliberate product changes moved what these cases observe:
+  - 3e618d7119 (#3023, AC10) publishes the session tabs before the projection. The session change therefore lands on the transcript's await, the first stubbed await after the projection, and the "config retained across await" checks now run there as well as at the tabs.
+  - 638dc66611 (#3166) builds the rail state after the inspector's. The summary now leads the projection: the expected order is summary, control, rail, and an error case reads only the summary.
+  - 267413eb56 (TASK-35444, #3175) reads the post-await rail visibility from checked config. The post-await rail now has its own fresh lifetime, not the projection's, and it is retired. Before, it had no lifetime at all.
+  Every other assertion is unchanged.
+- Mutation evidence: each production mutation below was restored with `git checkout`.
+  - Holding a config operation across the transcript await makes `[current]` fail with "config retained across await".
+  - Making a pause-refused policy read latch Canvas off makes both native-pause cases fail.
+  - Reading the Canvas policy inside `bind_canvas_native_view`'s publication lock makes `[ensure]` hit the lock-cycle watchdog.
+- Round-4 files: `Tests/CI/test_ci_queue_pressure_contract.py`, `Tests/Backup_Recovery/test_console_canvas_config_order.py`, `Tests/Backup_Recovery/test_console_projection_config_lifetime.py`.
 <!-- SECTION:NOTES:END -->
