@@ -12,6 +12,7 @@ from typing import Any
 from tldw_chatbook.Utils.input_validation import escape_markup
 from textual import on
 from textual.app import ComposeResult
+from textual.compose import compose
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
 from textual.events import DescendantFocus
@@ -493,7 +494,165 @@ class LibraryIngestPreflightSummary(Vertical):
             )
 
 
-class LibraryIngestQueuePanel(PostRecomposeCallback, Vertical):
+def _cancel_remaining_button(group: IngestQueueGroup) -> Button | None:
+    """A local batch's "Cancel remaining (N)" while it has files waiting.
+
+    Reuses the row Cancel's classes, so the screen's existing
+    ``.library-ingest-cancel`` relay delivers it to the controller.
+    """
+    if not (group.cancel_remaining and group.batch_id):
+        return None
+    return Button(
+        group.cancel_label,
+        id=f"{INGEST_CANCEL_BATCH_ID_PREFIX}{group.batch_id}",
+        classes=(
+            "library-canvas-action library-ingest-cancel library-ingest-row-action"
+        ),
+        compact=True,
+        tooltip=(
+            "Stops the files that have not started. Files already "
+            "importing finish and are kept."
+        ),
+    )
+
+
+class _BatchHeaderRow(Horizontal):
+    """A batch's header line and, while files wait, its Cancel button.
+
+    TASK-34000.33 (L-30b live fix). One row, so the button sits on the
+    header's first line: under a header that wraps (at 100x30 it wraps
+    whenever a file is writing), the button moved a line from tick to tick,
+    and a press and its release landed on different widgets.
+    """
+
+    def __init__(self, group: IngestQueueGroup) -> None:
+        header = Static(
+            group.header_line, classes="library-ingest-batch-header", markup=False
+        )
+        cancel = _cancel_remaining_button(group)
+        super().__init__(
+            header,
+            *((cancel,) if cancel is not None else ()),
+            classes="library-ingest-batch-header-row",
+        )
+        self.header_static = header
+        self.cancel_button = cancel
+        #: The run's first job id: what a rebuild matches this row on.
+        self.row_key = group.job_ids[0]
+
+    async def adopt(self, fresh: "_BatchHeaderRow") -> bool:
+        """Take ``fresh``'s text and button in place.
+
+        Returns:
+            True when a focused Cancel button went (nothing is left waiting).
+        """
+        if self.header_static.content != fresh.header_static.content:
+            self.header_static.update(fresh.header_static.content)
+        mine, theirs = self.cancel_button, fresh.cancel_button
+        if theirs is None:
+            if mine is None:
+                return False
+            had_focus = mine.has_focus
+            if had_focus:
+                self.screen.set_focus(None)
+            self.cancel_button = None
+            await mine.remove()
+            return had_focus
+        if mine is None:
+            self.cancel_button = theirs
+            await self.mount(theirs)
+            return False
+        if str(mine.label) != str(theirs.label):
+            mine.label = theirs.label
+        mine.tooltip = theirs.tooltip
+        return False
+
+
+class _KeepsBatchHeaderRows:
+    """A queue rebuild that keeps each batch's header row.
+
+    TASK-34000.33 (L-30b live fix). Every registry tick rebuilds the queue,
+    and Textual's hit test reads the last laid-out frame: while a batch ran, a
+    click on "Cancel remaining" went to a REMOVED copy of the button
+    (``attached=False``) and was dropped -- 3 of 17 live clicks landed. The
+    header rows are now the same widgets from tick to tick, their text and
+    button updated in place; every other queue widget is rebuilt exactly as
+    before. When the button goes while it has focus, focus moves to the next
+    control under its header, not back up to the path field.
+    """
+
+    async def recompose(self) -> None:
+        if not self.is_attached or self._pruning:
+            return
+        kept = {
+            child.row_key: child
+            for child in self.children
+            if isinstance(child, _BatchHeaderRow)
+        }
+        reused: list[Widget] = []
+        focus_lost_under: Widget | None = None
+        async with self.batch():
+            await self.remove_children(
+                [
+                    child
+                    for child in self.children
+                    if child not in kept.values()
+                    and not child.has_class("-textual-system")
+                ]
+            )
+            if not self.is_attached:
+                return
+            ordered: list[Widget] = []
+            for node in compose(self):
+                old = (
+                    kept.pop(node.row_key, None)
+                    if isinstance(node, _BatchHeaderRow)
+                    else None
+                )
+                if old is not None:
+                    if await old.adopt(node):
+                        focus_lost_under = old
+                    reused.append(old)
+                    node = old
+                ordered.append(node)
+            stale = list(kept.values())
+            focused = self.app.focused
+            if focused is not None and any(
+                row is focused or row in focused.ancestors for row in stale
+            ):
+                self.screen.set_focus(None)
+                focus_lost_under = self
+            if stale:
+                await self.remove_children(stale)
+            if reused != [child for child in self.children if child in reused]:
+                for previous, widget in zip(reused, reused[1:]):
+                    self.move_child(widget, after=previous)
+            pending: list[Widget] = []
+            for widget in ordered:
+                if widget in reused:
+                    if pending:
+                        await self.mount_all(pending, before=widget)
+                        pending = []
+                else:
+                    pending.append(widget)
+            if pending:
+                await self.mount_all(pending)
+        if focus_lost_under is not None:
+            self._focus_next_under(focus_lost_under)
+
+    def _focus_next_under(self, row: Widget) -> None:
+        """Focus the first control below ``row``, else the path field."""
+        children = list(self.children)
+        start = children.index(row) + 1 if row in children else len(children)
+        for child in children[start:]:
+            for widget in child.walk_children(with_self=True):
+                if widget.focusable:
+                    self.screen.set_focus(widget)
+                    return
+        self._restore_queue_focus("#library-ingest-path")
+
+
+class LibraryIngestQueuePanel(PostRecomposeCallback, _KeepsBatchHeaderRows, Vertical):
     """Render-from-state queue block: counts, rows, actions, clear, recent.
 
     Its own widget so registry job ticks recompose ONLY the queue (task-2042):
@@ -526,7 +685,14 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, Vertical):
         if isinstance(recent, Collapsible):
             self._recent_collapsed = recent.collapsed
         focused = self.app.focused
-        if focused is not None and self in focused.ancestors:
+        if (
+            focused is not None
+            and self in focused.ancestors
+            # A kept header row keeps its focus (``_KeepsBatchHeaderRows``).
+            and not any(
+                isinstance(node, _BatchHeaderRow) for node in focused.ancestors
+            )
+        ):
             selector = f"#{focused.id}" if focused.id else None
             if recent is not None and focused is recent.query_one("CollapsibleTitle"):
                 selector = "#library-ingest-recent > CollapsibleTitle"
@@ -736,31 +902,11 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, Vertical):
                     )
 
     def _compose_batch_header(self, group: IngestQueueGroup) -> ComposeResult:
-        """A batch's header line, then -- while a local batch still has files
-        waiting -- its "Cancel remaining (N)" action (TASK-34000.33, L-30b).
-
-        Reuses the row Cancel's classes, so the screen's existing
-        ``.library-ingest-cancel`` relay delivers it to the controller.
+        """A batch's header row: its header line, then -- while a local batch
+        still has files waiting -- its "Cancel remaining (N)" action
+        (TASK-34000.33, L-30b). See ``_BatchHeaderRow``.
         """
-        yield Static(
-            group.header_line,
-            classes="library-ingest-batch-header",
-            markup=False,
-        )
-        if group.cancel_remaining and group.batch_id:
-            yield Button(
-                group.cancel_label,
-                id=f"{INGEST_CANCEL_BATCH_ID_PREFIX}{group.batch_id}",
-                classes=(
-                    "library-canvas-action library-ingest-cancel "
-                    "library-ingest-row-action"
-                ),
-                compact=True,
-                tooltip=(
-                    "Stops the files that have not started. Files already "
-                    "importing finish and are kept."
-                ),
-            )
+        yield _BatchHeaderRow(group)
 
     def _compose_queue_row(
         self,
@@ -1257,6 +1403,10 @@ class LibraryIngestCanvas(PostRecomposeCallback, VerticalScroll):
     for all state changes so the screen can persist them.
     """
 
+    #: TASK-34000.33 (L-30b live fix): the focused control and its content row
+    #: when focus was last revealed (``_reveal_focused_control_if_moved``).
+    _revealed_focus: tuple[Widget, int] | None = None
+
     # (task-3314) The two-press Start confirm rides the gate line; while
     # armed it carries the warning treatment. Theme tokens only (the same
     # rule the retired guardrail modal's CSS was pinned to); the "⚠" glyph
@@ -1516,11 +1666,44 @@ class LibraryIngestCanvas(PostRecomposeCallback, VerticalScroll):
             return
         focused = self.screen.focused
         if focused is not None and self in focused.ancestors:
+            self._revealed_focus = (focused, self._content_y(focused))
             # A reveal is a no-op while focus is visible, even if an older
             # animation is about to move it under the docks. Stop that motion
             # at its current position before measuring the current target.
             self.scroll_to(y=self.scroll_y, animate=False, immediate=True)
             focused.scroll_visible(animate=False, immediate=True)
+
+    def _content_y(self, widget: Widget) -> int:
+        """``widget``'s row in the canvas content, whatever the scroll.
+
+        Summed from container-relative virtual regions, so a scroll that the
+        last layout has not caught up with cannot skew it.
+        """
+        y = 0
+        node: Any = widget
+        while node is not None and node is not self:
+            y += node.virtual_region.y
+            node = node.parent
+        return y
+
+    def _reveal_focused_control_if_moved(self) -> None:
+        """Reveal focus only when a height change moved it in the content.
+
+        TASK-34000.33 (L-30b live fix): the path field keeps focus while the
+        user scrolls the canvas with the wheel, and every queue tick that
+        changed the queue's height scrolled the canvas back up to it -- at
+        100x30 "Cancel remaining" could not stay on screen during a batch.
+        Content that grows ABOVE the focused control still moves it, and is
+        still followed.
+        """
+        if not self.is_attached:
+            return
+        focused = self.screen.focused
+        if focused is None or self not in focused.ancestors:
+            return
+        if self._revealed_focus == (focused, self._content_y(focused)):
+            return
+        self._reveal_focused_control()
 
     def _compose_type_group(
         self,
@@ -2242,9 +2425,9 @@ class LibraryIngestCanvas(PostRecomposeCallback, VerticalScroll):
         self.call_after_refresh(self._reveal_focused_control)
 
     def watch_virtual_size(self) -> None:
-        """Reveal retained focus after preflight or queue content changes height."""
+        """Reveal retained focus after preflight or queue content moved it."""
         if self.is_running:
-            self.call_after_refresh(self._reveal_focused_control)
+            self.call_after_refresh(self._reveal_focused_control_if_moved)
 
     def sync_fold_hint(self) -> None:
         """Show the fold indicator only while the canvas content overflows.
