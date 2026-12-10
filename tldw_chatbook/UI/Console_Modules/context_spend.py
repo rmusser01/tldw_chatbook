@@ -915,12 +915,11 @@ class ConsoleContextSpendController:
                 self._console_tool_costs_pending.clear()
                 self._console_tool_costs_disk = loaded
                 if getattr(self._screen, "is_mounted", False):
+                    from .config_sync import replay_whole_console_sync
+
                     with contextlib.suppress(Exception):
-                        self._refresh_settings_summary()
-                    sync_bar = getattr(self._screen, "_sync_console_control_bar", None)
-                    if callable(sync_bar):
-                        with contextlib.suppress(Exception):
-                            sync_bar()
+                        if self._screen._sync_console_rail_and_controls() is False:
+                            replay_whole_console_sync(self._screen)
             if self._console_tool_costs_dirty:
                 self._console_tool_costs_dirty = False
                 self._console_tool_costs_io("save")

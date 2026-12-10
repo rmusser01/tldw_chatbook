@@ -39,25 +39,36 @@ def test_save_costs_clamps_negative_values_and_keeps_larger_figures(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("maintenance_paused", (False, True))
 async def test_tool_cost_pending_max_merge_and_repaint_on_load(
-    console_tool_cost_file,
+    console_tool_cost_file, maintenance_paused,
 ) -> None:
     """PR #3739 review: pending costs keep the max before load lands, merge
     within LIMIT, and repaint both summary and control bar when mounted."""
     import asyncio
+    from contextlib import nullcontext
+    from functools import partial
     from types import SimpleNamespace
 
     from tldw_chatbook import console_tool_costs as store
     from tldw_chatbook.UI.Console_Modules.context_spend import (
         ConsoleContextSpendController,
     )
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
     store.save_costs({"k1": 200, "k2": 500}, console_tool_cost_file)
     calls: list[str] = []
     screen = SimpleNamespace(
         is_mounted=True,
         app_instance=SimpleNamespace(_ui_ready=False),
-        _sync_console_control_bar=lambda: calls.append("bar"),
+        _console_derivation_scope=nullcontext,
+        _console_sync_maintenance_paused=maintenance_paused,
+        _request_console_control_bar_sync=lambda *, delayed: calls.append("retry"),
+        _sync_console_settings_summary=lambda: calls.append("summary"),
+        _sync_console_control_bar_under_config=lambda _state: calls.append("bar"),
+    )
+    screen._sync_console_rail_and_controls = partial(
+        ChatScreen._sync_console_rail_and_controls, screen
     )
     ctrl = object.__new__(ConsoleContextSpendController)
     ctrl._screen = screen
@@ -65,7 +76,6 @@ async def test_tool_cost_pending_max_merge_and_repaint_on_load(
     ctrl._console_tool_costs_pending = {}
     ctrl._console_tool_costs_busy = False
     ctrl._console_tool_costs_dirty = False
-    ctrl._refresh_settings_summary = lambda: calls.append("summary")
 
     assert ctrl._console_tool_costs_stored() == {}
     assert not ctrl._console_tool_costs_busy
@@ -83,4 +93,8 @@ async def test_tool_cost_pending_max_merge_and_repaint_on_load(
     assert ctrl._console_tool_costs_disk is not None
     assert ctrl._console_tool_costs_disk["k1"] == 350
     assert ctrl._console_tool_costs_disk["k2"] == 500
-    assert "summary" in calls and "bar" in calls
+    if maintenance_paused:
+        assert calls and set(calls) == {"retry"}
+        assert screen._console_control_bar_replay_whole_sync
+    else:
+        assert calls == ["summary", "bar"]

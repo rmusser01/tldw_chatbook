@@ -206,6 +206,9 @@ from tldw_chatbook.Widgets.Console.console_system_prompt_modal import (
 from tldw_chatbook.Widgets.Console.console_terminal_session_modal import (
     ConsoleTerminalSessionModal,
 )
+from tldw_chatbook.Widgets.Console.console_tool_details_modal import (
+    ConsoleToolDetailsModal,
+)
 from tldw_chatbook.Widgets.Console.console_video_capacity_modal import (
     ConsoleVideoCapacityModal,
 )
@@ -1199,6 +1202,7 @@ _ROOT_INVENTORY_ONLY_MODAL_TYPES = (
     ConsolePromptDraftSaveDialog,
     ConsoleSaveMarkdownModal,
     ConsoleTerminalSessionModal,
+    ConsoleToolDetailsModal,
     ResponseRulesModal,
     WorkspaceArchiveReceiptModal,
     ConsoleWorkflowSetup,
@@ -1712,7 +1716,8 @@ def test_console_modal_inventory_matches_runtime_ast_and_transitive_launches() -
     # TASK-41307 adds the held tool slots list (TASK-41730 names it).
     # TASK-33620.8.3 adds the citation-records question: 81 -> 82.
     # TASK-38931 adds ConsoleSkillCostModal: 82 -> 83.
-    assert len(reachable_modal_types) == 83
+    # ADR-375 adds ConsoleToolDetailsModal: 83 -> 84.
+    assert len(reachable_modal_types) == 84
     all_contract_types = (
         console_contract_types
         | {contract.modal_type for contract in TASK4_MODAL_CONTRACTS}
