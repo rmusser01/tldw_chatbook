@@ -557,3 +557,91 @@ async def test_nonfinite_template_input_is_rejected_before_execute():
         await pilot.pause()
         service.execute_prompt.assert_not_awaited()
         assert "JSON object" in str(app.screen.query_one("#feedback", Static).content)
+
+
+@pytest.mark.asyncio
+async def test_clearing_case_or_run_removes_evidence_and_invalidates_pending_detail():
+    service = studio_service()
+    service.list_test_cases.return_value = {"data": [{"id": 90}]}
+    service.get_test_case = AsyncMock(
+        return_value={
+            "id": 90,
+            "inputs": {},
+            "review_capture": {
+                "source_prompt_id": 18,
+                "run_inputs": {},
+                "observed_output": "old evidence",
+                "grading_mode": "human_review",
+            },
+        }
+    )
+    service.list_test_runs = AsyncMock(
+        return_value={
+            "data": [
+                {"id": 81, "test_case_id": 90, "prompt_id": 18},
+                {"id": 82, "test_case_id": 90, "prompt_id": 35},
+            ]
+        }
+    )
+    wait_for_detail = asyncio.get_running_loop().create_future()
+
+    async def get_run(run_id):
+        if run_id == 82:
+            await wait_for_detail
+        return {"id": run_id, "outputs": {"response": f"old answer {run_id}"}}
+
+    service.get_test_run = AsyncMock(side_effect=get_run)
+    service.run_test_cases = AsyncMock()
+    app = StudioApp(service)
+    async with app.run_test() as pilot:
+        await choose_versions(app, pilot)
+        app.screen.query_one("#family-cases", Button).press()
+        await pilot.pause()
+        cases = app.screen.query_one("#case", Select)
+        cases.value = 90
+        await pilot.pause()
+        app.screen.query_one("#browse-history", Button).press()
+        await pilot.pause()
+        history = app.screen.query_one("#prior-run", Select)
+        history.value = 81
+        await pilot.pause()
+        assert "old answer 81" in str(
+            app.screen.query_one("#run-detail", Static).content
+        )
+        history.value = 82
+        await pilot.pause()
+        history.clear()
+        await pilot.pause()
+        wait_for_detail.set_result(None)
+        await pilot.pause()
+        assert str(app.screen.query_one("#run-detail", Static).content) == ""
+        cases.clear()
+        await pilot.pause()
+        assert str(app.screen.query_one("#evidence", Static).content) == ""
+        assert app.screen.query_one("#rerun", Button).disabled
+        app.screen.query_one("#rerun", Button).press()
+        await pilot.pause()
+        service.run_test_cases.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_clearing_report_selection_removes_prior_report():
+    service = studio_service()
+    service.list_test_cases.return_value = {"data": []}
+    service.list_optimizations = AsyncMock(
+        return_value={"data": [{"id": 66, "optimizer_type": "bootstrap"}]}
+    )
+    service.get_optimization = AsyncMock(return_value={"status": "completed"})
+    app = StudioApp(service)
+    async with app.run_test() as pilot:
+        await choose_versions(app, pilot)
+        app.screen.query_one("#score", Button).press()
+        await pilot.pause()
+        reports = app.screen.query_one("#saved-reports", Select)
+        reports.value = 66
+        await pilot.pause()
+        assert "Unverified" in str(app.screen.query_one("#report", Static).content)
+        reports.clear()
+        await pilot.pause()
+        assert str(app.screen.query_one("#report", Static).content) == ""
+        assert app.screen.query_one("#refresh-report", Button).disabled
