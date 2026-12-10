@@ -3,20 +3,20 @@ id: TASK-36511
 title: Console attach holds the UI thread 180-270 ms in synchronous reconcile work
 status: In Progress
 assignee:
-- '@claude'
-created_date: 2026-10-23 22:44
-updated_date: 2026-11-03 16:11
+  - '@claude'
+created_date: '2026-10-23T22:44:00Z'
+updated_date: '2026-12-10T23:02:29Z'
 labels:
-- follow-up
-- performance
-- console
-priority: medium
-references:
-- Tests/Performance/_compact_original_config_gate.py
-- Tests/Performance/test_compact_setup_ownership.py
-- Tests/Performance/test_compact_model_original_checked_read.py
+  - follow-up
+  - performance
+  - console
 dependencies:
-- TASK-36390
+  - TASK-36390
+references:
+  - Tests/Performance/_compact_original_config_gate.py
+  - Tests/Performance/test_compact_setup_ownership.py
+  - Tests/Performance/test_compact_model_original_checked_read.py
+priority: medium
 ---
 
 ## Description
@@ -49,6 +49,14 @@ Owner ruling (2026-10-23): keep the 100 ms bound and treat this attach work as a
 5. AC#2: 20 rounds of the 17-node gate files at `-n 4` under the shared machine's load, recording the load.
 6. AC#3: put the gate files on a PR lane (census route if the checker allows it; otherwise report the blocker).
 7. Regression check: Console attach / reconcile / first-mount test files at `-n 4`, compared with dev on the same command; size ratchets; preflight.
+
+December 10 follow-up
+ADR required: no
+ADR path: backlog/decisions/126-complete-local-backup-and-recovery.md and backlog/decisions/231-console-polling-and-full-state-reconciliation.md
+Reason: reuse checked config admission and the existing Console replay for an unguarded background paint.
+1. Capture the five missed 100 ms probes on the existing fixtures.
+2. Route the confirmed tool-cost completion callback through the checked coalesced refresh.
+3. Run the existing compact gate with its original bound, then recheck the Prompt Studio branch with the dev fixes.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -114,4 +122,8 @@ UI-loop steps of 30 ms or more:
 **Test placement.** The starter test lives in `Tests/UI/test_app_instance_warning.py`, a whole-file census entry that already pins `TldwCli` boot wiring unbound against a stub. The boot fleet's own suite, `Tests/App/test_boot_worker_stagger_policy.py`, runs in no PR lane.
 
 **Files:** `tldw_chatbook/UI/Console_Modules/config_sync.py`, `tldw_chatbook/UI/Console_Modules/console_spend_projection.py`, `tldw_chatbook/app.py`, `Tests/UI/test_console_projection_reads_off_loop.py`, `Tests/UI/test_app_instance_warning.py`, `Tests/Backup_Recovery/test_console_config_sync_lifetime.py`, `Tests/Architecture/test_module_size_ratchet.py`, and `backlog/docs/lessons-testing-evidence.md` (new entry).
+
+A two-core Linux run on dev 91f85e4513 captured a missed compact-setup probe at config_participants.operation. The main loop entered load_settings through context_spend._console_tool_costs_io landed -> _refresh_settings_summary while the test held the native config read. Serial and parallel macOS baselines both passed 17/17.
+
+Tool-cost hydration now queues the existing checked full Console refresh after installing the merged costs. The focused callback test failed against dev and passes with the fix. It preserves pending cost maxima and requires one queued refresh with both values already visible. Files: tldw_chatbook/UI/Console_Modules/context_spend.py and Tests/Chat/test_console_tool_cost_isolation.py.
 <!-- SECTION:NOTES:END -->
