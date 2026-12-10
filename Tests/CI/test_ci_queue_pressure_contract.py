@@ -200,7 +200,9 @@ FAST_LANE_TARGETS = (
     # runtime's unavailable tools never reach the agent catalog, plain arrival
     # words, the missing-revision trace diagnostic, the provider's own reason
     # on a failed first reply, and the cold local first-token window. Pure
-    # unit tests, a few seconds together.
+    # unit tests, a few seconds together. TASK-34100.3.2 / .5 AC#5 added the
+    # first token's grace window and the 'no reply' readiness entry to
+    # test_first_token_window.py: 59 tests in 19 s at load 55, 2026-12-10.
     "Tests/Agents/test_mcp_unavailable_builtin_tools.py",
     "Tests/Chat/test_console_arrival_vocabulary.py",
     "Tests/Chat/test_console_trace_missing_revision_diagnostic.py",
@@ -1284,6 +1286,8 @@ ADMISSION_2_TARGETS = (
     "Tests/UI/test_console_session_settings.py::test_console_settings_context_view_says_where_to_save_an_unsaved_endpoint",
     "Tests/UI/test_console_session_settings.py::test_console_settings_default_recovery_adds_no_unsaved_endpoint_reason",
     # TASK-33666: Stop on a silent provider releases the run thread (whole file).
+    # TASK-34100.3.2 added the late-refusal pins (real controller, only the
+    # HTTP call replaced): 6 tests in 31 s serially at load 55, 2026-12-10.
     "Tests/Chat/test_console_stop_silent_provider.py",
     # TASK-33667's relaunch nodes run whole in plugins-recovery-ui (TASK-33621.236).
     "Tests/Chat/test_console_durable_turn_acceptance.py::test_missing_policy_repair_rolls_back_with_a_late_turn_failure",
