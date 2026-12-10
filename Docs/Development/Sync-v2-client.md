@@ -1,6 +1,6 @@
 # Sync-v2 client runtime
 
-This page covers Database Notes, Notes organization, personal Chat and managed Library files. General enrollment reserves the personal home. Settings asks for each product separately. The same home can also exchange Reading List bookmarks. [Database Notes ownership](../../backlog/decisions/377-production-sync-owner-transactions.md) · [Notes organization](../../backlog/decisions/105-portable-notes-organization-and-agent-lessons.md) · [Reading List](Reading-List-sync.md)
+This page covers Database Notes, Notes organization, personal Chat and managed Library files. General enrollment reserves the personal home. Settings asks for each product separately. The same home can exchange Reading List bookmarks and, with a second selection on each device, annotations, Note and Media links, saved searches and explicitly kept files. [Database Notes ownership](../../backlog/decisions/377-production-sync-owner-transactions.md) · [Notes organization](../../backlog/decisions/105-portable-notes-organization-and-agent-lessons.md) · [Reading List](Reading-List-sync.md)
 
 ## Enable Database Notes from Settings
 

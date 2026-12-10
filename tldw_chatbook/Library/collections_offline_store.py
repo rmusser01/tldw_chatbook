@@ -27,7 +27,7 @@ from .collections_capture_models import (
     CaptureOfflineCopy,
     CollectionsCaptureError,
 )
-from .collections_capture_repository import CollectionsCaptureRepository
+from .collections_capture_repository import CollectionsCaptureRepository, SYNC_COPY_STAGING
 
 
 DEFAULT_MAX_COPY_BYTES = 50 * 1024 * 1024
@@ -122,23 +122,11 @@ class CollectionsOfflineStore:
             max_copy_bytes=self.max_copy_bytes,
             max_authority_bytes=self.max_authority_bytes,
         )
-        target = self._path_for_file(reservation.file_id)
         try:
-            self._before_publish()
-            secure_private_directory(
-                target.parent,
-                create=True,
-                application_owned=True,
-            )
-            atomic_private_write_bytes(
-                target,
-                payload,
-                application_owned_directory=target.parent,
-                target_precondition=PrivateFileWritePrecondition.missing(),
-            )
+            self._write_reserved(reservation, payload)
         except Exception as exc:
             self._record_write_failure(reservation)
-            self._best_effort_unlink(target)
+            self._best_effort_unlink(self._path_for_file(reservation.file_id))
             self._remove_temporaries(reservation.file_id)
             raise CollectionsCaptureError("offline_store_unavailable") from exc
 
@@ -153,6 +141,71 @@ class CollectionsOfflineStore:
             actual_size=len(payload),
             media_type=media_type,
         )
+
+    def _write_reserved(self, reservation: CaptureOfflineCopy, payload: bytes) -> None:
+        self._before_publish()
+        target = self._path_for_file(reservation.file_id)
+        atomic_private_write_bytes(
+            target,
+            payload,
+            application_owned_directory=target.parent,
+            target_precondition=PrivateFileWritePrecondition.missing(),
+        )
+
+    @contextmanager
+    def stage_verified_copy(
+        self, identity: CaptureIdentity, record: dict, payload: bytes
+    ) -> Iterator[CaptureOfflineCopy]:
+        """Lease and stage verified bytes until the owner's conditional receipt commits."""
+        self.repository._require_identity(identity)
+        if len(payload) > self.max_copy_bytes:
+            raise CollectionsCaptureError("offline_copy_too_large")
+        if len(payload) != record["size"] or self._digest(payload) != record["digest"]:
+            raise CollectionsCaptureError("offline_integrity_failed")
+        with self._lifecycle_lock(blocking=True) as acquired:
+            if not acquired:
+                raise CollectionsCaptureError("offline_store_unavailable")
+            self._clean_sync_candidates(identity)
+            reservation = self.repository.reserve_offline_copy(
+                identity,
+                reserved_size=len(payload),
+                media_type=record["media_type"],
+                content_hash=record["digest"],
+                max_copy_bytes=self.max_copy_bytes,
+                max_authority_bytes=self.max_authority_bytes,
+                for_sync_receipt=True,
+            )
+            try:
+                self._write_reserved(reservation, payload)
+                yield reservation
+            finally:
+                self._clean_sync_candidates(identity)
+
+    def publish_verified_copy(
+        self, connection: sqlite3.Connection, candidate: CaptureOfflineCopy
+    ) -> CaptureOfflineCopy:
+        """Switch the reader to the staged file in the same transaction as its receipt."""
+        return self.repository.complete_offline_copy(
+            candidate.identity,
+            file_id=candidate.file_id,
+            expected_revision=candidate.revision,
+            content_hash=candidate.content_hash,
+            actual_size=candidate.size,
+            media_type=candidate.media_type,
+            receipt_connection=connection,
+        )
+
+    def _clean_sync_candidates(self, identity: CaptureIdentity) -> None:
+        with self.repository.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT offline.*,item.purge_state FROM collection_capture_offline_files AS offline "
+                "JOIN collection_capture_items AS item USING(authority_key,capture_id) "
+                "WHERE authority_key=? AND capture_id=? AND (state='purging' "
+                "OR (state='staging' AND temporary_name=?))",
+                (self.repository.authority_key, identity.capture_id, SYNC_COPY_STAGING),
+            ).fetchall()
+        for row in rows:
+            self._reconcile_file_row(row)
 
     def open_copy(self, identity: CaptureIdentity) -> bytes:
         """Read and verify the ready private copy for one active capture."""
@@ -174,7 +227,7 @@ class CollectionsOfflineStore:
             self._best_effort_fail(copy, "offline_integrity_failed")
             raise CollectionsCaptureError("offline_copy_unavailable") from None
         try:
-            payload = self._read_private_file(target)
+            payload = self._read_private_file(target, copy.size)
         except FileNotFoundError:
             self._best_effort_fail(copy, "offline_missing")
             raise CollectionsCaptureError("offline_copy_unavailable") from None
@@ -311,7 +364,7 @@ class CollectionsOfflineStore:
                 return
         except FileNotFoundError:
             pass
-        except (FileNotFoundError, PrivatePathError) as exc:
+        except PrivatePathError as exc:
             raise CollectionsCaptureError("offline_store_unavailable") from exc
         try:
             atomic_private_write_bytes(
@@ -523,7 +576,9 @@ class CollectionsOfflineStore:
                 return
         revision = int(row["revision"])
 
-        if row["purge_state"] == "pending":
+        # A sync candidate without its receipt must never become ready during recovery.
+        abandoned_sync = row["state"] == "staging" and row["temporary_name"] == SYNC_COPY_STAGING
+        if row["purge_state"] == "pending" or abandoned_sync:
             try:
                 unlink_private_file(
                     target,
@@ -536,11 +591,12 @@ class CollectionsOfflineStore:
                 connection.execute(
                     "DELETE FROM collection_capture_offline_files "
                     "WHERE authority_key = ? AND file_id = ? AND revision = ? "
-                    "AND EXISTS(SELECT 1 FROM collection_capture_items AS item "
+                    "AND ((state='staging' AND temporary_name=?) "
+                    "OR EXISTS(SELECT 1 FROM collection_capture_items AS item "
                     "WHERE item.authority_key = collection_capture_offline_files.authority_key "
                     "AND item.capture_id = collection_capture_offline_files.capture_id "
-                    "AND item.purge_state = 'pending')",
-                    (self.repository.authority_key, file_id, revision),
+                    "AND item.purge_state = 'pending'))",
+                    (self.repository.authority_key, file_id, revision, SYNC_COPY_STAGING),
                 )
             self._remove_empty_file_root(file_id)
             return
@@ -572,7 +628,8 @@ class CollectionsOfflineStore:
             return
 
         try:
-            payload = self._read_private_file(target)
+            expected_size = row["reserved_size"] if state == "staging" else row["actual_size"]
+            payload = self._read_private_file(target, expected_size)
         except FileNotFoundError:
             self._best_effort_fail_row(row, "offline_missing")
             self._remove_temporaries(file_id)
@@ -626,11 +683,15 @@ class CollectionsOfflineStore:
                 (self.repository.authority_key, capture_id),
             )
 
-    def _read_private_file(self, target: Path) -> bytes:
+    @staticmethod
+    def _read_private_file(target: Path, expected_size: int | None) -> bytes:
+        # A smaller future write quota does not revoke a previously admitted file.
         with open_private_binary(target) as opened:
-            payload = opened.stream.read(self.max_copy_bytes + 1)
-        if len(payload) > self.max_copy_bytes:
-            raise CollectionsCaptureError("offline_copy_too_large")
+            if expected_size is None or os.fstat(opened.stream.fileno()).st_size != expected_size:
+                raise CollectionsCaptureError("offline_integrity_failed")
+            payload = opened.stream.read(expected_size + 1)
+        if len(payload) != expected_size:
+            raise CollectionsCaptureError("offline_integrity_failed")
         return payload
 
     def _record_write_failure(self, copy: CaptureOfflineCopy) -> None:

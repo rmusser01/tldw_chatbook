@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+import json
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, Mapping
 
@@ -657,14 +658,36 @@ class CaptureSavedSearchPage:
         object.__setattr__(self, "total", total)
 
 
+def highlight_text_mismatch(quote: str, anchor: str | dict | None, text: str | None) -> bool:
+    """Test a supported stored anchor against available text without relocating or rewriting it."""
+    if text is None:
+        return False
+    if isinstance(anchor, str):
+        try:
+            anchor = json.loads(anchor)
+        except ValueError:
+            return False
+    if isinstance(anchor, dict) and anchor.get("strategy") == "exact_offset":
+        start, end = anchor.get("start"), anchor.get("end")
+        if type(start) is not int or start < 0 or (end is not None and type(end) is not int):
+            return False
+        return text[start:(start + len(quote) if end is None else end)] != quote
+    if anchor is not None and (not isinstance(anchor, dict) or anchor.get("strategy") != "fuzzy_quote"):
+        return False
+    return quote not in text and quote.casefold() not in text.casefold()
+
+
 @dataclass(frozen=True)
 class CaptureHighlightDraft:
     quote: str
     note: str | None = None
     anchor_json: str | None = None
+    color: str | None = None
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "quote", _nonempty(self.quote, "invalid_highlight_quote"))
+        if not _content(self.quote, "invalid_highlight_quote"):
+            raise CollectionsCaptureError("invalid_highlight_quote")
+        _optional_content(self.color, "invalid_highlight_color")
         object.__setattr__(
             self, "note", _optional_content(self.note, "invalid_highlight_note")
         )
@@ -686,6 +709,7 @@ class CaptureHighlight:
     created_at: str
     updated_at: str
     revision: int
+    color: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.identity, CaptureIdentity):
@@ -695,7 +719,9 @@ class CaptureHighlight:
             "highlight_id",
             _nonempty(self.highlight_id, "invalid_highlight_id"),
         )
-        object.__setattr__(self, "quote", _nonempty(self.quote, "invalid_highlight_quote"))
+        if not _content(self.quote, "invalid_highlight_quote"):
+            raise CollectionsCaptureError("invalid_highlight_quote")
+        _optional_content(self.color, "invalid_highlight_color")
         object.__setattr__(
             self, "note", _optional_content(self.note, "invalid_highlight_note")
         )

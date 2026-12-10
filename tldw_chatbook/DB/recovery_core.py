@@ -519,6 +519,8 @@ class _CoreAdapter:
             COLLECTIONS_V5_SCHEMAS,
             COLLECTIONS_V5_TO_V6_SQL,
             COLLECTIONS_V6_SCHEMAS,
+            COLLECTIONS_V6_TO_V7_SQL,
+            COLLECTIONS_V7_SCHEMAS,
             CORE_SCHEMAS,
             INGEST_JOBS_V7_TO_V8_SQL,
             INGEST_JOBS_V8_TABLE_SQL,
@@ -601,13 +603,15 @@ class _CoreAdapter:
             versions = (10, 9)
             migrations = ((9, 10, MEDIA_FILES_V9_TO_V10_SQL),)
         elif self.owner_id == "db.library_collections":
-            versions = (6, 5, 4)
-            schemas = tuple((6, schema) for schema in COLLECTIONS_V6_SCHEMAS)
+            versions = (7, 6, 5, 4)
+            schemas = tuple((7, schema) for schema in COLLECTIONS_V7_SCHEMAS)
+            schemas += tuple((6, schema) for schema in COLLECTIONS_V6_SCHEMAS)
             schemas += tuple((5, schema) for schema in COLLECTIONS_V5_SCHEMAS)
             schemas += ((4, COLLECTIONS_V4_SCHEMA),)
             migrations = (
                 (4, 5, COLLECTIONS_V4_TO_V5_SQL),
                 (5, 6, COLLECTIONS_V5_TO_V6_SQL),
+                (6, 7, COLLECTIONS_V6_TO_V7_SQL),
             )
         elif self.owner_id == "db.prompts.primary":
             schemas += ((4, PROMPTS_V4_SCHEMA), (5, PROMPTS_V5_SCHEMA))

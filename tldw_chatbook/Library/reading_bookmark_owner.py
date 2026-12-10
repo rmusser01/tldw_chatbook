@@ -6,6 +6,7 @@ import json
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from hashlib import sha256
 from uuid import UUID, uuid4
 
 from tldw_chatbook.Sync_Interop.reading_contract import (
@@ -138,7 +139,7 @@ class ReadingBookmarkOwner:
     def _native(self, conn: sqlite3.Connection, local_id: str) -> sqlite3.Row | None:
         return conn.execute(
             """SELECT submitted_url AS url,canonical_url,title,summary,freeform_note AS note,
-                      status,favorite,published_at,read_at,created_at,purge_state,processing_state
+                      status,favorite,published_at,read_at,created_at,purge_state,processing_state,revision
                FROM collection_capture_items WHERE authority_key=? AND capture_id=?""",
             (self.authority, local_id),
         ).fetchone()
@@ -153,7 +154,7 @@ class ReadingBookmarkOwner:
     ) -> dict:
         tags = self.repository._tags_for_ids(conn, [local_id]).get(local_id, ())
         record = dict(row)
-        del record["purge_state"], record["processing_state"]
+        del record["purge_state"], record["processing_state"], record["revision"]
         record.update(tags=list(tags), favorite=bool(row["favorite"]))
         try:
             return validate_bookmark(record)
@@ -432,3 +433,138 @@ class ReadingBookmarkOwner:
         # Display spelling is shared by all local captures using a normalized tag.
         if self._record(conn, local_id, self._native(conn, local_id)) != record:
             raise ReadingBookmarkHold("reading_projection_conflict")
+
+    def _review_candidate(self, conn, uid, record):
+        mapped = self._mapping(conn, uid)
+        if self._has_tombstone(conn, uid):
+            return None
+        if mapped is None:
+            matches = conn.execute(
+                """SELECT capture_id FROM collection_capture_items WHERE authority_key=?
+                   AND purge_state IS NULL AND (canonical_url=? OR capture_id=?) LIMIT 2""",
+                (self.authority, record["canonical_url"], f"capture-{UUID(uid).hex}"),
+            ).fetchall()
+            if len(matches) != 1:
+                return None
+            local_id = matches[0][0]
+            mapped = conn.execute(
+                "SELECT * FROM reading_bookmark_records WHERE authority_key=? AND local_id=?",
+                (self.authority, local_id),
+            ).fetchone()
+            # Rebinding an independently acknowledged identity would merge two
+            # distinct home objects and strand its children.
+            if mapped and (
+                mapped["head"] or self._has_tombstone(conn, mapped["portable_id"])
+            ):
+                return None
+        else:
+            local_id = mapped["local_id"]
+        native = self._native(conn, local_id)
+        if (
+            native is None
+            or native["purge_state"] is not None
+            or (mapped and not self._witnessed(conn, local_id))
+        ):
+            return None
+        local = self._record(conn, local_id, native)
+        proof = [local_id, native["revision"], local, list(mapped) if mapped else None]
+        witness = sha256(_encode(proof).encode("utf-8")).hexdigest()
+        return local_id, local, mapped, witness
+
+    def remember_review(self, uid: str, head: str, record: dict) -> None:
+        """Keep both populated bookmark versions available for explicit adoption."""
+        uid, head, record = read_item(dict(id=uid, head=head, record=record))
+        with self._transaction(write=True) as conn:
+            candidate = self._review_candidate(conn, uid, record)
+            if candidate is not None:
+                local_id, _, mapping, witness = candidate
+                if mapping is None:
+                    # A capture created during the scan has no outbound intent
+                    # yet. Pin its row before presenting the adoption decision.
+                    self._remember(conn, local_id, str(uuid4()))
+                    self._witness(conn, local_id)
+                    witness = self._review_candidate(conn, uid, record)[3]
+                conn.execute(
+                    """INSERT INTO reading_bookmark_reviews
+                       (authority_key,portable_id,local_id,head,witness,record_json) VALUES(?,?,?,?,?,?)
+                       ON CONFLICT(authority_key,portable_id) DO UPDATE SET
+                       local_id=excluded.local_id,head=excluded.head,witness=excluded.witness,
+                       record_json=excluded.record_json""",
+                    (self.authority, uid, local_id, head, witness, _encode(record)),
+                )
+
+    def reviews(self) -> list[dict]:
+        """Return actionable, witnessed bookmarks in this user's library."""
+        with self._transaction(write=False) as conn:
+            result = []
+            for row in conn.execute(
+                "SELECT * FROM reading_bookmark_reviews WHERE authority_key=? ORDER BY portable_id",
+                (self.authority,),
+            ):
+                uid, record = row["portable_id"], json.loads(row["record_json"])
+                try:
+                    candidate = self._review_candidate(conn, uid, record)
+                except ReadingBookmarkHold:
+                    continue
+                if candidate is None or candidate[3] != row["witness"]:
+                    continue
+                local_id, local, mapped, witness = candidate
+                result.append(
+                    dict(
+                        id=uid,
+                        head=row["head"],
+                        local_id=local_id,
+                        record=record,
+                        local=local,
+                        witness=witness,
+                        reason="bookmark_collision",
+                        previous_id=mapped["portable_id"] if mapped else None,
+                    )
+                )
+            return result
+
+    def resolve(self, uid: str, head: str, witness: str, choice: str) -> None:
+        """Adopt the reviewed home identity and apply the chosen bookmark version."""
+        with self._transaction(write=True) as conn:
+            row = conn.execute(
+                """SELECT * FROM reading_bookmark_reviews WHERE authority_key=? AND portable_id=?
+                   AND head=? AND witness=?""",
+                (self.authority, uid, head, witness),
+            ).fetchone()
+            if row is None or choice not in ("local", "home"):
+                raise ReadingBookmarkHold("reading_review_changed")
+            record = json.loads(row["record_json"])
+            candidate = self._review_candidate(conn, uid, record)
+            if (
+                candidate is None
+                or candidate[0] != row["local_id"]
+                or candidate[3] != witness
+            ):
+                raise ReadingBookmarkHold("reading_review_changed")
+            local_id, _, mapped, _ = candidate
+            if mapped is not None and mapped["portable_id"] != uid:
+                conn.execute(
+                    "DELETE FROM reading_bookmark_records WHERE authority_key=? AND portable_id=?",
+                    (self.authority, mapped["portable_id"]),
+                )
+                mapped = None
+            if mapped is None:
+                self._remember(conn, local_id, uid)
+                self._witness(conn, local_id)
+            if choice == "home":
+                self._install(conn, local_id, self._native(conn, local_id), record)
+            digest = bookmark_hash(record)
+            receipt = self._receipt(conn, uid, head)
+            if receipt is None:
+                self._save_receipt(conn, uid, head, digest)
+            elif receipt["payload_hash"] != digest:
+                raise ReadingBookmarkHold("reading_review_changed")
+            conn.execute(
+                """UPDATE reading_bookmark_records SET head=?,acknowledged_hash=?,pending_id=NULL,pending_json=NULL
+                   WHERE authority_key=? AND portable_id=?""",
+                (head, digest, self.authority, uid),
+            )
+            conn.execute(
+                "DELETE FROM reading_bookmark_reviews WHERE authority_key=? AND portable_id=?",
+                (self.authority, uid),
+            )

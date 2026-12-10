@@ -1,9 +1,73 @@
 from types import SimpleNamespace
 from uuid import uuid4
+from hashlib import sha256
 
 import pytest
 
 from tldw_chatbook.Sync_Interop.reading_exchange import ReadingConflict, exchange
+
+
+@pytest.mark.asyncio
+async def test_native_copy_replaced_after_metadata_acceptance_publishes_new_version(
+    tmp_path,
+):
+    from Tests.Library.test_reading_content_owner import library
+    from tldw_chatbook.Library.collections_offline_store import CollectionsOfflineStore
+    from tldw_chatbook.Library.reading_content_owner import ReadingContentOwner
+
+    with library(tmp_path / "reading.db") as (repo, selected):
+        store = CollectionsOfflineStore(
+            repo, data_root=tmp_path, authority_fingerprint="native-reader"
+        )
+        owner = ReadingContentOwner(
+            selected.bookmarks, selected.selection_key, copy_store=store
+        )
+        parent = str(uuid4())
+        selected.bookmarks.apply(parent, "article", BOOK)
+        capture = owner.copy_identity(parent)
+        store.save_copy(capture, b"previous", "text/plain")
+        accepted, uploaded = [], []
+
+        async def metadata(method, path, **params):
+            if method == "POST":
+                return {**SCOPE, "items": [accepted[-1]], "held": 0, "next": None}
+            request = params["json"]
+            assert request["expected_head"] == (None if not accepted else "file-1")
+            if not accepted:
+                store.delete_copy(capture)
+                store.save_copy(capture, b"replacement", "text/plain")
+            item = dict(
+                id=path.rsplit("/", 1)[1],
+                head=f"file-{len(accepted) + 1}",
+                record=request["record"],
+            )
+            accepted.append(item)
+            return {**SCOPE, **item}
+
+        async def upload(method, path, *, params, raw_content, headers):
+            data = b"".join([chunk async for chunk in raw_content])
+            uploaded.append(data)
+            return {
+                **SCOPE,
+                "id": accepted[-1]["id"],
+                "head": params["head"],
+                "stored": True,
+                "digest": "sha256:" + sha256(data).hexdigest(),
+                "size": len(data),
+            }
+
+        transport = SimpleNamespace(
+            request=metadata, client=SimpleNamespace(_request=upload)
+        )
+        first = await exchange(
+            owner, transport, **SCOPE, check=lambda: None, content=True
+        )
+        assert (first.sent, first.held, owner.reviews()) == (0, 1, [])
+        second = await exchange(
+            owner, transport, **SCOPE, check=lambda: None, content=True
+        )
+        assert (second.sent, second.held, uploaded) == (1, 0, [b"replacement"])
+
 
 SCOPE = dict(dataset_id="personal", device_id="chatbook", owner_epoch=str(uuid4()))
 BOOK = dict(
