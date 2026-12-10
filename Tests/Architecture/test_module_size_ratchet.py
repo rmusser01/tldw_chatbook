@@ -236,7 +236,8 @@ _BUDGETS: dict[str, int] = {
     # exact measurement; the hold also covers first paint to _ui_ready.
     # 2026-12-04, TASK-43755 review round 4 (growth only): 5757 -> 5761 (+4),
     # exact measurement; a failed no-splash setup ends the pre-ready hold.
-    "tldw_chatbook/app.py": 5761,
+    # TASK-21509 moves Research composition out of app.py: 5,761 -> 5,717.
+    "tldw_chatbook/app.py": 5717,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     "tldw_chatbook/app_startup.py": 176,
     # TASK-34406.7: app-owned served control and relay bodies, born governed.
@@ -1127,7 +1128,8 @@ _BUDGETS: dict[str, int] = {
     # the precedent already in the package.
     # 2026-12-06 (dec02-batch-1): 16678 -> 16686 (+8 lines for scoped quiz
     # list params and conditional profile catalog 304 handling).
-    "tldw_chatbook/tldw_api/client.py": 16686,
+    # TASK-21509: shared chat message append and list_quizzes move to mixins: 16686 -> 16648.
+    "tldw_chatbook/tldw_api/client.py": 16648,
     # Added 2026-09-21 (task-32901), each at its exact measured size as of
     # `origin/dev` 9e33252708 — see the module docstring's second pass.
     # 2026-12-08, PR #4039 (bde492dccb, parked citation query key + failure

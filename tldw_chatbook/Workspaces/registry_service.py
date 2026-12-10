@@ -53,6 +53,7 @@ from .models import (
     WorkspaceRuntimeBinding,
     WorkspaceSyncStatus,
     WorkspaceTransferPolicy,
+    _WorkspaceOutputMembershipAccess,
     registry_now_iso,
 )
 from .change_review_consent import (
@@ -255,6 +256,13 @@ def _filesystem_binding_missing(locator: str) -> bool:
 
 class WorkspaceRegistryServiceError(Exception):
     """Base exception for workspace registry failures."""
+
+
+class WorkspaceMembershipConflict(WorkspaceRegistryServiceError):
+    """The output membership changed after the caller captured it."""
+
+    def __init__(self) -> None:
+        super().__init__("The workspace output link changed. Refresh and try again.")
 
 
 class WorkspaceArchiveConflict(WorkspaceRegistryServiceError):
@@ -645,7 +653,7 @@ def _validated_remote_exclusion_relative(binding: Any, path: str) -> PurePosixPa
     return candidate
 
 
-class LocalWorkspaceRegistryService:
+class LocalWorkspaceRegistryService(_WorkspaceOutputMembershipAccess):
     """SQLite-backed local workspace registry."""
 
     def __init__(
@@ -3906,17 +3914,7 @@ def _workspace_from_row(row: sqlite3.Row) -> WorkspaceRecord:
     )
 
 
-def _membership_from_row(row: sqlite3.Row) -> WorkspaceMembership:
-    return WorkspaceMembership(
-        membership_id=row["membership_id"],
-        workspace_id=row["workspace_id"],
-        item_type=row["item_type"],
-        item_id=row["item_id"],
-        role=row["role"],
-        transfer_policy=WorkspaceTransferPolicy(row["transfer_policy"]),
-        title=row["title"],
-        created_at=row["created_at"],
-    )
+from .workspace_output_store import _membership_from_row
 
 
 def _quick_note_receipt_from_row(row: sqlite3.Row) -> ResearchQuickNoteReceipt:

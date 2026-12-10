@@ -22,25 +22,13 @@ ChatMessage {
     margin-bottom: $ds-space-1;
     overflow-y: auto;  /* Allow scrolling within long messages */
 }
-ChatMessage > Vertical {
-    border: round $surface;
-    background: $panel;
-    padding: $ds-space-0 $ds-space-1;
-    width: $ds-width-full;
-    height: auto;
-}
+ChatMessage > Vertical { border: round $surface; background: $panel; padding: $ds-space-0 $ds-space-1; width: $ds-width-full; height: auto; }
 ChatMessage.-user > Vertical {
     background: $boost; /* Different background for user */
     border: round $accent;
 }
-ChatMessage.-tool-call > Vertical {
-    background: $surface-lighten-1;
-    border: round $warning;
-}
-ChatMessage.-tool-result > Vertical {
-    background: $surface-lighten-1;
-    border: round $success;
-}
+ChatMessage.-tool-call > Vertical { background: $surface-lighten-1; border: round $warning; }
+ChatMessage.-tool-result > Vertical { background: $surface-lighten-1; border: round $success; }
 .message-header {
     width: $ds-width-full;
     padding: $ds-space-0 $ds-space-1;
@@ -56,10 +44,7 @@ ChatMessage.-tool-result > Vertical {
     overflow-y: auto;  /* Allow scrolling within long text */
 }
 
-.message-text.tts-generating {
-    opacity: 0.8;
-    border-left: thick $accent;
-}
+.message-text.tts-generating { opacity: 0.8; border-left: thick $accent; }
 .message-actions {
     height: auto;
     width: $ds-width-full;
@@ -77,30 +62,12 @@ ChatMessage.-tool-result > Vertical {
     background: $surface-lighten-2;
     color: $text-muted;
 }
-.message-actions Button:hover {
-    background: $surface;
-    color: $text;
-}
-.message-actions Button:focus {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-    outline: none;
-}
-.message-actions Button:focus:hover {
-    background: $ds-surface-raised;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-    outline: none;
-}
+.message-actions Button:hover { background: $surface; color: $text; }
+.message-actions Button:focus { background: $ds-focus-bg; color: $ds-focus-fg; text-style: bold underline; outline: none; }
+.message-actions Button:focus:hover { background: $ds-surface-raised; color: $ds-focus-fg; text-style: bold underline; outline: none; }
 /* The destructive member of the action strip (both message widgets
    compose the trash button with `action-button delete-button`). Promoted
    from the two identical DEFAULT_CSS copies (ADR-161 task 8c). */
-.message-actions .delete-button:hover {
-    background: $error;
-    color: white;
-}
+.message-actions .delete-button:hover { background: $error; color: white; }
 /* Initially hide AI actions until generation is complete */
-ChatMessage.-ai .message-actions.-generating {
-    display: none;
-}
+ChatMessage.-ai .message-actions.-generating { display: none; }
