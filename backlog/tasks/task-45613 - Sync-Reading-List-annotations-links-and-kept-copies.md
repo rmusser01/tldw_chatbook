@@ -12,7 +12,7 @@ labels:
 dependencies: []
 ---
 
-Extend the verified bookmark exchange through both native Collections owners. Companion work is tracked in tldw_server TASK-16152. [Contract, examples and branch prerequisites](../../Docs/Development/Reading-List-sync.md)
+Extend the verified bookmark exchange through both native Collections owners. Companion work is tracked in tldw_server TASK-16166. [Contract, examples and branch prerequisites](../../Docs/Development/Reading-List-sync.md)
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->

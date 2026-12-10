@@ -1,6 +1,6 @@
 # ADR-379 — Sync the contents of an enrolled Reading List
 
-Accepted December 10, 2026 for TASK-45613 and companion TASK-16152.
+Accepted December 10, 2026 for TASK-45613 and companion TASK-16166.
 
 Bookmarks already have portable identities, conditional heads and an explicit device selection. Add a separately confirmed content selection on the same bookmark owner, account, dataset, device and epoch. An existing bookmark selection keeps its original scope. Each highlight, saved search, Note link, Media reference or explicitly kept copy has its own portable identity, conditional head and durable retry receipt. Parent references use the existing bookmark mapping. The normal Collections readers and writers own applied data on both products.
 
