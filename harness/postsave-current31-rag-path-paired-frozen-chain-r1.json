@@ -1,6 +1,6 @@
 {
-  "baseline_head": "2fc70869d4672c2f14384a0e037c991d0edef374",
-  "candidate_head": "2fc70869d4672c2f14384a0e037c991d0edef374",
+  "baseline_head": "9fc2b5ae5be5ceca530803bd13b47b7fb4227d44",
+  "candidate_head": "9fc2b5ae5be5ceca530803bd13b47b7fb4227d44",
   "frozen_helpers": {
     "active_segments.py": "f02fbbfc103dab6e14849b4325be7a5126ec062d76c81de9e72ea2732ced01d1",
     "expected-send.json": "b48934c4954914363fe894ae351c9f4ca70d0533b5291d533a08634ca2f24daf",
@@ -8,7 +8,7 @@
     "postsave-current31-config-guard-r4.py": "3bfda94a213ef7dae0bc72fa38822e03a3eeae5e38609639e1dd545d322b9567",
     "postsave-current31-config-reference-r4.json": "397e4b3fa1f36216a662947012a7fb713e67f18d52a6d06788cafcce0d2c7a8d",
     "postsave-current31-rag-path-host-watch-r1.py": "cfba1e207715423b584bb70a8e1f41a4f6b5581cba7ab1c5287efa83a9b2cef3",
-    "postsave-current31-rag-path-python-prelaunch-r1.json": "3992c3ec12470be4c752a4595b3e698c6e47b9a09492d60d38da75bce88bfe0a",
+    "postsave-current31-rag-path-python-prelaunch-r1.json": "4bbcf8f64a5d0c74a2a521b2c882b0e2fd2dbe12e7e5bc70887ea6530648e8b9",
     "postsave-current31-rag-path-qualify-pairs-r1.py": "019a3d59bfd220cd45ac55d17fba6dda3a9f15a189f0067e26cf7a1cc350386b",
     "postsave-current31-rag-path-quiet-host-r1.py": "8db935b76dc7e8f035f3723b85ad80eb954f2f1a6fcc4c242ca7b7cb2b65497f",
     "postsave-observer.py": "7c02a83a8f5a915f453f94b89e295a24d6ba412d87bb3b1175d36ec3e2b506c8",
@@ -17,8 +17,8 @@
     "pr3023-current-live-launch-r2.py": "b30cc93e757927ec33151ec0cefcc81e36a8ddef5ef287fec8f0dd87d2327b94",
     "pr3023-matched-profile-preparation-r1.py": "860a4465bd70981bfb090e8a0b6b7bc0bcb0007e517b5673545c191d1a8c6fd0",
     "pr3023-postsave-current31-rag-path-firstsend-live-audit-r1.py": "2ed2ee749526f70ec7c0b5c8fc43e5ab0492e50b303b941ddafc0cdfa9e3a1f4",
-    "pr3023-postsave-current31-rag-path-firstsend-live-launch-r1.py": "2b2debd46c8830db3a742ea0525570a8a5fe2badef249169bec77718895cd07d",
-    "pr3023-postsave-current31-rag-path-firstsend-measure-r1.py": "7650f9ad1ff1524e70af7fbb31d93ca87bb72b0f2f278173df53b1b9b328757c"
+    "pr3023-postsave-current31-rag-path-firstsend-live-launch-r1.py": "b340a7a0fca255da86fcb077f69ba4885cad5e2a34c13d7a66142f6394aba629",
+    "pr3023-postsave-current31-rag-path-firstsend-measure-r1.py": "e66c7462a33201e7c60f93bd952578f73da9d3a5ee8ff55df96d0aaa3562e1fd"
   },
   "packet": "paired-postsave-current31-rag-path-firstsend-r1"
 }
