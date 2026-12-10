@@ -8,7 +8,6 @@ escaping of untrusted text -- is a plain function of plain values.
 from __future__ import annotations
 
 import ast
-import inspect
 import itertools
 from pathlib import Path
 from types import SimpleNamespace
@@ -474,17 +473,53 @@ LEAVING_CLASSES = {
 TTS_WIDGET = "Widgets/Persona_Widgets/personas_character_tts_widget.py"
 
 
+def _widget_names(path: Path) -> tuple[set[str], set[str], set[str]]:
+    """What a module names the widgets it builds, read from its AST: the ids
+    (``id=``, ``button_id=``, ``kwargs.setdefault("id", ...)``), the literal
+    heads of ids built from an f-string (``f"personas-mode-{mode}"``) and
+    the ``classes=`` tokens. A has_class() check or a query selector is not
+    a name the widget carries, so it never counts."""
+    ids: set[str] = set()
+    heads: set[str] = set()
+    classes: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        value = None
+        if isinstance(node, ast.keyword) and node.arg in ("id", "button_id"):
+            value = node.value
+        elif isinstance(node, ast.keyword) and node.arg == "classes":
+            if isinstance(node.value, ast.Constant) and isinstance(
+                node.value.value, str
+            ):
+                classes.update(node.value.value.split())
+        elif (  # ``kwargs.setdefault("id", ...)`` in a widget's __init__
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "setdefault"
+            and [type(arg) for arg in node.args] == [ast.Constant, ast.Constant]
+            and node.args[0].value == "id"
+        ):
+            value = node.args[1]
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            ids.add(value.value)
+        elif isinstance(value, ast.JoinedStr) and value.values:
+            head = value.values[0]
+            if isinstance(head, ast.Constant) and head.value:
+                heads.add(head.value)
+    return ids, heads, classes
+
+
 def test_leaves_screen_ids_names_every_control_that_leaves():
+    """Each leaving id is the ``id=`` its module gives the control, and each
+    leaving class a ``classes=`` token on the TTS widget's buttons: a rename
+    there turns this red, even where a has_class() check still names the
+    old class (the text of the module is not the widget)."""
     assert fs.LEAVES_SCREEN_IDS == frozenset(LEAVING_IDS)
     assert fs.LEAVES_SCREEN_CLASSES == frozenset(LEAVING_CLASSES)
     package = ROOT / "tldw_chatbook"
     for widget_id, module in LEAVING_IDS.items():
-        assert f'"{widget_id}"' in (package / module).read_text(encoding="utf-8"), (
-            widget_id
-        )
-    tts = (package / TTS_WIDGET).read_text(encoding="utf-8")
-    for name in LEAVING_CLASSES:
-        assert name in tts, name
+        assert widget_id in _widget_names(package / module)[0], (widget_id, module)
+    tts_classes = _widget_names(package / TTS_WIDGET)[2]
+    assert LEAVING_CLASSES <= tts_classes, sorted(LEAVING_CLASSES - tts_classes)
     for widget_id in LEAVING_IDS:
         assert fs.leaves_screen(widget_id)
     for name in LEAVING_CLASSES:
@@ -514,8 +549,22 @@ def test_arrival_target_and_auto_focus_name_the_same_widget():
 
     assert PersonasScreen.AUTO_FOCUS == f"#{fs.ARRIVAL_FOCUS_ID}"
     assert fs.ARRIVAL_FOCUS_ID == "personas-library-rows"
-    hook = inspect.getsource(PersonasScreen.arrival_focus_target)
-    assert "frame_state.ARRIVAL_FOCUS_ID" in hook
+    # The hook itself, on a stand-in screen (no Textual app runs) where every
+    # F6 stop and the kind chip are mounted and in the focus chain: of all
+    # of them it lands on the list.
+    targets = PersonasScreen._WORKBENCH_FOCUS_TARGETS
+    stops = [w for target in targets for w in target.preferred_focus_ids]
+    mounted = {f"#{w}": object() for w in [*stops, "personas-mode-characters"]}
+    screen = SimpleNamespace(
+        focus_chain=list(mounted.values()),
+        query=lambda selector: [mounted[selector]] if selector in mounted else [],
+        query_one_optional=lambda selector, *_: mounted.get(selector),
+        state=SimpleNamespace(active_mode="characters"),
+        _WORKBENCH_FOCUS_TARGETS=targets,
+    )
+    selector_of = {widget: selector for selector, widget in mounted.items()}
+    landing = PersonasScreen.arrival_focus_target(screen)
+    assert selector_of.get(landing) == f"#{fs.ARRIVAL_FOCUS_ID}"
 
 
 # ---- Frame slice B3: the key projection's contexts and armed keys (spec 4.2, 4.6) ----
@@ -1570,26 +1619,10 @@ def _built_ids() -> tuple[set[str], set[str]]:
     ids: set[str] = set()
     heads: set[str] = set()
     for path in paths:
-        if path == MODULE:
-            continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            value = None
-            if isinstance(node, ast.keyword) and node.arg in ("id", "button_id"):
-                value = node.value
-            elif (  # ``kwargs.setdefault("id", ...)`` in a widget's __init__
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "setdefault"
-                and [type(arg) for arg in node.args] == [ast.Constant, ast.Constant]
-                and node.args[0].value == "id"
-            ):
-                value = node.args[1]
-            if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                ids.add(value.value)
-            elif isinstance(value, ast.JoinedStr) and value.values:
-                head = value.values[0]
-                if isinstance(head, ast.Constant) and head.value:
-                    heads.add(head.value)
+        if path != MODULE:
+            module_ids, module_heads, _ = _widget_names(path)
+            ids |= module_ids
+            heads |= module_heads
     return ids, heads
 
 
