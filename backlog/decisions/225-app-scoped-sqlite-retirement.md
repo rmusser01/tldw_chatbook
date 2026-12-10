@@ -121,8 +121,8 @@ change the logging rule above: the refusal still names owner categories only.
   as when a handle is in use. With none registered, retirement runs as
   before.
 - **The fence stays closed when retirement is skipped.** Reopening it would
-  let a settlement write AgentRuns during app teardown, the race TASK-44744
-  closed. So a settlement still running at the fence loses its remaining
+  let a settlement write AgentRuns after disposal has reported its outcome,
+  during app teardown, which TASK-45340's criterion #3 forbids. So a settlement still running at the fence loses its remaining
   writes even though AgentRuns was not retired, and the next start's
   `recover()` decides the outcome:
   - A wake turn that returned normally leaves its attempt `accepted`, because
