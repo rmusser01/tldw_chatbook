@@ -16,6 +16,7 @@ from .sync_schemas import (
     SyncV2NotesFirstLinkCapturePage,
     SyncV2NotesFirstLinkCaptureRequest,
     SyncV2NotesFirstLinkInventoryPage,
+    SyncV2ProfileBootstrapRequest,
     SyncV2RestoreManifestResponse,
 )
 
@@ -47,9 +48,9 @@ class ProductSyncAPI:
         return SyncV2NotesFirstLinkInventoryPage.model_validate(response)
 
     async def enable_sync_v2_chat_attachment_version(
-        self, *, device_id: str, server_owner_user_id: str
+        self, *, device_id: str, server_owner_user_id: str, dataset_id: str | None = None,
     ) -> None:
-        """Add the attachment adapter to the selected account's existing device."""
+        """Approve the attachment adapter on the selected home or refresh an earlier device enrollment."""
         if (
             not isinstance(device_id, str)
             or not device_id
@@ -60,6 +61,20 @@ class ProductSyncAPI:
             or not server_owner_user_id
         ):
             raise ValueError("Invalid enrolled device")
+        if dataset_id is not None:
+            profile = await self.bootstrap_sync_v2_profile(SyncV2ProfileBootstrapRequest(
+                device_id=device_id, requested_domains=["chat.conversation", "chat.message"],
+                supported_adapter_versions={"chat.message": [1, 2]},
+                client_instance={"manual_product_dataset_id": dataset_id},
+            ))
+            if (
+                profile.user_id != server_owner_user_id or profile.active_dataset_id != dataset_id
+                or profile.device is None or profile.device.device_id != device_id or not profile.device.registered
+                or profile.dataset is None or not profile.dataset.default_personal
+                or profile.dataset.dataset_id != dataset_id or profile.dataset.encryption_policy != "server_trusted_v1"
+            ):
+                raise ValueError("Chat attachment enrollment could not be confirmed")
+            return
         device = await self._request(
             "PATCH",
             f"/api/v1/sync/devices/{quote(device_id, safe='')}",

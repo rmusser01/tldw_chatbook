@@ -1,7 +1,6 @@
 # Sync-v2 client runtime
 
-This page is the canonical runtime reference for Chatbook's Sync-v2 client.
-It covers Database Notes, Notes organization, personal Chat and managed Library files. The server contract defines the wire format. [Database Notes ownership](../../backlog/decisions/377-production-sync-owner-transactions.md) · [Notes organization](../../backlog/decisions/105-portable-notes-organization-and-agent-lessons.md)
+This page covers Database Notes, Notes organization, personal Chat and managed Library files. General enrollment reserves the personal home. Settings asks for each product separately. The same home can also exchange Reading List bookmarks. [Database Notes ownership](../../backlog/decisions/377-production-sync-owner-transactions.md) · [Notes organization](../../backlog/decisions/105-portable-notes-organization-and-agent-lessons.md) · [Reading List](Reading-List-sync.md)
 
 ## Enable Database Notes from Settings
 

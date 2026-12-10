@@ -163,8 +163,8 @@ def _restart_replay(root: Path, python: Path, storage: Path) -> None:
         assert mirror.get(saved.dataset_id, saved.envelopes[0].object_id) == before
 
 
-@pytest.fixture
-def companion_client(tmp_path, monkeypatch):
+def companion_installation(tmp_path: Path) -> CompanionClient:
+    """Select the paired checkout and prepare its private data directory."""
     root_var = os.getenv("TLDW_SYNC_SERVER_ROOT")
     python_var = os.getenv("TLDW_SYNC_SERVER_PYTHON")
     if not root_var and not python_var:
@@ -180,15 +180,20 @@ def companion_client(tmp_path, monkeypatch):
     assert python.is_file()
     (tmp_path / "empty.env").touch()
     (tmp_path / "config.txt").touch()
-    client = CompanionClient(root, python, tmp_path)
+    return CompanionClient(root, python, tmp_path)
+
+
+@pytest.fixture
+def companion_client(tmp_path, monkeypatch):
     # Keep imports warm. The server dispatch still opens and closes the product
     # owners per request, including after a test restores their files.
+    client = companion_installation(tmp_path)
     lock = Lock()
     with (
         (tmp_path / "companion.log").open("w+") as diagnostics,
         subprocess.Popen(  # nosec B603
             [
-                str(python),
+                str(client.python),
                 "-B",
                 str(Path(__file__).with_name("notes_companion_server.py")),
                 "--session",
