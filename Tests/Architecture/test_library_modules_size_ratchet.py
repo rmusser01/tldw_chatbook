@@ -867,7 +867,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-09, ADR-376 Task 3 (Library Skills inline supporting-files authoring):
     # exact measurement after adding supporting-file staging, delta save, in-flight
     # preservation (incl. create-mode deferred recompose), and trust-posture CTA copy. 3171 -> 3519.
-    "tldw_chatbook/UI/Library_Modules/library_skills_controller.py": 3519,
+    # 2026-12-10, ADR-376 Final Fix Wave: deep-link trust focus, post-save Trust shortcut,
+    # and deferred generation-checked file-editor suppress reset. 3519 -> 3549.
+    "tldw_chatbook/UI/Library_Modules/library_skills_controller.py": 3549,
 }
 
 #: Loose on purpose (see `test_screen_size_ratchet.py`'s own 200-line
@@ -898,7 +900,8 @@ _SLACK_TOLERANCE_LINES = 50
 # (measured).
 # 2026-12-09, ADR-376 Task 3 (Library Skills skill_name deep-link):
 # exact measurement after supporting destination/skill_name in navigation context. 841 -> 852.
-_BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] = 852
+# 2026-12-10, ADR-376 Final Fix Wave: arm deep_link_trust_check for untrusted skill deep links. 852 -> 853.
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] = 853
 
 
 # ADR-172 / TASK-32870–32872: initial exact pins for the new artifact owners.

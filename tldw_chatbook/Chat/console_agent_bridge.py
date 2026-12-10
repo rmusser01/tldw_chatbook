@@ -68,6 +68,7 @@ from tldw_chatbook.Agents.agent_models import (
     LOAD_TOOLS_NAME,
     MAX_RUN_CONTROL_STEPS,
     MAX_STEERING_CHARS,
+    PROPOSE_NEW_SKILL_TOOL_NAME,
     RUN_CANCELLED as RUN_CANCELLED,
     RUN_DONE as RUN_DONE,
     RunBudget,
@@ -4324,6 +4325,15 @@ def _compose_run_registry_and_allowed(
             ).max_calls_per_turn
             if cap is not None:
                 caps[name] = int(cap)
+        propose_verdict = evaluate_tool_policy(
+            persona_policy,
+            rule_kind="mcp_tool",
+            tool_name=PROPOSE_NEW_SKILL_TOOL_NAME,
+        )
+        if not propose_verdict.advertised:
+            caps[PROPOSE_NEW_SKILL_TOOL_NAME] = 0
+        elif propose_verdict.max_calls_per_turn is not None:
+            caps[PROPOSE_NEW_SKILL_TOOL_NAME] = int(propose_verdict.max_calls_per_turn)
         registry.set_run_tool_policy(RunToolPolicy(caps) if caps else None)
     return registry, allowed_tools, builtin_names, local_names
 

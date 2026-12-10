@@ -11991,7 +11991,8 @@ class LibraryScreen(BaseAppScreen):
                 )
                 return
         if (
-            target_row_id == LIBRARY_ROW_BROWSE_SKILLS
+            self.is_mounted
+            and target_row_id == LIBRARY_ROW_BROWSE_SKILLS
             and self._skills_state.view == "editor"
             and self._skills_state.selected_skill_name
             and self._skills_state.detail is None
@@ -26419,6 +26420,8 @@ class LibraryScreen(BaseAppScreen):
         self._skills_state.builtin_preview = None
         self._skills_state.file_draft = None
         self._skills_state.file_editor_suppress = False
+        self._skills_state.file_editor_suppress_generation += 1
+        self._skills_state.deep_link_trust_check = False
 
     @on(Button.Pressed, "#library-skill-builtin-customize")
     def handle_library_skill_builtin_customize(self, event: Button.Pressed) -> None:
@@ -26501,6 +26504,7 @@ class LibraryScreen(BaseAppScreen):
     @on(Button.Pressed, "#library-skill-mode-edit")
     @on(Button.Pressed, "#library-skill-mode-trust")
     @on(Button.Pressed, "#library-skill-mode-files")
+    @on(Button.Pressed, "#library-skill-open-trust")
     def handle_library_skill_reader_mode(self, event: Button.Pressed) -> None:
         return self._skills_controller.handle_library_skill_reader_mode(event)
 

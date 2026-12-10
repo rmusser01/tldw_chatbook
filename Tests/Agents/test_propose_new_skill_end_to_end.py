@@ -201,6 +201,7 @@ def _run_bridge_turn(
     skills_context: dict[str, Any] | None = None,
     run_budget: RunBudget | None = None,
     with_script_confirm: bool = False,
+    persona_policy_rules: tuple[dict[str, Any], ...] | None = None,
 ) -> tuple[
     Any,
     _ScriptedGateway,
@@ -260,6 +261,7 @@ def _run_bridge_turn(
             ),
             scratch_root=scratch_root,
             scratch_lease=lambda: contextlib.nullcontext(scratch_root),
+            persona_policy_rules=persona_policy_rules,
         )
     finally:
         db.close()
@@ -932,3 +934,115 @@ def test_new_skill_handoff_defensive_ui_boundaries(tmp_path: Path) -> None:
     finally:
         controller._scratch_spaces.dispose()
         db.close()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "policy_rules",
+    [
+        (
+            {
+                "rule_kind": "mcp_tool",
+                "rule_name": PROPOSE_NEW_SKILL_TOOL_NAME,
+                "allowed": False,
+            },
+        ),
+        (
+            {
+                "rule_kind": "mcp_tool",
+                "rule_name": "calculator",
+                "allowed": True,
+            },
+        ),
+    ],
+    ids=["explicit_deny", "allowlist_omits_propose"],
+)
+def test_workspace_persona_policy_denying_propose_new_skill_hides_and_blocks_in_live_bridge(
+    tmp_path: Path,
+    policy_rules: tuple[dict[str, Any], ...],
+) -> None:
+    store_root = tmp_path / "skills_store"
+    _trust, _local, scope_service = _build_local_skills_stack(store_root)
+    scripts = [
+        [
+            _native_call(
+                PROPOSE_NEW_SKILL_TOOL_NAME,
+                _proposal_args("policy-blocked-skill", with_script=False),
+                "call-policy-blocked",
+            )
+        ],
+        ["Acknowledged policy refusal."],
+    ]
+
+    outcome, gateway, _gate, approval_batches, created_handoffs = _run_bridge_turn(
+        tmp_path,
+        skills_service=scope_service,
+        scripts=scripts,
+        decide=lambda pending: {row.call_id: "approve_once" for row in pending},
+        persona_policy_rules=policy_rules,
+    )
+
+    assert PROPOSE_NEW_SKILL_TOOL_NAME not in _advertised_tool_names(
+        gateway.tools_seen[0]
+    )
+    assert approval_batches == []
+    assert created_handoffs == []
+    assert not (store_root / "skills" / "policy-blocked-skill").exists()
+    tool_steps = [
+        s
+        for s in outcome.steps
+        if s.kind == STEP_TOOL_RESULT and s.tool_name == PROPOSE_NEW_SKILL_TOOL_NAME
+    ]
+    assert tool_steps
+    assert tool_steps[0].tool_outcome == "blocked"
+
+
+@pytest.mark.asyncio
+async def test_console_command_palette_triggers_library_skill_handoff() -> None:
+    from tldw_chatbook.UI.console_command_provider import ConsoleCommandProvider
+
+    screen = ChatScreen.__new__(ChatScreen)
+    posted: list[Any] = []
+    notifications: list[str] = []
+    screen.post_message = posted.append
+    screen.app_instance = SimpleNamespace(
+        notify=lambda message, **_kwargs: notifications.append(str(message))
+    )
+    screen._last_created_skill_handoff = None
+
+    provider = ConsoleCommandProvider(screen=screen, match_style=None)
+    # Before any proposal is created, the handoff palette action is absent.
+    initial_hits = [hit async for hit in provider.discover()]
+    assert not any(
+        "Review last proposed skill" in str(hit.text) for hit in initial_hits
+    )
+
+    # Recording a newly created untrusted skill exposes the non-authorizing palette action.
+    screen._on_console_new_skill_created("palette-handoff-skill")
+    assert posted == []
+
+    discovered = [hit async for hit in provider.discover()]
+    handoff_hits = [
+        hit
+        for hit in discovered
+        if "Console: Review last proposed skill in Library" in str(hit.text)
+    ]
+    assert len(handoff_hits) == 1
+    assert "palette-handoff-skill" in str(handoff_hits[0].help)
+
+    searched = [hit async for hit in provider.search("proposed skill")]
+    assert any(
+        "Console: Review last proposed skill in Library" in str(hit.text)
+        for hit in searched
+    )
+
+    # Invoking the palette hit triggers open_library_skill_handoff -> NavigateToScreen.
+    handoff_hits[0].command()
+    assert len(posted) == 1
+    nav = posted[0]
+    assert isinstance(nav, NavigateToScreen)
+    assert nav.screen_name == TAB_LIBRARY
+    assert nav.screen_context == {
+        "destination": "skills",
+        "skill_name": "palette-handoff-skill",
+    }

@@ -794,6 +794,7 @@ def _apply_navigation_context_state(
         self._skills_state.selected_skill_name = skill_name
         self._skills_state.view = "editor"
         self._skills_state.reader_mode = "edit"
+        self._skills_state.deep_link_trust_check = True
     if open_source_type:
         self._set_library_destination_with_conversation_fence(
             {

@@ -1494,6 +1494,11 @@ class LibrarySkillsController:
             self._library_skill_editor_state
         )
         self._library_skill_file_editor_suppress = False
+        self._library_skill_file_editor_suppress_generation += 1
+        if self._library_skill_deep_link_trust_check:
+            self._library_skill_deep_link_trust_check = False
+            if self._library_skill_editor_state.trust_status != "trusted":
+                self._library_skill_reader_mode = "trust"
         self._library_skill_original_name = self._library_skill_editor_state.name
         self._library_skill_dirty = False
         self._library_skill_status = ""
@@ -1559,6 +1564,8 @@ class LibrarySkillsController:
             self._library_skill_editor_state
         )
         self._library_skill_file_editor_suppress = False
+        self._library_skill_file_editor_suppress_generation += 1
+        self._library_skill_deep_link_trust_check = False
         self._library_skill_original_name = ""
         self._library_skill_dirty = False
         self._library_skill_status = ""
@@ -1806,6 +1813,19 @@ class LibrarySkillsController:
             ).disabled = not self._library_skill_script_grant
         except (NoMatches, QueryError):
             pass
+        try:
+            open_trust_button = self.query_one("#library-skill-open-trust", Button)
+            open_trust_button.label = LibrarySkillsListCanvas._open_trust_button_label(
+                state.trust_status
+            )
+            open_trust_button.display = (
+                bool(self._selected_skill_name)
+                and not self._library_skill_conflict
+                and not self._library_skill_mutation_in_flight
+                and state.trust_status != "trusted"
+            )
+        except (NoMatches, QueryError):
+            pass
         panes = self.query("#library-skill-work-pane")
         if panes:
             pane = panes.first()
@@ -1939,6 +1959,8 @@ class LibrarySkillsController:
         canvas = self._library_skill_file_editor_canvas()
         if canvas is None:
             return
+        self._library_skill_file_editor_suppress_generation += 1
+        generation = self._library_skill_file_editor_suppress_generation
         self._library_skill_file_editor_suppress = True
         try:
             await canvas.sync_supporting_files_ui(
@@ -1948,7 +1970,14 @@ class LibrarySkillsController:
                 rebuild_list=rebuild_list,
             )
         finally:
-            self._library_skill_file_editor_suppress = False
+            def _clear_suppress(expected_gen: int = generation) -> None:
+                if self._library_skill_file_editor_suppress_generation == expected_gen:
+                    self._library_skill_file_editor_suppress = False
+
+            if self.is_mounted:
+                self.call_after_refresh(_clear_suppress)
+            else:
+                _clear_suppress()
 
     def _focus_library_skill_file_editor(self) -> None:
         """Move focus into the inline supporting-file editor when visible."""
@@ -2122,6 +2151,7 @@ class LibrarySkillsController:
     @on(Button.Pressed, "#library-skill-mode-edit")
     @on(Button.Pressed, "#library-skill-mode-trust")
     @on(Button.Pressed, "#library-skill-mode-files")
+    @on(Button.Pressed, "#library-skill-open-trust")
     def handle_library_skill_reader_mode(self, event: Button.Pressed) -> None:
         """Switch the selected Skill's explicit work-pane projection."""
         event.stop()

@@ -725,3 +725,110 @@ async def test_escape_from_supporting_file_editor_respects_dirty_state_guard(
         assert (await local_service.get_skill("escape-guard-skill"))[
             "supporting_files"
         ]["scripts/tool.py"] == "print('orig')\n"
+
+
+@pytest.mark.asyncio
+async def test_deep_link_untrusted_skill_lands_in_trust_mode_and_post_save_cta_switches_to_trust(
+    tmp_path: Path,
+) -> None:
+    trust_service = _real_trust_service(tmp_path)
+    trust_service.bootstrap_trust()
+    app, local_service, _scope = _build_skills_app(
+        tmp_path, trust_service=trust_service, allow_untrusted=False
+    )
+    await local_service.create_skill(
+        name="proposed-skill",
+        content="---\nname: proposed-skill\ndescription: Untrusted proposal\n---\nBody.",
+        supporting_files={"scripts/check.py": "print('hi')\n"},
+        trust_approved=False,
+    )
+    host = LibraryHarness(app)
+    app.notify = host.notify
+
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+
+        # Deep-linking to an untrusted skill lands in Trust mode with Review enabled.
+        screen.apply_navigation_context(
+            {"destination": "skills", "skill_name": "proposed-skill"}
+        )
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                screen._skills_state.selected_skill_name == "proposed-skill"
+                and screen._skills_state.editor_state is not None
+                and screen._skills_state.reader_mode == "trust"
+            ),
+            message="Untrusted deep-link did not land on Trust tab",
+        )
+        await _wait_for_selector(screen, pilot, "#library-skill-trust-region")
+        review_btn = screen.query_one("#library-skill-trust-review", Button)
+        assert review_btn.disabled is False
+
+        # Files mode copy tells users text files/scripts are authored in Edit mode.
+        screen.query_one("#library-skill-mode-files", Button).press()
+        await _wait_for_selector(screen, pilot, "#library-skill-files-region")
+        files_copy = str(
+            screen.query_one("#library-skill-files-read-only", Static).renderable
+        )
+        assert "Edit mode" in files_copy
+        assert "binary" in files_copy.lower()
+
+        # In Edit mode, post-save Trust CTA button is visible and opens Trust tab directly.
+        screen.query_one("#library-skill-mode-edit", Button).press()
+        await _wait_for_selector(screen, pilot, "#library-skill-open-trust")
+        open_trust_btn = screen.query_one("#library-skill-open-trust", Button)
+        assert open_trust_btn.display is True
+        open_trust_btn.press()
+        await _wait_for_selector(screen, pilot, "#library-skill-trust-region")
+        assert screen._skills_state.reader_mode == "trust"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_supporting_file_sync_serializes_without_duplicate_ids_and_defers_suppress_clear(
+    tmp_path: Path,
+) -> None:
+    app, local_service, _scope = _build_skills_app(tmp_path)
+    await local_service.create_skill(
+        name="race-skill",
+        content="---\nname: race-skill\ndescription: Race test\n---\nBody.",
+        supporting_files={
+            "references/a.md": "alpha\n",
+            "references/b.md": "beta\n",
+        },
+    )
+    host = LibraryHarness(app)
+    app.notify = host.notify
+
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_skill_in_edit_mode(screen, pilot, "race-skill")
+
+        from tldw_chatbook.Library.library_skills_state import (
+            stage_select_supporting_file,
+        )
+
+        draft = screen._skills_state.file_draft
+        assert draft is not None
+        draft_a = stage_select_supporting_file(draft, "references/a.md")
+        draft_b = stage_select_supporting_file(draft, "references/b.md")
+        canvas = screen._skills_controller._library_skill_file_editor_canvas()
+        assert canvas is not None
+
+        # Concurrent sync calls must serialize cleanly without DuplicateIds.
+        await asyncio.gather(
+            canvas.sync_supporting_files_ui(draft_a),
+            canvas.sync_supporting_files_ui(draft_b),
+            canvas.sync_supporting_files_ui(draft_a),
+        )
+        rows = list(screen.query(".library-skill-file-row"))
+        assert len(rows) == 2
+
+        # Controller sync keeps suppress flag True until after_refresh settles.
+        await screen._skills_controller._sync_library_skill_supporting_files_ui(draft_b)
+        assert screen._skills_state.file_editor_suppress is True
+        await pilot.pause()
+        assert screen._skills_state.file_editor_suppress is False
+        assert screen._skills_state.dirty is False

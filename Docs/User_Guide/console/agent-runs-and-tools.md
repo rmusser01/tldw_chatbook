@@ -2316,10 +2316,11 @@ through `propose_new_skill`
 - **Reviewing and approving in Library ▸ Skills:** When creation succeeds,
   Console shows a non-authorizing notification (`Created untrusted skill
   '<name>'. Review and approve it in Library > Skills before running.`) without
-  stealing focus or auto-navigating mid-run. Open **Library ▸ Skills** (or
-  trigger the skill handoff), inspect or edit the bundle if desired, and
-  complete **Review changes** → **Approve** in the Trust panel before running
-  `$name`.
+  stealing focus or auto-navigating mid-run. Open **Library ▸ Skills** directly
+  or run **Ctrl+P → Console: Review last proposed skill in Library** (which
+  opens the new skill directly to its Trust tab), inspect or edit the bundle if
+  desired, and complete **Review changes** → **Approve** in the Trust panel
+  before running `$name`.
 
 ### Creating and editing characters
 

@@ -132,7 +132,7 @@ class LibrarySkillWorkPane(LibrarySkillsListCanvas):
                 "Supporting files", classes="destination-section", markup=False
             )
             yield Static(
-                "Read-only in Library. File contents are not editable here.",
+                "Read-only in Library's Files view. Author text supporting files and scripts in Edit mode; binary files remain view-only.",
                 id="library-skill-files-read-only",
                 classes="destination-purpose",
                 markup=False,
