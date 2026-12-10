@@ -3,10 +3,13 @@
 from pathlib import Path
 from zipfile import ZipFile
 
+import pytest
+
 from tldw_chatbook.Character_Chat.local_character_persona_service import (
     LocalCharacterPersonaService,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.Persona_Visual import publication
 from tldw_chatbook.Persona_Visual.authoring import (
     persona_visual_draft_publication_snapshot,
 )
@@ -15,11 +18,14 @@ from tldw_chatbook.Persona_Visual.importer import (
     import_persona_visual_pack,
     persona_visual_import_source_root,
 )
-from tldw_chatbook.Persona_Visual.publication import publish_persona_visual
 from tldw_chatbook.Persona_Visual.repository import PersonaVisualRepository
 from tldw_chatbook.Persona_Visual.runtime import resolve_active_persona_visual
 
 
+@pytest.mark.skipif(
+    not publication._posix_guards_available(),
+    reason="requires POSIX descriptor guards for Persona Visual publication",
+)
 def test_server_video_fallback_activates_every_raster_state(tmp_path: Path) -> None:
     archive_path = (
         Path(__file__).parent
@@ -62,7 +68,7 @@ def test_server_video_fallback_activates_every_raster_state(tmp_path: Path) -> N
         )
         try:
             assert repository.get_active_persona_pack(persona_id) is None
-            published = publish_persona_visual(
+            published = publication.publish_persona_visual(
                 repository,
                 persona_visual_draft_publication_snapshot(review.draft),
                 source_root=persona_visual_import_source_root(

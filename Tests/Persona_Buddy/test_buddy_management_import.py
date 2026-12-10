@@ -16,6 +16,7 @@ from tldw_chatbook.Persona_Buddy.preferences import (
     BuddySelection,
     PersonaBuddyPreferences,
 )
+from tldw_chatbook.Persona_Visual import publication
 from tldw_chatbook.UI.Navigation.buddy_management import BuddyManagementCoordinator
 from tldw_chatbook.Widgets.Persona_Widgets.buddy_management_modal import (
     BuddyManagementChoice,
@@ -322,6 +323,10 @@ async def test_modal_can_recover_from_a_missing_file_and_import_the_pasted_path(
         assert not worker_leases(manager.library.db)
 
 
+@pytest.mark.skipif(
+    not publication._posix_guards_available(),
+    reason="requires POSIX descriptor guards to publish the Buddy preview fixture",
+)
 @pytest.mark.asyncio
 async def test_preview_retires_its_worker_connection(imports):
     from rich_pixels import Pixels
