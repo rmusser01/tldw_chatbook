@@ -4268,6 +4268,7 @@ class PersonasScreen(BaseAppScreen):
     @on(PersonaSearchChanged)
     def _handle_search_changed(self, message: PersonaSearchChanged) -> None:
         message.stop()
+        self._end_stray_save_chip()  # the box's letters never reach on_key
         # Search does not change selection or center pane — no unsaved guard needed.
         self._list_state_changes += 1
         previous_query = self.state.search_query
@@ -17301,10 +17302,21 @@ class PersonasScreen(BaseAppScreen):
 
         A key reaches this handler before its own (non-priority) binding
         runs, so the press that sets the chip never clears it. A key a text
-        field types never reaches the screen, so there the chip lasts until
-        the next key the field passes on or a focus move.
+        field types never reaches the screen, so there the field's change
+        ends it (``on_input_changed``, ``_handle_search_changed``).
         """
         self._note_focus_intent()
+        self._end_stray_save_chip()
+
+    def on_input_changed(self, _event: Input.Changed) -> None:
+        """A typed change ends the stray chip (TASK-33910.54): the preview
+        input's letters never reach ``on_key``. The items search's change is
+        stopped in its pane and arrives as ``PersonaSearchChanged``."""
+        self._end_stray_save_chip()
+
+    def _end_stray_save_chip(self) -> None:
+        """Drop the stray Ctrl+S chip and re-project the footer, only when it
+        shows, so a keystroke otherwise does no footer work (spec 4.8 L6)."""
         if self._stray_save_chip is not None:
             self._stray_save_chip = None
             self._refresh_key_projection()

@@ -2396,3 +2396,47 @@ async def test_the_guard_save_worker_presses_only_a_save_whose_containers_show(
         assert save.display
         screen.action_personas_save()
         assert presses == [save.id]
+
+
+# ---- B3 follow-up TASK-33910.54: typing in a field ends the stray Ctrl+S chip ----
+
+#: The text fields where a stray Ctrl+S shows the chip and the next letters
+#: are typed, never passed to the screen's ``on_key``.
+_STRAY_CHIP_FIELDS = {
+    "search box": "#personas-library-search",
+    "preview input": "#personas-preview-input",
+}
+
+
+@pytest.mark.parametrize("field", list(_STRAY_CHIP_FIELDS))
+async def test_typing_in_a_field_ends_the_stray_ctrl_s_chip(
+    mock_app_instance, volume_348, field
+):
+    """TASK-33910.54 (spec 4.8 L6): a stray Ctrl+S in the items search box or
+    the preview input leads the footer with the chip, and the first changed
+    character ends it; the field keeps focus and the letter. New with B3
+    (dev has no chip), where the chip outlived typing; this change fixes
+    it."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await wait_until(
+            pilot,
+            lambda: screen.state.selected_entity_id is not None,
+            what="the auto-selected character",
+        )
+        box = screen.query_one(_STRAY_CHIP_FIELDS[field], Input)
+        box.focus()
+        await settle(pilot)
+        assert screen.focused is box
+        footer = screen.query_one(AppFooterStatus)
+        chip = f"{_NOTHING_TO_SAVE} | "
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        assert footer.shortcut_text.startswith(chip)
+        await pilot.press("a")
+        await pilot.pause()
+        assert box.value == "a"
+        assert screen.focused is box
+        assert not footer.shortcut_text.startswith(chip), footer.shortcut_text
