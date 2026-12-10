@@ -3,7 +3,7 @@ name: Current dev first-send macOS diagnostic
 on:
   push:
     branches:
-      - codex/firstsend-next-9fc2b5ae-diagnostic
+      - codex/firstsend-followup-9fc2b5ae-diagnostic
 
 permissions:
   contents: read
@@ -34,7 +34,7 @@ jobs:
           mkdir -p "$FIRSTSEND_ARTIFACTS"
           printf 'FIRSTSEND_ARTIFACTS=%s\n' "$FIRSTSEND_ARTIFACTS" >> "$GITHUB_ENV"
           cp -R harness "$RUNNER_TEMP/firstsend-kit"
-          test "$(git rev-parse HEAD^)" = aed049112280ead14646a317e898bd5b7f97e1b1
+          test "$(git rev-parse HEAD^)" = 137f3486cbab1efd34ae3c3581a1537f2a65b6c1
           git fetch --no-tags --depth=1 origin 9fc2b5ae5be5ceca530803bd13b47b7fb4227d44
           test "$(git rev-parse FETCH_HEAD)" = 9fc2b5ae5be5ceca530803bd13b47b7fb4227d44
           git switch -c codex/console-postsave-current31 9fc2b5ae5be5ceca530803bd13b47b7fb4227d44
