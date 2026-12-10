@@ -983,32 +983,53 @@ class RecoveryService:
         nothing the safety copy can keep. A changed target, selection or
         safety scope is a different plan and runs the pass again.
 
+        Review r2 (vr2-N1): credentials a working keychain answered "nothing
+        stored" for (``CredentialReview.settled``) are not listed; the
+        returned plan acknowledges them itself, so the safety copy's equality
+        check still holds and later rollback is unchanged.
+
         Returns:
             The refreshed plan and the ``CredentialReview``.
         """
         from .credential_review import CredentialReview, review_rollback_credentials
 
         with self._lock:
-            reused = self._credential_reviews.get(_reviewed_plan_key(plan))
-        if reused is not None:
-            return plan, reused
-        with self._lock:
-            work, _ = self._workspaces[inspection_id]
-        try:
-            review = review_rollback_credentials(
-                plan, staging_parent=work, cancel=cancel
+            review = self._credential_reviews.get(_reviewed_plan_key(plan))
+        ran = review is None
+        if ran:
+            with self._lock:
+                work, _ = self._workspaces[inspection_id]
+            try:
+                review = review_rollback_credentials(
+                    plan, staging_parent=work, cancel=cancel
+                )
+            except InterruptedError:
+                raise
+            except Exception as error:  # noqa: BLE001 - only a bounded code leaves
+                # The pass needs a discoverable profile: a damaged config
+                # (which Replace may still recover) cannot be discovered.
+                # Review goes on, and the safety copy's own check remains the
+                # backstop.
+                review = CredentialReview((), unavailable=self.issue_code(error))
+        acknowledged = tuple(
+            sorted({*plan.acknowledged_credential_issues, *review.settled})
+        )
+        refreshed = plan
+        if ran or acknowledged != plan.acknowledged_credential_issues:
+            refreshed = self.preview_restore(
+                inspection_id,
+                **{**choices, "acknowledged_credential_issues": acknowledged},
             )
-        except InterruptedError:
-            raise
-        except Exception as error:  # noqa: BLE001 - only a bounded code leaves
-            # The pass needs a discoverable profile: a damaged config (which
-            # Replace may still recover) cannot be discovered. Review goes on,
-            # and the safety copy's own check remains the backstop.
-            review = CredentialReview((), unavailable=self.issue_code(error))
-        refreshed = self.preview_restore(inspection_id, **choices)
-        if dc_replace(refreshed, target_fingerprint=plan.target_fingerprint) != plan:
-            raise ValueError("target_changed")
-        if review.unavailable is None:
+            if (
+                dc_replace(
+                    refreshed,
+                    target_fingerprint=plan.target_fingerprint,
+                    acknowledged_credential_issues=plan.acknowledged_credential_issues,
+                )
+                != plan
+            ):
+                raise ValueError("target_changed")
+        if ran and review.unavailable is None:
             with self._lock:
                 self._credential_reviews[_reviewed_plan_key(refreshed)] = review
         return refreshed, review
@@ -1133,7 +1154,7 @@ class RecoveryService:
                 from .credential_review import acknowledgement_issue
 
                 disagreement = acknowledgement_issue(
-                    reviewed.codes, plan.acknowledged_credential_issues
+                    reviewed.found, plan.acknowledged_credential_issues
                 )
                 if disagreement is not None:
                     raise ValueError(disagreement)

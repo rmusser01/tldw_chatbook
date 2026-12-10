@@ -2783,7 +2783,7 @@ class BackupRestoreScreen(Screen):
                     )
 
                     disagreement = acknowledgement_issue(
-                        credentials.codes, plan.acknowledged_credential_issues
+                        credentials.found, plan.acknowledged_credential_issues
                     )
                     if disagreement is not None:
                         availability = (False, disagreement)
@@ -2978,10 +2978,19 @@ class BackupRestoreScreen(Screen):
             f"Additional safety-copy source: {key}" for key in plan.safety_scope
         )
         named = {row.code: row.label for row in credentials.rows} if credentials else {}
+        settled = set(credentials.settled) if credentials else set()
         rows.extend(
             f"Acknowledged safety-copy credential omission: {named.get(issue, issue)}"
             for issue in plan.acknowledged_credential_issues
+            if issue not in settled
         )
+        if settled:
+            # Review r2 (vr2-N1): a working keychain answered "nothing stored"
+            # for these, so there is nothing to keep and nothing to tick.
+            rows.append(
+                f"Credentials with nothing stored to keep: {len(settled)}"
+                " (acknowledged for you)"
+            )
         if credentials is not None and credentials.rows:
             rows.append(
                 f"Credentials the safety copy cannot keep: {len(credentials.rows)}"

@@ -696,3 +696,103 @@ async def test_check_all_ticks_every_row_listed_under_one_cause(tmp_path, monkey
             assert not screen.query_one("#backup-start-restore", Button).disabled
     finally:
         await asyncio.to_thread(service.close)
+
+
+@pytest.mark.asyncio
+async def test_credentials_with_nothing_stored_are_not_listed(tmp_path, monkeypatch):
+    """Rows for credentials that provably hold no value are not listed (r2).
+
+    Review round r2 (vr2-N1). A working keychain that answers "nothing
+    stored" (``credential_missing``) proves there is nothing to keep, yet
+    Review listed each such credential for a tick. They are now settled by
+    the service, which acknowledges them in the plan it returns: no
+    checkbox, no "Acknowledged …" line, one count line, and Start waits only
+    for the rows that are listed.
+    """
+    from dataclasses import replace
+
+    from textual.widgets import Button, Checkbox, Select, Static
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.Backup_Recovery.credential_review import (
+        CredentialReview,
+        CredentialReviewRow,
+    )
+    from tldw_chatbook.Backup_Recovery.recovery_service import (
+        RecoveryService,
+        issue_message,
+    )
+    from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
+
+    listed = CredentialReviewRow(
+        "credential_unreadable:" + "1" * 64, _SERVER, issue_message("credential_unreadable")
+    )
+    settled = ("credential_missing:" + "2" * 64, "credential_missing:" + "3" * 64)
+    service = RecoveryService(tmp_path / "control")
+    monkeypatch.setattr(
+        service,
+        "preview_restore",
+        lambda inspection, **c: _plan(c["acknowledged_credential_issues"]),
+    )
+    monkeypatch.setattr(service, "restore_group_requirements", lambda *a, **k: None)
+    monkeypatch.setattr(
+        service, "replacement_capability", lambda plan: (True, "release_capability_available")
+    )
+
+    def review_restore_credentials(inspection, plan, **choices):
+        # As the service does: the settled codes join the plan's acknowledgements.
+        merged = tuple(sorted({*plan.acknowledged_credential_issues, *settled}))
+        return (
+            replace(plan, acknowledged_credential_issues=merged),
+            CredentialReview((listed,), settled=settled),
+        )
+
+    monkeypatch.setattr(service, "review_restore_credentials", review_restore_credentials)
+
+    class Harness(App):
+        def on_mount(self):
+            self.push_screen(BackupRestoreScreen(service))
+
+    async def review(pilot, screen):
+        button = screen.query_one("#backup-review-restore", Button)
+        async with asyncio.timeout(5):
+            while button.has_class("-active"):
+                await asyncio.sleep(0.02)
+        screen._restore_plan = None
+        button.focus()
+        await pilot.press("enter")
+        async with asyncio.timeout(10):
+            while screen._restore_plan is None:
+                await asyncio.sleep(0.02)
+        await pilot.pause()
+
+    app = Harness()
+    try:
+        async with app.run_test(size=(110, 44)) as pilot:
+            screen = app.screen
+            screen._show_mode("inspect")
+            screen._inspection_id = "fixture-inspection"
+            screen._inspection_summary = {"destination_slots": (), "profile_ids": ()}
+            screen.query_one("#backup-restore-form").display = True
+            screen.query_one("#backup-restore-mode", Select).value = "replace"
+            await pilot.pause()
+            await review(pilot, screen)
+            area = screen.query_one("#backup-restore-credential-review")
+            assert [box.name for box in area.query(Checkbox)] == [listed.code]
+            preview = str(screen.query_one("#backup-restore-preview", Static).render())
+            assert "Credentials with nothing stored to keep: 2 (acknowledged for you)" in preview
+            assert "credential_missing:" not in preview
+            assert screen._restore_availability == (
+                False,
+                "rollback_credential_review_required",
+            )
+            next(iter(area.query(Checkbox))).value = True
+            await pilot.pause()
+            await review(pilot, screen)
+            assert set(screen._restore_plan.acknowledged_credential_issues) == {
+                listed.code,
+                *settled,
+            }
+            assert not screen.query_one("#backup-start-restore", Button).disabled
+    finally:
+        await asyncio.to_thread(service.close)
