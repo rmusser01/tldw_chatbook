@@ -2526,6 +2526,12 @@ async def test_schedules_failed_run_exposes_consistent_retry_control_state():
         screen = _active_destination_screen(host)
         await _wait_for_selector(screen, pilot, "#schedules-follow-in-console")
         follow_button = screen.query_one("#schedules-follow-in-console", Button)
+        # TASK-44963: the button composes disabled and is enabled only once
+        # the mount's `load_tasks` worker has read the queue and the
+        # active-work adapter, a refresh or more after it is queryable.
+        await _wait_until(
+            pilot, lambda: not follow_button.disabled, "Follow in Console to enable"
+        )
         assert follow_button.disabled is False
         await pilot.click("#schedules-follow-in-console")
         await _wait_for_mock_call(app.open_active_home_item_in_console, pilot)
@@ -2556,6 +2562,10 @@ async def test_schedules_pending_run_uses_shared_approval_status_taxonomy():
         screen = _active_destination_screen(host)
         await _wait_for_selector(screen, pilot, "#schedules-follow-in-console")
         follow_button = screen.query_one("#schedules-follow-in-console", Button)
+        # TASK-44963: enabled by the mount's load, as in the failed-run test.
+        await _wait_until(
+            pilot, lambda: not follow_button.disabled, "Follow in Console to enable"
+        )
         assert follow_button.disabled is False
         await pilot.click("#schedules-follow-in-console")
         await _wait_for_mock_call(app.open_active_home_item_in_console, pilot)
