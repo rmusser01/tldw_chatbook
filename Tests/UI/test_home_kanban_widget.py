@@ -724,6 +724,8 @@ async def test_home_screen_backlog_md_displays_todo_and_picker_persists_selectio
         )
 
         # Open picker modal via Select button and switch column to "In Progress".
+        # Settle layout after the widget recompose so click hits the new button region.
+        await pilot.pause()
         await pilot.click("#home-kanban-configure")
         await _wait_for_widget_predicate(
             pilot,
