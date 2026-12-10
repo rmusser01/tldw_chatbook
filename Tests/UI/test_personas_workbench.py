@@ -7291,6 +7291,12 @@ class TestConversationsPanel:
                 self._start_debounced_conversation_search = MethodType(
                     PersonasScreen._start_debounced_conversation_search, self
                 )
+                # The handler also ends a stray Ctrl+S chip (TASK-33910.54);
+                # with no chip showing the real method does nothing.
+                self._stray_save_chip = None
+                self._end_stray_save_chip = MethodType(
+                    PersonasScreen._end_stray_save_chip, self
+                )
 
             def set_timer(self, delay: float, callback) -> _FakeTimer:
                 timer = _FakeTimer(delay, callback)
