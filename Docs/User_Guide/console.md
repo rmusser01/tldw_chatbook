@@ -389,7 +389,7 @@ same one of five things for the same connection:
 | **Ready · reachable 14:01** | A local, URL or custom endpoint answered its model listing at that local time. A cloud key check that accepted the key but did not list this model reads this too. |
 | **Key verified 14:01** | The provider accepted a cloud key at that local time, through an authenticated model listing that listed this model or the provider's own key check. Nothing was generated, so this proves the key, not a reply. In Switch model each row reads its own model this way, so one key check can show some of a provider's rows Key verified and others reachable. |
 | **Ready · verified 14:01** | A paid generation test of this model succeeded at that time. A test of one model never verifies another. |
-| **Not ready · \<reason\>** | A setup blocker or a known failure, such as "no key", "key rejected", "refused :9099", "timed out", "untrusted cert" (the server's certificate isn't trusted — add your CA in Settings ▸ Network), "plain http" (an https address on a plain-HTTP server), "no model", "window too small" or "model not found". A setup blocker is named before a failed test: with no model chosen, a refused server still reads "no model". |
+| **Not ready · \<reason\>** | A setup blocker or a known failure, such as "no key", "key rejected", "refused :9099", "timed out", "untrusted cert" (the server's certificate isn't trusted — add your CA in Settings ▸ Network), "plain http" (an https address on a plain-HTTP server), "no model", "window too small", "model not found" or "no reply" (the model's last first reply never started; see below). A setup blocker is named before a failed test: with no model chosen, a refused server still reads "no model". |
 
 The words carry the state; colour only repeats it (the Model section line
 turns red when Not ready). While an emergency stop (see Keyboard & commands)
@@ -438,11 +438,16 @@ serving the same model id starts from its own window.
 
 A send that fails also changes the word. If the provider rejects the key on
 a message (401), the chat reads "Not ready · key rejected"; if it cannot find
-the model (404), "Not ready · model not found". These words explain the last
+the model (404), "Not ready · model not found"; if the model's first reply
+never started before the first-token window ran out, "Not ready · no reply"
+for that model (a reply that stopped partway changes nothing, and a refusal
+that arrives late reads as that refusal). These words explain the last
 failure but never lock the composer, not even before a new profile's first
 reply: an empty chat shows the word and its reason on one line instead of the
 Get started card. Send again to retry; a reply clears them, as does saving
-any of that provider's settings (its key, endpoint or models). Saving
+any of that provider's settings (its key, endpoint or models). Any later
+answer from the provider for that model, even a refusal, also clears "no
+reply". Saving
 anything else, such as another provider or the app's own state when you
 visit a screen, keeps them. A 403 changes nothing, because it is often
 about one message or model rather than the key.
@@ -1764,9 +1769,14 @@ this tab's in-flight run, use **Stop**, **Ctrl+G**, or `/stop` instead.
   90-second stall window (`stream_stall_timeout_seconds`). After 15 seconds
   with no answer the reply line reads "Waiting for a reply · 42s · model may
   be loading" (a cloud model's line has no loading hint). The
-  composer's **Stop** (Ctrl+G) ends the wait. If the wait runs out, the
-  failure says the model may still be loading and names that setting, or
-  suggests a smaller model. A cloud model's first token gets the 90-second
+  composer's **Stop** (Ctrl+G) ends the wait. When the window runs out,
+  Console waits up to 10 seconds more for an answer the provider may
+  already be sending, such as a rate-limit refusal that its handler retried
+  before giving up: that refusal is then shown as it would have been inside
+  the window, and is retried the same way. If nothing arrives (or only the
+  start of a reply), the failure says the model may still be loading and
+  names that setting, or suggests a smaller model, and the model reads
+  "Not ready · no reply" until a reply arrives. A cloud model's first token gets the 90-second
   window unless you set `first_token_timeout_seconds`; if it runs out, the
   failure says the provider hasn't started answering and suggests Retry or
   that same setting. Console stops waiting at once, but a local server may

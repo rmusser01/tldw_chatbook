@@ -445,7 +445,8 @@ def console_setup_blocker(readiness: ConsoleSettingsReadiness) -> ConsoleBlocked
     """
     action = readiness.recovery_action
     # TASK-34100.2 review F2: ``refuses_turn`` is False when ready, and when
-    # the only blocker is a past send's 401/404 (``SEND_OUTCOME_BLOCKERS``):
+    # the only blocker is a past send's 401/404 or first reply that never
+    # started (``SEND_OUTCOME_BLOCKERS``, TASK-34100.5 AC#5):
     # every surface says why, and the next send is the retry.
     if not readiness.refuses_turn or action == "wait_for_active_run":
         # The prompt-queue presentation owns active-run admission: it

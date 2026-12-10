@@ -757,12 +757,24 @@ def chat_call_impl(
         raise TimeoutError(
             f"provider turn did not complete within {bridge._CHAT_CALL_TIMEOUT_SECONDS}s"
         ) from None
-    except StreamStallError:
+    except StreamStallError as stall:
         # AC#3: a content stall is reported distinctly from a network error
         # and from a user cancel. AC#4: repeated stalls against the same
         # provider in a session surface a warning instead of silent retries.
         provider_label = self._resolution.provider
         repeated = bridge.record_session_stall(_stall_session_id, provider_label)
+        if stall.first_token:
+            # TASK-34100.5 AC#5: this is where "no definite answer after the
+            # grace window" is final (a late refusal raised its own error
+            # instead), so readiness stops saying Ready for this call's model.
+            from tldw_chatbook.Chat.console_session_settings import (
+                CONSOLE_SEND_OUTCOMES,
+            )
+
+            CONSOLE_SEND_OUTCOMES.record_no_reply(
+                getattr(effective_resolution, "provider", None),
+                getattr(effective_resolution, "model", None),
+            )
         # A stall is terminal for the turn (StreamStallError is non-transient,
         # so the run loop does not retry it). The threshold branch just marks
         # a provider that keeps stalling across turns in this session (AC#4).

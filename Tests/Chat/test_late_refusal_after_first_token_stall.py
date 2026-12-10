@@ -231,6 +231,8 @@ async def test_a_429_after_the_first_token_window_ends_the_turn_like_an_in_windo
     assert STALL_COPY not in late.copy
     assert late.status == in_window.status == "failed"
     assert late.posts == in_window.posts > 2  # the same retries, both layers
+    # TASK-34100.5 AC#5: a definite refusal is never 'no reply' for readiness.
+    assert CONSOLE_SEND_OUTCOMES.outcome_for("moonshot", MODEL, KEY) is None
 
 
 @pytest.mark.parametrize(
@@ -269,6 +271,8 @@ async def test_no_outcome_inside_the_grace_window_keeps_the_stall_copy(
     assert STALL_COPY in late.copy, late.copy
     assert late.calls == [("agent_first", "dispatch_unknown")]
     assert late.posts == 1  # a stall is not retried
+    # TASK-34100.5 AC#5: and readiness keeps it ('Not ready · no reply').
+    assert CONSOLE_SEND_OUTCOMES.outcome_for("moonshot", MODEL, KEY) == "no_reply"
     assert time.monotonic() - started < 20
 
 

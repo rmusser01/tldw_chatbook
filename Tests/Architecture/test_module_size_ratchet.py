@@ -2311,7 +2311,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-23, PR #3517's port onto dev b31e3e9241 (round 24; owner decision
     # 2026-10-04, expand limits): dev measures 3,499 (no row), plus this branch's
     # +766, exact: 4,265.
-    "tldw_chatbook/Chat/console_session_settings.py": 4265,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.3.2 / TASK-34100.5 +64
+    # (the 'no reply' send outcome and its blocker; dev 9fc2b5ae5b measures
+    # 4,265, exact: 4,329).
+    "tldw_chatbook/Chat/console_session_settings.py": 4329,
 }
 
 #: Same tolerance as the Library controller ratchet: loose enough that

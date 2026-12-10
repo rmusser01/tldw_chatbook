@@ -181,6 +181,8 @@ ConsoleSettingsBlockerCode = Literal[
     "capacity_exhausted",
     "key_rejected_on_send",
     "model_unavailable",
+    # TASK-34100.5 AC#5: the model's last first reply never started.
+    "no_reply_on_send",
 ]
 ConsoleSettingsRecoveryAction = Literal[
     "select_provider",
@@ -211,6 +213,7 @@ _CONSOLE_SETTINGS_BLOCKER_VALUES = frozenset(
         "capacity_exhausted",
         "key_rejected_on_send",
         "model_unavailable",
+        "no_reply_on_send",
     }
 )
 _CONSOLE_SETTINGS_RECOVERY_VALUES = frozenset(
@@ -241,15 +244,20 @@ _BLOCKER_RECOVERY_ACTION = {
     "capacity_exhausted": "adjust_model_limits",
     "key_rejected_on_send": "configure_credential",
     "model_unavailable": "select_model",
+    "no_reply_on_send": "select_model",
 }
 #: Model-level blockers (TASK-34100.2): the provider is set up and keyed, but
 #: this model cannot take a turn. The switcher groups such a provider with the
 #: ready ones and judges each model row on its own.
-MODEL_LEVEL_BLOCKERS = frozenset({"capacity_exhausted", "model_unavailable"})
+MODEL_LEVEL_BLOCKERS = frozenset(
+    {"capacity_exhausted", "model_unavailable", "no_reply_on_send"}
+)
 #: Blockers a past send recorded (TASK-34100.2 review F2): they say why the
 #: last send failed on every surface, but never refuse the next send -- that
 #: send is the retry, and its reply clears them (``refuses_turn``).
-SEND_OUTCOME_BLOCKERS = frozenset({"key_rejected_on_send", "model_unavailable"})
+SEND_OUTCOME_BLOCKERS = frozenset(
+    {"key_rejected_on_send", "model_unavailable", "no_reply_on_send"}
+)
 _BLOCKER_PRECEDENCE = {
     "provider_missing": 0,
     "provider_unsupported": 1,
@@ -264,6 +272,7 @@ _BLOCKER_PRECEDENCE = {
     "active_run": 8,
     "key_rejected_on_send": 8.5,
     "model_unavailable": 8.5,
+    "no_reply_on_send": 8.5,
 }
 _CONFIGURATION_ISSUE_BLOCKER = {
     "provider_missing": "provider_missing",
@@ -2122,6 +2131,8 @@ def build_console_settings_readiness(
         blocker, recovery_action = "key_rejected_on_send", "configure_credential"
     elif send_outcome == "not_found":
         blocker, recovery_action = "model_unavailable", "select_model"
+    elif send_outcome == "no_reply":
+        blocker, recovery_action = "no_reply_on_send", "select_model"
     else:
         blocker, recovery_action = None, None
 
@@ -3008,6 +3019,8 @@ _NOT_READY_REASONS: Mapping[str, str] = MappingProxyType(
         "capacity_exhausted": "window too small",
         "key_rejected_on_send": "key rejected",
         "model_unavailable": "model not found",
+        # TASK-34100.5 AC#5: never "timed out", the connection check's word.
+        "no_reply_on_send": "no reply",
     }
 )
 #: A known connection failure says what happened ("refused" gains the port).
@@ -3116,15 +3129,19 @@ def model_level_not_ready_words(
 
     TASK-34100.2 AC#2: the reply reservation fills the model's window
     ('window too small'), or the model's last send got a 404 ('model not
-    found'). One rule for the switcher rows and Settings' Readiness row.
+    found'); TASK-34100.5 AC#5: or its last first reply never started ('no
+    reply'). One rule for the switcher rows and Settings' Readiness row.
     """
     model_id = normalize_console_model_value(model)
     if not model_id:
         return None
     if console_reply_capacity_exhausted(provider, model_id, max_tokens):
         return f"Not ready · {_NOT_READY_REASONS['capacity_exhausted']}"
-    if CONSOLE_SEND_OUTCOMES.outcome_for(provider, model_id, None) == "not_found":
+    outcome = CONSOLE_SEND_OUTCOMES.outcome_for(provider, model_id, None)
+    if outcome == "not_found":
         return f"Not ready · {_NOT_READY_REASONS['model_unavailable']}"
+    if outcome == "no_reply":
+        return f"Not ready · {_NOT_READY_REASONS['no_reply_on_send']}"
     return None
 
 
@@ -3748,7 +3765,11 @@ class ConsoleAssistantStartup:
 #: Last send outcomes that take a model out of Ready until its inputs change.
 #: ``key_check_rejected`` is a key check's 401 (setup, Settings 't'), recorded
 #: by the shared catalog service (review round 2, F4).
-ConsoleSendOutcome = Literal["unauthorized", "not_found", "key_check_rejected"]
+#: ``no_reply`` (TASK-34100.5 AC#5): the first reply never started -- a
+#: first-token stall with no definite answer inside TASK-34100.3.2's grace.
+ConsoleSendOutcome = Literal[
+    "unauthorized", "not_found", "key_check_rejected", "no_reply"
+]
 #: How long a server-reported context window stands for readiness: the
 #: gateway's ``console_context_window.METADATA_SUCCESS_TTL`` (not imported --
 #: that module loads the HTTP client and the egress guard; a test pins the two
@@ -3782,7 +3803,9 @@ class ConsoleSendOutcomes:
 
     A 401 rejects the KEY (kept per provider and credential revision, so a
     new key starts clean); a 404 loses the MODEL (kept per provider and
-    model). Either stands only while that provider's own settings are the
+    model). A first reply that never started (``no_reply``, TASK-34100.5
+    AC#5) is kept per provider and model too. Each stands only while that
+    provider's own settings are the
     ones it was recorded under (``_provider_settings_scope``): saving its
     key, endpoint or any of its settings clears it, so a composer blocked on
     it is never a dead end, while an unrelated save -- the first reply's
@@ -3808,6 +3831,7 @@ class ConsoleSendOutcomes:
         #: Each value is the provider settings scope it was recorded under.
         self._unauthorized: dict[tuple[str, int], str] = {}
         self._not_found: dict[tuple[str, str], str] = {}
+        self._no_reply: dict[tuple[str, str], str] = {}
         #: Keys a key check rejected. Not tied to the config generation:
         #: setup's own commit publishes one right after its check. A new key
         #: is a new revision, so it starts clean.
@@ -3845,11 +3869,19 @@ class ConsoleSendOutcomes:
     def record_status(
         self, provider: object, model: object, api_key: object, status_code: object
     ) -> None:
-        """Record a failed send's HTTP status (only 401 and 404 are kept)."""
+        """Record a failed send's HTTP status (only 401 and 404 are kept).
+
+        Any status is a definite answer from the provider, so it retires that
+        model's ``no_reply`` (TASK-34100.5 AC#5): the word would no longer
+        explain the last failure.
+        """
         outcome = (
             _SEND_OUTCOME_BY_STATUS.get(status_code) if type(status_code) is int else None
         )
         model_id = str(model or "").strip()
+        if type(status_code) is int and model_id:
+            with self._lock:
+                self._no_reply.pop((_send_outcome_provider_key(provider), model_id), None)
         if outcome is None or not model_id:
             return
         key = _send_outcome_provider_key(provider)
@@ -3870,6 +3902,28 @@ class ConsoleSendOutcomes:
             self._unauthorized.pop((key, revision), None)
             self._rejected_keys.discard((key, revision))
             self._not_found.pop((key, str(model or "").strip()), None)
+            self._no_reply.pop((key, str(model or "").strip()), None)
+
+    def record_no_reply(self, provider: object, model: object) -> None:
+        """Record a first reply that never started (TASK-34100.5 AC#5).
+
+        Called once a first-token stall is final: no answer arrived inside the
+        first-token window or TASK-34100.3.2's grace after it. Kept per
+        provider and model, under that provider's settings scope like a 404;
+        the key does not scope it (a slow model is slow whatever key reaches
+        it). A mid-stream stall is not one: the reply had started.
+
+        Args:
+            provider: The provider the call was sent to.
+            model: The model the call asked for.
+        """
+        model_id = str(model or "").strip()
+        if not model_id:
+            return
+        key = _send_outcome_provider_key(provider)
+        scope = self._scope(key)
+        with self._lock:
+            self._no_reply[(key, model_id)] = scope
 
     def record_key_check(
         self, provider: object, api_key: object, *, rejected: bool
@@ -3912,6 +3966,8 @@ class ConsoleSendOutcomes:
                 return "key_check_rejected"
             if self._not_found.get((key, str(model or "").strip())) == scope:
                 return "not_found"
+            if self._no_reply.get((key, str(model or "").strip())) == scope:
+                return "no_reply"
         return None
 
     def record_window(
@@ -3986,6 +4042,7 @@ class ConsoleSendOutcomes:
         with self._lock:
             self._unauthorized.clear()
             self._not_found.clear()
+            self._no_reply.clear()
             self._rejected_keys.clear()
             self._windows.clear()
 
@@ -4232,6 +4289,13 @@ def _model_level_blocker_detail(
         return (
             f"{display_name} rejected the API key on the last message to {model}. "
             "Update the key, then send again."
+        )
+    if blocker == "no_reply_on_send":
+        return (
+            f"{model} sent no reply to the last message before the first-token "
+            "window ran out. Send again, wait longer by raising "
+            "chat_defaults.first_token_timeout_seconds in config.toml, or "
+            "choose another model."
         )
     return (
         f"{display_name} could not find {model} on the last message (HTTP 404). "

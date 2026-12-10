@@ -59,6 +59,8 @@ _BLOCKER_COPY = {
     "capacity_exhausted": "replies fill this model's whole context window",
     "key_rejected_on_send": "the API key was rejected on the last message",
     "model_unavailable": "the provider could not find this model",
+    # TASK-34100.5 AC#5: the last first reply never started.
+    "no_reply_on_send": "the model sent no reply to the last message",
 }
 _RECOVERY_COPY = {
     "select_provider": (
@@ -180,7 +182,8 @@ def build_console_readiness_presentation(
             "Settings changes wait for the current run to finish."
             if readiness.blocker == "active_run"
             else f"Model not ready: {blocker_copy}"
-            if readiness.blocker in {"capacity_exhausted", "model_unavailable"}
+            if readiness.blocker
+            in {"capacity_exhausted", "model_unavailable", "no_reply_on_send"}
             else f"Provider setup needed: {blocker_copy}"
         )
         action = _RECOVERY_COPY.get(
