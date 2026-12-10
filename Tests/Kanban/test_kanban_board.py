@@ -1739,4 +1739,70 @@ async def test_missing_card_detail_and_fingerprint_error_toast_and_refresh_witho
         assert any("[IO] disk unreadable [/b]" in t for t in toasts)
 
 
+@pytest.mark.asyncio
+@private_profile_test
+async def test_filter_bar_selects_render_single_line_without_wrapping(
+    request, tmp_path
+) -> None:
+    from rich.text import Text as RichText
+    from textual.widgets import Select, Static
+    from textual.widgets._select import SelectCurrent
+    from tldw_chatbook.Kanban_Interop.board_source import CardCreatePayload
+    from tldw_chatbook.Kanban_Interop.local_kanban_service import LocalKanbanService
 
+    service = LocalKanbanService(db_path=tmp_path / "filter_wrap.db")
+    catalog, _ = _make_catalog(tmp_path, local_service=service)
+    board_ref = await catalog.local_adapter.create_board(
+        "Filter Wrap", columns=("To Do",)
+    )
+    await catalog.local_adapter.create_card(
+        board_ref,
+        CardCreatePayload(
+            title="Urgent task",
+            status="To Do",
+            priority="urgent",
+            labels=("frontend",),
+        ),
+    )
+    await catalog.local_adapter.create_card(
+        board_ref,
+        CardCreatePayload(
+            title="Medium task",
+            status="To Do",
+            priority="medium",
+            labels=("backend",),
+        ),
+    )
+
+    app = _CatalogKanbanApp(catalog)
+    async with app.run_test(size=(140, 40)) as pilot:
+        await pilot.pause(0.1)
+        screen = app.screen
+        await _wait_for_board(screen, pilot)
+
+        prio_select = screen.query_one("#kanban-filter-priority", Select)
+        label_select = screen.query_one("#kanban-filter-label", Select)
+
+        prio_label = prio_select.query_one(SelectCurrent).query_one("#label", Static)
+        label_label = label_select.query_one(SelectCurrent).query_one("#label", Static)
+
+        def _plain(w: Static) -> str:
+            rendered = w.render()
+            return rendered.plain if isinstance(rendered, RichText) else str(rendered)
+
+        assert _plain(prio_label) == "Priority"
+        assert _plain(label_label) == "Label"
+        assert prio_select.region.width == 18
+        assert label_select.region.width == 18
+        assert prio_select.region.height == 3
+        assert label_select.region.height == 3
+
+        # Selected values ("urgent", "medium", "frontend") also stay on one line.
+        for prio in ("urgent", "medium"):
+            prio_select.value = prio
+            await pilot.pause(0.05)
+            assert prio_select.region.height == 3
+
+        label_select.value = "frontend"
+        await pilot.pause(0.05)
+        assert label_select.region.height == 3

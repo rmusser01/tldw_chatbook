@@ -82,7 +82,7 @@ the 50-card visible window):
 
 - `/` focuses **Filter cards…**, matching id, display id, title, description,
   milestone, labels, and assignees.
-- **All priorities** and **All labels** dropdowns narrow cards by exact
+- **Priority** and **Label** dropdowns narrow cards by exact
   priority or label.
 - The board header displays visible/total counts, active filters, and any
   malformed-file parse warnings (`! N parse warning(s)`).

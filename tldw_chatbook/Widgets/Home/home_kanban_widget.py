@@ -118,25 +118,27 @@ class HomeKanbanColumnWidget(RecomposeCaptureGuard, Vertical):
     .home-kanban-header {
         width: $ds-width-full;
         height: $ds-height-auto;
-        min-height: $ds-home-control-button-height;
-        align: left middle;
         margin-bottom: $ds-space-1;
     }
     #home-kanban-title {
-        width: $ds-width-fill;
+        width: $ds-width-full;
         min-width: $ds-size-0;
         height: $ds-height-auto;
         color: $ds-text-primary;
         text-style: $ds-text-strong;
-        text-overflow: ellipsis;
-        text-wrap: nowrap;
+    }
+    .home-kanban-header-actions {
+        width: $ds-width-full;
+        height: $ds-home-control-button-height;
+        min-height: $ds-home-control-button-height;
+        align: left middle;
     }
     .home-kanban-header-btn {
         width: $ds-width-auto;
         min-width: $ds-size-0;
         height: $ds-home-control-button-height;
         min-height: $ds-home-control-button-height;
-        margin-left: $ds-space-inline;
+        margin: $ds-space-0 $ds-space-inline $ds-space-0 $ds-space-0;
         padding: $ds-space-0 $ds-space-1;
         border: none;
         background: $ds-surface-raised;
@@ -215,24 +217,25 @@ class HomeKanbanColumnWidget(RecomposeCaptureGuard, Vertical):
 
     def compose(self) -> ComposeResult:
         """Render header actions and either card rows or status copy."""
-        with Horizontal(classes="home-kanban-header"):
+        with Vertical(classes="home-kanban-header"):
             yield Static(
                 self._header_title(),
                 id="home-kanban-title",
                 markup=False,
             )
-            yield Button(
-                "Select",
-                id="home-kanban-configure",
-                classes="home-kanban-header-btn",
-                compact=True,
-            )
-            yield Button(
-                "Open",
-                id="home-kanban-open-board",
-                classes="home-kanban-header-btn",
-                compact=True,
-            )
+            with Horizontal(classes="home-kanban-header-actions"):
+                yield Button(
+                    "Select",
+                    id="home-kanban-configure",
+                    classes="home-kanban-header-btn",
+                    compact=True,
+                )
+                yield Button(
+                    "Open",
+                    id="home-kanban-open-board",
+                    classes="home-kanban-header-btn",
+                    compact=True,
+                )
 
         if self._state.status == "ready" and self._state.cards:
             for idx, card in enumerate(self._state.cards):

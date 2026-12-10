@@ -999,3 +999,110 @@ def test_home_screen_import_purity() -> None:
     assert forbidden_loaded == [], (
         f"Unexpected heavy Kanban imports from home_screen: {forbidden_loaded}"
     )
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_home_screen_kanban_header_stacks_title_above_compact_actions_without_truncating(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from textual.containers import Horizontal
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.test_home_screen import HomeHarness, _active_home_screen
+    from tldw_chatbook.Kanban_Interop.board_catalog import KanbanBoardCatalog
+    from tldw_chatbook.Kanban_Interop.board_source import CardCreatePayload
+    from tldw_chatbook.Kanban_Interop.local_kanban_service import LocalKanbanService
+    from tldw_chatbook.UI.Screens import home_screen as home_screen_module
+
+    monkeypatch.setattr(
+        home_screen_module, "get_cli_setting", lambda *args, **kwargs: None
+    )
+
+    db_path = tmp_path / "header_home_kanban.db"
+    service = LocalKanbanService(db_path=db_path)
+    app_config: dict[str, Any] = {}
+    catalog = KanbanBoardCatalog(
+        local_service=service,
+        local_db_path=db_path,
+        app_config_getter=lambda: app_config,
+        config_reader=lambda _section: {},
+        config_saver=lambda _s, _k, _v: True,
+        lock_dir=tmp_path / "locks",
+    )
+    board_ref = await catalog.local_adapter.create_board(
+        "Personal", columns=("To Do", "Doing", "Done")
+    )
+    await catalog.local_adapter.create_card(
+        board_ref,
+        CardCreatePayload(title="Write docs", status="To Do"),
+    )
+    app_config["home"] = {
+        "kanban_widget": {
+            "selection": {
+                "board_key": board_ref.board_key,
+                "column_name": "To Do",
+                "max_items": 8,
+            }
+        }
+    }
+
+    app = _build_test_app()
+    app.app_config = app_config
+    app._kanban_board_catalog = catalog
+    host = HomeHarness(app)
+
+    async with host.run_test(size=(140, 40)) as pilot:
+        home = _active_home_screen(host)
+        await _wait_for_widget_predicate(
+            pilot,
+            lambda: len(list(home.query("#home-kanban-card-0"))) == 1,
+        )
+        await pilot.pause()
+
+        widget = home.query_one("#home-kanban-widget", HomeKanbanColumnWidget)
+        title = widget.query_one("#home-kanban-title", Static)
+        actions = widget.query_one(".home-kanban-header-actions", Horizontal)
+        configure_btn = actions.query_one("#home-kanban-configure", Button)
+        open_btn = actions.query_one("#home-kanban-open-board", Button)
+
+        # Title sits on line 1 across the full inner width; actions sit in a 1-row bar beneath it.
+        assert title.region.width == widget.content_region.width
+        assert title.region.bottom <= actions.region.y
+        assert actions.region.height == 1
+        assert configure_btn.region.y == open_btn.region.y
+        assert configure_btn.region.right < open_btn.region.x
+
+        # "Personal · To Do (1)" fits cleanly on 1 line with zero ellipsis truncation.
+        assert title.region.height == 1
+        rendered_lines = [title.render_line(y).text for y in range(title.size.height)]
+        assert "…" not in "".join(rendered_lines)
+        assert "Personal · To Do (1)" in "".join(rendered_lines)
+
+        # Longer board + column title also renders completely without ellipsis truncation.
+        widget.sync_state(
+            HomeKanbanColumnState(
+                status="ready",
+                board_key="backlog_md:/tmp/uat",
+                board_name="UAT Demo Backlog",
+                column_name="In Progress",
+                total_count=3,
+                cards=(
+                    HomeKanbanCardSummary(
+                        card_id="TASK-1",
+                        display_id="TASK-1",
+                        title="Check header",
+                    ),
+                ),
+            )
+        )
+        await pilot.pause()
+
+        title = widget.query_one("#home-kanban-title", Static)
+        actions = widget.query_one(".home-kanban-header-actions", Horizontal)
+        assert title.region.bottom <= actions.region.y
+        rendered_long = " ".join(
+            title.render_line(y).text.strip() for y in range(title.size.height)
+        )
+        assert "…" not in rendered_long
+        assert "UAT Demo Backlog" in rendered_long
+        assert "In Progress (3)" in rendered_long
