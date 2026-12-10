@@ -834,7 +834,16 @@ _BUDGETS: dict[str, int] = {
     # the delete reload and the latch check to persona_row_refresh: 17,722 ->
     # 17,713), and `del` asks the delete latch before the unsaved guard, as the
     # toolbar's Delete does: +2 (17,713 -> 17,715, exact measurement).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17715,
+    # B3's focus and guard follow-ups: owner decision (expand limits, never
+    # contort code), TASK-33910.54/.55/.57/.61/.64, 2026-12-10. .61, the
+    # focus-steal check reads Roleplay's own focus (its docstring): +2; .64,
+    # the unsaved report reads the shared visual identity: +1; .55, the
+    # guard's save worker reads SAVE_REGIONS through _shown_save_buttons: -4;
+    # .54, typing ends the stray Ctrl+S chip (_end_stray_save_chip,
+    # on_input_changed): +12; .57, the header paint re-lands focus off the
+    # hidden blocked chip: +3 (re-measured 2026-12-17 on B3 406f27824a:
+    # 17,715 -> 17,729, exact measurement).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17729,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
