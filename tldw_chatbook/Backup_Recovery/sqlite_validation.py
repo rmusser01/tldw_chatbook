@@ -1382,6 +1382,16 @@ class _Restrictions:
                 if allowed:
                     return sqlite3.SQLITE_OK
             if self.migration_owner == "db.prompts.primary":
+                replica_tables = {
+                    "prompt_sync_home", "prompt_sync_selections", "prompt_sync_sources",
+                    "prompt_sync_state", "prompt_sync_receipts", "prompt_sync_reviews",
+                }
+                if source is None and database == "main" and (
+                    action == sqlite3.SQLITE_CREATE_TABLE and first in replica_tables
+                    or action == sqlite3.SQLITE_CREATE_INDEX and second in replica_tables
+                    and first == f"sqlite_autoindex_{second}_1"
+                ):
+                    return sqlite3.SQLITE_OK
                 prompt_indexes = {
                     "idx_prompts_name",
                     "idx_prompts_author",

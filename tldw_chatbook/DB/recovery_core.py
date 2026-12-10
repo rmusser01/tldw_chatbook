@@ -515,7 +515,10 @@ class _CoreAdapter:
             INGEST_JOBS_V8_TABLE_SQL,
             PROMPTS_V4_SCHEMA,
             PROMPTS_V5_SCHEMA,
+            PROMPTS_V6_SCHEMA,
+            PROMPTS_V6_TO_V7_SQL,
             PROMPTS_V4_TO_V5_SQL,
+            with_prompt_collections,
         )
 
         _, version, sql = next(row for row in CORE_SCHEMAS if row[0] == self.owner_id)
@@ -605,8 +608,9 @@ class _CoreAdapter:
                 (7, 8, COLLECTIONS_V7_TO_V8_SQL),
             )
         elif self.owner_id == "db.prompts.primary":
-            schemas += ((4, PROMPTS_V4_SCHEMA), (5, PROMPTS_V5_SCHEMA))
-            versions += (4, 5)
+            schemas += ((4, PROMPTS_V4_SCHEMA), (5, PROMPTS_V5_SCHEMA), (6, PROMPTS_V6_SCHEMA))
+            schemas += tuple((stamp, with_prompt_collections(catalog)) for stamp, catalog in schemas)
+            versions += (4, 5, 6)
             migration = (
                 Path(__file__).parent / "migrations" / "prompts_literal_mixins.sql"
             )
@@ -632,7 +636,7 @@ class _CoreAdapter:
                 )
                 or item.startswith("CREATE TRIGGER prompts_validate_sync_update")
             )
-            migrations = ((4, 5, PROMPTS_V4_TO_V5_SQL), (5, 6, tuple(statements)))
+            migrations = ((4, 5, PROMPTS_V4_TO_V5_SQL), (5, 6, tuple(statements)), (6, 7, PROMPTS_V6_TO_V7_SQL))
         return SchemaPolicy(self.owner_id, versions, schemas, migrations)
 
 

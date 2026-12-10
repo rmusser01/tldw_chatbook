@@ -73,6 +73,10 @@ Settings binds bookmark sync to the local Collections store and an authenticated
 
 Settings enrolls named personal collections separately on each device. The native readers edit the same ordered documents used by the exchange. Both owners check the observed version before applying changes. A reviewed import in Library copies mixed v1 collections and preserves their original recovery data. [Personal collections guide](../Development/Personal-collections-sync.md)
 
+### Saved prompts and recipes
+
+Settings binds `prompt_artifacts_v1` to the active Prompt Library file and personal home. Its native transaction records edits to the prompt or its keywords. The first exchange discovers existing rows on both sides and holds identity or naming conflicts for review. The server's native Prompts API and web Home library read the same SQLite rows. The wire preserves exact stored definition text, including the distinct server and Chatbook recipe formats. [Prompt Library guide](../Development/Prompt-Library-sync.md) · [Native replica](../../tldw_chatbook/Prompt_Management/prompt_sync.py)
+
 ### First link for populated Database Notes libraries
 
 `ServerSyncService.run_notes_first_link` takes the attached `NotesPublication` for the local product database. A caller can set `max_pages=1`, release its handles, then call the service again with the same enrollment. The result includes the current phase, initial server frontier, applied cursor and any reason the run is held. A private same-ID comparison is available through `review_notes_first_link_collision`. Pass the displayed review ID, frontier and choice to commit it. [Service](../../tldw_chatbook/Sync_Interop/server_sync_service.py) · [Companion examples](../../Tests/Sync_Interop/test_notes_first_link_run_companion.py)

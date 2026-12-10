@@ -1375,7 +1375,7 @@ def _child_segment_schema(schema):
         return CHACHANOTES_V87_OWNER_GUARDS.get(match[1], sql) if match else sql
 
     replaced = tuple(guard(sql) for sql in schema)
-    assert sum(a != b for a, b in zip(schema, replaced)) == len(
+    assert sum(a != b for a, b in zip(schema, replaced, strict=True)) == len(
         CHACHANOTES_V87_OWNER_GUARDS
     )
     return tuple(
@@ -2061,6 +2061,40 @@ COLLECTIONS_V8_SCHEMAS = tuple(
 )
 COLLECTIONS_V7_TO_V8_SQL = (*COLLECTIONS_V8_PERSONAL_TABLES, "INSERT INTO schema_version VALUES (8)")
 
+PROMPTS_V6_TO_V7_SQL = _installed_file_migration(
+    Path(__file__).with_name("migrations") / "prompts_v6_to_v7_artifact_sync.sql"
+)
+PROMPTS_V7_SCHEMA = tuple(sorted(
+    PROMPTS_V6_SCHEMA + tuple(sql for sql in PROMPTS_V6_TO_V7_SQL if sql.startswith("CREATE ")),
+    key=_installed_schema_order,
+))
+
+# LocalPromptService installs these exact declarations on first collection access.
+_PROMPT_COLLECTION_SCHEMA = (
+    """CREATE TABLE LocalPromptCollections (
+                collection_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                description TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                version INTEGER NOT NULL DEFAULT 1,
+                deleted INTEGER NOT NULL DEFAULT 0
+            )""",
+    """CREATE TABLE LocalPromptCollectionItems (
+                collection_id INTEGER NOT NULL,
+                prompt_id INTEGER NOT NULL,
+                position INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (collection_id, prompt_id),
+                FOREIGN KEY (collection_id) REFERENCES LocalPromptCollections(collection_id) ON DELETE CASCADE,
+                FOREIGN KEY (prompt_id) REFERENCES Prompts(id) ON DELETE CASCADE
+            )""",
+    """CREATE INDEX idx_local_prompt_collections_deleted_name
+            ON LocalPromptCollections(deleted, name COLLATE NOCASE)""",
+)
+
+
+def with_prompt_collections(schema: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(sorted((*schema, *_PROMPT_COLLECTION_SCHEMA), key=_installed_schema_order))
 
 CHACHANOTES_FILES_V96_TO_V97_SQL = (
     *_installed_file_migration(
@@ -2103,6 +2137,7 @@ CHACHANOTES_V98_SCHEMAS = tuple(
 CHACHANOTES_DICTIONARY_UPDATE_SCHEMA = CHACHANOTES_V98_SCHEMAS[1]
 CORE_SCHEMAS = tuple(
     (owner, 98, CHACHANOTES_V98_SCHEMAS[0]) if owner == "db.chachanotes.primary" else
+    (owner, 7, PROMPTS_V7_SCHEMA) if owner == "db.prompts.primary" else
     (owner, 10, MEDIA_V10_SCHEMA) if owner == "db.media.primary" else (owner, version, sql)
     for owner, version, sql in CORE_SCHEMAS
 )

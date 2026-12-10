@@ -7,6 +7,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from textual.css.query import QueryError
+from textual.widgets import Input
 
 from ...Library.library_prompts_state import build_prompt_editor_state
 from ...Widgets.Library.library_prompt_work_pane import LibraryPromptWorkPane
@@ -74,12 +75,15 @@ async def acknowledge_prompt_save(
     version = result_data.get("version")
     if version is None:
         version = 1 if is_create else (owner._library_prompt_version or 0) + 1
-    detail = dict(owner._library_prompt_detail or {})
+    detail = dict(
+        owner._library_prompt_persisted_detail or owner._library_prompt_detail or {}
+    )
     detail.update(result_data)
     detail.update(
         {
             key: save_fields[key]
             for key in ("name", "author", "details", "system_prompt", "user_prompt")
+            if key in save_fields
         }
     )
     detail.update(id=new_id, version=version)
@@ -119,14 +123,15 @@ async def acknowledge_prompt_save(
         owner._load_library_prompt_memberships()
     else:
         owner._library_prompt_detail = detail
-        owner._library_prompt_original_name = save_fields["name"]
+        owner._library_prompt_persisted_detail = detail
+        owner._library_prompt_original_name = detail["name"]
         owner._library_prompt_version = version
         owner._library_prompt_detached_structured = False
     if submitted_mixin_draft is not None:
         owner._library_prompt_mixin_draft = current_mixin if newer_mixin else None
     owner._selected_prompt_id = new_id
     owner._library_prompt_loaded_id = new_id
-    owner._library_prompt_detail_selected_name = save_fields["name"]
+    owner._library_prompt_detail_selected_name = detail["name"]
     owner._library_prompt_detail_loading = False
     owner._library_prompt_detail_error = ""
     owner._library_prompt_detail_retryable = False
@@ -151,6 +156,13 @@ async def acknowledge_prompt_save(
         )
     owner._library_prompt_block_state = state
     if canvas is not None:
+        # A keyword-only native write can land without changing the prompt's
+        # version. Adopt the acknowledged membership unless the user has
+        # already typed newer keywords while the submission was in flight.
+        keyword_input = canvas.query_one("#library-prompt-keywords", Input)
+        if keyword_input.value == submitted_fields[5]:
+            keyword_input.value = saved.keywords_csv
+            submitted_fields = (*submitted_fields[:5], saved.keywords_csv)
         working = replace(
             saved,
             block_editor_state=state,
@@ -219,16 +231,18 @@ async def save_prompt(
     details = self._sanitize_note_content(
         raw_details, max_length=source_globals["LIBRARY_PROMPT_TEXT_MAX_CHARS"]
     )
-    keywords = self._library_note_keywords_from_input(raw_keywords_text)
+    keywords = self._library_note_keywords_from_input(raw_keywords_text) or []
     if not name:
         self._update_library_prompt_status_static(
             "Name is required; enter a Prompt name."
         )
         try:
             self.query_one(
-                "#mixin-name"
-                if self.query(source_globals["PromptMixinEditor"])
-                else "#library-prompt-name",
+                (
+                    "#mixin-name"
+                    if self.query(source_globals["PromptMixinEditor"])
+                    else "#library-prompt-name"
+                ),
                 source_globals["Input"],
             ).focus()
         except (source_globals["NoMatches"], source_globals["QueryError"]):
@@ -238,8 +252,56 @@ async def save_prompt(
     block_state = getattr(self, "_library_prompt_block_state", None)
     prepared_state: PromptBlockEditorState | None = None
     submitted_mixin_draft = None
+    persisted = self._library_prompt_persisted_detail or {}
+    saved = build_prompt_editor_state(
+        persisted, capabilities=self._library_prompt_capabilities
+    )
     artifact_type = self._current_library_prompt_editor_state().artifact_type
-    if artifact_type == "mixin":
+    native_update = (
+        not is_create
+        and saved.source == "local"
+        and self._library_prompt_capabilities.backend == "local"
+        and self._library_prompt_capabilities.conditional_update
+    )
+    original_keywords = persisted.get("keywords") or []
+    keywords_changed = raw_keywords_text != saved.keywords_csv and set(keywords) != set(
+        original_keywords
+    )
+    unchanged_plain_body = (
+        saved.definition_state == "legacy"
+        and saved.block_editor_state is not None
+        and block_state is not None
+        and saved.block_editor_state.definition == block_state.definition
+    )
+    if native_update and (saved.can_update_metadata or unchanged_plain_body):
+        if (
+            saved.prompt_id != prompt_id
+            or self._library_prompt_loaded_id != prompt_id
+            or type(self._library_prompt_version) is not int
+            or self._library_prompt_version < 1
+        ):
+            return
+        save_fields = {
+            key: value
+            for key, raw, original, value in (
+                ("name", raw_name, saved.name, name),
+                ("author", raw_author, saved.author, author),
+                ("details", raw_details, saved.details, details),
+            )
+            if raw != original
+        }
+        if keywords_changed:
+            save_fields["keywords"] = keywords
+        if not save_fields:
+            self._library_prompt_dirty = False
+            self._set_library_prompt_discard_enabled(False)
+            self._update_library_prompt_meta_static()
+            self._update_library_prompt_status_static(
+                source_globals["LIBRARY_EDITOR_SAVE_NO_CHANGES"]
+            )
+            return
+        save_fields["expected_version"] = self._library_prompt_version
+    elif artifact_type == "mixin":
         mixin_editor = self.query_one(source_globals["PromptMixinEditor"])
         submitted_mixin_draft = mixin_editor.read_draft()
         if not mixin_editor.read_draft()[1].strip():
@@ -254,18 +316,18 @@ async def save_prompt(
                     "author": author,
                     "details": details,
                     "keywords": keywords,
-                    "expected_version": self._library_prompt_version
-                    if not is_create
-                    else None,
+                    "expected_version": (
+                        self._library_prompt_version if not is_create else None
+                    ),
                 },
             )
             source_globals["require_artifact_save_supported"](
                 draft,
                 self._library_prompt_capabilities,
                 update_original=not is_create,
-                expected_version=self._library_prompt_version
-                if not is_create
-                else None,
+                expected_version=(
+                    self._library_prompt_version if not is_create else None
+                ),
             )
         except ValueError as exc:
             self._update_library_prompt_status_static(str(exc))
@@ -316,6 +378,9 @@ async def save_prompt(
                 except (source_globals["NoMatches"], source_globals["QueryError"]):
                     pass
             return
+    elif not is_create:
+        # Unrecognized definitions can only be converted to a separate Prompt.
+        return
     else:
         save_fields = {
             "name": name,
@@ -329,6 +394,12 @@ async def save_prompt(
             ),
             "keywords": keywords,
         }
+
+    if native_update:
+        if keywords_changed:
+            save_fields["expected_keywords"] = list(original_keywords)
+        else:
+            save_fields.pop("keywords", None)
 
     service = getattr(self.app_instance, "prompt_scope_service", None)
     mixin_identity = None

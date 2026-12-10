@@ -10,6 +10,10 @@ from typing import Any
 import pytest
 
 from tldw_chatbook.Prompt_Management import prompt_normalizers
+from tldw_chatbook.Prompt_Management.prompt_restore_errors import (
+    PromptRestoreError,
+    PromptRestoreErrorCode,
+)
 from tldw_chatbook.Prompt_Management.prompt_source_capabilities import (
     PromptSourceCapabilities,
     local_prompt_capabilities,
@@ -402,6 +406,22 @@ def test_malformed_and_non_object_payloads_remain_visible_preview_only(
             "foreign_v1",
             "Structured-v1 artifacts are preview-only.",
         ),
+        (
+            _legacy_payload(
+                version=2, prompt_schema_version=1, prompt_definition=" opaque "
+            ),
+            "foreign_v1",
+            "foreign_v1",
+            "Structured-v1 artifacts are preview-only.",
+        ),
+        (
+            _legacy_payload(
+                version=2, prompt_schema_version=None, prompt_definition=""
+            ),
+            "unsupported",
+            "unsupported_schema",
+            "Prompt schema version is unsupported.",
+        ),
     ],
 )
 def test_compatibility_invalid_snapshots_have_stable_preview_only_reasons(
@@ -421,6 +441,12 @@ def test_compatibility_invalid_snapshots_have_stable_preview_only_reasons(
     assert item["system_prompt"] == payload["system_prompt"]
     assert item["user_prompt"] == payload["user_prompt"]
     assert item["prompt_definition"] == payload["prompt_definition"]
+    with pytest.raises(PromptRestoreError) as rejected:
+        prompt_normalizers.prepare_retained_snapshot_for_restore(
+            _row(change_id=2, version=2, payload=payload),
+            capabilities=local_prompt_capabilities(),
+        )
+    assert rejected.value.code == PromptRestoreErrorCode.VALIDATION
 
 
 def test_foreign_v1_definition_is_preserved_without_calling_v2_decoder(

@@ -134,13 +134,13 @@ def test_schema_policy_matches_installed_store(core_store):
     policy = adapter.schema_policy()
     assert policy is not None
     assert policy.versions == (
-        (owner._CURRENT_SCHEMA_VERSION, 4, 5)
+        (owner._CURRENT_SCHEMA_VERSION, 4, 5, 6)
         if name == "prompts"
         else tuple(range(98, 74, -1))
         if name == "chachanotes"
         else (10, 9)
         if name == "media"
-        else (6, 5, 4)
+        else (8, 7, 6, 5, 4)
         if name == "library_collections"
         else (8, 7)
         if name == "library_ingest_jobs"
@@ -152,9 +152,9 @@ def test_schema_policy_matches_installed_store(core_store):
         if name == "chachanotes"
         else 2
         if name == "media"
-        else 3
+        else 8
         if name == "prompts"
-        else 5
+        else 9
         if name == "library_collections"
         else 2
         if name == "library_ingest_jobs"
@@ -228,11 +228,15 @@ def test_schema_policy_matches_installed_store(core_store):
         from tldw_chatbook.DB.recovery_core_schema import (
             COLLECTIONS_V4_TO_V5_SQL,
             COLLECTIONS_V5_TO_V6_SQL,
+            COLLECTIONS_V6_TO_V7_SQL,
+            COLLECTIONS_V7_TO_V8_SQL,
         )
 
         assert policy.migration_steps == (
             (4, 5, COLLECTIONS_V4_TO_V5_SQL),
             (5, 6, COLLECTIONS_V5_TO_V6_SQL),
+            (6, 7, COLLECTIONS_V6_TO_V7_SQL),
+            (7, 8, COLLECTIONS_V7_TO_V8_SQL),
         )
     elif name == "library_ingest_jobs":
         from tldw_chatbook.DB.migrations.library_ingest_jobs_v7_to_v8 import MIGRATION
