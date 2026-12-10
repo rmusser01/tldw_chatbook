@@ -16,6 +16,12 @@ consumption boundary is sufficient and does not need to see raw bytes:
   the connection drops). Bounding the RUN is the guarantee here; truly
   aborting a blocked provider read is TASK-30015.
 - A slow-but-productive stream keeps yielding items, so it never trips (AC#5).
+- TASK-34100.3.2: when the FIRST item's window runs out, the read stays open
+  for a short grace window before the source is closed. A provider whose
+  refusal is already on its way (a handler that retried a 429 itself, so the
+  final 429 lands after the window) then ends the turn with that refusal,
+  exactly as an in-window one would; with nothing in the grace window, the
+  first-token stall is raised as before.
 
 The stall is reported as a distinct exception so callers can tell it apart from
 a network error and from a user cancel (AC#3).
@@ -174,6 +180,16 @@ def self_hosted_read_timeout(configured: float) -> float:
     return max(configured, window + FIRST_TOKEN_READ_TIMEOUT_MARGIN_SECONDS)
 
 
+#: TASK-34100.3.2: how long a first-token read stays open after its window
+#: runs out, for an outcome already on its way. Live, Moonshot's handler
+#: retried an overloaded 429 itself and raised the final one seconds after the
+#: 90 s window, when the read had already been cancelled: the turn said "no
+#: first token" and the trace call was left dispatch-unknown. Short and fixed:
+#: it never extends the wait for an answer (``first_token_timeout_seconds``
+#: does that), and a Stop ends it at once.
+FIRST_TOKEN_OUTCOME_GRACE_SECONDS = 10.0
+
+
 #: How often a stream that is waiting for its next item re-reads its consumer's
 #: stop predicate (TASK-33666). Half a second is what a Stop already waits out
 #: during a model-retry backoff (``agent_runtime``).
@@ -184,10 +200,15 @@ class _Stopped(Exception):
     """The consumer's stop predicate turned true while a read was waiting."""
 
 
-async def _next_item_unless_stopped(
+class _LateItem(Exception):
+    """An item arrived inside the grace window, after its own window ran out."""
+
+
+async def _next_item(
     it: AsyncIterator[_T],
     window: Optional[float],
-    should_stop: Callable[[], bool],
+    should_stop: Optional[Callable[[], bool]],
+    grace: float = 0.0,
 ) -> _T:
     """Await ``it``'s next item, re-reading ``should_stop`` while none arrives.
 
@@ -195,15 +216,26 @@ async def _next_item_unless_stopped(
     ``asyncio.wait_for``: a stop ends it through the same ``asyncio.timeout``
     cancellation the stall window uses, so the source sees one teardown path.
 
+    Args:
+        it: The source iterator.
+        window: Seconds to wait for the item; ``None`` waits for ever.
+        should_stop: The consumer's stop predicate, or ``None``.
+        grace: TASK-34100.3.2: how much longer the read stays open once
+            ``window`` has run out. Whatever the source RAISES in that time
+            propagates unchanged; an item is :class:`_LateItem`.
+
     Raises:
         _Stopped: ``should_stop()`` turned true before an item arrived.
-        TimeoutError: ``window`` seconds passed with no item (``None``: never).
+        _LateItem: An item arrived after ``window``, inside ``grace``.
+        TimeoutError: ``window`` (plus ``grace``) passed with no item.
     """
     loop = asyncio.get_running_loop()
+    limit = None if window is None else window + max(0.0, grace)
+    started = loop.time()
     stopped = False
     try:
-        async with asyncio.timeout(window) as wait:
-            poll_handle: asyncio.TimerHandle
+        async with asyncio.timeout(limit) as wait:
+            poll_handle: asyncio.TimerHandle | None = None
 
             # `poll` is handed itself as `again` rather than naming itself: a
             # function that names itself sits in its own closure cell, a cycle
@@ -211,7 +243,7 @@ async def _next_item_unless_stopped(
             # poll -> its handle -> poll, is broken by the cancel below.
             def poll(again: Callable[..., None]) -> None:
                 nonlocal stopped, poll_handle
-                if should_stop():
+                if should_stop is not None and should_stop():
                     stopped = True
                     # Already expiring when the window ran out on this same
                     # tick: the read is ending anyway, and reschedule raises.
@@ -220,15 +252,20 @@ async def _next_item_unless_stopped(
                 else:
                     poll_handle = loop.call_later(STOP_POLL_SECONDS, again, again)
 
-            poll_handle = loop.call_later(STOP_POLL_SECONDS, poll, poll)
+            if should_stop is not None:
+                poll_handle = loop.call_later(STOP_POLL_SECONDS, poll, poll)
             try:
-                return await it.__anext__()
+                item = await it.__anext__()
             finally:
-                poll_handle.cancel()
+                if poll_handle is not None:
+                    poll_handle.cancel()
     except asyncio.TimeoutError:
         if stopped:
             raise _Stopped from None
         raise
+    if grace > 0 and window is not None and loop.time() - started > window:
+        raise _LateItem
+    return item
 
 
 async def watch_content_stalls(
@@ -237,6 +274,7 @@ async def watch_content_stalls(
     *,
     provider: Optional[str] = None,
     first_item_timeout_seconds: Optional[float] = None,
+    first_item_grace_seconds: float = 0.0,
     should_stop: Optional[Callable[[], bool]] = None,
 ) -> AsyncIterator[_T]:
     """Yield items from ``source``, tripping on a content stall.
@@ -250,6 +288,14 @@ async def watch_content_stalls(
         first_item_timeout_seconds: A longer window for the FIRST item only
             (a cold local model); ``None`` uses ``timeout_seconds`` for it.
             A whitespace-only text item does not end it.
+        first_item_grace_seconds: TASK-34100.3.2: once the first item's
+            window runs out, the read stays open this much longer (``0``:
+            not at all). A failure the source raises in that time is the
+            stream's outcome and propagates unchanged, as it would have
+            inside the window; an item, or nothing, still ends the stream
+            with the first-token :class:`StreamStallError`, so the grace never
+            lengthens the wait for an answer. A Stop ends it at once. Gaps
+            between items never get one.
         should_stop: The consumer's cancel predicate (TASK-33666). It is read
             every :data:`STOP_POLL_SECONDS` while NO item arrives, with the
             watchdog on or off; once true the stream ends as if the source
@@ -282,12 +328,18 @@ async def watch_content_stalls(
                 else timeout_seconds
             )
             try:
-                if should_stop is None:
-                    item = await asyncio.wait_for(it.__anext__(), window)
-                else:
-                    item = await _next_item_unless_stopped(it, window, should_stop)
+                item = await _next_item(
+                    it,
+                    window,
+                    should_stop,
+                    grace=first_item_grace_seconds if watching and first else 0.0,
+                )
             except (StopAsyncIteration, _Stopped):
                 return
+            except _LateItem:
+                # TASK-34100.3.2: the grace window only carries back an
+                # outcome already on its way; a late answer is still a stall.
+                raise StreamStallError(window, provider, first_token=True) from None
             except asyncio.TimeoutError:
                 if window is None:
                     # No stall window is running: this is the source's own.

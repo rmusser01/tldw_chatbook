@@ -529,6 +529,7 @@ def chat_call_impl(
         if entry is not None:
             stream_kwargs["before_provider_dispatch"] = entry
         from tldw_chatbook.Chat.stream_stall_watchdog import (
+            FIRST_TOKEN_OUTCOME_GRACE_SECONDS,
             first_token_timeout_seconds,
             watch_content_stalls,
         )
@@ -551,6 +552,10 @@ def chat_call_impl(
             first_item_timeout_seconds=first_token_timeout_seconds(
                 effective_resolution.provider, stall_timeout=stall_timeout
             ),
+            # TASK-34100.3.2: a refusal already on its way when that window
+            # runs out (a handler that retried a 429 itself) still ends the
+            # turn as an in-window one would: same copy, retries and trace.
+            first_item_grace_seconds=FIRST_TOKEN_OUTCOME_GRACE_SECONDS,
             # TASK-33666: the cuts below are only reached when a chunk
             # arrives. A provider that accepted the request and sends
             # nothing would hold this run's thread for the whole window
