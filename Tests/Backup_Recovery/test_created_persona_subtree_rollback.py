@@ -766,7 +766,13 @@ def write_single_files(root,tag):
         else:
             text=json.dumps({'owner':owner,'from':tag})
         path.write_text(text);path.chmod(0o600)
+    audio_lock(root).touch(mode=0o600)
     return read_single_files(root)
+
+def audio_lock(root):
+    # Speech-history edits leave this empty lock beside the history (TASK-45610).
+    path=single_files(root)['audio.history']
+    return path.with_name(path.name+'.lock')
 
 shared=Path.home().parent.parent/'created-source'/'home'
 service=RecoveryService(Path.home()/'recovery-control')
@@ -809,6 +815,10 @@ try:
         assert store.is_file(),'restore did not create the persona store'
         files=json.loads((shared/'created-files.json').read_text())
         assert read_single_files(root)==files,'restore did not create the single files'
+        assert not audio_lock(root).exists(),'restore created the excluded audio history lock'
+        # The app's next speech-history edit leaves its lock beside the
+        # restored history; the rollback must still retire what it created.
+        audio_lock(root).touch(mode=0o600)
         # The prior state had neither tree, nor a persona store, nor any of the
         # single files: the rollback retires what the restore created.
         roll_back(service,operation,root,{})

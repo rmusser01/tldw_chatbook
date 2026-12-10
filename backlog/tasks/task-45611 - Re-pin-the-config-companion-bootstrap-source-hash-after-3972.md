@@ -20,5 +20,13 @@ Tests/Backup_Recovery/test_config_companion_missing_record_evidence.py pins the 
 <!-- AC:BEGIN -->
 - [ ] #1 The pin matches the current bootstrap.py only after the test's code-object comparison confirms _records itself is unchanged
 - [ ] #2 The pin comment records why it moved
-- [ ] #3 All six tests in the file pass on dev
+- [ ] #3 All six tests in the file pass on this branch, rebased onto dev
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Confirm the failures are only the sha256 pin (all six fail at the same assertion).
+2. Read c99e271b77's diff of bootstrap.py and check that _records is not in it.
+3. Re-pin, with a comment naming the commit and what moved, and let the test's own code-object comparison of _records confirm the body is unchanged.
+<!-- SECTION:PLAN:END -->

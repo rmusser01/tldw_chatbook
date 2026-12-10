@@ -9,7 +9,7 @@ from tldw_chatbook.Audio_Services_Interop.local_audio_services_service import (
     LocalAudioServicesService,
 )
 from tldw_chatbook.Backup_Recovery import owner_registry, profile_paths
-from tldw_chatbook.Backup_Recovery.inventory import discover
+from tldw_chatbook.Backup_Recovery.inventory import BLOCKING, discover
 
 
 def _profile(tmp_path, monkeypatch):
@@ -70,4 +70,5 @@ def test_audio_history_lock_lookalikes_are_not_excluded(tmp_path, monkeypatch, k
         lock.write_bytes(b"not an audio history lock")
     result = discover((config,))
     entries = [item for item in result.items if item.path == lock]
-    assert entries and all(item.status != "intentionally_excluded" for item in entries)
+    # A lookalike blocks capture; it is neither skipped nor captured.
+    assert entries and all(item.status in BLOCKING for item in entries)
