@@ -593,7 +593,7 @@ class ServerCollectionsCaptureService:
         item = _mapping(value)
         anchor = {
             key: item[key]
-            for key in ("start_offset", "end_offset", "anchor_strategy")
+            for key in ("start_offset", "end_offset", "anchor_strategy", "content_hash_ref", "context_before", "context_after")
             if item.get(key) is not None
         }
         created = _text(item.get("created_at"))
@@ -607,6 +607,7 @@ class ServerCollectionsCaptureService:
             created,
             _text(item.get("updated_at")) or created,
             item.get("revision") or 1,
+            item.get("color"),
         )
 
     async def list_highlights(
@@ -642,6 +643,7 @@ class ServerCollectionsCaptureService:
             item_id=item_id,
             quote=draft.quote,
             note=draft.note,
+            color=draft.color,
         )
         return self._highlight(
             identity,

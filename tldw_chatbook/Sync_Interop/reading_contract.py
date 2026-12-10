@@ -119,7 +119,9 @@ def check_scope(body: dict, scope: dict) -> None:
         raise ValueError("Reading List response belongs to another enrollment")
 
 
-def read_item(item: dict) -> tuple[str, str, dict | None]:
+def read_item(
+    item: dict, *, validate=validate_bookmark
+) -> tuple[str, str, dict | None]:
     if not isinstance(item, dict) or "record" not in item:
         raise ValueError("Invalid Reading List response")
     obj = portable_id(item.get("id"))
@@ -127,11 +129,18 @@ def read_item(item: dict) -> tuple[str, str, dict | None]:
     return (
         obj,
         head,
-        None if item["record"] is None else validate_bookmark(item["record"]),
+        None if item["record"] is None else validate(item["record"]),
     )
 
 
-def read_page(body: dict, scope: dict, *, after: str | None, limit: int):
+def read_page(
+    body: dict,
+    scope: dict,
+    *,
+    after: str | None,
+    limit: int,
+    validate=validate_bookmark,
+):
     """Verify the whole page before the first native apply."""
     check_scope(body, scope)
     rows, held = body.get("items"), body.get("held")
@@ -143,7 +152,7 @@ def read_page(body: dict, scope: dict, *, after: str | None, limit: int):
         or "next" not in body
     ):
         raise ValueError("Invalid Reading List page")
-    items = [read_item(row) for row in rows]
+    items = [read_item(row, validate=validate) for row in rows]
     if len({row[0] for row in items}) != len(items):
         raise ValueError("Duplicate portable bookmark on a page")
     cursor = body["next"]

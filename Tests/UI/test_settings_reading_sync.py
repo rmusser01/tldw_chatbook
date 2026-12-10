@@ -74,3 +74,79 @@ async def test_settings_overview_button_cancel_and_confirm(request):
             await pilot.pause()
             await screen.workers.wait_for_complete()
             assert runs == ([] if choice == "#cancel-button" else [action])
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_content_consent_and_review_are_separate_mounted_settings_actions(
+    request,
+):
+    from textual.widgets import Button, OptionList
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.test_destination_shells import (
+        DestinationHarness,
+        _active_destination_screen,
+    )
+    from Tests.UI.library_quit_guard_support import _until
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+    from tldw_chatbook.UI.Workflows_Modules.library import ChoiceModal
+
+    app = _build_test_app()
+    app.collections_capture_repository = object()
+    calls = []
+    row = dict(
+        id="entry",
+        reason="independent_edits",
+        record={"name": "Home value"},
+        local={"name": "Desktop value"},
+    )
+
+    def capture_content(*, review):
+        return SimpleNamespace(server="personal-home", selected=review, review=review)
+
+    async def perform(action, *, decision=None):
+        calls.append((action.review, decision))
+        if action.review and decision is None:
+            return [row]
+        return "Confirmed"
+
+    app.reading_bookmark_sync = SimpleNamespace(
+        capture_content=capture_content, perform=perform
+    )
+    host = DestinationHarness(app, "settings")
+    async with host.run_test(size=(128, 48)) as pilot:
+        screen = _active_destination_screen(host)
+        for choice in ("#cancel-button", "#confirm-button"):
+            screen.query_one("#settings-reading-content", Button).press()
+            await _until(
+                pilot,
+                lambda: isinstance(host.screen, ConfirmationDialog),
+                "content consent",
+            )
+            assert "Enable Reading List content" == host.screen.title
+            assert (
+                "kept offline files" in host.screen.message
+                and "linked Notes" in host.screen.message
+            )
+            host.screen.query_one(choice, Button).press()
+            await pilot.pause()
+            await screen.workers.wait_for_complete()
+        assert calls == [(False, None)]
+        screen.query_one("#settings-reading-review", Button).press()
+        await _until(pilot, lambda: isinstance(host.screen, ChoiceModal), "review list")
+        host.screen.query_one(OptionList).action_select()
+        await _until(
+            pilot,
+            lambda: (
+                isinstance(host.screen, ChoiceModal)
+                and host.screen.title_text == "Compare Reading List versions"
+            ),
+            "version comparison",
+        )
+        assert (
+            "Desktop value" in host.screen.detail and "Home value" in host.screen.detail
+        )
+        host.screen.query_one(OptionList).action_select()
+        await pilot.pause()
+        await screen.workers.wait_for_complete()
+        assert calls[-1] == (True, (row, "local"))

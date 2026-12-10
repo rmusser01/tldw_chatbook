@@ -1133,8 +1133,8 @@ class _Restrictions:
                         or action == sqlite3.SQLITE_CREATE_INDEX and second == table
                         and (
                             first == f"sqlite_autoindex_{table}_1"
-                            or table == "reading_bookmark_records"
-                            and first == "sqlite_autoindex_reading_bookmark_records_2"
+                            or table in {"reading_bookmark_records", "reading_content_records"}
+                            and first == f"sqlite_autoindex_{table}_2"
                         )
                         or action == sqlite3.SQLITE_INSERT and first == "sqlite_master"
                         or action == sqlite3.SQLITE_UPDATE and first == "sqlite_master"
@@ -2185,8 +2185,8 @@ def _validate_candidate(
                                         raise InterruptedError
                                     if (
                                         installed.owner_id == "db.library_collections"
-                                        and (version, expected) == (5, 6)
-                                        and statement.startswith("CREATE TABLE reading_bookmark_")
+                                        and (version, expected) in {(5, 6), (6, 7)}
+                                        and statement.startswith(("CREATE TABLE reading_bookmark_", "CREATE TABLE reading_content_"))
                                     ):
                                         # Only this installed table and its own implicit indexes.
                                         restrictions.bookmark_table = statement.split()[2]

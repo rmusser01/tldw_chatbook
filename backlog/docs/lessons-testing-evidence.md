@@ -38,6 +38,10 @@
 
 **What to do.** When a claim names a control ("button X now does Y"), pin the control: mount the screen or modal and assert the control's own state and what pressing it does. A pin on a function behind it proves only that function. Before writing the claim, list every gate between the control and the code you changed (enable/disable logic, refusal copy, the action handler) and check each reads the same rule.
 
+## Reopen an existing file after lowering its quota (TASK-45613, 2026-12-10)
+
+The Reading List offline store used the current write limit when reopening a previously verified archive. Lowering the limit made reconciliation treat intact bytes as a failed copy. The regression saves an 11-byte archive, lowers the limit to four bytes, refuses a five-byte replacement, runs reconciliation and opens the original through the native reader. Both the reader and reconciliation now verify against the size recorded when the file was admitted. [Offline store regression](../../Tests/Library/test_collections_offline_store.py)
+
 ## Two installed databases carried version 92 and needed different migrations (TASK-45782, 2026-12-10)
 
 The December 2 client opened a populated dev database and stamped version 97 while leaving the Notes replica receipts table absent. Dev opened a checkpoint version 92 that lacked its Console preferences table. A fixture made by rewriting a version number can reproduce neither installation. Take populated files from both original constructors, then test native open and a detached restore, including preserved edits and receipts. Exercise the real cross-opened files to check that rejection leaves them recoverable. [Historical fixtures and assertions](../../Tests/DB/test_chachanotes_history_convergence.py) · [Restore cases](../../Tests/Backup_Recovery/test_chachanotes_history_restore.py)

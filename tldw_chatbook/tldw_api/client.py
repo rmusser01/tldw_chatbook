@@ -6,6 +6,7 @@ from __future__ import annotations
 # Imports
 import json  # For MediaWiki streaming
 import ssl
+from collections.abc import AsyncIterable
 from pathlib import Path  # For utils.prepare_files_for_httpx
 from typing import (
     Optional,
@@ -1327,7 +1328,7 @@ class TLDWAPIClient(NotesPurgeAPI, ProductSyncAPI):
         json_data: Optional[Union[Dict[str, Any], List[Any]]] = None,
         params: Optional[Dict[str, Any]] = None,
         headers: Optional[Dict[str, str]] = None,
-        raw_content: bytes | None = None,
+        raw_content: bytes | AsyncIterable[bytes] | None = None,
     ) -> Any:
         client = await self._get_client()
         endpoint = _reject_unsafe_endpoint(endpoint)

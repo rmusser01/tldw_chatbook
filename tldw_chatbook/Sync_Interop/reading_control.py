@@ -31,21 +31,21 @@ def _profile_dict(value):
     )
 
 
-def _check_capability(profile):
+def _check_capability(profile, feature=FEATURE):
     caps = profile.get("capabilities") or {}
     encryption = caps.get("encryption") or {}
     if (
-        (caps.get("compatibility_flags") or {}).get(FEATURE) is not True
+        (caps.get("compatibility_flags") or {}).get(feature) is not True
         or encryption.get("ready") is not True
         or encryption.get("policy") != "server_trusted_v1"
     ):
         raise ReadingUnavailable(
-            "This home does not advertise server-trusted Reading List bookmark sync."
+            "This home does not advertise the selected server-trusted Reading List feature."
         )
 
 
 async def remote_target(
-    client, *, device_id, allow_bootstrap=False, check=lambda: None
+    client, *, device_id, allow_bootstrap=False, check=lambda: None, feature=FEATURE
 ):
     """Resolve a registered Chatbook and its authenticated default personal dataset."""
     from ..tldw_api.sync_schemas import SyncV2ProfileBootstrapRequest
@@ -53,7 +53,7 @@ async def remote_target(
     check()
     profile = _profile_dict(await client.get_sync_v2_profile(device_id=device_id))
     check()
-    _check_capability(profile)
+    _check_capability(profile, feature)
     user = profile.get("user_id")
     if not isinstance(user, str) or not user.strip():
         raise ReadingUnavailable(
@@ -79,7 +79,7 @@ async def remote_target(
         )
         profile = _profile_dict(await client.bootstrap_sync_v2_profile(request))
         check()
-        _check_capability(profile)
+        _check_capability(profile, feature)
     dataset = profile.get("dataset") or {}
     identity = dataset.get("dataset_id")
     device = profile.get("device") or {}
@@ -103,13 +103,15 @@ async def remote_target(
     return user, identity
 
 
-async def remote_selection(transport, identity, *, enable=False, owner_epoch=None):
+async def remote_selection(
+    transport, identity, *, enable=False, owner_epoch=None, route=ROUTE
+):
     """Return the Collections store incarnation and this device's product selection."""
     if enable:
         identity = {**identity, "owner_epoch": portable_id(owner_epoch)}
-        reply = await transport.request("POST", ROUTE + "/enable", json=identity)
+        reply = await transport.request("POST", route + "/enable", json=identity)
     else:
-        reply = await transport.request("GET", ROUTE + "/readiness", params=identity)
+        reply = await transport.request("GET", route + "/readiness", params=identity)
     check_scope(reply, identity)
     selected = reply.get("selected")
     if type(selected) is not bool or (enable and not selected):
@@ -177,6 +179,19 @@ class ReadingAction:
             authenticated_principal_id=self.principal,
             workspace_scope=self.workspace,
         )
+
+
+@dataclass(frozen=True, repr=False)
+class ReadingContentAction:
+    """Consent for the specific content selection observed before a dialog opens."""
+
+    bookmarks: ReadingAction
+    selected: bool
+    review: bool = False
+
+    @property
+    def server(self) -> str:
+        return self.bookmarks.server
 
 
 class ReadingSyncControl:
@@ -276,11 +291,83 @@ class ReadingSyncControl:
                 "The active library, enrollment, or account changed. Review Settings again."
             )
 
-    async def perform(self, action):
-        from ..Backup_Recovery.activation import execution_scope
+    def _bookmark_owner(self, action, selection, check):
         from ..Library.reading_bookmark_owner import ReadingBookmarkOwner
+
+        context = self.app.server_context_provider.get_active_context()
+        binding = _digest(
+            action.server,
+            context.base_url,
+            context.target.authority_scope_id,
+            action.principal,
+            selection["user"],
+            selection["dataset"],
+            selection["owner_epoch"],
+        )
+        return ReadingBookmarkOwner(
+            self.app.collections_capture_repository, binding, check
+        )
+
+    def _content_owner(self, action, bookmarks):
+        from ..Library.reading_content_owner import ReadingContentOwner
+        from ..Library.reading_content_targets import NativeReadingTargets
+
+        app = self.app
+        selection = action.selected
+        targets = NativeReadingTargets(
+            getattr(app, "chachanotes_db", None),
+            getattr(app, "media_db", None),
+            server=action.server,
+            principal=action.principal,
+            dataset=selection["dataset"],
+            note_authority=bookmarks.authority,
+            media_authority=bookmarks.authority,
+        )
+        key = _digest(
+            *(
+                selection[name]
+                for name in (
+                    "source",
+                    "user",
+                    "dataset",
+                    "owner_epoch",
+                    "enrollment",
+                    "device",
+                    "revision",
+                )
+            )
+        )
+        return ReadingContentOwner(
+            bookmarks,
+            key,
+            targets=targets,
+            copy_store=getattr(app, "collections_offline_store", None),
+        )
+
+    def capture_content(self, *, review: bool = False) -> ReadingContentAction:
+        action = self.capture()
+        if action.selected is None:
+            raise ReadingUnavailable(
+                "Enable Reading List bookmarks on this device first."
+            )
+        bookmarks = self._bookmark_owner(
+            action, action.selected, lambda: self._check(action)
+        )
+        selected = self._content_owner(action, bookmarks).selected()
+        if review and not selected:
+            raise ReadingUnavailable(
+                "Enable Reading List content and run a sync before reviewing changes."
+            )
+        return ReadingContentAction(action, selected, review)
+
+    async def perform(self, action, *, decision=None):
+        from ..Backup_Recovery.activation import execution_scope
+        from .reading_content_contract import FEATURE as content_feature
         from ..runtime_policy.bootstrap import build_runtime_api_client
 
+        content = action if isinstance(action, ReadingContentAction) else None
+        if content is not None:
+            action = content.bookmarks
         app = self.app
         state = app.sync_state_repository
         with ExitStack() as stack:
@@ -331,6 +418,7 @@ class ReadingSyncControl:
                     device_id=action.device,
                     allow_bootstrap=action.selected is None,
                     check=check,
+                    feature=content_feature if content is not None else FEATURE,
                 )
                 identity = {"device_id": action.device, "dataset_id": dataset}
                 epoch, selected = await remote_selection(transport, identity)
@@ -344,16 +432,7 @@ class ReadingSyncControl:
                     device=action.device,
                     revision=action.revision,
                 )
-                binding = _digest(
-                    action.server,
-                    context.base_url,
-                    context.target.authority_scope_id,
-                    action.principal,
-                    user,
-                    dataset,
-                    epoch,
-                )
-                owner = ReadingBookmarkOwner(repo, binding, check)
+                owner = self._bookmark_owner(action, selection, check)
                 if action.selected is None:
                     if not owner.can_bind():
                         raise ReadingUnavailable(
@@ -384,6 +463,19 @@ class ReadingSyncControl:
                 if selection != action.selected or not selected:
                     raise ReadingUnavailable(
                         "The home Reading List or its selection changed. Sync is paused."
+                    )
+                if content is not None:
+                    from .reading_content_control import perform_content
+
+                    return await perform_content(
+                        content,
+                        owner,
+                        self._content_owner(action, owner),
+                        transport,
+                        identity,
+                        epoch,
+                        check,
+                        decision=decision,
                     )
                 result = await exchange(
                     owner, transport, **identity, owner_epoch=epoch, check=check

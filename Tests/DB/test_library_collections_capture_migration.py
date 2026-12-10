@@ -153,7 +153,7 @@ def test_fresh_database_creates_v1_compatibility_and_capture_v3(tmp_path: Path) 
     }
     # Trailing on purpose (task-19866): a version assertion before the
     # substantive ones switches this body off on the next schema bump.
-    assert database.get_schema_version() == 6
+    assert database.get_schema_version() == 7
     database.close()
 
 
@@ -168,7 +168,7 @@ def test_real_v1_fixture_migrates_without_changing_legacy_values(tmp_path: Path)
     assert database.has_compatible_legacy_schema() is True
     database.require_capture_schema()
     # Trailing on purpose (task-19866).
-    assert database.get_schema_version() == 6
+    assert database.get_schema_version() == 7
     database.close()
 
 
@@ -227,7 +227,7 @@ def test_two_concurrent_openers_publish_one_complete_v3_schema(tmp_path: Path) -
             for row in connection.execute(
                 "SELECT version FROM schema_version ORDER BY version"
             )
-        ] == [1, 6]
+        ] == [1, 7]
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
     assert CAPTURE_TABLES <= {
         name for kind, name in _schema_objects(path) if kind == "table"
@@ -244,7 +244,7 @@ def test_v3_reopen_is_idempotent(tmp_path: Path) -> None:
 
     assert _schema_objects(path) == before
     # Trailing on purpose (task-19866).
-    assert second.get_schema_version() == 6
+    assert second.get_schema_version() == 7
     second.close()
 
 
@@ -252,7 +252,7 @@ def test_future_schema_is_refused_without_writing(tmp_path: Path) -> None:
     path = tmp_path / "collections.db"
     _create_v1_fixture(path)
     with _open(path) as connection:
-        connection.execute("INSERT INTO schema_version (version) VALUES (7)")
+        connection.execute("INSERT INTO schema_version (version) VALUES (8)")
     before_objects = _schema_objects(path)
     before_rows = _legacy_rows(path)
 
@@ -268,7 +268,7 @@ def test_future_schema_is_refused_without_writing(tmp_path: Path) -> None:
             for row in connection.execute(
                 "SELECT version FROM schema_version ORDER BY version"
             )
-        ] == [1, 7]
+        ] == [1, 8]
 
 
 def test_v2_processing_row_migrates_with_unowned_expired_lease(
@@ -303,9 +303,9 @@ def test_v2_processing_row_migrates_with_unowned_expired_lease(
         "extraction_lease_expires_at",
     } <= columns
     assert tuple(row) == ("processing", None, None)
-    assert versions == [1, 2, 6]
+    assert versions == [1, 2, 7]
     # Trailing on purpose (task-19866).
-    assert database.get_schema_version() == 6
+    assert database.get_schema_version() == 7
     database.close()
 
 

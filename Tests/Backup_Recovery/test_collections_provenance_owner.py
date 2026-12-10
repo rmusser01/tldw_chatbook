@@ -69,7 +69,7 @@ def _preserved(connection, before):
         "SELECT url_provenance FROM collection_capture_items"
     ).fetchall() == [("unknown",)]
     assert connection.execute("SELECT MAX(version) FROM schema_version").fetchone() == (
-        6,
+        7,
     )
     assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
@@ -153,7 +153,7 @@ def test_installed_collections_refuses_unproven_lineage_without_mutation(
     with closing(sqlite3.connect(path)) as connection:
         connection.execute(
             {
-                "future": "UPDATE schema_version SET version=7",
+                "future": "UPDATE schema_version SET version=8",
                 "empty": "DELETE FROM schema_version",
                 "hybrid": "UPDATE schema_version SET version=5",
                 "foreign_column": "ALTER TABLE collection_capture_items ADD COLUMN foreign_field TEXT",
@@ -246,12 +246,16 @@ def test_detached_v5_upgrades_without_binding_or_queuing_existing_captures(
     assert adapter.validate(path) == ()
 
 
-def test_v6_backup_and_native_reopen_preserve_exact_pending_send_and_binding(
+def test_backup_and_native_reopen_preserve_bookmark_and_content_selection_sends_and_reviews(
     tmp_path, monkeypatch
 ):
     from Tests.Backup_Recovery.test_core_owners import application_authority
     from tldw_chatbook.Backup_Recovery.models import StorageItem
-    from tldw_chatbook.Library.collections_capture_models import CaptureSaveRequest
+    from tldw_chatbook.Library.collections_capture_models import (
+        CapturePageRequest,
+        CaptureSaveRequest,
+    )
+    from tldw_chatbook.Library.reading_content_owner import ReadingContentOwner
     from tldw_chatbook.Library.collections_capture_repository import (
         CollectionsCaptureRepository,
     )
@@ -273,6 +277,24 @@ def test_v6_backup_and_native_reopen_preserve_exact_pending_send_and_binding(
         detail.identity, expected_revision=detail.revision, changes={"favorite": True}
     )
     in_flight = owner.outgoing(detail.identity.capture_id)
+    content = ReadingContentOwner(owner, "separate device confirmation")
+    content.enable()
+    search = repo.create_saved_search(
+        "Field notes", CapturePageRequest(repo.authority_key, search="arrival")
+    )
+    search_key = "saved_search:" + search.search_id
+    pending_search = content.outgoing(search_key)
+    unknown = {
+        "v": 1,
+        "kind": "saved_search",
+        "name": "Unimplemented",
+        "created_at": "2026-04-01",
+        "query": {"v": 9, "future": {"order": ["a", "b"]}},
+    }
+    import uuid
+
+    assert content.apply(str(uuid.uuid4()), "future head", unknown) == "held"
+    reviews = content.reviews()
     db.close()
     stage = tmp_path / "stage"
     stage.mkdir(mode=0o700)
@@ -308,5 +330,66 @@ def test_v6_backup_and_native_reopen_preserve_exact_pending_send_and_binding(
         resumed.acknowledge(in_flight, "second-head")
         assert resumed.outgoing(detail.identity.capture_id) is None
         assert restored.get_detail(detail.identity).favorite
+        restored_content = ReadingContentOwner(resumed, "separate device confirmation")
+        assert restored_content.selected()
+        assert not ReadingContentOwner(resumed, "new device confirmation").selected()
+        assert restored_content.outgoing(search_key) == pending_search
+        assert restored_content.reviews() == reviews
+        restored_content.acknowledge(pending_search, "search head")
+        assert restored_content.outgoing(search_key) is None
     finally:
         restored_db.close()
+
+
+@pytest.mark.parametrize("route", ["native", "detached_restore"])
+def test_populated_v6_bookmark_enrollment_upgrades_without_enrolling_content(
+    tmp_path, route
+):
+    from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
+    from tldw_chatbook.DB.recovery_core_schema import (
+        COLLECTIONS_V4_TO_V5_SQL,
+        COLLECTIONS_V5_TO_V6_SQL,
+    )
+    from tldw_chatbook.Library.collections_capture_repository import (
+        CollectionsCaptureRepository,
+    )
+    from tldw_chatbook.Library.reading_bookmark_owner import ReadingBookmarkOwner
+    from tldw_chatbook.Library.reading_content_owner import ReadingContentOwner
+
+    path = tmp_path / "old-library.sqlite"
+    _legacy(path)
+    with closing(sqlite3.connect(path)) as conn:
+        for statement in (*COLLECTIONS_V4_TO_V5_SQL, *COLLECTIONS_V5_TO_V6_SQL):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO reading_bookmark_bindings VALUES('local:test','existing-home')"
+        )
+        conn.execute(
+            "INSERT INTO reading_bookmark_records(authority_key,local_id,portable_id,head,acknowledged_hash) "
+            "VALUES('local:test','captured','33760cc4-3c85-40df-83ea-36a738b9910c','existing-head','old-digest')"
+        )
+        conn.execute(
+            "INSERT INTO reading_bookmark_rows VALUES('local:test','captured')"
+        )
+        conn.commit()
+    if route == "detached_restore":
+        assert validate_candidate(_adapter(), path, Event(), migrate=True) == ()
+    db = LibraryCollectionsDB(path)
+    try:
+        repo = CollectionsCaptureRepository(db, authority_key="local:test")
+        bookmarks = ReadingBookmarkOwner(repo, "existing-home", lambda: None)
+        assert not ReadingContentOwner(bookmarks, "old-device").selected()
+        with db.read_transaction() as conn:
+            assert (
+                conn.execute("SELECT head FROM reading_bookmark_records").fetchone()[0]
+                == "existing-head"
+            )
+            assert (
+                conn.execute("SELECT COUNT(*) FROM reading_content_records").fetchone()[
+                    0
+                ]
+                == 0
+            )
+    finally:
+        db.close()
+    assert _adapter().validate(path) == ()

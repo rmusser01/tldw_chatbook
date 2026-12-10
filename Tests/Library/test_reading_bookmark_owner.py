@@ -53,6 +53,40 @@ def _local(repo, **updates):
     ).capture
 
 
+def test_capture_created_during_scan_keeps_identity_and_requires_fresh_adoption(
+    library,
+):
+    repo, owner = library
+    detail = _local(repo, title="Created after local enumeration")
+    peer = str(uuid4())
+    record = _record(title="Independent home capture")
+    assert owner.apply(peer, "home-head", record) == "held"
+    owner.remember_review(peer, "home-head", record)
+    [before] = owner.reviews()
+    assert before["local_id"] == detail.identity.capture_id
+    repo.update_capture(
+        detail.identity,
+        expected_revision=detail.revision,
+        changes={"title": "Later edit"},
+    )
+    repo.update_capture(
+        detail.identity,
+        expected_revision=repo.get_detail(detail.identity).revision,
+        changes={"title": detail.title},
+    )
+    with pytest.raises(ReadingBookmarkHold):
+        owner.resolve(peer, "home-head", before["witness"], "home")
+    owner.remember_review(peer, "home-head", record)
+    [after] = owner.reviews()
+    owner.resolve(peer, "home-head", after["witness"], "local")
+    sending = owner.outgoing(detail.identity.capture_id)
+    assert (sending["id"], sending["expected_head"], sending["record"]["title"]) == (
+        peer,
+        "home-head",
+        detail.title,
+    )
+
+
 def test_reader_search_and_outgoing_receipt_survive_restart_and_intervening_edit(
     library,
 ):
