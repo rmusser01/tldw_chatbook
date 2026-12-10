@@ -138,10 +138,11 @@ def test_real_bundled_block_comment_removal_preserves_tokens(block):
 
 
 def test_removed_comments_leave_at_most_one_blank_line():
-    """TASK-45801: the blank lines a removed comment leaves collapse to one.
+    """TASK-45801: every run of two or more blank lines collapses to one.
 
-    The 2026-12-10 boot sheets carried 1,412 B of such runs, all parsed
-    before first paint. Quoted text keeps its own newlines.
+    The collapse saved 1,264 B of the 2026-12-10 boot sheets, all parsed
+    before first paint (151 B of runs the builder adds at its own joins
+    remain). Quoted text keeps its own newlines.
     """
     source = """/* Banner rationale. */
 

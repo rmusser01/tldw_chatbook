@@ -1005,9 +1005,9 @@ def without_source_comments(css: str) -> str:
 
     Textual skips comments without inserting whitespace, so ``Button/*x*/.on``
     must remain a compound selector. Existing surrounding whitespace stays
-    intact, except that the run of blank lines a removed comment leaves
-    behind collapses to one blank line (TASK-45801: 1.4 KB of boot-parsed
-    newlines). Quoted text is protected in every pass, including strings
+    intact, except that every run of two or more blank lines collapses to
+    one blank line (TASK-45801: 1,264 B of boot-parsed newlines; runs the
+    builder adds at its own joins, outside this function, remain). Quoted text is protected in every pass, including strings
     containing comment markers, trailing spaces or newlines.
     Module provenance banners are added separately by the builder.
 

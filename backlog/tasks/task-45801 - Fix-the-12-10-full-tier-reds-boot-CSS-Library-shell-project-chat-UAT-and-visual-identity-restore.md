@@ -59,7 +59,7 @@ Two reds are fixed at their cause, one was attributed to the wrong node, and two
   - Rejected: re-pinning upward, because ADR-097 needs an owner ledger row and most of the overage was waste. Also rejected: the research_workspace split the coordinator floated, because it is unrelated CSS and carries a first-paint risk on another screen.
   - Library computed Input component styles (rest and focused) are byte-identical to dev, checked with a temporary probe.
   - New guards in `Tests/UI/test_css_generated_comments.py`: a blank-line collapse test and a test that every claimed-class selector stays anchored to Library. Both were shown red first.
-- **Library compact surplus (fixed).** Since #4023's LIB-02 an empty Notes list takes the whole stage at 80x24.
+- **Library compact surplus (fixed).** Since #4023's LIB-02, with no note open the Notes list takes the whole stage at 80x24.
   - The browse-actions overflow row no longer exists at either size, and the list owner grows 8 -> 10 and 15 -> 16.
   - Re-pinned to the measured values, and the overflow row's absence is now asserted.
   - Bisect: passes at c4219f58c9, fails at 34d40417b5.
