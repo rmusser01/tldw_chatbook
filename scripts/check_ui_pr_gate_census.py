@@ -1665,6 +1665,10 @@ MINIMUM_FILES = 3235
 # the measured entry count (re-counted 2026-12-11 after rebasing onto B3 101509dc77,
 # and 2026-12-17 after rebasing onto B3 406f27824a).
 MINIMUM_FILES = 3237
+# TASK-41905: the disarm regression and both MCP deep-link nodes join the lane. The floor is
+# the measured entry count (re-counted 2026-12-11 after rebasing onto B3 101509dc77,
+# and 2026-12-17 after rebasing onto B3 406f27824a).
+MINIMUM_FILES = 3240
 
 
 
