@@ -10,7 +10,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, TYPE_CHECKING
+from typing import Any, Callable, Mapping, TYPE_CHECKING
 
 from tldw_chatbook.DB import declare_store
 from tldw_chatbook.Backup_Recovery.participants import (
@@ -2355,6 +2355,44 @@ class SyncStateRepository(BaseDB):
             "last_mirror_report_id": row["last_mirror_report_id"],
             "updated_at": row["updated_at"],
         }
+
+    def select_reading_bookmarks(
+        self,
+        *,
+        server_profile_id: str,
+        authenticated_principal_id: str,
+        workspace_scope: str | None,
+        device_id: str,
+        dataset_id: str,
+        enrollment_revision: str,
+        selection: Mapping[str, Any],
+        authorize: Callable[[], None],
+    ) -> bool:
+        """Record bookmark consent only on the enrollment reviewed in Settings."""
+        with self.transaction() as conn:
+            authorize()
+            updated = conn.execute(
+                """UPDATE sync_profile_state SET dry_run_metadata =
+                       json_set(dry_run_metadata, '$.reading_bookmarks_v1', json(?))
+                   WHERE source_authority='server' AND server_profile_id=?
+                     AND authenticated_principal_id=? AND workspace_scope=?
+                     AND device_id=? AND dataset_id=? AND updated_at=?
+                     AND profile_mode='local_first_sync'
+                     AND json_extract(dry_run_metadata,'$.enrollment_only')=1
+                     AND json_extract(dry_run_metadata,'$.encryption_policy')='server_trusted_v1'
+                     AND json_type(dry_run_metadata,'$.reading_bookmarks_v1') IS NULL""",
+                (
+                    _json_dumps(selection),
+                    _scope_value(server_profile_id),
+                    _scope_value(authenticated_principal_id),
+                    _scope_value(workspace_scope),
+                    device_id,
+                    dataset_id,
+                    enrollment_revision,
+                ),
+            ).rowcount
+            authorize()
+        return updated == 1
 
     def list_sync_v2_profile_states(self) -> list[dict[str, Any]]:
         """Return persisted server-profile scopes for durable owner routing."""

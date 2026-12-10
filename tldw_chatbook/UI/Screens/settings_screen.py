@@ -19085,6 +19085,8 @@ class SettingsScreen(BaseAppScreen):
                                 id="settings-manual-sync-run",
                                 disabled=not available,
                             )
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button("Reading List bookmarks…", id="settings-reading-bookmarks")
             with Collapsible(
                 title="Advanced / Diagnostics",
                 collapsed=self._overview_sync_details_collapsed,
@@ -26898,6 +26900,23 @@ class SettingsScreen(BaseAppScreen):
             ("Pending outgoing", "Loading"),
         )
         self._refresh_manual_sync_rows()
+
+    @on(Button.Pressed, "#settings-reading-bookmarks")
+    def handle_reading_bookmarks(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._prepare_reading_bookmarks()
+
+    @work(exclusive=True, group="settings-reading-bookmark-dialog")
+    async def _prepare_reading_bookmarks(self) -> None:
+        from ..Settings_Modules.reading_sync import open_reading_dialog
+
+        await open_reading_dialog(self)
+
+    @work(group="settings-reading-bookmark-run")
+    async def _run_reading_bookmarks(self, action) -> None:
+        from ..Settings_Modules.reading_sync import run_reading_action
+
+        await run_reading_action(self, action)
 
     @on(Button.Pressed, "#settings-manual-sync-run")
     def handle_manual_sync_run(self, event: Button.Pressed) -> None:

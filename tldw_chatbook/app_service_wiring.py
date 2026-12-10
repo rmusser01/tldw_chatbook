@@ -3184,6 +3184,9 @@ class ServiceWiringMixin(
             local_first_sync_service=self.local_first_sync_service,
             dataset_keys=self.sync_v2_dataset_keys,
         )
+        from .Sync_Interop.reading_control import ReadingSyncControl
+
+        self.reading_bookmark_sync = ReadingSyncControl(self)
         for domain_scope_service in (
             getattr(self, "chat_conversation_scope_service", None),
             getattr(self, "media_reading_scope_service", None),
