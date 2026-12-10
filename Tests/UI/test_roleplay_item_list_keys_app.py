@@ -27,6 +27,7 @@ import tldw_chatbook.UI.Persona_Modules.roleplay_frame_state as frame_state
 import tldw_chatbook.UI.Screens.personas_screen as personas_screen_module
 from Tests.UI.roleplay_frame_harness import (
     ISOLDE,
+    StyledRoleplayMockApp,
     fake_file_picker,
     open_styled_roleplay,
     roleplay_full_app,
@@ -86,11 +87,28 @@ pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
 async def test_narrow_arrival_lands_on_a_displayed_target_outside_leaves(volume_348):
     """At 60x24 the screen shows one stage and hides the items pane, so the
     arrival lands on the shown stage's first F6 target that never leaves
-    Roleplay, and the nav bar's mount settle still closes (spec 4.3 "Below 64")."""
+    Roleplay, and the nav bar's mount settle still closes (spec 4.3 "Below 64").
+    The one-pane layout shows the work area alone, and with no transcript
+    open and the preview collapsed its first F6 target is the preview's
+    toggle (TASK-33910.65: the precondition and the landing, named)."""
     async with roleplay_full_app(size=(60, 24), character_db=volume_348) as pilot:
         screen = pilot.app.screen
+        shown = {
+            pane: bool(screen.query_one(f"#{pane}").display)
+            for pane in (
+                "personas-library-pane",
+                "personas-work-area",
+                "personas-inspector-pane",
+            )
+        }
+        assert shown == {
+            "personas-library-pane": False,
+            "personas-work-area": True,
+            "personas-inspector-pane": False,
+        }, shown
         focused = screen.focused
         assert focused is not None
+        assert focused.id == "personas-preview-toggle", focused
         assert any(node.id == "screen-content" for node in focused.ancestors), focused
         assert focused in screen.focus_chain, focused
         for node in focused.ancestors_with_self:
@@ -102,6 +120,39 @@ async def test_narrow_arrival_lands_on_a_displayed_target_outside_leaves(volume_
         bar = screen.query_one(MainNavigationBar)
         assert bar._mount_settled is True
         assert bar._settle_after_next_focus is False
+
+
+class _UnfocusedRoleplayApp(StyledRoleplayMockApp):
+    """The styled mock tier with the terminal window unfocused
+    (``App.app_focus`` off): Textual then applies no ``AUTO_FOCUS``
+    (``Screen._update_auto_focus``), so only the screen's own landing can
+    put arrival on the list."""
+
+    def on_mount(self) -> None:
+        # Textual runs each class's on_mount along the MRO, this one first,
+        # so the app is unfocused before RoleplayMockApp pushes Roleplay.
+        self.app_focus = False
+
+
+async def test_arrival_lands_on_the_list_with_the_terminal_unfocused(
+    mock_app_instance, volume_348
+):
+    """Spec 4.3 (AC#1): Roleplay mounted while the terminal window has no
+    focus still lands on the items list. ``AUTO_FOCUS`` does nothing then,
+    so the landing is the screen's own (``_land_arrival_focus``, called on
+    mount and on resume). On dev Roleplay had neither; B3 adds them."""
+    async with open_styled_roleplay(
+        "mock",
+        mock_app_instance,
+        size=SIZE,
+        character_db=volume_348,
+        app_class=_UnfocusedRoleplayApp,
+    ) as pilot:
+        app = pilot.app
+        screen = app.screen
+        assert isinstance(screen, PersonasScreen)
+        assert app.app_focus is False
+        assert screen.focused is screen.query_one(RoleplayItemList), screen.focused
 
 
 async def test_tab_after_the_items_pane_collapses_lands_inside_the_screen(volume_348):
