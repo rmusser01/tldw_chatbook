@@ -39,6 +39,7 @@ from Tests.UI.roleplay_frame_harness import (
     wait_until,
 )
 from Tests.UI.test_roleplay_item_list_app import (
+    _KINDS,
     SIZE,
     _dialog_text,
     _lore_book_shown,
@@ -48,7 +49,9 @@ from Tests.UI.test_roleplay_item_list_app import (
     _personas,
     _record_notices,
     _search_settled,
+    _seed_every_kind,
     _server_world,
+    _show_kind,
     volume_348 as volume_348,  # noqa: PLC0414 - pytest fixture re-export
     work as work,  # noqa: PLC0414 - pytest fixture re-export
 )
@@ -2298,17 +2301,24 @@ async def test_the_footer_is_pushed_only_when_it_changes(mock_app_instance, volu
         assert pushes == ["ctrl+s save | enter save | esc cancel edit | F6 next pane"]
 
 
+@pytest.mark.parametrize("mode", _KINDS)
 async def test_the_footer_follows_a_search_that_stops_matching(
-    mock_app_instance, volume_348
+    mock_app_instance, volume_348, mode
 ):
     """I3 (spec 4.8): in the search box the Escape chip names the rung that
     will run, ``esc leave field`` while rows match and ``esc clear search``
     once the list says nothing matches (owner decision D9). The footer
-    changes when the rows land, with focus still in the box."""
+    changes when the rows land, with focus still in the box. Each kind
+    paints its rows at its own site, and each re-projects the footer there
+    (TASK-33910.65: one case per kind)."""
+    _seed_every_kind(mock_app_instance, volume_348)
     async with open_styled_roleplay(
         "mock", mock_app_instance, size=SIZE, character_db=volume_348
     ) as pilot:
         screen = pilot.app.screen
+        if mode != "characters":
+            await _show_kind(pilot, screen, mode)
+        assert screen.state.active_mode == mode
         footer = screen.query_one(AppFooterStatus)
         search = screen.query_one("#personas-library-search", Input)
         search.focus()
