@@ -33,10 +33,19 @@ class AvatarViewRequested(Message):
 
 
 class ClickableAvatarBox(Container):
-    """Avatar thumb holder that requests the full-size viewer on click."""
+    """Avatar thumb holder that requests the full-size viewer on click or key."""
+
+    can_focus = True
 
     def on_click(self, event: events.Click) -> None:
         event.stop()
+        self.post_message(AvatarViewRequested())
+
+    def on_key(self, event: events.Key) -> None:
+        if event.key not in {"enter", "space"}:
+            return
+        event.stop()
+        event.prevent_default()
         self.post_message(AvatarViewRequested())
 
 

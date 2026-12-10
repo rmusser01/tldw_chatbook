@@ -720,3 +720,39 @@ async def test_template_modal_duplicate_prefill_respects_display_name_limit(
     finally:
         config_module.load_settings(force_reload=True)
         config_module.load_cli_config_and_ensure_existence(force_reload=True)
+
+
+@pytest.mark.asyncio
+async def test_endpoint_template_modal_scroll_body_and_single_mount_generation():
+    """TASK-45500.5 (F-07): form body lives inside VerticalScroll, actions stay
+    docked outside it, and on_mount does not double-bump _safe_mount_generation."""
+    from textual.containers import VerticalScroll
+
+    app = _TemplateModalHarness(app_config={})
+    async with app.run_test(size=(80, 24)) as pilot:
+        modal = ConsoleEndpointTemplateModal(
+            app_config=app.app_config,
+            providers_models={},
+        )
+        await app.push_screen(modal)
+        await pilot.pause()
+
+        body = modal.query_one("#endpoint-template-body")
+        assert isinstance(body, VerticalScroll)
+        actions = modal.query_one(".console-endpoint-template-actions")
+        assert body not in actions.ancestors
+        error = modal.query_one("#endpoint-template-error", Static)
+        assert body not in error.ancestors
+        assert error.display is False
+        assert modal._safe_mount_generation == 1
+
+        # Triggering a validation error makes the error banner visible without
+        # scrolling inside an 80x24 viewport.
+        await pilot.click("#endpoint-template-name")
+        await pilot.press("G")
+        await pilot.pause()
+        modal_box = modal.query_one("#console-endpoint-template-modal")
+        assert error.display is True
+        assert error.region.height >= 1
+        assert error.region.bottom <= actions.region.y
+        assert actions.region.bottom <= modal_box.region.bottom

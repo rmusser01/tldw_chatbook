@@ -1361,11 +1361,17 @@ ConsoleEndpointTemplateModal {
 ConsoleEndpointTemplateModal #console-endpoint-template-modal {
     width: 76;
     max-width: 95%;
-    height: auto;
+    height: 34;
     max-height: 90%;
     border: round $panel;
     background: $surface;
     padding: 1 2;
+}
+
+ConsoleEndpointTemplateModal #endpoint-template-body {
+    width: 100%;
+    height: 1fr;
+    min-height: 4;
 }
 
 ConsoleEndpointTemplateModal .console-settings-error {
@@ -1668,6 +1674,12 @@ ConsoleTaskPanel > #console-task-panel-header {
 }
 ConsoleTaskPanel > #console-task-panel-header:hover {
     background: $boost;
+}
+ConsoleTaskPanel > #console-task-panel-header:focus {
+    outline: none;
+    background: $block-cursor-blurred-background;
+    color: $text;
+    text-style: bold underline;
 }
 ConsoleTaskPanel > #console-task-panel-body {
     height: auto;

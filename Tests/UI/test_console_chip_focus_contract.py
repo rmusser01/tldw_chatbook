@@ -68,8 +68,9 @@ def test_focused_strip_suppresses_the_obscuring_outline_but_keeps_the_cue():
             f"{label}: strip focus must suppress the box-drawing outline"
         )
 
-        # The non-obscuring focus cue that replaces it stays intact.
-        assert "$ds-focus-bg" in body
+        # The non-obscuring focus cue that replaces it stays intact and keeps
+        # even dim segments readable across light, dark, and high-contrast themes.
+        assert "$background" in body or "$ds-focus-bg" in body
         assert "$ds-focus-fg" in body
 
 

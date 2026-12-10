@@ -201,6 +201,40 @@ async def test_collapse_is_remembered_per_session_and_survives_updates():
         assert body.display is False
 
 
+@pytest.mark.asyncio
+async def test_task_panel_header_is_keyboard_focusable_and_toggles_on_enter_and_space():
+    app = _Harness()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        panel = app.query_one(ConsoleTaskPanel)
+        panel.set_tasks("s1", _tasks())
+        await pilot.pause()
+        header = panel.query_one("#console-task-panel-header", Static)
+        body = panel.query_one("#console-task-panel-body")
+        assert header.can_focus is True
+        header.focus()
+        await pilot.pause()
+        assert header.has_focus is True
+        assert body.display is True
+
+        await pilot.press("enter")
+        await pilot.pause()
+        assert body.display is False
+
+        await pilot.press("space")
+        await pilot.pause()
+        assert body.display is True
+
+    css = ConsoleTaskPanel.BUNDLED_CSS
+    assert "#console-task-panel-header:hover {" in css
+    assert "#console-task-panel-header:focus {" in css
+    focus_block = css.split("#console-task-panel-header:focus {", 1)[1].split("}", 1)[0]
+    assert "outline: none;" in focus_block
+    assert "background: $ds-focus-bg;" in focus_block
+    assert "color: $ds-focus-fg;" in focus_block
+    assert "text-style: bold underline;" in focus_block
+
+
 # --- controller and runtime wiring -------------------------------------------
 
 

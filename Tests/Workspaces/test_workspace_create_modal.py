@@ -896,3 +896,64 @@ async def test_default_description_used_when_surface_passes_none(request, tmp_pa
     stored = registry.get_workspace(result.workspace_id)
     assert stored is not None
     assert stored.description == "Created from the workspace setup dialog."
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_folder_path_enter_adds_and_restores_focus_and_remove_restores_focus(
+    request, tmp_path
+):
+    """TASK-45500.8 (F-10): pressing Enter in #workspace-create-folder-path adds
+    the folder and restores focus; removing a folder also restores focus."""
+    project = tmp_path / "repo"
+    project.mkdir()
+    app = _HarnessApp(_registry(tmp_path))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        modal = app.screen
+        folder_input = modal.query_one("#workspace-create-folder-path", Input)
+        folder_input.focus()
+        folder_input.value = str(project)
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert modal._folders == [str(project.resolve())]
+        assert app.focused is modal.query_one("#workspace-create-folder-path", Input)
+
+        await _click_visible(pilot, "#workspace-create-folder-remove-0")
+        await pilot.pause()
+        assert modal._folders == []
+        assert app.focused is modal.query_one("#workspace-create-folder-path", Input)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_create_auto_includes_or_validates_unadded_folder_path(request, tmp_path):
+    """TASK-45500.8 (F-10): Create never silently drops #workspace-create-folder-path."""
+    registry = _registry(tmp_path)
+    project = tmp_path / "auto_bound"
+    project.mkdir()
+    app = _HarnessApp(registry)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        modal = app.screen
+        modal.query_one("#workspace-create-name", Input).value = "Auto Bind"
+        # Invalid un-added path aborts Create inline without creating a workspace.
+        modal.query_one("#workspace-create-folder-path", Input).value = str(
+            tmp_path / "does_not_exist"
+        )
+        await _click_visible(pilot, "#workspace-create-confirm")
+        await pilot.pause()
+        assert app.result == "unset"
+        assert "does not exist" in str(
+            modal.query_one("#workspace-create-error", Static).renderable
+        )
+        assert len(registry.list_workspaces()) == 0
+
+        # Valid un-added path is automatically bound when clicking Create.
+        modal.query_one("#workspace-create-folder-path", Input).value = str(project)
+        await _click_visible(pilot, "#workspace-create-confirm")
+        await pilot.pause()
+
+    assert isinstance(app.result, WorkspaceCreateResult)
+    assert app.result.bound_folders == (str(project.resolve()),)

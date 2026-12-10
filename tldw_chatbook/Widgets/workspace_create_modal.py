@@ -95,7 +95,7 @@ class WorkspaceCreateModal(
     }
 
     #workspace-create-error {
-        color: $error;
+        color: $text-error;
         height: auto;
     }
 
@@ -410,18 +410,21 @@ class WorkspaceCreateModal(
             return
         error.scroll_visible(animate=False, immediate=True)
 
-    @on(Button.Pressed, "#workspace-create-folder-add")
-    def _add_folder(self, event: Button.Pressed) -> None:
-        event.stop()
+    def _stage_folder_input(self) -> tuple[bool, bool]:
+        """Validate and stage the folder path currently in ``#workspace-create-folder-path``.
+
+        Returns:
+            ``(ok, added)`` where ``ok`` is False if validation failed (inline
+            error already set) and ``added`` is True if a new folder was staged.
+        """
         raw = self.query_one("#workspace-create-folder-path", Input).value.strip()
         if not raw:
-            self._set_error("")
-            return
+            return True, False
         try:
             resolved = validate_folder_binding_path(raw, self._folders)
         except WorkspaceRegistryServiceError as exc:
             self._set_error(str(exc))
-            return
+            return False, False
         resolved_locator = str(resolved)
         self._folders.append(resolved_locator)
         # Pure filesystem scan (no side effects, no trust decisions) so the
@@ -462,12 +465,42 @@ class WorkspaceCreateModal(
                 # nothing usable -- assign-or-pop, not assign-only.
                 self._folder_discoveries.pop(resolved_locator, None)
         self._error = ""
+        self._folder_path_value = ""
+        self.query_one("#workspace-create-folder-path", Input).value = ""
+        return True, True
+
+    async def _recompose_and_focus_folder_path(self) -> None:
+        await self.recompose()
+        if not self.is_attached or self.app.screen is not self:
+            return
+        inputs = self.query("#workspace-create-folder-path")
+        if inputs:
+            inputs.first(Input).focus()
+
+    async def _add_folder_impl(self) -> None:
+        raw = self.query_one("#workspace-create-folder-path", Input).value.strip()
+        if not raw:
+            self._set_error("")
+            return
+        ok, added = self._stage_folder_input()
+        if not ok or not added:
+            return
         self._stash_form_state()
         self._folder_path_value = ""  # the just-consumed path is cleared
-        self.refresh(recompose=True)
+        await self._recompose_and_focus_folder_path()
+
+    @on(Button.Pressed, "#workspace-create-folder-add")
+    async def _add_folder(self, event: Button.Pressed) -> None:
+        event.stop()
+        await self._add_folder_impl()
+
+    @on(Input.Submitted, "#workspace-create-folder-path")
+    async def _folder_path_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        await self._add_folder_impl()
 
     @on(Button.Pressed, "#workspace-create-folder-list Button")
-    def _remove_folder(self, event: Button.Pressed) -> None:
+    async def _remove_folder(self, event: Button.Pressed) -> None:
         event.stop()
         button_id = event.button.id or ""
         try:
@@ -485,7 +518,7 @@ class WorkspaceCreateModal(
             self._folder_discoveries.pop(locator, None)
             self._error = ""
             self._stash_form_state()
-            self.refresh(recompose=True)
+            await self._recompose_and_focus_folder_path()
 
     @on(Input.Submitted, "#workspace-create-name")
     def _name_submitted(self, event: Input.Submitted) -> None:
@@ -652,6 +685,10 @@ class WorkspaceCreateModal(
             # Finding 7 retry path: the workspace already exists -- only
             # re-attempt the folders that are still outstanding. Name/
             # sanitize/create_workspace logic below is intentionally skipped.
+            ok, _added = self._stage_folder_input()
+            if not ok:
+                self._committed = False
+                return
             bound, failed = self._bind_folders(
                 self._created_workspace_id, list(self._folders)
             )
@@ -671,6 +708,13 @@ class WorkspaceCreateModal(
             )
             return
         name = sanitized_name
+
+        # F-10: never silently drop a typed/browsed folder path when the user
+        # clicks Create without clicking Add folder first.
+        ok, _added = self._stage_folder_input()
+        if not ok:
+            self._committed = False
+            return
 
         # Finding 6b: identity generation (next_local_workspace_identity)
         # can also raise WorkspaceRegistryServiceError -- it must be inside

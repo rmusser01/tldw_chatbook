@@ -486,6 +486,45 @@ async def test_generate_image_modal_returns_the_composed_command():
     assert received == ["/generate-image a fox"]
 
 
+@pytest.mark.asyncio
+async def test_generate_image_modal_scrolls_80x24_button_order_and_selects():
+    """TASK-45500.5 (F-07 + F-33): VerticalScroll body, [Cancel, Paste command],
+    allow_blank=False on selects, and no button clipping at 80x24."""
+    from textual.containers import VerticalScroll
+    from textual.widgets import Button, Select
+
+    from tldw_chatbook.Widgets.Console.console_generate_image_modal import (
+        ConsoleGenerateImageModal,
+    )
+
+    class _Host(ConsolidatedCSSApp):
+        pass
+
+    app = _Host()
+    async with app.run_test(size=(80, 24)) as pilot:
+        modal = ConsoleGenerateImageModal(
+            backends=("swarmui",), styles={"anime": "Anime"}
+        )
+        await app.push_screen(modal)
+        await pilot.pause()
+
+        assert isinstance(
+            modal.query_one("#console-generate-image-body"), VerticalScroll
+        )
+        assert modal.query_one("#console-generate-image-backend", Select)._allow_blank is False
+        assert modal.query_one("#console-generate-image-style", Select)._allow_blank is False
+
+        actions = list(modal.query("#console-generate-image-actions Button").results(Button))
+        assert [b.id for b in actions] == [
+            "console-generate-image-cancel",
+            "console-generate-image-accept",
+        ]
+        root = modal.query_one("#console-generate-image-modal")
+        for button in actions:
+            assert root.content_region.contains_region(button.region)
+            assert app.screen.region.contains_region(button.region)
+
+
 def _fake_controller_with(messages):
     """Build a controller stub whose transcript is ``messages``.
 
@@ -530,6 +569,8 @@ def _fake_controller_with(messages):
 
     controller = ConsoleChatController.__new__(ConsoleChatController)
     controller.store = _Store()
+    controller._maintenance_calls = {}
+    controller._maintenance_paused = False
     controller._turn_context_provider = lambda session_id: (
         ConsoleTurnConfigurationSnapshot.capture(
             session_id=session_id,
@@ -1285,7 +1326,10 @@ def test_promote_console_temporary_session_saves_and_refreshes_the_chip():
     assert chip_calls == [False], "the chip refresh must see the now-saved session"
     assert invalidated == [True]
     assert len(dispatched) == 1, "_sync_native_console_chat_ui must run as a worker"
-    dispatched[0].close()
+    if hasattr(dispatched[0], "close"):
+        dispatched[0].close()
+    else:
+        assert callable(dispatched[0])
     assert notifications == [("Chat saved.", "information")]
 
 

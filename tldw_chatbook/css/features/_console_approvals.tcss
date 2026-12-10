@@ -1,3 +1,9 @@
+/* WCAG 1.4.11 UI-component border contrast (>= 3:1) on both dark and light themes. */
+#chat-approval-card,
+ChatApprovalCard.ds-approval-card {
+  border: thick $ds-status-warning-readable;
+}
+
 /* task-32287: the card's body and its action bar hug their content too.
    Both were unstyled -- `#approval-batch-body` is a Container and
    `#approval-batch-actions` a Horizontal, so both defaulted to `height:
@@ -149,8 +155,13 @@
   width: $ds-size-14;
   min-width: $ds-size-14;
 }
-.approval-compact .approval-row-controls, .approval-compact #approval-batch-actions {
+.approval-stacked .approval-row-controls {
   layout: vertical;
+}
+.approval-stacked #approval-batch-actions {
+  layout: grid;
+  grid-size: $ds-size-2;
+  grid-columns: $ds-width-fill $ds-width-fill;
 }
 .approval-compact .approval-row-controls ApprovalActionButton {
   width: $ds-width-fill;
@@ -205,6 +216,10 @@
   max-height: $ds-size-4;
 }
 .approval-compact.approval-batch.approval-options-open #approval-batch-rows {
+  max-height: $ds-size-6;
+}
+/* At 80x24 with Inspect open (stacked ~38-col pane, 11 inner rows), keep pinned actions painted. */
+.approval-compact.approval-stacked.approval-batch.approval-options-open #approval-batch-rows {
   max-height: $ds-size-2;
 }
 

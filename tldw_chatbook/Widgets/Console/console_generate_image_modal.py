@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Select, Static
 
@@ -65,11 +65,19 @@ class ConsoleGenerateImageModal(SafeModalDismissMixin, ModalScreen["str | None"]
 
     #console-generate-image-modal {
         width: 70;
-        height: auto;
+        max-width: 95%;
+        height: 24;
+        max-height: 90%;
         border: tall $tldw-boundary;
         background: $panel;
         color: $text;
         padding: 1 2;
+    }
+
+    #console-generate-image-body {
+        width: 100%;
+        height: 1fr;
+        min-height: 4;
     }
 
     .console-generate-image-label {
@@ -89,7 +97,9 @@ class ConsoleGenerateImageModal(SafeModalDismissMixin, ModalScreen["str | None"]
 
     #console-generate-image-actions {
         height: 3;
+        min-height: 3;
         margin: 1 0 0 0;
+        align-horizontal: right;
     }
     """
 
@@ -118,34 +128,39 @@ class ConsoleGenerateImageModal(SafeModalDismissMixin, ModalScreen["str | None"]
     def compose(self) -> ComposeResult:
         with Vertical(id="console-generate-image-modal"):
             yield Static("Generate image", classes="console-modal-header")
-            yield Static("Prompt", classes="console-generate-image-label")
-            yield Input(placeholder="what to draw…", id="console-generate-image-prompt")
-            yield Static("Backend", classes="console-generate-image-label")
-            yield Select(
-                [("Default (config)", DEFAULT_CHOICE)]
-                + [(b, b) for b in self._backends],
-                value=DEFAULT_CHOICE,
-                id="console-generate-image-backend",
-            )
-            yield Static("Style", classes="console-generate-image-label")
-            yield Select(
-                [("None", DEFAULT_CHOICE)]
-                + [(name, sid) for sid, name in sorted(self._styles.items())],
-                value=DEFAULT_CHOICE,
-                id="console-generate-image-style",
-            )
-            yield Static(
-                self._preview_text(""),
-                id="console-generate-image-preview",
-                markup=False,
-            )
+            with VerticalScroll(id="console-generate-image-body"):
+                yield Static("Prompt", classes="console-generate-image-label")
+                yield Input(
+                    placeholder="what to draw…", id="console-generate-image-prompt"
+                )
+                yield Static("Backend", classes="console-generate-image-label")
+                yield Select(
+                    [("Default (config)", DEFAULT_CHOICE)]
+                    + [(b, b) for b in self._backends],
+                    value=DEFAULT_CHOICE,
+                    allow_blank=False,
+                    id="console-generate-image-backend",
+                )
+                yield Static("Style", classes="console-generate-image-label")
+                yield Select(
+                    [("None", DEFAULT_CHOICE)]
+                    + [(name, sid) for sid, name in sorted(self._styles.items())],
+                    value=DEFAULT_CHOICE,
+                    allow_blank=False,
+                    id="console-generate-image-style",
+                )
+                yield Static(
+                    self._preview_text(""),
+                    id="console-generate-image-preview",
+                    markup=False,
+                )
             with Horizontal(id="console-generate-image-actions"):
+                yield Button("Cancel", id="console-generate-image-cancel")
                 yield Button(
                     "Paste command",
                     id="console-generate-image-accept",
                     variant="primary",
                 )
-                yield Button("Cancel", id="console-generate-image-cancel")
 
     def on_mount(self) -> None:
         self.query_one("#console-generate-image-prompt", Input).focus()

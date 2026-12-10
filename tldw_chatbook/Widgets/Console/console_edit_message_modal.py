@@ -11,6 +11,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Static, TextArea
 
 from tldw_chatbook.Provider_Contract.thinking_blocks import MAX_THINKING_TEXT_BYTES
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 
@@ -56,7 +57,9 @@ class ConsoleEditMessageModal(
 
     #console-edit-message-modal {
         width: 92;
+        max-width: 95%;
         height: 28;
+        max-height: 95%;
         border: tall $tldw-boundary;
         background: $panel;
         color: $text;
@@ -72,7 +75,7 @@ class ConsoleEditMessageModal(
     #console-edit-message-body {
         width: 100%;
         height: 1fr;
-        min-height: 8;
+        min-height: 5;
     }
 
     #console-edit-message-error {
@@ -104,7 +107,10 @@ class ConsoleEditMessageModal(
     """
 
     SAFE_MODAL_CONTENT = "#console-edit-message-modal"
-    BINDINGS = [("escape", "request_safe_cancel", "Cancel")]
+    BINDINGS = [
+        ("escape", "request_safe_cancel", "Cancel"),
+        ("ctrl+s", "save_edit", "Save"),
+    ]
 
     def __init__(
         self,
@@ -117,6 +123,7 @@ class ConsoleEditMessageModal(
         self._content = content
         self._can_resend = can_resend
         self._clears_generation_provenance = clears_generation_provenance
+        self._close_prompt = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="console-edit-message-modal"):
@@ -128,9 +135,9 @@ class ConsoleEditMessageModal(
                 )
             elif self._can_resend:
                 context_copy = (
-                    "Editing existing transcript message. Save keeps the edit in "
-                    "place; Edit & resend creates a new response branch in this chat "
-                    "and gets a fresh reply."
+                    "Editing existing transcript message. Save updates this message in "
+                    "place; Edit & resend starts a new model reply from this edit and "
+                    "keeps earlier turns on a branch."
                 )
             else:
                 context_copy = "Editing existing transcript message. This will not create a new prompt."
@@ -165,6 +172,64 @@ class ConsoleEditMessageModal(
         area.opened_at = event.time
         area.focus()
 
+    def _has_unsaved_edits(self) -> bool:
+        try:
+            return (
+                self.query_one("#console-edit-message-body", TextArea).text
+                != self._content
+            )
+        except Exception:
+            return False
+
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        del source
+        if self._close_prompt:
+            return
+        if not self._has_unsaved_edits():
+            self.dismiss_safe_once(None)
+            return
+        self._close_prompt = True
+
+        def confirmed(choice: bool | None) -> None:
+            self._close_prompt = False
+            if choice and self.is_mounted:
+                self.call_after_refresh(self.dismiss_safe_once_when_on_top, None)
+
+        self.app.push_screen(
+            ConfirmationDialog(
+                title="Discard unsaved edits?",
+                message="Your edits to this message will be lost if you close without saving.",
+                confirm_label="Discard edits",
+                cancel_label="Keep editing",
+            ),
+            confirmed,
+        )
+
+    async def confirm_quit(self) -> bool:
+        """Honor the same unsaved-edits guard during the app's quit walk."""
+        if not self._has_unsaved_edits():
+            return True
+        from tldw_chatbook.Widgets.confirmation_dialog import (
+            confirm_quit_discarding_edits,
+        )
+
+        return await confirm_quit_discarding_edits(
+            self, "Quitting discards your unsaved message edits."
+        )
+
+    def action_save_edit(self) -> None:
+        """Save the edited message via Ctrl+S (ADR-299 editor save)."""
+        self._commit_save()
+
+    def _commit_save(self) -> None:
+        edited_content = self.query_one("#console-edit-message-body", TextArea).text
+        if not edited_content.strip():
+            self.query_one("#console-edit-message-error", Static).update(
+                "Message content cannot be blank."
+            )
+            return
+        self.dismiss(ConsoleEditResult(text=edited_content, resend=False))
+
     @on(Button.Pressed, "#console-edit-message-cancel")
     async def _cancel(self, event: Button.Pressed) -> None:
         event.stop()
@@ -173,13 +238,7 @@ class ConsoleEditMessageModal(
     @on(Button.Pressed, "#console-edit-message-save")
     def _save(self, event: Button.Pressed) -> None:
         event.stop()
-        edited_content = self.query_one("#console-edit-message-body", TextArea).text
-        if not edited_content.strip():
-            self.query_one("#console-edit-message-error", Static).update(
-                "Message content cannot be blank."
-            )
-            return
-        self.dismiss(ConsoleEditResult(text=edited_content, resend=False))
+        self._commit_save()
 
     @on(Button.Pressed, "#console-edit-message-resend")
     def _resend(self, event: Button.Pressed) -> None:
@@ -222,7 +281,9 @@ class ConsoleEditThinkingModal(
 
     #console-edit-thinking-modal {
         width: 92;
+        max-width: 95%;
         height: 28;
+        max-height: 95%;
         border: tall $tldw-boundary;
         background: $panel;
         color: $text;
@@ -238,7 +299,7 @@ class ConsoleEditThinkingModal(
     #console-edit-thinking-body {
         width: 100%;
         height: 1fr;
-        min-height: 8;
+        min-height: 5;
     }
 
     #console-edit-thinking-error {
@@ -264,11 +325,15 @@ class ConsoleEditThinkingModal(
     """
 
     SAFE_MODAL_CONTENT = "#console-edit-thinking-modal"
-    BINDINGS = [("escape", "request_safe_cancel", "Cancel")]
+    BINDINGS = [
+        ("escape", "request_safe_cancel", "Cancel"),
+        ("ctrl+s", "save_edit", "Save"),
+    ]
 
     def __init__(self, *, text: str) -> None:
         super().__init__()
         self._text = text
+        self._close_prompt = False
 
     def compose(self) -> ComposeResult:
         """Yield the modal's context line, editor, error line, and actions."""
@@ -298,14 +363,56 @@ class ConsoleEditThinkingModal(
         area.opened_at = event.time
         area.focus()
 
-    @on(Button.Pressed, "#console-edit-thinking-cancel")
-    async def _cancel(self, event: Button.Pressed) -> None:
-        event.stop()
-        await self.request_safe_cancel(source="button")
+    def _has_unsaved_edits(self) -> bool:
+        try:
+            return (
+                self.query_one("#console-edit-thinking-body", TextArea).text
+                != self._text
+            )
+        except Exception:
+            return False
 
-    @on(Button.Pressed, "#console-edit-thinking-save")
-    def _save(self, event: Button.Pressed) -> None:
-        event.stop()
+    async def _perform_safe_cancel(self, *, source: str) -> None:
+        del source
+        if self._close_prompt:
+            return
+        if not self._has_unsaved_edits():
+            self.dismiss_safe_once(None)
+            return
+        self._close_prompt = True
+
+        def confirmed(choice: bool | None) -> None:
+            self._close_prompt = False
+            if choice and self.is_mounted:
+                self.call_after_refresh(self.dismiss_safe_once_when_on_top, None)
+
+        self.app.push_screen(
+            ConfirmationDialog(
+                title="Discard unsaved edits?",
+                message="Your edits to this thinking block will be lost if you close without saving.",
+                confirm_label="Discard edits",
+                cancel_label="Keep editing",
+            ),
+            confirmed,
+        )
+
+    async def confirm_quit(self) -> bool:
+        """Honor the same unsaved-edits guard during the app's quit walk."""
+        if not self._has_unsaved_edits():
+            return True
+        from tldw_chatbook.Widgets.confirmation_dialog import (
+            confirm_quit_discarding_edits,
+        )
+
+        return await confirm_quit_discarding_edits(
+            self, "Quitting discards your unsaved thinking-block edits."
+        )
+
+    def action_save_edit(self) -> None:
+        """Save the edited thinking block via Ctrl+S (ADR-299 editor save)."""
+        self._commit_save()
+
+    def _commit_save(self) -> None:
         edited_text = self.query_one("#console-edit-thinking-body", TextArea).text
         if not edited_text.strip():
             self.query_one("#console-edit-thinking-error", Static).update(
@@ -318,3 +425,13 @@ class ConsoleEditThinkingModal(
             )
             return
         self.dismiss(ConsoleThinkingEditResult(text=edited_text))
+
+    @on(Button.Pressed, "#console-edit-thinking-cancel")
+    async def _cancel(self, event: Button.Pressed) -> None:
+        event.stop()
+        await self.request_safe_cancel(source="button")
+
+    @on(Button.Pressed, "#console-edit-thinking-save")
+    def _save(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._commit_save()

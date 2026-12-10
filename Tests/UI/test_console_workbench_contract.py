@@ -2303,3 +2303,167 @@ async def test_console_header_inline_subtitle_visible_in_compact_density():
         assert header.region.height == 1
         assert subtitle.display is True
         assert subtitle.region.width > 0
+
+
+@pytest.mark.asyncio
+async def test_console_f6_reaches_collapsed_left_rail_handle_task_45500_2():
+    """TASK-45500.2 (F-04): collapsing the left rail keeps it reachable via F6."""
+    from textual.widgets import Button
+
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(120, 40)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-shell")
+        console.query_one("#console-context-rail-collapse", Button).press()
+        await pilot.pause()
+        await pilot.pause()
+
+        left_handle = console.query_one("#console-context-rail-handle")
+        assert left_handle.display is True
+        assert left_handle.can_focus is True
+
+        seen_ids: list[str | None] = []
+        for _ in range(6):
+            await pilot.press("f6")
+            await pilot.pause()
+            seen_ids.append(getattr(pilot.app.focused, "id", None))
+        assert "console-context-rail-handle" in seen_ids
+
+
+@pytest.mark.asyncio
+async def test_console_alt_a_routes_to_background_tab_approval_task_45500_1():
+    """TASK-45500.1 (F-13): Alt+A switches to a background tab awaiting approval."""
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(120, 40)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-shell")
+        store = console._ensure_console_chat_store()
+        controller = console._ensure_console_chat_controller()
+        bg_session = store.create_session(title="Waiting tab", activate=False)
+        assert store.active_session_id != bg_session.id
+
+        activated: list[str] = []
+
+        async def _fake_activate(session_id: str) -> None:
+            activated.append(session_id)
+            store.switch_session(session_id)
+
+        controller.has_pending_approval_round = (  # type: ignore[method-assign]
+            lambda sid: sid == bg_session.id
+        )
+        console._session._activate_native_console_session = _fake_activate  # type: ignore[method-assign]
+
+        # Default (allow_background_switch=False, used by tab clicks) must NOT
+        # hijack focus away to another tab.
+        assert console._route_console_pending_approval_focus(notify_missing=False) is False
+        await pilot.pause()
+        assert activated == []
+
+        # Alt+A explicitly enables background-tab switching.
+        console.action_review_pending_approval()
+        await pilot.pause()
+        await pilot.pause()
+
+        assert activated == [bg_session.id]
+
+
+@pytest.mark.asyncio
+async def test_console_approval_background_switch_does_not_recurse_without_card():
+    """Post-switch routing with no displayed card must not recurse or re-spawn workers."""
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(120, 40)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-shell")
+        store = console._ensure_console_chat_store()
+        controller = console._ensure_console_chat_controller()
+        bg_one = store.create_session(title="Waiting 1", activate=False)
+        bg_two = store.create_session(title="Waiting 2", activate=False)
+
+        activated: list[str] = []
+        worker_calls: list[dict[str, object]] = []
+        route_calls: list[tuple[bool, bool]] = []
+        original_run_worker = console.run_worker
+        original_route = console._route_console_pending_approval_focus
+
+        async def _fake_activate(session_id: str) -> None:
+            activated.append(session_id)
+            store.switch_session(session_id)
+
+        def _spy_run_worker(work, **kwargs):
+            worker_calls.append(kwargs)
+            return original_run_worker(work, **kwargs)
+
+        def _spy_route(
+            *, notify_missing: bool = True, allow_background_switch: bool = False
+        ) -> bool:
+            route_calls.append((notify_missing, allow_background_switch))
+            return original_route(
+                notify_missing=notify_missing,
+                allow_background_switch=allow_background_switch,
+            )
+
+        controller.has_pending_approval_round = (  # type: ignore[method-assign]
+            lambda sid: sid in {bg_one.id, bg_two.id}
+        )
+        console._session._activate_native_console_session = _fake_activate  # type: ignore[method-assign]
+        console.run_worker = _spy_run_worker  # type: ignore[method-assign]
+        console._route_console_pending_approval_focus = _spy_route  # type: ignore[method-assign]
+
+        routed = console._route_console_pending_approval_focus(
+            notify_missing=False, allow_background_switch=True
+        )
+        await pilot.pause()
+        await pilot.pause()
+
+        assert routed is True
+        assert activated == [bg_one.id]
+        approval_workers = [
+            kw for kw in worker_calls if kw.get("group") == "console-approval-route"
+        ]
+        assert approval_workers == [
+            {"exclusive": True, "group": "console-approval-route"}
+        ]
+        assert route_calls == [(False, True), (False, False)]
+
+
+def test_console_terminal_esc_after_release_focuses_return_not_pty_task_45500_3():
+    """TASK-45500.3 (F-05): Esc after Ctrl+] focuses Return instead of re-trapping PTY."""
+    from types import SimpleNamespace
+
+    focused_ids: list[str] = []
+
+    class _FakeReturn:
+        def focus(self) -> None:
+            focused_ids.append("console-terminal-return")
+
+    retrap_calls: list[bool] = []
+    screen = ChatScreen.__new__(ChatScreen)
+    screen._console_terminal_open = True
+    screen._console_setup_modal_blocking = lambda: False  # type: ignore[method-assign]
+    screen._dismiss_console_command_popup = lambda: False  # type: ignore[method-assign]
+    screen._dismiss_console_conversation_action_menus = lambda: False  # type: ignore[method-assign]
+    screen._focus_open_console_terminal = lambda: retrap_calls.append(True)  # type: ignore[method-assign]
+    screen.query_one = lambda selector, *_a, **_kw: (  # type: ignore[method-assign]
+        _FakeReturn() if selector == "#console-terminal-return" else None
+    )
+    fake_app = SimpleNamespace(
+        focused=SimpleNamespace(id="console-terminal-viewport", input_focused=False)
+    )
+    object.__setattr__(screen, "_app", fake_app)
+    type(screen).app = property(lambda self: self._app)  # type: ignore[assignment]
+    try:
+        ChatScreen.action_focus_console_composer_home(screen)
+    finally:
+        delattr(type(screen), "app")
+
+    assert focused_ids == ["console-terminal-return"]
+    assert retrap_calls == []

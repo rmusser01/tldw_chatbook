@@ -1508,3 +1508,88 @@ async def test_visible_rewind_cleanup_preserves_a_changed_composer(
             assert console._console_composer_or_none() is composer
             assert current_snapshot.edit_serial == opening_snapshot.edit_serial
             assert current_snapshot.generation > opening_snapshot.generation
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_rewind_restore_captures_undo_state_and_undo_restores_branch_and_draft():
+    """TASK-45500.7 AC #1: post-rewind undo restores both leaf and prior composer draft."""
+    from tldw_chatbook.UI.console_command_provider import ConsoleCommandProvider
+
+    app = _build_test_app()
+    attach_chachanotes_db(app)
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-composer")
+        store = console._ensure_console_chat_store()
+        session, ids = await _seed_u1_a1_u2_a2(console)
+        composer = console.query_one("#console-native-composer", ConsoleComposerBar)
+        composer.load_draft("unsent work in progress")
+
+        notices: list[tuple[str, str]] = []
+        app.notify = lambda text, **kwargs: notices.append(
+            (str(text), kwargs.get("severity", "information"))
+        )
+
+        # Palette exposes the undo entry targeting ConsoleMessageController.undo_last_rewind.
+        provider = ConsoleCommandProvider(screen=console, match_style=None)
+        undo_hits = [hit async for hit in provider.search("undo last rewind")]
+        undo_hit = next(
+            (hit for hit in undo_hits if str(hit.text) == "Console: Undo last rewind"),
+            None,
+        )
+        assert undo_hit is not None
+        assert callable(undo_hit.command)
+
+        await console._apply_console_rewind_choice(
+            session.id,
+            ConsoleRewindChoice(
+                kind="restore", message_id=ids["u2"].id, prompt_text="U2"
+            ),
+        )
+        await pilot.pause()
+
+        assert store.active_path_message_ids(session.id) == [ids["u1"].id, ids["a1"].id]
+        assert composer.draft_text() == "U2"
+        assert console._message._last_rewind_undo_state == (
+            session.id,
+            ids["a2"].id,
+            "unsent work in progress",
+        )
+        assert any("Console: Undo last rewind" in text for text, _ in notices)
+
+        # Undo refuses while a run is streaming and keeps state intact.
+        controller = console._ensure_console_chat_controller()
+        controller._set_run_state(
+            ConsoleRunState(ConsoleRunStatus.STREAMING, "Streaming response.")
+        )
+        assert console._message.undo_last_rewind() is False
+        assert store.active_path_message_ids(session.id) == [ids["u1"].id, ids["a1"].id]
+        assert composer.draft_text() == "U2"
+
+        # Undo refuses when another tab is active and keeps state intact.
+        controller._set_run_state(ConsoleRunState(ConsoleRunStatus.IDLE, ""))
+        other = store.create_session(title="Other tab", activate=True)
+        assert console._message.undo_last_rewind() is False
+        assert console._message._last_rewind_undo_state is not None
+
+        # Switching back to the rewound tab allows undo to restore leaf + draft.
+        store.switch_session(session.id)
+        assert console._message.undo_last_rewind() is True
+        await pilot.pause()
+
+        assert store.active_path_message_ids(session.id) == [
+            ids["u1"].id,
+            ids["a1"].id,
+            ids["u2"].id,
+            ids["a2"].id,
+        ]
+        assert composer.draft_text() == "unsent work in progress"
+        assert console._message._last_rewind_undo_state is None
+        assert any(text == "Rewind undone." for text, _ in notices)
+
+        # Second undo is a clean no-op.
+        assert console._message.undo_last_rewind() is False
+        assert other.id != session.id

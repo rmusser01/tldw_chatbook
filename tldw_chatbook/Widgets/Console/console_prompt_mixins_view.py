@@ -85,21 +85,18 @@ class ConsolePromptMixinsView(Vertical):
             markup=False,
             classes="console-mixins-copy",
         )
-        yield Static(
-            "Before / your message / After. Changes apply to future sends.",
-            markup=False,
-            classes="console-mixins-copy",
-        )
         with Horizontal(classes="console-mixins-actions"):
             yield Button(
                 "Browse Prompts / Recipes",
                 id="console-mixins-browse",
                 classes="console-mixins-action",
+                compact=True,
             )
             yield Button(
                 "Preview next send",
                 id="console-mixins-preview",
                 classes="console-mixins-action",
+                compact=True,
             )
         status = Static(
             projection.status,
@@ -109,10 +106,15 @@ class ConsolePromptMixinsView(Vertical):
         )
         status.display = bool(projection.status)
         yield status
-        retry = Button("Retry saving choices", id="console-mixins-retry")
+        retry = Button("Retry saving choices", id="console-mixins-retry", compact=True)
         retry.display = projection.unsaved
         yield retry
         with VerticalScroll(id="console-mixins-scroll"):
+            yield Static(
+                "Before / your message / After. Changes apply to future sends.",
+                markup=False,
+                classes="console-mixins-copy",
+            )
             for placement in ("before", "after"):
                 yield Static(
                     placement.title(), classes="section-title console-mixins-copy"
@@ -148,38 +150,55 @@ class ConsolePromptMixinsView(Vertical):
                                 "Inspect / Edit",
                                 id=f"console-mixin-inspect-{index}",
                                 classes="console-mixins-action",
+                                compact=True,
                             )
                             yield Button(
                                 "Move up",
                                 id=f"console-mixin-up-{index}",
                                 disabled=position == 0,
                                 classes="console-mixins-action",
+                                compact=True,
                             )
                             yield Button(
                                 "Move down",
                                 id=f"console-mixin-down-{index}",
                                 disabled=position == len(grouped) - 1,
                                 classes="console-mixins-action",
+                                compact=True,
                             )
                             yield Button(
                                 "Remove",
                                 id=f"console-mixin-remove-{index}",
                                 classes="console-mixins-action",
+                                compact=True,
                             )
-            yield Static(
-                "Add from Local Library", classes="section-title console-mixins-copy"
-            )
             yield Static(
                 "Server mix-ins cannot be enabled: revision snapshots are unsupported.",
                 classes="status-label console-mixins-copy",
                 markup=False,
             )
-            yield Input(
-                value=projection.query,
-                placeholder="Search mix-ins",
-                id="console-mixins-query",
+            yield Vertical(id="console-mixins-editor", classes="h-auto")
+            yield Static(
+                "",
+                id="console-mixins-preview-content",
+                classes="h-auto console-mixins-copy",
+                markup=False,
             )
-            with Horizontal(classes="console-mixins-actions"):
+        with Vertical(id="console-mixins-library-controls"):
+            with Horizontal(id="console-mixins-search-row", classes="console-mixins-bar"):
+                yield Input(
+                    value=projection.query,
+                    placeholder="Search Local Library mix-ins",
+                    id="console-mixins-query",
+                    compact=True,
+                )
+                yield Button(
+                    "Search",
+                    id="console-mixins-search",
+                    classes="console-mixins-action",
+                    compact=True,
+                )
+            with Horizontal(id="console-mixins-add-row", classes="console-mixins-bar"):
                 yield Select(
                     tuple(
                         (Text(name), str(i))
@@ -187,27 +206,28 @@ class ConsolePromptMixinsView(Vertical):
                     ),
                     prompt="Choose a mix-in",
                     id="console-mixins-library",
+                    compact=True,
                 )
                 yield Button(
                     "Add",
                     id="console-mixins-add",
                     disabled=not projection.candidates,
                     classes="console-mixins-action",
+                    compact=True,
                 )
-                yield Button(
-                    "Search",
-                    id="console-mixins-search",
-                    classes="console-mixins-action",
-                )
-            with Horizontal(classes="console-mixins-actions"):
+            with Horizontal(
+                id="console-mixins-pagination-row", classes="console-mixins-bar"
+            ):
                 yield Button(
                     "Previous",
                     id="console-mixins-previous",
                     disabled=projection.page <= 1,
                     classes="console-mixins-action",
+                    compact=True,
                 )
                 yield Static(
                     f"Page {projection.page} of {max(1, projection.total_pages)}",
+                    id="console-mixins-page",
                     classes="w-fill console-mixins-copy",
                     markup=False,
                 )
@@ -216,14 +236,8 @@ class ConsolePromptMixinsView(Vertical):
                     id="console-mixins-next",
                     disabled=projection.page >= projection.total_pages,
                     classes="console-mixins-action",
+                    compact=True,
                 )
-            yield Vertical(id="console-mixins-editor", classes="h-auto")
-            yield Static(
-                "",
-                id="console-mixins-preview-content",
-                classes="h-auto console-mixins-copy",
-                markup=False,
-            )
 
     def on_mount(self) -> None:
         self._ready = True
@@ -279,6 +293,11 @@ class ConsolePromptMixinsView(Vertical):
                 checkbox = controls.first(Checkbox)
                 with checkbox.prevent(Checkbox.Changed):
                     checkbox.value = enabled.get(row.source, False)
+
+    @on(Input.Submitted, "#console-mixins-query")
+    def _query_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        self.post_message(self.RefreshRequested(event.value, 1))
 
     @on(Button.Pressed)
     def _button(self, event: Button.Pressed) -> None:

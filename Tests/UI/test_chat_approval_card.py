@@ -305,9 +305,9 @@ def test_the_approval_deadline_is_rendered_not_silently_dropped():
     assert format_approval_deadline(120) == "Auto-denies in 2:00"
     assert format_approval_deadline(95) == "Auto-denies in 1:35"
     assert format_approval_deadline(9) == "Auto-denies in 0:09"
-    # No deadline armed -> say nothing rather than invent a number.
-    assert format_approval_deadline(0) == ""
-    assert format_approval_deadline(None) == ""
+    # ADR-314 / TASK-45500.1: indefinite wait shows explicit reassurance copy.
+    assert format_approval_deadline(0) == "No auto-deny · timer paused"
+    assert format_approval_deadline(None) == "No auto-deny · timer paused"
 
 
 @pytest.mark.unit
@@ -417,15 +417,14 @@ def test_distinct_calls_get_their_own_row_and_verdict():
     assert fence_rows[0]["count"] == 2
 
 
-def test_format_approval_deadline_hides_copy_when_no_deadline_armed():
-    """ADR-314: 0/None deadline (the new shipped default) renders NO
-    countdown copy. Pins the TASK-1844 behavior now that 0 is the norm."""
+def test_format_approval_deadline_reassures_when_no_deadline_armed():
+    """ADR-314 / TASK-45500.1: 0/None deadline renders paused-timer reassurance."""
     from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import (
         format_approval_deadline,
     )
 
-    assert format_approval_deadline(0) == ""
-    assert format_approval_deadline(None) == ""
+    assert format_approval_deadline(0) == "No auto-deny · timer paused"
+    assert format_approval_deadline(None) == "No auto-deny · timer paused"
 
 
 # ---------------------------------------------------------------------------
@@ -915,3 +914,110 @@ async def test_deadline_tick_repaints_only_when_the_countdown_copy_moves(
         card._render_deadline(label)
         assert len(calls) == painted_once + 1
         assert card._deadline_timer is None
+
+
+# --- TASK-45500.1: reused single-row reading order, copy drift & CSS --------
+
+
+@pytest.mark.asyncio
+async def test_reused_single_row_preserves_reading_order_before_withheld_scope():
+    """TASK-45500.1 (F-13): reused single-row approvals keep exact child order."""
+    from Tests.UI.test_approval_interaction import _owner_payload, _set_payload
+
+    app = _task_surface_harness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = app.query_one(ChatApprovalCard)
+        payload = _owner_payload(count=1)
+        _set_payload(card, payload, round_id="first-round")
+        await pilot.pause()
+
+        def _row_child_order() -> list[str]:
+            row = card.query_one(".approval-row")
+            tags: list[str] = []
+            for child in row.children:
+                for cls in (
+                    "approval-row-header",
+                    "approval-row-scope",
+                    "approval-row-reason",
+                    "approval-row-args",
+                    "approval-details-open",
+                    "approval-row-controls",
+                    "approval-row-withheld-scope",
+                    "deny-reason",
+                ):
+                    if child.has_class(cls):
+                        tags.append(cls)
+                        break
+            return tags
+
+        initial_order = _row_child_order()
+        assert initial_order == [
+            "approval-row-header",
+            "approval-row-scope",
+            "approval-row-args",
+            "approval-details-open",
+            "approval-row-controls",
+            "approval-row-withheld-scope",
+            "deny-reason",
+        ]
+        # Second single-row round takes _update_mounted_single_row() reuse path.
+        _set_payload(card, payload, round_id="second-round")
+        await pilot.pause()
+        assert _row_child_order() == initial_order
+
+
+@pytest.mark.asyncio
+async def test_approval_copy_drift_fixes():
+    """TASK-45500.1 (F-28): clean verb phrases, chat scope label, honest tooltip."""
+    from textual.widgets import Button, Select
+
+    from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import (
+        _RAW_SHELL_DECISION_OPTIONS,
+    )
+
+    labels = [label for label, _value in _RAW_SHELL_DECISION_OPTIONS]
+    assert "All shell · session" not in labels
+    assert "All shell: this chat" in labels
+
+    app = _task_surface_harness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        card = await _mounted_batch(app, pilot, 1)
+        approve_all = card.query_one("#approval-approve-all", Button)
+        assert "Immediately allow" in str(approve_all.tooltip)
+        assert "Set every pending" not in str(approve_all.tooltip)
+
+        await pilot.click(card.query_one(".approval-more-options", Button))
+        await pilot.pause()
+        select = card.query_one(".approval-row-decision", Select)
+        submit = card.query_one("#approval-submit", Button)
+        expected = {
+            "approve_once": "Allow once",
+            "approve_session": "Allow until Chatbook exits",
+            "allow_matching": "Remember these inputs",
+            "always_allow": "Remember this tool",
+            "deny": "Deny call",
+        }
+        for value, label in expected.items():
+            select.value = value
+            await pilot.pause()
+            assert str(submit.label) == label
+            assert not str(submit.label).startswith("Apply ")
+
+
+@pytest.mark.unit
+def test_approval_stylesheet_border_compact_grid_and_options_height():
+    """TASK-45500.1 (F-02 + F-08): readable border, non-shadowed compact grid, taller batch rows."""
+    from pathlib import Path
+
+    css = (
+        Path(__file__).resolve().parents[2]
+        / "tldw_chatbook/css/features/_console_approvals.tcss"
+    ).read_text(encoding="utf-8")
+    assert "border: thick $ds-status-warning-readable;" in css
+    assert ".approval-compact .approval-row-controls, .approval-compact #approval-batch-actions" not in css
+    assert ".approval-stacked .approval-row-controls {\n  layout: vertical;\n}" in css
+    assert (
+        ".approval-compact.approval-batch.approval-options-open #approval-batch-rows {\n"
+        "  max-height: $ds-size-6;\n"
+        "}"
+    ) in css

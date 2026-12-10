@@ -12,10 +12,13 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Select, Static
 
 from tldw_chatbook.Agents.goal_models import RecoveryResolution
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 
-class ConsoleGoalStatus(ModalScreen[None]):
-    BINDINGS = (("escape", "close", "Close"),)
+class ConsoleGoalStatus(SafeModalDismissMixin, ModalScreen[None]):
+    SAFE_MODAL_CONTENT = ".goal-dialog-panel"
+    BINDINGS = (("escape", "request_safe_cancel", "Close"),)
 
     def __init__(
         self, coordinator, goal_id: str, *, review_changes=None, app_instance=None
@@ -81,7 +84,10 @@ class ConsoleGoalStatus(ModalScreen[None]):
                     "Close uncertain", id="goal-recovery", classes="goal-dialog-action"
                 )
                 yield Button(
-                    "Remove payloads", id="goal-remove", classes="goal-dialog-action"
+                    "Remove stored results…",
+                    id="goal-remove",
+                    variant="warning",
+                    classes="goal-dialog-action",
                 )
                 yield Button("Close", id="goal-close", classes="goal-dialog-action")
 
@@ -98,7 +104,7 @@ class ConsoleGoalStatus(ModalScreen[None]):
             self.load_goal()
 
     def action_close(self) -> None:
-        self.dismiss(None)
+        self.dismiss_safe_once(None)
 
     @work(exclusive=True, group="goal-read")
     async def load_goal(self) -> None:
@@ -257,7 +263,7 @@ class ConsoleGoalStatus(ModalScreen[None]):
     async def control_pressed(self, event: Button.Pressed) -> None:
         action = (event.button.id or "").removeprefix("goal-")
         if action == "close":
-            self.action_close()
+            await self.request_safe_cancel(source="button")
             return
         if self.snapshot is None:
             return
@@ -270,13 +276,11 @@ class ConsoleGoalStatus(ModalScreen[None]):
                         goal.request, goal.launch_id, app=self.app_instance
                     )
                 )
-            elif action in {"pause", "stop", "remove"}:
-                method = (
-                    service.remove_payloads
-                    if action == "remove"
-                    else getattr(service, action)
-                )
-                await self.coordinator.service.call(method, goal.id)
+            elif action == "remove":
+                self._confirm_and_remove_payloads(goal)
+                return
+            elif action in {"pause", "stop"}:
+                await self.coordinator.service.call(getattr(service, action), goal.id)
             elif action == "resume":
                 self.resume_goal(goal)
                 return
@@ -333,6 +337,34 @@ class ConsoleGoalStatus(ModalScreen[None]):
                 else "Goal action could not be saved. Reopen this goal to inspect its current state."
             )
 
+    @work(exclusive=True, group="goal-remove")
+    async def _confirm_and_remove_payloads(self, goal) -> None:
+        confirmed = await self.app.push_screen_wait(
+            ConfirmationDialog(
+                title="Remove stored goal results",
+                message=(
+                    "Remove stored results, checkpoints, and private payloads for this goal? "
+                    "Usage accounting and workspace files remain."
+                ),
+                confirm_label="Remove results",
+            )
+        )
+        if not confirmed or not self.is_current:
+            return
+        try:
+            await self.coordinator.service.call(
+                self.coordinator.service.remove_payloads, goal.id
+            )
+            self.coordinator.notify_goal_changed(goal.id)
+        except Exception as exc:  # noqa: BLE001 - display a bounded save failure
+            if not self.is_current or not self.query("#goal-error"):
+                return
+            self.query("#goal-error").first(Static).update(
+                str(exc)
+                if isinstance(exc, (ValueError, RuntimeError))
+                else "Goal action could not be saved. Reopen this goal to inspect its current state."
+            )
+
     @work(exclusive=True, group="goal-resume")
     async def resume_goal(self, goal) -> None:
         try:
@@ -350,10 +382,11 @@ class ConsoleGoalStatus(ModalScreen[None]):
                 )
 
 
-class ConsoleGoalHistory(ModalScreen[None]):
+class ConsoleGoalHistory(SafeModalDismissMixin, ModalScreen[None]):
     """Body-free history; private data is loaded only after explicit selection."""
 
-    BINDINGS = (("escape", "close", "Close"),)
+    SAFE_MODAL_CONTENT = ".goal-dialog-panel"
+    BINDINGS = (("escape", "request_safe_cancel", "Close"),)
 
     def __init__(self, rows, *, open_goal, new_goal, older=None, newer=None, page=1):
         super().__init__()
@@ -410,24 +443,22 @@ class ConsoleGoalHistory(ModalScreen[None]):
                 )
 
     def action_close(self):
-        self.dismiss(None)
+        self.dismiss_safe_once(None)
 
     @on(Button.Pressed)
-    def pressed(self, event):
+    async def pressed(self, event):
         if event.button.id in {"goal-history-older", "goal-history-newer"}:
             callback = (
                 self.older if event.button.id == "goal-history-older" else self.newer
             )
-            if callback:
-                self.dismiss(None)
+            if callback and self.dismiss_safe_once(None):
                 callback()
         elif event.button.id == "goal-history-new":
-            self.dismiss(None)
-            self.new_goal()
+            if self.dismiss_safe_once(None):
+                self.new_goal()
         elif event.button.id == "goal-history-open":
             value = self.query_one("#goal-history", Select).value
-            if value is not Select.NULL:
-                self.dismiss(None)
+            if value is not Select.NULL and self.dismiss_safe_once(None):
                 self.open_goal(value)
         else:
-            self.dismiss(None)
+            await self.request_safe_cancel(source="button")

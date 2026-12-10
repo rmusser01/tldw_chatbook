@@ -176,7 +176,15 @@ async def test_view_unmount_does_not_cancel_runtime_and_removed_history_has_no_r
             await pilot.pause()
             await click_goal(pilot, "#goal-remove")
             for _ in range(200):
-                if not app.screen.query_one("#goal-resume").display:
+                if app.screen.query("#confirm-button"):
+                    break
+                await pilot.pause(0.01)
+            assert app.screen.query("#confirm-button")
+            await pilot.click("#confirm-button")
+            for _ in range(200):
+                if not app.screen.query("#confirm-button") and not app.screen.query_one(
+                    "#goal-resume"
+                ).display:
                     break
                 await pilot.pause(0.01)
             assert not app.screen.query_one("#goal-resume").display
@@ -324,6 +332,7 @@ async def restarted_goal(stores, monkeypatch):
         ChatConversationScopeService,
     )
     from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+    from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
     from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
@@ -345,7 +354,10 @@ async def restarted_goal(stores, monkeypatch):
 
     gateway = ConsoleProviderGateway(chat_api_call_fn=provider)
     gateway.resolve_for_send = old_gateway.resolve_for_send
-    store = ConsoleChatStore(persistence=stores[1])
+    restarted_persistence = ChatPersistenceService(
+        stores[1].db, workspace_registry=stores[2]
+    )
+    store = ConsoleChatStore(persistence=restarted_persistence)
     ordinary = store.create_session(workspace_id="workspace")
     ordinary.draft = "keep ordinary draft"
     bridge = ConsoleAgentBridge(
@@ -362,12 +374,14 @@ async def restarted_goal(stores, monkeypatch):
     )
     runtime = ConsoleRuntime(backend)
     runtime._chat_store = store
-    runtime.ensure_chat_controller(
+    controller = runtime.ensure_chat_controller(
         store=store,
         provider_gateway=gateway,
         agent_bridge=bridge,
         agent_runtime_enabled=True,
     )
+    runtime.set_agent_bridge(bridge)
+    controller._confirm_project_instruction_dispatch = lambda notice: "proceed"
     co = runtime.ensure_goal_coordinator()
     await co.recover()
     return co, co.service.get(goal.id), runtime, backend, ordinary, calls
@@ -547,4 +561,54 @@ async def test_mounted_pause_before_capacity_resume_dispatches_first_iteration(
             assert after.iteration_count == 1 and len(after.checkpoints) == 1
     finally:
         await co.shutdown()
+        await gateway.aclose()
+
+
+@pytest.mark.asyncio
+async def test_goal_remove_requires_confirmation_and_goal_modals_use_safe_dismissal(
+    stores, monkeypatch
+):
+    """TASK-45500.7 (F-09 + F-30): SafeModalDismissMixin + ConfirmationDialog gate."""
+    from tldw_chatbook.Widgets.Console.console_goal_setup_modal import (
+        ConsoleGoalSetupModal,
+    )
+    from tldw_chatbook.Widgets.Console.console_goal_status import (
+        ConsoleGoalHistory,
+        ConsoleGoalStatus,
+    )
+    from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+    from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
+
+    for modal_cls in (ConsoleGoalSetupModal, ConsoleGoalStatus, ConsoleGoalHistory):
+        assert issubclass(modal_cls, SafeModalDismissMixin)
+        assert modal_cls.SAFE_MODAL_CONTENT == ".goal-dialog-panel"
+
+    goal, _, _, _, coordinator, gateway, _calls = build_goal_rig(stores, monkeypatch)
+    coordinator.service.pause(goal.id)
+    app = GoalHarness(coordinator, goal.id)
+    try:
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+            for _ in range(100):
+                if getattr(app.screen, "snapshot", None) is not None:
+                    break
+                await pilot.pause(0.02)
+            remove_btn = app.screen.query_one("#goal-remove", Button)
+            assert str(remove_btn.label) == "Remove stored results…"
+            assert remove_btn.variant == "warning"
+
+            await click_goal(pilot, "#goal-remove")
+            for _ in range(100):
+                if isinstance(app.screen, ConfirmationDialog):
+                    break
+                await pilot.pause(0.01)
+            assert isinstance(app.screen, ConfirmationDialog)
+            # Cancelling the confirmation dialog leaves goal payloads intact.
+            await pilot.press("escape")
+            await pilot.pause()
+            assert isinstance(app.screen, ConsoleGoalStatus)
+            assert coordinator.service.get(goal.id).status == "paused"
+            assert coordinator.service.get(goal.id).request is not None
+    finally:
+        await coordinator.shutdown()
         await gateway.aclose()

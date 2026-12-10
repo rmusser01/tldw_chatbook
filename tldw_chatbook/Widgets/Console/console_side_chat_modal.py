@@ -48,11 +48,13 @@ _STATUS = "#console-side-chat-status"
 _SEND = "#console-side-chat-send"
 _STOP = "#console-side-chat-stop"
 _RETRY = "#console-side-chat-retry"
+_COPY = "#console-side-chat-copy"
 _CLOSE = "#console-side-chat-close"
 
 # Bare widget ids (Textual identifiers must not include the ``#``).
 _ID_MODAL = "console-side-chat-modal"
 _ID_IDENTITY = "console-side-chat-identity"
+_ID_QUOTE_SCROLL = "console-side-chat-quote-scroll"
 _ID_QUOTE = "console-side-chat-quote"
 _ID_PROMPT = "console-side-chat-prompt"
 _ID_REPLY = "console-side-chat-reply"
@@ -60,6 +62,7 @@ _ID_STATUS = "console-side-chat-status"
 _ID_SEND = "console-side-chat-send"
 _ID_STOP = "console-side-chat-stop"
 _ID_RETRY = "console-side-chat-retry"
+_ID_COPY = "console-side-chat-copy"
 _ID_CLOSE = "console-side-chat-close"
 
 SIDE_CHAT_WORKER_GROUP = "console-side-chat"
@@ -75,7 +78,9 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
 
     #console-side-chat-modal {
         width: 92;
+        max-width: 95%;
         height: 30;
+        max-height: 95%;
         border: tall $tldw-boundary;
         background: $panel;
         color: $text;
@@ -87,11 +92,16 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
         color: $text-muted;
     }
 
-    #console-side-chat-quote {
-        height: 5;
+    #console-side-chat-quote-scroll {
+        height: auto;
+        max-height: 5;
         border: round $tldw-boundary;
         padding: 0 1;
         margin: 1 0;
+    }
+
+    #console-side-chat-quote {
+        height: auto;
         color: $text-muted;
     }
 
@@ -128,10 +138,20 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
         height: 3;
         min-height: 3;
     }
+
+    #console-side-chat-copy {
+        width: auto;
+        min-width: 12;
+        height: 3;
+        min-height: 3;
+    }
     """
 
     SAFE_MODAL_CONTENT = _CONTENT
-    BINDINGS = (("escape", "request_safe_cancel", "Cancel"),)
+    BINDINGS = (
+        ("escape", "request_safe_cancel", "Cancel"),
+        ("ctrl+enter", "send_prompt", "Send"),
+    )
 
     def __init__(
         self,
@@ -164,7 +184,8 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
                 id=_ID_IDENTITY,
                 markup=False,
             )
-            yield Static(self._quote, id=_ID_QUOTE, markup=False)
+            with VerticalScroll(id=_ID_QUOTE_SCROLL):
+                yield Static(self._quote, id=_ID_QUOTE, markup=False)
             yield TextArea("", id=_ID_PROMPT)
             with VerticalScroll(id="console-side-chat-reply-scroll"):
                 yield Static("", id=_ID_REPLY, markup=False)
@@ -173,6 +194,7 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
                 yield Button("Send", id=_ID_SEND, variant="primary")
                 yield Button("Stop", id=_ID_STOP)
                 yield Button("Retry", id=_ID_RETRY)
+                yield Button("Copy reply", id=_ID_COPY, disabled=True)
                 yield Button("Close", id=_ID_CLOSE)
 
     # Textual composes MRO message handlers, so this event-shaped handler
@@ -267,7 +289,8 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
         # the requested identity.
         if outcome.provider or outcome.model:
             self._update_identity(self._identity_text(outcome.provider, outcome.model))
-        self._update_reply(cap_reply_buffer(outcome.text))
+        self._reply_text = cap_reply_buffer(outcome.text)
+        self._update_reply(self._reply_text)
         if outcome.status == "complete":
             self._set_status("Complete.")
             self._set_action_visible(_SEND, self._auto_send_prompt is None)
@@ -312,15 +335,36 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
     # Buttons
     # ------------------------------------------------------------------
 
-    @on(Button.Pressed, _SEND)
-    def _send(self, event: Button.Pressed) -> None:
-        event.stop()
+    def action_send_prompt(self) -> None:
+        """Submit the current Ask-mode prompt via Ctrl+Enter."""
+        if self._auto_send_prompt is not None or self._active_request_id is not None:
+            return
+        self._submit_prompt()
+
+    def _submit_prompt(self) -> None:
         # Send always submits the CURRENT TextArea content (Ask mode only).
         prompt = self.query_one(_PROMPT, TextArea).text
         if not prompt.strip():
             self._set_status("Type a question first.")
             return
         self._start_sidechat(prompt)
+
+    @on(Button.Pressed, _SEND)
+    def _send(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._submit_prompt()
+
+    @on(Button.Pressed, _COPY)
+    def _copy_reply(self, event: Button.Pressed) -> None:
+        event.stop()
+        if not self._reply_text:
+            return
+        try:
+            self.app.copy_to_clipboard(self._reply_text)
+        except AttributeError:
+            self._set_status("Clipboard copy unavailable.")
+        else:
+            self._set_status("Copied reply to clipboard.")
 
     @on(Button.Pressed, _STOP)
     def _stop(self, event: Button.Pressed) -> None:
@@ -386,6 +430,10 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[None]):
     def _update_reply(self, text: str) -> None:
         try:
             self.query_one(_REPLY, Static).update(text)
+        except NoMatches:
+            pass
+        try:
+            self.query_one(_COPY, Button).disabled = not bool(text)
         except NoMatches:
             return
 
