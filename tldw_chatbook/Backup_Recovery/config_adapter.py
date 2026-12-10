@@ -595,36 +595,68 @@ class _InstanceLock(_Definition):
         )
 
 
+def _empty_lock(item, *, private):
+    """Exclude only an exact empty lock file; anything else at its name blocks.
+
+    ``private`` also requires this user's 0o600 file. Without it the check is
+    the TTS store lock's (TTS/recovery.py): any empty regular single-link file.
+    The audio history writer never resets an existing lock's mode, so a copied
+    profile whose lock arrived wider must not block every backup.
+    """
+    import stat
+
+    from tldw_chatbook.Utils.platform_files import os
+
+    from .bootstrap import pinned_directory
+
+    if item.status == "unused":
+        return replace(item, status="intentionally_excluded")
+    if item.status != "included":
+        return item
+    try:
+        with pinned_directory(item.path.parent) as parent:
+            info = os.stat(item.path.name, dir_fd=parent, follow_symlinks=False)
+            valid = (
+                stat.S_ISREG(info.st_mode)
+                and (
+                    not private
+                    or (
+                        info.st_uid == os.geteuid()
+                        and stat.S_IMODE(info.st_mode) == 0o600
+                    )
+                )
+                and info.st_nlink == 1
+                and info.st_size == 0
+            )
+        return replace(
+            item, status="intentionally_excluded" if valid else "unsupported"
+        )
+    except (OSError, ValueError, RuntimeError):
+        return replace(item, status="unavailable")
+
+
 class _ConfigLock(_RawDeclaration):
     def discover(self, config):
         """Exclude only the exact empty private lock created by config writes."""
-        import stat
-
-        from tldw_chatbook.Utils.platform_files import os
-
-        from .bootstrap import pinned_directory
-
         selected = discovery_context(config).config_path
-        item = self._item(config, selected.with_name(selected.name + ".lock"))
-        if item.status == "unused":
-            return (replace(item, status="intentionally_excluded"),)
-        if item.status != "included":
-            return (item,)
-        try:
-            with pinned_directory(item.path.parent) as parent:
-                info = os.stat(item.path.name, dir_fd=parent, follow_symlinks=False)
-                valid = (
-                    stat.S_ISREG(info.st_mode)
-                    and info.st_uid == os.geteuid()
-                    and stat.S_IMODE(info.st_mode) == 0o600
-                    and info.st_nlink == 1
-                    and info.st_size == 0
-                )
-            return (
-                replace(item, status="intentionally_excluded" if valid else "unsupported"),
-            )
-        except (OSError, ValueError, RuntimeError):
-            return (replace(item, status="unavailable"),)
+        return (
+            _empty_lock(
+                self._item(config, selected.with_name(selected.name + ".lock")),
+                private=True,
+            ),
+        )
+
+
+class _AudioHistory(_Definition):
+    def discover(self, config):
+        """The history file, plus the empty lock its edits hold.
+
+        TASK-45610: LocalAudioServicesService._edit_history serializes edits
+        across app processes with a portalocker file beside the history (#4000).
+        """
+        path = self._definition_path(config)
+        lock = self._item(config, path.with_name(path.name + ".lock"), "lock")
+        return super().discover(config) + (_empty_lock(lock, private=False),)
 
 
 class _ChatbookScratch(_Definition):
@@ -1136,7 +1168,7 @@ def recovery_adapters() -> tuple[OwnerAdapter, ...]:
             leaf="tldw_chatbook_chat_grammars.json",
         ),
         _Definition("feedback", leaf="tldw_chatbook_feedback.json"),
-        _Definition(
+        _AudioHistory(
             "audio.history",
             leaf="tldw_chatbook_audio_history.json",
         ),

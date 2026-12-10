@@ -453,6 +453,30 @@ def test_installed_device_and_diagnostic_files_keep_their_exact_exclusions(
     assert all(path.read_bytes() == data for path, data in before.items())
 
 
+@pytest.mark.parametrize("body", [b"", b"not a lock"])
+def test_audio_history_lock_is_excluded_only_while_empty(tmp_path, body):
+    """TASK-45610: the empty lock audio history edits hold is not durable content."""
+    source, root, _old = _base_profile(tmp_path)
+    lock = root / "tldw_chatbook_audio_history.json.lock"
+    lock.write_bytes(body)
+    if body:
+        with pytest.raises(ValueError, match="detached_selector_lock_invalid"):
+            _layout().produce_detached_archive(
+                source.absolute(), (tmp_path / "work").absolute(), Event()
+            )
+        assert lock.read_bytes() == body
+        return
+    result = _layout().produce_detached_archive(
+        source.absolute(), (tmp_path / "work").absolute(), Event()
+    )
+    with zipfile.ZipFile(result.archive) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        assert not any(
+            row["relative_path"].endswith(lock.name) for row in manifest["files"]
+        )
+    assert lock.read_bytes() == b""
+
+
 def test_configured_log_lookalike_is_still_unknown_durable_content(tmp_path):
     source, root, _old = _base_profile(tmp_path)
     config = source / "home" / ".config" / "tldw_cli" / "config.toml"

@@ -1151,3 +1151,23 @@ def test_the_operations_after_a_retired_pet_root(tmp_path, monkeypatch, location
         script=script,
         timeout=2500 if sys.platform == "win32" else 900,
     )
+
+
+def test_created_owner_classes_name_the_installed_adapters(monkeypatch):
+    """TASK-45610: the created-file proof refuses an owner whose installed class
+    differs from its row, so a subclassed adapter must move its row too."""
+    from tldw_chatbook.Backup_Recovery import owner_registry
+    from tldw_chatbook.Backup_Recovery.later_rollback import (
+        _CREATED_OWNER_CLASSES,
+        _created_owner_class,
+    )
+
+    monkeypatch.setattr(owner_registry, "_adapters", {})
+    installed = {
+        adapter.owner_id: adapter for adapter in owner_registry.install_adapters()
+    }
+    assert {
+        owner_id: type(installed[owner_id]).__name__
+        for owner_id in _CREATED_OWNER_CLASSES
+        if type(installed[owner_id]) is not _created_owner_class(owner_id)
+    } == {}

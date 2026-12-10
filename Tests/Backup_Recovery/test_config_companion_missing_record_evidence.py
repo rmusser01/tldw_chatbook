@@ -86,8 +86,11 @@ def _companion_record_calls(source):
     # ``_control_records`` and ``_registry``. On POSIX, where this test runs,
     # the decorator returns the function it was given. _records is untouched
     # and carries no decorator; the code-object comparison below proves it.
+    # Re-pinned 2026-12-10 (TASK-45611): c99e271b77 (#3972) moved
+    # startup_permission's record checks into _startup_permission_from_records;
+    # _records is untouched.
     assert hashlib.sha256(defining_source).hexdigest() == (
-        "58537b9c5a39153d6094b9485cfc6462ec7d3ea53bcb2bfddf2ad09355ec99f9"
+        "98d9f71c40786d9f231d02684b62b4c485a543b2a516d6cc86c2e01ebf3c18db"
     )
     assert bootstrap.__spec__.name == bootstrap.__name__
     assert Path(bootstrap.__spec__.origin).resolve() == defining_path
