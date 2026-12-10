@@ -1126,6 +1126,22 @@ async def _wait_for_selector(
     )
 
 
+async def _wait_until(pilot, predicate, what: str, *, seconds: float = 10.0) -> None:
+    """Pause until ``predicate()`` holds, within ``seconds`` of wall-clock time.
+
+    The bound is wall-clock seconds, not a pause count: under load each pause
+    runs long (TASK-41127). Every ``pilot.pause`` first drains each mounted
+    node's queue, so a poll reads the state after their pending handlers.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        await pilot.pause(0.01)
+        if predicate():
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Timed out after {seconds:g}s waiting for {what}")
+
+
 async def _wait_for_visible_text(
     screen, pilot, expected_text: str, *, timeout: float = 4.0
 ) -> None:
@@ -1207,6 +1223,33 @@ def _custom_policy_recovery_state(
     )
 
 
+def _meetings_prepare_settled(screen) -> bool:
+    """True once Meetings' mount-time prepare thread has finished."""
+    return not any(
+        worker.group == "meetings-prepare" and not worker.is_finished
+        for worker in screen.app.workers
+    )
+
+
+async def _settle_meetings_prepare(screen, pilot) -> None:
+    """Wait for the prepare thread `MeetingsScreen.on_mount` starts (TASK-46101).
+
+    A thread cannot be cancelled, so a test that leaves ``run_test`` first
+    hands it to the conftest's 3 s executor join, which then refuses config
+    retirement ("Native app workers remain uncertain"). On a macOS dev venv
+    the first prepare in a process runs about 4-5 s: faster-whisper's cold
+    import (ctranslate2, torch, transformers) and the Swift tap helper in the
+    test's fresh data dir. CI's Linux base install has neither, so there the
+    wait ends at once. The real owner and its prepare still run.
+    """
+    await _wait_until(
+        pilot,
+        lambda: _meetings_prepare_settled(screen),
+        "Meetings' mount-time prepare thread",
+        seconds=60.0,
+    )
+
+
 @pytest.mark.parametrize(
     ("route", "title_id", "purpose_text"),
     [
@@ -1241,6 +1284,8 @@ async def test_primary_destination_wrappers_mount(route, title_id, purpose_text)
             in _static_text(screen.query_one(".destination-purpose", Static)).lower()
         )
         assert screen.query_one(".ds-panel")
+        if route == "meetings":
+            await _settle_meetings_prepare(screen, pilot)
 
 
 @pytest.mark.asyncio
@@ -2425,6 +2470,8 @@ async def test_destination_action_buttons_explain_their_outcome(route):
         assert not missing_tooltips, (
             f"{route} buttons without outcome tooltips: {missing_tooltips}"
         )
+        if route == "meetings":
+            await _settle_meetings_prepare(screen, pilot)
 
 
 @pytest.mark.parametrize(
@@ -3515,6 +3562,7 @@ async def test_meetings_workbench_and_transcript_pane_have_real_height():
 
         assert screen.query_one("#meetings-workbench").region.height >= 20
         assert screen.query_one("#meetings-transcript").region.height > 0
+        await _settle_meetings_prepare(screen, pilot)
 
 
 @pytest.mark.asyncio
