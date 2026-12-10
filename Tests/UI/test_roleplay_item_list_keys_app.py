@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from textual import events
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Static, TextArea
+from textual.widgets import Button, Checkbox, Input, Static, TextArea
 
 import tldw_chatbook.app  # noqa: F401  -- collection-time import (lessons-testing-evidence: Tests/UI RecoveryRequired at setup)
 import tldw_chatbook.UI.CCP_Modules.ccp_character_handler as character_handler_module
@@ -1538,6 +1538,10 @@ async def test_every_binding_is_gated_or_universal(mock_app_instance, volume_348
         screen = pilot.app.screen
         screen.set_focus(None)
         await pilot.pause()
+        # The audit is of the NONE context: nothing focused, not a re-land.
+        assert screen.focused is None, screen.focused
+        facts = screen._focus_facts()
+        assert frame_state.focus_context(facts, screen._key_layout()) == "NONE"
         actions = {
             parse(binding.action)[1:]
             for binding in PersonasScreen.BINDINGS
@@ -1551,6 +1555,74 @@ async def test_every_binding_is_gated_or_universal(mock_app_instance, volume_348
         ]
         assert mismatches == []
         assert {name for name, _ in actions} >= _UNIVERSAL_ACTIONS
+
+
+async def test_the_projection_reads_each_control_s_role_and_context(
+    mock_app_instance, volume_348
+):
+    """Spec 4.2: ``_focus_role`` sorts the focused control for the key
+    projection: a list, a text field, a form control, a button. No key reads
+    ``WORK_FORM`` apart from ``WORK_BTN`` yet, and none reads the ``list``
+    role apart from ``other`` (the lists' contexts come from their ids), so
+    a wrong role changes no key today; the role and the context it gives,
+    read from the real widgets, are what is pinned (TASK-33910.65, from B3's
+    review). The export Checkbox shows once a voice profile is assigned; it
+    is shown here directly."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await wait_until(
+            pilot,
+            lambda: screen.state.selected_entity_id is not None,
+            what="the auto-selected character",
+        )
+        await settle(pilot)
+        # Nothing re-syncs the Inspector's actions (which hide the Checkbox
+        # again) while the roles are read.
+        screen._console_readiness_poll_timer.pause()
+        checkbox = screen.query_one("#personas-export-include-tts", Checkbox)
+        checkbox.disabled = False
+        checkbox.display = True
+        conversations = screen.query_one("#personas-conversations-list")
+        await wait_until(
+            pilot,
+            lambda: checkbox in screen.focus_chain and conversations in screen.focus_chain,
+            what="the Checkbox and the chats list",
+        )
+
+        def read(widget) -> tuple[str, str]:
+            screen.set_focus(widget)
+            assert screen.focused is widget, (widget, screen.focused)
+            facts = screen._focus_facts()
+            return facts.role, frame_state.focus_context(facts, screen._key_layout())
+
+        seen = {
+            selector: read(screen.query_one(selector))
+            for selector in (
+                "#personas-library-rows",
+                "#personas-library-search",
+                "#personas-preview-toggle",
+                "#personas-export-include-tts",
+                "#personas-conversations-list",
+            )
+        }
+        screen._console_readiness_poll_timer.resume()
+        book = await _lore_book_shown(pilot, screen, volume_348)
+        await select_roleplay_item(pilot, screen, book)
+        entries = "#personas-lore-entries-table"
+        await wait_until(pilot, lambda: bool(screen.query(entries)), what="entries")
+        table = screen.query_one(entries)
+        await wait_until(pilot, lambda: table in screen.focus_chain, what="entries")
+        seen[entries] = read(table)
+        assert seen == {
+            "#personas-library-rows": ("list", "LIST"),
+            "#personas-library-search": ("text", "LIST_TEXT"),
+            "#personas-preview-toggle": ("button", "WORK_BTN"),
+            "#personas-export-include-tts": ("form", "WORK_FORM"),
+            "#personas-conversations-list": ("list", "WLIST"),
+            "#personas-lore-entries-table": ("list", "ENTRIES"),
+        }, seen
 
 
 # ---- Frame slice B3: the screen-level Ctrl+Enter is retired (G9c, R15) ----
