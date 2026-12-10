@@ -15692,21 +15692,12 @@ class PersonasScreen(BaseAppScreen):
             group="personas-io",
         )
 
-    #: Plural nouns for bulk-action confirm/summary copy (F-040).
-    _BULK_NOUNS = {
-        "character": "characters",
-        "persona": "personas",
-        "dictionary": "dictionaries",
-        "lore": "lore books",
-    }
-
     async def _delete_marked_worker(
         self, marks: tuple[tuple[str, str, str], ...], *, bulk: bool = True
     ) -> None:
         """One modal naming the rows (R32), then each row's backend delete."""
         try:
             kind = marks[0][0]
-            noun = self._BULK_NOUNS.get(kind, "items")
             copy = frame_state.delete_modal_copy(
                 kind, [name for _kind, _id, name in marks], bulk=bulk
             )
@@ -15740,16 +15731,11 @@ class PersonasScreen(BaseAppScreen):
             self._forget_deleted_marks(kind, deleted_ids)
             await self._refresh_rows_after_delete(kind)
             self._sync_title_and_console_actions()
-            if failed:
-                self._notify(
-                    f"Deleted {len(deleted_ids)} of {len(marks)} {noun}; "
-                    f"failed: {', '.join(failed[:3])}.",
-                    "error",
-                )
-            else:
-                if len(deleted_ids) == 1:  # the cursor row, or one mark
-                    noun = frame_state.ITEM_KINDS.get(kind, ("item",))[0]
-                self._notify(f"Deleted {len(deleted_ids)} {noun}.", "information")
+            # The delete modal's nouns, one per count (owner decision O-56).
+            self._notify(
+                frame_state.deleted_toast(kind, len(deleted_ids), len(marks), failed),
+                "error" if failed else "information",
+            )
         finally:
             self._delete_dialog_active = False
 
@@ -17207,7 +17193,7 @@ class PersonasScreen(BaseAppScreen):
         says why; Ctrl+N there stays silent, as on dev.
         """
         if not self._kind_writable():
-            self._notify(frame_state.SERVER_CHARACTERS_READ_ONLY, "information")
+            self._notify(frame_state.SERVER_CHARACTERS_READ_ONLY, "warning")
             return
         self.post_message(PersonaActionRequested(action="new"))
 
@@ -17233,9 +17219,13 @@ class PersonasScreen(BaseAppScreen):
         Marks go the marks bar's way (its Delete…, the ``N marked`` copy);
         with none, the cursor row is captured now and asked about with the
         single-delete copy ("Delete <name>?"). Both run through the unsaved
-        guard and the one delete modal (R32); in server Characters the
-        delete refuses with the read-only reason.
+        guard and the one delete modal (R32). In server Characters it warns
+        with the read-only reason, as ``n`` does, before the guard: nothing
+        asks about edits for a delete that cannot run (owner decision O-56).
         """
+        if not self._kind_writable():
+            self._notify(frame_state.SERVER_CHARACTERS_READ_ONLY, "warning")
+            return
         if self._marked_rows:
             await self._run_guarded(self._begin_delete_marked)
             return

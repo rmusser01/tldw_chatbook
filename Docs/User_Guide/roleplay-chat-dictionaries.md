@@ -486,7 +486,9 @@ order (Enter and Escape, the **Now** keys, then **Find and move**); F1's
   one-row toolbar is tight, at a 160-column terminal). **Ctrl+N** does
   nothing there either: it opens no chooser and creates nothing (the same
   rule as + New; switch to Personas, Lore or Dictionaries to create those),
-  and **n** says "Server characters are read-only here.".
+  and **n** and **Del** on the list warn "Server characters are read-only
+  here.", before any Unsaved Changes dialog: nothing asks about your edits
+  for an action that cannot run.
   Import stays on, but a character card or a Buddy
   pack is refused ("Server characters are read-only here. {file} was not
   imported."); lore books, dictionaries and Actor Packs are not refused.

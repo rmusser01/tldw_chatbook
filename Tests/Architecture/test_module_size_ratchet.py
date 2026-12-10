@@ -783,7 +783,10 @@ _BUDGETS: dict[str, int] = {
     # end the stray Ctrl+S chip (on_text_area_changed), only the focused
     # field's change counts, and action_roleplay_save's docstring says so:
     # +10 (17,737 -> 17,747, exact measurement).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17747,
+    # TASK-33910.56, 2026-12-10 (shrink): the delete toasts come from
+    # frame_state.deleted_toast and _BULK_NOUNS goes; del warns read-only
+    # before the unsaved guard: -10 (17,747 -> 17,737, exact measurement).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17737,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -861,7 +864,10 @@ _BUDGETS: dict[str, int] = {
     # B, the footer's escaped Enter label and F1's plain one, Clear's Enter
     # verb, save_buttons kept out of the hash, the F6 guide text and comment
     # corrections: +14 (1,949 -> 1,963).
-    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1963,
+    # Owner decision (expand limits, never contort code), TASK-33910.56,
+    # 2026-12-10: deleted_toast re-exported for the screen beside
+    # delete_modal_copy (its import and __all__ lines): +2 (1,963 -> 1,965).
+    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1965,
     # Roleplay frame B2a (TASK-33910.3): recipient ceiling (spec 5.4 item 4,
     # 5.10) for the items list that replaced the ListView and its pager,
     # pinned at its measured size (727 on dev -> 1,223; owner decision

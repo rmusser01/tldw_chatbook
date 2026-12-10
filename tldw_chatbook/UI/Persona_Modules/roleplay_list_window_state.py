@@ -868,6 +868,39 @@ def delete_modal_copy(
     )
 
 
+#: A failed delete's toast names at most this many of the failures.
+DELETE_TOAST_MAX_FAILED = 3
+
+
+def deleted_toast(
+    kind: str, deleted: int, total: int, failed: Sequence[str] = ()
+) -> str:
+    """The toast after a Roleplay delete, in the delete modal's nouns (owner decision O-56).
+
+    One noun per count, from ``ITEM_KINDS``: the noun agrees with the count it
+    follows ("Deleted 1 chat dictionary.", "Deleted 2 chat dictionaries.",
+    "Deleted 0 of 1 character; failed: Isolde."). The toast is painted with
+    markup off, so names go in as typed.
+
+    Args:
+        kind: The deleted rows' entity kind.
+        deleted: How many rows were deleted.
+        total: How many rows the delete asked about.
+        failed: The names of the rows that were not deleted, in order.
+
+    Returns:
+        The toast text.
+    """
+    singular, plural_noun, _word = ITEM_KINDS.get(kind, ("item", "items", "Items"))
+    if not failed:
+        return f"Deleted {plural(deleted, singular, plural_noun)}."
+    names = ", ".join(failed[:DELETE_TOAST_MAX_FAILED])
+    return (
+        f"Deleted {deleted} of {plural(total, singular, plural_noun)}; "
+        f"failed: {names}."
+    )
+
+
 def turned_off_toast(name: str) -> str:
     """R33's one undo copy string, shown when Space turns a book off."""
     return f"{_one_line(name)} turned off {resolve_glyph(_SEPARATOR)} space to undo"

@@ -22,6 +22,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Static, TextArea
 
 import tldw_chatbook.app  # noqa: F401  -- collection-time import (lessons-testing-evidence: Tests/UI RecoveryRequired at setup)
+import tldw_chatbook.UI.CCP_Modules.ccp_character_handler as character_handler_module
 import tldw_chatbook.UI.Persona_Modules.roleplay_frame_state as frame_state
 import tldw_chatbook.UI.Screens.personas_screen as personas_screen_module
 from Tests.UI.roleplay_frame_harness import (
@@ -813,6 +814,173 @@ async def test_del_in_server_characters_refuses_with_the_read_only_reason(
         await settle(pilot)
         assert notices == [frame_state.SERVER_CHARACTERS_READ_ONLY]
         assert pilot.app.screen is screen
+
+
+# ---- The delete toasts and the read-only refusals (TASK-33910.56, owner decision O-56) ----
+
+
+def _record_toasts(monkeypatch, screen) -> list[tuple[str, str]]:
+    """Every ``(message, severity)`` the screen notifies, in order."""
+    seen: list[tuple[str, str]] = []
+    original = screen._notify
+
+    def record(message, severity="warning", **kwargs):
+        seen.append((message, severity))
+        return original(message, severity, **kwargs)
+
+    monkeypatch.setattr(screen, "_notify", record)
+    return seen
+
+
+def _delete_toasts(toasts: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    return [toast for toast in toasts if toast[0].startswith("Deleted ")]
+
+
+async def _open_dictionaries(pilot):
+    """The styled Roleplay switched to its two fake chat dictionaries."""
+    screen = pilot.app.screen
+    assert await pilot.click("#personas-mode-dictionaries")
+    await wait_until(
+        pilot,
+        lambda: set(visible_item_ids(screen)) == {"dictionary:1", "dictionary:2"},
+        what="the two chat dictionaries",
+    )
+    await settle(pilot)
+    screen.query_one(RoleplayItemList).focus()
+    await settle(pilot)
+    return screen
+
+
+async def _confirm_and_wait_for_the_toast(pilot, toasts) -> None:
+    await _delete_modal(pilot)
+    assert await pilot.click("#confirm-button")
+    await wait_until(
+        pilot, lambda: bool(_delete_toasts(toasts)), what="the delete toast"
+    )
+    await settle(pilot)
+
+
+async def test_del_on_one_chat_dictionary_toasts_its_singular_noun(
+    mock_app_instance, stub_characters, fake_dict_service, monkeypatch
+):
+    """Owner decision O-56: a one-row delete names the kind with the delete
+    modal's singular noun, "Deleted 1 chat dictionary.", an information
+    toast (as on B3, which first used ``ITEM_KINDS`` for one row)."""
+    async with open_styled_roleplay("mock", mock_app_instance, size=SIZE) as pilot:
+        screen = await _open_dictionaries(pilot)
+        await select_roleplay_item(pilot, screen, "dictionary:1", load=False)
+        toasts = _record_toasts(monkeypatch, screen)
+        await pilot.press("delete")
+        await _confirm_and_wait_for_the_toast(pilot, toasts)
+        assert set(fake_dict_service.records) == {2}
+        assert _delete_toasts(toasts) == [("Deleted 1 chat dictionary.", "information")]
+
+
+async def test_del_on_two_marked_chat_dictionaries_toasts_the_modal_s_plural(
+    mock_app_instance, stub_characters, fake_dict_service, monkeypatch
+):
+    """Owner decision O-56: a many-row delete says the delete modal's plural
+    noun, "Deleted 2 chat dictionaries."; on B3 it read the old bulk noun,
+    "Deleted 2 dictionaries.", unlike the modal ("Delete these 2 chat
+    dictionaries?")."""
+    async with open_styled_roleplay("mock", mock_app_instance, size=SIZE) as pilot:
+        screen = await _open_dictionaries(pilot)
+        await _mark_rows(pilot, screen, ["dictionary:1", "dictionary:2"])
+        screen.query_one(RoleplayItemList).focus()
+        await settle(pilot)
+        toasts = _record_toasts(monkeypatch, screen)
+        await pilot.press("delete")
+        dialog = await _delete_modal(pilot)
+        assert _dialog_text(dialog)[1].startswith("Delete these 2 chat dictionaries?")
+        await _confirm_and_wait_for_the_toast(pilot, toasts)
+        assert fake_dict_service.records == {}
+        assert _delete_toasts(toasts) == [
+            ("Deleted 2 chat dictionaries.", "information")
+        ]
+
+
+async def test_a_failed_one_row_delete_toasts_the_total_s_singular_noun(
+    mock_app_instance, volume_348, monkeypatch
+):
+    """Owner decision O-56: a failed delete names the kind with the noun of
+    the total it counts, "Deleted 0 of 1 character; failed: <name>.", an
+    error toast. On dev (one failed mark) and on B3 it read "Deleted 0 of 1
+    characters"."""
+    isolde = _option_id(volume_348, ISOLDE)
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await select_roleplay_item(pilot, screen, isolde, load=False)
+        await settle(pilot)
+        # A version conflict: the backend refuses the soft delete.
+        monkeypatch.setattr(
+            character_handler_module,
+            "delete_character",
+            lambda *_args, **_kwargs: False,
+        )
+        toasts = _record_toasts(monkeypatch, screen)
+        await pilot.press("delete")
+        await _confirm_and_wait_for_the_toast(pilot, toasts)
+        assert volume_348.count_character_cards() == 348 + 1
+        assert isolde in visible_item_ids(screen)
+        assert _delete_toasts(toasts) == [
+            (f"Deleted 0 of 1 character; failed: {ISOLDE}.", "error")
+        ]
+
+
+async def test_n_and_del_in_server_characters_warn_read_only_before_the_guard(
+    mock_app_instance, monkeypatch
+):
+    """Owner decision O-56: in server Characters, ``n`` and ``del`` (the
+    cursor row, then a mark) each refuse with "Server characters are
+    read-only here." at warning severity, BEFORE the unsaved guard: with the
+    guard armed, no Unsaved Changes dialog asks about an action that cannot
+    run, and the unsaved state is kept. On B3 ``n`` refused as information
+    and ``del`` asked the guard first, refusing only after Close Without
+    Saving."""
+    remote = [{"id": n, "name": f"Remote {n:03d}"} for n in range(1, 4)]
+    _server_world(mock_app_instance, remote=remote, search=[])
+    async with open_styled_roleplay("mock", mock_app_instance, size=(160, 45)) as pilot:
+        screen = pilot.app.screen
+        await wait_until(
+            pilot, lambda: len(visible_item_ids(screen)) == 3, what="the server rows"
+        )
+        item_list = screen.query_one(RoleplayItemList)
+        item_list.focus()
+        await settle(pilot)
+        screen.state.has_unsaved_changes = True
+        assert screen._guard_would_confirm()
+        toasts = _record_toasts(monkeypatch, screen)
+        refusal = (frame_state.SERVER_CHARACTERS_READ_ONLY, "warning")
+        presses = (("n", "n"), ("delete", "del on the cursor row"))
+        for count, (key, what) in enumerate(presses, start=1):
+            await pilot.press(key)
+            await wait_until(
+                pilot,
+                lambda count=count: (
+                    len(toasts) >= count or isinstance(pilot.app.screen, ModalScreen)
+                ),
+                what=f"{what}'s answer",
+            )
+            assert pilot.app.screen is screen, (what, pilot.app.screen)
+            assert toasts == [refusal] * count, (what, toasts)
+        await pilot.press("m")
+        await settle(pilot)
+        assert len(screen._marked_rows) == 1
+        assert screen.check_action("roleplay_delete", ()) is True
+        await pilot.press("delete")
+        await wait_until(
+            pilot,
+            lambda: len(toasts) >= 3 or isinstance(pilot.app.screen, ModalScreen),
+            what="del on the marks' answer",
+        )
+        assert pilot.app.screen is screen, pilot.app.screen
+        assert not any(isinstance(s, UnsavedChangesDialog) for s in pilot.app.screen_stack)
+        assert toasts == [refusal] * 3, toasts
+        assert screen.state.has_unsaved_changes is True
+        assert not screen._new_chooser_open
+        assert item_list.has_focus
 
 
 # ---- Frame slice B3: F6 never lands on a control that leaves (R12, spec I2) ----

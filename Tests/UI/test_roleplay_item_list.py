@@ -572,6 +572,75 @@ def test_bulk_delete_of_one_reads_as_one():
     assert copy.confirm_label == "Delete 1 marked"
 
 
+# ---- the delete toasts, in the modal's nouns (TASK-33910.56, owner decision O-56) ----
+
+
+@pytest.mark.parametrize(
+    ("kind", "one", "many", "failed"),
+    [
+        (
+            "character",
+            "Deleted 1 character.",
+            "Deleted 2 characters.",
+            "Deleted 0 of 1 character; failed: Isolde.",
+        ),
+        (
+            "persona",
+            "Deleted 1 persona.",
+            "Deleted 2 personas.",
+            "Deleted 0 of 1 persona; failed: Isolde.",
+        ),
+        (
+            "lore",
+            "Deleted 1 lore book.",
+            "Deleted 2 lore books.",
+            "Deleted 0 of 1 lore book; failed: Isolde.",
+        ),
+        (
+            "dictionary",
+            "Deleted 1 chat dictionary.",
+            "Deleted 2 chat dictionaries.",
+            "Deleted 0 of 1 chat dictionary; failed: Isolde.",
+        ),
+    ],
+)
+def test_every_delete_toast_says_the_delete_modal_s_noun(kind, one, many, failed):
+    """Owner decision O-56: one-row, many-row and failed toasts name the kind
+    with ``ITEM_KINDS``, the delete modal's nouns, one noun per count. On B3
+    a many-row toast read the old bulk noun ("Deleted 2 dictionaries.") and
+    a failed one-row toast the plural ("Deleted 0 of 1 characters"; on dev
+    too, for one failed mark)."""
+    assert frame_state.deleted_toast(kind, 1, 1) == one
+    assert frame_state.deleted_toast(kind, 2, 2) == many
+    assert frame_state.deleted_toast(kind, 0, 1, ["Isolde"]) == failed
+    _singular, plural_noun, _word = frame_state.ITEM_KINDS[kind]
+    modal = frame_state.delete_modal_copy(kind, ["a", "b"], bulk=True)
+    assert modal.message.startswith(f"Delete these 2 {plural_noun}?")
+    assert many == f"Deleted 2 {plural_noun}."
+
+
+def test_a_failed_delete_s_noun_agrees_with_the_total_and_names_three():
+    """The failed toast's noun follows the total it counts ("0 of 1
+    character", "1 of 5 personas"), and it names the first three failures,
+    as on dev."""
+    assert (
+        frame_state.deleted_toast("persona", 1, 5, ["A", "B", "C", "D"])
+        == "Deleted 1 of 5 personas; failed: A, B, C."
+    )
+    assert (
+        frame_state.deleted_toast("dictionary", 1, 2, ["Chat-Speak"])
+        == "Deleted 1 of 2 chat dictionaries; failed: Chat-Speak."
+    )
+
+
+@pytest.mark.parametrize("name", HOSTILE_NAMES)
+def test_a_failed_delete_toast_carries_a_hostile_name_unchanged(name):
+    """The toast is painted with markup off (``_notify``), so the name goes in as typed."""
+    assert frame_state.deleted_toast("character", 0, 1, [name]) == (
+        f"Deleted 0 of 1 character; failed: {name}."
+    )
+
+
 def test_the_toggle_toast_is_the_one_undo_string():
     assert (
         frame_state.turned_off_toast("Chat-Speak")
