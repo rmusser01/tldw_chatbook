@@ -1402,7 +1402,13 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-14, dev UI app-lookup census fix for PR #4184 (owner decision
     # 2026-10-04, same rule): 2540 -> 2543 (+3). Read self.app_instance.notify
     # by attribute with an AttributeError fallback instead of getattr.
-    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2543,
+    # 2026-12-10, TASK-44962 (owner decision 2026-10-04, same rule): the
+    # query-status refresh looks its controls and Run up with query() and
+    # returns whether they are still live, so a panel refresh that lands
+    # mid-prune ends quietly instead of raising NoMatches. Re-measured
+    # 2026-12-17 after rebasing onto Roleplay B3 406f27824a (dev 120ee3e63f):
+    # 2543 -> 2556 (+13, exact measurement).
+    "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2556,
     "tldw_chatbook/UI/Library_Modules/library_skill_import_controller.py": 805,
     # 2026-09-25, TASK-32954 (built-in skills): +3 lines threading the
     # Library-only `include_disabled_builtins` flag through the browse read so

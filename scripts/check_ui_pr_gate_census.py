@@ -1657,6 +1657,10 @@ MINIMUM_FILES = 3231
 # onto dev b11544bd2a, 2026-12-17 after rebasing onto dev 6b971b68b5, and
 # again 2026-12-17 after rebasing onto dev 54d02af728).
 MINIMUM_FILES = 3232
+# TASK-44962: register the three mid-prune refresh regressions. The floor is the
+# measured entry count (re-counted 2026-12-11 after rebasing onto B3 101509dc77,
+# and 2026-12-17 after rebasing onto B3 406f27824a).
+MINIMUM_FILES = 3235
 
 
 
