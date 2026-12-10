@@ -72,6 +72,13 @@ PACKAGE = Path(__file__).resolve().parents[2] / "tldw_chatbook"
 # re-measured together on the combined tree.
 # 2026-12-09 (post-PR #4045): deduplicated _capture_function_body / bodies_current
 # in MCP/permission_store.py (__code__ 363 -> 360, __globals__ 193 -> 189).
+# PR #4035 (0cf58782ed, TASK-45800 re-pin) added two __func__ reads:
+# AudioOutputLease.authorizes compares the caller's retire callback to the one
+# registered in the output slot (__self__ and __func__ by identity, because each
+# attribute lookup makes a new bound method). The slot is the registration and
+# the comparison only refuses a mismatch. ``==`` would compare the functions
+# with their own ``__eq__``, which the TASK-41643 delta-review read above
+# avoids too.
 PINS = {
     # caller frames, coroutine/generator implementation
     "_getframe": 14,
@@ -90,7 +97,7 @@ PINS = {
     "ag_code": 0,
     "ag_frame": 0,
     # function, code, default and closure identity
-    "__func__": 128,
+    "__func__": 130,
     "__code__": 360,
     "__defaults__": 190,
     "__kwdefaults__": 283,

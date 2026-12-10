@@ -1,5 +1,5 @@
 # tldw_chatbook.* modules resident at _ui_ready (warm second boot).
-# 1038 modules; warm boots wobble +/-1 (see the guard's docstring). Written ONLY by scripts/update_boot_budget_snapshots.py (ADR-097).
+# 1042 modules; warm boots wobble +/-1 (see the guard's docstring). Written ONLY by scripts/update_boot_budget_snapshots.py (ADR-097).
 tldw_chatbook
 tldw_chatbook.ACP_Interop
 tldw_chatbook.ACP_Interop.runtime_process
@@ -24,6 +24,7 @@ tldw_chatbook.Agents.agent_service
 tldw_chatbook.Agents.agent_stream
 tldw_chatbook.Agents.approval_provenance
 tldw_chatbook.Agents.builtin_tool_gate
+tldw_chatbook.Agents.execution_capacity
 tldw_chatbook.Agents.fleet_coordinator
 tldw_chatbook.Agents.human_input_wait
 tldw_chatbook.Agents.library_rag_tool_provider
@@ -41,6 +42,7 @@ tldw_chatbook.Agents.run_log_search
 tldw_chatbook.Agents.session_todo_store
 tldw_chatbook.Agents.tool_catalog
 tldw_chatbook.Agents.tool_refusals
+tldw_chatbook.Agents.tool_workers
 tldw_chatbook.Agents.workflow_task_scope
 tldw_chatbook.Audio
 tldw_chatbook.Audio.streaming_sink
@@ -191,6 +193,7 @@ tldw_chatbook.Chat.console_live_work
 tldw_chatbook.Chat.console_local_review_hook
 tldw_chatbook.Chat.console_memory_banner
 tldw_chatbook.Chat.console_message_actions
+tldw_chatbook.Chat.console_model_workers
 tldw_chatbook.Chat.console_onboarding_state
 tldw_chatbook.Chat.console_paste_attach
 tldw_chatbook.Chat.console_prefill
@@ -540,7 +543,6 @@ tldw_chatbook.Prompt_Studio_Interop.server_prompt_studio_service
 tldw_chatbook.Provider_Contract
 tldw_chatbook.Provider_Contract.provider_continuation
 tldw_chatbook.Provider_Contract.provider_endpoint_contract
-tldw_chatbook.Provider_Contract.provider_setup_facts
 tldw_chatbook.Provider_Contract.sampling_params
 tldw_chatbook.Provider_Contract.thinking_blocks
 tldw_chatbook.RAG_Admin
@@ -711,6 +713,7 @@ tldw_chatbook.TTS.default_profile_request_resolver
 tldw_chatbook.TTS.effective_settings
 tldw_chatbook.TTS.legacy_bridge
 tldw_chatbook.TTS.legacy_catalogs
+tldw_chatbook.TTS.local_speech
 tldw_chatbook.TTS.omnivoice_artifact_catalog
 tldw_chatbook.TTS.openai_compatible_config
 tldw_chatbook.TTS.pcm_stream
@@ -858,6 +861,7 @@ tldw_chatbook.Utils.log_sanitizer
 tldw_chatbook.Utils.mosaic_render
 tldw_chatbook.Utils.optional_deps
 tldw_chatbook.Utils.os_notifications
+tldw_chatbook.Utils.path_programs
 tldw_chatbook.Utils.path_validation
 tldw_chatbook.Utils.paths
 tldw_chatbook.Utils.persistent_diagnostics
