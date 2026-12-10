@@ -238,6 +238,48 @@ async def ssh_console(mcp_case, hook_file, monkeypatch, tmp_path, request):
         assert_control_peers_ended(tmp_path)
 
 
+def use_bound_stock_mcp(h):
+    """Serve the app's own MCP sources, with every built-in MCP tool denied.
+
+    `mcp_case` serves a custom manifest (`manifest_provider=dict`) from an
+    unbound store. ADR-285 keeps such a source OPAQUE: its capture stays
+    pending, or a caller snapshot of it is never witnessed. So no turn in that
+    rig can admit a bounded footprint (TASK-41060). These stores sit in the
+    selected profile's data folder, so they bind to backup custody, and the
+    manifest is the real one. Denying its built-in tools empties the turn's
+    MCP maximum without patching either check.
+    """
+    from tldw_chatbook import config
+    from tldw_chatbook.MCP import console_snapshot
+    from tldw_chatbook.MCP.builtin_tool_policy import BUILTIN_MCP_SERVER_KEY
+    from tldw_chatbook.MCP.local_control_service import (
+        LocalMCPControlService,
+        _default_manifest_provider,
+    )
+    from tldw_chatbook.MCP.local_store import LocalMCPStore
+    from tldw_chatbook.MCP.permission_store import MCPPermissionStore
+
+    data = config.get_user_data_dir()
+    service = h.case.service
+    service.local_service = LocalMCPControlService(
+        store=LocalMCPStore(data / "local_mcp_store.json"),
+        client=service.local_service.client,
+    )
+    service._permission_store = MCPPermissionStore(data / "mcp_permissions.json")
+    for tool in _default_manifest_provider()["tools"]:
+        service.set_tool_state(BUILTIN_MCP_SERVER_KEY, tool["name"], "deny")
+    # The fixture's session grants went with the replaced permission store.
+    for server, tool in (
+        ("local:__local__", "fs_read"),
+        ("local:__local__", "fs_edit"),
+        ("local:__virtual_cli__", "cat"),
+    ):
+        service.approve_for_session(server, tool)
+    # The real checks: the bound stock route, and the actual manifest's identity.
+    assert console_snapshot.standard_console_sources(service)
+    assert console_snapshot._mcp_metadata_is_closed(service)
+
+
 @pytest.mark.parametrize(
     "ssh_console,opaque,custom_factory",
     [
@@ -258,6 +300,8 @@ async def test_stock_local_declarations_keep_private_effects_bounded(
     from tldw_chatbook.Chat.console_ordinary_tree import current_ordinary_tree
 
     h = ssh_console
+    if not opaque:
+        use_bound_stock_mcp(h)
     binding = h.rig.registry.list_runtime_bindings(h.rig.session.workspace_id)[0]
     h.rig.registry.remove_runtime_binding(binding.binding_id)
     h.case.service.set_tool_state("local:fixture", "fixture", "deny", tool=h.case.tool)
@@ -298,6 +342,8 @@ async def test_stock_local_declarations_keep_private_effects_bounded(
         tools["agent_run_budget_maximum"], max_subagents=0
     )
     configuration = replace(configuration, tool_configuration=tools)
+    if not opaque:
+        assert not configuration.mcp_definition_maximum
     assert (await h.submit(configuration=configuration)).accepted
     assert trees and all(tree is trees[0] for tree in trees)
     assert trees[0].footprint.opaque is opaque, (
@@ -328,6 +374,8 @@ async def test_original_local_virtual_source_and_roots_are_in_initial_maximum(
     from tldw_chatbook.Chat.console_ordinary_tree import current_ordinary_tree
 
     h, seen, constructions = ssh_console, [], []
+    if not custom_factory:
+        use_bound_stock_mcp(h)
     remote = h.rig.registry.list_runtime_bindings(h.rig.session.workspace_id)[0]
     h.rig.registry.remove_runtime_binding(remote.binding_id)
     local = h.root / "virtual-workspace"
@@ -868,7 +916,13 @@ async def test_changed_original_provider_callback_refuses_after_enqueue(
     assert (await h.submit()).accepted
     assert not invoked and not h.fake.call_invocations()
     assert h.case.runtime.execution_capacity.snapshot().tool_workers == 0
-    assert "original SSH" in str(h.gateway.payloads[-1])
+    # A swapped handler is refused first by the ordinary tree's own handler
+    # check (11d71e5db5, 064d5cb014), before the SSH executor's (ADR-285).
+    assert (
+        "ordinary local handler source changed"
+        if replacement == "handler"
+        else "original SSH"
+    ) in str(h.gateway.payloads[-1])
 
 
 @pytest.mark.parametrize(
@@ -1766,5 +1820,14 @@ async def test_caller_snapshot_cannot_prove_mcp_footprint_is_bounded(
         configuration, tool_configuration=tools, mcp_definition_complete=complete
     )
     assert not configuration.mcp_definition_maximum
+    if complete:
+        # ADR-285: a changed detached MCP field needs a fresh capture or a
+        # refusal, never admission (11d71e5db5).
+        with pytest.raises(
+            RuntimeError, match="Original MCP capture source is unavailable"
+        ):
+            await h.submit(configuration=configuration)
+        assert not trees and not h.gateway.payloads
+        return
     assert (await h.submit(configuration=configuration)).accepted
     assert trees and all(tree.footprint.opaque for tree in trees)
