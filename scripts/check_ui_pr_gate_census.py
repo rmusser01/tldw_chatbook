@@ -1588,6 +1588,8 @@ MINIMUM_FILES = 3117
 MINIMUM_FILES = 3118
 # TASK-33621.4, TASK-33620.1: enroll 15 Console readiness-copy and emergency-stop tests at the tail.
 MINIMUM_FILES = 3133
+# TASK-43118: register 46 Settings leave-prompt nodes and 4 capture full-view retry journeys.
+MINIMUM_FILES = 3183
 
 
 def read_census(path: Path) -> list[str]:

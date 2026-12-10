@@ -1,5 +1,11 @@
 # Lessons: verifying against the real thing
 
+## Textual draws on stderr: `2>` a log file under tmux and the pane is empty (TASK-43118, 2026-11-30)
+
+**Incident.** The live check started `vfa.sh` in its own tmux server with `2>live-stderr.log` to keep a traceback. `capture-pane` then printed nothing. The whole UI, escape codes and all, was in the log file, because Textual's driver writes the screen to stderr. Keys still reached the app, so it had to be quit blind (Escape, then `C-q`) and relaunched.
+
+**What to do.** Do not redirect the app's stderr when you drive it through tmux. Read tracebacks from the app log in the scratch home (`<home>/.local/share/tldw_cli/default_user/tldw_cli_app.log`) instead. To click, send an SGR mouse press and release with `tmux send-keys -l $'\e[<0;COL;ROWM'` and then `...m`. Take COL and ROW from an unfiltered `capture-pane` (1-based cells), and spell the numbers out: zsh does not word-split `$VAR`.
+
 ## A compact Textual Checkbox draws `▐X▌` whether it is on or off: read its colour before you click it (TASK-34100.2.6, 2026-11-28)
 
 **Incident.** Driving the first-run Summary step in tmux to send one deliberate first message, the capture showed `▐X▌ Get to know you after setup`, which reads as ticked. That option starts its own conversation after setup, so it looked like a second, unplanned model call on the owner's key. Two SGR clicks (on the `X`, then on the label) left the glyph unchanged. The source (`first_run_summary_step.py`) creates it as `Checkbox(..., False, compact=True)`, and Textual's toggle button draws the same `X` in both states: off is a near-black `X` (fg `0;15;24` on `36;47;56` here), on is the success green. So it had been off all along, and if either click had registered alone it would have turned the option on. The repo's own `SetupCheckbox` draws `▐ ▌` when off, which is why the plain one misleads next to it.

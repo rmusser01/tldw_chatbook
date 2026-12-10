@@ -188,11 +188,7 @@ from ...Workspaces.registry_service import (
     LocalWorkspaceRegistryService,
     WorkspaceRegistryServiceError,
 )
-from ...Widgets.confirmation_dialog import (
-    QUIT_CANCELLED_NOTICE,
-    ConfirmationDialog,
-    await_quit_prompt,
-)
+from ...Widgets.confirmation_dialog import ConfirmationDialog
 from ...Widgets.Console.console_endpoint_template_modal import (
     ConsoleEndpointTemplateModal,
 )
@@ -354,7 +350,7 @@ from .settings_tools_hub import (
     tool_pack_failure_copy,
     tools_footer_hints,
 )
-from ...Widgets.settings_theme_editor import SettingsThemeEditor, ThemeLeaveModal
+from ...Widgets.settings_theme_editor import SettingsThemeEditor
 from ...Widgets.settings_theme_picker import ThemeOptionList, ThemePane, ThemePicker
 from ...Widgets.settings_internal_prompts_panel import InternalPromptsPanel
 from ...Widgets.Settings_Widgets.speech_tts_settings_panel import (
@@ -4203,8 +4199,9 @@ class SettingsScreen(BaseAppScreen):
         self._speech_tts_draft_snapshot: SpeechTTSPanelDraftSnapshot | None = None
         self._speech_tts_leave_in_progress = False
         self._speech_tts_leave_bypass = False
-        self._theme_leave_in_progress = False
-        self._theme_leave_bypass = False
+        #: TASK-43118: a leave prompt is open, or a Discard is switching.
+        self._category_leave_in_progress = False
+        self._category_leave_bypass = False
         self._speech_tts_model_library_route_token: str | None = None
         self._speech_tts_navigation_attempts: list[
             tuple[str, dict[str, object], str | None]
@@ -5542,7 +5539,12 @@ class SettingsScreen(BaseAppScreen):
         `_maybe_refresh_rag_index_status_on_show`'s per-category resume
         guard above.
         """
-        if self._active_category_id() is SettingsCategoryId.WORKSPACES:
+        from ..Settings_Modules import settings_quit_guard as quit_guard
+
+        # TASK-43118: not over typed fields, which the rebuild would drop.
+        if self._active_category_id() is SettingsCategoryId.WORKSPACES and (
+            not quit_guard.pane_holds_typed_edits(self)
+        ):
             self._refresh_settings_workspaces_pane()
 
     def _queue_sync_rows_refresh(self) -> bool:
@@ -25624,89 +25626,30 @@ class SettingsScreen(BaseAppScreen):
             self._speech_tts_leave_bypass = False
             self._speech_tts_leave_in_progress = False
 
-    async def confirm_navigation(self, *, quitting: bool = False) -> bool:
-        """Save / Discard / Stay before leaving Settings with an edited theme.
+    async def confirm_navigation(self) -> bool:
+        """Ask before a screen switch drops what no Settings draft keeps.
 
-        TASK-32949: the app awaits this before every screen switch -- tab
-        bar, command palette and shortcuts all post ``NavigateToScreen`` to
-        ``TldwCli.handle_screen_navigation`` -- and Settings is not a
-        reusable route, so leaving drops the editor's unsaved palette. Same
-        prompt and outcomes as a category switch (TASK-32941).
-
-        The prompt is awaited through ``await_quit_prompt`` (TASK-33622.10):
-        if a covered modal's own ``dismiss()`` pops it unanswered, this
-        answers Stay instead of waiting forever with the one-prompt latch
-        below still set.
-
-        Args:
-            quitting: True when the app's quit flow asks (``confirm_quit``);
-                a prompt that vanished unanswered then says the quit was
-                cancelled.
+        The app awaits this before every screen switch (TASK-32949), and
+        Settings is not a reusable route: drafts are kept for the next visit,
+        the theme editor and the edits ``settings_quit_guard.DROPPED_ON_LEAVE``
+        names are not (TASK-43118).
 
         Returns:
-            True to let navigation proceed; False to stay on Settings ▸ Theme
-            (Stay, a Save that was refused or waits on its overwrite
-            confirmation, a theme leave prompt that is already open, or one
-            that vanished unanswered).
+            True to let navigation proceed; False to stay.
         """
-        from ..Settings_Modules.settings_quit_guard import snapshot_save_settled
+        from ..Settings_Modules.settings_quit_guard import confirm_settings_leave
 
-        await snapshot_save_settled(self)  # as the theme's Save below (M-4)
-        try:
-            editor = self.query_one("#settings-theme-editor", SettingsThemeEditor)
-        except QueryError:
-            return True
-        if not editor.is_modified:
-            return True
-        if editor.save_in_flight:
-            # Review M-4: these edits are being saved -- wait for that, not a
-            # prompt. A refused or failed Save (it said why) or one waiting
-            # on its overwrite confirmation keeps them: stay.
-            await editor.save_settled()
-            return not editor.is_modified
-        if self._theme_leave_in_progress or isinstance(
-            self.app.screen, ThemeLeaveModal
-        ):
-            # One prompt at a time: a category-leave (or earlier navigation)
-            # prompt is already asking about these edits; stay put.
-            return False
-        self._theme_leave_in_progress = True
-        try:
-            choice = await await_quit_prompt(
-                self.app,
-                ThemeLeaveModal(),
-                no_answer="cancel",
-                vanished_notice=QUIT_CANCELLED_NOTICE if quitting else None,
-            )
-        finally:
-            self._theme_leave_in_progress = False
-        if choice == "save":
-            await editor.save_theme()
-            return not editor.is_modified
-        if choice != "discard":
-            # Stay -- and fail closed: a prompt closed with no answer keeps
-            # the edits rather than dropping them (TASK-33622.10 review).
-            return False
-        # TASK-33060: Discard undoes the Try before the leave/quit proceeds;
-        # a clean leave relies on the editor's unmount (review I-1).
-        editor.discard_try()
-        return True
+        return await confirm_settings_leave(self)
 
     async def confirm_quit(self) -> bool:
-        """Ask before quitting with unsaved theme edits or staged changes.
-
-        ``TldwCli._confirm_and_quit`` consults ``confirm_quit``, not
-        ``confirm_navigation``: the staged-draft prompt first (it changes
-        nothing), then the theme prompt, whose Discard undoes a Try (TASK-33007).
+        """Ask once before quitting drops staged changes or the pane's edits.
 
         Returns:
             True to let the quit proceed; False to stay.
         """
         from ..Settings_Modules.settings_quit_guard import confirm_settings_quit
 
-        if not await confirm_settings_quit(self):
-            return False
-        return await self.confirm_navigation(quitting=True)
+        return await confirm_settings_quit(self)
 
     def _theme_editor_shown(self) -> bool:
         try:
@@ -25724,95 +25667,30 @@ class SettingsScreen(BaseAppScreen):
             pane = self.query_one("#settings-theme-pane", ThemePane)
         except QueryError:
             return
-        if not editor.is_modified:
+        # TASK-43118 review I-1: a refused colour is unsaved too.
+        if not editor.is_modified and not editor.refused_colours():
             pane.show_picker()
             return
         if editor.save_in_flight:
             # Review M-4: the Save returns to the picker itself once written,
             # or says why not and keeps the edits.
             return
-        self.run_worker(
-            self._confirm_theme_back(pane, editor),
-            group="settings-theme-back",
-            exclusive=True,
-            exit_on_error=False,
-        )
+        from ..Settings_Modules import settings_quit_guard as quit_guard
 
-    async def _confirm_theme_back(
-        self, pane: ThemePane, editor: SettingsThemeEditor
-    ) -> None:
-        choice = await self.app.push_screen_wait(ThemeLeaveModal())
-        if choice == "cancel":
-            return
-        if choice == "save":
-            await editor.save_theme()
-            if editor.is_modified:
-                return  # refused name or pending overwrite confirmation: stay
-        else:
-            # show_picker below undoes the Try (TASK-33060, review I-1).
-            editor.is_modified = False
-            self.theme_editor_modified = False
-            self._refresh_theme_modified_widgets()
-        pane.show_picker()
-
-    async def _confirm_theme_category_leave(
-        self,
-        category_value: str,
-        restore_focus: bool,
-    ) -> None:
-        """Save / Discard / Stay before an edited theme is remounted away (TASK-32941)."""
-
-        try:
-            try:
-                saving = self.query_one("#settings-theme-editor", SettingsThemeEditor)
-            except QueryError:
-                saving = None
-            if saving is not None and saving.save_in_flight:
-                # Review M-4: wait for the Save, not a prompt; stay if it did
-                # not write (it said why).
-                await saving.save_settled()
-                choice = "cancel" if saving.is_modified else "discard"
-            else:
-                choice = await self.app.push_screen_wait(ThemeLeaveModal())
-            if choice == "cancel":
-                return
-            try:
-                editor = self.query_one("#settings-theme-editor", SettingsThemeEditor)
-            except QueryError:
-                if choice == "save":
-                    return
-                editor = None
-            if choice == "save":
-                await editor.save_theme()
-                if editor.is_modified:
-                    # Save refused (bad name) or is waiting on its overwrite
-                    # confirmation: stay so the edit is not lost.
-                    return
-            # Discard: the editor's unmount undoes its Try (review I-1).
-            self._theme_leave_bypass = True
-            self._select_category(category_value, restore_focus=restore_focus)
-        finally:
-            self._theme_leave_bypass = False
-            self._theme_leave_in_progress = False
+        quit_guard.start_theme_back(self, pane, editor)
 
     def _select_category(
         self, category_value: str, *, restore_focus: bool = False
     ) -> None:
+        from ..Settings_Modules import settings_quit_guard as quit_guard
+
         if (
-            self.active_category == SettingsCategoryId.THEME.value
-            and category_value != SettingsCategoryId.THEME.value
-            and self.theme_editor_modified
+            category_value != self.active_category
             and getattr(self, "is_mounted", False)
-            and not self._theme_leave_bypass
+            and not self._category_leave_bypass
+            and quit_guard.pane_answer(self) is not False
         ):
-            if not self._theme_leave_in_progress:
-                self._theme_leave_in_progress = True
-                self.run_worker(
-                    self._confirm_theme_category_leave(category_value, restore_focus),
-                    group="settings-theme-category-leave",
-                    exclusive=True,
-                    exit_on_error=False,
-                )
+            quit_guard.start_category_leave(self, category_value, restore_focus)
             return
         if (
             self.active_category == SettingsCategoryId.SPEECH_TTS.value

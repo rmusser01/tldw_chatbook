@@ -1586,11 +1586,12 @@ async def test_quit_with_a_staged_settings_change_asks_first(
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_quit_asks_about_staged_changes_before_the_theme(request, monkeypatch):
-    """Capture fix 2, finding 4: the theme prompt asked first, and its
-    Discard undid the Try preview before the staged-change prompt asked;
-    Keep editing there then cancelled the quit with the preview already
-    gone. The staged-change prompt, which changes nothing, now asks first."""
+async def test_quit_asks_once_about_staged_changes_and_the_theme(request, monkeypatch):
+    """Capture fix 2, finding 4: the theme prompt asked first, and its Discard
+    undid the Try preview before the staged-change prompt asked; Keep editing
+    there then cancelled the quit with the preview already gone. TASK-43118:
+    one prompt now names both. Keep editing changes nothing, the Try included;
+    Discard and quit undoes the Try once and goes on."""
     from tldw_chatbook.state.settings_config_models import (
         SettingsCategoryId,
         SettingsDraft,
@@ -1613,16 +1614,23 @@ async def test_quit_asks_about_staged_changes_before_the_theme(request, monkeypa
             return False
 
         monkeypatch.setattr(tldw, "_confirm_console_runtime_quit", next_quit_step)
-        tldw._quit_in_progress = True
-        quit_flow = host.run_worker(tldw._confirm_and_quit(), exit_on_error=False)
-        await pilot.pause(0.3)
-        assert isinstance(host.screen, ConfirmationDialog), host.screen
-        await pilot.click("#cancel-button")
-        await pilot.pause(0.2)
-        await quit_flow.wait()
-        assert past_screen_check == [] and _leave_modals(host) == []
-        assert undone == [] and editor.is_modified and draft.is_dirty
-        assert host.screen is settings
+        for button in ("#cancel-button", "#confirm-button"):
+            tldw._quit_in_progress = True
+            quit_flow = host.run_worker(tldw._confirm_and_quit(), exit_on_error=False)
+            await pilot.pause(0.3)
+            prompt = host.screen
+            assert isinstance(prompt, ConfirmationDialog), prompt
+            assert "Providers & Models" in prompt.message, prompt.message
+            assert "Theme (theme edits not saved)" in prompt.message, prompt.message
+            await pilot.click(button)
+            await pilot.pause(0.2)
+            await quit_flow.wait()
+            assert _leave_modals(host) == []  # the one prompt, never a second
+            if button == "#cancel-button":
+                assert past_screen_check == [] and undone == []
+                assert editor.is_modified and draft.is_dirty
+                assert host.screen is settings
+        assert past_screen_check == [True] and undone == [True]
 
 
 @pytest.mark.asyncio
