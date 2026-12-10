@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-23T22:44:00Z'
-updated_date: '2026-12-10T23:02:29Z'
+updated_date: '2026-12-10T23:20:59Z'
 labels:
   - follow-up
   - performance
@@ -126,4 +126,6 @@ UI-loop steps of 30 ms or more:
 A two-core Linux run on dev 91f85e4513 captured a missed compact-setup probe at config_participants.operation. The main loop entered load_settings through context_spend._console_tool_costs_io landed -> _refresh_settings_summary while the test held the native config read. Serial and parallel macOS baselines both passed 17/17.
 
 Tool-cost hydration now queues the existing checked full Console refresh after installing the merged costs. The focused callback test failed against dev and passes with the fix. It preserves pending cost maxima and requires one queued refresh with both values already visible. Files: tldw_chatbook/UI/Console_Modules/context_spend.py and Tests/Chat/test_console_tool_cost_isolation.py.
+
+Hosted Linux run 48666583993 reproduced the same tool-cost callback lock wait in compose and mount. The probes ran 262 ms and 305 ms after queuing. The follow-up preserves the paint order inside checked configuration admission and uses whole-sync replay when admission refuses. The materialization tests await the real attach and checked presentation before inspecting the cost output. All 17 compact cases and four tool-cost tests passed locally. The six related cost-chip cases passed with those four tests on replay.
 <!-- SECTION:NOTES:END -->

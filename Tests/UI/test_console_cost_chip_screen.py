@@ -1561,6 +1561,8 @@ async def test_excluded_historical_media_keeps_next_send_priced(monkeypatch, exc
     from types import SimpleNamespace
     from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
 
+    from tldw_chatbook.UI.Console_Modules.config_sync import prepare_console_presentation_sync
+
     app = _build_test_app()
     attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
@@ -1568,6 +1570,7 @@ async def test_excluded_historical_media_keeps_next_send_priced(monkeypatch, exc
     async with host.run_test(size=(200, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await console_attach_ended(console)
         store = console._ensure_console_chat_store()
         session_id = store.active_session_id
         store.append_message(session_id, role=ConsoleMessageRole.USER, content="prior")
@@ -1616,6 +1619,7 @@ async def test_excluded_historical_media_keeps_next_send_priced(monkeypatch, exc
         console.query_one("#console-native-composer", ConsoleComposerBar).load_draft(
             "follow up " * 500
         )
+        assert await prepare_console_presentation_sync(console)
         console._sync_console_settings_summary()
         state = context_spend_for_test(console)._build_console_cost_state()
         assert state is not None
@@ -1626,6 +1630,8 @@ async def test_excluded_historical_media_keeps_next_send_priced(monkeypatch, exc
 async def test_context_cost_refresh_does_not_materialize_attachment_payloads(
     monkeypatch,
 ):
+    from tldw_chatbook.UI.Console_Modules.config_sync import prepare_console_presentation_sync
+
     app = _build_test_app()
     attach_chachanotes_db(app)
     _configure_anthropic_ready_console(app)
@@ -1634,6 +1640,7 @@ async def test_context_cost_refresh_does_not_materialize_attachment_payloads(
     async with host.run_test(size=(200, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await console_attach_ended(console)
         store = console._ensure_console_chat_store()
         store.append_message(
             store.active_session_id,
@@ -1651,6 +1658,7 @@ async def test_context_cost_refresh_does_not_materialize_attachment_payloads(
             "text follow-up"
         )
 
+        assert await prepare_console_presentation_sync(console)
         console._sync_console_settings_summary()
         state = context_spend_for_test(console)._build_console_cost_state()
 
