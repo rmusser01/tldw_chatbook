@@ -97,7 +97,8 @@ in-memory/custom owners retain their original close-error compatibility.
 This records how fleet-wake AgentRuns work behaves at quit. It does not
 change the logging rule above: the refusal still names owner categories only.
 
-- **Bounded grace.** A wake delivery, settlement, progress intake or review
+- **Bounded grace.** A wake delivery, settlement, intake (a progress hint, or
+  a child settlement's attention read since TASK-45640) or review
   admission still inside an AgentRuns call when Console disposal's grace
   (`CONSOLE_RUNTIME_SHUTDOWN_GRACE_SECONDS`) runs out is abandoned, not
   awaited.

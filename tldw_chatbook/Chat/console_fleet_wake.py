@@ -314,8 +314,9 @@ class ConsoleFleetWakeCoordinator:
         # delivery that never settles is not kept alive; quit still joins
         # the ones that are settling before AgentRuns retires (TASK-42074).
         self._fenced_delivery_tasks: weakref.WeakSet[asyncio.Task] = weakref.WeakSet()
-        # Progress intakes read AgentRuns too: dispose() cancels them and
-        # runtime disposal joins them beside the deliveries (TASK-45341).
+        # Intakes read AgentRuns too (progress hints, TASK-45341; a child
+        # settlement's attention read, TASK-45640): dispose() cancels them and
+        # runtime disposal joins them beside the deliveries.
         self._intake_tasks: set[asyncio.Task] = set()
         # Owners of the AgentRuns calls in flight, named if retirement is
         # refused; once closed, no new call starts (TASK-45340).
@@ -600,7 +601,7 @@ class ConsoleFleetWakeCoordinator:
             return
         try:
             loop.call_soon_threadsafe(
-                self._schedule_progress_intake, owner_key, message_id, identity
+                self._schedule_intake, self._intake_progress, owner_key, message_id, identity
             )
         except RuntimeError:
             return
@@ -616,11 +617,11 @@ class ConsoleFleetWakeCoordinator:
             for message_id, identity in read(session_id):
                 self.on_progress_enqueued(owner_key, message_id, identity)
 
-    def _schedule_progress_intake(self, owner_key, message_id, identity):
+    def _schedule_intake(self, intake, *args):
         loop = self._loop
         if self._disposed or loop is None or loop.is_closed():
             return
-        coroutine = self._intake_progress(owner_key, message_id, identity)
+        coroutine = intake(*args)
         try:
             task = loop.create_task(coroutine)
         except RuntimeError:
@@ -1838,9 +1839,9 @@ class ConsoleFleetWakeCoordinator:
         Cancelled deliveries stay in ``_delivery_tasks`` until they finish
         (``_forget_delivery_task``): their ``finally`` still settles the
         attempt in AgentRuns, and runtime disposal joins them before it
-        retires that file (TASK-42028). Progress intakes are cancelled and
-        joined the same way; each ends only after its AgentRuns read
-        (TASK-45341).
+        retires that file (TASK-42028). Intakes are cancelled and joined
+        the same way; each ends only after its AgentRuns read (TASK-45341,
+        TASK-45640).
         """
         with self._registry_lock:
             if self._disposed:
@@ -2047,13 +2048,29 @@ class ConsoleFleetWakeCoordinator:
                 delivery is None or delivery.authorization is None
             )
         self._release_exact_wakes(conversation_id, run_ids)
-        if clear_attention and idle and self._app is not None:
+        loop = self._loop
+        if clear_attention and idle and self._app is not None and loop is not None:
+            # A tracked intake on the loop, not a read on this (child) thread:
+            # disposal cancels and joins it, and it starts no read after the
+            # AgentRuns fence (TASK-45640).
             try:
-                eligible = self._runs_db().undelivered_wake_runs(conversation_id)
-            except Exception:  # noqa: BLE001 - retain attention on an unreadable ledger
+                loop.call_soon_threadsafe(
+                    self._schedule_intake, self._clear_attention_if_nothing_owed, conversation_id
+                )
+            except RuntimeError:
                 return
-            if not eligible:
-                clear_fleet_unseen_completion(self._app, conversation_id)
+
+    async def _clear_attention_if_nothing_owed(self, conversation_id: str) -> None:
+        """Clear unseen-completion attention once AgentRuns owes the conversation no wake."""
+        db = self._runs_db()
+        try:
+            eligible = await self._agent_runs_call(
+                "intake", db, db.undelivered_wake_runs, conversation_id
+            )
+        except Exception:  # noqa: BLE001 - retain attention on an unreadable ledger, or at the fence
+            return
+        if not eligible:
+            clear_fleet_unseen_completion(self._app, conversation_id)
 
     def _publish_active_wakes(
         self, conversation_id: str, run_ids: Sequence[str]
@@ -2098,6 +2115,6 @@ class ConsoleFleetWakeCoordinator:
             self._delivery_tasks.pop(task, None)
 
     def _forget_intake_task(self, task: asyncio.Task) -> None:
-        """Drop one finished progress intake."""
+        """Drop one finished intake."""
         with self._registry_lock:
             self._intake_tasks.discard(task)
