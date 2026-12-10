@@ -181,11 +181,11 @@ class KanbanBoardScreen(BaseAppScreen):
         margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
     }
     #kanban-filter-priority {
-        width: $ds-size-16;
+        width: $ds-size-18;
         margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
     }
     #kanban-filter-label {
-        width: $ds-size-16;
+        width: $ds-size-18;
         margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
     }
     #kanban-filter-bar Button {

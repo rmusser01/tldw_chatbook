@@ -27,6 +27,8 @@ from tldw_chatbook.UI.Kanban.board_models import (
 )
 
 DEFAULT_COLUMN_PAGE_SIZE = 50
+_PRIORITY_FILTER_DEFAULT_LABEL = "Priority"
+_LABEL_FILTER_DEFAULT_LABEL = "Label"
 
 
 def _source_badge(snapshot: BoardSnapshot) -> str:
@@ -140,13 +142,13 @@ class BoardFilterBar(Horizontal):
     def compose(self) -> ComposeResult:
         yield Input(placeholder="Filter cards…", id="kanban-filter-text")
         yield Select(
-            [(Text("All priorities"), "")],
+            [(Text(_PRIORITY_FILTER_DEFAULT_LABEL), "")],
             value="",
             allow_blank=False,
             id="kanban-filter-priority",
         )
         yield Select(
-            [(Text("All labels"), "")],
+            [(Text(_LABEL_FILTER_DEFAULT_LABEL), "")],
             value="",
             allow_blank=False,
             id="kanban-filter-label",
@@ -166,7 +168,9 @@ class BoardFilterBar(Horizontal):
         prio_select = self.query_one("#kanban-filter-priority", Select)
         if prio_tuple != self._last_priority_values or prio_select.value != active_prio:
             self._last_priority_values = prio_tuple
-            prio_options: list[tuple[Text, str]] = [(Text("All priorities"), "")]
+            prio_options: list[tuple[Text, str]] = [
+                (Text(_PRIORITY_FILTER_DEFAULT_LABEL), "")
+            ]
             prio_options.extend((Text(item), item) for item in prio_tuple)
             with prio_select.prevent(Select.Changed):
                 prio_select.set_options(prio_options)
@@ -181,7 +185,9 @@ class BoardFilterBar(Horizontal):
         label_select = self.query_one("#kanban-filter-label", Select)
         if label_tuple != self._last_label_values or label_select.value != active_label:
             self._last_label_values = label_tuple
-            label_options: list[tuple[Text, str]] = [(Text("All labels"), "")]
+            label_options: list[tuple[Text, str]] = [
+                (Text(_LABEL_FILTER_DEFAULT_LABEL), "")
+            ]
             label_options.extend((Text(item), item) for item in label_tuple)
             with label_select.prevent(Select.Changed):
                 label_select.set_options(label_options)
