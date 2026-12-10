@@ -180,6 +180,26 @@ def _resolution() -> VisualIdentityResolution:
     )
 
 
+def _bind_shared_identity(monkeypatch) -> None:
+    """Bind the Persona's shared identity pack and answer its preview read.
+
+    Opening the editor mounts the bound pack; its browser selects an asset and
+    requests a preview, and the preview worker resolves that asset with
+    ``resolve_persona_visual_identity`` on the app's ``chachanotes_db``, an
+    ``object()`` here. Unanswered, the worker raised AttributeError, and the
+    test failed whenever the editor-open wait caught it still running
+    (TASK-33910.52). The answer is the bound pack's own asset.
+    """
+    monkeypatch.setattr(
+        personas_screen_module, "VisualIdentityRepository", _BoundSharedRepository
+    )
+    monkeypatch.setattr(
+        personas_screen_module,
+        "resolve_persona_visual_identity",
+        lambda *_args, **_kwargs: _resolution(),
+    )
+
+
 class _Candidate:
     old_binding_id = None
     old_pack_id = None
@@ -427,9 +447,7 @@ async def test_persona_preview_stale_after_resolve_does_not_paint(
     monkeypatch.setattr(
         personas_screen_module, "PersonaVisualRepository", _PersonaVisualRepository
     )
-    monkeypatch.setattr(
-        personas_screen_module, "VisualIdentityRepository", _BoundSharedRepository
-    )
+    _bind_shared_identity(monkeypatch)
     app = PersonasTestApp(mock_app_instance)
 
     async with app.run_test() as pilot:
@@ -456,12 +474,23 @@ async def test_persona_preview_stale_after_resolve_does_not_paint(
             prepare=lambda *_args: True,
             get_pil=lambda *_args: None,
         )
-        unavailable = Mock(wraps=browser.set_preview_unavailable)
+        # The editor's own preview of this asset runs in a worker, which may
+        # still be running here or may never start (TASK-33910.52), so record
+        # only the calls this test's preview makes.
+        own_task = asyncio.current_task()
+        own_calls = []
+        set_preview_unavailable = browser.set_preview_unavailable
+
+        def unavailable(*, asset_id):
+            if asyncio.current_task() is own_task:
+                own_calls.append(asset_id)
+            set_preview_unavailable(asset_id=asset_id)
+
         monkeypatch.setattr(browser, "set_preview_unavailable", unavailable)
 
         await screen._render_persona_shared_visual_identity_preview(snapshot, asset)
 
-        unavailable.assert_called_with(asset_id=asset.asset_id)
+        assert own_calls == [asset.asset_id]
 
 
 @pytest.mark.asyncio
@@ -471,9 +500,7 @@ async def test_old_persona_editor_generation_cannot_mutate_replacement_session(
     monkeypatch.setattr(
         personas_screen_module, "PersonaVisualRepository", _PersonaVisualRepository
     )
-    monkeypatch.setattr(
-        personas_screen_module, "VisualIdentityRepository", _BoundSharedRepository
-    )
+    _bind_shared_identity(monkeypatch)
     app = PersonasTestApp(mock_app_instance)
 
     async with app.run_test() as pilot:
