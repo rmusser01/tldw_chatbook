@@ -105,6 +105,7 @@ class _Restrictions:
         self.steps = 0
         self.migrating = False
         self.migration_owner = None
+        self.bookmark_table = None
         self.shipped_checkpoint_migration = False
         self.shipped_checkpoint_rename = False
         self.fleet_progress_migration = False
@@ -957,6 +958,23 @@ class _Restrictions:
                     and (first, second, database, source)
                     == ("main", "collection_capture_items", None, None)
                 )
+                table = self.bookmark_table
+                if (
+                    self.migration_owner == "db.library_collections" and table
+                    and database == "main" and source is None
+                ):
+                    allowed |= (
+                        action == sqlite3.SQLITE_CREATE_TABLE and first == table and second is None
+                        or action == sqlite3.SQLITE_CREATE_INDEX and second == table
+                        and (
+                            first == f"sqlite_autoindex_{table}_1"
+                            or table == "reading_bookmark_records"
+                            and first == "sqlite_autoindex_reading_bookmark_records_2"
+                        )
+                        or action == sqlite3.SQLITE_INSERT and first == "sqlite_master"
+                        or action == sqlite3.SQLITE_UPDATE and first == "sqlite_master"
+                        and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                    )
                 allowed |= (
                     self.migration_owner == "db.subscriptions"
                     and source is None and database == "main"
@@ -1909,6 +1927,13 @@ def _validate_candidate(
                                 for statement in statements:
                                     if restrictions.expired():
                                         raise InterruptedError
+                                    if (
+                                        installed.owner_id == "db.library_collections"
+                                        and (version, expected) == (5, 6)
+                                        and statement.startswith("CREATE TABLE reading_bookmark_")
+                                    ):
+                                        # Only this installed table and its own implicit indexes.
+                                        restrictions.bookmark_table = statement.split()[2]
                                     restrictions.dropping_workflow_phase = (
                                         installed.owner_id == "db.agent_runs"
                                         and statement
@@ -1918,6 +1943,7 @@ def _validate_candidate(
                                         connection.execute(statement)
                                     finally:
                                         restrictions.dropping_workflow_phase = False
+                                        restrictions.bookmark_table = None
                             finally:
                                 restrictions.portrait_migration = None
                         restrictions.migrating = False

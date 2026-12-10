@@ -981,6 +981,52 @@ def _installed_schema_order(sql: str) -> tuple[str, str]:
         raise ValueError("installed_schema_declaration_invalid")
     return match[1].lower(), match[2].strip("\"'`[]")
 
+# Keep exact published CREATE text for both supported Collections v5 lineages.
+COLLECTIONS_V6_BOOKMARK_TABLES = (
+    """CREATE TABLE reading_bookmark_bindings (
+    authority_key TEXT PRIMARY KEY NOT NULL,
+    binding TEXT NOT NULL
+)""",
+    """CREATE TABLE reading_bookmark_records (
+    authority_key TEXT NOT NULL REFERENCES reading_bookmark_bindings(authority_key),
+    local_id TEXT NOT NULL,
+    portable_id TEXT NOT NULL,
+    head TEXT,
+    acknowledged_hash TEXT,
+    pending_id TEXT,
+    pending_json TEXT,
+    PRIMARY KEY (authority_key, local_id),
+    UNIQUE (authority_key, portable_id),
+    CHECK ((pending_id IS NULL) = (pending_json IS NULL)),
+    CHECK (head IS NOT NULL OR acknowledged_hash IS NULL)
+)""",
+    """CREATE TABLE reading_bookmark_rows (
+    authority_key TEXT NOT NULL,
+    local_id TEXT NOT NULL,
+    PRIMARY KEY (authority_key, local_id),
+    FOREIGN KEY (authority_key, local_id) REFERENCES
+        reading_bookmark_records(authority_key, local_id) ON DELETE CASCADE,
+    FOREIGN KEY (authority_key, local_id) REFERENCES
+        collection_capture_items(authority_key, capture_id) ON DELETE CASCADE
+)""",
+    """CREATE TABLE reading_bookmark_receipts (
+    authority_key TEXT NOT NULL,
+    portable_id TEXT NOT NULL,
+    head TEXT NOT NULL,
+    payload_hash TEXT,
+    mutation_id TEXT,
+    expected_head TEXT,
+    PRIMARY KEY (authority_key, portable_id, head),
+    FOREIGN KEY (authority_key, portable_id) REFERENCES
+        reading_bookmark_records(authority_key, portable_id)
+)""",
+)
+COLLECTIONS_V6_SCHEMAS = tuple(
+    tuple(sorted(schema + COLLECTIONS_V6_BOOKMARK_TABLES, key=_installed_schema_order))
+    for schema in COLLECTIONS_V5_SCHEMAS
+)
+COLLECTIONS_V5_TO_V6_SQL = (*COLLECTIONS_V6_BOOKMARK_TABLES, "INSERT INTO schema_version VALUES (6)")
+
 CHACHANOTES_V81_SCHEMAS = tuple(
     tuple(sorted(schema + CHACHANOTES_V81_ADDITIONS, key=_installed_schema_order))
     for schema in CHACHANOTES_V80_SCHEMAS
