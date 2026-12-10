@@ -4,7 +4,7 @@ title: "Approval-card tests on no lane drifted from the post-#3036 card and the 
 status: Done
 assignee: ['@claude']
 created_date: '2026-12-10 20:22'
-updated_date: '2026-12-10 20:38'
+updated_date: '2026-12-10 20:52'
 labels:
   - follow-up
   - tests
@@ -36,6 +36,7 @@ Find each cause, name the commit that introduced it, and fix the product or re-p
 - [x] #1 Once More options discloses a row's decision Select, the Select has a nonzero width, is narrower than its row and ends inside it; `test_approval_decision_select_keeps_its_bounded_share_of_the_row` proves this against the current card, red before the change and green after
 - [x] #2 Each row's denial reason reaches the `ApprovalDecided` payload on the row path (More options, the row's Select, Apply) and on the bulk path (Deny all, which commits the round itself); both `test_denial_paths_deliver_each_rows_reason` cases prove it against the current card, red before and green after
 - [x] #3 A round armed while the user is away from Console paints an answerable card on the first open of a freshly built Console view; `test_first_open_paints_an_answerable_card_nav_away_path` proves it on a navigation path that really builds a fresh view, and is red with task-17500's mount-deferred hide temporarily restored
+- [x] #4 All three files run on the PR UI lane, so a change that turns any of their nodes red fails the PR; each passes under the lane's own command, twice
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -71,7 +72,9 @@ Test-only change: no product defect. All four nodes are drift from deliberate pr
 
 **Green.** The three touched files at `-n 4`: 16 passed, twice (load 12). Serial whole-file: 5 passed in 14 s wall, 5 passed in 6 s, 6 passed in 26 s (load about 11). preflight (PYTHON 3.12) passed; `ruff check --select F` is clean; `Tests/lint/ruff_gate.py` rc 0. `test_scoped_collapsible_select_rules.py` is not `ruff format`-clean at HEAD either; my lines add no new format change. No product code changed, so `Tests/Architecture` was not rerun.
 
-**Lanes.** None of the three files is on a PR lane, which is how they drifted. This task's criteria ask for no lane; the coordinator can add them (timings above).
+**Lanes (round 2, AC #4).** The three files join the Tests/UI census tail as whole-file entries, and `MINIMUM_FILES` rises by 3 to the measured entry count. No node of them needs to stay off: the two `bootstrap_profile` files and the plain select-rules file (one `@private_profile_test` node) all pass plain under run.sh, so none hits the RecoveryRequired trap, and none is platform-bound. No workflow edit: the lane deals untimed census entries at run time (6 s each until a recording times them).
+- Lane command (`pytest <3 files> --timeout=180 --durations=0 --durations-min=0 --tb=short`, no xdist), twice: 16 passed in 31.7 s and 30.3 s (load 8-11).
+- Preflight: census OK at the new floor. The census-pinning `Tests/CI` files at `-n 4`: 1228 passed, 2 failed. Both failures (`test_ci_queue_pressure_contract.py::test_fast_lane_target_set_is_exact_and_non_overlapping` and `::test_exact_invocation_accepts_comments_without_changing_executable_argv`) fail the same way at plain dev 9fc2b5ae5b and pass at 2fc70869d4. #4062 added `Tests/Widgets/test_prune_safe_select.py` to the fast-lane step, and `FAST_LANE_TARGETS` does not list it. Not this task's.
 
-**Files.** `Tests/UI/test_scoped_collapsible_select_rules.py`, `Tests/UI/test_console_denial_reasons.py`, `Tests/UI/test_console_approval_first_open_render.py`, `backlog/docs/lessons-testing-evidence.md` (shared-helper importer lesson).
+**Files.** `scripts/ui_pr_gate_census.txt`, `scripts/check_ui_pr_gate_census.py` (round 2), `Tests/UI/test_scoped_collapsible_select_rules.py`, `Tests/UI/test_console_denial_reasons.py`, `Tests/UI/test_console_approval_first_open_render.py`, `backlog/docs/lessons-testing-evidence.md` (shared-helper importer lesson).
 <!-- SECTION:NOTES:END -->

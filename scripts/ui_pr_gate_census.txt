@@ -4482,3 +4482,9 @@ Tests/UI/test_provider_setup_credential_only.py::test_the_projected_precondition
 Tests/UI/test_first_run_model_skip_summary.py::test_a_resumed_sign_in_skip_reads_saved_while_its_status_is_pending
 # TASK-34100.35 review r1 (R1-5): the Settings RAG card names keyword search without the RAG extras.
 Tests/UI/test_settings_rag_keyword_fallback_copy.py
+# TASK-45820: three approval files that drifted red on no lane, re-pinned to the
+# post-#3036 card (disclosed Select, Deny all commits, decision readiness) and to a
+# freshly built Console after navigation. Whole files; serial 14 s, 6 s and 26 s wall.
+Tests/UI/test_scoped_collapsible_select_rules.py
+Tests/UI/test_console_denial_reasons.py
+Tests/UI/test_console_approval_first_open_render.py
