@@ -862,8 +862,8 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
-      "call_count": 3,
-      "diagnostic_digest": "a936d85c2f4cdfe60b4f",
+      "call_count": 4,
+      "diagnostic_digest": "cdaff9fc5b79bf90943f",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Chat/console_streaming_request.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
