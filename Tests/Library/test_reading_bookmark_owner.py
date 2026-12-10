@@ -85,10 +85,12 @@ def test_reader_search_and_outgoing_receipt_survive_restart_and_intervening_edit
         repo.list_page(CapturePageRequest(repo.authority_key, search="Second")).total
         == 1
     )
-    with pytest.raises(ReadingBookmarkHold):
+    with pytest.raises(ReadingBookmarkHold) as refused:
         retry.acknowledge(
             {**second, "record": {**second["record"], "title": "Changed"}}, "head-two"
         )
+    assert refused.value.portable_id == second["id"]
+    assert second["id"] not in str(refused.value)
     with pytest.raises(ValueError, match="reading_binding_changed"):
         ReadingBookmarkOwner(repo, "other-home", lambda: None).bind()
 
@@ -184,8 +186,9 @@ def test_collisions_local_edits_and_tombstones_never_replace_native_content(libr
     assert owner.apply(request["id"], "remote-edited", _record()) == "held"
     assert owner.apply(request["id"], "removed", None) == "held"
     assert repo.get_detail(identity).title == "A later local edit"
-    with pytest.raises(ReadingBookmarkHold):
+    with pytest.raises(ReadingBookmarkHold) as refused:
         owner.outgoing(identity.capture_id)
+    assert refused.value.portable_id == request["id"]
     assert owner.apply(request["id"], "local-sent", request["record"]) == "held"
     assert owner.apply(request["id"], "remote-edited", _record()) == "held"
 
@@ -206,8 +209,9 @@ def test_unseen_remote_tombstone_and_native_id_reuse_never_restore_an_item(libra
             (repo.authority_key, local.identity.capture_id),
         )
     assert local.identity.capture_id in owner.local_page("", 10)
-    with pytest.raises(ReadingBookmarkHold):
+    with pytest.raises(ReadingBookmarkHold) as refused:
         owner.outgoing(local.identity.capture_id)
+    assert refused.value.portable_id == request["id"]
     new = _local(repo, title="Reimported")
     with repo.db.transaction() as conn:
         conn.execute(
@@ -288,3 +292,41 @@ def test_remote_url_cannot_retarget_queued_or_claimed_native_extraction(library)
     applied = repo.get_detail(local.identity)
     assert applied.url_provenance is UrlProvenance.UNKNOWN
     assert applied.text_content == "extracted"
+
+
+def test_unrepresentable_local_holds_only_identify_already_mapped_bookmarks(library):
+    repo, owner = library
+    item = _local(repo, published_at="not an ISO timestamp")
+    local_id = item.identity.capture_id
+    with pytest.raises(ReadingBookmarkHold) as new:
+        owner.outgoing(local_id)
+    assert new.value.portable_id is None
+    valid = repo.update_capture(
+        item.identity, expected_revision=item.revision, changes={"published_at": None}
+    )
+    request = owner.outgoing(local_id)
+    owner.acknowledge(request, "first")
+    repo.update_capture(
+        item.identity,
+        expected_revision=valid.revision,
+        changes={"published_at": "unknown"},
+    )
+    with pytest.raises(ReadingBookmarkHold) as mapped:
+        owner.outgoing(local_id)
+    assert mapped.value.portable_id == request["id"]
+
+
+def test_binding_preflight_is_read_only_for_free_current_and_other_homes(library):
+    repo, bound = library
+    unused = CollectionsCaptureRepository(repo.db, authority_key="local:other")
+    with repo.db.connection() as conn:
+        before = conn.total_changes
+        assert bound.can_bind()
+        assert not ReadingBookmarkOwner(repo, "different", lambda: None).can_bind()
+        for candidate in ("first", "second"):
+            assert ReadingBookmarkOwner(unused, candidate, lambda: None).can_bind()
+        assert conn.total_changes == before
+        assert (
+            conn.execute("SELECT COUNT(*) FROM reading_bookmark_bindings").fetchone()[0]
+            == 1
+        )
