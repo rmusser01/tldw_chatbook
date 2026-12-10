@@ -639,23 +639,21 @@ def _runtime_for(app, store, controller, runs_db):
     return runtime
 
 
-def _release_after_retirement(monkeypatch, release, retired=None):
-    """Release a held AgentRuns call only once disposal has tried retirement."""
+def _spy_retirement(monkeypatch):
+    """Record each AgentRuns retirement disposal attempts; it still runs."""
     from tldw_chatbook.Chat import console_activity_receipts
 
     retire = console_activity_receipts.retire_agent_runs_db
+    retirements = []
 
-    async def retire_then_release(database):
-        try:
-            return await retire(database)
-        finally:
-            if retired is not None:
-                retired.set()
-            release.set()
+    async def recording_retire(database):
+        retirements.append(database)
+        return await retire(database)
 
     monkeypatch.setattr(
-        console_activity_receipts, "retire_agent_runs_db", retire_then_release
+        console_activity_receipts, "retire_agent_runs_db", recording_retire
     )
+    return retirements
 
 
 @pytest.mark.asyncio
@@ -666,7 +664,8 @@ async def test_a_delivery_read_past_the_grace_is_named_in_the_retirement_refusal
     """TASK-45340 #1/#2: quit keeps its bounded grace and reports, not waits.
 
     A cancelled delivery still inside its AgentRuns read when the grace runs
-    out is abandoned; the refusal names its owner category, never an id.
+    out is abandoned, AgentRuns is not retired under it, and the refusal
+    names its owner category, never an id.
     """
     from tldw_chatbook.DB.base_db import SqliteRetirementIncomplete
 
@@ -689,7 +688,7 @@ async def test_a_delivery_read_past_the_grace_is_named_in_the_retirement_refusal
             returned.set()
 
     monkeypatch.setattr(ledger, "pending_progress_sources", held_read)
-    _release_after_retirement(monkeypatch, release)
+    retirements = _spy_retirement(monkeypatch)
     _, run_id = _terminal_subagent_run(runs_db, session.id)
     wake.on_fleet_drained(_drain(session.id, _survivor(run_id)))
     delivery = None
@@ -701,6 +700,7 @@ async def test_a_delivery_read_past_the_grace_is_named_in_the_retirement_refusal
         message = str(refused.value)
         assert message == "sqlite_retirement_incomplete:AgentRuns (fleet-wake delivery)"
         assert session.id not in message, "owner categories only (ADR-225)"
+        assert retirements == [], "AgentRuns was retired under the delivery's read"
     finally:
         release.set()
         if delivery is not None:
@@ -718,10 +718,11 @@ async def test_a_settlement_past_the_grace_starts_no_agent_runs_call_after_retir
     """TASK-45340 #3: the retirement fence, and the next start's recovery.
 
     A cancelled accepted wake's settlement is held inside ``read_attempt`` past
-    the grace. The refusal names it; once released it starts no further
-    AgentRuns call, and the next start's ``recover()`` takes the unsettled
-    attempt to review: attempt ``review_required``, chain ``review_required``
-    with ``interrupted_work``, the result kept undelivered.
+    the grace. AgentRuns is not retired under it and the refusal names it.
+    Released only after disposal returns, it starts no AgentRuns call once
+    disposal has set the fence, and the next start's ``recover()`` takes the
+    unsettled attempt to review: attempt ``review_required``, chain
+    ``review_required`` with ``interrupted_work``, the result kept undelivered.
     """
     from tldw_chatbook.DB.base_db import SqliteRetirementIncomplete
 
@@ -748,7 +749,7 @@ async def test_a_settlement_past_the_grace_starts_no_agent_runs_call_after_retir
         return "turn"
 
     wake.bind_runtime_submitter(submitter)
-    hold, entered, release, returned, retired = (
+    hold, entered, release, returned, fenced = (
         threading.Event() for _ in range(5)
     )
     original_read = ledger.read_attempt
@@ -769,12 +770,19 @@ async def test_a_settlement_past_the_grace_starts_no_agent_runs_call_after_retir
     for name in ("snapshot", "complete_wake", "abort_wake", "pause"):
 
         def recording(*args, _name=name, _call=getattr(ledger, name), **kwargs):
-            if retired.is_set():
+            if fenced.is_set():
                 late.append(_name)
             return _call(*args, **kwargs)
 
         monkeypatch.setattr(ledger, name, recording)
-    _release_after_retirement(monkeypatch, release, retired)
+    retirements = _spy_retirement(monkeypatch)
+    close_agent_runs = wake.close_agent_runs
+
+    def close_then_mark():
+        close_agent_runs()
+        fenced.set()
+
+    monkeypatch.setattr(wake, "close_agent_runs", close_then_mark)
     _, child = _terminal_subagent_run(runs_db, session.id)
     wake.on_fleet_drained(_drain(session.id, _survivor(child)))
     delivery = restarted = None
@@ -785,9 +793,11 @@ async def test_a_settlement_past_the_grace_starts_no_agent_runs_call_after_retir
         hold.set()
         with pytest.raises(SqliteRetirementIncomplete) as refused:
             await runtime.dispose(timeout_seconds=0.2)
-        assert entered.is_set()
+        assert entered.is_set() and fenced.is_set()
+        assert retirements == [], "AgentRuns was retired under the settlement's read"
+        release.set()
         await asyncio.wait_for(asyncio.gather(delivery, return_exceptions=True), 10)
-        assert late == [], "the settlement started AgentRuns calls after retirement"
+        assert late == [], "the settlement started AgentRuns calls after the fence"
         message = str(refused.value)
         assert message == "sqlite_retirement_incomplete:AgentRuns (fleet-wake settlement)"
         for identifier in (session.id, authorization.conversation_id, authorization.attempt_id):
@@ -818,6 +828,100 @@ async def test_a_settlement_past_the_grace_starts_no_agent_runs_call_after_retir
         if restarted is not None:
             restarted.dispose()
         assert not entered.is_set() or await asyncio.to_thread(returned.wait, 10)
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_queued_intake_read_past_the_grace_keeps_agent_runs_unretired(
+    tmp_path, request, monkeypatch
+):
+    """TASK-45341 #1: a read still queued for its worker thread blocks retirement.
+
+    The intake's read is registered but has not started on a worker thread
+    when the grace runs out: the stand-in for ``run_owned_db_call_to_end``
+    keeps it queued and, like the real call, does not give up on a cancel.
+    Disposal must not close AgentRuns under it: the refusal names the intake
+    and every AgentRuns handle stays open. Released after disposal returns,
+    the read runs and closes the handle it opened.
+    """
+    from tldw_chatbook.Agents.fleet_messages import MessageIdentity
+    from tldw_chatbook.Chat import console_fleet_wake
+    from tldw_chatbook.DB.base_db import SqliteRetirementIncomplete
+
+    chacha, app, runs_db, store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    runtime = _runtime_for(app, store, controller, runs_db)
+    wake = controller.fleet_wake
+    ledger = runs_db.automatic_work
+    retirements = _spy_retirement(monkeypatch)
+    queued, dequeue, read_ran = asyncio.Event(), asyncio.Event(), threading.Event()
+    real_call = console_fleet_wake.run_owned_db_call_to_end
+    original_read = ledger.progress_source_conversation
+
+    def recorded_read(*args, **kwargs):
+        read_ran.set()
+        return original_read(*args, **kwargs)
+
+    async def queued_call(database, operation, *args, **kwargs):
+        if operation is not recorded_read:
+            return await real_call(database, operation, *args, **kwargs)
+        queued.set()
+        cancelled = False
+        waiting = asyncio.ensure_future(dequeue.wait())
+        while not waiting.done():
+            try:
+                await asyncio.shield(waiting)
+            except asyncio.CancelledError:
+                cancelled = True
+        result = await real_call(database, operation, *args, **kwargs)
+        if cancelled:
+            raise asyncio.CancelledError
+        return result
+
+    monkeypatch.setattr(ledger, "progress_source_conversation", recorded_read)
+    monkeypatch.setattr(console_fleet_wake, "run_owned_db_call_to_end", queued_call)
+    parent_id, run_id = _terminal_subagent_run(runs_db, session.id)
+    identity = MessageIdentity(
+        f"handle-{run_id}",
+        run_id,
+        parent_id,
+        runs_db.get_run(parent_id)["work_chain_id"],
+        "worker",
+    )
+    registry = runs_db._connection_quiescence
+    with runs_db.connection():
+        pass  # this thread's handle, which a retirement would close
+    wake.on_progress_enqueued("progress-owner", "message-1", identity)
+    intake = None
+    try:
+        await asyncio.wait_for(queued.wait(), 5)
+        (intake,) = (
+            task
+            for task in asyncio.all_tasks()
+            if getattr(task.get_coro(), "__name__", "") == "_intake_progress"
+        )
+        handles = registry.connection_count()
+        assert handles >= 1, "precondition: an open AgentRuns handle"
+        with pytest.raises(SqliteRetirementIncomplete) as refused:
+            await runtime.dispose(timeout_seconds=0.2)
+        assert str(refused.value) == (
+            "sqlite_retirement_incomplete:AgentRuns (fleet-wake intake)"
+        )
+        assert not read_ran.is_set(), "precondition: the read is still queued"
+        assert retirements == [], "AgentRuns was retired under a queued read"
+        assert registry.connection_count() == handles, "a handle was closed"
+
+        dequeue.set()
+        await asyncio.wait_for(asyncio.gather(intake, return_exceptions=True), 10)
+        assert read_ran.is_set()
+        assert registry.connection_count() == handles, "the read left a handle open"
+    finally:
+        dequeue.set()
+        if intake is not None:
+            await asyncio.gather(intake, return_exceptions=True)
         runs_db.close()
         chacha.close()
 

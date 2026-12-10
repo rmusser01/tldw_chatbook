@@ -114,6 +114,9 @@ change the logging rule above: the refusal still names owner categories only.
   `recover()`'s: the attempt becomes `review_required`, and its chain
   `review_required` with pause reason `interrupted_work`. The child result
   stays undelivered.
-- **Still-registered call.** A coordinator call still running after a
-  successful close also makes retirement incomplete, since it would reopen a
-  handle; the refusal names its category as above.
+- **Not retired while a call is registered.** After the fence, if any
+  coordinator call is still registered (running, or still queued for a
+  worker thread), disposal does not retire AgentRuns at all: no handle is
+  closed, and retirement is reported incomplete with that call's category,
+  as when a handle is in use. With none registered, retirement runs as
+  before.

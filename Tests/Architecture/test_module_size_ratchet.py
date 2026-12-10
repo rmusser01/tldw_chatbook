@@ -1797,7 +1797,9 @@ _BUDGETS: dict[str, int] = {
     # measurement; disposal's bounded drain joins progress intakes too.
     # 2026-12-09, TASK-45340 (growth only): 7214 -> 7223 (+9), exact
     # measurement; the AgentRuns retirement fence and the refusal's owners.
-    "tldw_chatbook/Chat/console_runtime.py": 7223,
+    # 2026-12-09, TASK-45341 (shrink): 7223 -> 7222 (-1), exact measurement;
+    # AgentRuns is not retired while a fleet-wake call is still registered.
+    "tldw_chatbook/Chat/console_runtime.py": 7222,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

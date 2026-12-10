@@ -6957,13 +6957,12 @@ class ConsoleRuntime:
         from ..DB.base_db import SqliteRetirementIncomplete
         from .console_activity_receipts import retire_agent_runs_db
 
-        # TASK-45340: wake work starts no AgentRuns call from here on; one past
-        # the grace is abandoned, not awaited, and the refusal names its owner.
+        # TASK-45340/45341: wake work starts no AgentRuns call from here on; while
+        # one (running or queued) is past the grace, AgentRuns is not retired.
         if _recovery_owner is not None:
             _recovery_owner.close_agent_runs()
-        retired = await retire_agent_runs_db(runs_db)
         abandoned = () if _recovery_owner is None else _recovery_owner.agent_runs_calls()
-        receipt_retirement_incomplete = not retired or bool(abandoned)
+        receipt_retirement_incomplete = bool(abandoned) or not await retire_agent_runs_db(runs_db)
 
         async def dispose_scratch() -> None:
             try:
