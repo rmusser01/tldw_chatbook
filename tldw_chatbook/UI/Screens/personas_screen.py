@@ -5012,6 +5012,9 @@ class PersonasScreen(BaseAppScreen):
         item.set_value(view.item)
         unsaved.set_value(view.unsaved_chip)
         blocked.set_value(view.blocked_chip)
+        if self.focused is blocked and not blocked.display:
+            # The provider got ready under focus: never a hidden stop (I1).
+            self._reland_focus_hidden_by_layout()
 
     def _purpose_line_text(self) -> str:
         """Mode descriptor plus the live item count on one line (F-033).

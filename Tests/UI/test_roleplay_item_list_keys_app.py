@@ -2440,3 +2440,35 @@ async def test_typing_in_a_field_ends_the_stray_ctrl_s_chip(
         assert box.value == "a"
         assert screen.focused is box
         assert not footer.shortcut_text.startswith(chip), footer.shortcut_text
+
+
+# ---- B3 follow-up TASK-33910.57: the readiness poll never strands focus on the chip ----
+
+
+async def test_the_readiness_poll_moves_focus_off_the_blocked_chip_it_hides(
+    mock_app_instance, volume_348, monkeypatch
+):
+    """TASK-33910.57 (spec I1): the chat provider becomes ready while the
+    header's blocked chip holds focus. The forced readiness poll hides the
+    chip and focus lands on the arrival target (the items list), never on
+    the hidden chip or on nothing. New with B3 (the chip is a Tab stop since
+    B3), where focus stayed on the hidden chip; this change fixes it."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        await _show_the_blocked_chip(pilot, screen, monkeypatch)
+        chip = screen.query_one("#personas-header-blocked")
+        screen.set_focus(chip)
+        await settle(pilot)
+        assert screen.focused is chip
+        monkeypatch.setattr(
+            screen.preview, "console_handoff_readiness", lambda: (True, None)
+        )
+        screen._poll_console_handoff_readiness()
+        assert not chip.display
+        target = screen.arrival_focus_target()
+        assert isinstance(target, RoleplayItemList), target
+        assert screen.focused is target, screen.focused
+        await settle(pilot)
+        assert screen.focused is screen.arrival_focus_target(), screen.focused
