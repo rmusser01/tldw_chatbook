@@ -207,12 +207,24 @@ def test_library_names_a_prompt_mutation_before_a_dirty_note(busy, dirty):
     ]
 
 
-@pytest.mark.parametrize("where", [None, "workbench", "persona", "identity", "text"])
+@pytest.mark.parametrize(
+    "where",
+    [None, "workbench", "persona", "identity", "shared", "shared work", "text"],
+)
 def test_personas_is_unsaved_or_unknown_never_clean(where, monkeypatch):
     from tldw_chatbook.Backup_Recovery.unsaved_editors import probe_unsaved_editors
     from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
 
     screen = object.__new__(PersonasScreen)
+    # TASK-33910.64: the persona's shared visual identity authoring, read
+    # through its real predicate: a held draft, or its operation still running.
+    # On dev and B3 the report skipped it; TASK-33910.64 fixes it.
+    screen._persona_shared_visual_identity_authoring = (
+        object() if where == "shared" else None
+    )
+    screen._persona_shared_visual_identity_operation_task = (
+        SimpleNamespace(done=lambda: False) if where == "shared work" else None
+    )
     monkeypatch.setattr(
         PersonasScreen,
         "state",
@@ -226,6 +238,8 @@ def test_personas_is_unsaved_or_unknown_never_clean(where, monkeypatch):
         ("_visual_identity_has_unsaved_authoring", "identity"),
     ):
         monkeypatch.setattr(PersonasScreen, name, lambda self, s=source: s == where)
+    if where in ("shared", "shared work"):
+        assert screen.has_unsaved_editor_state() is True
     issues = probe_unsaved_editors(editors=(screen,))
     assert [(i.label, i.reason) for i in issues] == [
         {
