@@ -1561,6 +1561,7 @@ async def test_excluded_historical_media_keeps_next_send_priced(monkeypatch, exc
     from types import SimpleNamespace
     from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
 
+    from tldw_chatbook.Chat.console_configuration_preparation import publish_cold_skill_trust
     from tldw_chatbook.UI.Console_Modules.config_sync import prepare_console_presentation_sync
 
     app = _build_test_app()
@@ -1571,6 +1572,7 @@ async def test_excluded_historical_media_keeps_next_send_priced(monkeypatch, exc
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
         await console_attach_ended(console)
+        await publish_cold_skill_trust(app)
         store = console._ensure_console_chat_store()
         session_id = store.active_session_id
         store.append_message(session_id, role=ConsoleMessageRole.USER, content="prior")
@@ -1630,6 +1632,7 @@ async def test_excluded_historical_media_keeps_next_send_priced(monkeypatch, exc
 async def test_context_cost_refresh_does_not_materialize_attachment_payloads(
     monkeypatch,
 ):
+    from tldw_chatbook.Chat.console_configuration_preparation import publish_cold_skill_trust
     from tldw_chatbook.UI.Console_Modules.config_sync import prepare_console_presentation_sync
 
     app = _build_test_app()
@@ -1641,6 +1644,7 @@ async def test_context_cost_refresh_does_not_materialize_attachment_payloads(
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
         await console_attach_ended(console)
+        await publish_cold_skill_trust(app)
         store = console._ensure_console_chat_store()
         store.append_message(
             store.active_session_id,
