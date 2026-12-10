@@ -3031,6 +3031,30 @@ def test_main_writes_the_ui_output_for_a_light_dev_pr(path, ui, tmp_path, monkey
     )
 
 
+@pytest.mark.parametrize("module", ["importer.py", "publication.py", "runtime.py"])
+def test_persona_visual_changes_select_the_golden_fallback_in_dev_light(
+    module, tmp_path, monkeypatch, capsys
+):
+    changed = f"tldw_chatbook/Persona_Visual/{module}"
+    golden_test = (
+        "Tests/Persona_Visual/test_server_video_fallback.py::"
+        "test_server_video_fallback_activates_every_raster_state"
+    )
+    root = _tree(tmp_path / "repo", [changed, golden_test])
+    base, head = "a" * 40, "b" * 40
+    monkeypatch.setattr(policy, "tested_base", lambda _: base)
+    monkeypatch.setattr(policy, "changed_paths", lambda *_: [("M", changed)])
+    outputs, _ = _run_policy(
+        tmp_path, monkeypatch, capsys, **_dev_pr(base, head), sha="c" * 40, cwd=root
+    )
+
+    assert outputs["light"] is True
+    assert outputs["full"] is False
+    assert set(policy.BASE_TESTS) <= set(outputs["targets"])
+    assert policy.CTRL_S_BINDING_CONTRACT in outputs["targets"]
+    assert golden_test in outputs["targets"]
+
+
 # TASK-43230 review I1: a conftest edit runs a test below it.
 
 _REAL_CONFTESTS = sorted(
