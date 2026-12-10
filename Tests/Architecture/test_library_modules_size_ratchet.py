@@ -987,7 +987,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-10, TASK-34000.30 final review I-1 (same owner decision): the
     # first linked Folder files resolve lands the arrival focus again
     # (``_reland_library_file_notes_arrival_focus``): 9500 -> 9546 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9546,
+    # 2026-12-10, TASK-34000.30 rebase onto dev 9fc2b5ae5b: dev's own +1 line
+    # here (#3849, 9315 -> 9316 under dev's row) plus this branch's growth:
+    # 9546 -> 9547 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_notes_controller.py": 9547,
     # See the dev-side-controller note above the character-repair row. Dev
     # landed this file at 195 lines; the +3 is this merge's own port -- the
     # `apply_navigation_context` gate read the flat `_library_prompts_
