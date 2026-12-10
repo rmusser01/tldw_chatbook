@@ -421,7 +421,6 @@ class KanbanBoardScreen(BaseAppScreen):
             )
 
         pending_board_key = self._pending_nav_board_key
-        self._pending_nav_board_key = None
         target_key = pending_board_key or self.active_board_key
         if not target_key:
             target_key = catalog.get_last_board_key()
@@ -431,7 +430,10 @@ class KanbanBoardScreen(BaseAppScreen):
             board_ref = await catalog.resolve_board(
                 target_key, allow_lazy_local_skip=True
             )
-            if board_ref is None and pending_board_key:
+            if board_ref is not None:
+                self._pending_nav_board_key = None
+            elif pending_board_key:
+                self._pending_nav_board_key = None
                 self._pending_nav_column = None
                 self._pending_nav_card_id = None
                 self.notify(

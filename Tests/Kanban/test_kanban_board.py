@@ -1806,3 +1806,90 @@ async def test_filter_bar_selects_render_single_line_without_wrapping(
         label_select.value = "frontend"
         await pilot.pause(0.05)
         assert label_select.region.height == 3
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_pre_mount_missing_board_deep_link_on_pushed_screen_shows_warning_and_keeps_fallback_selection(
+    request, tmp_path, monkeypatch
+) -> None:
+    import asyncio
+
+    from textual.widgets._toast import Toast
+    from tldw_chatbook.Constants import (
+        KANBAN_NAV_CONTEXT_BOARD_KEY,
+        KANBAN_NAV_CONTEXT_CARD_ID,
+    )
+    from tldw_chatbook.Kanban_Interop.local_kanban_service import LocalKanbanService
+
+    service = LocalKanbanService(db_path=tmp_path / "pushed_missing.db")
+    b1 = await service.create_board({"name": "Fallback Board", "client_id": "fb1"})
+    l1 = await service.create_list(
+        b1["id"], {"name": "To Do", "position": 0, "client_id": "fl1"}
+    )
+    c1 = await service.create_card(
+        l1["id"], {"title": "Fallback First", "client_id": "fc1"}
+    )
+    c2 = await service.create_card(
+        l1["id"], {"title": "Fallback Second", "client_id": "fc2"}
+    )
+    assert str(c1["id"]) == "1"
+    assert str(c2["id"]) == "2"
+
+    catalog, _ = _make_catalog(tmp_path, local_service=service)
+    orig_resolve = catalog.resolve_board
+    first_resolve_entered = asyncio.Event()
+    first_resolve_can_finish = asyncio.Event()
+    resolve_calls = 0
+
+    async def _yielding_resolve(board_key: str, *, allow_lazy_local_skip: bool = False):
+        nonlocal resolve_calls
+        resolve_calls += 1
+        if resolve_calls == 1:
+            first_resolve_entered.set()
+            await first_resolve_can_finish.wait()
+        return await orig_resolve(
+            board_key, allow_lazy_local_skip=allow_lazy_local_skip
+        )
+
+    monkeypatch.setattr(catalog, "resolve_board", _yielding_resolve)
+
+    app = _CatalogKanbanApp(
+        catalog,
+        pre_mount_context={
+            KANBAN_NAV_CONTEXT_BOARD_KEY: "backlog_md:/nonexistent",
+            KANBAN_NAV_CONTEXT_CARD_ID: "2",
+        },
+    )
+    async with app.run_test(size=(120, 34), notifications=True) as pilot:
+        await asyncio.wait_for(first_resolve_entered.wait(), timeout=2.0)
+        screen = app.screen
+        assert isinstance(screen, KanbanBoardScreen)
+        # Simulate ScreenResume arriving while on_mount's exclusive worker is
+        # suspended inside `await catalog.resolve_board(...)`.
+        screen.on_screen_resume()
+        first_resolve_can_finish.set()
+        await pilot.pause(0.1)
+        for _ in range(40):
+            if screen.snapshot is not None and not any(
+                w.is_running for w in screen.workers
+            ):
+                break
+            await pilot.pause(0.05)
+
+        assert screen.snapshot is not None
+        assert screen.snapshot.board_name == "Fallback Board"
+        # Must NOT mis-select card "2" on fallback boards[0]; selects card "1".
+        assert screen.selection.card_id == "1"
+        assert screen._pending_nav_board_key is None
+        assert screen._pending_nav_column is None
+        assert screen._pending_nav_card_id is None
+
+        for _ in range(20):
+            if app.screen.query(Toast):
+                break
+            await pilot.pause(0.05)
+        toasts = [str(t.render()) for t in app.screen.query(Toast)]
+        assert any(
+            "Kanban board not found: backlog_md:/nonexistent" in t for t in toasts
+        )
