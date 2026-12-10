@@ -2091,6 +2091,7 @@ async def _wait_until(pilot, predicate, *, timeout: float = 45.0) -> None:
 @private_profile_test
 async def test_shelf_pause_after_shelf_resume_lets_the_queued_turn_finish(
     request,
+    monkeypatch,
 ) -> None:
     """TASK-33621.19 review: a shelf Resume drains whole turns in its worker.
 
@@ -2103,6 +2104,7 @@ async def test_shelf_pause_after_shelf_resume_lets_the_queued_turn_finish(
     import asyncio
 
     from Tests.UI.app_factory import attach_chachanotes_db
+    from tldw_chatbook.Chat import console_runtime
     from tldw_chatbook.Chat.chat_conversation_service import (
         ChatConversationService,
     )
@@ -2110,12 +2112,11 @@ async def test_shelf_pause_after_shelf_resume_lets_the_queued_turn_finish(
     from tldw_chatbook.Chat.console_prompt_queue import PromptQueueMode
 
     app, host = _ready_host()
-    # A real (in-memory) conversation DB: the persisted durable path is the
-    # one whose queued turns the reported sessions ran. The runtime checks
-    # the conversation's archive state before each queued send.
-    app.local_chat_conversation_service = ChatConversationService(
-        attach_chachanotes_db(app)
+    # This in-memory queue fixture has no durable DB for the trace worker.
+    monkeypatch.setattr(
+        console_runtime, "LEGACY_TRACE_MAINTENANCE_READY_DELAY_SECONDS", 600.0
     )
+    app.local_chat_conversation_service = ChatConversationService(attach_chachanotes_db(app))
     async with host.run_test(size=(120, 30)) as pilot:
         console = await _mounted_console(host, pilot)
         controller = console._ensure_console_chat_controller()

@@ -43,6 +43,7 @@ Widget /* keep selector separation */ .child {
     assert "Defect rationale" not in result
     assert "/* ===== MODULE: test.tcss ===== */" in result
     assert '"/* literal, not a comment */"' in result
+    assert "\n\nWidget" not in result
     assert path.read_text() == source
     assert normalized_tokens(result) == normalized_tokens(source)
 

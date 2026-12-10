@@ -14,16 +14,16 @@ store.
 from __future__ import annotations
 
 import asyncio
-import time
 from typing import Any, Mapping
 from unittest.mock import MagicMock
 
 import pytest
 from textual.widgets import Button, TextArea
 
-from Tests.UI.test_console_command_composer import _spy_submit_draft
+from Tests.UI.test_console_command_composer import _wait_for_gateway_row
 from Tests.UI.test_console_native_chat_flow import (
     CapturingGateway,
+    _build_console_send_test_app,
     _configure_native_ready_console,
     _wait_for_reply,
 )
@@ -34,11 +34,14 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_command_grammar import default_console_registry
 from tldw_chatbook.Chat.console_skill_resolver import SKILLS_EMPTY_LIST_ROW
+from tldw_chatbook.config import save_setting_to_cli_config
 from tldw_chatbook.UI.Console_Modules.skill import (
     CONSOLE_SKILL_NEEDS_REVIEW_HINT_TEMPLATE,
 )
-from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
+
+# The real app factory acquires the config participant selected at collection.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 def _skill(name: str, description: str = "Does the thing.") -> dict[str, Any]:
@@ -109,21 +112,6 @@ def _console_message_contents(console, role: ConsoleMessageRole) -> list[str]:
         return []
     messages = store.messages_for_session(store.active_session_id)
     return [message.content for message in messages if message.role is role]
-
-
-async def _wait_for_production_chat_screen(
-    app, pilot, *, timeout: float = 6.0
-) -> ChatScreen:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        screen = app.screen
-        if isinstance(screen, ChatScreen) and screen.region.width > 0:
-            await pilot.pause()
-            return screen
-        await pilot.pause(0.01)
-    raise AssertionError(
-        f"Timed out waiting for production ChatScreen; active={type(app.screen).__name__}"
-    )
 
 
 @pytest.mark.asyncio
@@ -279,42 +267,42 @@ async def test_leading_dollar_skill_mention_executes_through_normal_send():
     composer-staged TOOL "driving this turn" marker machinery was deleted
     with the bare `/name` dispatch it served (fix-wave branch (a)), so no
     TOOL row of any kind appears for a `$name` send."""
-    app = _build_test_app()
+    # The gateway fixture exercises the ordinary send without exchange capture.
+    assert save_setting_to_cli_config("console", "exchange_capture", False)
+    app = _build_console_send_test_app()
     _configure_native_ready_console(app)
-    skills = FakeSkillsScopeService(
-        available_skills=[_skill("code-review", "Reviews a diff.")]
+    skills = app.local_skills_service
+    trust = skills.trust_service
+    trust.unlock_with_passphrase("test-skill-trust", salt=b"s" * 32)
+    trust.bootstrap_trust()
+    await skills.create_skill(
+        name="code-review",
+        content="---\nname: code-review\ndescription: Reviews a diff.\n---\nRENDERED[code-review:{{args}}]\n",
+        trust_approved=True,
     )
-    app.skills_scope_service = skills
     gateway = CapturingGateway(chunks=("accepted",))
     app.console_provider_gateway_factory = lambda: gateway
 
-    async with app.run_test(size=(160, 48)) as pilot:
-        console = await _wait_for_production_chat_screen(app, pilot)
+    host = ConsoleHarness(app)
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
 
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         composer.load_draft("$code-review fix it")
-        submit_spy = await _spy_submit_draft(console)
         session_id = console._ensure_console_chat_store().active_session_id
         assert session_id is not None
 
         console.query_one("#console-send-message", Button).press()
         await _wait_for_reply(console, pilot)
 
-        # The raw `$`-prefixed draft is submitted verbatim -- no composer
-        # command dispatch ever intercepts it.
-        submit_spy.assert_awaited_once_with(
-            "$code-review fix it",
-            session_id=session_id,
-        )
-        # The skill actually ran (controller-side substitution).
-        assert skills.executions == [("code-review", "fix it")]
+        await _wait_for_gateway_row(pilot, gateway, "RENDERED[code-review:fix it]")
         # The stored transcript keeps the raw mention -- only the ephemeral
         # provider payload is rendered.
         user_rows = [
             message.content
             for message in console._ensure_console_chat_store().messages_for_session(
-                console._ensure_console_chat_store().active_session_id
+                session_id
             )
             if message.role is ConsoleMessageRole.USER
         ]
@@ -456,7 +444,6 @@ async def test_skills_command_named_run_form_shows_dollar_hint_for_ambiguous_pre
         assert composer.draft_text() == "/skills code"
 
 
-@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_skill_cost_command_displays_read_only_session_report():
     app = _build_test_app()

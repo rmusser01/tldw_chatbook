@@ -851,7 +851,10 @@ class ConsoleContextSpendController:
     def _console_tool_costs_stored(self) -> dict[str, int]:
         """The persisted costs, or {} while their off-loop read is pending."""
         if self._console_tool_costs_disk is None:
-            self._console_tool_costs_io("load")
+            # Boot paint only needs estimates; load saved costs on the next read.
+            app = getattr(self._screen, "app_instance", None)
+            if getattr(app, "_ui_ready", True):
+                self._console_tool_costs_io("load")
             return {}
         return self._console_tool_costs_disk
 

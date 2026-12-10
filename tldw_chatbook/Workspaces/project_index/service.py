@@ -21,13 +21,9 @@ from tldw_chatbook.DB.Workspace_Project_Index_DB import (
     WorkspaceProjectIndexDB,
     _path_allowed,
 )
-from tldw_chatbook.DB.project_index_allocation import (
-    allocation_gate,
-    register_owned_lifetime,
-    verify_settlement,
-)
 from tldw_chatbook.Utils.filesystem_identity import capture_directory_chain
-from .lifetime import BindingLifetime, LifetimeBusy
+from tldw_chatbook.Utils.project_index_lifetime import BindingLifetime, LifetimeBusy
+
 from .models import (
     MAX_CACHE_BYTES,
     BindingSearchResult,
@@ -1864,6 +1860,11 @@ class ProjectIndexService:
                     self._close_cleanup_store(store)
 
     def _clear_binding(self, current_store, key, revoked):
+        from tldw_chatbook.DB.project_index_allocation import (
+            allocation_gate,
+            register_owned_lifetime,
+        )
+
         group = self._binding_root(current_store)
         with ExitStack() as resources:
             resources.enter_context(allocation_gate(group))
@@ -1917,6 +1918,11 @@ class ProjectIndexService:
 
     def _enroll_cleanup_owner(self, store, key, authority):
         """Caller holds the current generation lifetime; no registry lock for I/O."""
+        from tldw_chatbook.DB.project_index_allocation import (
+            allocation_gate,
+            register_owned_lifetime,
+            verify_settlement,
+        )
         from tldw_chatbook.Utils.private_paths import (
             secure_private_directory,
             PrivatePathError,
@@ -1978,6 +1984,10 @@ class ProjectIndexService:
 
     def retry_detached_cleanup(self):
         """Retry bounded cleanup-only groups without opening any source folder."""
+        from tldw_chatbook.DB.project_index_allocation import (
+            allocation_gate,
+            register_owned_lifetime,
+        )
         from tldw_chatbook.Utils.private_paths import (
             secure_private_directory,
             PrivatePathError,

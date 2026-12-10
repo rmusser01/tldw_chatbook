@@ -1033,6 +1033,9 @@ def build_screen_owned_sheets(css_dir: Path, output_dir: Path) -> None:
 
 
 _without_source_comments = widget_css.without_source_comments
+_BUNDLE_BLANK_LINES_OR_STRING = re.compile(
+    r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\n{2,}""", re.DOTALL
+)
 
 
 def module_text_as_built(css_dir: Path, module: str) -> str:
@@ -1122,7 +1125,13 @@ def build_css(css_dir: Path, output_file: Path) -> None:
 
         # Add module separator
         combined_css.append(f"\n/* ===== MODULE: {module} ===== */\n")
-        combined_css.append(_without_source_comments(content))
+        # Keep selector separation while dropping blank lines from the boot sheet.
+        combined_css.append(
+            _BUNDLE_BLANK_LINES_OR_STRING.sub(
+                lambda match: "\n" if match.group().startswith("\n") else match.group(),
+                _without_source_comments(content),
+            )
+        )
 
         # Ensure there's a newline at the end
         if not content.endswith("\n"):

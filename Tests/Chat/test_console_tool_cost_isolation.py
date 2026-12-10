@@ -56,6 +56,7 @@ async def test_tool_cost_pending_max_merge_and_repaint_on_load(
     calls: list[str] = []
     screen = SimpleNamespace(
         is_mounted=True,
+        app_instance=SimpleNamespace(_ui_ready=False),
         _sync_console_control_bar=lambda: calls.append("bar"),
     )
     ctrl = object.__new__(ConsoleContextSpendController)
@@ -66,6 +67,9 @@ async def test_tool_cost_pending_max_merge_and_repaint_on_load(
     ctrl._console_tool_costs_dirty = False
     ctrl._refresh_settings_summary = lambda: calls.append("summary")
 
+    assert ctrl._console_tool_costs_stored() == {}
+    assert not ctrl._console_tool_costs_busy
+    screen.app_instance._ui_ready = True
     # Start load, then record higher and lower values before load lands.
     assert ctrl._console_tool_costs_stored() == {}
     ctrl._console_store_tool_cost("k1", 350)

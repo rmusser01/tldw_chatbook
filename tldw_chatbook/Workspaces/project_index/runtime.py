@@ -20,12 +20,12 @@ from tldw_chatbook.DB.Workspace_Project_Index_DB import (
     index_store_path,
 )
 from tldw_chatbook.Utils.filesystem_identity import capture_directory_chain
+from tldw_chatbook.Utils.project_index_lifetime import BindingLifetime
 from tldw_chatbook.Utils.private_paths import (
     PrivatePathError,
     secure_private_directory,
     verify_trusted_directory,
 )
-from .lifetime import BindingLifetime
 from .models import (
     MAX_CACHE_BYTES,
     OWNER_ID,

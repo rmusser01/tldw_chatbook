@@ -1440,7 +1440,8 @@ _BUDGETS: dict[str, int] = {
     # the admitted request's re-dispatch mark.
     # 2026-12-07, PR #3919 (agent runtime ownership): 10177 -> 10189.
     # 2026-12-08, PR #3854 / TASK-33620.1.18.1.9 (hook context trace component): 10189 -> 10196.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10196,
+    # TASK-38931: the extracted skill runner leaves the bridge at 10,033 lines.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10033,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current

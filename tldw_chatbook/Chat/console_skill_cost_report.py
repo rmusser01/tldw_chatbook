@@ -271,15 +271,47 @@ def observe_skill_use(
             )
 
 
-def context_breakdown_accounting(controller: Any, session_id: str):
-    """Use the latest prepared sample, with the existing preflight fallback."""
-    try:
-        session = controller.store._session_or_raise(session_id)
-    except KeyError:
-        return None
-    return skill_report_accounting(
-        session
-    ) or controller._context_accounting_by_session.get(session_id)
+def _preflight_system_accounting(
+    accounting: ConsoleRequestTokenAccounting,
+    retained_messages: Sequence[Mapping[str, Any]],
+    prepare: Callable[..., PreparedProviderRequest],
+    resolution: Any,
+) -> ConsoleRequestTokenAccounting:
+    """Keep the signed difference between the rendered and original prompt."""
+    original_system = []
+    for row in retained_messages:
+        if row.get("role") != "system":
+            break
+        original_system.append(row)
+    original = prepare(
+        resolution,
+        [*original_system, {"role": "user", "content": ""}],
+        apply_safety_window=False,
+    )
+    return replace(
+        accounting,
+        system_prompt_delta_tokens=accounting.system_tokens
+        - original.accounting.system_tokens,
+    )
+
+
+def preflight_skill_accounting(
+    accounting: ConsoleRequestTokenAccounting,
+    retained_messages: Sequence[Mapping[str, Any]],
+    prepare: Callable[..., PreparedProviderRequest],
+    resolution: Any,
+    surface: Any,
+    session: Any,
+    scope: SkillReportScope | None,
+) -> ConsoleRequestTokenAccounting:
+    """Publish the same preflight counts used by Context and the skill report."""
+    if surface.system_prompt is not None:
+        accounting = _preflight_system_accounting(
+            accounting, retained_messages, prepare, resolution
+        )
+    if scope is not None:
+        record_skill_cost(session, scope, accounting, native=bool(surface.tools))
+    return accounting
 
 
 def _ignore_observation(*_args: Any) -> None:

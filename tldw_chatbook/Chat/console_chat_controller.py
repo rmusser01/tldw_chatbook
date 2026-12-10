@@ -187,6 +187,7 @@ from tldw_chatbook.Chat.console_history_budget import (
 from tldw_chatbook.Agents.agent_service import append_personal_context
 from tldw_chatbook.Chat.console_context_compaction import (
     NO_LEGACY_MEMORY,
+    context_breakdown_accounting,
     CompactionAdmission,
     CompactionDecision,
     CompactionPlan,
@@ -17872,17 +17873,7 @@ class ConsoleChatController:
             return "no active run to steer — plain messages queue for the next turn"
         return steer(text)
 
-    def context_breakdown_accounting(self, session_id: str) -> Any:
-        try:
-            session = self.store._session_or_raise(session_id)
-        except KeyError:
-            return None
-        if getattr(session, "_skill_cost_observation", None) is not None:
-            from .console_skill_cost_report import skill_report_accounting
-
-            if (observed := skill_report_accounting(session)) is not None:
-                return observed
-        return self._context_accounting_by_session.get(session_id)
+    context_breakdown_accounting = context_breakdown_accounting
 
     def redirect_active_run(self, text: str) -> str | None:
         """Cut off the ACTIVE session's current model response and re-run the
@@ -24985,14 +24976,12 @@ class ConsoleChatController:
             # no-op since nothing will ever read a closed session's state.
             return self._session_closed_result()
         owner = next((s for s in self.store.sessions() if s.id == owner_id), None)
-        observe_skills: Callable[[], None] | None = None
-        if skill_bindings:
-            from .console_skill_cost_report import manual_use_observer
+        from .console_skill_cost_report import manual_use_observer
 
-            observe_skills = manual_use_observer(
-                owner, skill_bindings, assistant_message_id, route,
-                replay=prepare_retry or variant_mode,
-            )
+        observe_skills = manual_use_observer(
+            owner, skill_bindings, assistant_message_id, route,
+            replay=prepare_retry or variant_mode,
+        )
         turn_context = self._require_complete_turn_execution_context(turn_context)
         if turn_context.session_id != owner_id:
             raise ValueError("Console turn context does not own the assistant row.")

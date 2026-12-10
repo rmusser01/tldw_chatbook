@@ -3048,6 +3048,20 @@ def _digest_json(value: Any) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def context_breakdown_accounting(controller: Any, session_id: str) -> Any:
+    """Read the current binding's prepared accounting or its preflight sample."""
+    try:
+        session = controller.store._session_or_raise(session_id)
+    except KeyError:
+        return None
+    if getattr(session, "_skill_cost_observation", None) is not None:
+        from .console_skill_cost_report import skill_report_accounting
+
+        if (observed := skill_report_accounting(session)) is not None:
+            return observed
+    return controller._context_accounting_by_session.get(session_id)
+
+
 class ConsoleCompactionPreflight:
     """Request compaction preflight with named live dependencies (ADR-220)."""
 
@@ -3462,7 +3476,7 @@ class ConsoleCompactionPreflight:
                     **prepared,
                 )
             return provider_messages, None
-        from .console_skill_cost_report import record_skill_cost, skill_report_scope
+        from .console_skill_cost_report import preflight_skill_accounting, skill_report_scope
 
         skill_scope = skill_report_scope(owner) if not owner.ephemeral else None
         conversation_id = owner.persisted_conversation_id
@@ -3544,30 +3558,11 @@ class ConsoleCompactionPreflight:
         capacity = prepared_before.capacity
         # TASK-26019: this accounting IS the request's own (AC#2); the
         # breakdown surface reads the latest copy, no re-estimation.
-        accounting = prepared_before.accounting
-        if surface.system_prompt is not None:
-            # Count only the original prompt, never history or a second send.
-            # The live estimate already includes this prompt; remember only
-            # the signed rendering delta (fenced tools/runtime guidance).
-            original_system = []
-            for row in retained_messages:
-                if row.get("role") != "system":
-                    break
-                original_system.append(row)
-            original = prepare(
-                resolution,
-                [*original_system, {"role": "user", "content": ""}],
-                apply_safety_window=False,
-            )
-            accounting = self.read_global_replace()(
-                accounting,
-                system_prompt_delta_tokens=(
-                    accounting.system_tokens - original.accounting.system_tokens
-                ),
-            )
+        accounting = preflight_skill_accounting(
+            prepared_before.accounting, retained_messages, prepare, resolution,
+            surface, owner, skill_scope if assessment_sink is None else None,
+        )
         self.read_controller__context_accounting_by_session()[session_id] = accounting
-        if skill_scope is not None and assessment_sink is None:
-            record_skill_cost(owner, skill_scope, accounting, native=bool(surface.tools))
         mandatory_tokens = (
             prepared_before.accounting.non_compactable_tokens
             - prepared_before.accounting.memory_tokens
