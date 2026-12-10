@@ -689,6 +689,7 @@ EXPECTED_ACTION_IDS_BY_CAPABILITY = {
         prompt_studio.optimizations.detail.server
         prompt_studio.optimizations.launch.server
         prompt_studio.optimizations.list.server
+        prompt_studio.optimizations.preview.server
         prompt_studio.project_stats.detail.server
         prompt_studio.projects.archive.server
         prompt_studio.projects.create.server

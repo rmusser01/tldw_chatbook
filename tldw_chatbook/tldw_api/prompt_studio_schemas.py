@@ -26,6 +26,18 @@ class PromptStudioListResponse(PromptStudioStandardResponse):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class PromptStudioVersionSummary(BaseModel):
+    id: int
+    uuid: str
+    parent_version_id: int | None = None
+    name: str
+    version_number: int
+
+
+class PromptStudioLineageResponse(PromptStudioListResponse):
+    data: list[PromptStudioVersionSummary] = Field(default_factory=list)
+
+
 class PromptStudioDeleteMessage(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -130,7 +142,20 @@ class PromptStudioTestCaseBase(BaseModel):
     is_golden: bool = False
 
 
+class PromptStudioReviewCapture(BaseModel):
+    """Immutable evidence from one side of a Studio comparison."""
+
+    source_prompt_id: int
+    capture_uuid: str
+    run_inputs: dict[str, Any]
+    observed_output: str
+    provider: str
+    model: str
+    grading_mode: Literal["exact_response", "human_review"]
+
+
 class PromptStudioTestCaseCreate(PromptStudioTestCaseBase):
+    review_capture: PromptStudioReviewCapture | None = None
     project_id: int
     signature_id: int | None = None
 
@@ -179,6 +204,7 @@ class PromptStudioRunTestCasesRequest(BaseModel):
 
     prompt_id: int
     test_case_ids: list[int] = Field(default_factory=list)
+    provider: str | None = None
     model: str | None = None
     project_id: int | None = None
 
@@ -251,6 +277,7 @@ class PromptStudioEvaluationListResponse(BaseModel):
 
 
 class PromptStudioOptimizationConfig(BaseModel):
+    model_configuration: dict[str, Any] | None = Field(None, alias="model_config")
     optimizer_type: str
     max_iterations: int = 50
     target_metric: str
@@ -271,7 +298,79 @@ class PromptStudioBootstrapConfig(BaseModel):
     max_examples_per_prompt: int = 5
 
 
+class PromptStudioBootstrapPreview(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    protocol: str
+    ready: bool
+    digest: str
+    raw_count: int
+    eligible_count: int
+    training_ids: list[int]
+    held_out_ids: list[int]
+    aliases: dict[str, list[int]]
+    exclusions: list[dict[str, Any]]
+    target_metric: str
+    model_configuration: dict[str, Any] = Field(alias="model_config")
+
+
+class PromptStudioHeldOutSide(BaseModel):
+    outcome: Literal["graded", "failed", "not_run"]
+    score: float | None = None
+    reason: str | None = None
+    run_id: int | None = None
+
+
+class PromptStudioHeldOutPair(BaseModel):
+    case_id: int
+    grader: str
+    baseline: PromptStudioHeldOutSide
+    candidate: PromptStudioHeldOutSide
+
+
+class PromptStudioHeldOutReport(BaseModel):
+    """Paired measurements for saved bootstrap runs with split provenance."""
+
+    protocol: Literal["bootstrap_holdout_v1"]
+    eligible_count: int
+    held_out_count: int
+    graded_pair_count: int
+    gained: int
+    regressed: int
+    unchanged: int
+    incomplete: int
+    failed_side_count: int
+    not_run_side_count: int
+    baseline_mean: float | None = None
+    candidate_mean: float | None = None
+    candidate_prompt_id: int | None = None
+    recommended_prompt_id: int | None = None
+    decision_reason: str | None = None
+    target_metric: str | None = None
+    model_configuration: dict[str, Any] = Field(
+        default_factory=dict, alias="model_config"
+    )
+    pairs: list[PromptStudioHeldOutPair] = Field(default_factory=list)
+
+
+class PromptStudioBootstrapPreviewResponse(PromptStudioStandardResponse):
+    data: PromptStudioBootstrapPreview
+
+
+class PromptStudioRunDetail(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: int
+    scores: dict[str, Any] | None = None
+    outputs: dict[str, Any] | None = None
+
+
+class PromptStudioRunDetailResponse(PromptStudioStandardResponse):
+    data: PromptStudioRunDetail
+
+
 class PromptStudioOptimizationCreate(BaseModel):
+    preview_digest: str | None = None
     project_id: int
     initial_prompt_id: int
     optimization_config: PromptStudioOptimizationConfig

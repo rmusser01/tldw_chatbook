@@ -349,6 +349,23 @@ class PromptStudioScopeService:
             args=(prompt_id, request_data),
         )
 
+    async def get_prompt_lineage(
+        self,
+        prompt_id: int,
+        *,
+        mode: PromptStudioBackend | str | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        return await self._call(
+            mode=mode,
+            action_id="prompt_studio.prompt_versions.list.server",
+            method_name="get_prompt_lineage",
+            normalize_kind="prompt_version",
+            parent_id=prompt_id,
+            args=(prompt_id,),
+            kwargs=kwargs,
+        )
+
     async def get_prompt_history(
         self, prompt_id: int, *, mode: PromptStudioBackend | str | None = None
     ) -> dict[str, Any]:
@@ -447,6 +464,33 @@ class PromptStudioScopeService:
             normalize_kind="test_case",
             args=(project_id,),
             kwargs=kwargs,
+        )
+
+    async def get_test_run(
+        self, run_id: int, *, mode: PromptStudioBackend | str | None = None
+    ) -> dict[str, Any]:
+        return await self._call(
+            mode=mode,
+            action_id="prompt_studio.test_cases.detail.server",
+            method_name="get_test_run",
+            args=(run_id,),
+            normalize_kind="test_case_run",
+        )
+
+    async def list_test_runs(
+        self,
+        project_id: int,
+        *,
+        mode: PromptStudioBackend | str | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        return await self._call(
+            mode=mode,
+            action_id="prompt_studio.test_cases.list.server",
+            method_name="list_test_runs",
+            args=(project_id,),
+            kwargs=kwargs,
+            normalize_kind="test_case_run",
         )
 
     async def get_test_case(
@@ -624,6 +668,16 @@ class PromptStudioScopeService:
             method_name="delete_evaluation",
             identifier=evaluation_id,
             args=(evaluation_id,),
+        )
+
+    async def preview_bootstrap(
+        self, request_data: Any, *, mode: PromptStudioBackend | str | None = None
+    ) -> dict[str, Any]:
+        return await self._call(
+            mode=mode,
+            action_id="prompt_studio.optimizations.preview.server",
+            method_name="preview_bootstrap",
+            args=(request_data,),
         )
 
     async def create_optimization(
