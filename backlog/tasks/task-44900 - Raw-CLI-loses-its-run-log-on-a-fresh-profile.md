@@ -66,5 +66,13 @@ Creating the directory has a second consequence: the backup inventory does not k
 
 Each new case was red under its mutation and was restored with Edit, so 12 mutations have now been checked. Follow-ups filed: TASK-44940 (the directory falls outside the agent sensitive-path rule once created), TASK-44941 (the writer's check-then-create/write gap) and TASK-44942 (backup Review hides unmapped exceptions). With logging off, the command still reports "Raw CLI persistence was incomplete." because the writer goes inactive. That behaviour predates this task and is unchanged.
 
+**Rebase (2026-12-10).** Rebased onto dev 2fc70869d4. Dev has no other fix: nothing there creates the directory, and the writer, the sensitive-path rule and the run-log root are unchanged. Two dev tasks touch the same symptom:
+- TASK-33620.1.10 (Done) saw "run log: base directory escapes root" on its scratch profiles and put it down to the profile location. It was this bug.
+- TASK-37660 (To Do) asks in AC #2 that no spurious "Raw CLI persistence was incomplete." row appear. This task removes that row's cause on fresh profiles, while the AC's other half (logging the failing step) stays open there.
+
+Two semantic merges:
+- `test_detached_layout.py`: dev's TASK-45610 audio-history lock test and this task's two tests sit side by side.
+- `lessons-testing-evidence.md`: this task's entry now points to dev's TASK-45610 entry, which says the same about any new profile file, instead of repeating it.
+
 **Overlap.** `Tests/Chat/test_console_first_send_raw_cli_native.py` still accepts the error as one of two outcomes. Tightening it to `[]` is left to the branch fixing that file's tracer (fix/raw-cli-first-send-red).
 <!-- SECTION:NOTES:END -->
