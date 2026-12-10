@@ -445,9 +445,8 @@ that arrives late reads as that refusal). These words explain the last
 failure but never lock the composer, not even before a new profile's first
 reply: an empty chat shows the word and its reason on one line instead of the
 Get started card. Send again to retry; a reply clears them, as does saving
-any of that provider's settings (its key, endpoint or models). Any later
-answer from the provider for that model, even a refusal, also clears "no
-reply". Saving
+any of that provider's settings (its key, endpoint or models). A later send to
+that model that fails another way also replaces "no reply". Saving
 anything else, such as another provider or the app's own state when you
 visit a screen, keeps them. A 403 changes nothing, because it is often
 about one message or model rather than the key.

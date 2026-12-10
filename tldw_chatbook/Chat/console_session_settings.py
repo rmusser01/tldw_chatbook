@@ -3803,10 +3803,9 @@ class ConsoleSendOutcomes:
 
     A 401 rejects the KEY (kept per provider and credential revision, so a
     new key starts clean); a 404 loses the MODEL (kept per provider and
-    model). A first reply that never started (``no_reply``, TASK-34100.5
-    AC#5) is kept per provider and model too. Each stands only while that
-    provider's own settings are the
-    ones it was recorded under (``_provider_settings_scope``): saving its
+    model), and so is a first reply that never started (``no_reply``,
+    TASK-34100.5 AC#5). Each stands only while that provider's own settings
+    are the ones it was recorded under (``_provider_settings_scope``): saving its
     key, endpoint or any of its settings clears it, so a composer blocked on
     it is never a dead end, while an unrelated save -- the first reply's
     onboarding flag, the Library rail's state, another provider -- keeps it
@@ -3871,9 +3870,9 @@ class ConsoleSendOutcomes:
     ) -> None:
         """Record a failed send's HTTP status (only 401 and 404 are kept).
 
-        Any status is a definite answer from the provider, so it retires that
-        model's ``no_reply`` (TASK-34100.5 AC#5): the word would no longer
-        explain the last failure.
+        Any status ends that model's ``no_reply`` (TASK-34100.5 AC#5): a
+        later send failed another way, so 'no reply' no longer explains the
+        last failure.
         """
         outcome = (
             _SEND_OUTCOME_BY_STATUS.get(status_code) if type(status_code) is int else None

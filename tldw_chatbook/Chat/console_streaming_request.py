@@ -771,10 +771,13 @@ def chat_call_impl(
                 CONSOLE_SEND_OUTCOMES,
             )
 
-            CONSOLE_SEND_OUTCOMES.record_no_reply(
-                getattr(effective_resolution, "provider", None),
-                getattr(effective_resolution, "model", None),
-            )
+            try:
+                CONSOLE_SEND_OUTCOMES.record_no_reply(
+                    getattr(effective_resolution, "provider", None),
+                    getattr(effective_resolution, "model", None),
+                )
+            except Exception:  # noqa: BLE001 - bookkeeping never masks the stall
+                bridge.logger.debug("console_send_outcome_record_failed")
         # A stall is terminal for the turn (StreamStallError is non-transient,
         # so the run loop does not retry it). The threshold branch just marks
         # a provider that keeps stalling across turns in this session (AC#4).
