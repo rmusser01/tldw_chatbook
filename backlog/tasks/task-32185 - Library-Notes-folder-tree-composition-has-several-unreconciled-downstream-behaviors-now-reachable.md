@@ -3,10 +3,10 @@ id: TASK-32185
 title: >-
   Library Notes: folder-tree composition has several unreconciled downstream
   behaviors now reachable
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-09-09 18:16'
-updated_date: '2026-11-24 07:16'
+updated_date: '2026-12-02T08:21:32Z'
 labels:
   - library
   - notes
@@ -28,14 +28,15 @@ Reproduction: each named test fails at the specific assertion cited in its AC on
 <!-- AC:BEGIN -->
 - [x] #1 Filtering Database Notes to zero matches shows the #library-notes-empty state (test_library_shell.py::test_library_shell_notes_filtered_empty_keeps_clear_and_source_truth); typing a filter value and pressing Enter (with matches) shows #library-notes-filter-clear (test_library_notes_reader.py::test_database_notes_capability_inventory_and_modes)
 - [x] #2 Filtering narrows the rendered tree rows to matches only, excluding non-matching notes (test_library_shell.py::test_library_shell_filtered_delete_refreshes_list_without_ghost)
-- [ ] #3 Saving an in-canvas edit refreshes that note's displayed relative age in the tree (test_library_shell.py::test_library_shell_note_save_then_back_refreshes_list_title_and_age)
+- [x] #3 Saving an in-canvas edit refreshes that note's displayed relative age in the tree (test_library_shell.py::test_library_shell_note_save_then_back_refreshes_list_title_and_age)
 - [x] #4 Switching between Library notes and Folder files through the visible source strip or the two-step Escape preserves each workspace's editor, focus, scroll and browse state across compact and wide layouts, and resets only the transient work session.
 - [x] #5 Bulk/select mode's #library-note-bulk-status banner displays when expected (test_library_notes_reader.py::test_bulk_mode_keeps_last_note_as_labelled_read_only_preview)
 - [x] #6 Pressing Back while a note's detail/keywords load is still gated/pending discards the pending load and returns to list (screen._notes_state.view == "list", _library_note_session.snapshot is None) -- currently the view stays on "editor" with a live snapshot (test_library_shell.py::test_library_note_coordinator_pending_detail_keeps_back_action and ::test_library_note_coordinator_pending_load_keeps_back_and_discards_late_reply)
 - [x] #7 A pre-existing Database note emptied to blank content still saves through the real DB (test_library_shell.py::test_library_shell_pre_existing_note_emptied_out_still_saves_in_real_db passes)
 - [x] #8 A blank-title save round trip agrees with the row it came from (test_library_shell.py::test_library_shell_blank_title_save_round_trip_agrees_with_the_row passes)
 - [x] #9 Entering the Notes list focuses its first row and Up/Down move that focus (test_library_shell.py::test_library_notes_list_focuses_first_row_and_arrow_keys_move_it passes)
-- [ ] #10 Re-selecting the already-selected Notes rail row does not re-kick the folder tree's async reload and strand a row press issued right after it (double-click the rail row, then click a note -- nothing happens today; the tests worked around it by dropping their redundant browse-notes press)
+- [x] #10 Re-selecting the already-selected Notes rail row does not re-kick the folder tree's async reload and strand a row press issued right after it (double-click the rail row, then click a note -- nothing happens today; the tests worked around it by dropping their redundant browse-notes press)
+- [x] #11 The Console focus and held-run layout checks give the expected verdict with delayed focus delivery and streaming status layout, using the existing assertions and time limits.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -58,6 +59,26 @@ Review follow-up for AC #4: exercise settled source-control focus, the
 independent Items pane beside an open editor, and user input during a pending
 restore. Reuse the existing Notes focus and restore contracts. The ADR decision
 above applies.
+
+**AC #3 and #10 follow-up**
+
+ADR required: no
+ADR path: existing [ADR-293](../decisions/293-portable-database-note-session-coordinator.md), [ADR-086](../decisions/086-library-adaptive-reader-shell.md) and [ADR-296](../decisions/296-file-notes-disk-authority.md)
+Reason: The existing save receipt supplies the age, and the retained Notes reader owns the active list.
+
+1. Gate the Back refetch in the saved-age journey. Check the first visible age after a rename in browse and a body save in an active filter. Follow TASK-32503 for the save timestamp and restore the regression to the dev push shard.
+2. Settle a real Notes Navigator, reselect Notes from the rail and open the same visible note while any unexpected replacement page is held. Keep the active list available to the next click. Verify compact entry, editor exit and Folder Files still follow their existing transitions.
+3. Run the affected Notes tests and task, architecture and CI-selection guards. Record the evidence against both open criteria.
+
+**Hosted Console verification for PR #3849**
+
+ADR required: no
+ADR path: N/A
+Reason: The change only corrects readiness in two existing tests.
+
+1. Wait for the requested focus target and widget focus events before comparing targeted and full styles.
+2. On the held reply, observe the initial streaming status layout within the original setup deadline. Keep the same six-poll measurement and layout ownership assertion.
+3. Repeat the controlled failures against the proposed waits, verify that real regressions still fail the assertions, and run both affected modules.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -213,4 +234,20 @@ readiness deadline and round-trip assertions.
 The required smoke run on `7d79908e03` also caught the census floor still
 at 2,988 after the ten source-return cases were added. The floor is now
 the measured 2,998 entries, so removing an older entry fails the guard.
+
+**AC #3 and #10 follow-up.** TASK-32503 updates the saved timestamp in cached filtered placements before the Back refetch finishes. The ordinary browse projection already passed the held-refetch check. Reselecting an already visible Database Notes Navigator now preserves the mounted list. Holding the real placement read reproduced the old path removing the clicked note's row. The same pointer sequence opens the intended note with the fix. Compact entry, editor and Create exits, and both Notes authorities passed their existing mounted checks.
+
+Verification on dev `702260c9c3` plus the follow-up passed 25 mounted cases, a fresh 3-case regression repeat, and 249 Notes contracts and architecture checks. The unchanged SQLite fixture required the repository's bootstrap profile after its ordinary run refused the config source. Ruff's CI gate, affected format ranges, both file-size ratchets, and the existing dev-push shard selection passed. ADR-293, ADR-086 and ADR-296 govern the changes. The publication review and hosted checks are pending.
+
+**2026-12-01 rebase and review.** Rebasing onto `b6af34c6f1` preserved both repairs and both sides of the testing-lesson conflict. The initial rail guard read the Notes stage, which can disagree with the visible panes. The same guard removed a visible row after wide Escape and left Items hidden when reselecting Notes from the compact Library grip. The route now checks the retained shell's effective Items visibility. When Items is visible, selecting Notes keeps the existing rows and makes Notes the active stage. When Items is hidden, the existing pane entry path restores it.
+
+The two mounted journeys reproduced those failures on `296be838ec` and passed after the correction. The saved-age test now waits for the Back snapshot's focus handoff to finish before checking the age after the refetch. Existing ADR-086 and ADR-293 apply.
+
+**Hosted Console verification for PR #3849.** The focus check now waits for the requested Screen target and its widget focus state. The held-run check waits for the painted streaming status and its measured width within the existing five-second setup. The existing focus-style comparison, the six-poll ten-second measurement and all original layout assertions remain in place.
+
+The original tests on `dev` reproduced the hosted style mismatch and the three layout requests from a late streaming status. Both corrected tests passed the same probes. Withholding the draft restyle still failed the original focus assertion, and injecting a layout request during an unchanged poll still failed the original six-poll assertion. Both affected modules passed all 21 tests. The controlled runs identify a way each failure occurs.
+
+**PR #3849 verification.** The saved-age and Notes rail fixes completed the remaining acceptance criteria. The review correction covers both the wide reselect and the compact Library grip. The local Notes checks passed 30 mounted cases and 108 focused checks. The two Console readiness modules passed all 21 tests and retained both original regression assertions.
+
+The independently reviewed source commit `601c2d14bd` passed CI preflight, dev smoke and affected contracts, all 17 UI shards, the required aggregate, both lint gates, and Perf Guard on their first automatic attempts. [Required CI](https://github.com/rmusser01/tldw_chatbook/actions/runs/46832743235/job/143315810390) · [Lint](https://github.com/rmusser01/tldw_chatbook/actions/runs/46832743010) · [Perf Guard](https://github.com/rmusser01/tldw_chatbook/actions/runs/46832743045)
 <!-- SECTION:NOTES:END -->

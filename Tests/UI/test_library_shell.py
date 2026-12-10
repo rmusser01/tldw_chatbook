@@ -20993,17 +20993,16 @@ async def test_library_shell_note_save_survives_stable_delete_confirmation():
 
 
 class _TouchingNotesScopeService(StaticLibraryNotesScopeService):
-    """``save_note`` also bumps the stored ``last_modified``, mirroring the
-    real ChaChaNotes DB (whose save trigger refreshes it) -- so the
-    post-Back snapshot refetch below agrees with the screen's own
-    save-time in-memory patch instead of racing it."""
+    """Mirror the database's timestamp update on a successful save."""
+
+    def __init__(self, notes, *, report_modified_at: bool):
+        super().__init__(notes)
+        self.report_modified_at = report_modified_at
 
     async def save_note(self, **kwargs):
         result = await super().save_note(**kwargs)
         note_id = kwargs.get("note_id")
         if result and note_id:
-            from datetime import datetime, timezone
-
             stamp = datetime.now(timezone.utc).isoformat()
             self.notes = tuple(
                 {**note, "last_modified": stamp}
@@ -21012,25 +21011,24 @@ class _TouchingNotesScopeService(StaticLibraryNotesScopeService):
                 for note in self.notes
             )
             if isinstance(result, dict):
-                result = {**result, "last_modified": stamp}
+                result = dict(result)
+                if self.report_modified_at:
+                    result["last_modified"] = stamp
+                else:
+                    result.pop("last_modified", None)
         return result
 
 
 @pytest.mark.asyncio
-async def test_library_shell_note_save_then_back_refreshes_list_title_and_age():
-    """(task-184) After an in-canvas edit persists, returning to the list
-    (without leaving the Notes canvas) shows the saved title with a fresh
-    "now" relative age -- no app restart. Back also re-kicks the
-    local-source snapshot refetch so the DB's own truth confirms the
-    in-memory patch.
-
-    The ordering half ("...and_order": the edited note jumping to row 0
-    under Newest) went out of reach with task-32128 -- the folder tree
-    orders rows by the repository's title order, not by recency -- so the
-    name lost it too (task-32175, review round 1, finding 7)."""
+@pytest.mark.parametrize("filtered", [False, True], ids=["browse", "filtered"])
+async def test_library_shell_note_save_then_back_refreshes_list_title_and_age(
+    filtered, monkeypatch
+):
+    """Back shows the save in the current tree before the snapshot returns."""
     app = _build_test_app()
     _seed_conversations(app, _two_conversations(), notes=_two_notes())
-    app.notes_scope_service = _TouchingNotesScopeService(_two_notes())
+    service = _TouchingNotesScopeService(_two_notes(), report_modified_at=not filtered)
+    app.notes_scope_service = service
     host = LibraryHarness(app)
 
     try:
@@ -21042,29 +21040,55 @@ async def test_library_shell_note_save_then_back_refreshes_list_title_and_age():
             # folder tree orders rows by title (task-32128), not the flat
             # list's Newest-first order this test used to lean on to find it
             # at row 1 (task-32175).
-            screen.query_one("#library-row-browse-notes").press()
+            await _task10_open_notes_navigator(screen, pilot)
             await _wait_for_condition(
                 pilot,
                 lambda: len(screen.query(".library-notes-row")) >= 2,
                 message="Both note rows never mounted.",
             )
+            if filtered:
+                assert await pilot.click("#library-notes-filter")
+                await pilot.press(*"reading")
+                await pilot.press("enter")
+                await _wait_for_condition(
+                    pilot,
+                    lambda: (
+                        {
+                            row.note_id
+                            for row in screen.query(".library-notes-row").results(
+                                Button
+                            )
+                        }
+                        == {"n-2"}
+                    ),
+                    message=lambda: (
+                        "The filtered tree did not show the matching note. "
+                        f"Filter: {screen._notes_state.filter!r}."
+                    ),
+                )
             row = next(
                 candidate
                 for candidate in screen.query(".library-notes-row").results(Button)
                 if candidate.note_id == "n-2"
             )
-            # task-32137 unified the row label onto one "title · age" line
-            # (age used to sit on its own second line) -- strip the tree's
-            # indent and split on the join separator (task-32175).
-            assert str(row.label).strip().split(" · ")[0] == "Reading list"
+            label_parts = str(row.label).strip().split(" · ")
+            assert label_parts[0] == "Reading list"
+            assert label_parts[-1] != "now"
             row.press()
-            await _wait_for_selector(screen, pilot, "#library-note-title")
-            await pilot.pause()
-            await pilot.pause()
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._notes_state.editor_armed,
+                message="The selected note editor did not arm.",
+            )
 
-            screen.query_one(
-                "#library-note-title", Input
-            ).value = "Reading list (edited)"
+            expected_title = "Reading list" if filtered else "Reading list (edited)"
+            expected_label = (
+                [expected_title, "Unfiled", "now"]
+                if filtered
+                else [expected_title, "now"]
+            )
+            if not filtered:
+                screen.query_one("#library-note-title", Input).value = expected_title
             screen.query_one("#library-note-body", TextArea).text = "bravo, edited"
             await pilot.pause()
             screen.query_one("#library-note-save").press()
@@ -21074,10 +21098,9 @@ async def test_library_shell_note_save_then_back_refreshes_list_title_and_age():
                 await pilot.pause(0.02)
             else:
                 raise AssertionError("Save never completed.")
-
-            list_calls_before = len(app.notes_scope_service.calls)
-            _press_note_back(screen)
-            await _wait_for_selector(screen, pilot, ".library-notes-row")
+            assert service.save_calls[-1]["note_id"] == "n-2"
+            assert service.save_calls[-1]["content"] == "bravo, edited"
+            await _wait_for_selector(screen, pilot, "#library-note-back")
 
             def _edited_row_label() -> str:
                 edited = next(
@@ -21087,22 +21110,38 @@ async def test_library_shell_note_save_then_back_refreshes_list_title_and_age():
                 )
                 return str(edited.label)
 
-            first_label = _edited_row_label().strip()
-            assert first_label.split(" · ") == ["Reading list (edited)", "now"]
+            refetch_started = asyncio.Event()
+            allow_refetch = asyncio.Event()
+            list_source_snapshot = screen._list_local_source_snapshot
 
-            # Back re-kicked the authoritative snapshot refetch.
-            for _ in range(150):
-                if len(app.notes_scope_service.calls) > list_calls_before:
-                    break
-                await pilot.pause(0.02)
-            else:
-                raise AssertionError("Back never re-fetched the notes snapshot.")
+            async def hold_refetch():
+                refetch_started.set()
+                await allow_refetch.wait()
+                return await list_source_snapshot()
 
-            # And the refetched truth keeps the same row state (no revert).
-            await pilot.pause()
-            await pilot.pause()
-            first_label = _edited_row_label().strip()
-            assert first_label.split(" · ")[0] == "Reading list (edited)"
+            monkeypatch.setattr(screen, "_list_local_source_snapshot", hold_refetch)
+            list_calls_before = len(service.calls)
+            try:
+                _press_note_back(screen)
+                await _wait_for_condition(
+                    pilot,
+                    refetch_started.is_set,
+                    message="Back never started the notes snapshot refetch.",
+                )
+                assert screen._notes_state.pending_focus_waits_for_snapshot
+                assert _edited_row_label().strip().split(" · ") == expected_label
+            finally:
+                allow_refetch.set()
+
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    len(service.calls) > list_calls_before
+                    and not screen._notes_state.pending_focus_waits_for_snapshot
+                ),
+                message="The refetched notes snapshot did not settle.",
+            )
+            assert _edited_row_label().strip().split(" · ") == expected_label
     finally:
         await app._shutdown_notes_sync_runtime()
 
@@ -29317,6 +29356,112 @@ async def test_library_notes_list_focuses_first_row_and_arrow_keys_move_it():
         await pilot.press("down")
         assert second_row.has_focus
         assert not first_row.has_focus
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "return_to_rail", [False, True], ids=["visible", "after-escape"]
+)
+async def test_library_notes_reselect_does_not_drop_the_next_note_click(
+    monkeypatch, return_to_rail
+):
+    app = _build_test_app()
+    _seed_conversations(app, _two_conversations(), notes=_two_notes())
+    host = LibraryHarness(app)
+
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _task10_open_notes_navigator(screen, pilot)
+        await _wait_for_condition(
+            pilot,
+            lambda: len(screen.query(".library-notes-row")) == 2,
+            message="Both Notes placements did not load.",
+        )
+        if return_to_rail:
+            assert await pilot.click("#library-notes-filter")
+            await pilot.press("escape")
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._notes_state.stage == "rail",
+                message="Escape did not return to the Library rail.",
+            )
+            assert screen.query_one(".library-notes-route").items.display
+        rail_row = screen.query_one("#library-row-browse-notes", Button)
+        await _wait_for_condition(
+            pilot,
+            lambda: not rail_row.has_class("-active"),
+            message="The first Notes activation did not settle.",
+        )
+        note_row = next(
+            row
+            for row in screen.query(".library-notes-row").results(Button)
+            if row.note_id == "n-2"
+        )
+        service = app.notes_scope_service
+        page_note_placements = service.page_note_placements
+        allow_page = asyncio.Event()
+
+        async def hold_replacement_page(**kwargs):
+            await allow_page.wait()
+            return await page_note_placements(**kwargs)
+
+        monkeypatch.setattr(service, "page_note_placements", hold_replacement_page)
+        try:
+            assert await pilot.click("#library-row-browse-notes")
+            assert note_row in screen.query(".library-notes-row"), (
+                "Reselecting Notes removed the visible placement before the next click."
+            )
+            assert await pilot.click(f"#{note_row.id}")
+            await _wait_for_condition(
+                pilot,
+                lambda: screen._notes_state.editor_armed,
+                message="The next note click did not open the editor.",
+            )
+            assert screen._notes_state.selected_note_id == "n-2"
+            assert screen.query_one("#library-note-body", TextArea).text == "bravo"
+        finally:
+            allow_page.set()
+
+
+@pytest.mark.asyncio
+async def test_library_notes_reselect_reopens_hidden_compact_items():
+    app = _build_test_app()
+    _seed_conversations(app, _two_conversations(), notes=_two_notes())
+    host = LibraryProductionCSSHarness(app)
+
+    async with host.run_test(size=(100, 48)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _task10_open_notes_navigator(screen, pilot)
+        reader = screen.query_one(".library-notes-route")
+        assert reader.items.display
+        assert await pilot.click(reader.library_grip)
+        await _wait_for_condition(
+            pilot,
+            lambda: reader.library.display and not reader.items.display,
+            message="Opening the Library rail did not hide compact Items.",
+        )
+        await pilot.pause()
+        assert reader.library.display and not reader.items.display
+
+        assert await pilot.click("#library-row-browse-notes")
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                reader.items.display
+                and screen.query_one("#library-notes-filter").is_on_screen
+            ),
+            message="Reselecting Notes did not reveal the compact Navigator.",
+        )
+        row = await _wait_for_note_row(screen, pilot, "n-2")
+        assert await pilot.click(row)
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._notes_state.editor_armed,
+            message="The reopened compact Navigator did not open the clicked note.",
+        )
+        assert screen._notes_state.selected_note_id == "n-2"
 
 
 @pytest.mark.asyncio
