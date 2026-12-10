@@ -996,12 +996,16 @@ def _owner_items(source, selected, root, config, context, owners, normal, cancel
             ):
                 raise ValueError("detached_optional_layout_unsupported")
             original.add(path)
-    tts_lock = Path(str(sqlite_paths["tts.profile_store"]) + ".lock")
-    if tts_lock.exists():
-        with _regular(tts_lock) as stream:
-            if stream.read(1):
-                raise ValueError("detached_selector_lock_invalid")
-        original.add(tts_lock)
+    for lock in (
+        Path(str(sqlite_paths["tts.profile_store"]) + ".lock"),
+        # TASK-45610: the empty portalocker file audio history edits hold.
+        root / "tldw_chatbook_audio_history.json.lock",
+    ):
+        if lock.exists():
+            with _regular(lock) as stream:
+                if stream.read(1):
+                    raise ValueError("detached_selector_lock_invalid")
+            original.add(lock)
     if any(item.status == "included" and item.path in normalized for item in items):
         # Raw ownership cannot adopt an original SQLite source through a second
         # filename role. Only the installed shared DB cohorts above may alias.
@@ -1123,6 +1127,7 @@ def _declared_layout(source, selected, root, config, observation=None):
             "config.toml.lock",
             "hook_permissions.json",
             "hook_permissions.json.lock",
+            "tldw_chatbook_audio_history.json.lock",
             "scheduler_heartbeat.json",
             "faulthandler.log",
             "tldw_cli_app.log",

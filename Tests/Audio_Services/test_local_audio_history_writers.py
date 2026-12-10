@@ -105,3 +105,38 @@ async def test_failed_publication_keeps_previous_file_and_allows_same_owner_retr
     assert [
         r["text_preview"] for r in (await owner(path).list_tts_history())["items"]
     ] == ["retried", "persisted"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("damage", ["none", "bytes", "mode", "link"])
+async def test_backup_excludes_only_the_lock_these_edits_leave(tmp_path, damage):
+    """TASK-45610: capture skips this writer's own lock; a lookalike still blocks."""
+    from tldw_chatbook.Backup_Recovery.config_adapter import recovery_adapters
+    from tldw_chatbook.Backup_Recovery.models import (
+        DISCOVERY_CONTEXT_KEY,
+        DiscoveryContext,
+    )
+
+    path = tmp_path / "Ada" / "tldw_chatbook_audio_history.json"
+    await owner(path).create_audio_speech({"input": "kept"})
+    lock = path.with_name(path.name + ".lock")
+    if damage == "bytes":
+        lock.write_bytes(b"not a lock")
+    elif damage == "mode":
+        lock.chmod(0o644)
+    elif damage == "link":
+        lock.unlink()
+        lock.symlink_to(path)
+    selector = tmp_path / "config.toml"
+    selector.write_text("")
+    config = {
+        "paths": {"data_dir": str(tmp_path)},
+        "general": {"users_name": "Ada"},
+        DISCOVERY_CONTEXT_KEY: DiscoveryContext(selector, "p"),
+    }
+    adapter = next(a for a in recovery_adapters() if a.owner_id == "audio.history")
+    status = {item.path: item.status for item in adapter.discover(config)}
+    assert status[path] == "included"
+    assert status[lock] == (
+        "intentionally_excluded" if damage == "none" else "unsupported"
+    )

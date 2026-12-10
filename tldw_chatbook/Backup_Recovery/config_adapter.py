@@ -595,36 +595,56 @@ class _InstanceLock(_Definition):
         )
 
 
+def _empty_private_lock(item):
+    """Exclude only an exact empty private lock; anything else at its name blocks."""
+    import stat
+
+    from tldw_chatbook.Utils.platform_files import os
+
+    from .bootstrap import pinned_directory
+
+    if item.status == "unused":
+        return replace(item, status="intentionally_excluded")
+    if item.status != "included":
+        return item
+    try:
+        with pinned_directory(item.path.parent) as parent:
+            info = os.stat(item.path.name, dir_fd=parent, follow_symlinks=False)
+            valid = (
+                stat.S_ISREG(info.st_mode)
+                and info.st_uid == os.geteuid()
+                and stat.S_IMODE(info.st_mode) == 0o600
+                and info.st_nlink == 1
+                and info.st_size == 0
+            )
+        return replace(
+            item, status="intentionally_excluded" if valid else "unsupported"
+        )
+    except (OSError, ValueError, RuntimeError):
+        return replace(item, status="unavailable")
+
+
 class _ConfigLock(_RawDeclaration):
     def discover(self, config):
         """Exclude only the exact empty private lock created by config writes."""
-        import stat
-
-        from tldw_chatbook.Utils.platform_files import os
-
-        from .bootstrap import pinned_directory
-
         selected = discovery_context(config).config_path
-        item = self._item(config, selected.with_name(selected.name + ".lock"))
-        if item.status == "unused":
-            return (replace(item, status="intentionally_excluded"),)
-        if item.status != "included":
-            return (item,)
-        try:
-            with pinned_directory(item.path.parent) as parent:
-                info = os.stat(item.path.name, dir_fd=parent, follow_symlinks=False)
-                valid = (
-                    stat.S_ISREG(info.st_mode)
-                    and info.st_uid == os.geteuid()
-                    and stat.S_IMODE(info.st_mode) == 0o600
-                    and info.st_nlink == 1
-                    and info.st_size == 0
-                )
-            return (
-                replace(item, status="intentionally_excluded" if valid else "unsupported"),
-            )
-        except (OSError, ValueError, RuntimeError):
-            return (replace(item, status="unavailable"),)
+        return (
+            _empty_private_lock(
+                self._item(config, selected.with_name(selected.name + ".lock"))
+            ),
+        )
+
+
+class _AudioHistory(_Definition):
+    def discover(self, config):
+        """The history file, plus the empty private lock its edits hold.
+
+        TASK-45610: LocalAudioServicesService._edit_history serializes edits
+        across app processes with a portalocker file beside the history (#4000).
+        """
+        path = self._definition_path(config)
+        lock = self._item(config, path.with_name(path.name + ".lock"), "lock")
+        return super().discover(config) + (_empty_private_lock(lock),)
 
 
 class _ChatbookScratch(_Definition):
@@ -1136,7 +1156,7 @@ def recovery_adapters() -> tuple[OwnerAdapter, ...]:
             leaf="tldw_chatbook_chat_grammars.json",
         ),
         _Definition("feedback", leaf="tldw_chatbook_feedback.json"),
-        _Definition(
+        _AudioHistory(
             "audio.history",
             leaf="tldw_chatbook_audio_history.json",
         ),

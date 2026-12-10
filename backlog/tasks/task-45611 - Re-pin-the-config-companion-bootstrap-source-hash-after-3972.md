@@ -1,0 +1,24 @@
+---
+id: TASK-45611
+title: Re-pin the config companion bootstrap source hash after #3972
+status: In Progress
+created_date: 2026-12-10 01:09
+labels:
+- backup-recovery
+- nightly
+- tests
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Tests/Backup_Recovery/test_config_companion_missing_record_evidence.py pins the sha256 of Backup_Recovery/bootstrap.py before it trusts the body of bootstrap._records. #3972 (c99e271b77) moved startup_permission's record checks into a new _startup_permission_from_records in that file without re-pinning, so all six tests in the file failed in the 12-09 nightly (run 48270950218) and locally on dev bc2e80aa78.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 The pin matches the current bootstrap.py only after the test's code-object comparison confirms _records itself is unchanged
+- [ ] #2 The pin comment records why it moved
+- [ ] #3 All six tests in the file pass on dev
+<!-- AC:END -->

@@ -250,7 +250,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Audio/recording_service.py | AudioRecordingService._pyaudio_recording_loop | open | 1 | process_artifact | process |
 | tldw_chatbook/Audio/recording_service.py | AudioRecordingService._save_audio_file | open | 1 | process_artifact | process |
 | tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py | LocalAudioServicesService._edit_history | mkdir | 1 | unsupported | files |
-| tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py | LocalAudioServicesService._edit_history | open | 1 | unsupported | files |
+| tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py | LocalAudioServicesService._edit_history | open | 1 | process_artifact | audio.history; exact empty private portalocker lock, excluded (TASK-45610) |
 | tldw_chatbook/Audio_Services_Interop/local_audio_services_service.py | LocalAudioServicesService._persist_history | atomic_write_text | 1 | unsupported | files |
 | tldw_chatbook/Backup_Recovery/chat_source_participants.py | sidecar_descriptor | open | 2 | generic_boundary | concrete chat source lifetime; runtime/capture validation pending |
 | tldw_chatbook/Backup_Recovery/chat_source_participants.py | write_text | write | 1 | generic_boundary | concrete chat source lifetime; runtime/capture validation pending |
@@ -1406,7 +1406,7 @@ release startup holds. A read-only/copy ID grants no ordinary-writer bypass.
 | personas | data/tldw_chatbook_personas.json | `app._wire_character_persona_services`, `build_persona_service` and whole cached/core operations; exact source participant installed, runtime/capture validation pending. |
 | chat.dictionary_history | data/tldw_chatbook_chat_dictionary_history.json | `build_dictionary_service`, whole core/history operations and concrete local scope jobs; exact source participant installed, runtime/capture validation pending. |
 | chat.rag_context | data/tldw_chatbook_chat_rag_context.json | `ChatConversationService` compatibility writer/readers and actual bound citation migration companion; source participants installed, runtime/capture validation pending. |
-| chat.grammars; feedback; audio.history | data/tldw_chatbook_chat_grammars.json; tldw_chatbook_feedback.json; tldw_chatbook_audio_history.json | `LocalChatGrammarsService._persist`, `LocalFeedbackService._persist`, `LocalAudioServicesService._persist_history`; participant pending. |
+| chat.grammars; feedback; audio.history | data/tldw_chatbook_chat_grammars.json; tldw_chatbook_feedback.json; tldw_chatbook_audio_history.json, with its exact empty private `.lock` excluded | `LocalChatGrammarsService._persist`, `LocalFeedbackService._persist`, `LocalAudioServicesService._persist_history`; participant pending. |
 | chat.dictionaries | data/chat_dicts, including all retained files and empty topology | `config.load_settings` and exact `Chat_Dictionary_Lib` parser/import/export/listing operations; actual core `chat_dictionaries.file_path` remains a required group when present. Source participants installed, runtime/capture validation pending; caller files never widen this root. |
 | chunking.templates | data/chunking_templates | `ChunkingTemplateManager._get_user_templates_dir`, `ChunkingTemplateManager.save_template`; participant pending. |
 | notes.templates | config-parent/note_templates.json | `Notes.template_store` effective config selector and shared RMW; actual CLI and `_import_template_files` worker use phase8 source lifetime; runtime composition pending. |
