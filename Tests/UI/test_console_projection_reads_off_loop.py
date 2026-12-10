@@ -789,6 +789,79 @@ def test_a_stopping_poll_hands_a_request_it_was_left_to_the_running_sync():
     )
 
 
+@pytest.mark.parametrize(
+    ("poll_running", "shutting_down"),
+    [(False, False), (True, False), (False, True), (True, True)],
+    ids=["idle", "run-poll", "shutdown-idle", "shutdown-poll"],
+)
+@pytest.mark.asyncio
+async def test_tool_cost_load_publishes_without_rendering_inline(
+    poll_running, shutting_down, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Console_Modules import context_spend
+
+    loop = asyncio.get_running_loop()
+    completions = []
+
+    def submit(_executor, _work):
+        completion = loop.create_future()
+        completions.append(completion)
+        return completion
+
+    monkeypatch.setattr(loop, "run_in_executor", submit)
+    shutdown_task = None
+    if shutting_down:
+        shutdown_task = loop.create_task(asyncio.sleep(0))
+        await shutdown_task
+    queued, rendered, inline = [], [], []
+
+    async def render_from_current_state():
+        rendered.append(controller._console_tool_costs_disk)
+
+    screen = SimpleNamespace(
+        is_mounted=True,
+        app_instance=SimpleNamespace(_console_runtime_shutdown_task=shutdown_task),
+        _console_transcript_sync_timer=object() if poll_running else None,
+        _sync_console_control_bar=lambda: inline.append("controls"),
+        _sync_native_console_chat_ui=render_from_current_state,
+        run_worker=lambda render, **_kwargs: queued.append(render),
+    )
+    controller = context_spend.ConsoleContextSpendController.__new__(
+        context_spend.ConsoleContextSpendController
+    )
+    controller._screen = screen
+    controller._console_tool_costs_busy = False
+    controller._console_tool_costs_dirty = False
+    controller._console_tool_costs_disk = None
+    controller._console_tool_costs_pending = {"saved": 42}
+    controller._refresh_settings_summary = lambda: inline.append("summary")
+
+    controller._console_tool_costs_io("load")
+    completions[0].set_result({"saved": 7})
+    await asyncio.sleep(0)
+
+    assert controller._console_tool_costs_disk == {"saved": 42}
+    assert not controller._console_tool_costs_pending
+    assert len(completions) == 2, "the newer cost still needs to be saved"
+    completions[1].set_result(None)
+    await asyncio.sleep(0)
+    assert not controller._console_tool_costs_busy
+    assert inline == [], "the load callback rendered before the checked projection"
+    if shutting_down:
+        assert not queued
+        assert config_sync._cadence(screen).published == 0
+    elif poll_running:
+        assert not queued
+        cadence = config_sync._cadence(screen)
+        assert cadence.published == 1 and cadence.owed
+    else:
+        assert len(queued) == 1
+        await queued[0]()
+        assert rendered == [{"saved": 42}]
+
+
 def test_the_core_state_push_never_waits_for_or_rebuilds_config(monkeypatch):
     """TASK-36511: the full sync's core-state push only reads warm config it holds.
 

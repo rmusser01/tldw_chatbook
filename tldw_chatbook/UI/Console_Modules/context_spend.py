@@ -912,12 +912,14 @@ class ConsoleContextSpendController:
                 self._console_tool_costs_pending.clear()
                 self._console_tool_costs_disk = loaded
                 if getattr(self._screen, "is_mounted", False):
-                    with contextlib.suppress(Exception):
-                        self._refresh_settings_summary()
-                    sync_bar = getattr(self._screen, "_sync_console_control_bar", None)
-                    if callable(sync_bar):
+                    from ..Screens.chat_screen import _console_screen_is_torn_down
+                    from .config_sync import publish_console_presentation
+
+                    if not _console_screen_is_torn_down(self._screen):
                         with contextlib.suppress(Exception):
-                            sync_bar()
+                            publish_console_presentation(
+                                self._screen, "console-context-publication"
+                            )
             if self._console_tool_costs_dirty:
                 self._console_tool_costs_dirty = False
                 self._console_tool_costs_io("save")
