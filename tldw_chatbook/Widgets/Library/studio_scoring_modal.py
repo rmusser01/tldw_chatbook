@@ -138,7 +138,10 @@ class StudioScoringDialog(StudioDialog):
                 self.feedback("Could not load project cases.")
             return
         if self.active():
-            self.query_one("#cases", SelectionList).add_options(
+            cases = self.query_one_optional("#cases", SelectionList)
+            if cases is None:
+                return
+            cases.add_options(
                 [
                     (
                         f"#{r['id']} · {r.get('name') or r.get('description') or 'Case'}",
@@ -169,15 +172,22 @@ class StudioScoringDialog(StudioDialog):
             current = self.optimization_id
             if current is not None and all(value != current for _, value in options):
                 options.insert(0, (f"#{current} · Bootstrap", current))
-            reports = self.query_one("#saved-reports", Select)
+            reports = self.query_one_optional("#saved-reports", Select)
+            if reports is None:
+                return
             reports.set_options(options)
             if current is not None:
                 reports.value = current
 
     def request(self) -> dict | None:
-        ids = self.query_one("#cases", SelectionList).selected
-        model = self.query_one("#score-model", Input).value.strip()
-        provider = self.query_one("#score-provider", Input).value.strip()
+        cases = self.query_one_optional("#cases", SelectionList)
+        model_input = self.query_one_optional("#score-model", Input)
+        provider_input = self.query_one_optional("#score-provider", Input)
+        if cases is None or model_input is None or provider_input is None:
+            return None
+        ids = cases.selected
+        model = model_input.value.strip()
+        provider = provider_input.value.strip()
         if not ids or not model or not provider:
             return None
         return {
@@ -197,8 +207,8 @@ class StudioScoringDialog(StudioDialog):
         self.generation += 1
         self.preview_request = None
         self.launch_key = None
-        self.query_one("#launch", Button).disabled = True
-        self.query_one("#split", Static).update("")
+        self.query("#launch").set(disabled=True)
+        self.update_text("#split", "")
 
     @on(Button.Pressed, "#preview")
     def preview(self) -> None:
@@ -223,7 +233,7 @@ class StudioScoringDialog(StudioDialog):
                 self.feedback("Preview unavailable. Check server support and access.")
             return
         if self.active(generation) and request == self.request():
-            self.query_one("#split", Static).update(text)
+            self.update_text("#split", text)
             self.feedback("")
             if (
                 preview["ready"]
@@ -232,7 +242,7 @@ class StudioScoringDialog(StudioDialog):
             ):
                 self.preview_request = {**request, "preview_digest": preview["digest"]}
                 self.launch_key = str(uuid4())
-                self.query_one("#launch", Button).disabled = False
+                self.query("#launch").set(disabled=False)
 
     @on(Button.Pressed, "#launch")
     async def launch(self) -> None:
@@ -283,7 +293,7 @@ class StudioScoringDialog(StudioDialog):
             self.feedback(
                 f"Optimization #{opt_id}" + (f" · job {job_id}" if job_id else "")
             )
-            self.query_one("#refresh-report", Button).disabled = False
+            self.query("#refresh-report").set(disabled=False)
             self.refresh_report()
             self.run_worker(self.load_reports())
 
@@ -306,9 +316,11 @@ class StudioScoringDialog(StudioDialog):
     @on(Button.Pressed, "#refresh-report")
     def refresh_report(self) -> None:
         if self.optimization_id and self.active():
-            self.query_one("#pair-run", Select).set_options([])
-            self.query_one("#pair-output", Static).update("")
-            self.query_one("#report", Static).update("Loading report…")
+            picker = self.query_one_optional("#pair-run", Select)
+            if picker is not None:
+                picker.set_options([])
+            self.update_text("#pair-output", "")
+            self.update_text("#report", "Loading report…")
             self.run_worker(
                 self.fetch_report(self.optimization_id), group="report", exclusive=True
             )
@@ -320,17 +332,17 @@ class StudioScoringDialog(StudioDialog):
         except Exception:
             text, runs = "Could not load the authorized comparison report.", []
         if self.active() and opt_id == self.optimization_id:
-            self.query_one("#report", Static).update(text)
-            self.query_one("#pair-run", Select).set_options(runs)
+            self.update_text("#report", text)
+            picker = self.query_one_optional("#pair-run", Select)
+            if picker is not None:
+                picker.set_options(runs)
 
     @on(Select.Changed, "#pair-run")
     async def open_run(self, event: Select.Changed) -> None:
         run_id = self.selection("pair-run")
         if event.value != event.select.value or not self.active():
             return
-        self.query_one("#pair-output", Static).update(
-            "" if run_id is None else "Loading run…"
-        )
+        self.update_text("#pair-output", "" if run_id is None else "Loading run…")
         if run_id is None:
             return
         try:
@@ -338,4 +350,4 @@ class StudioScoringDialog(StudioDialog):
         except Exception:
             detail = "Could not open this saved run."
         if self.active() and run_id == self.selection("pair-run"):
-            self.query_one("#pair-output", Static).update(detail)
+            self.update_text("#pair-output", detail)

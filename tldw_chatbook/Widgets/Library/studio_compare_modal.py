@@ -71,11 +71,18 @@ class StudioDialog(ModalScreen):
     def close_button(self) -> None:
         self.action_close()
 
+    def update_text(self, selector: str, message: str) -> None:
+        """Render a response only while its destination is present."""
+        target = self.query_one_optional(selector, Static)
+        if target is not None:
+            target.update(message)
+
     def feedback(self, message: str) -> None:
-        self.query_one("#feedback", Static).update(message)
+        self.update_text("#feedback", message)
 
     def selection(self, name: str) -> int | None:
-        value = self.query_one(f"#{name}", Select).value
+        picker = self.query_one_optional(f"#{name}", Select)
+        value = picker.value if picker is not None else None
         return value if type(value) is int else None
 
     def read_json(self, name: str) -> dict:
@@ -186,7 +193,9 @@ class StudioCompareModal(StudioDialog):
             return
         if not self.active(generation):
             return
-        select = self.query_one(f"#{picker}", Select)
+        select = self.query_one_optional(f"#{picker}", Select)
+        if select is None:
+            return
         if picker == "project":
             select.set_options([(f"{r['name']} · #{r['id']}", r["id"]) for r in rows])
             if not rows:
@@ -200,7 +209,7 @@ class StudioCompareModal(StudioDialog):
         candidate = self.selection("candidate")
         self.versions = {r["id"]: r for r in rows}
         self.supports_save = metadata.get("reviewed_case_capture_v1") is True
-        self.query_one("#family-cases", Button).disabled = not self.supports_save
+        self.query("#family-cases").set(disabled=not self.supports_save)
         options = [
             (self.version_label(r), r["id"]) for r in rows if r["id"] != candidate
         ]
@@ -315,15 +324,16 @@ class StudioCompareModal(StudioDialog):
                 raise ValueError("Empty response")
         except Exception:
             if self.active(generation):
-                self.query_one(f"#{side}-output", Static).update(
-                    f"{label}\nNo answer available. Retry this version."
+                self.update_text(
+                    f"#{side}-output",
+                    f"{label}\nNo answer available. Retry this version.",
                 )
-                self.query_one(f"#retry-{side}", Button).disabled = False
+                self.query(f"#retry-{side}").set(disabled=False)
             return
         if self.active(generation):
             self.answers[side] = answer
-            self.query_one(f"#{side}-output", Static).update(f"{label}\n{answer}")
-            self.query_one(f"#save-{side}", Button).disabled = not self.supports_save
+            self.update_text(f"#{side}-output", f"{label}\n{answer}")
+            self.query(f"#save-{side}").set(disabled=not self.supports_save)
 
     @on(Button.Pressed, "#retry-baseline")
     @on(Button.Pressed, "#retry-candidate")
