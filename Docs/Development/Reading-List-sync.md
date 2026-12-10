@@ -46,11 +46,15 @@ On first link, Chatbook scans local capture IDs, pushes frozen writes and scans 
 
 A retired home item has `record: null`. Its identity cannot be recreated by an enrolled device. A local or home hard deletion does not erase the other copy. Cross-device permanent deletion for Reading List needs its own explicit confirmation and recovery ledger. The Notes permanent-deletion decision applies to Notes.
 
-## Richer Collections contract
+## Sharing annotations, links, searches and kept copies
 
-The following records specify the next interoperable projection. The v1 bookmark endpoint accepts only the eleven bookmark fields above. Children carry a stable identity, their own revision, and a parent or target reference in the same personal dataset. Pushing or receiving a bookmark preserves richer fields already in that product. Chatbook reports local counts for highlights, linked Notes, saved searches, explicitly kept offline copies, Media associations, captures with readable content, legacy collections and memberships. The home reports unrepresentable bookmark rows, saved searches, highlights and note links visible to the scan.
+After enabling bookmarks, choose **Settings → Overview → Reading List content…** on each device. Confirm **Enable Reading List content**, then open the control again and choose **Sync**. The first sync exchanges bookmarks before their children, so annotations and files can attach to the same article in both libraries. Repeat after making an edit or bringing a device back online. The bookmark control continues to exchange its original fields independently.
 
-| Content | Required behavior before enabling transfer |
+The home advertises `reading_content_v1`. A content selection binds to the same authenticated personal library, device and Collections epoch as its bookmark selection. Each annotation, link, search and kept copy has its own UUID, head and retry receipt. A lost response can replay the same mutation after restart. **Review Reading List changes…** displays both versions of independently edited entries and asks which version to keep. A bookmark with a matching canonical URL in two populated libraries needs an explicit choice before its annotations can share a parent. If either version changes during review, sync again to see the new versions.
+
+The content API lives at `/api/v1/sync/reading/content`. A conditional item write supplies `expected_head`, `mutation_id`, the enrollment scope and `record`. The scan returns envelopes with `id`, `head` and `record`. A value of `null` in the record fences a retired identity. An ordinary native removal keeps the other library's copy.
+
+| Content | Behavior on a selected device |
 | --- | --- |
 | Highlights and annotations | Preserve quote, nullable note, color where available, anchor strategy, offsets and detached/stale state. Keep an unsupported native anchor for review. A mismatch against changed text keeps the quote detached. |
 | Saved searches | Version the query language. Preserve name, string query, domain, status, favorite, tags, sorting and any additional predicates or ordering. Hold the definition intact if a peer cannot represent any clause. |
@@ -59,15 +63,17 @@ The following records specify the next interoperable projection. The v1 bookmark
 | Kept offline copies | Sync only a copy the user explicitly kept. Preserve its own identity, parent, media type, byte length and SHA-256. Stage bytes, verify size and digest, then install through the destination’s private offline store with its quota and lease. Display a pending descriptor until verification finishes. |
 | Readable content | Extraction text, byline, HTML, provenance and server archive processing state remain with their originating store in v1. Future explicitly shared snapshots must be durable inert data. A bookmark URL does not authorize a new fetch, script execution or file lookup. |
 
-Illustrative versioned child records below use aliases for object IDs. On the wire, references use mapped portable identities. The payload for the offline example is the three UTF-8 bytes `abc`.
+Chatbook uses the file kept with **Save Offline Copy**. The home uses the archive explicitly selected for the article. A manual archive or an explicit **always** archive policy can select that file. Earlier standalone archive outputs can be selected using the home's `POST /api/v1/reading/items/{id}/archive/select` action. The action verifies the original stored bytes and keeps the output ID and retention period. Past output versions remain available in Outputs. A later sync transfers the currently selected version.
+
+The following example payloads use aliases for mapped portable references. The enclosing item supplies the child's own ID and head. The offline payload contains the three UTF-8 bytes `abc`.
 
 ```json
 [
-  {"v":1,"kind":"highlight","id":"h1","bookmark":"b1","quote":"coastal","note":null,"color":"yellow","anchor":{"strategy":"exact_offset","start":12,"end":19},"state":"detached"},
-  {"v":1,"kind":"saved_search","id":"s1","name":"Unread maps","query":{"v":1,"text":"","status":"saved","favorite":true,"tags":["Maps"],"domain":"example.org","sort":"created_desc"}},
-  {"v":1,"kind":"note_link","id":"l1","bookmark":"b1","target":{"domain":"notes.note","object":"n1"},"created_at":"2026-12-10T09:00:00Z"},
-  {"v":1,"kind":"media_source","id":"m1","bookmark":"b1","target":{"domain":"media.item","object":"m2"}},
-  {"v":1,"kind":"kept_copy","id":"f1","bookmark":"b1","media_type":"text/plain","size":3,"digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
+  {"v":1,"kind":"highlight","bookmark":"b1","quote":"coastal","note":null,"color":"yellow","anchor":{"strategy":"exact_offset","start":12,"end":19},"state":"detached","created_at":"2026-12-10T09:00:00Z"},
+  {"v":1,"kind":"saved_search","name":"Unread maps","query":{"v":1,"text":"","status":"saved","favorite":true,"tags":["Maps"],"domain":"example.org","sort":"created_desc"},"created_at":"2026-12-10T09:00:00Z"},
+  {"v":1,"kind":"note_link","bookmark":"b1","target":{"domain":"notes.note","object":"n1"},"created_at":"2026-12-10T09:00:00Z"},
+  {"v":1,"kind":"media_source","bookmark":"b1","target":{"domain":"media.item","object":"m2"},"created_at":"2026-12-10T09:00:00Z"},
+  {"v":1,"kind":"kept_copy","bookmark":"b1","media_type":"text/plain","size":3,"digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
 ]
 ```
 
@@ -81,7 +87,7 @@ The qualification fixture includes a soft-deleted collection, absent Media and N
 
 The paired suite launches a disposable authenticated home over loopback and opens separate, file-backed Chatbook libraries. Set `TLDW_SYNC_SERVER_ROOT` and `TLDW_SYNC_SERVER_PYTHON` to the matching server checkout and interpreter, then run `python -m pytest Tests/Sync_Interop/test_reading_live_interop.py`. Its legacy export check can also run without a server. [Paired test](../../Tests/Sync_Interop/test_reading_live_interop.py)
 
-Continue the rich-record implementation in Chatbook TASK-45613 and tldw_server TASK-16152. [Chatbook delivery checklist](../../backlog/tasks/task-45613%20-%20Sync-Reading-List-annotations-links-and-kept-copies.md)
+Run `python -m pytest Tests/Sync_Interop/test_reading_content_live.py Tests/Sync_Interop/test_reading_media_link_live.py` with the same two environment variables for the richer content scenarios. They use the native Reading, Notes and Media endpoints and the Chatbook Settings worker. [Paired content tests](../../Tests/Sync_Interop/test_reading_content_live.py) · [Media reference qualification](../../Tests/Sync_Interop/test_reading_media_link_live.py) · [Delivery checklist](../../backlog/tasks/task-45613%20-%20Sync-Reading-List-annotations-links-and-kept-copies.md)
 
 The integrated branches bring forward the December 2 Notes, Chat and Media checkpoints (Chatbook `d94529278c`, server `91d086fceb`). Chatbook upgrades the installed ChaChaNotes catalog to 98 on native open and detached restore. The home upgrades native SQLite to 92 and PostgreSQL to 98. Both products identify which historical schema is installed before running its missing migrations. Rejected or interrupted upgrades leave the original database available for recovery. [Integration decision](../../backlog/decisions/376-converge-native-sync-schema-histories.md) · [Native upgrade fixtures](../../Tests/DB/test_chachanotes_history_convergence.py) · [Staged restore tests](../../Tests/Backup_Recovery/test_chachanotes_history_restore.py)
 

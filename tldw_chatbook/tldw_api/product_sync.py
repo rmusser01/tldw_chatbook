@@ -225,15 +225,20 @@ class ProductSyncAPI:
         self, attachment_id: str, *, dataset_id: str, offset: int, size: int
     ) -> bytes:
         """Read at most one verified manifest range from the selected home."""
-        from .client import _reject_unsafe_endpoint
-
-        endpoint = _reject_unsafe_endpoint(
-            f"/api/v1/sync/attachments/{quote(attachment_id, safe='')}"
-        )
+        endpoint = f"/api/v1/sync/attachments/{quote(attachment_id, safe='')}"
         if type(offset) is not int or offset < 0 or type(size) is not int or size <= 0:
             raise ValueError("Invalid attachment range")
-        client = await self._get_client()
         params = {"dataset_id": dataset_id, "offset": offset, "size": size}
+        return await self._read_sync_bytes(endpoint, params=params, size=size)
+
+    async def _read_sync_bytes(
+        self, endpoint: str, *, params: dict, size: int, check=None
+    ) -> bytes:
+        """Stream at most the authenticated owner's declared length."""
+        from .client import _reject_unsafe_endpoint
+
+        endpoint = _reject_unsafe_endpoint(endpoint)
+        client = await self._get_client()
         try:
             async with client.stream(
                 "GET", endpoint, params=params, headers={"Accept-Encoding": "identity"}
@@ -251,8 +256,10 @@ class ProductSyncAPI:
                     raise ValueError("The home encoded a raw attachment range")
                 data = bytearray()
                 async for block in response.aiter_bytes(
-                    chunk_size=min(64 * 1024, size)
+                    chunk_size=min(64 * 1024, max(1, size))
                 ):
+                    if check is not None:
+                        check()
                     if len(data) + len(block) > size:
                         raise ValueError(
                             "Attachment range exceeded its declared length"

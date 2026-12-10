@@ -12,6 +12,7 @@ from .reading_contract import (
     portable_id,
     read_item,
     read_page,
+    validate_bookmark,
 )
 
 
@@ -45,13 +46,31 @@ class ReadingTransport:
 
 
 async def exchange(
-    owner, transport, *, dataset_id: str, device_id: str, owner_epoch: str, check
+    owner,
+    transport,
+    *,
+    dataset_id: str,
+    device_id: str,
+    owner_epoch: str,
+    check,
+    content: bool = False,
+    review_bookmarks: bool = False,
 ):
-    """Replay frozen writes, then scan the complete home. SQLite receipts survive restarts."""
+    """Replay immutable writes, then scan the home, including conflicted rows for review."""
+    route, validate, fingerprint = ROUTE, validate_bookmark, bookmark_hash
+    if content:
+        from .reading_content_contract import (
+            ROUTE as content_route,
+            content_hash,
+            validate_content,
+        )
+
+        route, validate, fingerprint = content_route, validate_content, content_hash
     identity = {"dataset_id": dataset_id, "device_id": device_id}
     scope = {**identity, "owner_epoch": portable_id(owner_epoch)}
     result = ReadingResult()
     held_ids = set()
+    untransferred = {}
     after = ""
     while True:
         check()
@@ -75,20 +94,41 @@ async def exchange(
                     key: request[key]
                     for key in ("expected_head", "mutation_id", "record")
                 }
-                expected_hash = bookmark_hash(payload["record"])
+                expected_hash = fingerprint(payload["record"])
                 check()
                 reply = await transport.request(
-                    "PUT", f"{ROUTE}/items/{obj}", json={**scope, **payload}
+                    "PUT", f"{route}/items/{obj}", json={**scope, **payload}
                 )
                 check()
                 check_scope(reply, scope)
-                returned, head, record = read_item(reply)
+                returned, head, record = read_item(reply, validate=validate)
                 if (
                     returned != obj
                     or record is None
-                    or bookmark_hash(record) != expected_hash
+                    or fingerprint(record) != expected_hash
                 ):
-                    raise ValueError("Home did not acknowledge the staged bookmark")
+                    raise ValueError(
+                        "Home did not acknowledge the staged Reading List item"
+                    )
+                if content and record["kind"] == "kept_copy":
+                    from .reading_copies import ReadingCopyChanged, upload_kept_copy
+
+                    try:
+                        await upload_kept_copy(
+                            owner, transport.client, scope, obj, head, record, check
+                        )
+                    except ReadingBookmarkHold as hold:
+                        # The home retained this descriptor. Its echo must not turn
+                        # a retryable byte transfer into an independent-edit decision.
+                        untransferred[obj] = (head, expected_hash)
+                        held_ids.add(obj)
+                        if isinstance(hold, ReadingCopyChanged):
+                            # Metadata was accepted but the native store now owns a
+                            # verified replacement. Its next write is based on this
+                            # accepted head. This attempt does not count as sent.
+                            owner.acknowledge(request, head)
+                        raise
+                    check()
                 owner.acknowledge(request, head)
                 result.sent += 1
             except ReadingBookmarkHold as hold:
@@ -99,7 +139,7 @@ async def exchange(
                 # A changed or deselected home also revokes authority to continue.
                 check()
                 readiness = await transport.request(
-                    "GET", ROUTE + "/readiness", params=identity
+                    "GET", route + "/readiness", params=identity
                 )
                 check()
                 check_scope(readiness, scope)
@@ -115,10 +155,14 @@ async def exchange(
     while True:
         check()
         page = await transport.request(
-            "POST", ROUTE + "/scan", json={**identity, "after": cursor, "limit": 100}
+            "POST",
+            route + "/scan",
+            json={**(scope if content else identity), "after": cursor, "limit": 100},
         )
         check()
-        items, cursor, held = read_page(page, scope, after=cursor, limit=100)
+        items, cursor, held = read_page(
+            page, scope, after=cursor, limit=100, validate=validate
+        )
         if (
             cursor is not None
             and cursor in cursors
@@ -128,11 +172,30 @@ async def exchange(
         result.home_local_only += held
         for obj, head, record in items:
             scanned.add(obj)
-            if obj in held_ids and record is not None:
+            if (
+                obj in untransferred
+                and record is not None
+                and untransferred[obj] == (head, fingerprint(record))
+            ):
+                continue
+            if (
+                obj in held_ids
+                and record is not None
+                and not (content or review_bookmarks)
+            ):
                 continue
             check()
             try:
                 status = owner.apply(obj, head, record)
+                if content and status == "needs_bytes":
+                    from .reading_copies import receive_kept_copy
+
+                    status = await receive_kept_copy(
+                        owner, transport.client, scope, obj, head, record, check
+                    )
+                    check()
+                if review_bookmarks and status == "held" and record is not None:
+                    owner.remember_review(obj, head, record)
             except ReadingBookmarkHold:
                 status = "held"
             if status == "applied":

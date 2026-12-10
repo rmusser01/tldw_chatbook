@@ -19101,6 +19101,9 @@ class SettingsScreen(BaseAppScreen):
                         yield manual_sync.product_buttons(dict(self.manual_sync_rows), label)
                         with Horizontal(classes="settings-action-row"):
                             yield Button("Reading List bookmarks…", id="settings-reading-bookmarks")
+                            yield Button("Reading List content…", id="settings-reading-content")
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button("Review Reading List changes…", id="settings-reading-review")
             with Collapsible(
                 title="Advanced / Diagnostics",
                 collapsed=self._overview_sync_details_collapsed,
@@ -26916,21 +26919,23 @@ class SettingsScreen(BaseAppScreen):
         self._refresh_manual_sync_rows()
 
     @on(Button.Pressed, "#settings-reading-bookmarks")
+    @on(Button.Pressed, "#settings-reading-content")
+    @on(Button.Pressed, "#settings-reading-review")
     def handle_reading_bookmarks(self, event: Button.Pressed) -> None:
         event.stop()
-        self._prepare_reading_bookmarks()
+        self._prepare_reading_bookmarks(event.button.id.removeprefix("settings-reading-"))
 
     @work(exclusive=True, group="settings-reading-bookmark-dialog")
-    async def _prepare_reading_bookmarks(self) -> None:
+    async def _prepare_reading_bookmarks(self, purpose="bookmarks") -> None:
         from ..Settings_Modules.reading_sync import open_reading_dialog
 
-        await open_reading_dialog(self)
+        await open_reading_dialog(self, purpose)
 
     @work(group="settings-reading-bookmark-run")
-    async def _run_reading_bookmarks(self, action) -> None:
+    async def _run_reading_bookmarks(self, action, decision=None) -> None:
         from ..Settings_Modules.reading_sync import run_reading_action
 
-        await run_reading_action(self, action)
+        await run_reading_action(self, action, decision)
 
     @on(Button.Pressed, "#settings-manual-sync-chat")
     def handle_manual_sync_chat(self, event: Button.Pressed) -> None:
