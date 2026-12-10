@@ -977,30 +977,32 @@ restrictions, never permissions.
   with plain stdout instead *injects* that text (up to the truncation
   budget) as context for the turn — disclosed in the transcript as its own
   System row marked as hook-origin, never silently merged into your
-  message.
-  **A new send made while [Capture is On](semantic-trace-capture.md) does
-  not send the context.** The hook still runs and can still block the send,
-  but its stdout stays out of the provider request, and the hook-origin row
-  reads "Hook context not sent while Capture is On. Turn Capture Off to send
-  hook context." Your send goes through as usual. With Capture Off the
-  context is injected as described above. A context withheld this way stays
-  withheld for that turn. If the send then stops at a trace capture error and
-  you choose **Send without capture**, it goes out without the hook's context,
-  and the row still says so. A temporary chat's "Trace capture needs a saved
-  chat" stop comes before the hook runs: **Send without capture** there runs
-  the hook with capture off and sends its context.
+  message. The context is sent the same way whether
+  [Capture is On or Off](semantic-trace-capture.md); with Capture On the
+  trace records it as that turn's own hook context. Each message carries only
+  its own turn's context: a later message does not send an earlier turn's
+  context again, although its row stays in the transcript. If a send stops at
+  a trace capture error and you choose **Send without capture**, it goes out
+  with the same context.
   The message actions **Retry**, **Resend** and **Continue** run the hook again
-  and follow the Capture setting in the same way: while Capture is On the
-  action is sent and captured without the hook's context, and with Capture Off
-  its request carries it. The chat's last hook-origin row says which: the one
-  your message already has, or a new one when that row would no longer be true
-  or **Resend** cleared it. A **Retry** of an earlier reply, with later messages
-  below it, adds its row at the end of the chat and names your message there:
+  and send its new context, captured when the action follows Capture On. The
+  chat's last hook-origin row shows it: the one your message already has, or a
+  new one when that row would no longer be true or **Resend** cleared it. A
+  **Retry** of an earlier reply, with later messages below it, adds its row at
+  the end of the chat and names your message there:
   `Hook context sent with the retry of "...":`. (**Continue** from an earlier
-  message always sends with capture off, so its request carries the context.)
-  **Regenerate**, **Edit & resend**, **Retry anyway** and **Retry response** do
-  not run the hook. (Trace capture cannot yet record a turn that carries hook
-  context; that support is planned.)
+  message always sends with capture off.) **Regenerate**, **Edit & resend**,
+  **Retry anyway** and **Retry response** do not run the hook, so their
+  requests carry no hook context. With Capture On, in a chat whose hook adds
+  context, your next message stops at **Trace capture could not start** after
+  a **Regenerate** of the latest reply sent with capture off, on the agent and
+  the plain path alike (project instructions, AGENTS.md, do the same on the
+  agent path only); **Send without capture** sends it. In a fork, after
+  `/rewind` or after you delete the last turn, after a reply you stopped
+  before any of it arrived, and after a message or an **Edit & resend** sent
+  with capture off or a **Continue** of an earlier message, your next message
+  carries only its own context and is captured. See
+  [Edits, regeneration, retries, compaction, and forks](semantic-trace-capture.md#edits-regeneration-retries-compaction-and-forks).
   After consent succeeds, execution failures for this event **fail open**:
   a broken hook logs a warning and the send proceeds. Missing or changed consent
   is a separate refusal and always keeps the Send blocked. If the hook

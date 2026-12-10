@@ -18,6 +18,8 @@ CONTRACT_WORKERS = ["-n", "4"]
 # These trace suites exceeded the smoke budget when run serially.
 PARALLEL_SUITES = {
     "Tests/CI",
+    "Tests/Chat/test_console_failed_call_retry_ownership.py",
+    "Tests/Chat/test_console_hook_context_trace_component.py",
     "Tests/Chat/test_console_trace_action_calls.py",
     "Tests/UI/test_console_trace_recovery_after_provider_error.py",
 }

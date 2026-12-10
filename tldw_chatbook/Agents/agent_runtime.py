@@ -29,6 +29,7 @@ from loguru import logger
 
 from tldw_chatbook.Provider_Contract.provider_continuation import (
     EPHEMERAL_ORIGIN_KEY,
+    RUN_HOOK_CONTEXT_ORIGIN,
     ContinuationRestoreTarget,
     ContinuationCall,
     ContinuationRound,
@@ -1824,7 +1825,9 @@ def _loop_outcome(
     final_messages = [
         row
         for row in state.messages[: state.coherent_len]
-        if row.get(EPHEMERAL_ORIGIN_KEY) not in {"project_instructions", "hooks_v2"}
+        # A run hook's context is per-turn too (ADR-337 amendment 2026-11-30).
+        if row.get(EPHEMERAL_ORIGIN_KEY)
+        not in {"project_instructions", "hooks_v2", RUN_HOOK_CONTEXT_ORIGIN}
     ]
     if status == RUN_DONE:
         final_messages = final_messages + [

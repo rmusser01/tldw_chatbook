@@ -14,7 +14,6 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
 from tldw_chatbook.Chat.console_prepared_request import PreparedProviderRequest
-from tldw_chatbook.Chat.console_project_instructions import EPHEMERAL_ORIGIN_KEY
 from tldw_chatbook.Chat.console_trace_continuation import (
     LiveNativeContinuationCustody,
     answering_stream_fallback,
@@ -36,17 +35,17 @@ from tldw_chatbook.Chat.console_trace_models import TraceCallState, new_opaque_i
 from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleRequestRoute,
     DerivedTraceProvenance,
-    ProviderArtifactTraceProvenance,
     ProviderRequestProvenance,
     RequestRouteTraceProvenance,
     SavedRevisionTraceProvenance,
     TraceProvenance,
-    TraceProvenanceSource,
     TraceTransformKind,
     completed_replay_source_revision_id,
     current_turn_source_revision_id,
     frozen_policy_from_provenance,
+    is_turn_context_descriptor,
     route_action,
+    turn_context_source,
     route_redispatches,
     stream_fallback_route_provenance,
     saved_response_source_revision_id,
@@ -181,6 +180,43 @@ _REFUSALS_A_RERECORD_MAY_LIFT = frozenset(
         "completed_tool_turn_range",
     }
 )
+
+
+def _before_turn_context(
+    provenance: ProviderRequestProvenance,
+    request: PreparedProviderRequest,
+    index: int,
+) -> int:
+    """Return the index of the last provider row at or before ``index`` that is
+    not turn context.
+
+    A startup rider is provider-only context appended to the current user
+    turn. Require both the app's row marker and its typed provenance; never
+    search backwards past an ordinary unsaved user message. A run hook's
+    context row rides the turn the same way (ADR-337 amendment 2026-11-30,
+    TASK-33620.1.18.1.9): its marker and its source must agree.
+
+    Raises:
+        ValueError: ``trace_turn_unavailable`` when a marker and a source
+            disagree, or no row is left.
+    """
+    while index >= 0:
+        descriptor = provenance.messages_payload[index]
+        message = request.messages_payload[index]
+        tagged_source = turn_context_source(message)
+        context_artifact = is_turn_context_descriptor(descriptor)
+        if tagged_source is None and not context_artifact:
+            break
+        if not (
+            context_artifact
+            and descriptor.source is tagged_source
+            and message.get("role") == "user"
+        ):
+            raise ValueError("trace_turn_unavailable")
+        index -= 1
+    if index < 0:
+        raise ValueError("trace_turn_unavailable")
+    return index
 
 
 class ConsoleTraceBoundaryFactory:
@@ -458,27 +494,9 @@ class ConsoleTraceBoundaryFactory:
             message_revision_ids = (child_turn_revision_id,)
         if not message_revision_ids:
             raise ValueError("trace_owner_unavailable")
-        active_descriptor_index = len(provenance.messages_payload) - 1
-        # A startup rider is provider-only context appended to the current
-        # user turn. Require both the app's row marker and its typed provenance;
-        # never search backwards past an ordinary unsaved user message.
-        while active_descriptor_index >= 0:
-            descriptor = provenance.messages_payload[active_descriptor_index]
-            message = request.messages_payload[active_descriptor_index]
-            tagged_context = message.get(EPHEMERAL_ORIGIN_KEY) == "project_instructions"
-            context_artifact = (
-                type(descriptor) is ProviderArtifactTraceProvenance
-                and descriptor.source is TraceProvenanceSource.PROJECT_INSTRUCTION
-            )
-            if not tagged_context and not context_artifact:
-                break
-            if not (
-                tagged_context and context_artifact and message.get("role") == "user"
-            ):
-                raise ValueError("trace_turn_unavailable")
-            active_descriptor_index -= 1
-        if active_descriptor_index < 0:
-            raise ValueError("trace_turn_unavailable")
+        active_descriptor_index = _before_turn_context(
+            provenance, request, len(provenance.messages_payload) - 1
+        )
         skipped_project_context = (
             active_descriptor_index < len(provenance.messages_payload) - 1
         )
@@ -490,8 +508,13 @@ class ConsoleTraceBoundaryFactory:
             ):
                 raise ValueError("trace_prefill_unavailable")
             # The final provider row is an unsaved response prefill. The
-            # preceding active user revision still owns the durable turn.
-            active_descriptor_index -= 1
+            # preceding active user revision still owns the durable turn,
+            # past a run hook's context, which the prefill follows.
+            prefill_index = active_descriptor_index
+            active_descriptor_index = _before_turn_context(
+                provenance, request, prefill_index - 1
+            )
+            skipped_project_context |= active_descriptor_index < prefill_index - 1
         if (
             skipped_project_context
             and route_record.route is not ConsoleRequestRoute.TOOL_LOOP

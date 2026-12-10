@@ -26,7 +26,6 @@ from tldw_chatbook.Chat.console_provider_support import (
     CUSTOM_OPENAI_EXECUTION_KEYS,
 )
 from tldw_chatbook.Chat.console_trace_provenance import (
-    TURN_CONTEXT_SOURCES,
     DerivedTraceProvenance,
     OmittedTraceProvenance,
     ProviderArtifactTraceProvenance,
@@ -39,6 +38,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceTransformKind,
     current_turn_source_revision_id,
     completed_replay_source_revision_id,
+    is_turn_context_descriptor,
     saved_response_source_revision_id,
 )
 from tldw_chatbook.Chat.console_trace_redaction import (
@@ -489,9 +489,10 @@ class CompletedToolTurnWitness:
             )
             and current_turn_source_revision_id(descriptors[user_index])
             == self.user_revision_id
+            # Project context or a run hook's context (ADR-337 amendment
+            # 2026-11-30): each is the current turn's own trailing row.
             and all(
-                type(item) is ProviderArtifactTraceProvenance
-                and item.source is TraceProvenanceSource.PROJECT_INSTRUCTION
+                is_turn_context_descriptor(item)
                 for item in descriptors[user_index + 1 :]
             )
         )
@@ -668,11 +669,7 @@ class RewrittenTailWitness:
             == self.user_revision_id
             and tuple(descriptors[user + 1 : reply_end]) == self.reply
             and (self.instruction is None or descriptors[reply_end] == self.instruction)
-            and all(
-                type(item) is ProviderArtifactTraceProvenance
-                and item.source in TURN_CONTEXT_SOURCES
-                for item in descriptors[context:]
-            )
+            and all(is_turn_context_descriptor(item) for item in descriptors[context:])
         )
 
 

@@ -1,13 +1,13 @@
-"""A UserPromptSubmit hook's context while trace capture is on (TASK-33620.1.18.1.6).
+"""A UserPromptSubmit hook's context while trace capture is on.
 
-Trace capture cannot yet own a turn whose provider request carries a hook's
-provider-only context row: the first send was refused before the provider
-("trace_turn_unavailable") and a later one would be too
-("unsupported_surface_change"). Owner ruling (2026-11-26), "notice now, full
-support next": while Capture is On the hook still runs and can still block,
-but its context is withheld from the provider and a visible hook row says so;
-with Capture Off the context is injected as before. Full support is
-TASK-33620.1.18.1.9.
+TASK-33620.1.18.1.6 withheld the context while Capture was On, with a notice
+in the hook row (owner ruling 2026-11-26, "notice now, full support next").
+TASK-33620.1.18.1.9 is the full support: trace capture records the context as
+its own ``hook_context`` component, so the context is sent with Capture On
+and Off alike, and the notice is gone. These tests keep the controller-level
+rules around it (blocking, Send without capture, the dispatch checkpoint) on
+the run-hooks engine seam; ``test_console_hook_context_trace_component.py``
+drives a real ``[[hooks.hook]]`` command hook.
 """
 
 from __future__ import annotations
@@ -23,9 +23,6 @@ from tldw_chatbook.Chat.message_metadata import MESSAGE_ORIGIN_HOOK
 pytestmark = pytest.mark.bootstrap_profile
 
 HOOK_CONTEXT = "HOOK_CONTEXT_42: the user's lucky number is 7."
-NOTICE = (
-    "Hook context not sent while Capture is On. Turn Capture Off to send hook context."
-)
 
 
 class ContextHooks:
@@ -69,7 +66,7 @@ def _sent(payload):
     [("complete", 0), ("complete", 1), ("stream", 0)],
     ids=["reply", "tool-round", "streamed"],
 )
-async def test_capture_on_withholds_hook_context_with_a_notice(
+async def test_capture_on_sends_hook_context_and_captures_it(
     tmp_path, monkeypatch, response_mode, tools
 ):
     async with _project_console(
@@ -91,9 +88,10 @@ async def test_capture_on_withholds_hook_context_with_a_notice(
         )
         assert len(app.http_payloads) == tools + 1
         for payload in app.http_payloads:
-            assert HOOK_CONTEXT not in str(payload), "hook context reached the provider"
-            assert "Hello" in _sent(payload)
-        assert _hook_rows(app) == [NOTICE]
+            sent = _sent(payload)
+            assert sent.index(HOOK_CONTEXT) == sent.index("Hello") + 1
+            assert "_chatbook_ephemeral_origin" not in str(payload)
+        assert _hook_rows(app) == [HOOK_CONTEXT]
         user = next(
             message
             for message in app.store.messages_for_session(app.session.id)
@@ -105,7 +103,7 @@ async def test_capture_on_withholds_hook_context_with_a_notice(
         assert len(captures) == len(app.http_payloads)
 
 
-async def test_capture_on_consecutive_sends_complete_without_hook_context(
+async def test_capture_on_consecutive_sends_each_send_their_hook_context(
     tmp_path, monkeypatch
 ):
     async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
@@ -120,8 +118,11 @@ async def test_capture_on_consecutive_sends_complete_without_hook_context(
                 app.reservation_errors
             )
         assert [prompt for _event, prompt in hooks.fired] == ["Hello", "Again"]
-        assert all(HOOK_CONTEXT not in str(payload) for payload in app.http_payloads)
-        assert _hook_rows(app) == [NOTICE, NOTICE]
+        # Each request carries only its own turn's context (no replay).
+        assert all(
+            _sent(payload).count(HOOK_CONTEXT) == 1 for payload in app.http_payloads
+        )
+        assert _hook_rows(app) == [HOOK_CONTEXT, HOOK_CONTEXT]
 
 
 async def test_capture_off_still_injects_hook_context(tmp_path, monkeypatch):
@@ -136,6 +137,7 @@ async def test_capture_off_still_injects_hook_context(tmp_path, monkeypatch):
         assert app.controller.run_state.status.value == "completed"
         sent = _sent(app.http_payloads[-1])
         assert sent.index(HOOK_CONTEXT) == sent.index("Hello") + 1
+        assert "_chatbook_ephemeral_origin" not in str(app.http_payloads[-1])
         assert _hook_rows(app) == [HOOK_CONTEXT]
 
 
@@ -168,15 +170,16 @@ def _refuse_first_trace_reservation(monkeypatch):
     return calls
 
 
-async def test_send_without_capture_after_a_trace_pause_keeps_the_context_withheld(
+async def test_send_without_capture_after_a_trace_pause_sends_the_same_context(
     tmp_path, monkeypatch
 ):
-    """A turn whose hook ran under Capture On keeps its context withheld throughout.
+    """Send without capture after a trace pause sends the context the hook gave.
 
-    Send without capture after a trace pause dispatches with capture off, but
-    the notice row already says the context was not sent and the checkpoint
-    already says the turn is reconstructable. Re-adding the context then made
-    both false: a later Retry rebuilt the turn without it (2026-11-28 review).
+    The hook ran once, under Capture On; its context is already in the frozen
+    request, so Send without capture sends that request, the hook row shows
+    the context, and the checkpoint says Retry cannot rebuild it (the saved
+    rows leave the context out). Under the withholding (TASK-33620.1.18.1.6)
+    this kept the context out throughout; TASK-33620.1.18.1.9 sends it.
     """
     import json as _json
 
@@ -209,10 +212,11 @@ async def test_send_without_capture_after_a_trace_pause_keeps_the_context_withhe
         assert app.controller.run_state.status.value == "completed"
         assert len(hooks.fired) == 1, "the hook must not run twice"
         assert app.http_payloads, "Send without capture never reached the provider"
-        assert all(HOOK_CONTEXT not in str(payload) for payload in app.http_payloads)
-        assert _hook_rows(app) == [NOTICE]
+        sent = _sent(app.http_payloads[-1])
+        assert sent.index(HOOK_CONTEXT) == sent.index("Hello") + 1
+        assert _hook_rows(app) == [HOOK_CONTEXT]
         assert seen, "no dispatch checkpoint was observed"
-        assert seen[-1]["evidence_reconstructable"] is True
+        assert seen[-1]["evidence_reconstructable"] is False
 
 
 async def test_send_without_capture_at_a_temporary_chat_stop_sends_the_context(
@@ -260,7 +264,7 @@ async def test_send_without_capture_at_a_temporary_chat_stop_sends_the_context(
         assert rows == [HOOK_CONTEXT]
 
 
-@pytest.mark.parametrize("capture_enabled", [True, False], ids=["withheld", "sent"])
+@pytest.mark.parametrize("capture_enabled", [True, False], ids=["capture-on", "off"])
 async def test_checkpoint_reconstructability_follows_the_injected_context(
     tmp_path, monkeypatch, capture_enabled
 ):
@@ -290,8 +294,9 @@ async def test_checkpoint_reconstructability_follows_the_injected_context(
         assert result.accepted
         assert app.controller.run_state.status.value == "completed"
         assert seen, "no dispatch checkpoint was observed"
-        # Only context that actually rides the request makes it unreconstructable.
-        assert seen[0]["evidence_reconstructable"] is capture_enabled
+        # The context rides the request in both modes, and Retry rebuilds
+        # from the saved rows, which leave it out (TASK-33621.70's comparison).
+        assert seen[0]["evidence_reconstructable"] is False
 
 
 async def test_the_dispatching_mode_wins_over_a_capture_flip_during_the_hook(
@@ -318,8 +323,9 @@ async def test_the_dispatching_mode_wins_over_a_capture_flip_during_the_hook(
 
         assert result.accepted
         assert controller.run_state.status.value == "completed", app.reservation_errors
-        assert all(HOOK_CONTEXT not in str(payload) for payload in app.http_payloads)
-        assert _hook_rows(app) == [NOTICE]
+        sent = _sent(app.http_payloads[-1])
+        assert sent.index(HOOK_CONTEXT) == sent.index("Hello") + 1
+        assert _hook_rows(app) == [HOOK_CONTEXT]
         user = next(
             message
             for message in app.store.messages_for_session(app.session.id)
