@@ -7981,10 +7981,10 @@ class PersonasScreen(BaseAppScreen):
             elif self.state.active_mode == "lore" and message.entity_id:
                 await self._toggle_lore_enabled(message.entity_id)
         elif message.action == "delete_marked":
-            # The marks bar's Delete… (spec 1.5.5, R32): one modal that names the marked
-            # items; a delete still finishing, then the unsaved guard, as for every delete.
-            if self._marked_rows and not _delete_still_finishing(self):
-                await self._run_guarded(self._begin_delete_marked)
+            # The marks bar's Delete… (spec 1.5.5, R32): ``del``'s own path for the marked
+            # set: server Characters warn first (O-56), then the delete latch and the guard.
+            if self._marked_rows:
+                await self.action_roleplay_delete()
         elif message.action == "export_marked":
             self._begin_export_marked()
         elif message.action == "retry":
@@ -17204,9 +17204,9 @@ class PersonasScreen(BaseAppScreen):
         )
 
     async def action_roleplay_delete(self) -> None:
-        """``del``: the marked rows, else the cursor row (owner decision O4).
+        """``del`` and the marks bar's Delete…: the marked rows, else the cursor row (O4).
 
-        Marks go the marks bar's way (its Delete…, the ``N marked`` copy);
+        Marks go the marks bar's way (the ``N marked`` copy);
         with none, the cursor row is captured now and asked about with the
         single-delete copy ("Delete <name>?"). Both run through the unsaved
         guard and the one delete modal (R32). In server Characters it warns

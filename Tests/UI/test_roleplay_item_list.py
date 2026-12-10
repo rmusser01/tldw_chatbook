@@ -633,6 +633,19 @@ def test_a_failed_delete_s_noun_agrees_with_the_total_and_names_three():
     )
 
 
+def test_a_failed_delete_toast_cleans_names_as_the_delete_modal_does():
+    """A toast paints one line, so a failed name is cleaned as the delete
+    modal cleans it: whitespace runs (newlines too) become one space, and an
+    empty name reads "Unnamed". On dev and B3 the raw name went in, so a
+    multi-line name broke the toast and an empty one read "failed: ."."""
+    assert (
+        frame_state.deleted_toast("character", 0, 2, ["Wren\nHalloway\t ", "  "])
+        == "Deleted 0 of 2 characters; failed: Wren Halloway, Unnamed."
+    )
+    modal = frame_state.delete_modal_copy("character", ["Wren\nHalloway\t ", "  "], bulk=True)
+    assert modal.message.splitlines()[2:] == ["  Wren Halloway", "  Unnamed"]
+
+
 @pytest.mark.parametrize("name", HOSTILE_NAMES)
 def test_a_failed_delete_toast_carries_a_hostile_name_unchanged(name):
     """The toast is painted with markup off (``_notify``), so the name goes in as typed."""
