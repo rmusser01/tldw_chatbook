@@ -78,8 +78,29 @@ async def test_settings_overview_button_cancel_and_confirm(request):
 
 @pytest.mark.asyncio
 @private_profile_test
+@pytest.mark.parametrize(
+    "capture,button,review_button,title,shared,comparison",
+    [
+        (
+            "capture_content",
+            "#settings-reading-content",
+            "#settings-reading-review",
+            "Enable Reading List content",
+            ("kept offline files", "linked Notes"),
+            "Compare Reading List versions",
+        ),
+        (
+            "capture_personal_collections",
+            "#settings-personal-collections",
+            "#settings-personal-collections-review",
+            "Enable personal collections",
+            ("descriptions", "ordered member references"),
+            "Compare personal collection versions",
+        ),
+    ],
+)
 async def test_content_consent_and_review_are_separate_mounted_settings_actions(
-    request,
+    request, capture, button, review_button, title, shared, comparison
 ):
     from textual.widgets import Button, OptionList
     from Tests.UI.app_factory import _build_test_app
@@ -101,7 +122,7 @@ async def test_content_consent_and_review_are_separate_mounted_settings_actions(
         local={"name": "Desktop value"},
     )
 
-    def capture_content(*, review):
+    def capture_action(*, review):
         return SimpleNamespace(server="personal-home", selected=review, review=review)
 
     async def perform(action, *, decision=None):
@@ -111,35 +132,32 @@ async def test_content_consent_and_review_are_separate_mounted_settings_actions(
         return "Confirmed"
 
     app.reading_bookmark_sync = SimpleNamespace(
-        capture_content=capture_content, perform=perform
+        **{capture: capture_action}, perform=perform
     )
     host = DestinationHarness(app, "settings")
     async with host.run_test(size=(128, 48)) as pilot:
         screen = _active_destination_screen(host)
         for choice in ("#cancel-button", "#confirm-button"):
-            screen.query_one("#settings-reading-content", Button).press()
+            screen.query_one(button, Button).press()
             await _until(
                 pilot,
                 lambda: isinstance(host.screen, ConfirmationDialog),
                 "content consent",
             )
-            assert "Enable Reading List content" == host.screen.title
-            assert (
-                "kept offline files" in host.screen.message
-                and "linked Notes" in host.screen.message
-            )
+            assert host.screen.title == title
+            assert all(label in host.screen.message for label in shared)
             host.screen.query_one(choice, Button).press()
             await pilot.pause()
             await screen.workers.wait_for_complete()
         assert calls == [(False, None)]
-        screen.query_one("#settings-reading-review", Button).press()
+        screen.query_one(review_button, Button).press()
         await _until(pilot, lambda: isinstance(host.screen, ChoiceModal), "review list")
         host.screen.query_one(OptionList).action_select()
         await _until(
             pilot,
             lambda: (
                 isinstance(host.screen, ChoiceModal)
-                and host.screen.title_text == "Compare Reading List versions"
+                and host.screen.title_text == comparison
             ),
             "version comparison",
         )
@@ -150,3 +168,33 @@ async def test_content_consent_and_review_are_separate_mounted_settings_actions(
         await pilot.pause()
         await screen.workers.wait_for_complete()
         assert calls[-1] == (True, (row, "local"))
+
+
+@pytest.mark.asyncio
+async def test_missing_home_collection_only_offers_to_restore_the_local_copy():
+    from tldw_chatbook.UI.Settings_Modules.reading_sync import _review_dialog
+
+    dialogs, actions = [], []
+
+    async def choose(dialog):
+        dialogs.append(dialog)
+        return "0" if len(dialogs) == 1 else "local"
+
+    row = {
+        "id": "missing",
+        "local": {"name": "Field notes"},
+        "record": None,
+        "reason": "missing_from_home",
+    }
+    screen = SimpleNamespace(
+        app=SimpleNamespace(push_screen_wait=choose),
+        _run_reading_bookmarks=lambda action, decision: actions.append(decision),
+    )
+    await _review_dialog(screen, object(), [row], subject="personal collection")
+    assert "Field notes" in dialogs[0].choices[0][0]
+    assert "missing from the home" in dialogs[1].detail
+    assert dialogs[1].choices == (
+        ("Restore Chatbook copy on home", "local"),
+        ("Close", "close"),
+    )
+    assert actions == [(row, "local")]

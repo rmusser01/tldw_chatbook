@@ -69,7 +69,7 @@ def _preserved(connection, before):
         "SELECT url_provenance FROM collection_capture_items"
     ).fetchall() == [("unknown",)]
     assert connection.execute("SELECT MAX(version) FROM schema_version").fetchone() == (
-        7,
+        8,
     )
     assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
@@ -153,7 +153,7 @@ def test_installed_collections_refuses_unproven_lineage_without_mutation(
     with closing(sqlite3.connect(path)) as connection:
         connection.execute(
             {
-                "future": "UPDATE schema_version SET version=8",
+                "future": "UPDATE schema_version SET version=9",
                 "empty": "DELETE FROM schema_version",
                 "hybrid": "UPDATE schema_version SET version=5",
                 "foreign_column": "ALTER TABLE collection_capture_items ADD COLUMN foreign_field TEXT",

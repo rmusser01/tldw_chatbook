@@ -72,7 +72,7 @@ def test_collections_provenance_catalog_matches_native_constructor(
         adapter = next(
             a for a in core_adapters() if a.owner_id == "db.library_collections"
         )
-        assert (6, actual) in adapter.schema_policy().schema_sql
+        assert (8, actual) in adapter.schema_policy().schema_sql
         assert adapter.validate(path) == ()
     finally:
         db.close()

@@ -38,6 +38,10 @@
 
 **What to do.** When a claim names a control ("button X now does Y"), pin the control: mount the screen or modal and assert the control's own state and what pressing it does. A pin on a function behind it proves only that function. Before writing the claim, list every gate between the control and the code you changed (enable/disable logic, refusal copy, the action handler) and check each reads the same rule.
 
+## Read enrollment back from storage before testing a dependent feature (TASK-30019.1, 2026-12-10)
+
+Personal collection sync passed in both directions, but a later legacy import could not link a Note that both products already held. Enrollment hashed a mapping in insertion order. The import read the same mapping from SQLite with alphabetically ordered keys and computed a different hash. The paired test now imports an unresolved Note, syncs it through its native owner, and confirms the new link using the enrollment read back from disk. [Paired regression](../../Tests/Sync_Interop/test_personal_collections_live.py)
+
 ## Reopen an existing file after lowering its quota (TASK-45613, 2026-12-10)
 
 The Reading List offline store used the current write limit when reopening a previously verified archive. Lowering the limit made reconciliation treat intact bytes as a failed copy. The regression saves an 11-byte archive, lowers the limit to four bytes, refuses a five-byte replacement, runs reconciliation and opens the original through the native reader. Both the reader and reconciliation now verify against the size recorded when the file was admitted. [Offline store regression](../../Tests/Library/test_collections_offline_store.py)

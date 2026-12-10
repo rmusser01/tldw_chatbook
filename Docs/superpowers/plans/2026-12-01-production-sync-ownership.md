@@ -56,6 +56,8 @@ In the Default workspace, enroll the account through **Switch Source / Server**,
 
 ## Content coverage beyond the first link
 
+On December 10, the Chatbook Library and the server web editor exchanged named personal collections, their archive state and their ordered mixed references. A browser opened a Chatbook-authored collection and changed its description. Chatbook received that edit and a separately browser-authored collection with its member. The reviewed import retains the original legacy library and complete export. [Personal collections qualification](../../Development/Personal-collections-sync.md)
+
 Every row is part of the coverage inventory. “Contract needed” means work in **both** repositories, including publication by ordinary server mutations and projection into the ordinary server reader. An HTTP create/list API or envelope-replay log alone does not satisfy two-way synchronization.
 
 | User content | Existing owner, contract and qualification still required |

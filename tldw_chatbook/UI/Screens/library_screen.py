@@ -31888,6 +31888,18 @@ class LibraryScreen(BaseAppScreen):
             self._collections_controller._refresh_library_collections_capture_reader()
         )
 
+    @on(Button.Pressed, "#library-personal-collections")
+    def open_personal_collections(self, event: Button.Pressed) -> None:
+        """Open the local editor for named mixed-member collections."""
+        from ..Library_Modules.personal_collections_editor import (
+            PersonalCollectionsEditor,
+        )
+
+        event.stop()
+        self.app.push_screen(
+            PersonalCollectionsEditor(self.app_instance, self._run_library_service_call)
+        )
+
     async def _load_library_collections_capture_entry(self) -> None:
         return (
             await self._collections_controller._load_library_collections_capture_entry()

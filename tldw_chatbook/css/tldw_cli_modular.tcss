@@ -10904,6 +10904,32 @@ Button.library-canvas-action.is-active:focus {
     text-style: bold;
 }
 
+PersonalCollectionsEditor {
+    align: center middle;
+}
+PersonalCollectionsEditor #pc-dialog {
+    width: $ds-percent-95;
+    max-width: $ds-size-96;
+    height: $ds-percent-95;
+    max-height: $ds-size-40;
+    padding: $ds-space-inset;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+    border: round $ds-control-edge;
+}
+PersonalCollectionsEditor #pc-body {
+    height: 1fr;
+}
+PersonalCollectionsEditor #pc-list {
+    height: $ds-size-10;
+}
+PersonalCollectionsEditor #pc-members {
+    height: $ds-size-5;
+}
+PersonalCollectionsEditor #pc-description {
+    height: $ds-textarea-min-height;
+}
+
 /* ===== MODULE: features/_library_notes_panels.tcss ===== */
 
 #notes-sync-authority,

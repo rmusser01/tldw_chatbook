@@ -29,6 +29,12 @@
     height: auto;
 }
 
+#library-personal-collections {
+    text-wrap: nowrap;
+    text-align: left;
+}
+
+#library-personal-collections,
 .library-collections-scope-row {
     width: $ds-width-full;
     min-width: $ds-size-0;
@@ -40,6 +46,7 @@
     content-align: left middle;
 }
 
+#library-personal-collections:focus,
 .library-collections-scope-row:focus,
 #library-collections-more-saved-searches:focus {
     background: $ds-input-focus-bg;
@@ -2977,4 +2984,30 @@ LibraryIngestCanvas .library-ingest-batch-header {
 LibraryIngestCanvas #library-ingest-latest-batch {
     height: auto;
     text-style: bold;
+}
+
+PersonalCollectionsEditor {
+    align: center middle;
+}
+PersonalCollectionsEditor #pc-dialog {
+    width: $ds-percent-95;
+    max-width: $ds-size-96;
+    height: $ds-percent-95;
+    max-height: $ds-size-40;
+    padding: $ds-space-inset;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+    border: round $ds-control-edge;
+}
+PersonalCollectionsEditor #pc-body {
+    height: 1fr;
+}
+PersonalCollectionsEditor #pc-list {
+    height: $ds-size-10;
+}
+PersonalCollectionsEditor #pc-members {
+    height: $ds-size-5;
+}
+PersonalCollectionsEditor #pc-description {
+    height: $ds-textarea-min-height;
 }
