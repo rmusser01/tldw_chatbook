@@ -1619,17 +1619,9 @@ MINIMUM_FILES = 3192
 MINIMUM_FILES = 3207
 
 
-# 2026-11-28, TASK-34100.10 review r2: five setup files (Skip's answer and
-# landing, the model-list question's scope and launch, the Speech re-run) join
-# the tail from directories no PR lane runs. The floor is the measured entry count
-# (3119 after rebasing onto dev).
-MINIMUM_FILES = 3122
-MINIMUM_FILES = 3119
-# 2026-11-28, TASK-34100.10 code review: test_setup_entry_failure.py joins the
-# tail (setup that cannot open toasts once). The floor is the measured entry count
-# (3120 after rebasing onto dev).
-MINIMUM_FILES = 3123
-# TASK-34100.10: enroll 6 setup entry/exit and model-catalog consent test files at the tail.
+# 2026-11-28, TASK-34100.10 (g02): the setup entry/exit, Skip, model-list consent and
+# Speech re-run pins join the tail (six files, from directories no PR lane runs).
+# Re-counted after rebasing onto dev 2fc70869d4; the floor is the measured entry count.
 MINIMUM_FILES = 3140
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
