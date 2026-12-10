@@ -31,6 +31,10 @@ STATES = frozenset(("saved", "reading", "read", "archived"))
 class ReadingBookmarkHold(ValueError):
     """One bookmark needs review while unrelated bookmarks may proceed."""
 
+    def __init__(self, reason: str, *, portable_id: str | None = None) -> None:
+        super().__init__(reason)
+        self.portable_id = portable_id
+
 
 def portable_id(value: str) -> str:
     if not isinstance(value, str) or str(UUID(value)) != value:

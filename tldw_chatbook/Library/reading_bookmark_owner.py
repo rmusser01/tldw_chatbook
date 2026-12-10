@@ -68,12 +68,23 @@ class ReadingBookmarkOwner:
             self._bound(conn)
             self.check()
 
-    def _bound(self, conn: sqlite3.Connection) -> None:
+    def _current_binding(self, conn: sqlite3.Connection) -> str | None:
         row = conn.execute(
             "SELECT binding FROM reading_bookmark_bindings WHERE authority_key=?",
             (self.authority,),
         ).fetchone()
-        if row is None or row[0] != self.binding:
+        return None if row is None else row[0]
+
+    def can_bind(self) -> bool:
+        """Check the selected home before enabling any data or consent on it."""
+        with self.db.read_transaction() as conn:
+            self.check()
+            possible = self._current_binding(conn) in (None, self.binding)
+            self.check()
+            return possible
+
+    def _bound(self, conn: sqlite3.Connection) -> None:
+        if self._current_binding(conn) != self.binding:
             raise ValueError("reading_binding_changed")
 
     @contextmanager
@@ -133,7 +144,12 @@ class ReadingBookmarkOwner:
         ).fetchone()
 
     def _record(
-        self, conn: sqlite3.Connection, local_id: str, row: sqlite3.Row
+        self,
+        conn: sqlite3.Connection,
+        local_id: str,
+        row: sqlite3.Row,
+        *,
+        uid: str | None = None,
     ) -> dict:
         tags = self.repository._tags_for_ids(conn, [local_id]).get(local_id, ())
         record = dict(row)
@@ -142,7 +158,9 @@ class ReadingBookmarkOwner:
         try:
             return validate_bookmark(record)
         except ValueError:
-            raise ReadingBookmarkHold("reading_unrepresentable") from None
+            raise ReadingBookmarkHold(
+                "reading_unrepresentable", portable_id=uid
+            ) from None
 
     def _witnessed(self, conn: sqlite3.Connection, local_id: str) -> bool:
         return (
@@ -182,17 +200,19 @@ class ReadingBookmarkOwner:
                 "SELECT * FROM reading_bookmark_records WHERE authority_key=? AND local_id=?",
                 (self.authority, local_id),
             ).fetchone()
+            uid = mapping["portable_id"] if mapping else None
             native = self._native(conn, local_id)
             if native is None or native["purge_state"] is not None:
                 if mapping and (mapping["acknowledged_hash"] or mapping["pending_id"]):
-                    raise ReadingBookmarkHold("reading_local_deleted")
+                    raise ReadingBookmarkHold("reading_local_deleted", portable_id=uid)
                 return None
             if mapping:
-                uid = mapping["portable_id"]
                 if not self._witnessed(conn, local_id) or self._has_tombstone(
                     conn, uid
                 ):
-                    raise ReadingBookmarkHold("reading_identity_conflict")
+                    raise ReadingBookmarkHold(
+                        "reading_identity_conflict", portable_id=uid
+                    )
                 if mapping["pending_id"]:
                     return dict(
                         id=uid,
@@ -200,7 +220,7 @@ class ReadingBookmarkOwner:
                         mutation_id=mapping["pending_id"],
                         record=json.loads(mapping["pending_json"]),
                     )
-            record = self._record(conn, local_id, native)
+            record = self._record(conn, local_id, native, uid=uid)
             if mapping and mapping["acknowledged_hash"] == bookmark_hash(record):
                 return None
             if mapping is None:
@@ -269,7 +289,7 @@ class ReadingBookmarkOwner:
                     receipt["expected_head"],
                 ) == (digest, mutation, expected):
                     return
-                raise ReadingBookmarkHold("reading_receipt_mismatch")
+                raise ReadingBookmarkHold("reading_receipt_mismatch", portable_id=uid)
             mapping = self._mapping(conn, uid)
             if (
                 mapping is None
@@ -278,7 +298,9 @@ class ReadingBookmarkOwner:
                 or mapping["pending_json"] != _encode(record)
                 or self._has_tombstone(conn, uid)
             ):
-                raise ReadingBookmarkHold("reading_receipt_mismatch")
+                raise ReadingBookmarkHold(
+                    "reading_receipt_mismatch", portable_id=uid if mapping else None
+                )
             self._save_receipt(
                 conn, uid, head, digest, mutation=mutation, expected=expected
             )
