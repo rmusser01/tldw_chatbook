@@ -65,15 +65,16 @@ def test_set_is_authoritative_rewrite(db):
 
 
 def test_cascade_delete_with_message(db):
-    conv_id, mid = _mk_message(db)
+    _, mid = _mk_message(db)
     db.set_message_generation_metadata(mid, [_row(0)])
     # Hard-delete to exercise ON DELETE CASCADE. Since v57 a raw DELETE of a
     # message with a live semantic revision is refused; the coordinator is
     # the product's delete route, and its own DELETE still cascades.
     with db.transaction(immediate=True) as cur:
-        semantic_coordinator_for(db).mutate_message(
+        result = semantic_coordinator_for(db).mutate_message(
             cur, message_id=mid, creation_reason="hard_delete", hard_delete=True
         )
+    assert result.deleted
     assert db.get_generation_metadata_for_messages([mid]) == {}
 
 

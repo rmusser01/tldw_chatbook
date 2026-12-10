@@ -423,6 +423,41 @@ async def test_new_settings_enrollment_refuses_older_home_before_registering_any
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reservation", [None, "reading_bookmarks_v1"])
+async def test_media_only_selection_on_older_enrollment_never_requests_notes_or_chat(
+    owner, tmp_path, monkeypatch, reservation
+):
+    from unittest.mock import AsyncMock
+
+    from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+    from tldw_chatbook.Sync_Interop import manual_media, media_originals
+
+    _, state, service, home = owner
+    home.default_exists = False
+    home.reservation_feature = reservation
+    caps = home.capabilities().model_dump()
+    caps["compatibility_flags"][manual_media.FEATURE] = True
+    state.refresh_sync_v2_profile_capabilities(**SCOPE, device_id="device", dataset_id="legacy-dataset", capabilities=caps)
+    probe = AsyncMock(return_value=True)
+    monkeypatch.setattr(media_originals, "probe_media_originals", probe)
+    media = MediaDatabase(str(tmp_path / "media.db"), "local")
+    try:
+        target = manual_media.preview(service, media, SCOPE)["media_target"]
+        result = await manual_media.exchange(service, media, SCOPE, target, enabling=True)
+        if reservation:
+            assert result == {"enabled": True}
+            assert ("bootstrap", ()) in home.calls
+            assert home.bootstrap_features.get(reservation) is True
+            probe.assert_awaited_once()
+        else:
+            assert result == {"reason": "server_upgrade_required"}
+            assert not any(isinstance(call, tuple) and call[0] == "bootstrap" for call in home.calls)
+            probe.assert_not_awaited()
+    finally:
+        media.close_connection()
+
+
+@pytest.mark.asyncio
 async def test_quota_refusal_keeps_exact_local_mutation_retryable(owner):
     from tldw_chatbook.tldw_api.sync_schemas import SyncV2PushResponse
 

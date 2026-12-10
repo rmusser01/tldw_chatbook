@@ -80,6 +80,34 @@ async def test_attachment_negotiation_verifies_the_registered_owner_and_device()
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reply_home", ["selected", "other"])
+async def test_attachment_approval_pins_the_current_account_device_and_personal_home(reply_home):
+    def serve(request):
+        assert request.method == "POST" and request.url.path == "/api/v1/sync/profile/bootstrap"
+        body = json.loads(request.content)
+        assert body["requested_domains"] == ["chat.conversation", "chat.message"]
+        assert body["supported_adapter_versions"]["chat.message"] == [1, 2]
+        assert body["client_instance"]["manual_product_dataset_id"] == "selected"
+        return httpx.Response(200, json={
+            "user_id": "owner", "active_dataset_id": reply_home, "profile_bootstrapped": True,
+            "device": {"device_id": "desktop", "registered": True, "client_type": "chatbook"},
+            "dataset": {"dataset_id": reply_home, "default_personal": True, "client_family": "chatbook",
+                        "encryption_policy": "server_trusted_v1"},
+        })
+
+    api = TLDWAPIClient("https://home.test")
+    async with httpx.AsyncClient(base_url=api.base_url, transport=httpx.MockTransport(serve)) as api._client:
+        approval = api.enable_sync_v2_chat_attachment_version(
+            device_id="desktop", server_owner_user_id="owner", dataset_id="selected",
+        )
+        if reply_home == "selected":
+            await approval
+        else:
+            with pytest.raises(ValueError, match="Chat attachment enrollment"):
+                await approval
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("content", [b"short", b"oversize"])
 async def test_raw_range_rejects_every_length_except_the_requested_length(content):
     def serve(request):

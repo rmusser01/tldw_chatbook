@@ -18,6 +18,7 @@ from .manual_product_source import (
     _default_dataset,
     _device_matches,
     _source,
+    reservation_feature,
 )
 from .notes_first_link import api_block_reason
 
@@ -92,9 +93,12 @@ class _MediaSource(NativeProductSource):
         self.check_transfer()
         _device_matches(profile, self.device)
         if enabling and not profile.profile_bootstrapped and profile.dataset is None:
+            reservation = reservation_feature(profile.capabilities.compatibility_flags)
+            if reservation is None:
+                raise _Blocked("server_upgrade_required")
             self.service._enforce("sync.v2.dry_run.server")
             profile = await client.bootstrap_sync_v2_profile(
-                SyncV2ProfileBootstrapRequest(device_id=self.device)
+                SyncV2ProfileBootstrapRequest(device_id=self.device, requested_domains=[], client_instance={reservation: True})
             )
             self.check_transfer()
         dataset = _default_dataset(profile, self.device, ()).dataset_id
