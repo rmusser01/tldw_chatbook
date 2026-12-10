@@ -1060,6 +1060,48 @@ async def test_resume_chat_disabling_itself_hands_focus_to_the_transcript(
         await settle(pilot)
 
 
+async def test_the_footer_offers_esc_cancel_as_soon_as_a_resume_starts_opening(
+    mock_app_instance, volume_348, monkeypatch
+):
+    """TASK-33910.62, spec 4.5 rung 2: the footer offers ``esc cancel`` the
+    moment a Resume chat starts opening, with no key or focus move. New with
+    B3 (dev has no rung 2 chip); this change fixes it: only the phase's end
+    re-projected the footer. A focused Resume chat hides the lag, because
+    the focus that leaves the disabled button re-projects it, so the press
+    here comes from a button that does not hold focus and moves none."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        monkeypatch.setattr(
+            type(screen.app_instance),
+            "activate_character_conversation_from_roleplay",
+            _activate_until_cancelled,
+            raising=False,
+        )
+        await _open_isolde_transcript(pilot, screen, volume_348)
+        footer = screen.query_one(AppFooterStatus)
+        transcript = screen.query_one("#personas-transcript-scroll")
+        screen.set_focus(transcript)
+        await settle(pilot)
+        assert "esc cancel" not in footer.shortcut_text.split(" | "), (
+            footer.shortcut_text
+        )
+        screen.query_one("#personas-conversation-resume", Button).press()
+        await wait_until(
+            pilot, lambda: screen.conversations.resume_opening, what="the opening"
+        )
+        await pilot.pause()
+        assert screen.focused is transcript, screen.focused
+        assert "esc cancel" in footer.shortcut_text.split(" | "), footer.shortcut_text
+        await pilot.press("escape")
+        await wait_until(
+            pilot, lambda: not screen.conversations.resume_opening, what="cancelled"
+        )
+        await settle(pilot)
+        assert pilot.app.screen is screen
+
+
 async def test_f6_into_the_items_pane_lands_on_the_list(mock_app_instance, volume_348):
     """Spec 4.4 (R12): F6 into the items pane lands on the list at its
     cursor, where the list verbs and the kind keys work, not on the search
