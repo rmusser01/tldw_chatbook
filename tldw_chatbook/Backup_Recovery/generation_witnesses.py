@@ -136,7 +136,7 @@ def _witness_metadata_current():
                 or original.__kwdefaults__ is not keywords or original.__closure__ is not closure
                 or keywords is not None and (len(keywords) != len(items)
                     or any(key not in keywords or keywords[key] is not value for key, value in items))
-                or any(cell.cell_contents is not value for cell, value in values)):
+                or (values and any(cell.cell_contents is not value for cell, value in values))):
             return False
     return True
 
