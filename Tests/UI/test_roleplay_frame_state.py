@@ -1341,6 +1341,39 @@ def test_f1_includes_the_footer_and_lists_only_armed_keys(control, state):
     assert any(note.startswith("Escape never leaves Roleplay: ") for note in notes)
 
 
+def test_f1_escape_note_starts_at_the_open_menu_then_the_opening_chat():
+    """Spec 4.5, 4.9 (TASK-33910.63): F1's Escape note walks the ladder in its
+    order, so rung 1 (an open menu) and rung 2 (a Resume chat still opening)
+    come first, by the footer's own labels, and rung 3 (a field) follows."""
+    labels = {}
+    for name in ("an editor's open menu (rung 1)", "resume, a work button"):
+        control, overrides, _ = ESCAPE_CASES[name]
+        _, widget_id, where, role = CLASSIFIED[control]
+        focus = fs.FocusFacts(widget_id, WHERE[where], role)
+        ctx = fs.focus_context(focus, fs.KeyLayout())
+        rung = fs.escape_rung(ctx, focus, fs.KeyState(**overrides))
+        labels[rung.number] = rung.label
+    help_state = fs.help_state("LIST", _footer_focus("items list"), fs.KeyState())
+    prefix = "Escape never leaves Roleplay: "
+    (note,) = [note for note in help_state.notes if note.startswith(prefix)]
+    steps = note.removeprefix(prefix).removesuffix(".").split(" · ")
+    assert steps[:3] == [
+        f"an open menu > {labels[1]}",
+        f"a chat that is opening > {labels[2]}",
+        "a field > leave it (an editor's field > its Cancel)",
+    ]
+
+
+def test_the_guide_escape_row_starts_at_the_open_menu_then_the_opening_chat():
+    """TASK-33910.63: the guide's Escape row (the generated table's, which
+    Tests/UI/test_roleplay_guide_keys.py holds equal to this) names rungs 1
+    and 2 in the ladder's order, ahead of rung 3."""
+    key, action = fs.GUIDE_FOCUS_ROWS["esc"]
+    steps = ("close an open menu", "cancel a **Resume chat**", "leave a field")
+    at = [action.find(step) for step in steps]
+    assert key == "Escape" and -1 not in at and at == sorted(at), at
+
+
 def test_the_help_title_puts_a_hostile_name_on_one_cut_line():
     """Untrusted (spec R33): a loaded name with a line break or one too long
     for the panel's title row is one line, cut with the ellipsis."""

@@ -440,7 +440,7 @@ previews on this screen, `{{user}}` comes out as the literal word "User".
 | Ctrl+N | Open the **New** chooser on the current mode's Blank (Enter creates it) |
 | Ctrl+F | Jump to the Library rail's search box |
 | Ctrl+S | Save, while focus is in the character or persona editor; anywhere else it saves nothing and says "ctrl+s: nothing to save here" |
-| Escape | In an editor field, leave the field for the editor's **Cancel**; on **Cancel** (or anywhere else in the open editor), cancel it — the unsaved guard included |
+| Escape | In an editor field, leave the field for the editor's **Cancel**; on **Cancel** (or anywhere else in the open editor), cancel it — the unsaved guard included. An open menu closes first |
 | c / p | Switch to the Characters / Personas mode, from a list, a kind chip or a pane handle (a text box types the letter; a button, the editor's **Cancel** included, ignores it) |
 
 **Ctrl+1 – Ctrl+4 always change screens here** — the mode keys are the single

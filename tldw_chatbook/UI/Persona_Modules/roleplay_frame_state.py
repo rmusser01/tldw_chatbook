@@ -1228,7 +1228,8 @@ GUIDE_FOCUS_ROWS: dict[str, tuple[str, str]] = {
     ),
     "esc": (
         "Escape",
-        "One step back, never off the screen: leave a field (in the character "
+        "One step back, never off the screen: close an open menu, cancel a "
+        "**Resume chat** that is still opening, leave a field (in the character "
         "or persona editor, for its **Cancel**; a search that matches nothing "
         "is cleared first), close a chat transcript, cancel an open editor, go "
         "from the centre pane or Inspector to the list; on the list, clear the "
@@ -1720,6 +1721,8 @@ def _help_notes() -> tuple[str, ...]:
     dot = f" {resolve_glyph(_SEPARATOR)} "
     ladder = dot.join(
         (
+            "an open menu > close menu",
+            "a chat that is opening > cancel",
             "a field > leave it (an editor's field > its Cancel)",
             "a chat transcript > back to chats",
             "an open editor > cancel the edit",
