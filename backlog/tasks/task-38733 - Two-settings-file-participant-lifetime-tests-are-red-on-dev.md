@@ -1,8 +1,11 @@
 ---
 id: TASK-38733
 title: "Two settings-file participant lifetime tests are red on dev"
-status: To Do
+status: Done
+assignee:
+- '@claude'
 created_date: 2026-11-04 02:52
+updated_date: '2026-12-10 21:29'
 labels:
 - follow-up
 - tests
@@ -20,6 +23,43 @@ On dev d204ddce70 (2026-11-03), `Tests/Backup_Recovery/test_settings_file_partic
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Both tests pass on dev, with the cause recorded in the task notes
-- [ ] #2 If the failure exposed a product defect, it is fixed rather than the test loosened
+- [x] #1 Both tests pass on dev, with the cause recorded in the task notes
+- [x] #2 If the failure exposed a product defect, it is fixed rather than the test loosened
 <!-- AC:END -->
+
+## Implementation Plan
+
+1. Re-run both tests on dev 9fc2b5ae5b and capture the tracebacks.
+2. `test_runtime_serialization_is_inside_admitted_source`: find the extra `json.dumps`. If it is not the runtime store's own serialization, make the test observe only that module's serializer. Keep the exact `seen == [True]` assertion.
+3. `test_writeback_failure_does_not_wedge_the_operation_file_list`: trace why a rejected fsync surfaces as `RecoveryRequired`. If that is a product defect, fix `raw_participants.file` so a rejected flush raises the `OSError` and the operation still retires.
+4. Show the product fix red then green, with a negative control for the test-side change. Run the Backup_Recovery files that cover `raw_participants.file`.
+
+## Implementation Notes
+
+There are two separate causes. The second is a product defect, fixed in `raw_participants.file`.
+
+**`test_runtime_serialization_is_inside_admitted_source`: the test observed too much.**
+- On dev 9fc2b5ae5b it failed with `[True, True] == [True]`.
+- The extra `json.dumps` call is not the runtime store's. 6fdf5ecd8f (2026-10-04) made the first storage admission write its control-record ancestry, and that write serializes through the same shared `json` module the test patched (`source_state.json.dumps`).
+- The test now replaces only `source_state`'s own `json` binding with an observer, so it sees exactly the store's serializer. `seen == [True]` is unchanged.
+- Negative control: moving `json.dumps` above the admitted scope in `RuntimeSourceStateStore.save` turns it red (`[False] == [True]`). The edit was restored afterwards.
+
+**`test_writeback_failure_does_not_wedge_the_operation_file_list`: a rejected fsync wedged the operation.**
+- On dev the `OSError` from the durability barrier was followed by `RecoveryRequired: raw_resources_not_retired` from `close_descriptor`, then `RecoveryRequired: raw_operation_provenance_invalid` from the caller's `remove_temporary`. The operation's pins and `_states` entry were never released.
+- Two merges collided:
+  - #2804 (2be30c2ca7, merged 9b66dfb8a5, 2026-09-23) moved `flush_file(fd)` inside the `try` that marks the state uncertain on any exception.
+  - #2805 (5084abdef9 plus this test, merged as 50f6096db4, 2026-09-25) had moved `state.files.remove(text)` ahead of the barrier, so that a rejected writeback still retires the operation. Its pre-merge sync (e43e0ce7de) kept #2804's uncertain marking.
+  - The test has been red since 50f6096db4.
+- Fix: `state.files.remove(text)` runs once the wrapper is provably closed, then `flush_file(fd)` runs outside the uncertain-marking `try`. A failed wrapper close still marks the state uncertain, and an unclosed wrapper still raises `raw_resources_not_retired`.
+- A rejected barrier raises before any publication: every `w` caller publishes with `replace` only after the `with` block, and the caller's cleanup removes the unpublished temporary. So it is not unresolved evidence. The verified descriptor still closes in the outer `finally`, and the operation retires. Append callers (prompt history) already mark their own append uncertainty.
+
+**Evidence.**
+- Red on dev 9fc2b5ae5b (`run.sh <base> pytest <both nodes> -n 0`): both failed as above.
+- Green on head: the file together with `test_raw_file_single_flush.py` (Windows-only, so skipped here), `-n 4`, run twice: 44 passed, 3 skipped both times.
+- Covering run: the 72 test files that reference `raw_participants`, `-n 4`, gave 1771 passed, 54 failed.
+  - 50 of the 54 also fail on plain dev 9fc2b5ae5b when run by node id. They are pre-existing reds in `test_console_config_sync_lifetime`, `test_console_snapshot_source_contracts`, `test_raw_related_source_preparation` and others.
+  - The other 4 pass on head when run alone (`-n 0`: 4 passed) and with their whole files (`-n 4`: 71 passed). They were load-dependent in the large run.
+
+**Lane:** the file runs on no PR lane; this task's criteria do not ask for one.
+
+**Files:** `tldw_chatbook/Backup_Recovery/raw_participants.py`, `Tests/Backup_Recovery/test_settings_file_participant_lifetimes.py`.

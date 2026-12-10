@@ -1309,27 +1309,28 @@ def file(operation, path, mode):
         finally:
             try:
                 io.TextIOWrapper.close(text)
-                if mode in {"w", "a"}:
-                    # Closing the wrapper only pushes user-space buffers into
-                    # the descriptor. replace goes on to fsync the destination
-                    # DIRECTORY, so without this the entry was made durable
-                    # while the blocks it points at were not -- the classic
-                    # rename-without-fsync corruption, on the user's own MCP,
-                    # chat-source and dictionary state. The descriptor is still
-                    # the verified one here; close_descriptor retires it in the
-                    # outer finally, after this.
-                    flush_file(fd)
             except BaseException:
-                # A flush failure is unresolved evidence like any other: mark
-                # the operation uncertain so publication cannot proceed.
+                # A failed close leaves the wrapper's resources unresolved.
                 state.uncertain = True
                 raise
             if not text.closed or not native.closed:
                 state.uncertain = True
                 raise bootstrap.RecoveryRequired("raw_resources_not_retired")
-            # The closed wrapper and canonical durability barrier are complete.
-            # The outer finally still owns the exact native descriptor.
+            # The wrapper is provably closed; `_retire` gates on `state.files`,
+            # so this must not hang off the barrier below (5084abdef9).
             state.files.remove(text)
+            if mode in {"w", "a"}:
+                # Closing the wrapper only pushes user-space buffers into
+                # the descriptor. replace goes on to fsync the destination
+                # DIRECTORY, so without this the entry was made durable
+                # while the blocks it points at were not -- the classic
+                # rename-without-fsync corruption, on the user's own MCP,
+                # chat-source and dictionary state. A rejected barrier raises
+                # before any publication and the caller's cleanup removes the
+                # unpublished temporary, so it is not unresolved evidence: the
+                # verified descriptor still closes in the outer finally and
+                # the operation retires (TASK-38733).
+                flush_file(fd)
     finally:
         # closefd=False makes descriptor lifetime independent of wrapper GC.
         if native is not None and not native.closed:
