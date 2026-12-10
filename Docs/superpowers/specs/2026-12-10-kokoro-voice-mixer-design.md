@@ -1,7 +1,7 @@
 # Kokoro Voice Mixer (chatbook) — Design
 
 Date: 2026-12-10
-Status: Draft, awaiting approval
+Status: Approved 2026-12-10; review revisions awaiting sign-off
 Companion: tldw_server PR #4466 (branch `feat/kokoro-voice-mixer`), spec
 `Docs/superpowers/specs/2026-12-09-kokoro-voice-mixer-design.md` in that repo.
 
@@ -159,7 +159,11 @@ Keep the following identical to the server:
 - **format_recipe** leaves out weights equal to 1 and writes others with `{w:g}`.
 - **Saved-mix limits:** weight ≤ 100 (`MIX_WEIGHT_MAX`), speed 0.5–2.0.
 - **IDs:** `MIX_ID_RE = ^mix:[A-Za-z0-9_-]{1,100}$`. Starter IDs are `mix:starter-<slug>`;
-  saved-mix IDs never start with `starter-`.
+  saved-mix IDs never start with `starter-`. **Chatbook only generates lowercase IDs**
+  (12 hex characters), and every `mix:` lookup lowercases first.
+  `TTS/legacy_request_builder.py` ~102 lowercases every voice (`voice=voice.lower()`), so
+  a mixed-case ID would break in briefing audio and the first-run wizard, which build
+  their requests there.
 - **Starters:** the same 7 `StarterMix` rows (slug, name, recipe, speed, sample line):
   grace `af_nicole+af_aoede(0.2)` 0.9, kate `af_nicole+af_aoede` 0.85, emily
   `bf_lily+af_nicole(0.3)` 0.85, james `bm_lewis+am_onyx(0.2)+af_aoede(0.2)` 0.85,
@@ -225,7 +229,10 @@ Errors raise a chatbook error type that names the offending term, not the server
   - `test_partial_native_write_retires_only_after_temporary_cleanup`
 
   Port them to a backend that still does fenced loose-voice file I/O (Chatterbox's or
-  Higgs's voice manager), so the fence keeps its coverage. *(My call.)*
+  Higgs's voice manager), so the fence keeps its coverage. If those managers don't fit
+  the scenarios cleanly, run the same scenarios against a minimal test-only receiver
+  decorated with `@voice_files.call` instead. Either way, the coverage stays.
+  *(My call.)*
 - **The fence and Kokoro.** Once the store is gone, Kokoro does no loose-voice file I/O.
   Drop the `@voice_files.call` wrapper from its `__init__` rather than giving
   `TTS/loose_voice_lifetime.py` `_root` a new Kokoro root. Rooting it at `voice_dir`
@@ -250,19 +257,25 @@ Errors raise a chatbook error type that names the offending term, not the server
 - **Delete is a soft delete** (`"deleted": true`). Deleted mixes leave pickers but still
   resolve wherever their ID is stored. Pickers that reset unlisted voices may switch
   away; the delete confirmation says so.
-- **Migration from the old format.** On first read, a file in the old shape is
-  converted:
+- **Migration from the old format. Reads never write.** The engine and the pickers read
+  the file while speaking and building lists. A write there would be an unfenced profile
+  write during a possible backup capture, because the engine's fenced blend store is
+  removed (§2). So the reader understands both formats and converts the old one in
+  memory, the same way every time:
   - Each entry becomes a mix with its voices in order, speed 1.0, and
     `"legacy_key": "<original blend key>"`. `legacy_key` is an optional field of the v1
     format, present only on migrated mixes, and the `blend:` alias resolves through it.
+  - Its ID is derived from the old key (the first 12 hex characters of its SHA-1). It is
+    lowercase and stable across reads, so a selection made before the first save still
+    resolves after it.
   - Its name is the old key, trimmed to 80 characters. A case-insensitive clash with
     an earlier entry gets " (2)", " (3)", and so on.
   - The description is dropped.
   - Entries whose voices don't validate are skipped, with a log line naming the entry.
-    Nothing else is lost.
 
-  The converted file is written in place, and one backup copy of the old file is kept
-  beside it (`kokoro_voice_blends.json.pre-mixer`).
+  The mixer's first save writes the new format. It keeps the old file's raw entries
+  verbatim under a `"legacy_blends"` key, so nothing is lost. There is no second file:
+  recovery lists the profile files it covers by name (`TTS/recovery.py` ~179).
 - **A file chatbook can't read is never overwritten.** If the file exists but doesn't
   parse as either format, the mixer shows the error and lists only the starters, and
   Save is refused until the user fixes or moves the file.
@@ -280,8 +293,15 @@ Errors raise a chatbook error type that names the offending term, not the server
   left alone. *(My call.)*
 - **The picker is the voice list.** For Kokoro, the pickers' choices are what selections
   are checked against (Background), so nothing in `legacy_catalog` changes. Each picker
-  reads the choice helper when it builds its options, so a newly saved mix shows the
-  next time a picker is built, with no restart.
+  reads the choice helper when it builds its options.
+- **Pickers stay current.** The playground rebuilds its Kokoro list only when a catalog
+  is applied (provider change and similar, `speech_catalog_mixin.py` `_apply_catalog`
+  callers), not when you come back from the mixer. After a save, rename, duplicate or
+  delete, the mixer posts a "Kokoro mixes changed" message, and the mounted Speech
+  pickers (playground, both audiobook pickers) rebuild their Kokoro options. If the
+  builder finds those panes are remounted on every view switch anyway, the message can
+  go. Either way, a mix saved in the mixer must be selectable in the playground at once,
+  with no restart or provider switch. "Use" depends on this.
 - **Unlisted selections.** A selection that isn't in a picker's list, such as a deleted
   mix, is reset by the pickers that reset today (the playground and the audiobook
   select). The server accepted the same behaviour, and the delete confirmation warns
@@ -333,20 +353,28 @@ Errors raise a chatbook error type that names the offending term, not the server
   - Add a voice from the 54 stock voices (no mixes inside mixes). At most 5.
   - Each voice has a weight from 0.05 to 1.00 in steps of 0.05. The share column shows
     `w / Σw` as percentages that total 100 (largest-remainder rounding, as in the
-    reference app). A recipe loaded with weights above 1 (for example `a(2)+b(1)`)
-    keeps its exact weights until the user edits a row; then it is rescaled by its
-    largest weight. *(My call.)*
+    reference app). A recipe loaded with weights above 1 (for example `a(2)+b(1)`) is
+    rescaled by its largest weight when it loads (`a+b(0.5)`). The blend already
+    divides by the largest weight, so the voice is identical, and there is no special
+    mode for "unedited" weights. *(My call.)*
   - ★ marks the base voice; choosing ★ on another row moves that voice to the top.
     Removing the base voice promotes the next one.
   - Speed 0.6–1.3, step 0.05, default 0.9. A saved mix's speed is only the mixer's
     default; other screens use their own speed setting.
-  - "Surprise me" makes a random mix of 2–3 distinct voices.
+  - "Surprise me" makes a random mix of 2–3 distinct voices that share the language of
+    the current base voice (English when the mixer is empty). A random Japanese base
+    reading the English sample line would sound broken. *(My call.)*
   - **Recipe field:** it shows the current recipe, and pasting a valid recipe loads it.
     An invalid one shows an inline error naming the bad term.
-  - **Preview** speaks the sample text with the recipe and the mixer speed, through the
-    playground's existing synthesis and playback path, so nothing needs saving first.
-    When Kokoro isn't ready, Preview is disabled with the reason, as the playground
-    shows it. Choosing a starter fills in its sample line.
+  - **Preview** speaks the sample text with the recipe and the mixer speed, so nothing
+    needs saving first. The precedent is the audiobook chapter preview, which posts
+    `STTSPlaygroundGenerateEvent` from outside the playground (`STTS_Window.py` ~1483).
+    But that event's result may land in the playground's output panel rather than play
+    where the user is. Requirement: the user hears the preview while staying in the
+    mixer, and a second Preview while one is running is refused, not queued. The builder
+    verifies the routing before building on it. When Kokoro isn't ready, Preview is
+    disabled with the reason, as the playground shows it. Choosing a starter fills in its
+    sample line.
   - **Save / Save as new / Rename (name field) / Delete.** The delete confirmation says:
     "Screens already using this mix keep using it, but it leaves the voice lists. Some
     screens may switch to another voice the next time they open."
@@ -392,7 +420,7 @@ Designer's calls (open to override):
 - `blend:<name>` stays as a legacy alias for migrated blends.
 - Unresolvable mixes and recipes are errors, never a fallback voice.
 - Weights are edited with −/+ in steps of 0.05; shares are derived.
-- One backup copy of the old file is kept on migration.
+- Reads never write; old blends are converted in memory and the first mixer save persists them, keeping the raw old entries in the same file.
 
 ## Left to the builder
 
@@ -407,6 +435,17 @@ Designer's calls (open to override):
 One PR into `dev`, in this order of commits: the mix core (§1); engine blending and the
 removals (§2); the store and migration (§3); mixes as voices (§4); the mixer view (§5);
 docs (§6).
+
+**Derived artifacts this touches.** `./scripts/preflight.sh` catches all of them; read
+what it reports before regenerating anything.
+- Removing `VoiceBlendDialog` and adding the mixer change the generated CSS bundles
+  (`screen_css_scoped.tcss` / `screen_css_self.tcss`).
+- They also change the boot-budget snapshots. `Tests/Performance/boot_budget_snapshots/
+  preimport_payload.json` lists `voice_blend_paths` and `voice_blend_dialog`, and
+  `boot_css_bytes.json` lists the dialog's CSS.
+- `Tests/UI/modal_wide_tier_registry.py` names `VoiceBlendDialog`.
+- New log lines may need rows in the persistent-diagnostic inventory, and new label or
+  notify sites must pass the markup census.
 
 ## Testing
 
@@ -425,9 +464,16 @@ docs (§6).
   `/Users/macbook-dev/Documents/GitHub/tldw_server2/models/kokoro/onnx/`, as
   `model.onnx` and `voices-v1.0.bin`. Chatbook's default model name is
   `kokoro-v1.0.onnx`, so the test takes the paths from environment variables.
-- **Store:** save, rename, duplicate, soft delete, and name uniqueness. Migration from an
-  old-format file (good and bad entries, backup copy written once). An unreadable file
-  is never overwritten.
+- **Store:**
+  - save, rename, duplicate, soft delete, and name uniqueness;
+  - an old-format file is read correctly: good and bad entries, stable derived IDs,
+    and a working `blend:` alias;
+  - resolving a voice and building a picker leave the file's bytes unchanged;
+  - the first save writes the new format, with the raw old entries under
+    `legacy_blends`;
+  - an unreadable file is never overwritten.
+- **Case:** a saved `mix:` ID and a starter survive `build_legacy_speech_request`'s
+  lowercasing and still resolve.
 - **Voices everywhere:**
   - the choice helper's contents;
   - `effective_settings` accepts a Kokoro `mix:` voice and a recipe;
@@ -440,7 +486,9 @@ docs (§6).
 - **UI (Textual pilot):** add and remove voices, base promotion, shares totalling 100,
   recipe paste (valid and invalid), Save / Save as new / Delete, Use, and Preview
   disabled when Kokoro isn't ready. The sidebar row, the Voice tools button and the
-  playground's "Mix a voice" link (shown only for Kokoro) all open the mixer. Plus a live check with the verify skill against a
+  playground's "Mix a voice" link (shown only for Kokoro) all open the mixer. A mix
+  saved in the mixer is selectable in the playground at once. Preview plays while the
+  mixer stays open. "Surprise me" stays within one language. Plus a live check with the verify skill against a
   scratch profile.
 - Run every pytest through the scratch HOME/XDG/`TLDW_CONFIG_PATH` wrapper, never
   against the real profile.
