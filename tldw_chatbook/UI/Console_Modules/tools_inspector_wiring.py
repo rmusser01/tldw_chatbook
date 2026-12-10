@@ -544,7 +544,7 @@ def _owned_plugin_profile_ids(skills_svc: Any | None, workspace_id: str | None) 
     return frozenset(owned)
 
 
-def _capture_canvas_available(screen: Any, app_config: Mapping[str, Any]) -> bool:
+def _capture_canvas_available(screen: Any) -> bool:
     runtime = getattr(screen, "_console_runtime_ref", None)
     if runtime is not None:
         fn = getattr(runtime, "canvas_enabled", None)
@@ -553,13 +553,11 @@ def _capture_canvas_available(screen: Any, app_config: Mapping[str, Any]) -> boo
                 return bool(fn())
             except Exception:  # noqa: BLE001
                 return False
+    # load_settings() does not carry [canvas] into app_config (TASK-34000.53),
+    # so read the gate through Canvas's own reader, which also honours the
+    # TLDW_CANVAS_ENABLED override.
     from ...Canvas.config_policy import get_canvas_execution_enabled
 
-    canvas_cfg = app_config.get("canvas") if isinstance(app_config, Mapping) else None
-    if isinstance(canvas_cfg, Mapping) and "enabled" in canvas_cfg:
-        from ...config import coerce_bool_setting
-
-        return coerce_bool_setting(canvas_cfg.get("enabled"), True)
     try:
         return bool(get_canvas_execution_enabled())
     except Exception:  # noqa: BLE001
@@ -1023,7 +1021,7 @@ def ensure_tools_controller(screen: Any) -> ConsoleToolsInspectorController:
             else True
         )
         direct_lib = bool(load_direct_library_tools(app_config))
-        canvas_avail = _capture_canvas_available(screen, app_config)
+        canvas_avail = _capture_canvas_available(screen)
         runtime_backend = getattr(session_copy, "runtime_backend", "local")
         archive_avail = bool(not ephemeral and library_allowed and runtime_backend == "local")
 

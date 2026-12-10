@@ -1323,7 +1323,7 @@ def _build_builtin_app_group(
             tags = tuple(ref.tags)
         except Exception as exc:  # noqa: BLE001 -- keep entry visible if optional dep absent
             logger.debug(
-                "Gateable builtin %s instantiated via metadata fallback (type=%s)",
+                "Gateable builtin {} instantiated via metadata fallback (type={})",
                 name,
                 type(exc).__name__,
             )

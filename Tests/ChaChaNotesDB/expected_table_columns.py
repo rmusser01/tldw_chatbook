@@ -509,6 +509,14 @@ EXPECTED_TABLE_COLUMNS: dict[str, frozenset[str]] = {
             "message_version",
         }
     ),
+    "console_tool_override_preferences": frozenset(
+        {
+            "conversation_id",
+            "schema_version",
+            "revision",
+            "overrides_json",
+        }
+    ),
     "console_trace_artifacts": frozenset(
         {
             "artifact_id",
