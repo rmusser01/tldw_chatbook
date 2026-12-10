@@ -2890,6 +2890,34 @@ async def test_the_stray_chip_survives_its_own_key_and_clears_on_the_next(
             await pilot.pause()
 
 
+async def test_a_click_from_nothing_focused_ends_the_stray_chip(
+    mock_app_instance, volume_348
+):
+    """Spec 4.8 L6: with nothing focused (a control that disabled itself
+    dropped focus) a stray Ctrl+S shows the chip, and a click into the
+    search box ends it. No blur comes first, so the focus handler alone
+    ends it (TASK-33910.65; the list-to-button move in the test above also
+    blurs). New with B3: dev has no chip."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        footer = screen.query_one(AppFooterStatus)
+        chip = f"{_NOTHING_TO_SAVE} | "
+        screen.set_focus(None)
+        await pilot.pause()
+        assert screen.focused is None
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        assert screen.focused is None
+        assert footer.shortcut_text.startswith(chip), footer.shortcut_text
+        assert await pilot.click("#personas-library-search")
+        search = screen.query_one("#personas-library-search", Input)
+        await wait_until(pilot, lambda: screen.focused is search, what="the click")
+        await pilot.pause()
+        assert not footer.shortcut_text.startswith(chip), footer.shortcut_text
+
+
 async def test_save_and_continue_saves_the_form_with_focus_on_the_list(
     mock_app_instance, volume_348
 ):
