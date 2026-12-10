@@ -23812,6 +23812,18 @@ scheduler reservation fairness. The same run exposed healthy provider
 preparation exceeding fixture polling deadlines; extend only those harness
 waits with observed unfinished work, leaving production budgets unchanged.
 
+**`accepted_at` had the same race (TASK-45642, 2026-12-10).** The corrected
+regression then failed 6 of 40 runs under 4 concurrent loops (dev 9fc2b5ae5b),
+with the producer accepted first. A probe that logged every slot claim and
+`accept` showed the scheduler admitting the waiting conversation first in all
+40 runs, 0.2-4 ms ahead. Both slots had freed almost together, so both wakes
+were admitted together, and acceptance followed each delivery's preparation
+speed, 40-70 ms apart. Every durable stamp after admission (`created_at`,
+`accepted_at`, payload order) inherits that race. Admission fairness only
+shows when the two contend for one slot: hold the other slot until the
+contested one is taken and accepted. Check that the fixed test still fails
+with the fairness rule disabled; here 5 of 5 did.
+
 
 ## Save changes native identity without rewriting causal work
 
