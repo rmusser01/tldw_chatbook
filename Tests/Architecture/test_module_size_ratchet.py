@@ -790,7 +790,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-10: Escape from a text field is a priority binding (the second
     # Escape binding, its check_action gate, action_roleplay_escape_field
     # and the binding comment): +23 (17,737 -> 17,760, exact measurement).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17760,
+    # Owner decision (expand limits, never contort code), TASK-33910.58,
+    # 2026-12-10: a press counts for the focus fence before its click moves
+    # focus, the scrollbar's included (the get_focusable_widget_at
+    # override): +15 (17,760 -> 17,775, exact measurement).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17775,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a

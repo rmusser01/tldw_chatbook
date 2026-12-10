@@ -17339,6 +17339,21 @@ class PersonasScreen(BaseAppScreen):
         """A click: the user's move (R3)."""
         self._note_focus_intent()
 
+    def get_focusable_widget_at(self, x: int, y: int) -> Widget | None:
+        """Count a press before its click moves focus (TASK-33910.58, O-58).
+
+        Textual calls this for every MouseDown, synchronously, before it
+        focuses the click's target; the MouseDown reaches ``on_mouse_down``
+        some hops later, after an async focus move scheduled in the same
+        frame could land (the Library's TASK-39050 fix). A scrollbar press,
+        which the scrollbar stops before ``on_mouse_down``, counts here too,
+        so a scrollbar drag is a user move. The wheel is not counted: the
+        owner deferred it to one shared hook with Notes and Library
+        (TASK-34000.104).
+        """
+        self._note_focus_intent()
+        return super().get_focusable_widget_at(x, y)
+
     def _note_focus_intent(self) -> None:
         """The user acted: async focus hand-offs scheduled before now stand
         down (``_restore_character_return_focus``, the TTS selector)."""

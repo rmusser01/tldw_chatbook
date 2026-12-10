@@ -1340,6 +1340,78 @@ async def test_an_arrow_during_a_deep_link_load_keeps_the_users_focus(
         assert screen._pending_character_return_focus_id is None
 
 
+async def test_a_click_in_the_same_frame_as_a_deep_link_return_keeps_its_focus(
+    mock_app_instance, volume_348, monkeypatch
+):
+    """TASK-33910.58 AC#3: Textual moves focus for a click in
+    ``Screen._forward_event`` and only then posts the MouseDown, which reaches
+    the screen's ``on_mouse_down`` some hops later. A deep-link return that
+    runs in between (an after-refresh callback) must still see the click.
+    The click goes through ``_forward_event`` as ``pilot.click`` sends it, and
+    the return runs before any await; a spy shows the screen had not seen the
+    MouseDown yet. The clicked box keeps focus. On B3 the return took it
+    (``on_mouse_down`` counted the click too late); dev has no fence."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        search = screen.query_one("#personas-library-search", Input)
+        assert screen.focused is screen.query_one(RoleplayItemList)
+        downs: list[events.MouseDown] = []
+        on_mouse_down = PersonasScreen.on_mouse_down
+
+        def spy(self, event: events.MouseDown) -> None:
+            downs.append(event)
+            on_mouse_down(self, event)
+
+        monkeypatch.setattr(PersonasScreen, "on_mouse_down", spy)
+        screen.apply_navigation_context({"return_focus": _RETURN_TARGET[1:]})
+        x, y = search.region.offset  # where pilot.click aims
+        assert screen.get_widget_at(x, y)[0] is search
+        click = events.MouseDown(search, x, y, 0, 0, 1, False, False, False, x, y)
+        screen._forward_event(click)
+        assert screen.focused is search and downs == []
+        screen._restore_character_return_focus()
+        assert downs == []
+        await settle(pilot)
+        assert len(downs) == 1, downs
+        assert screen.focused is search, screen.focused
+        assert screen._pending_character_return_focus_id is None
+
+
+async def test_a_scrollbar_drag_during_a_deep_link_load_keeps_the_users_focus(
+    mock_app_instance, volume_348
+):
+    """TASK-33910.58 AC#2 (owner decision O-58: a scrollbar drag counts, the
+    wheel waits for TASK-34000.104): dragging the items list's scrollbar
+    while a deep-link return is pending is the user's move, so the return
+    stands down and the list keeps focus. The scrollbar stops its MouseDown,
+    so ``on_mouse_down`` never sees the press; the press is counted where
+    Textual looks for the click's focus. On B3 the return took focus after
+    the drag; dev has no fence."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        item_list = screen.query_one(RoleplayItemList)
+        assert screen.focused is item_list
+        await wait_until(
+            pilot, lambda: item_list.max_scroll_y > 0, what="a scrollable list"
+        )
+        bar = item_list.vertical_scrollbar
+        assert item_list.scroll_y == 0 and bar.region.height > 2, bar.region
+        screen.apply_navigation_context({"return_focus": _RETURN_TARGET[1:]})
+        assert await pilot.mouse_down(bar)  # the thumb, at the top
+        await pilot.hover(bar, offset=(0, bar.region.height // 2))
+        await pilot.mouse_up(bar, offset=(0, bar.region.height // 2))
+        await settle(pilot)
+        assert item_list.scroll_y > 0, "the drag did not scroll the list"
+        screen._restore_character_return_focus()
+        await settle(pilot)
+        assert screen.focused is item_list, screen.focused
+        assert screen._pending_character_return_focus_id is None
+
+
 @pytest.mark.parametrize("case", ["leaves", "hidden", "missing", "outside"])
 async def test_a_return_focus_id_that_leaves_or_is_hidden_lands_on_the_list(
     mock_app_instance, volume_348, monkeypatch, case
