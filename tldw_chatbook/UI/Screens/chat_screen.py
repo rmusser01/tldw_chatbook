@@ -187,9 +187,11 @@ from ..Console_Modules import inspector_data
 from ..Console_Modules import skill as skill_controller
 from ..Console_Modules.wiring import (
     _commit_captured_console_draft,
+    _on_console_new_skill_created,
     build_console_controllers,
     environment_scope_stamp,
     console_view_hooks as _console_view_hooks,
+    open_library_skill_handoff as _open_library_skill_handoff,
 )
 from ..Console_Modules import raw_cli as raw_cli_ui
 from ..Console_Modules import composer_run_controls as run_controls
@@ -9248,6 +9250,8 @@ class ChatScreen(BaseAppScreen):
         return adapter
 
     console_view_hooks = _console_view_hooks
+    open_library_skill_handoff = _open_library_skill_handoff
+    _on_console_new_skill_created = _on_console_new_skill_created
 
     def _release_consumed_console_launch(
         self,

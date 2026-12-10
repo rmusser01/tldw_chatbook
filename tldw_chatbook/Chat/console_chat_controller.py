@@ -432,6 +432,7 @@ if TYPE_CHECKING:
     from tldw_chatbook.Chat.response_rules.runtime import ResponseRuleRuntime
     from tldw_chatbook.Chat.console_goal_runs import GoalIterationAuthorization
     from tldw_chatbook.Agents.agent_lesson_promotion import ManagedSkillProposalGate
+    from tldw_chatbook.Agents.skill_proposal_gate import NewSkillProposalGate
     from tldw_chatbook.Chat.console_context_budget_copy import ContextOverflowCause
     from tldw_chatbook.Agents.hook_permissions import HookPermissions
     from tldw_chatbook.Agents.persona_policy import PersonaToolPolicy
@@ -2692,6 +2693,24 @@ def build_managed_skill_promotion_review_hook(
     )
 
 
+def build_new_skill_proposal_review_hook(
+    gate: "NewSkillProposalGate",
+    request_approvals: Callable[[list["MCPPendingCall"]], dict[str, str]],
+) -> Callable[[list["ToolCall"], str], dict[str, ToolReviewValue]]:
+    """Forward to the documented console_interrupt_rounds implementation."""
+    from tldw_chatbook.Chat.console_interrupt_rounds import (
+        build_new_skill_proposal_review_hook as _owned_build_new_skill_proposal_review_hook,
+    )
+
+    return _owned_build_new_skill_proposal_review_hook(
+        gate,
+        request_approvals,
+        read_global_ToolReviewValue=lambda: ToolReviewValue,
+        read_global_USER_DENIED_REFUSAL=lambda: USER_DENIED_REFUSAL,
+        read_global__review_decision=lambda: _review_decision,
+    )
+
+
 def build_virtual_cli_review_hook(
     provider: "VirtualCliProvider",
     request_approvals: Callable[[list["MCPPendingCall"]], dict[str, str]],
@@ -4525,6 +4544,8 @@ class ConsoleChatController:
         #: most controller-only tests, matching every other UI bridge slot
         #: here.
         self.notify_run_outcome: Callable[[str, ConsoleRunStatus], None] | None = None
+        self.on_new_skill_created: Callable[[str], None] | None = None
+        self.last_created_skill_handoff: dict[str, str] | None = None
         #: PR3a-1 Task 6b (audit F3): per session, the turn's provider
         #: signals object plus HOW MANY of its usage payloads were attached
         #: to the assistant message. A fleet child keeps streaming into the
@@ -26652,6 +26673,23 @@ class ConsoleChatController:
             notice_code=ConsoleCitationNoticeCode.REPAIRED,
             selected_body=selected.selected_body,
         )
+
+    def _handle_new_skill_created(self, skill_name: str) -> None:
+        """Record latest untrusted-skill handoff and marshal non-authorizing UI cue."""
+        name = str(skill_name)
+        self.last_created_skill_handoff = {"destination": "skills", "skill_name": name}
+        callback = self.on_new_skill_created
+        if callback is None:
+            return
+        app = getattr(self, "app", None)
+        call_from_thread = getattr(app, "call_from_thread", None)
+        if callable(call_from_thread):
+            if getattr(app, "_thread_id", None) == threading.get_ident():
+                callback(name)
+            else:
+                call_from_thread(callback, name)
+            return
+        callback(name)
 
     @checked_generation
     @_close_remote_sessions_at_run_end

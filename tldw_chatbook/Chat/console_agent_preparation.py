@@ -5,6 +5,113 @@ from __future__ import annotations
 from . import console_agent_bridge as native_host
 
 
+def resolve_local_skills_service(
+    skills_service: native_host.Any | None,
+    *,
+    skills_context: native_host.Mapping[str, native_host.Any] | None = None,
+) -> native_host.Any | None:
+    """Resolve the local ``LocalSkillsService`` when local skills mode is active.
+
+    Returns ``None`` for server-only scope services, server-mode contexts, or
+    missing local backends so ``propose_new_skill`` never binds or advertises
+    without a real local skill store.
+    """
+    if skills_service is None:
+        return None
+    if isinstance(skills_context, native_host.Mapping) and (
+        skills_context.get("backend") == "server"
+    ):
+        return None
+    for attr in ("active_mode", "mode"):
+        mode_val = getattr(skills_service, attr, None)
+        if mode_val is not None and str(getattr(mode_val, "value", mode_val)).lower() == "server":
+            return None
+    if hasattr(skills_service, "local_service"):
+        return getattr(skills_service, "local_service", None)
+    from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
+
+    if isinstance(skills_service, LocalSkillsService):
+        return skills_service
+    return None
+
+
+def _build_new_skill_proposal_callbacks(
+    scope_service: native_host.Any | None,
+    local_service: native_host.Any,
+) -> tuple[
+    native_host.Callable[[str], str | None],
+    native_host.Callable[..., native_host.Mapping[str, native_host.Any]],
+]:
+    """Build ADR-376 preflight and untrusted-only creation callbacks."""
+
+    def _preflight(skill_name: str) -> str | None:
+        from tldw_chatbook.Skills_Interop.builtin_skills import BUILTIN_SKILL_DIGESTS
+        from tldw_chatbook.runtime_policy.types import PolicyDeniedError
+
+        try:
+            enforce_scope = getattr(scope_service, "_enforce_policy", None)
+            if callable(enforce_scope):
+                enforce_scope("skills.create.local")
+            enforce_local = getattr(local_service, "_enforce", None)
+            if callable(enforce_local):
+                enforce_local("skills.create.local")
+        except (PolicyDeniedError, PermissionError):
+            return "governance_denied"
+
+        owned_fn = getattr(local_service, "_owned_skill", None)
+        if callable(owned_fn) and owned_fn(skill_name):
+            return "plugin_owned_skill"
+        plugin_svc = getattr(local_service, "_plugin_service", None)
+        if plugin_svc is not None and callable(getattr(plugin_svc, "owns", None)):
+            if plugin_svc.owns(skill_name):
+                return "plugin_owned_skill"
+
+        is_builtin_fn = getattr(local_service, "_is_builtin_skill", None)
+        if callable(is_builtin_fn) and is_builtin_fn(skill_name):
+            return "builtin_skill_exists"
+        if skill_name in BUILTIN_SKILL_DIGESTS:
+            return "builtin_skill_exists"
+        visible_fn = getattr(local_service, "_visible_records", None)
+        if callable(visible_fn):
+            visible = visible_fn(include_disabled_builtins=True)
+            if isinstance(visible, native_host.Mapping):
+                entry = visible.get(skill_name)
+                if isinstance(entry, native_host.Mapping) and entry.get("source") == "builtin":
+                    return "builtin_skill_exists"
+
+        load_index_fn = getattr(local_service, "_load_index", None)
+        if callable(load_index_fn) and skill_name in load_index_fn():
+            return "skill_already_exists"
+        skill_dir_fn = getattr(local_service, "_skill_dir", None)
+        if callable(skill_dir_fn):
+            skill_dir = skill_dir_fn(skill_name)
+            if skill_dir.exists() or skill_dir.is_symlink():
+                return "skill_already_exists"
+        return None
+
+    def _creator(
+        *,
+        name: str,
+        content: str,
+        supporting_files: dict[str, str] | None = None,
+        trust_approved: bool = False,
+    ) -> native_host.Mapping[str, native_host.Any]:
+        del trust_approved  # ADR-376: Console proposals ALWAYS save untrusted.
+        enforce_scope = getattr(scope_service, "_enforce_policy", None)
+        if callable(enforce_scope):
+            enforce_scope("skills.create.local")
+        return native_host.asyncio.run(
+            local_service.create_skill(
+                name=name,
+                content=content,
+                supporting_files=supporting_files,
+                trust_approved=False,
+            )
+        )
+
+    return _preflight, _creator
+
+
 @native_host.contextlib.contextmanager
 def _prepare_native_reply(
     self,
@@ -75,6 +182,8 @@ def _prepare_native_reply(
     library_provider: native_host.Any | None = None,
     library_authority: native_host.Any | None = None,
     managed_skill_promotion_gate: native_host.Any | None = None,
+    new_skill_proposal_gate: native_host.Any | None = None,
+    on_new_skill_created: native_host.Callable[[str], None] | None = None,
     profile_provider: native_host.Any | None = None,
     canvas_provider: native_host.Any | None = None,
     canvas_authority: native_host.Any | None = None,
@@ -271,9 +380,20 @@ def _prepare_native_reply(
     skill_file_bindings = None
     context: native_host.Mapping[str, native_host.Any] = skills_context or {}
     if self._skills_service is not None and skills_context is None:
-        context = native_host.asyncio.run(
-            self._skills_service.get_context(mode="local")
-        )
+        if not (
+            hasattr(self._skills_service, "local_service")
+            and getattr(self._skills_service, "local_service", None) is None
+        ):
+            from tldw_chatbook.Skills_Interop.local_skills_service import (
+                LocalSkillsService,
+            )
+
+            if isinstance(self._skills_service, LocalSkillsService):
+                context = native_host.asyncio.run(self._skills_service.get_context())
+            else:
+                context = native_host.asyncio.run(
+                    self._skills_service.get_context(mode="local")
+                )
     plugin_service = (
         None
         if planning is not None
@@ -345,10 +465,12 @@ def _prepare_native_reply(
     ) or self.light_surface_for(
         turn_skill_bindings, session_id=session_id, conversation_id=conversation_id
     )
+    _new_skill_gate_to_unbind = new_skill_proposal_gate
     if light_surface:
         request_skill_install_confirm = request_skill_script_confirm = None
         request_chat_create_confirm = request_worktree_merge_confirm = None
         managed_skill_promotion_gate = None
+        new_skill_proposal_gate = None
     from tldw_chatbook.Skills_Interop.skill_script_runner import (
         sandbox_supported,
     )
@@ -536,6 +658,27 @@ def _prepare_native_reply(
                 _workflow_preparation.authorization.claim.launch_run_id
             )
 
+    from tldw_chatbook.Agents.automatic_work_runtime import (
+        current_automatic_work as _current_automatic_work_for_proposal,
+    )
+
+    local_skills_for_proposal = (
+        resolve_local_skills_service(
+            self._skills_service,
+            skills_context=skills_context if skills_context is not None else context,
+        )
+        if (
+            new_skill_proposal_gate is not None
+            and not light_surface
+            and not run_is_ephemeral
+            and planning is None
+            and _workflow_preparation is None
+            and work_origin is not native_host.WorkOrigin.AUTOMATIC
+            and _current_automatic_work_for_proposal() is None
+        )
+        else None
+    )
+
     first_request_plan = native_host.build_console_first_request_plan(
         storage_provider=self._storage_provider,
         _catalog=catalog,
@@ -573,6 +716,7 @@ def _prepare_native_reply(
             self._skills_service is not None
             and request_skill_install_confirm is not None
         ),
+        propose_new_skill_enabled=bool(local_skills_for_proposal is not None),
         run_skill_script_enabled=script_tool_enabled,
         fork_chat_enabled=bool(fork_chat_tool is not None),
         new_chat_enabled=bool(new_chat_tool is not None),
@@ -768,6 +912,11 @@ def _prepare_native_reply(
             )
         )
         prepare_managed_skill_promotion_tool = managed_skill_promotion_gate.invoke
+    propose_new_skill_tool = (
+        new_skill_proposal_gate.invoke
+        if local_skills_for_proposal is not None and new_skill_proposal_gate is not None
+        else None
+    )
     # task-5 (skills-fork-reachability): seed this run's own bindings
     # with the names the CONTROLLER already resolved/spliced for the
     # triggering turn (a leading `$skill` mention, or embedded mentions
@@ -2210,6 +2359,7 @@ def _prepare_native_reply(
         review_state_scope=review_state_scope,
         install_skill_tool=install_skill_tool,
         prepare_managed_skill_promotion_tool=(prepare_managed_skill_promotion_tool),
+        propose_new_skill_tool=propose_new_skill_tool,
         run_skill_script_tool=run_skill_script_tool,
         archive_recovery_provider=recovery_provider,
         fork_chat_tool=fork_chat_tool,
@@ -2462,6 +2612,7 @@ def _prepare_native_reply(
             if (
                 canvas_turn_controller is not None
                 or managed_skill_promotion_gate is not None
+                or _new_skill_gate_to_unbind is not None
                 or raw_shell_progress_run_ids
                 or primary_buddy_run_ids
                 or tool_activity._rows
@@ -2473,6 +2624,21 @@ def _prepare_native_reply(
             _workflow_preparation.check_local_sources()
 
         _workflow_preparation._no_launch_close_guard = no_launch_metadata_only
+    if local_skills_for_proposal is not None and new_skill_proposal_gate is not None:
+        _preflight_new_skill, _create_new_skill = _build_new_skill_proposal_callbacks(
+            self._skills_service,
+            local_skills_for_proposal,
+        )
+        _effective_on_created = (
+            on_new_skill_created
+            if on_new_skill_created is not None
+            else getattr(new_skill_proposal_gate, "_on_created", None)
+        )
+        new_skill_proposal_gate.bind_service(
+            preflight=_preflight_new_skill,
+            creator=_create_new_skill,
+            on_created=_effective_on_created,
+        )
     try:
         yield prepared
     finally:
@@ -2495,6 +2661,8 @@ def _prepare_native_reply(
                 native_host.logger.warning("canvas run settlement failed closed")
         if managed_skill_promotion_gate is not None:
             managed_skill_promotion_gate.unbind_reader()
+        if _new_skill_gate_to_unbind is not None:
+            _new_skill_gate_to_unbind.unbind_service()
         unbind_promotion_context = getattr(
             local_provider, "unbind_instruction_promotion_context", None
         )

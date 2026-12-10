@@ -4615,6 +4615,7 @@ def build_console_first_request_plan(
     turn_bundle_block: str,
     install_skill_enabled: bool,
     run_skill_script_enabled: bool,
+    propose_new_skill_enabled: bool = False,
     fork_chat_enabled: bool = False,
     new_chat_enabled: bool = False,
     spawn_override_enabled: bool = False,
@@ -4774,7 +4775,7 @@ def build_console_first_request_plan(
         user_source_names = tuple(
             name for name in user_source_names if name in allowed_tools
         )
-        install_skill_enabled = run_skill_script_enabled = False
+        install_skill_enabled = run_skill_script_enabled = propose_new_skill_enabled = False
         fork_chat_enabled = new_chat_enabled = worktree_merge_enabled = False
         spawn_override_enabled, spawn_override_targets = False, ()
         agent_definitions, fleet_max_live, progress_inbox_exists = (), 1, False
@@ -4912,6 +4913,9 @@ def build_console_first_request_plan(
         install_skill_enabled=install_skill_enabled,
         managed_skill_promotion_enabled=(
             library_provider is not None and not light_surface
+        ),
+        propose_new_skill_enabled=bool(
+            propose_new_skill_enabled and not light_surface and not ephemeral
         ),
         run_skill_script_enabled=run_skill_script_enabled,
         fork_chat_enabled=fork_chat_enabled,
@@ -6169,6 +6173,8 @@ class ConsoleAgentBridge:
         library_provider: Any | None = None,
         library_authority: Any | None = None,
         managed_skill_promotion_gate: Any | None = None,
+        new_skill_proposal_gate: Any | None = None,
+        on_new_skill_created: Callable[[str], None] | None = None,
         profile_provider: Any | None = None,
         code_review_provider: Any | None = None,
         canvas_provider: Any | None = None,
@@ -6264,6 +6270,8 @@ class ConsoleAgentBridge:
             library_provider=library_provider,
             library_authority=library_authority,
             managed_skill_promotion_gate=managed_skill_promotion_gate,
+            new_skill_proposal_gate=new_skill_proposal_gate,
+            on_new_skill_created=on_new_skill_created,
             profile_provider=profile_provider,
             canvas_provider=canvas_provider,
             canvas_authority=canvas_authority,
@@ -6367,6 +6375,8 @@ class ConsoleAgentBridge:
         library_provider: Any | None = None,
         library_authority: Any | None = None,
         managed_skill_promotion_gate: Any | None = None,
+        new_skill_proposal_gate: Any | None = None,
+        on_new_skill_created: Callable[[str], None] | None = None,
         profile_provider: Any | None = None,
         canvas_provider: Any | None = None,
         canvas_authority: Any | None = None,
@@ -6468,6 +6478,8 @@ class ConsoleAgentBridge:
             library_provider=library_provider,
             library_authority=library_authority,
             managed_skill_promotion_gate=managed_skill_promotion_gate,
+            new_skill_proposal_gate=new_skill_proposal_gate,
+            on_new_skill_created=on_new_skill_created,
             profile_provider=profile_provider,
             canvas_provider=canvas_provider,
             canvas_authority=canvas_authority,

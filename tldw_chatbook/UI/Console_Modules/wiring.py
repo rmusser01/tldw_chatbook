@@ -3807,6 +3807,43 @@ async def _prepare_console_turn_to_runtime(
     )
 
 
+def open_library_skill_handoff(self, skill_name: str) -> None:
+    """Open Library > Skills focused on ``skill_name`` for review/approval."""
+    cleaned = str(skill_name or "").strip()
+    if not cleaned:
+        return
+    self.post_message(
+        NavigateToScreen(
+            TAB_LIBRARY,
+            {"destination": "skills", "skill_name": cleaned},
+        )
+    )
+
+
+def _on_console_new_skill_created(self, skill_name: str) -> None:
+    """Non-authorizing UI cue when a Console proposal creates an untrusted skill.
+
+    Records the handoff target and notifies the user to review & approve in
+    Library > Skills without auto-navigating or stealing focus mid-run.
+    """
+    from rich.markup import escape as escape_markup
+
+    cleaned = str(skill_name or "").strip()
+    if not cleaned:
+        return
+    self._last_created_skill_handoff = {
+        "destination": "skills",
+        "skill_name": cleaned,
+    }
+    app = getattr(self, "app_instance", None)
+    notify = getattr(app, "notify", None)
+    if callable(notify):
+        notify(
+            f"Created untrusted skill '{escape_markup(cleaned)}'. "
+            "Review and approve it in Library > Skills before running."
+        )
+
+
 def console_view_hooks(self) -> dict[str, Any]:
     """Return this view's value for every `CONSOLE_VIEW_HOOK_SLOTS` slot.
 
@@ -3857,6 +3894,7 @@ def console_view_hooks(self) -> dict[str, Any]:
         # `call_from_thread`) from `_set_run_state`'s once-guarded
         # non-active terminal branch.
         "notify_run_outcome": self._notify_console_run_outcome,
+        "on_new_skill_created": self._on_console_new_skill_created,
         # task-2154.16 (FB-05): the ACTIVE session's own run failing --
         # one error toast carrying the run's visible copy.
         "notify_run_failure": self._notify_console_run_failure,

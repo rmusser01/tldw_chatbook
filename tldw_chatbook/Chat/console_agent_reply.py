@@ -564,6 +564,43 @@ async def _run_agent_reply(
             review_hook = host.build_combined_review_hook(
                 [review_hook, managed_skill_review_hook]
             )
+        new_skill_proposal_gate = None
+        from .console_agent_preparation import resolve_local_skills_service
+
+        run_is_ephemeral = frozen_workspace_ephemeral or bool(
+            getattr(session, "ephemeral", False)
+        )
+        has_foreground_approval_ui = bool(
+            self.set_pending_approval is not None
+            or self._interrupt_host.has_retained_decision_target(session_id)
+            or self.app is not None
+        )
+        local_skills_for_proposal = resolve_local_skills_service(
+            self._skills_service,
+            skills_context=(
+                turn_context.skill_context_maximum
+                if turn_context.skill_context_maximum
+                else None
+            ),
+        )
+        if (
+            local_skills_for_proposal is not None
+            and not run_is_ephemeral
+            and has_foreground_approval_ui
+            and work_origin is host.WorkOrigin.MANUAL
+        ):
+            from tldw_chatbook.Agents.skill_proposal_gate import NewSkillProposalGate
+
+            new_skill_proposal_gate = NewSkillProposalGate()
+            new_skill_review_hook = host.build_new_skill_proposal_review_hook(
+                new_skill_proposal_gate,
+                host.functools.partial(
+                    self.request_mcp_approvals, session_id=session_id
+                ),
+            )
+            review_hook = host.build_combined_review_hook(
+                [review_hook, new_skill_review_hook]
+            )
 
         # TASK-1971 (Agent Change Review): THIS run's tracked roots -- the
         # same workspace folder bindings the file tools resolve against.
@@ -823,6 +860,12 @@ async def _run_agent_reply(
             library_provider=library_provider,
             library_authority=library_provider_authority,
             managed_skill_promotion_gate=managed_skill_promotion_gate,
+            new_skill_proposal_gate=new_skill_proposal_gate,
+            on_new_skill_created=(
+                self._handle_new_skill_created
+                if new_skill_proposal_gate is not None
+                else None
+            ),
             # Workspace assistant defaults (Task 7): this turn's persona
             # policy rules, from the same captured turn context the
             # providers above were composed under -- the bridge applies

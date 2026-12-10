@@ -1029,6 +1029,12 @@ CONSOLE_VIEW_HOOK_SLOTS: tuple[ConsoleViewHookSlot, ...] = (
         "the whole point.",
     ),
     ConsoleViewHookSlot(
+        "on_new_skill_created",
+        "controller",
+        why="Non-authorizing UI cue after an untrusted skill is created; "
+        "controller retains last_created_skill_handoff while detached.",
+    ),
+    ConsoleViewHookSlot(
         "notify_run_failure",
         "controller",
         why="Guarded at every call site; same reasoning. The run's own "
