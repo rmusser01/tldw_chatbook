@@ -9028,33 +9028,22 @@ class ChatScreen(BaseAppScreen):
         if run_controls.preparing_display_read(self):
             return self._console_chat_store
         store = self._console_chat_store
-        resume_pending = self._console_ordered_resume_pending()
-        # task-28029: `_workspace` is a wiring-set instance attribute
-        # (``build_console_controllers``), yet this helper runs on views
-        # that reach the store BEFORE wiring -- bare ``__new__`` screens in
-        # the state-restore tests, and the early-attach path
-        # ``_bind_view_hooks`` documents. No workspace controller means no
-        # view-scoped context: keep the runtime's safe global default (the
-        # same context an explicit resume holds), exactly as the
-        # ``resume_pending`` branch already does.
-        workspace = getattr(self, "_workspace", None)
-        # Established sessions already own their workspace. Resolving registry
-        # context here is unused and repeats guarded filesystem reads on every
-        # control refresh and printable keystroke (Windows UAT TASK-34369).
-        workspace_context = (
-            workspace._current_console_workspace_context()
-            if workspace is not None
-            and not resume_pending
-            and (store is None or store.active_session_id is None)
-            else None
-        )
-        if store is None:
-            store = self._console_runtime().ensure_chat_store(
-                workspace_context=(None if resume_pending else workspace_context),
-                on_scope_flushed=self._on_console_scope_flushed,
+        if store is None or store.active_session_id is None:
+            # Only startup needs registry context. An explicit resume or a view
+            # that has not yet been wired keeps the runtime's global default.
+            workspace = getattr(self, "_workspace", None)
+            workspace_context = (
+                workspace._current_console_workspace_context()
+                if workspace is not None and not self._console_ordered_resume_pending()
+                else None
             )
-        elif store.active_session_id is None and not resume_pending:
-            if workspace_context is not None:
+            if store is None:
+                store = self._console_runtime().ensure_chat_store(
+                    workspace_context=workspace_context,
+                    on_scope_flushed=self._on_console_scope_flushed,
+                )
+            elif workspace_context is not None and store.active_session_id is None:
+                # Resolving the workspace may itself have established a session.
                 store.set_workspace_context(workspace_context)
         runtime = self._console_runtime()
         if runtime.canvas_controller is not None and runtime.view is self:
