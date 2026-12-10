@@ -488,121 +488,51 @@ async def test_generate_image_modal_returns_the_composed_command():
     assert received == ["/generate-image a fox"]
 
 
-def _fake_controller_with(messages):
-    """Build a controller stub whose transcript is ``messages``.
-
-    The stub bypasses ``__init__`` deliberately (it supplies only a store),
-    so every controller collaborator the subject reaches has to be wired
-    here by hand. task-14803 (commit 5be9e6a04) made ``impersonate_user_reply``
-    resolve its provider selection through
-    ``resolve_turn_execution_context`` -> ``_turn_context_provider``, which
-    this stub then lacked entirely; the screen wires that seam in production,
-    so wire the same production seam here rather than reaching past it.
-    """
-    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
-    from tldw_chatbook.Chat.console_chat_models import (
-        ConsoleChatMessage,
-        ConsoleMessageRole,
-        ConsoleProviderSelection,
-    )
-    from tldw_chatbook.Chat.console_turn_context import ConsoleTurnConfigurationSnapshot
-
-    class _Store:
-        def sessions(self):
-            return ()
-
-        def messages_for_session(self, session_id):
-            # The REAL transcript row type, not a three-attribute stand-in:
-            # the hand-rolled one drifted twice (`metadata`, read by
-            # `_context_content_for` since commit c2038dfe3, was the second),
-            # and a stand-in for a dataclass whose fields all have defaults
-            # buys nothing but drift.
-            return [
-                ConsoleChatMessage(
-                    role=(
-                        ConsoleMessageRole.USER
-                        if r == "user"
-                        else ConsoleMessageRole.ASSISTANT
-                    ),
-                    content=c,
-                    status=s,
-                )
-                for r, c, s in messages
-            ]
-
-    controller = ConsoleChatController.__new__(ConsoleChatController)
-    controller.store = _Store()
-    controller._turn_context_provider = lambda session_id: (
-        ConsoleTurnConfigurationSnapshot.capture(
-            session_id=session_id,
-            provider_selection=ConsoleProviderSelection(provider="test-provider"),
-        )
-    )
-    return controller
-
-
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_impersonate_payload_obeys_the_provider_contract():
-    """cubic PR #1160: the request must be user-first and user-final.
-
-    A seeded character greeting is an assistant-first row, which strict
-    providers reject (task-427); a completed turn leaves the transcript
-    ending on an assistant row, which user-final providers reject.
-    """
+    """Send conversation history that begins and ends with a user turn."""
+    from Tests.Chat.test_console_chat_controller import RecordingStreamingGateway
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 
-    captured: dict[str, list] = {}
-
-    controller = _fake_controller_with(
-        [
-            ("assistant", "Greetings, traveller.", "ok"),  # seeded greeting
-            ("user", "hello", "ok"),
-            ("assistant", "broken reply", "failed"),  # failed row
-            ("assistant", "a real reply", "ok"),  # ends assistant
-        ]
+    store = ConsoleChatStore()
+    session = store.ensure_session()
+    store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content="Greetings, traveller."
+    )
+    store.append_message(session.id, role=ConsoleMessageRole.USER, content="hello")
+    failed = store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content=""
+    )
+    store.append_stream_chunk(failed.id, "broken reply")
+    store.mark_message_failed(failed.id)
+    store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content="a real reply"
     )
 
-    class _Resolution:
-        ready = True
+    gateway = RecordingStreamingGateway()
+    controller = ConsoleChatController(
+        store=store, provider_gateway=gateway, model="test-model"
+    )
+    result = await controller.impersonate_user_reply(session.id)
 
-    async def _resolve(_selection):
-        return _Resolution()
-
-    async def _capture(_session_id, _configuration):
-        return _Resolution(), object()
-
-    async def _collect(_resolution, messages, **_kwargs):
-        captured["messages"] = messages
-        return "drafted reply"
-
-    controller.provider_gateway = type(
-        "_G", (), {"resolve_for_send": staticmethod(_resolve)}
-    )()
-    controller._capture_and_resolve_turn_execution_context = _capture
-    controller._collect_summary_completion = _collect
-    # `_seeded_greeting_text` used to be a @staticmethod(session_messages),
-    # which is why it was re-bound onto the instance here; commit c2038dfe3
-    # (roleplay identity) made it an ordinary method taking (session_id,
-    # session_messages), so the re-bind dropped `self` and the real method on
-    # the class is now the right -- and only correct -- way to reach it.
-
-    result = await controller.impersonate_user_reply("s1")
-    assert result.text == "drafted reply"
-
-    messages = captured["messages"]
-    roles = [m["role"] for m in messages]
+    assert result.text == "ok", result
+    messages = gateway.messages_seen
+    assert messages is not None, "Impersonate must send a provider request"
+    roles = [message["role"] for message in messages]
     assert roles[0] == ConsoleMessageRole.SYSTEM.value
-    # First conversation row is the USER turn -- the greeting was dropped.
     assert roles[1] == ConsoleMessageRole.USER.value
-    assert "Greetings, traveller." not in messages[1]["content"]
-    # The greeting still reaches the model, folded into the system row.
+    assert roles[-1] == ConsoleMessageRole.USER.value, "Send a user-final request"
     assert "Greetings, traveller." in messages[0]["content"]
-    # The failed row never ships.
-    blob = " ".join(str(m["content"]) for m in messages)
-    assert "broken reply" not in blob
-    # And the array ends on a USER turn.
-    assert roles[-1] == ConsoleMessageRole.USER.value
+    assert all("broken reply" not in message["content"] for message in messages), (
+        "Keep failed replies out of the provider request"
+    )
+    assert [message["content"] for message in messages[1:-1]] == [
+        "hello",
+        "a real reply",
+    ]
 
 
 @pytest.mark.unit
