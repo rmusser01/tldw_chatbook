@@ -281,8 +281,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 9,
-      "diagnostic_digest": "1afb2045ded5177e1e95",
+      "call_count": 10,
+      "diagnostic_digest": "9eba37343ec63badc8e6",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Audio/streaming_sink.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -1562,8 +1562,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 52,
-      "diagnostic_digest": "b5ecd0031d8bd329f64b",
+      "call_count": 47,
+      "diagnostic_digest": "1ce7690c40569269fc16",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Event_Handlers/TTS_Events/tts_events.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -2871,8 +2871,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 34,
-      "diagnostic_digest": "089d75d2a0d638f9472f",
+      "call_count": 18,
+      "diagnostic_digest": "1f9d463d972e2cc51135",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/audio_player.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3018,8 +3018,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 4,
-      "diagnostic_digest": "30da41af9cffa4e11e3b",
+      "call_count": 5,
+      "diagnostic_digest": "237e345b9fc08b3e8caf",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/windows_audio_launch.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3340,8 +3340,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 49,
-      "diagnostic_digest": "1ea6ea088c0c9b6f5ee5",
+      "call_count": 46,
+      "diagnostic_digest": "a6a1e670fb648b1ab057",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Console_Modules/realtime.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -4103,8 +4103,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 49,
-      "diagnostic_digest": "fca3f61eb94b03203522",
+      "call_count": 18,
+      "diagnostic_digest": "3bca5d53c2147ee6ef9f",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Speech/speech_playback_mixin.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -4341,8 +4341,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 6,
-      "diagnostic_digest": "6a2fba384dfad6e3c7a1",
+      "call_count": 5,
+      "diagnostic_digest": "311327110088936ce889",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Wizards/first_run_voice_omnivoice.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -4352,6 +4352,13 @@
       "diagnostic_digest": "5e4abbacb06a7839e4c2",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Workflows_Modules/console_context.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 2,
+      "diagnostic_digest": "b52f405a87c1ff3bbd98",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/audio_output_admission.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
@@ -5272,8 +5279,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 71,
-      "diagnostic_digest": "8dd9f9f87cc76def5580",
+      "call_count": 64,
+      "diagnostic_digest": "618def16a6e00d5227cc",
       "owner": "TASK-494",
       "path": "tldw_chatbook/app_lifecycle.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -5307,8 +5314,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 24,
-      "diagnostic_digest": "7066fba8f06b31127c84",
+      "call_count": 25,
+      "diagnostic_digest": "b46d2f583527bc223c06",
       "owner": "TASK-494",
       "path": "tldw_chatbook/app_shutdown.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -7349,6 +7356,15 @@
             "outcome_code"
           ],
           "scope": "TTSEventHandler._generate_tts",
+          "status": "legacy_unreviewed"
+        },
+        {
+          "call_digest": "81ab2c7cd22d0cb6",
+          "method": "warning",
+          "path_expressions": [
+            "state.value"
+          ],
+          "scope": "TTSEventHandler._play_file_output",
           "status": "legacy_unreviewed"
         },
         {
@@ -9978,67 +9994,6 @@
     {
       "candidates": [
         {
-          "call_digest": "59fdaa66a33f3cff",
-          "method": "debug",
-          "path_expressions": [
-            "self._current.process",
-            "self._current.state"
-          ],
-          "scope": "SimpleAudioPlayer.play",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "89460676124a2375",
-          "method": "debug",
-          "path_expressions": [
-            "self._current.process.poll()"
-          ],
-          "scope": "SimpleAudioPlayer.play",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "9b1672de755a31be",
-          "method": "debug",
-          "path_expressions": [
-            "file_path"
-          ],
-          "scope": "SimpleAudioPlayer.play",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "acc0baee7e5a0b60",
-          "method": "debug",
-          "path_expressions": [
-            "self._current.process",
-            "self._current.state"
-          ],
-          "scope": "SimpleAudioPlayer.play",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "8c76cbfdeee1816e",
-          "method": "error",
-          "path_expressions": [
-            "file_path"
-          ],
-          "scope": "SimpleAudioPlayer.play",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "1cf9781cf04a9b7b",
-          "method": "info",
-          "path_expressions": [
-            "file_path.name"
-          ],
-          "scope": "SimpleAudioPlayer.play",
-          "status": "legacy_unreviewed"
-        }
-      ],
-      "path": "tldw_chatbook/TTS/audio_player.py"
-    },
-    {
-      "candidates": [
-        {
           "call_digest": "da1fc5afb6a276c8",
           "method": "error",
           "path_expressions": [
@@ -10823,43 +10778,6 @@
             "path"
           ],
           "scope": "SpeechPlaybackMixin._handle_reference_audio_selection",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "0649ec79fabe5ee6",
-          "method": "debug",
-          "path_expressions": [
-            "audio_path",
-            "audio_path.exists() if audio_path else False"
-          ],
-          "scope": "SpeechPlaybackMixin._play_audio",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "a0bb573d8a34f42a",
-          "method": "debug",
-          "path_expressions": [
-            "success"
-          ],
-          "scope": "SpeechPlaybackMixin._play_audio_async",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "b16b39adb9f27a7b",
-          "method": "info",
-          "path_expressions": [
-            "audio_path"
-          ],
-          "scope": "SpeechPlaybackMixin._play_audio_async",
-          "status": "legacy_unreviewed"
-        },
-        {
-          "call_digest": "b8caf69d88167a64",
-          "method": "warning",
-          "path_expressions": [
-            "audio_path"
-          ],
-          "scope": "SpeechPlaybackMixin._play_audio_async",
           "status": "legacy_unreviewed"
         },
         {

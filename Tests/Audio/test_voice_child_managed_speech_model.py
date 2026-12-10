@@ -482,3 +482,43 @@ async def test_stale_stop_keeps_lease_held_when_close_fails(tmp_path: Path) -> N
         await owner.enter(_bootstrap(), preflight=_ready, current=lambda: True)
     assert owner._speech_model_lease_held is bad
     assert owner.release_idle_managed_speech_model(0) == console.HANDS_FREE_SPEECH_MODEL_IN_USE
+
+
+@pytest.mark.asyncio
+async def test_close_waits_for_inflight_speech_model_lease_and_closes_it(
+    tmp_path: Path,
+) -> None:
+    import threading
+
+    lease = _Lease(_resolved(tmp_path) / "managed-model")
+    entered = asyncio.Event()
+    finish = threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def slow_lease(_provider, _model):
+        loop.call_soon_threadsafe(entered.set)
+        assert finish.wait(3)
+        return lease
+
+    owner = console.ConsoleVoiceProcess(
+        console.DeviceLease(), speech_model_lease=slow_lease
+    )
+    enter_task = asyncio.create_task(
+        owner.enter(_bootstrap(), preflight=_ready, current=lambda: True)
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        assert owner.release_idle_managed_speech_model(0) == (
+            console.HANDS_FREE_SPEECH_MODEL_IN_USE
+        )
+        close_task = asyncio.create_task(owner.close())
+        await asyncio.sleep(0.05)
+        assert not close_task.done()
+        finish.set()
+        evidence = await asyncio.wait_for(close_task, 3)
+        assert evidence.confirmed is True
+        assert lease.closed == 1
+        assert owner.release_idle_managed_speech_model(0) is None
+    finally:
+        finish.set()
+        await asyncio.gather(enter_task, return_exceptions=True)
