@@ -2143,14 +2143,20 @@ async def test_the_stray_chip_survives_its_own_key_and_clears_on_the_next(
             if leave == "down":
                 await pilot.press("down")
             else:
-                # ``focus()`` is deferred (``call_later``): one pause did not
-                # always reach it at load 106 (2026-12-10).
+                # The chip ends in ``on_descendant_focus``/``_blur``, which
+                # run only once DescendantFocus/DescendantBlur have bubbled up
+                # to the screen. One pause sets focus (``focus()`` is an app
+                # ``call_later``, drained first in first out) but waits only
+                # for messages queued before it, not for that chain: at load
+                # 106 the footer still led with the chip (2026-12-10).
                 sort = screen.query_one("#personas-library-sort")
                 sort.focus()
                 await wait_until(
                     pilot,
-                    lambda sort=sort: screen.focused is sort,
-                    what="focus on the sort",
+                    lambda sort=sort: (
+                        screen.focused is sort and screen._stray_save_chip is None
+                    ),
+                    what="the focus move to end the chip",
                 )
             await pilot.pause()
             assert not footer.shortcut_text.startswith(chip), leave
