@@ -78,6 +78,9 @@ idx_change_notes_pending	pre-convention	plan never captured without stats
 idx_change_snapshots_run	pre-convention	plan never captured without stats
 idx_char_expr_images_char	pre-convention	plan never captured without stats
 idx_chat_dictionaries_deleted	pre-convention	plan never captured without stats
+chat_sync_intents_object	plan-pinned	Tests/Sync_Interop/test_chat_replica.py::test_chat_queue_and_undo_queries_use_indexes_without_statistics
+chat_sync_undo_message	plan-pinned	Tests/Sync_Interop/test_chat_replica.py::test_chat_queue_and_undo_queries_use_indexes_without_statistics
+chat_sync_review_conversation	plan-pinned	Tests/Sync_Interop/test_chat_replica.py::test_chat_queue_and_undo_queries_use_indexes_without_statistics
 idx_chat_dictionaries_enabled	pre-convention	plan never captured without stats
 idx_chat_dictionaries_name	pre-convention	plan never captured without stats
 idx_chunking_templates_deleted	pre-convention	plan never captured without stats
@@ -223,6 +226,8 @@ idx_msgs_conversation	pre-convention	plan never captured without stats
 idx_msgs_parent	pre-convention	plan never captured without stats
 idx_msgs_ranking	pre-convention	plan never captured without stats
 idx_msgs_timestamp	pre-convention	plan never captured without stats
+idx_note_sync_purge_batch	plan-pinned	Tests/Sync_Interop/test_notes_purge_store.py::test_purge_receipts_and_native_insert_fences_use_indexes_without_statistics
+idx_note_sync_purge_local_id	plan-pinned	Tests/Sync_Interop/test_notes_purge_store.py::test_purge_receipts_and_native_insert_fences_use_indexes_without_statistics
 idx_note_folder_memberships_active_folder	pre-convention	plan never captured without stats
 idx_note_folder_memberships_active_note	pre-convention	plan never captured without stats
 idx_note_folder_memberships_managed_owner	pre-convention	plan never captured without stats

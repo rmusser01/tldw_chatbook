@@ -623,6 +623,13 @@ async def test_manual_sync_advances_and_resumes_notes_adoption_review(tmp_path):
     assert first.status == "conflict"
     assert first.conflict_reviews[0].conflict_review_id == "review-1"
     assert service.list_conflict_reviews(**arguments)[0].item_label == "Visible keyword"
+    other = {**arguments, "authenticated_principal_id": "user-b"}
+    state.set_sync_v2_profile_state(
+        **other, profile_mode="local_first_sync", dataset_id="dataset-b", device_id="device-b"
+    )
+    assert not service.resolve_notes_organization_adoption(
+        **other, review_id="review-1", action="keep_local"
+    )
     assert service.resolve_notes_organization_adoption(
         **arguments, review_id="review-1", action="keep_local"
     )

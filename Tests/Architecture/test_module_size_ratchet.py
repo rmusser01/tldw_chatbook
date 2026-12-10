@@ -1166,7 +1166,7 @@ _BUDGETS: dict[str, int] = {
     # click classes, setter, row plan, lazy widget hook).
     # 2026-11-29: re-measured after rebasing onto dev ad5ed69a57 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8556 -> 8537.
     # 2026-11-29: re-measured after rebasing onto dev 3b7af8cd64 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 8537 -> 8541.
-    "tldw_chatbook/Widgets/Console/console_transcript.py": 8541,
+    "tldw_chatbook/Widgets/Console/console_transcript.py": 8538,
     # TASK-33003 (Phase 3) ends at 7,764 measured, down from 7,802: .2 moved
     # the control-height rules to app CSS, .4/.5/.8 spent part of that.
     # TASK-33006.1 lowers it to 7,516: the Model view's field rows, Source
@@ -1467,7 +1467,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-07, PR #3890 (RAG keyword search snippet projection): +10 -> 22,992.
     # 2026-12-08, PR #3829 / TASK-42130 (schema v91 replacement lineage trigger): +7 -> 22,999.
     # 2026-12-08, PR #3913 / TASK-44325 (dictionary paging query): +3 -> 23,002.
-    "tldw_chatbook/DB/ChaChaNotes_DB.py": 23002,
+    # TASK-45782 (2026-12-10): measured after integrating the portable sync owners.
+    "tldw_chatbook/DB/ChaChaNotes_DB.py": 23051,
     # TASK-39147: the rebased report reader and workflow migrations cross 4000.
     # 2026-11-12, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
@@ -1802,7 +1803,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-06, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.
     # 2026-12-07, PR #3890 (RAG keyword bounded page excerpt subquery): +19 -> 9,605.
-    "tldw_chatbook/DB/Client_Media_DB_v2.py": 9605,
+    # TASK-45782 (2026-12-10): measured after integrating the portable sync owners.
+    "tldw_chatbook/DB/Client_Media_DB_v2.py": 9606,
     # TASK-37270: bounded template reads moved to local_reasoning_metadata.
     # 2026-10-29, TASK-33622.6 (owner decision: raise with a dated comment):
     # 8747 -> 8763 (+16). The flat Conversations lane filters its rows and
@@ -2432,7 +2434,8 @@ _BUDGETS: dict[str, int] = {
     # 4516 -> 4605 (+89), TASK-38591 stops caching swallowed store errors; TASK-38580's
     # query_embedding refusal.
     # 2026-11-28 TASK-38727: 4605 -> 4599 (-6), six [rag.service] rows nothing read.
-    "tldw_chatbook/RAG_Search/simplified/rag_service.py": 4599,
+    # TASK-45782 (2026-12-10): measured after integrating the portable sync owners.
+    "tldw_chatbook/RAG_Search/simplified/rag_service.py": 4663,
     # owner decision 2026-10-04 (expand limits): TASK-34100.4 +2 (remote
     # Whisper never sends an enc: key).
     # owner decision 2026-10-04 (expand limits): TASK-34100.13 +42 -- remote
@@ -2475,7 +2478,7 @@ _BUDGETS: dict[str, int] = {
     # starts BEGIN IMMEDIATE, so a concurrent writer no longer fails it.
     # 2026-11-24, TASK-42517 review: 4265 -> 4266 (+1), v86's mix-in result
     # revision classified as a forbidden voice-promotion revision locator.
-    "tldw_chatbook/Chat/chat_persistence_service.py": 4266,
+    "tldw_chatbook/Chat/chat_persistence_service.py": 4240,
     "tldw_chatbook/UI/Screens/evals_screen.py": 4211,
     # 2026-11-02, TASK-37655 review (owner rule: a fix over a size ratchet
     # raises the row with a dated comment): dev 88af9f9379's 4,304 + 1 = 4,305. The

@@ -13,7 +13,7 @@ import pytest
 
 # Load the actual migration conversion before the shared per-test HOME fixture
 # retargets config. Chunking's module defaults are bound on their first import.
-import tldw_chatbook.Chunking._template_conversion
+import tldw_chatbook.Chunking._template_conversion  # noqa: F401
 
 
 class _LegacyCollectionsFixture:
@@ -136,8 +136,10 @@ def test_schema_policy_matches_installed_store(core_store):
     assert policy.versions == (
         (owner._CURRENT_SCHEMA_VERSION, 4, 5)
         if name == "prompts"
-        else (owner._CURRENT_SCHEMA_VERSION, 91, 90, 89, 88, 87, 86, 85, 84, 83, 82, 81, 80, 79, 78, 77, 76, 75)
+        else tuple(range(98, 74, -1))
         if name == "chachanotes"
+        else (10, 9)
+        if name == "media"
         else (6, 5, 4)
         if name == "library_collections"
         else (8, 7)
@@ -146,8 +148,10 @@ def test_schema_policy_matches_installed_store(core_store):
     )
     assert policy.schema_sql[0] == (owner._CURRENT_SCHEMA_VERSION, actual)
     assert len(policy.schema_sql) == (
-        70
+        146
         if name == "chachanotes"
+        else 2
+        if name == "media"
         else 3
         if name == "prompts"
         else 5
@@ -172,6 +176,10 @@ def test_schema_policy_matches_installed_store(core_store):
             CHACHANOTES_V90_SCHEMAS,
             CHACHANOTES_V91_SCHEMAS,
             CHACHANOTES_V92_SCHEMAS,
+            CHACHANOTES_V98_SCHEMAS,
+            CHACHANOTES_CHECKPOINT_SCHEMAS,
+            with_note_graph,
+            without_note_graph,
             CHACHANOTES_ARCHIVE_V84_TO_V85_SQL,
             CHACHANOTES_MIXINS_V85_TO_V86_SQL,
             CHACHANOTES_CHILD_SEGMENTS_V86_TO_V87_SQL,
@@ -179,16 +187,22 @@ def test_schema_policy_matches_installed_store(core_store):
             CHACHANOTES_DROP_RESPONSE_REVISION_V88_TO_V89_SQL,
             CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL,
             CHACHANOTES_SEQUENCE_LINEAGE_V90_TO_V91_SQL,
-            CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL,
         )
 
-        assert policy.schema_sql[-22:] == tuple(
+        base = tuple((stamp, catalog) for stamp, catalog in policy.schema_sql if without_note_graph(catalog) == catalog)
+        graphs = tuple((stamp, with_note_graph(catalog)) for stamp, catalog in base if stamp >= 90)
+        assert policy.schema_sql == base + graphs
+        assert base[-54:] == tuple(
             (87, schema) for schema in CHACHANOTES_V87_SCHEMAS
         ) + tuple((88, schema) for schema in CHACHANOTES_V88_SCHEMAS) + tuple(
             (89, schema) for schema in CHACHANOTES_V89_SCHEMAS
         ) + tuple((90, schema) for schema in CHACHANOTES_V90_SCHEMAS) + tuple(
             (91, schema) for schema in CHACHANOTES_V91_SCHEMAS
-        ) + tuple((92, schema) for schema in CHACHANOTES_V92_SCHEMAS[2:])
+        ) + tuple((92, schema) for schema in CHACHANOTES_V92_SCHEMAS) + tuple(
+            (stamp, schema)
+            for stamp, variants in CHACHANOTES_CHECKPOINT_SCHEMAS.items()
+            for schema in variants
+        ) + tuple((98, schema) for schema in CHACHANOTES_V98_SCHEMAS[2:])
         assert policy.migration_steps == (
             (76, 77, CHACHANOTES_NATIVE_V76_TO_V77_SQL),
             (77, 78, CHACHANOTES_FLEET_V77_TO_V78_SQL),
@@ -205,8 +219,11 @@ def test_schema_policy_matches_installed_store(core_store):
             (88, 89, CHACHANOTES_DROP_RESPONSE_REVISION_V88_TO_V89_SQL),
             (89, 90, CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL),
             (90, 91, CHACHANOTES_SEQUENCE_LINEAGE_V90_TO_V91_SQL),
-            (91, 92, CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL),
         )
+    elif name == "media":
+        from tldw_chatbook.DB.recovery_core_schema import MEDIA_FILES_V9_TO_V10_SQL
+
+        assert policy.migration_steps == ((9, 10, MEDIA_FILES_V9_TO_V10_SQL),)
     elif name == "library_collections":
         from tldw_chatbook.DB.recovery_core_schema import (
             COLLECTIONS_V4_TO_V5_SQL,
@@ -223,6 +240,32 @@ def test_schema_policy_matches_installed_store(core_store):
         assert policy.migration_steps == ((7, 8, MIGRATION),)
     elif name != "prompts":
         assert policy.migration_steps == ()
+
+
+def test_detached_media_v9_migration_preserves_catalog_without_opening_legacy_paths(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+    from threading import Event
+    from tldw_chatbook.Backup_Recovery.sqlite_validation import validate_candidate
+    from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+    from tldw_chatbook.DB.recovery_core import core_adapters
+
+    selected = tmp_path / "external.txt"
+    selected.write_text("Unowned external content")
+    candidate = tmp_path / "media.sqlite3"
+    with monkeypatch.context() as old:
+        old.setattr(MediaDatabase, "_CURRENT_SCHEMA_VERSION", 9)
+        db = MediaDatabase(candidate, "old-home")
+        try:
+            media_id, _, _ = db.add_media_with_keywords(url=selected.as_uri(), title="External", media_type="document", content="Index")
+        finally:
+            db.close()
+    adapter = next(a for a in core_adapters() if a.owner_id == "db.media.primary")
+    assert validate_candidate(adapter, candidate, Event(), migrate=True) == ()
+    with closing(sqlite3.connect(candidate)) as restored:
+        assert restored.execute("SELECT title FROM Media WHERE id=?", (media_id,)).fetchone() == ("External",)
+        assert restored.execute("SELECT version FROM schema_version").fetchone() == (10,)
+        assert restored.execute("SELECT COUNT(*) FROM media_original_blobs").fetchone() == (0,)
 
 
 def test_native_maintenance_mints_scoped_capture_authority(tmp_path):
@@ -306,7 +349,6 @@ def test_prompt_schema_rejects_other_supported_version_stamp(
 
 def test_capture_roundtrip_and_validation(core_store, tmp_path, monkeypatch):
     from threading import Event
-    from tldw_chatbook.Backup_Recovery.admission import Admission
     from tldw_chatbook.Backup_Recovery.models import StorageItem
     import sqlite3
 
@@ -379,12 +421,16 @@ def seed_domain(name, owner):
             content=b"\x00asset\xff",
         )
     elif name == "media":
+        selected = Path(owner.db_path).with_name("recording.txt")
+        selected.write_bytes(b"original media bytes\r\n")
         kept, _, _ = owner.add_media_with_keywords(
+            selected_original=selected,
             title="nebula media",
             media_type="document",
             content="searchable nebula content",
             keywords=["nebula"],
         )
+        selected.unlink()
         deleted, _, _ = owner.add_media_with_keywords(
             title="deleted media",
             media_type="document",
@@ -448,7 +494,6 @@ def test_committed_wal_domain_records_blobs_and_soft_deletes(
 ):
     import sqlite3
     from threading import Event
-    from tldw_chatbook.Backup_Recovery.admission import Admission
     from tldw_chatbook.Backup_Recovery.models import StorageItem
 
     name, source, owner, conn = core_store
@@ -496,6 +541,10 @@ def test_committed_wal_domain_records_blobs_and_soft_deletes(
                 )
                 assert captured.execute("SELECT deleted FROM notes").fetchone()[0] == 1
             elif name == "media":
+                assert captured.execute(
+                    "SELECT f.filename,b.bytes FROM media_original_files AS f "
+                    "JOIN media_original_blobs AS b ON b.digest=f.payload_hash"
+                ).fetchall() == [("recording.txt", b"original media bytes\r\n")]
                 assert (
                     captured.execute(
                         "SELECT count(*) FROM media_fts WHERE media_fts MATCH 'nebula'"
@@ -520,7 +569,6 @@ def test_committed_wal_domain_records_blobs_and_soft_deletes(
 
 def test_capture_scope_retires_escaped_default_native_handle(tmp_path, monkeypatch):
     import sqlite3
-    from tldw_chatbook.Backup_Recovery.admission import Admission
     from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
 
     source = tmp_path / "source.db"
@@ -548,7 +596,6 @@ def test_capture_scope_retires_escaped_default_native_handle(tmp_path, monkeypat
 @pytest.fixture
 def scoped_files(tmp_path, monkeypatch):
     import sqlite3
-    from tldw_chatbook.Backup_Recovery.admission import Admission
 
     source = tmp_path / "source.db"
     with sqlite3.connect(source) as db:
@@ -691,7 +738,6 @@ def test_interrupted_capture_never_returns_success_or_changes_source(
     core_store, tmp_path, monkeypatch
 ):
     from threading import Event
-    from tldw_chatbook.Backup_Recovery.admission import Admission
     from tldw_chatbook.Backup_Recovery.models import StorageItem
 
     name, source, owner, conn = core_store
@@ -842,7 +888,6 @@ def test_local_cross_store_dependencies_use_exact_profile_ids(tmp_path):
 
 def test_capture_refuses_missing_unbound_gate_and_changed_profile_binding(scoped_files):
     from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
-    from tldw_chatbook.Backup_Recovery import bootstrap
 
     authority, source, stage = scoped_files
     with authority.maintenance(("core",), 1) as session:
@@ -929,6 +974,7 @@ def test_factory_discovery_and_schema_policy_are_runtime_independent(tmp_path):
     program = (
         "import sys\nsys.path.insert(0, sys.argv[1])\n"
         + pure_child_guard(
+            "tldw_chatbook.DB.migration_sql",
             "tldw_chatbook.DB.recovery_core",
             "tldw_chatbook.DB.recovery_core_schema",
             "tldw_chatbook.DB.recovery_goal_schema",

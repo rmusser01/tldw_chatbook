@@ -518,14 +518,11 @@ def _message_attachment_chips(message: ConsoleChatMessage) -> list[str]:
         return [legacy] if legacy else []
     chips: list[str] = []
     for attachment in attachments:
-        if attachment.display_name:
-            chips.append(f"🖼 {attachment.display_name}")
-        elif attachment.data is not None:
-            chips.append(
-                f"🖼 {attachment.mime_type or 'image'} · {_human_size(len(attachment.data))}"
-            )
-        else:
-            chips.append(f"🖼 {attachment.mime_type or 'image'}")
+        icon = "🖼" if attachment.is_image else "📄"
+        label = attachment.display_name or attachment.mime_type or "image"
+        if not attachment.display_name and attachment.data is not None:
+            label += f" · {_human_size(len(attachment.data))}"
+        chips.append(f"{icon} {label}")
     return chips
 
 

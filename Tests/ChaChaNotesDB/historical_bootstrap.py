@@ -38,6 +38,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB, ConsoleLibraryMigrationSeed
@@ -143,14 +144,11 @@ def _add_forward_write_dependencies(db: CharactersRAGDB, version: int) -> None:
       note's outgoing ``(note://<id>)`` links.
     """
     if version < 73:
+        # A later CREATE IF NOT EXISTS retains the earlier text in
+        # sqlite_schema. Use the actual installed declaration for that table.
+        migration = Path(__file__).resolve().parents[2] / (
+            "tldw_chatbook/DB/migrations/chachanotes_v72_to_v73_note_links.sql"
+        )
+        create_links, _ = db._migration_file_statements(migration)
         with db.transaction() as cursor:
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS note_links(
-                  source_note_id TEXT NOT NULL
-                    REFERENCES notes(id) ON DELETE CASCADE ON UPDATE CASCADE,
-                  target_note_id TEXT NOT NULL,
-                  PRIMARY KEY(source_note_id, target_note_id)
-                )
-                """
-            )
+            cursor.execute(create_links)

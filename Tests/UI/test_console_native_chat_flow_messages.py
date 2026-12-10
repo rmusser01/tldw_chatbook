@@ -2917,6 +2917,7 @@ def test_console_message_serialization_carries_image_metadata_not_bytes():
     assert restored.image_data is None
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_save_console_message_image_writes_file(tmp_path, monkeypatch):
     """Verify the save-image worker writes the message's image bytes to disk."""
@@ -2951,6 +2952,7 @@ async def test_save_console_message_image_writes_file(tmp_path, monkeypatch):
         assert saved[0].read_bytes() == b"\x89PNG-bytes"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_save_console_message_image_disambiguates_filename_collision(
     tmp_path, monkeypatch
@@ -3833,6 +3835,7 @@ async def test_staging_appends_and_caps_at_five(tmp_path, monkeypatch):
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_save_image_saves_all_attachments(tmp_path, monkeypatch):
     from tldw_chatbook.Chat.console_chat_models import MessageAttachment
@@ -3887,8 +3890,12 @@ async def test_save_image_saves_all_attachments(tmp_path, monkeypatch):
 
         await console._save_console_message_image(message.id)
 
-        saved = sorted(tmp_path.glob("console_image_*"))
-        assert len(saved) == 3
+        saved = {
+            path.name: path.read_bytes()
+            for path in tmp_path.iterdir()
+            if path.is_file()
+        }
+        assert saved == {"a.png": b"img-0", "b.png": b"img-1", "c.jpg": b"img-2"}
         assert any("Saved 3 images to" in n for n in notifications)
 
 

@@ -40,7 +40,8 @@ from tldw_chatbook.RAG_Search.simplified.rag_service import (
 )
 from tldw_chatbook.RAG_Search.simplified.vector_store import SearchResult
 
-pytestmark = pytest.mark.unit
+# RAGConfig resolves its default vector directory from the active storage profile.
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
 def _result(rid: str, score: float) -> SearchResult:

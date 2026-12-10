@@ -54,7 +54,8 @@ _GUARD_RECEIPT = "receipt-guard-1"
 #: What a purge KEEPS on purpose -- Sync v2 organization HEADS, the server's
 #: acknowledged state, which by the v58 contract hold logical ids only, never
 #: a title or text (``chachanotes_v57_to_v58_notes_organization_sync.sql``):
-#: the keyword-link and folder-link heads the fixture seeds. PR #3423 Qodo 2
+#: the keyword-link and folder-link heads the fixture seeds, plus the core
+#: Notes apply head/receipt that fences stale content after removal. PR #3423 Qodo 2
 #: took the note's organization INTENTS off this list: review R0's m-2
 #: (8639dcae88) kept them, "A pending link intent must still reach the
 #: server, in order", and that let a link to a purged note be published. A
@@ -65,6 +66,12 @@ _GUARD_RECEIPT = "receipt-guard-1"
 #: which still has to reach it. Like a head, it holds only the link's
 #: identity: the fixture's ``org-intent-2``, a keyword link's ``subject_id``.
 _ID_ONLY_TOMBSTONES = {
+    "note_sync_first_link_purges.local_note_id": 1,
+    "note_sync_publish_objects.local_note_id": 1,
+    "note_sync_publish_objects.object_id": 1,
+    "note_sync_replica_heads.local_note_id": 1,
+    "note_sync_replica_heads.object_id": 1,
+    "note_sync_replica_receipts.object_id": 1,
     "notes_organization_heads.payload_json": 2,
     "notes_organization_heads.payload_json$.note_id": 1,
     "notes_organization_heads.payload_json$.subject_id": 1,
@@ -127,6 +134,47 @@ class _Purgeable:
             self.rowid = connection.execute(
                 "SELECT rowid FROM notes WHERE id = ?", (self.note_id,)
             ).fetchone()[0]
+            # A committed replica head/receipt keeps the scoped identity and
+            # hashes only; the row witness must disappear on permanent removal.
+            connection.execute(
+                "INSERT INTO note_sync_replica_heads VALUES ('p', 'a', 'd', ?, ?, ?, 1, ?, 1, 1)",
+                (self.note_id, self.note_id, self.version, _HEX),
+            )
+            connection.execute(
+                "INSERT INTO note_sync_replica_rows VALUES (?)",
+                (self.note_id,),
+            )
+            connection.execute(
+                "INSERT INTO note_sync_replica_receipts VALUES ('p', 'a', 'd', 1, 'receipt', ?, 1, ?)",
+                (self.note_id, _HEX),
+            )
+            source = self.path.stat()
+            connection.execute(
+                "INSERT INTO note_sync_publish_bindings VALUES (1, 'p', 'a', 'd', 'device', ?, ?, 1)",
+                (source.st_dev, source.st_ino),
+            )
+            connection.execute(
+                """INSERT INTO note_sync_first_links(binding_id,enrollment_revision,adapter_filter,phase,review_object_id)
+                   VALUES(1,'fixture','notes.note:v1','remote',?)""", (self.note_id,),
+            )
+            connection.execute(
+                """INSERT INTO note_sync_first_link_changes VALUES (1,?,1,'create',0,?)""",
+                (self.note_id, json.dumps({"content": "plutonium"})),
+            )
+            connection.execute(
+                "INSERT INTO note_sync_publish_objects VALUES (?, 1, ?, 0)",
+                (self.note_id, self.note_id),
+            )
+            connection.execute(
+                "INSERT INTO note_sync_publish_intents VALUES (1, 1, ?, 1, 'create', ?, ?, NULL)",
+                (self.note_id, json.dumps({"content":"plutonium"}), json.dumps({"content":"plutonium"})),
+            )
+            connection.execute(
+                """INSERT INTO note_sync_collision_reviews(review_id,binding_id,local_note_id,
+                   object_id,frontier,local_version,local_hash,remote_fingerprint)
+                   VALUES ('review',1,?,?,1,1,?,?)""",
+                (self.note_id, self.note_id, _HEX, _HEX),
+            )
             # The rows no Library gesture writes directly: a folder-sync
             # suppression, a legacy file-sync conflict that preserved a losing
             # version, a pending organization receipt and a publication
@@ -246,7 +294,8 @@ def test_delete_forever_leaves_no_row_that_names_the_note(tmp_path) -> None:
         unfilled = [
             f"{table}.{column}"
             for table, column in note_id_columns(connection)
-            if f"{table}.{column}" not in before
+            # This content-free barrier is created only by the purge itself.
+            if table not in {"note_sync_first_link_purges", "note_sync_purge_items"} and f"{table}.{column}" not in before
         ] + [
             f"{table}.{column}{path}"
             for table, column, path in note_id_json_paths(connection)
@@ -257,6 +306,7 @@ def test_delete_forever_leaves_no_row_that_names_the_note(tmp_path) -> None:
             f"the fixture (and hard_delete_note) about it: {unfilled}"
         )
         assert before["sync_log.entity_id"] >= 3, before
+        assert "note_sync_first_link_purges.local_note_id" not in before
         assert before["sync_log.payload"] >= 3, before
 
     assert seed.db.hard_delete_note(seed.note_id, expected_version=seed.version)
@@ -435,7 +485,11 @@ def test_a_token_scan_of_every_column_finds_only_id_only_tombstones(tmp_path) ->
     assert kept == {
         f"{where}:{needle}": rows
         for where, rows in _ID_ONLY_COLUMNS.items()
-        for needle in (seed.note_id, json.dumps(seed.note_id))
+        for needle in (
+            (seed.note_id,)
+            if where.startswith(("note_sync_replica_", "note_sync_publish_objects.", "note_sync_first_link_purges."))
+            else (seed.note_id, json.dumps(seed.note_id))
+        )
     }, kept
     assert {str(row[0]) for row in tag_rows} <= {"keywords"}, tag_rows
     assert f"keywords.keyword:{_KEYWORD_TOKEN}" in after

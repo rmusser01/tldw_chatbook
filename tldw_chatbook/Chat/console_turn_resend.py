@@ -162,11 +162,12 @@ async def _resend_turn(
     if is_refused_echo(user):
         copy = await resend_echo(user) if resend_echo else RESEND_NOT_BROKEN_COPY
         return ConsoleSubmitResult(copy is None, False, copy or "")
-    check_images = any(attachment.data is not None for attachment in user.attachments)
-    if check_images and (
-        reason := controller._tool_override_refusal_for_session(session_id)
-    ):
-        return ConsoleSubmitResult(False, False, reason)
+    if any(attachment.data is not None for attachment in user.attachments):
+        if reason := controller._tool_override_refusal_for_session(session_id):
+            return ConsoleSubmitResult(False, False, reason)
+    check_images = any(
+        attachment.data is not None and attachment.is_image for attachment in user.attachments
+    )
     position = next(i for i, row in enumerate(messages) if row.id == message_id)
     reply = next(
         (
@@ -489,7 +490,7 @@ def _pending_from_echo(echo: ConsoleChatMessage) -> tuple[PendingAttachment, ...
         PendingAttachment(
             file_path="",
             display_name=attachment.display_name,
-            file_type="image",
+            file_type="image" if attachment.is_image else "file",
             insert_mode="attachment",
             data=attachment.data,
             mime_type=attachment.mime_type,

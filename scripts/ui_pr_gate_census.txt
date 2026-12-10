@@ -4782,3 +4782,5 @@ Tests/UI/test_app_quit_in_flight_modals.py::test_ctrl_q_waits_for_a_briefing_sch
 Tests/UI/test_app_quit_in_flight_modals.py::test_a_schedule_save_that_finishes_under_the_quit_question_closes_after_wait
 Tests/UI/test_scheduled_briefing_summary.py::test_an_unchanged_tick_leaves_the_summary_line_alone
 Tests/UI/test_app_quit_in_flight_modals.py::test_a_save_after_a_conflict_shows_no_stale_failure_under_the_quit_question
+# TASK-1602.7 covers the single Notes deletion confirmation, peer receipts and reconnect refresh.
+Tests/UI/test_library_notes_cross_device_deletion.py
