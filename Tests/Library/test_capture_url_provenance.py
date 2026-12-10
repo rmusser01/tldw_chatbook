@@ -80,6 +80,10 @@ def test_v4_capture_migration_defaults_unknown_and_reopens(tmp_path):
     db.close()
     path = tmp_path / "collections.db"
     with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE reading_bookmark_receipts")
+        connection.execute("DROP TABLE reading_bookmark_rows")
+        connection.execute("DROP TABLE reading_bookmark_records")
+        connection.execute("DROP TABLE reading_bookmark_bindings")
         connection.execute(
             "ALTER TABLE collection_capture_items DROP COLUMN url_provenance"
         )
@@ -93,7 +97,7 @@ def test_v4_capture_migration_defaults_unknown_and_reopens(tmp_path):
             ).get_detail(saved.capture.identity)
             assert detail.url_provenance is UrlProvenance.UNKNOWN
             assert detail.submitted_url == "http://intranet/article"
-            assert restored.get_schema_version() == 5
+            assert restored.get_schema_version() == 6
         finally:
             restored.close()
 

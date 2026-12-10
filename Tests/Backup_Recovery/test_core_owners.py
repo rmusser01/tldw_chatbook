@@ -138,7 +138,7 @@ def test_schema_policy_matches_installed_store(core_store):
         if name == "prompts"
         else (owner._CURRENT_SCHEMA_VERSION, 91, 90, 89, 88, 87, 86, 85, 84, 83, 82, 81, 80, 79, 78, 77, 76, 75)
         if name == "chachanotes"
-        else (5, 4)
+        else (6, 5, 4)
         if name == "library_collections"
         else (8, 7)
         if name == "library_ingest_jobs"
@@ -150,7 +150,7 @@ def test_schema_policy_matches_installed_store(core_store):
         if name == "chachanotes"
         else 3
         if name == "prompts"
-        else 3
+        else 5
         if name == "library_collections"
         else 2
         if name == "library_ingest_jobs"
@@ -208,9 +208,15 @@ def test_schema_policy_matches_installed_store(core_store):
             (91, 92, CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL),
         )
     elif name == "library_collections":
-        from tldw_chatbook.DB.recovery_core_schema import COLLECTIONS_V4_TO_V5_SQL
+        from tldw_chatbook.DB.recovery_core_schema import (
+            COLLECTIONS_V4_TO_V5_SQL,
+            COLLECTIONS_V5_TO_V6_SQL,
+        )
 
-        assert policy.migration_steps == ((4, 5, COLLECTIONS_V4_TO_V5_SQL),)
+        assert policy.migration_steps == (
+            (4, 5, COLLECTIONS_V4_TO_V5_SQL),
+            (5, 6, COLLECTIONS_V5_TO_V6_SQL),
+        )
     elif name == "library_ingest_jobs":
         from tldw_chatbook.DB.migrations.library_ingest_jobs_v7_to_v8 import MIGRATION
 
