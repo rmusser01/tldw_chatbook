@@ -2283,20 +2283,37 @@ class ConsoleMessageController:
         if service is None or not callable(getattr(service, "save_note", None)):
             return None
         user_id = self._console_notes_owner_id()
+        local = service.local_notes_service
+        template = getattr(local, "unified_db_template", None)
+        expected_path = getattr(template, "db_path_str", None)
+        expected_database = getattr(local, "_db_instances", {}).get(user_id)
 
         def save_local():
             from ...DB.base_db import operation_owned_connection
 
-            local = service.local_notes_service
             # A first-use route opens its initial handle before the operation
             # context can observe it. Only that newly created route's worker
             # handle needs explicit retirement; borrowed handles stay borrowed.
             previous = getattr(local, "_db_instances", {}).get(user_id)
             database = local.notes_db(user_id)
             try:
-                with operation_owned_connection(database), local.bound_notes_db(
-                    user_id, database
+                with (
+                    operation_owned_connection(database),
+                    local.bound_notes_db(user_id, database),
                 ):
+                    if (
+                        service.local_notes_service is not local
+                        or getattr(local, "unified_db_template", None) is not template
+                        or (
+                            expected_path is not None
+                            and getattr(database, "db_path_str", None) != expected_path
+                        )
+                        or (
+                            expected_database is not None
+                            and database is not expected_database
+                        )
+                    ):
+                        return None
                     result = service.save_note(
                         scope=ScopeType.LOCAL_NOTE.value,
                         title=title,
@@ -2315,11 +2332,14 @@ class ConsoleMessageController:
         note_id = result.get("id") if isinstance(result, Mapping) else result
         return note_id if isinstance(note_id, str) and note_id else None
 
-    def open_console_selection_note(self, note_id: str) -> bool:
+    def open_console_selection_note(
+        self, note_id: str, *, destination_current: Callable[[], bool] | None = None
+    ) -> bool:
         """Request Library navigation to an already-created note.
 
         Args:
             note_id: Exact identifier returned by Notes creation.
+            destination_current: Optional captured authority check for a later retry.
 
         Returns:
             Whether the navigation request was accepted for dispatch.
@@ -2335,11 +2355,17 @@ class ConsoleMessageController:
                 store.active_session_id == source_session_id
                 and self._screen.is_mounted
                 and self._screen.app.screen is self._screen
+                and (destination_current is None or destination_current())
             )
 
         async def offer_if_current() -> None:
             if source_is_current():
-                await self._offer_captured_note_handoff(note_id)
+                if destination_current is None:
+                    await self._offer_captured_note_handoff(note_id)
+                else:
+                    await self._offer_captured_note_handoff(
+                        note_id, current=source_is_current
+                    )
 
         def completed(succeeded: bool) -> None:
             if succeeded:
@@ -2422,7 +2448,9 @@ class ConsoleMessageController:
         if note_id is not None:
             await self._offer_captured_note_handoff(note_id)
 
-    async def _offer_captured_note_handoff(self, note_id: str) -> None:
+    async def _offer_captured_note_handoff(
+        self, note_id: str, *, current: Callable[[], bool] | None = None
+    ) -> None:
         """Offer the receipt that lands on the note just captured.
 
         Uses the same ``LIBRARY_NAV_CONTEXT_NOTE_ID`` deep link Home's
@@ -2431,6 +2459,7 @@ class ConsoleMessageController:
 
         Args:
             note_id: Id of the note created by the capture.
+            current: Optional source guard after the user confirms a retry.
         """
         from ...Constants import LIBRARY_NAV_CONTEXT_NOTE_ID, TAB_LIBRARY
         from ...Widgets.confirmation_dialog import ConfirmationDialog
@@ -2439,10 +2468,14 @@ class ConsoleMessageController:
         def _open_note(confirmed: bool | None) -> None:
             if not confirmed:
                 return
-            self.app_instance.post_message(
-                NavigateToScreen(
-                    TAB_LIBRARY, {LIBRARY_NAV_CONTEXT_NOTE_ID: note_id}
+            if current is not None and not current():
+                self.app_instance.notify(
+                    f"Note saved ({escape_markup(note_id)}). Open it in Library > Notes.",
+                    severity="warning",
                 )
+                return
+            self.app_instance.post_message(
+                NavigateToScreen(TAB_LIBRARY, {LIBRARY_NAV_CONTEXT_NOTE_ID: note_id})
             )
 
         await self.push_screen(

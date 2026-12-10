@@ -497,7 +497,6 @@ from ...Chat.console_rail_state import (
 )
 from ...config import (
     DEFAULT_CONSOLE_PASTE_COLLAPSE_THRESHOLD,
-    DEFAULT_CONSOLE_SIDECHAT_PROMPT_TEMPLATE,
     MAX_CONSOLE_PASTE_COLLAPSE_THRESHOLD,
     MIN_CONSOLE_PASTE_COLLAPSE_THRESHOLD,
     _get_effective_config_path as _get_effective_config_path,  # noqa: PLC0414 - raw owner selector re-export
@@ -673,6 +672,7 @@ from ...Widgets.Console.console_character_picker_modal import (
 )
 from ...Widgets.Console.console_composer_menu_modal import (
     ACTION_GENERATE_CAPTION,
+    ACTION_SIDE_QUESTION,
     ACTION_GENERATE_IMAGE,
     ACTION_ATTACH_CONTEXT,
     ACTION_IMPERSONATE,
@@ -9862,9 +9862,24 @@ class ChatScreen(BaseAppScreen):
 
     async def _open_console_composer_menu(self) -> None:
         """Open the composer overflow menu (task-1680)."""
+        store = self._ensure_console_chat_store()
+        visit = store.active_session_epoch()
+
+        def apply_choice(action_id: str | None) -> None:
+            if action_id == ACTION_SIDE_QUESTION and (
+                self._console_chat_store is not store
+                or store.active_session_epoch() != visit
+            ):
+                self.notify(
+                    "The conversation changed. Reopen the composer menu.",
+                    severity="warning",
+                )
+                return
+            self._handle_console_composer_menu_choice(action_id)
+
         self.app.push_screen(
             ConsoleComposerMenuModal(**run_controls.composer_menu_state(self)),
-            callback=self._handle_console_composer_menu_choice,
+            callback=apply_choice,
         )
 
     def _console_pending_attachment_kind(self) -> str:
@@ -9916,6 +9931,9 @@ class ChatScreen(BaseAppScreen):
             return
         if action_id == ACTION_PROMPTS:
             self._open_console_prompts_modal()
+            return
+        if action_id == ACTION_SIDE_QUESTION:
+            run_controls.open_side_question(self)
             return
         if action_id == ACTION_IMPROVE_CURRENT_DRAFT:
             self._open_console_prompts_modal(initial_mode="improve")
@@ -22205,57 +22223,14 @@ class ChatScreen(BaseAppScreen):
     @on(ConsoleSideChatRequested)
     @guard_transcript_action
     def _console_side_chat_requested(self, event: ConsoleSideChatRequested) -> None:
-        """Open the ephemeral side-chat modal about a transcript selection.
-
-        Console selection phase 2: the transcript's floating menu posted
-        this after its "More Details" / "Ask in Side Chat" action. More
-        Details renders the configured prompt template with the capped
-        quote and auto-sends on mount; Ask opens the modal freeform. The
-        model resolves from ``[console] sidechat_model`` when set, else
-        falls back to the active session's provider selection (the modal's
-        identity line shows the request; the service applies the
-        precedence). Nothing is persisted: the side-chat service streams
-        through the provider gateway only, and the reply never leaves the
-        modal. ``event.stop()`` because nothing above this screen
-        subscribes -- the transcript already consumed the originating
-        menu action.
-        """
+        """Open a side question about the selected text, if it still exists."""
         event.stop()
-        if not event.quote.strip():
-            # Same blank-selection window as ``_console_selection_quote_
-            # requested`` above: the row range was cleared while the menu
-            # was open (streaming replace, reconciliation), so there is
-            # nothing to ask about -- pushing the modal (or auto-sending
-            # a contentless More Details prompt) would be a lie (T5 final
-            # review).
-            return
-        from ...Chat.console_side_chat import ConsoleSideChatService, render_prompt
-
-        sidechat_model = str(get_cli_setting("console", "sidechat_model", "") or "")
-        template = str(
-            get_cli_setting(
-                "console",
-                "sidechat_prompt_template",
-                DEFAULT_CONSOLE_SIDECHAT_PROMPT_TEMPLATE,
-            )
-            or ""
-        )
-        auto_send_prompt = (
-            render_prompt(template, event.quote)
-            if event.mode == ConsoleSideChatRequested.MODE_MORE_DETAILS
-            else None
-        )
-        from ...Widgets.Console.console_side_chat_modal import ConsoleSideChatModal
-
-        self.app.push_screen(
-            ConsoleSideChatModal(
-                service=ConsoleSideChatService(self._ensure_console_provider_gateway()),
-                provider_selection=self._build_console_provider_selection(),
-                sidechat_model=sidechat_model,
+        if event.quote.strip():
+            run_controls.open_side_question(
+                self,
                 quote=event.quote,
-                auto_send_prompt=auto_send_prompt,
+                more_details=event.mode == ConsoleSideChatRequested.MODE_MORE_DETAILS,
             )
-        )
 
     @on(ConsoleTraceCopyRequested)
     @on(ConsoleSelectionNoteRequested)

@@ -27,6 +27,7 @@ from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 
 #: Action ids returned by the menu. Stable strings, not indexes: the
 #: screen's dispatch table keys off these and tests pin them.
+ACTION_SIDE_QUESTION = "side-question"
 ACTION_GENERATE_IMAGE = "generate-image"
 ACTION_GENERATE_CAPTION = "generate-caption"
 #: task-2154.14 (DS-03): the "Narrate Entire Conversation" entry was removed
@@ -183,6 +184,11 @@ def build_composer_menu_entries(
             )
             if improvement_undo_available
             else ()
+        ),
+        ComposerMenuEntry(
+            ACTION_SIDE_QUESTION,
+            "Ask a side question…",
+            "Ask about this conversation while the main reply continues",
         ),
         ComposerMenuEntry(
             ACTION_GENERATE_IMAGE,

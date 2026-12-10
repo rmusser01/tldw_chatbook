@@ -20,6 +20,7 @@ from textual import on
 from tldw_chatbook.Widgets.Console.console_composer_menu_modal import (
     ACTION_GENERATE_CAPTION,
     ACTION_GENERATE_IMAGE,
+    ACTION_SIDE_QUESTION,
     ACTION_ATTACH_CONTEXT,
     ACTION_LIBRARY_ACCESS,
     ACTION_IMPERSONATE,
@@ -51,6 +52,7 @@ def test_menu_lists_the_requested_actions_in_order():
         ACTION_ATTACH_CONTEXT,
         ACTION_LIBRARY_ACCESS,
         ACTION_SAVE_CHATBOOK,
+        ACTION_SIDE_QUESTION,
         ACTION_GENERATE_IMAGE,
         ACTION_GENERATE_CAPTION,
         ACTION_IMPERSONATE,
