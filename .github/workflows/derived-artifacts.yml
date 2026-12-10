@@ -626,6 +626,10 @@ jobs:
       # a later backup's local pause. This job took median 24.2 / max 30.8 of
       # its 35 min over 24 completed runs from 2026-12-04 to 12-09; at 2.6x
       # the node adds about 6 s.
+      # TASK-45343 (2026-12-10): TASK-45340's registered-and-fenced review
+      # read, from the same file and fixture (so the same WorkspaceDB lease),
+      # follows it, last. 1 test, 1.3 s serially at load 5; the max is still
+      # 30.8 of 35 over 25 runs to 12-09, and the node adds about 3 s at 2.6x.
       - name: Run admission-sensitive suites
         run: |
           pytest \
@@ -679,6 +683,7 @@ jobs:
             Tests/Workspaces/test_native_confirmed_undo.py \
             Tests/Chat/test_hooks_v2_lifecycle.py \
             Tests/Agents/test_code_review_boundary_ledger.py::test_cancelled_review_admission_ends_only_after_its_agent_runs_read \
+            Tests/Agents/test_code_review_boundary_ledger.py::test_review_admission_agent_runs_read_is_registered_and_fenced \
             --timeout=300 \
             --tb=short
 
@@ -2669,6 +2674,12 @@ jobs:
       # tests, 11.4 s serially with this step's flags at load 7. Over 25 runs
       # to 12-09 the max is still 33.0; at 2.6x they add about 0.5 min, so
       # about 34.2 of 40 at worst with all eight.
+      # TASK-45343 (2026-12-10): TASK-45340's review-fix pins (a fenced
+      # settlement goes to review, the deadline watcher returns quietly at the
+      # fence, the mount seed is named in the refusal) follow them.
+      # Private-profile tests, clean under the lease guard: 3 tests, 7.3 s
+      # serially with this step's flags at load 5. At 2.6x they add about
+      # 0.3 min, so about 34.5 of 40 at worst with all eleven.
       # test_closed_loop_pending_submit_is_emergency_detachment: deselected
       # 2026-11-12: red on dev e0186fa10a (console_send_diagnostic ContextVar
       # token reset across contexts), owned by TASK-33621.36 AC#3; remove when fixed.
@@ -2741,6 +2752,9 @@ jobs:
             Tests/Chat/test_console_fleet_wake.py::test_a_delivery_read_past_the_grace_is_named_in_the_retirement_refusal \
             Tests/Chat/test_console_fleet_wake.py::test_a_settlement_past_the_grace_starts_no_agent_runs_call_after_retirement \
             Tests/Chat/test_console_fleet_wake.py::test_a_queued_intake_read_past_the_grace_keeps_agent_runs_unretired \
+            Tests/Chat/test_console_fleet_wake.py::test_a_returned_wakes_fenced_settlement_goes_to_review_and_is_not_woken_again \
+            Tests/Chat/test_console_fleet_wake.py::test_the_deadline_watcher_returns_quietly_at_the_agent_runs_fence \
+            Tests/Chat/test_console_fleet_wake.py::test_a_mount_seed_past_the_grace_is_named_in_the_retirement_refusal \
             Tests/Chat/test_fleet_wake_retry.py \
             Tests/Chat/test_console_goal_dispatch.py \
             Tests/Chat/test_console_goal_recovery.py \

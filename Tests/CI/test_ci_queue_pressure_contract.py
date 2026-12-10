@@ -962,6 +962,10 @@ RECOVERED_SUITES_TARGETS = (
     "Tests/Chat/test_console_fleet_wake.py::test_a_delivery_read_past_the_grace_is_named_in_the_retirement_refusal",
     "Tests/Chat/test_console_fleet_wake.py::test_a_settlement_past_the_grace_starts_no_agent_runs_call_after_retirement",
     "Tests/Chat/test_console_fleet_wake.py::test_a_queued_intake_read_past_the_grace_keeps_agent_runs_unretired",
+    # TASK-45343: TASK-45340's review-fix pins (private-profile children too).
+    "Tests/Chat/test_console_fleet_wake.py::test_a_returned_wakes_fenced_settlement_goes_to_review_and_is_not_woken_again",
+    "Tests/Chat/test_console_fleet_wake.py::test_the_deadline_watcher_returns_quietly_at_the_agent_runs_fence",
+    "Tests/Chat/test_console_fleet_wake.py::test_a_mount_seed_past_the_grace_is_named_in_the_retirement_refusal",
     # TASK-41138's refused-wake retry file (3 private-profile tests), on no
     # lane before TASK-41516.
     "Tests/Chat/test_fleet_wake_retry.py",
@@ -1205,6 +1209,9 @@ ADMISSION_TARGETS = (
     # retirement suites above. Last: it leaves a WorkspaceDB lease, which the
     # lease-guarded jobs refuse.
     "Tests/Agents/test_code_review_boundary_ledger.py::test_cancelled_review_admission_ends_only_after_its_agent_runs_read",
+    # TASK-45343: TASK-45340's registered-and-fenced review read (same
+    # fixture, same WorkspaceDB lease), so it stays last beside it.
+    "Tests/Agents/test_code_review_boundary_ledger.py::test_review_admission_agent_runs_read_is_registered_and_fenced",
 )
 
 #: The second admission-sensitive job's invocation, exactly, in order

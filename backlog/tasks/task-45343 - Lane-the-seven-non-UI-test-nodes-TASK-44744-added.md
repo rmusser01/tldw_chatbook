@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-12-06 23:26
-updated_date: 2026-12-10 00:26
+updated_date: 2026-12-10 01:20
 labels:
 - follow-up
 ---
@@ -69,6 +69,10 @@ Five of the seven nodes were on no PR lane and now are; the two finite-retiremen
   - Collected by the lane's exact argv: 2282/2283, the four right after `test_a_refusal_ready_when_the_turn_completes_does_not_stop_the_session`.
   - Margin: the job's max is still 33.0 of 40 over 25 runs to 12-09. At 2.6x the four add about 0.5 min, so about 34.2 at worst with all eight.
   - `Tests/CI` at `-n 4` gave 2445 passed, 2 skipped.
+- **Second follow-up round (2026-12-10, after TASK-45340/45341's review fixes):** four more nodes.
+  - Three are `@private_profile_test` nodes that join `recovered-suites` after the four above: `test_a_returned_wakes_fenced_settlement_goes_to_review_and_is_not_woken_again`, `test_the_deadline_watcher_returns_quietly_at_the_agent_runs_fence` and `test_a_mount_seed_past_the_grace_is_named_in_the_retirement_refusal`. Under the lease guard they took 7.3 s serially at load 5, and the lane's wake neighbourhood gave 18 passed. The lane projects to about 34.5 of 40 min at worst.
+  - `Tests/Agents/test_code_review_boundary_ledger.py::test_review_admission_agent_runs_read_is_registered_and_fenced` leaves the same WorkspaceDB lease as its sibling. It runs last in `pr-fast-lane-admission`, after the sibling: 1.3 s alone at load 5. The whole step run serially by its exact argv gave 796 passed, 2 skipped, 3 xfailed in 1145.8 s at load 5-17, both ledger nodes passing at its tail.
+  - Collected by the exact argv: `recovered-suites` 2285/2286, the three at the end of the wake block; `pr-fast-lane-admission` 801, the new node the 801st.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
