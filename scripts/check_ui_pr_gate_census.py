@@ -1590,29 +1590,11 @@ MINIMUM_FILES = 3118
 MINIMUM_FILES = 3133
 # TASK-32720.1: register the RAG resume mode-change regression.
 MINIMUM_FILES = 3134
-# 2026-11-28, TASK-34100.3.1: the trace-pause relaunch file as its two nodes (each
-# 73-150 s serially at load 35-50, over the 30 s per-entry budget) and the
-# recovery reason file (about 34 s at load 40), listed after dev 6d60c2b7b1's
-# entries. The floor is the measured entry count.
-MINIMUM_FILES = 3137
-# recovery reason file as its six nodes (the four widget nodes about 34 s
-# together at load 40; the two mounted Console widths about 67 s together at
-# load 50). Listed after dev
-# 6d60c2b7b1's entries. The floor is the measured entry count.
-MINIMUM_FILES = 3142
-# 2026-11-28, TASK-34100.3.1 review r1: the reason file's mounted width test is
-# now four nodes (the delivery-unknown panel at 80 and 120 columns, the
-# accepted and not-sent panels at 80; 55 s together at load 22-34, ten serial
-# repeats green), replacing its two, plus one bare-App node (warning-line
-# restore). The floor is the measured entry count.
-MINIMUM_FILES = 3145
-# 2026-12-03, TASK-34100.3.1 code review item 1: the relaunch file's two
-# plain-path nodes (about 33 s each at load 50), appended at the tail. The
-# floor is the measured entry count.
-MINIMUM_FILES = 3147
-# 2026-12-03, TASK-34100.3.1 re-review item 1: the relaunch file's unrecorded
-# reply-id node (about 18 s), appended at the tail. The floor is the measured
-# entry count.
+# 2026-11-28..12-03, TASK-34100.3.1 (g04): the trace-pause relaunch file and the
+# recovery-reason file, listed by node id after dev's entries (several nodes run
+# over the 30 s per-entry budget alone: relaunch nodes 18-150 s, the mounted
+# reason widths ~55 s at load 22-50). Re-counted after rebasing onto dev
+# 2fc70869d4; the floor is the measured entry count.
 MINIMUM_FILES = 3148
 
 
