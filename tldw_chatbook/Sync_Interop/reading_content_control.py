@@ -6,12 +6,15 @@ from .reading_control import ReadingUnavailable, remote_selection
 from .reading_exchange import exchange
 
 
-async def _verify_review(transport, scope, review, check):
+async def _verify_review(transport, scope, review, check, *, protocol=None):
     """Re-read the selected home version, including prior identities before adoption."""
-    parent = review["domain"] == "bookmark"
+    parent = protocol is None and review["domain"] == "bookmark"
     route = bookmarks.ROUTE if parent else children.ROUTE
     validate = bookmarks.validate_bookmark if parent else children.validate_content
+    if protocol is not None:
+        route, validate = protocol.ROUTE, protocol.validate_record
     scan = {k: v for k, v in scope.items() if not parent or k != "owner_epoch"}
+    missing = protocol is not None and review.get("reason") == "missing_from_home"
     after, seen, found = None, set(), False
     while True:
         check()
@@ -27,7 +30,7 @@ async def _verify_review(transport, scope, review, check):
                 found = head == review["head"] and record == review["record"]
                 if not found:
                     raise ReadingUnavailable(
-                        "The home version changed. Run Reading List sync and review again."
+                        "The home version changed. Sync and review again."
                     )
                 if review.get("previous_id") in (None, uid):
                     return
@@ -38,9 +41,9 @@ async def _verify_review(transport, scope, review, check):
         if after is None:
             break
         if after in seen:
-            raise ValueError("Repeated Reading List continuation")
+            raise ValueError("The home repeated a sync continuation")
         seen.add(after)
-    if not found:
+    if not found and not missing:
         raise ReadingUnavailable("The reviewed home record is no longer available.")
 
 

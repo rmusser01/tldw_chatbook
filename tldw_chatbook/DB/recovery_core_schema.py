@@ -2052,6 +2052,16 @@ def _installed_file_migration(path: Path) -> tuple[str, ...]:
     )
 
 
+COLLECTIONS_V8_PERSONAL_TABLES = _installed_file_migration(
+    Path(__file__).with_name("migrations") / "library_collections_v7_to_v8_personal_collections.sql"
+)
+COLLECTIONS_V8_SCHEMAS = tuple(
+    tuple(sorted(schema + COLLECTIONS_V8_PERSONAL_TABLES, key=_installed_schema_order))
+    for schema in COLLECTIONS_V7_SCHEMAS
+)
+COLLECTIONS_V7_TO_V8_SQL = (*COLLECTIONS_V8_PERSONAL_TABLES, "INSERT INTO schema_version VALUES (8)")
+
+
 CHACHANOTES_FILES_V96_TO_V97_SQL = (
     *_installed_file_migration(
         Path(__file__).with_name("migrations") / "chachanotes_v96_to_v97_chat_attachments.sql"

@@ -45,6 +45,31 @@ class ReadingTransport:
             raise
 
 
+async def _apply_personal_collection(
+    owner, transport, route, scope, obj, head, record, check
+):
+    """A restored home can advance down a different history before this device reconnects."""
+    prior = owner.acknowledged_head(obj)
+    descends = False
+    if prior is not None and prior != head:
+        expected = {"id": obj, "head": head, "ancestor": prior}
+        check()
+        proof = await transport.request(
+            "POST", route + "/ancestry", json={**scope, **expected}
+        )
+        check()
+        check_scope(proof, scope)
+        if (
+            any(proof.get(k) != v for k, v in expected.items())
+            or type(proof.get("descends")) is not bool
+        ):
+            raise ValueError(
+                "The collection history reply did not match the scanned version"
+            )
+        descends = proof["descends"]
+    return owner.apply(obj, head, record, lineage=(prior, descends))
+
+
 async def exchange(
     owner,
     transport,
@@ -55,10 +80,17 @@ async def exchange(
     check,
     content: bool = False,
     review_bookmarks: bool = False,
+    protocol=None,
 ):
     """Replay immutable writes, then scan the home, including conflicted rows for review."""
     route, validate, fingerprint = ROUTE, validate_bookmark, bookmark_hash
-    if content:
+    if protocol is not None:
+        route, validate, fingerprint = (
+            protocol.ROUTE,
+            protocol.validate_record,
+            protocol.fingerprint,
+        )
+    elif content:
         from .reading_content_contract import (
             ROUTE as content_route,
             content_hash,
@@ -157,7 +189,11 @@ async def exchange(
         page = await transport.request(
             "POST",
             route + "/scan",
-            json={**(scope if content else identity), "after": cursor, "limit": 100},
+            json={
+                **(scope if content or protocol is not None else identity),
+                "after": cursor,
+                "limit": 100,
+            },
         )
         check()
         items, cursor, held = read_page(
@@ -181,12 +217,17 @@ async def exchange(
             if (
                 obj in held_ids
                 and record is not None
-                and not (content or review_bookmarks)
+                and not (content or review_bookmarks or protocol is not None)
             ):
                 continue
             check()
             try:
-                status = owner.apply(obj, head, record)
+                if protocol is not None:
+                    status = await _apply_personal_collection(
+                        owner, transport, route, scope, obj, head, record, check
+                    )
+                else:
+                    status = owner.apply(obj, head, record)
                 if content and status == "needs_bytes":
                     from .reading_copies import receive_kept_copy
 
@@ -206,5 +247,8 @@ async def exchange(
                 raise ValueError("Unknown Reading List apply result")
         if cursor is None:
             check()
+            if protocol is not None:
+                missing = owner.review_missing(scanned)
+                result.held += len(missing - held_ids)
             return result
         cursors.add(cursor)

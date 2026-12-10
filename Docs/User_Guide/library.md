@@ -14,7 +14,7 @@ Study. This page is the orientation tour; the details live on these pages:
 - [File Notes](library/file-notes.md) — the folder-backed File Notes workspace and its Session Git panel.
 - [Prompts](library/prompts.md) — saved prompts: list, editor, import, and Console insert.
 - [Skills](library/skills.md) — skill packs: import, editing, and the trust/approval flow.
-- [Collections](library/collections.md) — the Quick Capture reading list: saved web captures, highlights, and the legacy-records recovery path.
+- [Collections](library/collections.md) — saved web captures, named personal collections, and reviewed import of legacy collections.
 - [Search & RAG](library/search-and-rag.md) — the Library Search/RAG canvas, evidence, and the Console handoff.
 - [Artifacts](artifacts.md) — registered Chatbooks, all reports, kept copies, and sharing.
 - [Import & export](library/import-and-export.md) — the Import media flow and the Export bundle (.zip) canvas.

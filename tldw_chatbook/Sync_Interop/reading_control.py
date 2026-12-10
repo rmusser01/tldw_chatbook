@@ -1,4 +1,4 @@
-"""Settings enrollment and owner admission for manual Reading List sync."""
+"""Settings enrollment for manual sync of Reading List and personal collections."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def _check_capability(profile, feature=FEATURE):
         or encryption.get("policy") != "server_trusted_v1"
     ):
         raise ReadingUnavailable(
-            "This home does not advertise the selected server-trusted Reading List feature."
+            "This home does not support the selected feature with server-trusted sync."
         )
 
 
@@ -56,9 +56,7 @@ async def remote_target(
     _check_capability(profile, feature)
     user = profile.get("user_id")
     if not isinstance(user, str) or not user.strip():
-        raise ReadingUnavailable(
-            "The home could not identify the signed-in Reading List account."
-        )
+        raise ReadingUnavailable("The home could not identify the signed-in account.")
     device = profile.get("device") or {}
     if (
         device.get("device_id") != device_id
@@ -75,7 +73,7 @@ async def remote_target(
         and not profile.get("active_dataset_id")
     ):
         request = SyncV2ProfileBootstrapRequest(
-            device_id=device_id, requested_domains=[], client_instance={FEATURE: True}
+            device_id=device_id, requested_domains=[], client_instance={feature: True}
         )
         profile = _profile_dict(await client.bootstrap_sync_v2_profile(request))
         check()
@@ -98,7 +96,7 @@ async def remote_target(
         or device.get("client_type") != "chatbook"
     ):
         raise ReadingUnavailable(
-            "The personal Reading List dataset or its registered device has changed."
+            "The personal dataset or its registered device has changed."
         )
     return user, identity
 
@@ -115,7 +113,7 @@ async def remote_selection(
     check_scope(reply, identity)
     selected = reply.get("selected")
     if type(selected) is not bool or (enable and not selected):
-        raise ValueError("Invalid Reading List selection")
+        raise ValueError("Invalid sync selection")
     return portable_id(reply.get("owner_epoch")), selected
 
 
@@ -130,7 +128,9 @@ def reading_run_lock(database: Path):
         try:
             portalocker.lock(file, portalocker.LOCK_EX | portalocker.LOCK_NB)
         except portalocker.exceptions.LockException:
-            raise ReadingUnavailable("Another Reading List sync is running.") from None
+            raise ReadingUnavailable(
+                "Another sync is using this Collections library."
+            ) from None
         try:
             yield
         finally:
@@ -139,13 +139,11 @@ def reading_run_lock(database: Path):
 
 def _file_identity(store):
     if store.is_memory_db:
-        raise ReadingUnavailable(
-            "Reading List sync requires an on-disk library and enrollment."
-        )
+        raise ReadingUnavailable("Sync requires an on-disk library and enrollment.")
     path = Path(store.db_path)
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode):
-        raise ReadingUnavailable("The Reading List database has changed.")
+        raise ReadingUnavailable("The local database has changed.")
     return [str(path), info.st_dev, info.st_ino]
 
 
@@ -171,6 +169,7 @@ class ReadingAction:
     source: str
     session: str
     selected: dict | None
+    feature: str = FEATURE
 
     @property
     def scope(self):
@@ -200,7 +199,7 @@ class ReadingSyncControl:
     def __init__(self, app):
         self.app = app
 
-    def capture(self):
+    def capture(self, *, feature: str = FEATURE):
         from ..Backup_Recovery.activation import replacement_data_identity
         from ..runtime_policy.server_event_scope import (
             event_principal_id_from_active_context,
@@ -208,6 +207,10 @@ class ReadingSyncControl:
         from ..Workspaces.registry_service import DEFAULT_WORKSPACE_ID
 
         app = self.app
+        from .personal_collection_contract import FEATURE as personal_feature
+
+        if feature not in (FEATURE, personal_feature):
+            raise ReadingUnavailable("This Collections product is unavailable.")
         runtime, revision = app.runtime_policy.snapshot()
         if runtime.active_source != "server" or not runtime.active_server_id:
             raise ReadingUnavailable("Activate your home server in Settings first.")
@@ -219,18 +222,16 @@ class ReadingSyncControl:
             or runtime.server_reachability == "unreachable"
             or runtime.server_auth_state in {"auth_required", "session_invalid"}
         ):
-            raise ReadingUnavailable(
-                "Reading List sync needs an authenticated home server."
-            )
+            raise ReadingUnavailable("Sync needs an authenticated home server.")
         workspace = app.workspace_registry_service.get_active_workspace()
         workspace = workspace.workspace_id if workspace is not None else None
         if workspace not in (None, DEFAULT_WORKSPACE_ID):
             raise ReadingUnavailable(
-                "Switch to the Default workspace to sync personal Reading List bookmarks."
+                "Switch to the Default workspace to sync this personal library."
             )
         state = app.sync_state_repository
         if not state.is_durable:
-            raise ReadingUnavailable("Reading List sync needs an on-disk enrollment.")
+            raise ReadingUnavailable("Sync needs an on-disk enrollment.")
         profile = (
             state.get_sync_v2_profile_state(
                 server_profile_id=context.active_server_id,
@@ -253,7 +254,7 @@ class ReadingSyncControl:
             )
         repo = getattr(app, "collections_capture_repository", None)
         if repo is None:
-            raise ReadingUnavailable("The local Reading List library is unavailable.")
+            raise ReadingUnavailable("The local Collections library is unavailable.")
         source = _digest(
             context.active_server_id,
             context.base_url,
@@ -266,7 +267,7 @@ class ReadingSyncControl:
             replacement_data_identity(),
         )
         session = _session(context, revision)
-        selection = metadata.get(FEATURE)
+        selection = metadata.get(feature)
         if selection is not None and (
             not isinstance(selection, dict) or selection.get("source") != source
         ):
@@ -283,10 +284,11 @@ class ReadingSyncControl:
             source,
             session,
             selection,
+            feature,
         )
 
     def _check(self, action):
-        if self.capture() != action:
+        if self.capture(feature=action.feature) != action:
             raise ReadingUnavailable(
                 "The active library, enrollment, or account changed. Review Settings again."
             )
@@ -294,8 +296,15 @@ class ReadingSyncControl:
     def _bookmark_owner(self, action, selection, check):
         from ..Library.reading_bookmark_owner import ReadingBookmarkOwner
 
+        binding = self.home_binding(action, selection)
+        return ReadingBookmarkOwner(
+            self.app.collections_capture_repository, binding, check
+        )
+
+    def home_binding(self, action, selection):
+        """Identify this native Collections owner's authenticated home across installations."""
         context = self.app.server_context_provider.get_active_context()
-        binding = _digest(
+        return _digest(
             action.server,
             context.base_url,
             context.target.authority_scope_id,
@@ -303,9 +312,6 @@ class ReadingSyncControl:
             selection["user"],
             selection["dataset"],
             selection["owner_epoch"],
-        )
-        return ReadingBookmarkOwner(
-            self.app.collections_capture_repository, binding, check
         )
 
     def _content_owner(self, action, bookmarks):
@@ -360,14 +366,33 @@ class ReadingSyncControl:
             )
         return ReadingContentAction(action, selected, review)
 
+    def capture_personal_collections(self, *, review: bool = False):
+        from .personal_collection_contract import FEATURE as personal_feature
+        from .personal_collection_control import PersonalCollectionsAction
+
+        action = self.capture(feature=personal_feature)
+        if review and action.selected is None:
+            raise ReadingUnavailable(
+                "Enable personal collections and sync before reviewing changes."
+            )
+        return PersonalCollectionsAction(action, review)
+
     async def perform(self, action, *, decision=None):
         from ..Backup_Recovery.activation import execution_scope
         from .reading_content_contract import FEATURE as content_feature
+        from .personal_collection_control import (
+            PersonalCollectionsAction,
+            perform_personal_collections,
+        )
+        from .personal_collection_contract import ROUTE as personal_route
         from ..runtime_policy.bootstrap import build_runtime_api_client
 
         content = action if isinstance(action, ReadingContentAction) else None
+        personal = action if isinstance(action, PersonalCollectionsAction) else None
         if content is not None:
             action = content.bookmarks
+        elif personal is not None:
+            action = personal.enrollment
         app = self.app
         state = app.sync_state_repository
         with ExitStack() as stack:
@@ -384,7 +409,7 @@ class ReadingSyncControl:
                     execution_scope(owners, Path(store.db_path))
                 ):
                     raise ReadingUnavailable(
-                        "Backup recovery has paused Reading List sync."
+                        "Backup recovery has paused sync for this library."
                     )
             stack.enter_context(reading_run_lock(Path(repo.db.db_path)))
             context = app.server_context_provider.get_active_context()
@@ -418,10 +443,13 @@ class ReadingSyncControl:
                     device_id=action.device,
                     allow_bootstrap=action.selected is None,
                     check=check,
-                    feature=content_feature if content is not None else FEATURE,
+                    feature=content_feature if content is not None else action.feature,
                 )
                 identity = {"device_id": action.device, "dataset_id": dataset}
-                epoch, selected = await remote_selection(transport, identity)
+                route = personal_route if personal is not None else ROUTE
+                epoch, selected = await remote_selection(
+                    transport, identity, route=route
+                )
                 check()
                 selection = dict(
                     source=action.source,
@@ -432,6 +460,17 @@ class ReadingSyncControl:
                     device=action.device,
                     revision=action.revision,
                 )
+                if personal is not None:
+                    return await perform_personal_collections(
+                        self,
+                        personal,
+                        transport,
+                        identity,
+                        selection,
+                        selected,
+                        check,
+                        decision,
+                    )
                 owner = self._bookmark_owner(action, selection, check)
                 if action.selected is None:
                     if not owner.can_bind():
