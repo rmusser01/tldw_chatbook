@@ -25,7 +25,7 @@ from tldw_chatbook.Utils.private_paths import (
     secure_private_directory,
     verify_trusted_directory,
 )
-from .lifetime import BindingLifetime
+from tldw_chatbook.Utils.project_index_lifetime import BindingLifetime
 from .models import (
     MAX_CACHE_BYTES,
     OWNER_ID,
