@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-10 05:41'
-updated_date: '2026-12-10 22:36'
+updated_date: '2026-12-10 23:21'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -39,20 +39,42 @@ Found in TASK-45340's review; not reproduced.
 2. Reuse the progress-intake scheduler for both intakes (generalize `_schedule_progress_intake` to take the intake coroutine), so no new mechanism is added.
 3. Tests in Tests/Chat/test_console_fleet_wake.py: hold the read across `runtime.dispose()` and assert AgentRuns is not retired under it (red before the fix); a settlement after the fence starts no read (red before the fix); an excluded child clears attention exactly when no wake run is owed (both outcomes; red under a temporary inverted-condition edit).
 4. Lane entries for the new node ids handed to the coordinator (recovered-suites, beside the fleet-wake siblings); run them under --storage-lease-guard.
+
+Round 2 (coordinator review: steps 1-2 moved the clear after the bridge's FleetDrained fan-out, which breaks #3's "exactly as now"):
+5. Keep the read and clear on the settlement thread, in their old place, and track the read with a synchronous twin of `_agent_runs_call` that shares its registry and fence; revert the loop hop and the shared scheduler.
+6. Own the SQLite handles the inline read and clear open on that thread.
+7. Add a test that pins the edge case's end state (the drain's badge stays): red on db4c8e5e8d, green after; keep the hold and fence tests green and re-run the #3 negative control.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-The settlement path's attention read now uses the mechanism the other fleet-wake AgentRuns calls already use. `_discard_pending_results` no longer reads `undelivered_wake_runs` on the settlement thread. It hops to the bound loop (`call_soon_threadsafe`) and runs `_clear_attention_if_nothing_owed` as an intake task: the TASK-45341 `_intake_tasks` set, which `dispose()` cancels and runtime disposal joins. The read itself goes through `_agent_runs_call("intake", ...)` (TASK-45340: registered while it runs, `AgentRunsClosed` after the fence) and so `run_owned_db_call_to_end` (TASK-44744: a cancelled awaiter waits for the read). The progress-intake scheduler is now shared: `_schedule_progress_intake` became `_schedule_intake(intake, *args)`. No new mechanism. The `_rows_for` caller reaches the same code: its clear now also runs as a tracked intake, not inline inside the delivery's registered call. The clear condition is unchanged. A refusal names the read under the existing `fleet-wake intake` category; ADR-225's Bounded grace bullet now says so.
+The attention read stays where it was, on the settlement thread, but it is now a tracked AgentRuns call. `_agent_runs_call`'s registration and fence check moved into a context manager, `_agent_runs_owner(path)`. `_agent_runs_call` wraps its await in it, and `_discard_pending_results` wraps its synchronous `undelivered_wake_runs` read in it, under the existing `intake` category. So the read is registered while it runs, and after `close_agent_runs` it raises `AgentRunsClosed` and attention is kept. The clear still runs before the bridge's `FleetDrained` fan-out, exactly as before. The `_rows_for` caller is unchanged apart from the same registration, nested inside its delivery call.
 
-Behaviour note (reported to the coordinator, not decided here): the clear now runs on the loop after the settlement thread's remaining fan-out instead of before it. On the native path the bridge fires `FleetChildSettled` and then, for the last child, `FleetDrained`, whose attention consumer writes the mark. Before, an excluded last child's clear always ran before that write. Now it usually runs after it. With the receipt service ready, a `fleet_survivor` receipt keeps the badge either way. That covers done, error, stuck and cancelled. For a status outside the receipt map (for example `superseded`), the fallback mark can now be cleared when nothing is owed. Before, it stayed.
+The read and the clear now own the SQLite handles they open: `operation_owned_connection` on AgentRuns and on the ChaChaNotes marks database, the attention consumer's pattern. A direct native child thread has no storage stack, so the old inline read leaked its handles there. The storage-lease guard caught that as soon as the hold test settled on a child thread.
+
+Why this approach and not sequencing `FleetDrained` behind a loop intake: the twin keeps the old order by construction, and the change stays in `console_fleet_wake.py`. Sequencing would have changed `console_agent_bridge.py` (also touched by open PR #3345), and the child thread would have had to wait on the loop before its drain fan-out.
+
+Disposal stays bounded: it never waits on this registry. After its bounded drain, runtime disposal calls `close_agent_runs()` and then `agent_runs_calls()`. If the read is still running, AgentRuns is not retired and disposal raises `sqlite_retirement_incomplete:AgentRuns (fleet-wake intake)`, the TASK-45340 refusal. A read that never returns cannot hang it. The hold test shows this with a read held through `dispose(timeout_seconds=0.2)`.
+
+Trade-off: round 1's intake task was joined inside the grace. This read is not. A read that happens to be running at the instant of the check gives a refusal rather than a retirement; that is the safe direction.
+
+Round 1 (replaced): the read moved to the loop as a tracked intake task, which put the clear after the drain's mark.
+
+Correction to round 1's behaviour note:
+- The changed end state needs the attention consumer to write the plain mark, i.e. no receipt service.
+- With a receipt service, a `superseded` child makes the drain's receipt publication incomplete. The service turns degraded and the later clear keeps the badge.
+- Production always has a receipt service: `ensure_agent_bridge` builds no bridge without one. So in production the badge stayed either way.
+- The consumer also marks a drain only when one of its survivors has a supported status. A lone superseded last child never gets a mark, so the regressing case needs a marked sibling (here a stuck one).
+- `test_an_excluded_last_child_leaves_its_drains_badge` pins both paths.
 
 Evidence (worktree p4-bl-fleet, base dev 9fc2b5ae5b):
-- Red before the fix (`pytest Tests/Chat/test_console_fleet_wake.py -k "..." -p no:xdist --storage-lease-guard`): `test_a_child_settlements_attention_read_keeps_agent_runs_unretired` failed with "AgentRuns was retired under the attention read", and `test_a_child_settlement_starts_no_attention_read_after_the_agent_runs_fence` with "the attention read started after the AgentRuns fence". The two `test_an_excluded_child_clears_attention_exactly_when_no_wake_run_is_owed` cases passed at base, which is the behaviour being kept.
-- Green: those 4 plus the two progress-intake siblings, 6/6 under `--storage-lease-guard`.
-- Negative control for #3: a temporary `if eligible:` inversion turned both parametrized cases red, then it was reverted.
-- Covering set (25 files, `-n 4`, twice): 316 passed, 20 failed both times. The 20 are UI nodes that fail identically at base with `RecoveryRequired: raw_source_selection_changed`, the known local trap. All 22 nodes of those 4 UI files pass at head under a temporary `bootstrap_profile` module marker, since removed.
+- `test_an_excluded_last_child_leaves_its_drains_badge[plain-mark]`: red on db4c8e5e8d (round 1's module) with "the excluded last child cleared the badge its own drain set"; green now; green on plain dev. `[receipt-service]` is green on all three.
+- `test_a_child_settlements_attention_read_keeps_agent_runs_unretired`: red on plain dev (AgentRuns retired under the held read), green now.
+- `test_a_child_settlement_starts_no_attention_read_after_the_agent_runs_fence`: its spy now wraps `_agent_runs_owner`, which plain dev lacks, so the test cannot run there. Negative control: with the closed check in `_agent_runs_owner` disabled, it fails on "the attention read started after the AgentRuns fence". Reverted.
+- Negative control for #3, re-run: an `if eligible:` inversion turned both `test_an_excluded_child_clears_attention_exactly_when_no_wake_run_is_owed` cases red. Reverted.
+- The TASK-45640 tests plus the progress-intake siblings: 8/8 under `--storage-lease-guard`.
+- Covering set (25 files, `-n 4`), re-run in round 2: 318 passed, 20 failed. The 20 are the same UI nodes that fail identically on plain dev with `RecoveryRequired: raw_source_selection_changed`, the known local trap (diffed against round 1's two runs and the base set).
 
-Files: `tldw_chatbook/Chat/console_fleet_wake.py`, `Tests/Chat/test_console_fleet_wake.py`, `backlog/decisions/225-app-scoped-sqlite-retirement.md`. The three new node ids need recovered-suites lane entries (handed to the coordinator).
+Files: `tldw_chatbook/Chat/console_fleet_wake.py`, `Tests/Chat/test_console_fleet_wake.py`, `backlog/decisions/225-app-scoped-sqlite-retirement.md`. The new node ids need recovered-suites lane entries (handed to the coordinator).
 <!-- SECTION:NOTES:END -->
