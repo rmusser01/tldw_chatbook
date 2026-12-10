@@ -664,3 +664,128 @@ async def test_prompt_studio_csv_upload_template_and_sse_routes(monkeypatch):
     assert template.filename == "prompt_studio_test_cases_template.csv"
     assert events[0]["data"]["status"] == "connected"
     assert events[1]["data"]["project_id"] == 1
+
+
+@pytest.mark.asyncio
+async def test_reviewed_case_and_lineage_survive_both_studio_adapters(monkeypatch):
+    from tldw_chatbook.Prompt_Studio_Interop import (
+        PromptStudioScopeService,
+        ServerPromptStudioService,
+    )
+
+    client = TLDWAPIClient("http://localhost:8000")
+    row = dict(
+        id=20, uuid="version-20", parent_version_id=4, name="Renamed", version_number=2
+    )
+    request = AsyncMock(
+        side_effect=[
+            {
+                "success": True,
+                "data": [row],
+                "metadata": {"reviewed_case_capture_v1": True},
+            },
+            {"success": True, "data": {"id": 30}},
+            {"success": True, "data": [], "metadata": {}},
+            {"results": [{"test_case_id": 30, "scores": {"aggregate_score": None}}]},
+        ]
+    )
+    monkeypatch.setattr(client, "_request", request)
+    service = PromptStudioScopeService(
+        server_service=ServerPromptStudioService(client=client)
+    )
+    lineage = await service.get_prompt_lineage(20, page=2)
+    assert lineage["metadata"]["reviewed_case_capture_v1"] is True
+    assert lineage["data"][0]["parent_version_id"] == 4
+    assert request.call_args.args == ("GET", "/api/v1/prompt-studio/prompts/20/lineage")
+    assert request.call_args.kwargs["params"]["page"] == 2
+    capture = dict(
+        source_prompt_id=20,
+        capture_uuid="3dce7fdf-7d45-4d36-bde4-6e24d29e50e0",
+        run_inputs={"q": "original"},
+        observed_output="Sam",
+        provider="local",
+        model="mock",
+        grading_mode="human_review",
+    )
+    await service.create_test_case(
+        dict(project_id=3, inputs={"q": "edited"}, review_capture=capture)
+    )
+    assert request.call_args.kwargs["json_data"]["review_capture"] == capture
+    await service.list_test_cases(3, family_prompt_id=21)
+    assert request.call_args.kwargs["params"]["family_prompt_id"] == 21
+    runs = await service.run_test_cases(
+        dict(
+            project_id=3,
+            prompt_id=21,
+            test_case_ids=[30],
+            provider="local",
+            model="mock",
+        )
+    )
+    assert request.call_args.kwargs["json_data"]["provider"] == "local"
+    assert runs["results"][0]["scores"]["aggregate_score"] is None
+
+
+@pytest.mark.asyncio
+async def test_scoring_preview_launch_and_run_detail_wire(monkeypatch):
+    from tldw_chatbook.Prompt_Studio_Interop import (
+        PromptStudioScopeService,
+        ServerPromptStudioService,
+    )
+
+    client = TLDWAPIClient("http://localhost:8000")
+    preview = {
+        "protocol": "bootstrap_holdout_v1",
+        "ready": False,
+        "digest": "b" * 64,
+        "raw_count": 3,
+        "eligible_count": 1,
+        "training_ids": [],
+        "held_out_ids": [],
+        "exclusions": [],
+        "aliases": {"10": [11, 12]},
+        "target_metric": "aggregate_score",
+        "model_config": {"provider": "local", "model": "mock"},
+    }
+    wire = AsyncMock(
+        side_effect=[
+            {"success": True, "data": preview},
+            {"success": True, "data": {"optimization": {"id": 71}, "job_id": "job"}},
+            {
+                "success": True,
+                "data": {
+                    "id": 91,
+                    "scores": {"outcome": "human_review", "aggregate_score": None},
+                },
+            },
+        ]
+    )
+    monkeypatch.setattr(client, "_request", wire)
+    service = PromptStudioScopeService(
+        server_service=ServerPromptStudioService(client=client)
+    )
+    body = {
+        "project_id": 8,
+        "initial_prompt_id": 35,
+        "test_case_ids": [10, 11, 12],
+        "optimization_config": {
+            "optimizer_type": "bootstrap",
+            "target_metric": "aggregate_score",
+            "model_config": {"provider": "local", "model": "mock"},
+        },
+    }
+    assert (await service.preview_bootstrap(body))["aliases"] == {"10": [11, 12]}
+    assert wire.call_args.args[1].endswith("/optimizations/bootstrap/preview")
+    assert (
+        wire.call_args.kwargs["json_data"]["optimization_config"]["model_config"][
+            "model"
+        ]
+        == "mock"
+    )
+    await service.create_optimization(
+        dict(body, preview_digest="b" * 64), idempotency_key="confirmed-key"
+    )
+    assert wire.call_args.kwargs["json_data"]["preview_digest"] == "b" * 64
+    assert wire.call_args.kwargs["headers"]["Idempotency-Key"] == "confirmed-key"
+    assert (await service.get_test_run(91))["scores"]["outcome"] == "human_review"
+    assert wire.call_args.args[1].endswith("/test-cases/runs/91")

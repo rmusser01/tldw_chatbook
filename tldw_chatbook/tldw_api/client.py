@@ -454,6 +454,9 @@ from .prompt_studio_schemas import (
     PromptStudioEvaluationCreate,
     PromptStudioEvaluationListResponse,
     PromptStudioEvaluationResponse,
+    PromptStudioBootstrapPreviewResponse,
+    PromptStudioLineageResponse,
+    PromptStudioRunDetailResponse,
     PromptStudioListResponse,
     PromptStudioOptimizationCreate,
     PromptStudioOptimizationIterationCreate,
@@ -4257,6 +4260,16 @@ class TLDWAPIClient:
         )
         return PromptStudioStandardResponse.model_validate(response)
 
+    async def get_prompt_studio_prompt_lineage(
+        self, prompt_id: int, *, page: int = 1, per_page: int = 20
+    ) -> PromptStudioLineageResponse:
+        response = await self._request(
+            "GET",
+            f"/api/v1/prompt-studio/prompts/{prompt_id}/lineage",
+            params={"page": page, "per_page": per_page},
+        )
+        return PromptStudioLineageResponse.model_validate(response)
+
     async def get_prompt_studio_prompt_history(
         self, prompt_id: int
     ) -> PromptStudioStandardResponse:
@@ -4338,6 +4351,7 @@ class TLDWAPIClient:
         tags: list[str] | str | None = None,
         search: str | None = None,
         signature_id: int | None = None,
+        family_prompt_id: int | None = None,
     ) -> PromptStudioListResponse:
         tags_param = ",".join(tags) if isinstance(tags, list) else tags
         params = {
@@ -4347,11 +4361,30 @@ class TLDWAPIClient:
             "tags": tags_param,
             "search": search,
             "signature_id": signature_id,
+            "family_prompt_id": family_prompt_id,
         }
         response = await self._request(
             "GET",
             f"/api/v1/prompt-studio/test-cases/list/{project_id}",
             params={key: value for key, value in params.items() if value is not None},
+        )
+        return PromptStudioListResponse.model_validate(response)
+
+    async def get_prompt_studio_test_run(
+        self, run_id: int
+    ) -> PromptStudioRunDetailResponse:
+        response = await self._request(
+            "GET", f"/api/v1/prompt-studio/test-cases/runs/{run_id}"
+        )
+        return PromptStudioRunDetailResponse.model_validate(response)
+
+    async def list_prompt_studio_test_runs(
+        self, project_id: int, *, page: int = 1, per_page: int = 20
+    ) -> PromptStudioListResponse:
+        response = await self._request(
+            "GET",
+            "/api/v1/prompt-studio/test-cases/runs",
+            params={"project_id": project_id, "page": page, "per_page": per_page},
         )
         return PromptStudioListResponse.model_validate(response)
 
@@ -4539,6 +4572,18 @@ class TLDWAPIClient:
         )
         return PromptStudioDeleteMessage.model_validate(response)
 
+    async def preview_prompt_studio_bootstrap(
+        self, request_data: PromptStudioOptimizationCreate
+    ) -> PromptStudioBootstrapPreviewResponse:
+        response = await self._request(
+            "POST",
+            "/api/v1/prompt-studio/optimizations/bootstrap/preview",
+            json_data=request_data.model_dump(
+                exclude_none=True, by_alias=True, mode="json"
+            ),
+        )
+        return PromptStudioBootstrapPreviewResponse.model_validate(response)
+
     async def create_prompt_studio_optimization(
         self,
         request_data: PromptStudioOptimizationCreate,
@@ -4548,7 +4593,9 @@ class TLDWAPIClient:
         response = await self._request(
             "POST",
             "/api/v1/prompt-studio/optimizations/create",
-            json_data=request_data.model_dump(exclude_none=True, mode="json"),
+            json_data=request_data.model_dump(
+                exclude_none=True, by_alias=True, mode="json"
+            ),
             headers={"Idempotency-Key": idempotency_key} if idempotency_key else None,
         )
         return PromptStudioStandardResponse.model_validate(response)
