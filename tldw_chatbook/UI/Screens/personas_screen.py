@@ -786,13 +786,19 @@ class PersonasScreen(BaseAppScreen):
     #: the footer the walk stays app-wide, so the chrome remains reachable.
     TAB_REGION = "#screen-content, #screen-content *"
 
-    # Escape/Ctrl+S deliberately do NOT use priority=True: on Textual 8.2.7
-    # neither Input nor TextArea (with the default tab_behavior="focus")
-    # consumes those keys, so they bubble from the editor fields to this
-    # screen's bindings. Escape runs the one rung of the ladder that applies
-    # where focus is (frame slice B3, spec 4.5; check_action is False where
-    # none does): from an editor field it first leaves the field for that
-    # editor's Cancel, and the next Escape cancels through the unsaved guard.
+    # Ctrl+S and Escape outside a text field deliberately do NOT use
+    # priority=True: on Textual 8.2.7 neither Input nor TextArea (with the
+    # default tab_behavior="focus") consumes those keys, so they bubble from
+    # the editor fields to this screen's bindings, and a widget's own Escape
+    # (an open Select menu's) runs first. Escape runs the one rung of the
+    # ladder that applies where focus is (frame slice B3, spec 4.5;
+    # check_action is False where none does): from an editor field it first
+    # leaves the field for that editor's Cancel, and the next Escape cancels
+    # through the unsaved guard. From a text field Escape is ALSO bound with
+    # priority=True (TASK-33910.53, owner decision O-53; the Console's
+    # two-binding precedent): the App leaves the field before it forwards the
+    # next key, so a fast `escape, l` switches to Lore books instead of
+    # typing `l`. check_action arms that one only there (escape_from_field).
     # Ctrl+S is bound screen-wide and presses the visible Save of the editor
     # that holds focus; anywhere else it saves nothing and says so (frame
     # slice B3, owner decision O1).
@@ -829,6 +835,7 @@ class PersonasScreen(BaseAppScreen):
         # Console draft" staged a card that never reached the model; the
         # Try-it samples keep their own ctrl+enter (Run preview).
         Binding("ctrl+s", "roleplay_save", "Save", show=False),
+        Binding("escape", "roleplay_escape_field", "Back", show=False, priority=True),
         Binding("escape", "roleplay_escape", "Back", show=False),
         # Single-letter mode keys mirror the mode strip order (MODE_CHIP_ORDER
         # + MODE_HOTKEYS), per ADR-299 rule 3 / ADR-152. The ctrl+1..4 chords
@@ -17143,7 +17150,8 @@ class PersonasScreen(BaseAppScreen):
         lists, never on a button, a text field or a form control (G7a; the
         mode strip's chips are navigation until B6: owner decision O2); the
         active kind's own letter is not armed. Escape is armed where a rung of
-        the ladder applies (``frame_state.escape_rung``), ``/`` where the
+        the ladder applies (``frame_state.escape_rung``; its priority twin
+        only in a text field, ``escape_from_field``), ``/`` where the
         kind keys are, ``n`` and ``i`` on the strip and the list, ``del`` on
         the list with rows to delete. False lets the key fall through
         untouched (a priority ``/`` reaches a text field). Every other
@@ -17159,10 +17167,13 @@ class PersonasScreen(BaseAppScreen):
         Returns:
             False where the key does nothing, else the default answer.
         """
-        if action == "roleplay_escape":
+        if action in ("roleplay_escape", "roleplay_escape_field"):
             facts = self._focus_facts()
             ctx = frame_state.focus_context(facts, self._key_layout())
-            return frame_state.escape_rung(ctx, facts, self._key_state()) is not None
+            rung = frame_state.escape_rung(ctx, facts, self._key_state())
+            if action == "roleplay_escape_field":
+                return frame_state.escape_from_field(ctx, rung)
+            return rung is not None
         key = _GATED_KEY_ACTIONS.get(action)
         if key is not None:
             facts = self._focus_facts()
@@ -17354,6 +17365,18 @@ class PersonasScreen(BaseAppScreen):
                 else:
                     logger.warning(f"Save button {button_id} is not shown.")
                 return
+
+    def action_roleplay_escape_field(self) -> None:
+        """Escape from a text field, a priority key (TASK-33910.53, O-53).
+
+        The App runs it before it forwards the next key, so in a fast
+        ``escape, l`` the ``l`` reaches where Escape lands, not the field.
+        ``on_key`` never sees a priority key: the user's move and the stray
+        Ctrl+S chip's end are noted here, then the ladder runs as below.
+        """
+        self._note_focus_intent()
+        self._end_stray_save_chip()
+        self.action_roleplay_escape()
 
     def action_roleplay_escape(self) -> None:
         """Escape: run the one rung of the ladder that applies here (spec 4.5).

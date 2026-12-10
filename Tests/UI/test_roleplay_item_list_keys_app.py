@@ -1696,14 +1696,15 @@ async def test_escape_on_a_chip_does_nothing(mock_app_instance, volume_348):
         assert screen.state.active_mode == "characters"
 
 
-async def test_a_fast_escape_then_letter_burst_never_switches_kind(
+async def test_a_fast_escape_then_letter_burst_leaves_the_box_for_lore_books(
     mock_app_instance, volume_348
 ):
-    """A fast key burst: Escape is not a priority binding (Input and TextArea
-    let it bubble, so the editors' fields reach the ladder), so in a burst
-    faster than the event loop the next letter reaches the field Escape is
-    leaving. The accepted failure is that letter typed into the field; the
-    kind never switches. ``pilot.press`` drains the loop between keys and
+    """A fast key burst (TASK-33910.53, owner decision O-53): from a text
+    field Escape is a priority binding, so the App leaves the field before it
+    forwards the next key, and a fast ``escape, l`` from the search box lands
+    on the list and switches to Lore books, typing nothing into the box. On
+    B3 and on dev Escape was not priority there and the ``l`` was typed into
+    the box; this fixes it. ``pilot.press`` drains the loop between keys and
     cannot show this (lessons-textual), so the keys are posted with no awaits."""
     async with open_styled_roleplay(
         "mock", mock_app_instance, size=SIZE, character_db=volume_348
@@ -1719,8 +1720,77 @@ async def test_a_fast_escape_then_letter_burst_never_switches_kind(
             app._driver.send_message(event)
         await settle(pilot)
         await settle(pilot)
-        assert screen.state.active_mode == "characters"
-        assert search.value in ("", "l")
+        assert (screen.state.active_mode, search.value) == ("lore", "")
+        assert screen.focused is screen.query_one(RoleplayItemList)
+
+
+async def test_escape_from_a_field_during_a_deep_link_load_keeps_the_users_focus(
+    mock_app_instance, volume_348
+):
+    """TASK-33910.53: the screen's ``on_key`` never sees a priority key, so
+    the field Escape counts the user's move for the focus fence itself (R3):
+    Escape from the search box during a deep-link load lands on the list,
+    and the return stands down. The non-priority Escape B3 had was counted
+    by ``on_key``; this keeps that."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        item_list = screen.query_one(RoleplayItemList)
+        screen.query_one("#personas-library-search", Input).focus()
+        await settle(pilot)
+        screen.apply_navigation_context({"return_focus": _RETURN_TARGET[1:]})
+        await pilot.press("escape")
+        await settle(pilot)
+        assert screen.focused is item_list, screen.focused
+        screen._restore_character_return_focus()
+        await settle(pilot)
+        assert screen.focused is item_list, screen.focused
+
+
+async def test_escape_from_a_field_ends_the_stray_save_chip_where_focus_stays(
+    mock_app_instance, volume_348, monkeypatch
+):
+    """TASK-33910.53, spec 4.8 L6: the stray Ctrl+S chip ends at the next key.
+    From the chats filter while a Resume chat opens, Escape runs rung 2
+    (cancel), which moves no focus, so the priority Escape ends the chip
+    itself, as ``on_key`` does for every non-priority key."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(160, 45), character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        monkeypatch.setattr(
+            type(screen.app_instance),
+            "activate_character_conversation_from_roleplay",
+            _activate_until_cancelled,
+            raising=False,
+        )
+        await _open_isolde_transcript(pilot, screen, volume_348)
+        box = screen.query_one("#personas-conversations-search", Input)
+        await wait_until(pilot, lambda: box in screen.focus_chain, what="the filter")
+        screen.set_focus(box)
+        await settle(pilot)
+        footer = screen.query_one(AppFooterStatus)
+        try:  # settle() would wait on the opening worker: pause until cancelled
+            screen.query_one("#personas-conversation-resume", Button).press()
+            await wait_until(
+                pilot, lambda: screen.conversations.resume_opening, what="opening"
+            )
+            await pilot.press("ctrl+s")
+            await pilot.pause()
+            assert screen.focused is box, screen.focused
+            assert footer.shortcut_text.startswith("ctrl+s: "), footer.shortcut_text
+            await pilot.press("escape")
+            await wait_until(
+                pilot, lambda: not screen.conversations.resume_opening, what="cancel"
+            )
+            await settle(pilot)
+            assert screen.focused is box, screen.focused
+            assert not footer.shortcut_text.startswith("ctrl+s: "), (
+                footer.shortcut_text
+            )
+        finally:
+            screen.conversations.cancel_resume()  # never leave it opening
 
 
 @pytest.mark.parametrize("layout", ["collapsed", "60x24"])
@@ -2062,6 +2132,8 @@ _CHIP_BINDING_KEYS = {"esc": ("escape",), "enter": ("enter",), "ctrl+s": ("ctrl+
 #: The screen action Escape must reach. Enter's binding is the focused
 #: widget's own; ``ctrl+s`` is a key-table row, checked against its actions.
 _CHIP_ACTIONS = {"escape": "roleplay_escape"}
+#: From a text field Escape reaches the priority binding (TASK-33910.53).
+_TEXT_CHIP_ACTIONS = {"escape": "roleplay_escape_field"}
 
 
 @pytest.mark.parametrize("context_name", list(_FOOTER_CONTEXTS))
@@ -2094,6 +2166,8 @@ async def test_advertised_keys_are_armed_in_the_focus_they_show_in(
         )
         own_letter = dict(letters)[screen.state.active_mode]
         rows = {row.chip: row for row in frame_state.KEY_TABLE}
+        typing = expected_ctx in ("LIST_TEXT", "WORK_TEXT")
+        chip_actions = _TEXT_CHIP_ACTIONS if typing else _CHIP_ACTIONS
         active = screen.active_bindings
         checked = 0
         for action in context.actions:
@@ -2111,7 +2185,7 @@ async def test_advertised_keys_are_armed_in_the_focus_they_show_in(
                     assert active[key].node is screen.focused, (action, active[key])
                 else:
                     bound = parse(active[key].binding.action)[1]
-                    assert bound == _CHIP_ACTIONS[key], (action, bound)
+                    assert bound == chip_actions[key], (action, bound)
                 checked += 1
         assert checked >= 2, context.render()
 

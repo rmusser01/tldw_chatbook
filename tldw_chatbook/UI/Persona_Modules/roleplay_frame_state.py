@@ -1452,6 +1452,24 @@ def escape_rung(
     return None
 
 
+def escape_from_field(ctx: FocusContext, rung: EscapeRung | None) -> bool:
+    """Whether Escape runs ahead of the field's typing (TASK-33910.53, O-53).
+
+    The screen's priority Escape is armed only here: in a text field where a
+    rung runs (2, 3 or 8), so the App leaves the field before it forwards a
+    burst's next key. Rung 1 (an open Select menu) is never a text field and
+    keeps the menu's own Escape; every other rung stays non-priority.
+
+    Args:
+        ctx: The focus context.
+        rung: ``escape_rung``'s answer for that focus.
+
+    Returns:
+        True where the priority Escape acts.
+    """
+    return ctx in ("LIST_TEXT", "WORK_TEXT") and rung is not None
+
+
 def marks_cleared_toast(count: int) -> str:
     """Rung 9's toast (spec 4.5): ``12 marks cleared``, ``1 mark cleared``."""
     return f"{plural(count, 'mark')} cleared"
@@ -1913,6 +1931,7 @@ __all__ = [
     "editor_save",
     "ellipsize_cells",
     "empty_kind_text",
+    "escape_from_field",
     "escape_markup",
     "escape_rung",
     "field",
