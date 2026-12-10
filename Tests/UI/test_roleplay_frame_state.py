@@ -833,6 +833,11 @@ ESCAPE_CASES = {
         {"resume_opening": True},
         (2, "cancel", None),
     ),
+    "resume, a work field": (
+        "preview input",
+        {"resume_opening": True},
+        (2, "cancel", None),
+    ),
     "resume, the list waits": (
         "items list",
         {"resume_opening": True},
@@ -956,6 +961,26 @@ def test_escape_rung_table(name):
     rung = fs.escape_rung(ctx, focus, fs.KeyState(**overrides))
     got = None if rung is None else (rung.number, rung.label, rung.target_id)
     assert got == expected
+
+
+@pytest.mark.parametrize("name", list(ESCAPE_CASES))
+def test_escape_runs_first_only_from_a_text_field(name):
+    """TASK-33910.53 (owner decision O-53): the priority Escape is armed only
+    in a text field where a rung runs (2, 3 or 8), so the App leaves the field
+    before it forwards a burst's next key. Everywhere else the non-priority
+    Escape runs, and an open Select menu (rung 1) keeps its own Escape."""
+    control, overrides, expected = ESCAPE_CASES[name]
+    if control in _FIELDS:
+        widget_id, where = _FIELDS[control]
+        role = "text"
+    else:
+        _, widget_id, where, role = CLASSIFIED[control]
+    focus = fs.FocusFacts(widget_id, WHERE[where], role)
+    ctx = fs.focus_context(focus, fs.KeyLayout())
+    rung = fs.escape_rung(ctx, focus, fs.KeyState(**overrides))
+    in_field = role == "text"
+    assert fs.escape_from_field(ctx, rung) is in_field
+    assert not in_field or (rung is not None and rung.number in (2, 3, 8))
 
 
 def test_the_dirty_cancel_label_uses_ascii_dots_in_ascii_mode(ascii_mode):

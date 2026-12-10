@@ -853,7 +853,11 @@ _BUDGETS: dict[str, int] = {
     # before the unsaved guard: -10. Rebased 2026-12-17 onto B3 406f27824a,
     # del's docstring also keeps TASK-47523's delete-latch sentence: +1
     # (17,739 -> 17,730, exact measurement).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17730,
+    # Owner decision (expand limits, never contort code), TASK-33910.53,
+    # 2026-12-10: Escape from a text field is a priority binding (the second
+    # Escape binding, its check_action gate, action_roleplay_escape_field
+    # and the binding comment): +23 (17,730 -> 17,753, exact measurement).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17753,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a
@@ -934,7 +938,10 @@ _BUDGETS: dict[str, int] = {
     # Owner decision (expand limits, never contort code), TASK-33910.56,
     # 2026-12-10: deleted_toast re-exported for the screen beside
     # delete_modal_copy (its import and __all__ lines): +2 (1,963 -> 1,965).
-    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1965,
+    # Owner decision (expand limits, never contort code), TASK-33910.53,
+    # 2026-12-10: escape_from_field, the priority Escape's text-field gate,
+    # and its __all__ line: +19 (1,965 -> 1,984, exact measurement).
+    "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py": 1984,
     # Roleplay frame B2a (TASK-33910.3): recipient ceiling (spec 5.4 item 4,
     # 5.10) for the items list that replaced the ListView and its pager,
     # pinned at its measured size (727 on dev -> 1,223; owner decision
