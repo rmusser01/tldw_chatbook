@@ -1768,7 +1768,13 @@ async def test_library_destination_service_failure_uses_recovery_copy():
         )
         assert button.disabled is False
         assert button.has_class("library-source-action-blocked")
-        assert "Library source services are unavailable" in str(button.tooltip)
+        # TASK-46101: since c9b3f3a77b (task-31632) a hard failure carries a
+        # recovery state whose tooltip reads "<what> · <reason>", the reason
+        # reduced to its kind so the exception's own text never shows.
+        assert str(button.tooltip) == (
+            "Library source services unavailable; retry Library later."
+            " · an unexpected error."
+        )
 
 
 @pytest.mark.asyncio
