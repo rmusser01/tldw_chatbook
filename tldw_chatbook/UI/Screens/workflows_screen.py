@@ -56,6 +56,7 @@ class WorkflowsScreen(BaseAppScreen):
         )
         self._release = None
         self._busy = False
+        self._publishing = False
         self._loaded = False
         self._error = ""
         self._notice = ""
@@ -601,6 +602,8 @@ class WorkflowsScreen(BaseAppScreen):
 
     async def flush_pending_work(self) -> bool:
         """Existing awaited navigation veto. Retry or explicit loss stays visible."""
+        if not self.confirm_quit():
+            return False
         try:
             owner = getattr(self.app_instance, "_workflow_authoring", None)
             if owner is not None:
@@ -612,6 +615,15 @@ class WorkflowsScreen(BaseAppScreen):
             self._error = "Not saved locally. Retry, or More → Discard pending changes to leave without recovery of those changes."
             self._show_status()
             return False
+
+    def confirm_quit(self) -> bool:
+        """Keep the server receipt visible while publication is outstanding."""
+        if self._publishing:
+            self.notify(
+                "Workflow publication is in progress. Wait for the server result."
+            )
+            return False
+        return True
 
     def _start(self, operation):
         if self._busy:
@@ -895,6 +907,99 @@ class WorkflowsScreen(BaseAppScreen):
         self._error = ""
         self.notify("Saved definition exported.", severity="information")
 
+    async def _fetch_server(self):
+        from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+        from tldw_chatbook.Workflows.server_exchange import WorkflowExchange
+
+        owner = self.app_instance._workflow_authoring
+        exchange = await WorkflowExchange.connect(
+            self.app_instance.server_context_provider,
+            self.app_instance.service_policy_enforcer,
+            "list",
+        )
+        choices = await exchange.choices()
+        if not self._controls_live():
+            return
+        if not choices:
+            self._notice = "No private workflow definitions on the active server."
+            return
+        selected = await self.app.push_screen_wait(
+            ChoiceModal("Fetch from server", choices, detail=exchange.destination)
+        )
+        if selected is None or not self._controls_live():
+            return
+        raw = await exchange.fetch(int(selected))
+        if not self._controls_live():
+            return
+        confirmed = await self.app.push_screen_wait(
+            ConfirmationDialog(
+                title="Import server definition",
+                message=(
+                    f"From {exchange.destination} · definition #{selected}\n"
+                    "Import a local saved definition. Existing workflow identities are kept.\n\n"
+                    f"{raw}"
+                ),
+                confirm_label="Import locally",
+            )
+        )
+        if not confirmed or not self._controls_live():
+            return
+        try:
+            revision = await owner.import_definition(raw)
+        except RevisionConflict:
+            raise InvalidDraft(
+                "This workflow or revision identity already exists locally. Your local work was kept."
+            ) from None
+        if self._controls_live():
+            await self.controller.load((revision.workflow_id, revision.revision_id))
+            self._error = ""
+            await self._refresh_authoring(focus=True)
+            self._notice = f"Imported server definition #{selected} locally."
+
+    async def _publish_server(self, revision):
+        from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+        from tldw_chatbook.Workflows.server_exchange import (
+            WorkflowExchange,
+            prepare_publication,
+        )
+
+        reviewed = await asyncio.to_thread(prepare_publication, revision.raw_json)
+        exchange = await WorkflowExchange.connect(
+            self.app_instance.server_context_provider,
+            self.app_instance.service_policy_enforcer,
+            "create",
+        )
+        if not self._controls_live():
+            return
+        confirmed = await self.app.push_screen_wait(
+            ConfirmationDialog(
+                title="Publish saved revision",
+                message=(
+                    f"To {exchange.destination}\n"
+                    f"Saved revision {revision.revision_id}\n"
+                    "Creates a private definition. Review prompts and metadata for sensitive content.\n"
+                    "The JSON below includes server defaults. Pending edits stay local.\n\n"
+                    f"{reviewed}"
+                ),
+                confirm_label="Publish privately",
+            )
+        )
+        if (
+            not confirmed
+            or not self._controls_live()
+            or getattr(self.app_instance, "_quit_in_progress", False)
+        ):
+            return
+        self._publishing = True
+        try:
+            definition_id = await exchange.publish(reviewed)
+        finally:
+            self._publishing = False
+        self._error = ""
+        self._notice = (
+            f"Published private definition #{definition_id} · contents verified."
+        )
+
     def _step_chooser(self, *, before=False):
         step_id = (
             self.controller.section[5:]
@@ -1010,6 +1115,14 @@ class WorkflowsScreen(BaseAppScreen):
                 if choice[1]
                 not in {"add", "discard", "pending", "recover", "edit-history"}
             ]
+        if (
+            getattr(self.app_instance, "_workflow_authoring", None) is not None
+            and getattr(self.app_instance, "server_context_provider", None) is not None
+            and getattr(self.app_instance, "service_policy_enforcer", None) is not None
+        ):
+            choices.append(("Fetch from server", "fetch-server"))
+            if self.controller.inspection or self.controller.head:
+                choices.append(("Publish to server", "publish-server"))
         self._open_choice(
             ChoiceModal("Workflow actions", tuple(choices)), self._more_selected
         )
@@ -1023,7 +1136,13 @@ class WorkflowsScreen(BaseAppScreen):
             "edit-history",
         }:
             return
-        if action == "new":
+        if action == "fetch-server":
+            self._start(self._fetch_server())
+        elif action == "publish-server":
+            revision = self.controller.inspection or self.controller.head
+            if revision is not None:
+                self._start(self._publish_server(revision))
+        elif action == "new":
             self._open_choice(
                 ChoiceModal(
                     "New workflow",

@@ -114,7 +114,7 @@ Notes, remote/cloud or authenticated model endpoints, Ollama fallback, arbitrary
 tools, other media extraction, callbacks, branching, parallelism, schedules,
 durable waits, and automatic retry/resume are not supported here. Unsupported
 definitions may remain editable/exportable without being executable. Local
-execution does not establish server schema parity or publish/sync support.
+execution and server definition exchange validate their own separate contracts.
 
 | Run boundary | Limit |
 | --- | --- |
@@ -197,6 +197,33 @@ Normal database edits through the app remain supported. This metadata precheck
 does not prevent concurrent pathname substitution; a substituted database alias
 can still disrupt SQLite locking. Quit the app before relocating its database.
 
+## Exchange definitions with tldw_server
+
+In **Server mode**, connect to a configured, authenticated tldw_server account.
+Workflows uses the active server and shows its address and account in each review.
+
+- **More → Fetch from server** lists your private definitions. Pick a definition,
+  inspect its JSON, then choose **Import locally**. An existing portable workflow
+  or revision identity causes a conflict and preserves your local work.
+- **More → Publish to server** reviews the selected saved revision and the JSON
+  the server will receive, including defaults. **Publish privately** creates a
+  definition and verifies the stored JSON by its server ID. A server name/version
+  pair can identify only one definition within a tenant. The server reports
+  a duplicate and retains the existing definition. Use a different name or
+  version when you intend to create a separate row.
+
+Review prompts, inputs and metadata before sending. Fields and values that
+would be dropped or changed are refused. Use runtime secret references for API
+keys and signing secrets. The server can also reject step configurations that
+it does not support. Older server builds can report a generic error for a
+duplicate. If creation or readback is uncertain, check **Fetch from server**
+before trying again.
+
+Server exchange is manual and account-private. Use JSON export for sharing with
+another person. Fetch retains the server's stored JSON, including default
+fields. The local runner checks its own supported subset and can refuse a
+definition that the server accepted.
+
 ## Storage and compatibility
 
 Storage initializes only on first entry to Workflows. The default file is
@@ -208,10 +235,9 @@ saved definition. Historical v1–v4 database migrations remain compatible; thei
 old runtime tables are not an execution interface.
 
 Valid JSON, local validation, and successful Save are **not server validation**.
-There is no publish or sync action. A future server publication path must account
-for the server's `StepConfig` / `WorkflowDefinitionCreate` Pydantic handling:
-unknown fields may be dropped by parsing followed by `model_dump()`. See the
-[bounded compatibility review](../superpowers/specs/2026-09-14-workflows-authoring-compatibility.md).
+Manual publication checks the server envelope separately and reads back the
+stored definition. See the
+[exchange design](../superpowers/specs/2026-12-10-workflow-server-exchange-design.md).
 
 A secondary **Open in Console** strip can follow an existing workflow item
 exposed by the current Console/Home services. It remains disabled when no such

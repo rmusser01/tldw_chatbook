@@ -1651,6 +1651,9 @@ EXPECTED_ACTION_IDS_BY_CAPABILITY = {
         web_clipper.status.server
     """),
     "workflows": _action_ids("""
+        workflows.definition.create.server
+        workflows.definition.detail.server
+        workflows.definition.list.server
         workflows.launch.server
         workflows.list.server
         workflows.observe.server
