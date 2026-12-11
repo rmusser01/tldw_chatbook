@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-23T22:44:00Z'
-updated_date: '2026-12-11T06:58:20Z'
+updated_date: '2026-12-11T07:08:53Z'
 labels:
   - follow-up
   - performance
@@ -140,4 +140,6 @@ A subsequent serial smoke isolated two stale history and staged-evidence render 
 The hosted smoke failure in the first-request context estimate came from an unprepared skill-trust source. Prepare it with the normal async builder before reading the capture. The staged-evidence cost test now settles the checked full presentation before each snapshot, so the comparison starts from the priced draft and measures the evidence contribution.
 
 The broader local Console replay exposed two cost-chip fixture races. Wait for the checked cost projection before asserting fleet spend. After switching tabs, let that refresh settle and require the new idle draft to complete its own refresh while the source turn is in custody. Both targeted cases passed after local review, and the combined repair branch passed the hosted Console performance gate before this test-only follow-up.
+
+The full 37-case Console cost-chip replay passed 36 cases and reproduced the same checked-render race in the post-turn spend case. Applied the same checked render to that case. The two spend cases and the idle draft custody case then all passed together.
 <!-- SECTION:NOTES:END -->
