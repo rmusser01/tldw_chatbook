@@ -4604,3 +4604,8 @@ Tests/UI/test_library_rag_select_evidence_keeps_place.py
 Tests/UI/test_library_rag_question_to_answer.py
 Tests/UI/test_library_rag_rail_submit_mode.py
 Tests/UI/test_library_rag_results_in_view.py
+# Kokoro voice mixer (spec 2026-12-10, task 6): starter and saved mixes in every
+# live Kokoro picker, stored blend: selections kept as their mix, and typed
+# mix voices Kokoro-only. 15 tests (two private-profile), 72 s serially at
+# load ~74.
+Tests/UI/test_kokoro_mix_pickers.py

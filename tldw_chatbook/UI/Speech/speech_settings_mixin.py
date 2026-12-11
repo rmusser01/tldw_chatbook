@@ -37,7 +37,6 @@ from tldw_chatbook.Event_Handlers.STTS_Events.stts_events import (
 )
 from tldw_chatbook.TTS import TTSPreferencesSnapshot, get_tts_service
 from tldw_chatbook.TTS.audio_cpp_config import AudioCppConfig
-from tldw_chatbook.TTS.kokoro_voice_mix import is_recipe
 from tldw_chatbook.TTS.legacy_catalogs import LEGACY_DEFAULT_VOICES, LEGACY_VOICE_OPTIONS
 from tldw_chatbook.TTS.voice_blend_paths import (
     kokoro_ui_blend_file,
@@ -70,6 +69,9 @@ LAB_STUDIO_COMPATIBILITY_SETTING_KEYS = frozenset(
 
 def is_kokoro_mix_voice(voice_id: str) -> bool:
     """True for a ``mix:``/``blend:`` voice or a recipe, which only Kokoro can speak."""
+    # Call-time import keeps the mix core out of the screen pre-import pass.
+    from tldw_chatbook.TTS.kokoro_voice_mix import is_recipe
+
     return voice_id.lower().startswith(("mix:", "blend:")) or is_recipe(voice_id)
 
 

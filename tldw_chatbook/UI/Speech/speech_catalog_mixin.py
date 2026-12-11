@@ -48,10 +48,7 @@ from tldw_chatbook.TTS.legacy_catalogs import (
     LEGACY_DEFAULT_VOICES,
     LEGACY_VOICE_OPTIONS,
     OMNIVOICE_DEFAULT_VOICES_DIR,
-)
-from tldw_chatbook.TTS.kokoro_voice_mix_store import (
-    kokoro_mix_choices,
-    legacy_blend_selection,
+    legacy_voice_options,
 )
 from tldw_chatbook.TTS.provider_ids import BUILT_IN_TTS_PROVIDER_IDS
 from tldw_chatbook.UI.Screens.settings_endpoint_probe import (
@@ -1055,6 +1052,9 @@ class SpeechCatalogMixin:
         pending_voice = self._pending_voice_selections.get(provider_id)
         if pending_voice is not None and preset is None:
             selected_voice = pending_voice
+        # Call-time import keeps the mix store out of the screen pre-import pass.
+        from tldw_chatbook.TTS.kokoro_voice_mix_store import legacy_blend_selection
+
         selected_voice = legacy_blend_selection(selected_voice)
 
         voice_choices: tuple[tuple[str, SelectValue], ...] | None = None
@@ -1407,10 +1407,9 @@ class SpeechCatalogMixin:
         provider_id: str,
         base_voices: tuple[str, ...],
     ) -> tuple[tuple[str, str], ...]:
-        configured_choices = LEGACY_VOICE_OPTIONS.get(provider_id)
         choices = (
-            list(configured_choices)
-            if configured_choices is not None
+            legacy_voice_options(provider_id)
+            if provider_id in LEGACY_VOICE_OPTIONS
             else [(voice.replace("_", " ").title(), voice) for voice in base_voices]
         )
         if provider_id == "chatterbox":
@@ -1419,8 +1418,6 @@ class SpeechCatalogMixin:
             choices.extend(self._higgs_profile_choices())
         elif provider_id == "omnivoice":
             choices.extend(self._omnivoice_profile_choices())
-        elif provider_id == "kokoro":
-            choices.extend(kokoro_mix_choices())
         return tuple(choices)
 
     @staticmethod

@@ -48,7 +48,6 @@ from tldw_chatbook.TTS.studio_preferences import (
     StudioTTSPreferenceStore,
     StudioTTSPreferencesSnapshot,
 )
-from tldw_chatbook.TTS.kokoro_voice_mix_store import legacy_blend_selection
 from tldw_chatbook.TTS.legacy_catalogs import legacy_voice_options
 from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.UI.Speech.speech_effects_pane import SpeechEffectsPane
@@ -1275,8 +1274,13 @@ class AudioBookGenerationWidget(Widget):
             voice_select.value = prior if prior in available_voice_ids else Select.NULL
 
     def _update_voice_options(self, provider: str) -> None:
-        """Update voice options based on provider"""
+        """Update voice options based on provider, keeping a still-valid selection."""
+        # Call-time import keeps the mix store out of the screen pre-import pass.
+        from tldw_chatbook.TTS.kokoro_voice_mix_store import legacy_blend_selection
+
         voice_select = self.query_one("#narrator-voice-select", Select)
+        # `set_options` resets the value, so read it first.
+        previous = legacy_blend_selection(voice_select.value)
 
         if provider == "openai":
             voice_select.set_options(
@@ -1301,19 +1305,7 @@ class AudioBookGenerationWidget(Widget):
             )
         elif provider == "kokoro":
             logger.info(f"Setting up Kokoro voices for provider: {provider}")
-            voice_options = legacy_voice_options("kokoro")
-            voice_select.set_options(voice_options)
-
-            # Find first valid voice option (skip separators)
-            valid_voice = None
-            for _, value in voice_options:
-                if self._is_valid_voice(value):
-                    valid_voice = value
-                    break
-
-            if valid_voice:
-                voice_select.value = valid_voice
-
+            voice_select.set_options(legacy_voice_options("kokoro"))
         elif provider == "chatterbox":
             voice_select.set_options(
                 [
@@ -1327,9 +1319,10 @@ class AudioBookGenerationWidget(Widget):
             for _label, value in voice_select._options
             if self._is_valid_voice(value)
         )
+        # Falls back to the first valid voice when `previous` is not one.
         normalized = normalize_provider_voice_selection(
             provider,
-            legacy_blend_selection(voice_select.value),
+            previous,
             available_voice_ids,
         )
         voice_select.value = normalized if normalized is not None else Select.NULL
