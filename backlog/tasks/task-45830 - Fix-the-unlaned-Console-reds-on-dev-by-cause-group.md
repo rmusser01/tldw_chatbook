@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-10 22:05'
-updated_date: '2026-12-11 01:55'
+updated_date: '2026-12-11 02:10'
 labels:
   - follow-up
   - dev-red
@@ -42,7 +42,7 @@ Each red is grouped by cause. Every group fails on dev for one of two reasons:
 - [x] #6 Stop feedback (1 node): the stop tests run on a durable send fixture, so the held stream really starts, and a run that never streams fails loudly.
 - [x] #7 Native send pump (3 nodes): a ready Send refuses when its hook owner or reader changes during state publication. The cancellation test follows the stock Send's received-intent custody task.
 - [x] #8 MCP retarget (5 nodes): a stock MCP source retargeted mid-capture is expected to refuse the capture as an owner change, and the test still fails without that refusal.
-- [ ] #9 MCP empty-maximum composition (11 nodes): the owner decides what to do, given the options recorded in the notes. The product half exists only on the unmerged codex/wave2-source-pr-3023.
+- [ ] #9 MCP empty-maximum composition (11 nodes): six nodes are re-pinned to dev's run-start tool design (3e618d7119, c67f5c907a) and each has a negative control. Five nodes assert properties that dev's design lacks; they stay red until the owner makes a product decision (see the Round 2 notes).
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -103,4 +103,71 @@ Other lane proposals, with serial seconds: in the report.
   - The shared failure is `test_code_identity_ratchet` (`__func__` 130 > pin 128). It is dev's own, from PR #4035 (a891ce4427).
   - The only head-only excess was my identity reads, now removed. Rerun on the ratchet, participants, backup-inventory and Chat identity files: the same 2 dev failures, 145 passed.
 - Raw/MCP-source Backup_Recovery suites at `-n 4`, twice: 246 passed. One `test_mcp_source_lifetimes.py::test_actual_reader_refuses_before_read_or_recovery[0]` failure at `-n 4` also fails on dev and passes serially on both.
+
+**Round 2 (2026-12-11).**
+
+- **Rebase.** The branch is rebased onto dev ad87944714 (#4058, TASK-34100.3.1).
+  - The only conflict was the UI gate census. Both sides' rows are kept, and the floor is the merged count, 3150.
+  - #4058 changed none of raw_participants.py, storage_admission.py, hooks.py or the MCP composition modules (0-line diff), so the G1 and G7 hunks apply unchanged.
+  - After the rebase, the 9 files at -n 4 gave 475 passed, with the 11 G9 nodes red as before.
+- **G1 hunk accounting (a6cf09dc62).**
+  - *Ported verbatim:*
+    - raw_participants.py scope()'s nested same-installed-permission-owner branch (a6cf @@-790);
+    - the grouped-admission `elif` (@@-1069).
+  - *Ported modified:*
+    - `_related_member_acquirer` (@@-653);
+    - storage_admission.py's `_RAW_MEMBER_ACQUIRE_BINDING` (@@-1403).
+
+    a6cf qualified the callback by its `__code__`, `__globals__`, `__defaults__` and `__kwdefaults__` identity. ADR-356 rule 4 and test_code_identity_ratchet.py refuse new identity sites: the port added 2 `__code__`, 2 `__defaults__`, 3 `__kwdefaults__` and 2 `__globals__`. So the port only compares the module binding with the registered original, `_RAW_MEMBER_ACQUIRE`.
+
+    Deviation: an in-place mutation of acquire_storage's code or defaults (the same function object) is no longer detected. No test covers that case, and the ratchet forbids that kind of check.
+  - *Left out:*
+    - the Docs/QA/release-0.2.4/BLOCKERS.md row (the file exists only on the release branch);
+    - the TASK-39402.95 task file (it is the release branch's ledger; this task records the port).
+- **Why a6cf09dc62 never reached dev: it was lost, not dropped.**
+  - It exists only on codex/release-0.2.4-20261107. That branch is a frozen dev cut from 2026-11-07 with 357 commits that are not on dev. Its only PR is #3475, to main, still open.
+  - None of its sibling release fixes, TASK-39402.93 to .96, is on dev either, and no PR mentions TASK-39402.95.
+  - The grouped path it restores is the product half of TASK-34563.20/.21. Their tests reached dev via #3023 (2e43ef2b66), and both task files are still In Progress on dev with that plan.
+  - No revert, ADR or task note decides against the change.
+- **G9 under option A: re-pinned (6).** Each node was red on dev and is green on head. Each negative control turns it red; the product is reverted after each control.
+  - `test_custom_permission_switch_keeps_original_deny_and_caller_contract[instance-catalog]`
+    - Property: the custom switch keeps the deny, and it is called where the original code calls it.
+    - Dev: the catalog composition reads the switch on the UI loop when the sources are not the stock ones (c67f5c907a, TASK-33620.15.5; 3aee8ca85f, TASK-33620.15.1).
+    - Control: moving the switch read to `asyncio.to_thread` turns it red.
+  - `test_exact_native_custom_catalog_keeps_late_inventory_receiver`
+    - Property: the late `local_service`'s inventory is used.
+    - Dev: that inventory is read on the loop (c67f5c907a).
+    - Control: reading the inventory via `to_thread` turns it red.
+  - `test_empty_mcp_maximum_keeps_ordinary_bounds[unset|nonempty]`
+    - Property: an ordinary bound constructs the provider once, prepares the catalog once and reads the sources.
+    - Dev: the stock route prepares through prepare_console_tools and adopt_console_preparation (3e618d7119, compose_run_mcp_provider). The probe now counts that preparation.
+    - Control: disabling the shared preparation route turns both red.
+  - `test_empty_mcp_maximum_preserves_plugin_route[plugin_maximum0|1]`
+    - Property: a plugin run start keeps the original `_compose_catalog` route, runs it once and is refused at plugin authority.
+    - Dev: the run start gets a non-shared token from capture_run_tool_read(plugins=True) (3e618d7119; dev's own test_plugin_maximum_even_empty_keeps_ordinary_route).
+    - Changed witness: wave2 showed the route by "catalog sources read". The node now asserts `read_threads == []`, because dev omits the external read for an empty frozen bound (3e618d7119: "A builtin-only frozen maximum omits unused external reads"). The owner may veto this witness.
+    - Control: sharing the plugin token turns both red.
+- **G9: not re-pinned (5), possible product gaps, still red.**
+  - `test_empty_stock_mcp_maximum_skips_catalog_work[dispatch|preview]` and `test_empty_mcp_live_clears_previous_counts`
+    - Wave2: returned before constructing MCPToolProvider (`publish(None, None); return None`).
+    - Dev: `_compose_mcp_provider` always constructs the provider and runs prepare_console_tools, which reads the permission payload and the built-in inventory off the loop. It skips only the external catalog read (maximum_needs_external_catalog).
+    - Measured on dev: 1 construction, 1 preparation, 0 catalog-source reads, provider None. Counts are cleared on dispatch and kept on preview.
+    - Only the run-start path through capture_run_tool_read (`_include_mcp=False`) skips the preparation. The direct composer, which compose_prospective_hook_context and workflow preparation call with `configuration.mcp_tool_maximum`, does not.
+  - `test_empty_mcp_maximum_keeps_ordinary_bounds[custom-empty-set]`
+    - Wave2: composed a frozenset-subclass empty bound on the ordinary route.
+    - Dev: normalizes `_maximum_tool_ids` to a plain frozenset, but `_maximum_needs_external_catalog` stays True for the subclass. So adopt_console_preparation raises `PermissionError("mcp_catalog_maximum_changed")` (mcp_tool_provider.py:903, 077e5bfa09), and the run skips MCP.
+    - It fails closed, but it looks like an inconsistency in dev. This node shares its function with the re-pinned bounds, so it now fails at `read_threads`.
+  - `test_unrelated_custom_catalog_descriptor_is_not_read_by_preparation[local]`
+    - Wave2: its `_compose_local_provider_async` read the switch in a worker and never touched the descriptor.
+    - Dev has no async local-only preparation:
+      - `_compose_local_provider` alone does not read the descriptor, but it reads the switch on MainThread (the local_tools_kill_switch fallback, 3aee8ca85f).
+      - In a full run start with an empty MCP maximum, the custom class descriptor disqualifies the shared hop (standard_console_catalog_sources). MCP composition then dereferences the descriptor once and reads on MainThread.
+
+- **Round 2 verification on b889d5322c.**
+  - The 9 files at -n 4: 481 passed, 5 failed (exactly the 5 gap nodes).
+  - Tests/Architecture serially: 1607 passed, 5 skipped, 2 failed. The 2 failures are only test_code_identity_ratchet's dev red (`__func__` 130 vs pin 128, from PR #4035).
+  - Tests/CI: 2446 passed.
+  - Preflight passed.
+  - `ruff --select F` on the changed .py files is clean, and ruff_gate rc is 0.
+
 <!-- SECTION:NOTES:END -->
