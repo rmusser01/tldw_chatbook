@@ -1602,6 +1602,8 @@ class SpeechTTSSettingsPanel(Vertical):
         source_copy = (
             "Credential is available outside Chatbook."
             if state.source.value == "Environment"
+            else "Saved key is still encrypted — re-enter or clear it."
+            if state.source is CredentialSource.SAVED_ENCRYPTED  # TASK-34100.4.1
             else "A local credential is available."
             if state.local_saved
             else "No credential is saved in Chatbook."

@@ -1753,3 +1753,171 @@ def test_malformed_default_profile_id_still_loads_unchanged() -> None:
     # honestly and refuse it at speak time, rather than the loader silently
     # discarding it here.
     assert state.defaults.default_profile_id == "not-a-uuid"
+
+
+# --- a still-encrypted saved credential (TASK-34100.4.1 AC#2) ---------------
+#
+# `api_settings.<provider>.api_key` and the legacy slots match
+# `is_sensitive_config_key`, so encryption encrypts them. A session that
+# never unlocked, or a copied config with encryption off, keeps the `enc:`
+# form, which used to read as "Saved local config" / "A local credential is
+# available." The value is an obviously fake ciphertext (prefix check).
+_STRANDED_CREDENTIAL = "enc:fake-stranded-ciphertext"
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "raw"),
+    (
+        ("openai", {"api_settings": {"openai": {"api_key": _STRANDED_CREDENTIAL}}}),
+        ("elevenlabs", {"API": {"elevenlabs_api_key": _STRANDED_CREDENTIAL}}),
+    ),
+    ids=("openai-canonical", "elevenlabs-legacy"),
+)
+def test_a_still_encrypted_saved_credential_reads_as_not_configured(
+    provider_id: str,
+    raw: dict[str, object],
+) -> None:
+    state = load_global_speech_tts_state(
+        {"COMPREHENSIVE_CONFIG_RAW": raw},
+        environment={},
+    )
+    credential = state.credentials[provider_id]
+    fingerprint = dict(
+        build_provider_test_fingerprint(
+            state, provider_id=provider_id, saved_revision=0
+        ).normalized_fields
+    )
+
+    assert credential.source is not CredentialSource.SAVED_LOCAL
+    assert (
+        global_speech_tts_provider_configuration_state(state, provider_id=provider_id)
+        is SpeechTTSConfigurationState.INCOMPLETE
+    )
+    assert fingerprint["credential_present"] == "false"
+    assert credential.source is CredentialSource.SAVED_ENCRYPTED
+    assert credential.source.value == "Saved API key is still encrypted"
+    assert credential.local_shadowed is False
+    leaked = "enc:" in repr(state)
+    assert not leaked
+
+
+def test_a_still_encrypted_saved_credential_can_still_be_cleared_or_replaced() -> None:
+    state = load_global_speech_tts_state(
+        {
+            "COMPREHENSIVE_CONFIG_RAW": {
+                "api_settings": {"openai": {"api_key": _STRANDED_CREDENTIAL}}
+            }
+        },
+        environment={},
+    )
+    credential = state.credentials["openai"]
+
+    assert credential.local_saved is True
+    cleared = build_credential_mutation(credential, CredentialIntent.CLEAR, None)
+    assert cleared.delete is True
+    replaced = build_credential_mutation(
+        credential, CredentialIntent.REPLACE, "sk-replacement-credential-123456"
+    )
+    assert replaced.value == "sk-replacement-credential-123456"
+
+
+def test_a_plain_legacy_credential_is_used_when_the_canonical_one_is_encrypted() -> (
+    None
+):
+    state = load_global_speech_tts_state(
+        {
+            "COMPREHENSIVE_CONFIG_RAW": {
+                "api_settings": {"openai": {"api_key": _STRANDED_CREDENTIAL}},
+                "openai_api": {"api_key": "legacy-plain-secret"},
+            }
+        },
+        environment={},
+    )
+
+    assert state.credentials["openai"].source is CredentialSource.SAVED_LOCAL
+
+
+def test_the_environment_wins_over_a_still_encrypted_saved_credential() -> None:
+    state = load_global_speech_tts_state(
+        {
+            "COMPREHENSIVE_CONFIG_RAW": {
+                "api_settings": {"openai": {"api_key": _STRANDED_CREDENTIAL}}
+            }
+        },
+        environment={"OPENAI_API_KEY": "environment-secret"},
+    )
+
+    assert state.credentials["openai"].source is CredentialSource.ENVIRONMENT
+    assert state.credentials["openai"].local_saved is True
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_panel_names_a_still_encrypted_credential_and_clear_removes_it(
+    request,
+) -> None:
+    # The mounted Settings ▸ Speech & TTS panel (TASK-34100.4.1 AC#2): the row
+    # names the encrypted state instead of "A local credential is
+    # available.", provenance names it instead of "Saved local config", and
+    # Clear saved credential still works.
+    from textual.widgets import Button, Collapsible, Static
+
+    from Tests.UI.test_settings_speech_tts_panel import _PanelHarness
+    from tldw_chatbook.Event_Handlers.STTS_Events.stts_events import (
+        STTSSettingsSaveResult,
+    )
+    from tldw_chatbook.Widgets.Settings_Widgets.speech_tts_settings_panel import (
+        SpeechTTSSettingsPanel,
+    )
+
+    state = load_global_speech_tts_state(
+        {
+            "COMPREHENSIVE_CONFIG_RAW": {
+                "api_settings": {"elevenlabs": {"api_key": _STRANDED_CREDENTIAL}}
+            }
+        },
+        environment={},
+    )
+    app = _PanelHarness(configure_provider="elevenlabs", state=state)
+    async with app.run_test(size=(150, 150)) as pilot:
+        await pilot.pause()
+        row = app.query_one("#settings-speech-elevenlabs-credential")
+        rendered = " ".join(str(node.render()) for node in row.query(Static))
+        assert "Saved key is still encrypted — re-enter or clear it." in rendered
+        assert "A local credential is available." not in rendered
+        assert (
+            str(
+                app.query_one(
+                    "#settings-speech-elevenlabs-credential-edit", Button
+                ).label
+            )
+            == "Replace credential"
+        )
+        details = app.query_one("#settings-speech-details", Collapsible)
+        technical = " ".join(str(node.render()) for node in details.query(Static))
+        assert "Credential provenance: Saved API key is still encrypted;" in technical
+        assert "Saved local config" not in technical
+        leaked = "enc:" in rendered or "enc:" in technical
+        assert not leaked
+
+        panel = app.query_one("#panel", SpeechTTSSettingsPanel)
+        panel.submit_credential_mutation("elevenlabs", CredentialIntent.CLEAR, None)
+        await pilot.pause()
+        assert [event.delete_setting_keys for event in app.events] == [
+            ("elevenlabs_api_key",)
+        ]
+        panel.receive_stts_settings_save_result(
+            STTSSettingsSaveResult(
+                request_id=1,
+                persisted=True,
+                provider_statuses={"elevenlabs": "unchanged"},
+                provider_configuration_revisions={"elevenlabs": 1},
+                provider_runtime_revisions={"elevenlabs": 1},
+            )
+        )
+        await pilot.pause()
+        row = app.query_one("#settings-speech-elevenlabs-credential")
+        rendered = " ".join(str(node.render()) for node in row.query(Static))
+        assert "No credential is saved in Chatbook." in rendered
+        assert not app.query("#settings-speech-elevenlabs-credential-clear")
+        assert panel.state.credentials["elevenlabs"].source is CredentialSource.MISSING

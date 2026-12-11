@@ -58,6 +58,7 @@ from tldw_chatbook.UI.Speech.speech_settings_contracts import (
     SpeechTTSTestOperation,
 )
 from tldw_chatbook.Chat.provider_readiness import provider_api_key_validation_error
+from tldw_chatbook.config import is_encrypted_config_value
 from tldw_chatbook.Utils.input_validation import validate_url
 from tldw_chatbook.Utils.path_validation import validate_path_simple
 
@@ -333,7 +334,16 @@ class CredentialSource(StrEnum):
 
     ENVIRONMENT = "Environment"
     SAVED_LOCAL = "Saved local config"
+    #: TASK-34100.4.1: a saved credential that is still `enc:` ciphertext is
+    #: not usable (ADR-343 wording), but it is saved, so Clear and Replace
+    #: still apply to it.
+    SAVED_ENCRYPTED = "Saved API key is still encrypted"
     MISSING = "Missing"
+
+    @property
+    def usable(self) -> bool:
+        """Whether this source supplies a credential a request can send."""
+        return self in (CredentialSource.ENVIRONMENT, CredentialSource.SAVED_LOCAL)
 
 
 class GlobalSpeechTTSEffectiveSource(StrEnum):
@@ -792,7 +802,7 @@ def build_provider_test_fingerprint(
     if credential is not None:
         normalized["credential_present"] = (
             "true"
-            if credential_required and credential.source is not CredentialSource.MISSING
+            if credential_required and credential.source.usable
             else "false"
         )
         normalized["credential_source"] = (
@@ -834,7 +844,22 @@ def _first_local_credential(
     settings: Mapping[str, Any],
     locations: tuple[tuple[str, str], ...],
 ) -> object | None:
-    """Return the first configured local credential across canonical/legacy paths."""
+    """Return the first usable local credential across canonical/legacy paths.
+
+    A still-encrypted ``enc:`` value is skipped (TASK-34100.4.1), matching the
+    TTS backend manager, which falls through to the next source.
+    """
+    for value in _local_credentials(settings, locations):
+        if not is_encrypted_config_value(value):
+            return value
+    return None
+
+
+def _local_credentials(
+    settings: Mapping[str, Any],
+    locations: tuple[tuple[str, str], ...],
+):
+    """Yield every configured local credential across canonical/legacy paths."""
     persisted = settings.get("COMPREHENSIVE_CONFIG_RAW")
     # When the raw persisted mapping is available it is the only authority for
     # whether a local secret exists. Normalized compatibility projections may
@@ -856,8 +881,7 @@ def _first_local_credential(
             if isinstance(section, Mapping):
                 value = section.get(key)
                 if isinstance(value, str) and value:
-                    return value
-    return None
+                    yield value
 
 
 def _value(
@@ -933,17 +957,23 @@ def _credential_states(
     result: dict[str, GlobalSpeechTTSCredentialState] = {}
     for provider_id, variable in _CREDENTIAL_ENVIRONMENT_VARIABLES.items():
         setting_key = _CREDENTIAL_SETTING_KEYS[provider_id]
-        local_value = _first_local_credential(
-            settings,
-            _CREDENTIAL_LOCAL_LOCATIONS[provider_id],
+        locations = _CREDENTIAL_LOCAL_LOCATIONS[provider_id]
+        local_value = _first_local_credential(settings, locations)
+        local_usable = isinstance(local_value, str) and bool(local_value)
+        # A still-encrypted value is still saved: Clear and Replace act on it.
+        local_encrypted = not local_usable and any(
+            is_encrypted_config_value(value)
+            for value in _local_credentials(settings, locations)
         )
-        local_saved = isinstance(local_value, str) and bool(local_value)
+        local_saved = local_usable or local_encrypted
         environment_present = bool(environment.get(variable))
         source = (
             CredentialSource.ENVIRONMENT
             if environment_present
             else CredentialSource.SAVED_LOCAL
-            if local_saved
+            if local_usable
+            else CredentialSource.SAVED_ENCRYPTED
+            if local_encrypted
             else CredentialSource.MISSING
         )
         result[provider_id] = GlobalSpeechTTSCredentialState(
@@ -2488,7 +2518,7 @@ def global_speech_tts_provider_configuration_state(
     if (
         credential_required
         and credential is not None
-        and credential.source is CredentialSource.MISSING
+        and not credential.source.usable
     ):
         return SpeechTTSConfigurationState.INCOMPLETE
     source = state.provider_sources.get(

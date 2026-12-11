@@ -2219,6 +2219,8 @@ _BUDGETS: dict[str, int] = {
     # press handler selects, so a press a recompose forwards still runs it.
     # 2026-11-30, TASK-41049 review r2: the panel's unsaved comparison is the
     # count line's own, so its copy went: 6110 -> 6078.
+    # owner decision 2026-10-04 (expand limits): TASK-34100.4.1 +2
+    # (6078 -> 6080) -- the credential row names a still-encrypted saved key.
     "tldw_chatbook/Widgets/Settings_Widgets/speech_tts_settings_panel.py": 6078,
     # 2026-12-11, TASK-34794 (owner rule: raise by the change's own lines):
     # 6007 -> 6066 (+59), measured on dev 82280a724f. A completed entry whose
