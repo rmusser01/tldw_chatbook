@@ -4775,3 +4775,9 @@ Tests/UI/test_app_quit_in_flight_modals.py::test_ctrl_q_waits_for_a_briefing_sch
 Tests/UI/test_app_quit_in_flight_modals.py::test_a_schedule_save_that_finishes_under_the_quit_question_closes_after_wait
 Tests/UI/test_scheduled_briefing_summary.py::test_an_unchanged_tick_leaves_the_summary_line_alone
 Tests/UI/test_app_quit_in_flight_modals.py::test_a_save_after_a_conflict_shows_no_stale_failure_under_the_quit_question
+# Roleplay frame B3 (TASK-33910.5, R16): Ctrl+S saves only from inside the
+# character or persona editor now (owner decision O1), and the save-in-place
+# pins press it from an editor field; the file ran in no PR lane. Whole file
+# (6 tests, 10.4 s serially, not bootstrap_profile), appended at the tail so
+# no existing entry changes shard.
+Tests/UI/test_personas_editor_save_in_place.py
