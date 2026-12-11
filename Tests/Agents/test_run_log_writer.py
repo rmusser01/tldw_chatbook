@@ -122,6 +122,13 @@ def test_local_command_writer_uses_dedicated_private_tree_and_bounded_records(
     writer.close()
 
     assert writer.log_dir == tmp_path / ".local-command-runs" / "local-run"
+    # TASK-44900: the Raw CLI owner creates, and the agents.history backup owner
+    # declares, this same directory by the shared profile-path name.
+    from tldw_chatbook.Backup_Recovery.profile_paths import (
+        LOCAL_COMMAND_RUN_LOG_CONTAINER,
+    )
+
+    assert writer.log_dir.parent == tmp_path / LOCAL_COMMAND_RUN_LOG_CONTAINER
     payload = (writer.log_dir / "logs.0001.txt").read_bytes()
     (record,) = list(iter_records(payload))
     assert record.kind == "local_command"

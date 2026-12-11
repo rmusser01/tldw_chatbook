@@ -477,6 +477,49 @@ def test_audio_history_lock_is_excluded_only_while_empty(tmp_path, body):
     assert lock.read_bytes() == b""
 
 
+def test_raw_cli_run_logs_import_as_agent_history(tmp_path):
+    """TASK-44900: a detached profile holding Raw CLI run logs is importable.
+
+    Before the directory was declared, its files were unknown durable content
+    and the whole import refused.
+    """
+    from tldw_chatbook.Backup_Recovery.profile_paths import (
+        LOCAL_COMMAND_RUN_LOG_CONTAINER,
+    )
+
+    source, root, _old = _base_profile(tmp_path)
+    container = root / LOCAL_COMMAND_RUN_LOG_CONTAINER
+    run = container / "local-run-1"
+    run.mkdir(parents=True)
+    (container / ".gitignore").write_text("*\n")
+    (run / "logs.0001.txt").write_bytes(b"retained local command record")
+    before = {path: path.read_bytes() for path in container.rglob("*") if path.is_file()}
+
+    result = _layout().produce_detached_archive(
+        source.absolute(), (tmp_path / "work").absolute(), Event()
+    )
+
+    with zipfile.ZipFile(result.archive) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        payloads = {
+            archive.read(row["payload"])
+            for row in manifest["files"]
+            if row["owner_id"] == "agents.history"
+        }
+    assert payloads == {b"*\n", b"retained local command record"}
+    assert all(path.read_bytes() == data for path, data in before.items())
+
+
+def test_raw_cli_run_log_lookalike_is_still_unknown_durable_content(tmp_path):
+    source, root, _old = _base_profile(tmp_path)
+    (root / ".other-runs").mkdir()
+    (root / ".other-runs" / "logs.0001.txt").write_bytes(b"unqualified")
+    with pytest.raises(ValueError, match="detached_unknown_content"):
+        _layout().produce_detached_archive(
+            source.absolute(), (tmp_path / "work").absolute(), Event()
+        )
+
+
 def test_configured_log_lookalike_is_still_unknown_durable_content(tmp_path):
     source, root, _old = _base_profile(tmp_path)
     config = source / "home" / ".config" / "tldw_cli" / "config.toml"

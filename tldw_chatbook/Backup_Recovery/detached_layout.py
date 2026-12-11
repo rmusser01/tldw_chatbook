@@ -575,7 +575,11 @@ def _owner_items(source, selected, root, config, context, owners, normal, cancel
 
     from .config_adapter import _Definition, _excluded_root
     from .native_files import pinned_directory
-    from .profile_paths import DATABASE_PATHS, database_path
+    from .profile_paths import (
+        DATABASE_PATHS,
+        LOCAL_COMMAND_RUN_LOG_CONTAINER,
+        database_path,
+    )
     from .recovery_files import _RawDeclaration
     from .storage_admission import _preview_reads
 
@@ -913,6 +917,14 @@ def _owner_items(source, selected, root, config, context, owners, normal, cancel
                         "detached_optional_layout_unsupported:agents.history"
                     )
         add(owner_id, root / leaf, tree=True)
+    # The Raw CLI's own run-log directory (ADR-094, TASK-44900): all of it is
+    # app-written run-log bytes, so the whole tree belongs to agents.history.
+    add(
+        "agents.history",
+        root / LOCAL_COMMAND_RUN_LOG_CONTAINER,
+        tree=True,
+        suffix="local_command_runs",
+    )
     with _preview_reads():
         model_owner = owners["models.artifacts"]
         model_ids = set()
@@ -1053,7 +1065,7 @@ def _declared_layout(source, selected, root, config, observation=None):
     """Reject unknown durable members before any owner opens application data."""
     from .config_adapter import _CONFIG_HISTORY, _Definition
     from .owner_registry import install_adapters
-    from .profile_paths import DATABASE_PATHS
+    from .profile_paths import DATABASE_PATHS, LOCAL_COMMAND_RUN_LOG_CONTAINER
 
     owners = {owner.owner_id: owner for owner in install_adapters()}
     from .profile_paths import DATA_ROOT_LOCK_NAME
@@ -1163,6 +1175,7 @@ def _declared_layout(source, selected, root, config, observation=None):
             "tool_sandbox",
             "rag_profiles",
             "chromadb",
+            LOCAL_COMMAND_RUN_LOG_CONTAINER,
         )
     )
     if observation is None:
