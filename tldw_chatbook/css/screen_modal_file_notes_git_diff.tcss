@@ -345,7 +345,7 @@ App.-wide-viewport #file-notes-git-diff-dialog {
 }
 
 #file-notes-git-diff-text {
-    height: 1fr;
+    height: $ds-height-fill;
     min-height: $ds-size-4;
     margin-top: $ds-space-1;
 }
