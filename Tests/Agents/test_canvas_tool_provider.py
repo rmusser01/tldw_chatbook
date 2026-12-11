@@ -1471,7 +1471,14 @@ def test_real_review_batch_bypasses_only_exact_live_canvas_mutations(tmp_path) -
 def test_real_review_batch_does_not_trust_invalid_canvas_owners(
     tmp_path, invalid_owner
 ) -> None:
-    """Nominal authority failure must fall back to the ordinary review batch."""
+    """An invalid canvas owner is never trusted with a reviewless mutation.
+
+    No invalid owner resolves, so since TASK-44532 (#3911) the call is refused
+    as unavailable before review: no approval card, and neither the canvas
+    coordinator nor the lookalike's own invoke runs. (Before #3911 the refusal
+    came at dispatch, after an ordinary review card for a call that could not
+    run.)
+    """
     provider, coordinator, authority = _provider()
     registry = ToolCatalogRegistry()
     if invalid_owner == "copied":
@@ -1503,12 +1510,15 @@ def test_real_review_batch_does_not_trust_invalid_canvas_owners(
         ("canvas_create",),
     )
 
-    assert reviewed == [("canvas_create",)]
+    assert registry.resolve_name("canvas_create") is None
+    assert reviewed == []
+    assert not any(step["kind"] == STEP_APPROVAL_REQUESTED for step in durable["steps"])
     assert [
-        step["tool_name"]
+        (step["tool_name"], step["result"], step["tool_outcome"])
         for step in durable["steps"]
-        if step["kind"] == STEP_APPROVAL_REQUESTED
-    ] == ["canvas_create"]
+        if step["kind"] == "tool_result"
+    ] == [("canvas_create", "ERROR: Tool not permitted: canvas_create", "blocked")]
+    assert coordinator.calls == []
 
 
 def test_real_review_batch_fails_closed_when_canvas_classification_raises(

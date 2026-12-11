@@ -479,22 +479,34 @@ def fs_only_specs(workspace):
     return [s for s in _test_default_specs(workspace) if s.name in FS_TOOL_NAMES]
 
 
-def _extra_schema_cost_specs(count: int):
-    """Inert local specs used to make discovery mode explicit in tests."""
-    from tldw_chatbook.Agents.local_tool_provider import LocalToolSpec
-    from tldw_chatbook.Agents.local_tool_provider import LocalToolExposure
+@pytest.fixture
+def discovery_by_cost(monkeypatch):
+    """Make the allowed schemas cost more than direct disclosure may spend.
 
-    return [
-        LocalToolSpec(
-            name=f"fs_pad_{i}",
-            description=f"Inert padding spec {i} (test only).",
-            parameters={"type": "object", "properties": {}},
-            handler=lambda args: "noop",
-            exposure=LocalToolExposure.CONSOLE_ONLY,
-            approval_effects=(),
-        )
-        for i in range(count)
-    ]
+    The find/load tests allow one or two small tools, which always fit
+    directly (only allowed schemas are costed), so without this the run never
+    offers find_tools/load_tools. The scripted calls to them used to dispatch
+    by name anyway; since TASK-44532 (#3911) a tool the run did not offer is
+    refused before review. Same seam as
+    test_mcp_registered_last_remains_reachable_through_discovery_and_approval.
+    """
+    monkeypatch.setattr(
+        agent_service, "get_model_token_limit", lambda *_args, **_kwargs: 10_000
+    )
+    monkeypatch.setattr(
+        agent_service, "catalog_schema_tokens", lambda *_args, **_kwargs: 1_001
+    )
+    monkeypatch.setattr(
+        agent_service, "count_model_messages", lambda *_args, **_kwargs: 50
+    )
+
+
+def _offered_discovery(chat) -> bool:
+    """Whether the run's first request offered find_tools in its system prompt."""
+    return any(
+        message["role"] == "system" and "find_tools" in str(message["content"])
+        for message in chat.calls[0]["messages_payload"]
+    )
 
 
 def production_registry(workspace, extra_specs=(), specs=None):
@@ -646,6 +658,7 @@ def test_raw_shell_provider_joins_the_local_registry_partition(workspace):
     assert registry.load_schema("raw_shell:shell_exec").name == "shell_exec"
 
 
+@pytest.mark.usefixtures("discovery_by_cost")
 def test_find_load_path_executes_fs_edit_after_approve_once(db, workspace):
     """In discovery mode the model reaches fs_edit via find_tools ->
     load_tools -> call; the edit lands on disk behind one approval gate."""
@@ -664,9 +677,6 @@ def test_find_load_path_executes_fs_edit_after_approve_once(db, workspace):
         ],
         {"fs_edit": "approve_once"},
         approval_calls,
-        # Add schema cost so the planner genuinely offers find/load rather
-        # than relying on the fence loop's name-based dispatch alone.
-        extra_specs=_extra_schema_cost_specs(1),
     )
     config = AgentConfig(
         model="test-model",
@@ -685,6 +695,7 @@ def test_find_load_path_executes_fs_edit_after_approve_once(db, workspace):
     )
 
     assert outcome.status == RUN_DONE
+    assert _offered_discovery(chat)
     assert outcome.final_text == "Edited the file."
     assert len(chat.calls) == 4  # find + load + edit + final
 
@@ -766,6 +777,7 @@ def test_allow_state_executes_without_approval_round_trip(db, workspace):
 # --- Phase 3a Task 5: research-tool + todo e2e over the find/load path -----
 
 
+@pytest.mark.usefixtures("discovery_by_cost")
 def test_find_load_path_executes_web_fetch_after_approve_once(db, workspace):
     """find_tools("fetch") -> load_tools("local:web_fetch") -> web_fetch call:
     the discovered tool executes behind ONE approval round trip.
@@ -797,8 +809,6 @@ def test_find_load_path_executes_web_fetch_after_approve_once(db, workspace):
         {"web_fetch": "approve_once"},
         approval_calls,
         specs=specs,
-        # Add schema cost so find/load is genuinely the live mode.
-        extra_specs=_extra_schema_cost_specs(1),
     )
     config = AgentConfig(
         model="test-model",
@@ -818,6 +828,7 @@ def test_find_load_path_executes_web_fetch_after_approve_once(db, workspace):
     )
 
     assert outcome.status == RUN_DONE
+    assert _offered_discovery(chat)
     assert outcome.final_text == "Fetched the page."
     assert len(chat.calls) == 4  # find + load + fetch + final
 
@@ -857,11 +868,12 @@ def test_find_load_path_executes_web_fetch_after_approve_once(db, workspace):
     assert pending.arguments == {"url": "http://example.com/"}
 
 
+@pytest.mark.usefixtures("discovery_by_cost")
 def test_todo_create_mutates_session_store_after_approve_once(db, workspace):
     """find_tools("todo") -> load_tools("local:todo_create") -> todo_create:
     the discovered tool creates a stable-ID task in the injected session store,
-    behind ONE approval round trip. With a store wired, the complete schema
-    request selects discovery, so todo_create is loaded before execution.
+    behind ONE approval round trip. Schema cost selects discovery
+    (``discovery_by_cost``), so todo_create is loaded before execution.
 
     resolve_state is constructed deliberately as what
     MCP.permission_store.resolve_effective_state returns for todo_create
@@ -913,6 +925,7 @@ def test_todo_create_mutates_session_store_after_approve_once(db, workspace):
     )
 
     assert outcome.status == RUN_DONE
+    assert _offered_discovery(chat)
     assert outcome.final_text == "Task created."
     assert len(chat.calls) == 4  # find + load + create + final
 
@@ -957,6 +970,7 @@ def test_todo_create_mutates_session_store_after_approve_once(db, workspace):
     assert pending.reason == "risk_floored"
 
 
+@pytest.mark.usefixtures("discovery_by_cost")
 def test_find_load_path_todo_get_reads_created_task_without_mutation_floor(
     db, workspace
 ):
@@ -1022,6 +1036,7 @@ def test_find_load_path_todo_get_reads_created_task_without_mutation_floor(
     )
 
     assert outcome.status == RUN_DONE
+    assert _offered_discovery(chat)
     assert outcome.final_text == "Task created and read back."
     called = [s.tool_name for s in outcome.steps if s.kind == "tool_call"]
     assert called == ["find_tools", "load_tools", "todo_create", "todo_get"]
@@ -1064,6 +1079,7 @@ def test_find_load_path_todo_get_reads_created_task_without_mutation_floor(
 # --- Phase 3b-ii: git tool reachable over the find/load path -----------------
 
 
+@pytest.mark.usefixtures("discovery_by_cost")
 def test_find_load_path_executes_git_log_after_approve_once(db, workspace):
     """find_tools("git") -> load_tools("local:git_log") -> git_log call:
     a phase-3b-ii git tool stays reachable when schema cost selects discovery
@@ -1097,8 +1113,6 @@ def test_find_load_path_executes_git_log_after_approve_once(db, workspace):
         {"git_log": "approve_once"},
         approval_calls,
         specs=specs,
-        # Add schema cost so find/load is genuinely the live mode.
-        extra_specs=_extra_schema_cost_specs(1),
     )
     config = AgentConfig(
         model="test-model",
@@ -1118,6 +1132,7 @@ def test_find_load_path_executes_git_log_after_approve_once(db, workspace):
     )
 
     assert outcome.status == RUN_DONE
+    assert _offered_discovery(chat)
     assert outcome.final_text == "The repo has one commit."
     assert len(chat.calls) == 4  # find + load + log + final
 
@@ -1192,6 +1207,7 @@ class RecordingWatchlistsService:
         ),
     ],
 )
+@pytest.mark.usefixtures("discovery_by_cost")
 def test_watchlists_progressive_disclosure_load_permission_and_invoke(
     db, workspace, tool_name, arguments, method_name
 ):
@@ -1227,6 +1243,7 @@ def test_watchlists_progressive_disclosure_load_permission_and_invoke(
     )
 
     assert outcome.status == RUN_DONE
+    assert _offered_discovery(chat)
     assert outcome.final_text == "Watchlists evidence loaded."
     tool_results = [step for step in outcome.steps if step.kind == "tool_result"]
     assert [step.tool_name for step in tool_results] == [

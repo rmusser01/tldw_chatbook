@@ -594,7 +594,7 @@ async def excluded_prepared_path_journey(tmp_path, _unused):
     import os
     from types import CodeType
 
-    from tldw_chatbook.Agents.agent_service import AgentService
+    from tldw_chatbook.Agents import agent_native_execution
     from tldw_chatbook.Tools.local_tool_impls import (
         LocalToolError,
         resolve_workspace_path,
@@ -634,7 +634,7 @@ async def excluded_prepared_path_journey(tmp_path, _unused):
             )
             launch_codes = [
                 value
-                for value in AgentService._workflow_launch_result.__code__.co_consts
+                for value in agent_native_execution._workflow_launch_result.__code__.co_consts
                 if isinstance(value, CodeType) and value.co_name == "launch"
             ]
             assert len(launch_codes) == 1

@@ -87,8 +87,11 @@ def test_library_reservation_is_one_derived_immutable_union():
     reserved = _reservation()
 
     assert isinstance(reserved, frozenset)
-    assert len(LIBRARY_TOOL_DESCRIPTORS) == 24
-    assert len(reserved) == 25
+    # Derived from the contract table, whose exact surface
+    # Tests/Library/test_library_tool_contract.py pins: the RAG name is one
+    # more name, never a descriptor's.
+    assert LIBRARY_TOOL_DESCRIPTORS
+    assert len(reserved) == len(LIBRARY_TOOL_DESCRIPTORS) + 1
     assert reserved == frozenset((*LIBRARY_TOOL_DESCRIPTORS.keys(), RAG_TOOL_NAME))
 
 
