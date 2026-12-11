@@ -9,6 +9,7 @@ from Tests.UI.test_console_cost_chip_screen import (
     _configure_anthropic_ready_console,
     _wait_for_selector,
 )
+from Tests.UI.test_console_native_chat_flow import _sync_console_control_bar_now
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 from tldw_chatbook.Widgets.Console.console_conversation_inspector import MODAL_ID
 from tldw_chatbook.Widgets.Console.console_status_chips import (
@@ -36,8 +37,7 @@ async def test_context_spend_chip_keeps_real_geometry_and_inspector_route(size):
         await _wait_for_selector(console, pilot, "#console-native-composer")
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         composer.load_draft("Context and cost display characterization")
-        console._sync_console_settings_summary()
-        console._sync_console_cost_chip()
+        await _sync_console_control_bar_now(console)
         await pilot.pause()
         # TASK-35160: the cost chip is the strip line's trailing "cost"
         # segment; the geometry contract moves to the line and the segment's
