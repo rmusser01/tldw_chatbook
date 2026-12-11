@@ -1352,7 +1352,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-07, PR #3890 (RAG keyword search snippet projection): +10 -> 22,992.
     # 2026-12-08, PR #3829 / TASK-42130 (schema v91 replacement lineage trigger): +7 -> 22,999.
     # 2026-12-08, PR #3913 / TASK-44325 (dictionary paging query): +3 -> 23,002.
-    "tldw_chatbook/DB/ChaChaNotes_DB.py": 23002,
+    # 2026-12-11, TASK-33628.3 (owner rule 2026-10-04: raise by the change's own
+    # lines): +57, the read-only subtree preview sharing the delete's SELECT.
+    # Dev measures 22,998; 22,998 + 57 = 23,055, exact measurement.
+    "tldw_chatbook/DB/ChaChaNotes_DB.py": 23055,
     # TASK-39147: the rebased report reader and workflow migrations cross 4000.
     # 2026-11-12, TASK-36948.1 (owner rule: a size ratchet raises the row with a dated
     # comment): +2, the store's @declare_store backup-participant declaration and import.

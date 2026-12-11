@@ -13,6 +13,14 @@ module owns the two facts the UI needs to make that safe:
   previous active leaf and durable cursor, and the committed tombstone
   versions that a version-checked undelete must still match.
 
+TASK-33628.3: both counts are the rows the durable delete removes. The
+database delete tombstones every live row beneath the selected one, and some
+are never transcript nodes -- a tool-role row, an empty row, a hidden flat
+root -- so the scope reads them with the statement the delete runs
+(``CharactersRAGDB.get_message_subtree_ids``, from the seeds the delete is
+given) and the receipt counts the committed tombstones, which are exactly
+what Undo restores.
+
 The capture/restore pair works directly on the store's tree-registration
 primitives -- the ones ``ConsoleChatStore._delete_message`` itself tears
 down -- because ``console_chat_store.py`` is held by a size ratchet
@@ -38,7 +46,7 @@ import contextvars
 import functools
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
-from typing import Any, Callable, Mapping, TypeVar
+from typing import Any, Callable, Iterable, Mapping, TypeVar
 
 from loguru import logger
 
@@ -78,6 +86,28 @@ def console_delete_receipt_copy(count: int) -> str:
     return f"Deleted {count} messages from transcript."
 
 
+def _never_shown(
+    row_ids: Iterable[str] | None, shown_row_ids: Iterable[str | None]
+) -> tuple[str, ...]:
+    """Return the saved rows in ``row_ids`` beyond the subtree's own nodes.
+
+    The durable delete tombstones every live row beneath the selected one by
+    saved parent link: a tool-role row (never a store node), an empty row
+    (dropped when the chat is opened) and a hidden flat root are among them
+    (TASK-33628.3), and so is a row the transcript's tree hangs elsewhere
+    (TASK-33628.29).
+
+    Args:
+        row_ids: The saved rows the delete tombstones (or would).
+        shown_row_ids: The saved ids of the subtree's transcript nodes.
+
+    Returns:
+        The rest, in ``row_ids`` order.
+    """
+    shown = set(shown_row_ids)
+    return tuple(row_id for row_id in row_ids or () if row_id not in shown)
+
+
 @dataclass(frozen=True)
 class ConsoleDeleteScope:
     """What confirming Delete on ``message_id`` removes.
@@ -85,19 +115,35 @@ class ConsoleDeleteScope:
     Attributes:
         message_id: Native id of the selected message.
         subtree_ids: The selected message plus every descendant (all
-            branches), as the store would tombstone them.
+            branches) in the transcript's tree.
         off_branch_count: How many of those sit on other branches, out of
             view on the active path.
+        hidden_row_ids: Saved rows the durable delete also tombstones beyond
+            the subtree's transcript nodes (TASK-33628.3), read with the
+            statement the delete runs: tool-role rows, empty rows, hidden flat
+            roots -- and, where the transcript's tree disagrees with the saved
+            parent links, rows it shows elsewhere (TASK-33628.29).
     """
 
     message_id: str
     subtree_ids: tuple[str, ...]
     off_branch_count: int = 0
+    hidden_row_ids: tuple[str, ...] = ()
 
     @property
     def removed_count(self) -> int:
-        """Return how many messages the confirmed Delete removes."""
-        return len(self.subtree_ids)
+        """Return how many messages the confirmed Delete removes.
+
+        Every transcript node in the subtree, saved or not, plus every other
+        saved row the durable delete tombstones.
+        """
+        return len(self.subtree_ids) + len(self.hidden_row_ids)
+
+    def same_rows(self, other: ConsoleDeleteScope) -> bool:
+        """Return whether ``other`` removes exactly the rows this one does."""
+        return set(self.subtree_ids) == set(other.subtree_ids) and set(
+            self.hidden_row_ids
+        ) == set(other.hidden_row_ids)
 
     @property
     def prompt(self) -> str:
@@ -130,26 +176,94 @@ class ConsoleDeleteScope:
 def console_delete_scope(store: Any, message_id: str) -> ConsoleDeleteScope:
     """Measure what deleting ``message_id`` would remove right now.
 
+    Reads the database on the calling thread; the Console's Delete flow uses
+    :func:`console_delete_scope_off_loop`.
+
     Args:
         store: The Console store holding the message.
         message_id: Native id of the selected message.
 
     Returns:
-        The subtree the delete would tombstone, and how much of it sits off
-        the active branch.
+        The subtree the delete would tombstone, how much of it sits off the
+        active branch, and the saved rows beneath it the transcript never
+        shows.
+
+    Raises:
+        KeyError: The message is no longer in the store.
+        Exception: Whatever the database read raised.
+    """
+    scope, hidden_rows = _scope_reading(store, message_id)
+    return replace(scope, hidden_row_ids=hidden_rows())
+
+
+async def console_delete_scope_off_loop(
+    store: Any, message_id: str
+) -> ConsoleDeleteScope:
+    """:func:`console_delete_scope` with its database read off the event loop.
+
+    The tree is read on the loop first; only the read of the saved rows
+    moves (inline for a ``:memory:`` database, as for the delete itself).
+
+    Args:
+        store: The Console store holding the message.
+        message_id: Native id of the selected message.
+
+    Returns:
+        What :func:`console_delete_scope` returns.
+
+    Raises:
+        KeyError: The message is no longer in the store.
+        Exception: Whatever the database read raised.
+    """
+    scope, hidden_rows = _scope_reading(store, message_id)
+    persistence = store.persistence
+    database = getattr(persistence, "db", None) if persistence is not None else None
+
+    def settle(
+        hidden: tuple[str, ...] | None, error: BaseException | None
+    ) -> ConsoleDeleteScope:
+        if error is not None:
+            raise error
+        return replace(scope, hidden_row_ids=hidden or ())
+
+    return await run_durable_off_loop(database, hidden_rows, settle)
+
+
+def _scope_reading(
+    store: Any, message_id: str
+) -> tuple[ConsoleDeleteScope, Callable[[], tuple[str, ...]]]:
+    """Read the tree half of a scope, and bind the read of its hidden rows.
+
+    Returns:
+        The scope without hidden rows, and a call that reads them; the call
+        reads no store state, so it may run on any thread.
 
     Raises:
         KeyError: The message is no longer in the store.
     """
-    subtree = tuple(store.subtree_message_ids(message_id))
+    from . import console_subtree_delete as subtree
+
+    subtree_ids = tuple(store.subtree_message_ids(message_id))
     active = set(
         store.active_path_message_ids(store.session_id_for_message(message_id))
     )
-    return ConsoleDeleteScope(
+    scope = ConsoleDeleteScope(
         message_id=message_id,
-        subtree_ids=subtree,
-        off_branch_count=sum(1 for node_id in subtree if node_id not in active),
+        subtree_ids=subtree_ids,
+        off_branch_count=sum(1 for node_id in subtree_ids if node_id not in active),
     )
+    seeds, anchor, scan_conversation_id = subtree.subtree_seeds(
+        store, message_id, subtree_ids
+    )
+    persistence = store.persistence
+
+    def hidden_rows() -> tuple[str, ...]:
+        rows = subtree.read_subtree_rows(
+            persistence, anchor, seeds, scan_conversation_id
+        )
+        return _never_shown(rows, seeds)
+
+    return scope, hidden_rows
 
 
 @dataclass(frozen=True)
@@ -177,8 +291,17 @@ class ConsoleDeletedSubtree:
 
     @property
     def count(self) -> int:
-        """Return how many messages the delete removed."""
-        return len(self.nodes)
+        """Return how many messages the delete removed.
+
+        Every removed transcript node, saved or not, plus every other
+        committed tombstone (TASK-33628.3) -- exactly what Undo puts back.
+        """
+        return len(self.nodes) + len(
+            _never_shown(
+                (row_id for row_id, _version in self.tombstones),
+                (node.persisted_message_id for node in self.nodes),
+            )
+        )
 
     @property
     def node_ids(self) -> tuple[str, ...]:

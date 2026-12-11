@@ -1510,9 +1510,11 @@ def test_flat_delete_tombstones_hidden_rows_later_in_the_chain(
     scope = console_delete_scope(store, native[target])
     deleted, held = delete_subtree_for_undo(store, native[target])
 
-    # The prompt and receipt count what the transcript showed ...
-    assert scope.removed_count == deleted.count == len(removed - hidden)
-    # ... and the durable delete takes the hidden rows later in that chain too.
+    # The durable delete takes the hidden rows later in that chain too, and
+    # the prompt and receipt count them (TASK-33628.3; until then they counted
+    # only what the transcript showed).
+    assert scope.removed_count == deleted.count == len(removed)
+    assert set(scope.hidden_row_ids) == removed & hidden
     assert _deleted(db, ids) == [int(message_id in removed) for message_id in ids]
     assert {message_id for message_id, _version in deleted.tombstones} == removed
     assert set(held) == removed

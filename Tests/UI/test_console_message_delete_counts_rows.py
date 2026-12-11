@@ -1,0 +1,364 @@
+"""Console Delete states the rows it removes, hidden ones included (TASK-33628.3).
+
+The scoped confirmation ("Delete this message and N later messages?",
+"Delete N messages"), the receipt ("Deleted N messages") and the Undo notice
+("Restored N messages") counted the Console's in-memory tree. The database
+delete tombstones every live row beneath the selected one, and a saved
+``role='tool'`` row or an empty row is never a Console node, so on a chat
+holding either the copy understated what was removed.
+
+Every case drives the real ``ChatScreen`` with the real Console store bound to
+a real ``ChatPersistenceService`` over a ChaChaNotes database -- in memory,
+except where the read must really leave the event loop -- and reads what was
+PAINTED.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+import threading
+from typing import Any
+
+import pytest
+from textual.widgets import Button
+
+from Tests.UI.app_factory import attach_chachanotes_db
+from Tests.UI.test_console_message_delete_off_loop import _Gate, _until
+from Tests.UI.test_console_message_delete_undo import (
+    _painted,
+    _tree_nodes,
+    _wait_until,
+)
+from Tests.UI.test_console_native_chat_flow import _wait_for_selector
+from Tests.UI.test_destination_shells import _build_test_app
+from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
+    ConsoleHarness,
+)
+from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.UI.Console_Modules.message_delete import (
+    handle_console_delete_action,
+)
+from tldw_chatbook.Widgets.Console import ConsoleTranscript
+
+# The real ChatScreen/store goes through config-participant admission, which the
+# per-test sandbox refuses (RecoveryRequired); keep the collection-time profile.
+pytestmark = pytest.mark.bootstrap_profile
+
+#: ``(id, role, parent, content)``: a tool result saved beside the next prompt,
+#: and an empty reply row (a failed attempt) beside the real reply. Neither is
+#: ever a Console node, and the database delete takes both.
+_ROWS = [
+    ("u1", "user", None, "u1 text"),
+    ("a1", "assistant", "u1", "a1 text"),
+    ("t1", "tool", "a1", "t1 tool result"),
+    ("u2", "user", "a1", "u2 text"),
+    ("x1", "assistant", "u2", ""),
+    ("a2", "assistant", "u2", "a2 text"),
+]
+
+
+async def _arm_delete(console: Any, pilot: Any, message_id: str) -> None:
+    """Select one row, then choose More… › Delete through the real menu.
+
+    ``select_message`` does nothing until the transcript holds the row, and
+    the opened chat reaches the transcript on a later refresh. The shared
+    ``_arm_delete_from_more`` selects at once and so failed 5 of 10 runs of
+    ``test_branched_undo_restores_sibling_order_and_selection`` on dev under
+    load; in every failed run here the row was not yet held at select time.
+    So wait for the row first.
+    """
+    transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+    await _wait_until(
+        pilot,
+        lambda: transcript._message_by_id(message_id) is not None,
+        timeout=15.0,
+    )
+    transcript.select_message(message_id)
+    await console._sync_native_console_chat_ui()
+    opener = f"#console-message-action-more-{message_id}"
+    await _wait_for_selector(console, pilot, opener, timeout=15.0)
+    console.query_one(opener, Button).press()
+    await _wait_for_selector(
+        console, pilot, "#console-message-more-delete", timeout=15.0
+    )
+    console.query_one("#console-message-more-delete", Button).press()
+    await pilot.pause()
+    await console._sync_native_console_chat_ui()
+    await pilot.pause()
+
+
+def _row_states(db: Any, conversation_id: str) -> dict[str, tuple[int, int]]:
+    """Return every row's ``(deleted, version)``, deleted rows included."""
+    with db.transaction() as conn:
+        rows = conn.execute(
+            "SELECT id, deleted, version FROM messages WHERE conversation_id = ?",
+            (conversation_id,),
+        ).fetchall()
+    return {row["id"]: (int(row["deleted"]), int(row["version"])) for row in rows}
+
+
+async def _open(console: Any, db: Any) -> tuple[str, dict[str, str]]:
+    conversation_id = ChatConversationService(db).create_conversation(
+        id="delete-counts-rows",
+        title="Delete counts rows",
+        scope_type="global",
+        state="in-progress",
+    )
+    for index, (message_id, role, parent, content) in enumerate(_ROWS):
+        db.add_message(
+            {
+                "id": message_id,
+                "conversation_id": conversation_id,
+                "parent_message_id": parent,
+                "sender": role,
+                "role": role,
+                "content": content or "placeholder",
+                "timestamp": f"2026-12-11T00:00:{index:02d}.000000+00:00",
+            }
+        )
+        if not content:
+            # add_message now refuses an empty row; older builds saved them.
+            db.update_message(message_id, {"content": ""}, 1, preserve_descendants=True)
+    assert db.set_conversation_active_cursor(
+        conversation_id, active_leaf_message_id="a2", before_message_id=None
+    )
+    store = console._ensure_console_chat_store()
+    session = store.restore_persisted_session(
+        title="Delete counts rows",
+        workspace_id=None,
+        persisted_conversation_id=conversation_id,
+        all_nodes=_tree_nodes(db, conversation_id),
+        active_leaf_persisted_id="a2",
+    )
+    await console._sync_native_console_chat_ui()
+    native = {
+        node.persisted_message_id: node.id
+        for node in store._nodes_by_session[session.id].values()
+    }
+    # Preconditions: the transcript shows four rows; the tool row and the
+    # empty row are saved but never Console nodes.
+    assert [m.persisted_message_id for m in store.messages_for_session(session.id)] == [
+        "u1",
+        "a1",
+        "u2",
+        "a2",
+    ]
+    assert not {"t1", "x1"} & set(native)
+    return conversation_id, native
+
+
+@pytest.mark.asyncio
+async def test_delete_confirmation_receipt_and_undo_count_every_removed_row():
+    """AC#1 and AC#2 on a chat with a tool row and an empty row."""
+    app = _build_test_app()
+    db = attach_chachanotes_db(app)
+    notices: list[str] = []
+    app.notify = lambda message, **kwargs: notices.append(str(message))
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        conversation_id, native = await _open(console, db)
+        before = _row_states(db, conversation_id)
+        target = native["a1"]
+
+        # The confirmation counts the rows the delete will remove: a1, the
+        # tool row, u2, the empty row and a2.
+        await _arm_delete(console, pilot, target)
+        confirm = f"#console-message-action-delete-confirm-{target}"
+        await _wait_for_selector(console, pilot, confirm)
+        assert str(console.query_one(confirm, Button).label) == "Delete 5 messages"
+        await _wait_until(
+            pilot,
+            lambda: "Delete this message and 4 later messages?" in _painted(host),
+        )
+        assert _row_states(db, conversation_id) == before
+
+        console.query_one(confirm, Button).press()
+        await _wait_until(
+            pilot, lambda: bool(host.screen.query("#console-delete-receipt-undo"))
+        )
+        # ... and the receipt counts the rows it did remove.
+        assert "Deleted 5 messages" in _painted(host)
+        assert console._last_console_action.visible_copy == (
+            "Deleted 5 messages from transcript."
+        )
+        after_delete = _row_states(db, conversation_id)
+        tombstoned = {mid for mid, (flag, _version) in after_delete.items() if flag}
+        assert tombstoned == {"a1", "t1", "u2", "x1", "a2"}
+
+        host.screen.query_one("#console-delete-receipt-undo", Button).press()
+        await _wait_until(
+            pilot, lambda: not host.screen.query("#console-delete-receipt-box")
+        )
+        # Undo restored exactly the tombstoned rows: each was deleted and
+        # undeleted (two version bumps); no other row was touched.
+        restored = _row_states(db, conversation_id)
+        assert restored == {
+            mid: (0, version + (2 if mid in tombstoned else 0))
+            for mid, (_flag, version) in before.items()
+        }
+        assert any("Restored 5 messages" in notice for notice in notices), notices
+
+
+_SCOPE_READ_FAILED = "Delete couldn't check what it would remove"
+
+
+@pytest.mark.asyncio
+async def test_a_hidden_row_added_after_arming_makes_confirm_ask_again():
+    """AC#1: confirm removes only the count the user saw, hidden rows included.
+
+    The new tool row is written straight to the database, so the Console's
+    tree does not change: only the rows the delete would tombstone do.
+    """
+    app = _build_test_app()
+    db = attach_chachanotes_db(app)
+    notices: list[str] = []
+    app.notify = lambda message, **kwargs: notices.append(str(message))
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        conversation_id, native = await _open(console, db)
+        target = native["a1"]
+        confirm = f"#console-message-action-delete-confirm-{target}"
+        await _arm_delete(console, pilot, target)
+        await _wait_for_selector(console, pilot, confirm)
+        assert str(console.query_one(confirm, Button).label) == "Delete 5 messages"
+
+        db.add_message(
+            {
+                "id": "t2",
+                "conversation_id": conversation_id,
+                "parent_message_id": "u2",
+                "sender": "tool",
+                "role": "tool",
+                "content": "t2 tool result",
+            }
+        )
+        console.query_one(confirm, Button).press()
+        await _wait_until(pilot, lambda: any("changed" in n for n in notices))
+        assert not set(f for f, _v in _row_states(db, conversation_id).values()) - {0}
+        assert not host.screen.query("#console-delete-receipt")
+        await _wait_until(
+            pilot,
+            lambda: (
+                bool(console.query(confirm))
+                and str(console.query_one(confirm, Button).label) == "Delete 6 messages"
+            ),
+        )
+
+        console.query_one(confirm, Button).press()
+        await _wait_until(
+            pilot, lambda: bool(host.screen.query("#console-delete-receipt-undo"))
+        )
+        assert "Deleted 6 messages" in _painted(host)
+        tombstoned = {
+            mid for mid, (flag, _v) in _row_states(db, conversation_id).items() if flag
+        }
+        assert tombstoned == {"a1", "t1", "u2", "x1", "a2", "t2"}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_scope_read_arms_nothing_and_deletes_nothing(monkeypatch):
+    """A count Delete cannot read is never shown, and never acted on."""
+    app = _build_test_app()
+    db = attach_chachanotes_db(app)
+    notices: list[str] = []
+    app.notify = lambda message, **kwargs: notices.append(str(message))
+    host = ConsoleHarness(app)
+
+    def locked(*_args: Any, **_kwargs: Any) -> list[str]:
+        raise sqlite3.OperationalError("database is locked")
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        conversation_id, native = await _open(console, db)
+        before = _row_states(db, conversation_id)
+        target = native["a1"]
+        confirm = f"#console-message-action-delete-confirm-{target}"
+        real_read = db.get_message_subtree_ids
+
+        # Arming: no confirmation, and the user is told why.
+        monkeypatch.setattr(db, "get_message_subtree_ids", locked)
+        await _arm_delete(console, pilot, target)
+        await _wait_until(pilot, lambda: any(_SCOPE_READ_FAILED in n for n in notices))
+        assert not console.query(confirm)
+        assert console._pending_console_delete_message_id is None
+
+        # Confirming: nothing is deleted, and the confirmation stays.
+        monkeypatch.setattr(db, "get_message_subtree_ids", real_read)
+        await _arm_delete(console, pilot, target)
+        await _wait_for_selector(console, pilot, confirm)
+        notices.clear()
+        monkeypatch.setattr(db, "get_message_subtree_ids", locked)
+        console.query_one(confirm, Button).press()
+        await _wait_until(pilot, lambda: any(_SCOPE_READ_FAILED in n for n in notices))
+        await pilot.pause(0.2)
+        assert not host.screen.query("#console-delete-receipt")
+        assert console._pending_console_delete_message_id == target
+        assert _row_states(db, conversation_id) == before
+
+
+@pytest.mark.asyncio
+async def test_the_scope_is_read_off_the_loop_and_a_moved_selection_wins(tmp_path):
+    """The read leaves the event loop; what happens meanwhile is not undone.
+
+    On a file database the arm reads its rows on another thread. A confirm
+    whose read is still running when the user selects another message (the
+    next sync drops the confirmation) must not delete anything when the read
+    comes back.
+    """
+    db = CharactersRAGDB(tmp_path / "delete-counts.db", "delete-counts")
+    app = _build_test_app()
+    app.chachanotes_db = db
+    app.notify = lambda *args, **kwargs: None
+    host = ConsoleHarness(app)
+
+    async with host.run_test(size=(160, 48)) as pilot:
+        loop_thread = threading.get_ident()
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-native-transcript")
+        conversation_id, native = await _open(console, db)
+        before = _row_states(db, conversation_id)
+        target = native["a1"]
+        confirm = f"#console-message-action-delete-confirm-{target}"
+        transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
+        await _wait_until(pilot, lambda: transcript._message_by_id(target) is not None)
+        transcript.select_message(target)
+        await _wait_until(pilot, lambda: transcript.selected_message_id == target)
+        controller = console._message
+
+        # Arm: the rows are read off the loop, and nothing is armed until then.
+        arm_gate = _Gate(db, "get_message_subtree_ids", loop_thread)
+        arming = asyncio.create_task(
+            handle_console_delete_action(controller, "delete", target)
+        )
+        await _until(arm_gate.entered.is_set, "the arm's row read to start")
+        assert arm_gate.thread != loop_thread
+        assert console._pending_console_delete_message_id is None
+        arm_gate.release.set()
+        assert await arming is True
+        await _wait_for_selector(console, pilot, confirm, timeout=15.0)
+        assert str(console.query_one(confirm, Button).label) == "Delete 5 messages"
+
+        # Confirm, then move away while its read is held.
+        confirm_gate = _Gate(db, "get_message_subtree_ids", loop_thread)
+        confirming = asyncio.create_task(
+            handle_console_delete_action(controller, "delete-confirm", target)
+        )
+        await _until(confirm_gate.entered.is_set, "the confirm's row read to start")
+        transcript.select_message(native["u1"])
+        await console._sync_native_console_chat_ui()
+        assert console._pending_console_delete_message_id is None
+        confirm_gate.release.set()
+        assert await confirming is True
+        await pilot.pause(0.2)
+
+        assert not host.screen.query("#console-delete-receipt")
+        assert _row_states(db, conversation_id) == before

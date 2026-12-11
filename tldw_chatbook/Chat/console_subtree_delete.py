@@ -13,6 +13,12 @@ so the durable one can run on another thread:
   flat-root lookup and the cursor move, all in one write transaction.
 * :func:`apply_subtree_delete` purges the tree (UI thread only).
 
+TASK-33628.3: :func:`read_subtree_rows` previews the durable write for the
+Delete confirmation's count. It starts from the same seeds
+(:func:`subtree_seeds`, :func:`durable_seeds`) and the database reads them
+with the statement its delete runs, so the count states the rows the delete
+removes -- tool and empty rows included, which are never store nodes.
+
 ``store.delete_message`` runs the three in a row, as before; the Console's
 Delete flow (``console_message_delete.delete_subtree_off_loop``) runs the
 middle one off the event loop under the store's fork-source and
@@ -82,10 +88,7 @@ def plan_subtree_delete(store: Any, message_id: str) -> SubtreeDeletePlan:
     session_id = store._message_session_index[message_id]
     parent_native_id = store._native_parent_by_message.get(message_id)
     subtree_ids = tuple(store._subtree_ids(session_id, message_id))
-    # TASK-33628.6/.7/.9: every saved row, even under an unsaved node.
-    seeds, scan_conversation_id = flat_roots.delete_seed_plan(
-        store, session_id, subtree_ids
-    )
+    seeds, anchor, scan_conversation_id = subtree_seeds(store, message_id, subtree_ids)
     session = store._sessions.get(session_id)
     parent = store._nodes_by_session.get(session_id, {}).get(parent_native_id)
     return SubtreeDeletePlan(
@@ -94,11 +97,97 @@ def plan_subtree_delete(store: Any, message_id: str) -> SubtreeDeletePlan:
         parent_native_id=parent_native_id,
         on_active_path=message_id in store.active_path_message_ids(session_id),
         subtree_ids=subtree_ids,
-        seeds=tuple(seeds),
-        anchor=message.persisted_message_id or next(filter(None, seeds), None),
+        seeds=seeds,
+        anchor=anchor,
         scan_conversation_id=scan_conversation_id,
         conversation_id=getattr(session, "persisted_conversation_id", None),
         leaf_persisted_id=getattr(parent, "persisted_message_id", None),
+    )
+
+
+def subtree_seeds(
+    store: Any, message_id: str, subtree_ids: tuple[str, ...]
+) -> tuple[tuple[str | None, ...], str | None, str | None]:
+    """Read what the durable delete of ``subtree_ids`` starts from (UI thread).
+
+    Shared by the delete and its preview (TASK-33628.3); has no side effects.
+
+    Args:
+        store: The Console store.
+        message_id: Native id of the selected message.
+        subtree_ids: Its subtree's native ids, selected message first.
+
+    Returns:
+        The subtree's saved ids (``None`` for unsaved nodes), the saved id
+        the delete starts from (``None``: nothing is saved), and the
+        conversation whose parentless rows hold hidden flat roots (``None``:
+        none are read).
+    """
+    session_id = store._message_session_index[message_id]
+    # TASK-33628.6/.7/.9: every saved row, even under an unsaved node.
+    seeds, scan_conversation_id = flat_roots.delete_seed_plan(
+        store, session_id, subtree_ids
+    )
+    message = store._nodes_by_session.get(session_id, {}).get(message_id)
+    anchor = getattr(message, "persisted_message_id", None)
+    return (
+        tuple(seeds),
+        anchor or next(filter(None, seeds), None),
+        scan_conversation_id,
+    )
+
+
+def durable_seeds(
+    database: Any, seeds: tuple[str | None, ...], scan_conversation_id: str | None
+) -> list[str | None]:
+    """Return every id the durable delete is seeded with; reads no store state.
+
+    Args:
+        database: The ChaChaNotes database the delete writes.
+        seeds: The subtree's saved ids, as :func:`subtree_seeds` returned.
+        scan_conversation_id: Where to look for hidden flat roots, likewise.
+
+    Returns:
+        ``seeds``, then the hidden flat roots later in the deleted chain.
+    """
+    return [
+        *seeds,
+        *flat_roots.hidden_seeds(database, scan_conversation_id, seeds),
+    ]
+
+
+def read_subtree_rows(
+    persistence: Any,
+    anchor: str | None,
+    seeds: tuple[str | None, ...],
+    scan_conversation_id: str | None,
+) -> tuple[str, ...] | None:
+    """Return the saved rows the delete would tombstone now; reads no store state.
+
+    TASK-33628.3: the confirmation's count. The database reads them with the
+    statement its delete runs, from the seeds :func:`write_subtree_delete`
+    passes it, so the two cannot count different rows.
+
+    Args:
+        persistence: The store's persistence adapter (``store.persistence``).
+        anchor: The saved id the delete starts from, as :func:`subtree_seeds`
+            returned.
+        seeds: The subtree's saved ids, likewise.
+        scan_conversation_id: Where to look for hidden flat roots, likewise.
+
+    Returns:
+        The row ids, or ``None`` when nothing is saved or the database cannot
+        say.
+    """
+    database = getattr(persistence, "db", None) if persistence is not None else None
+    reader = getattr(database, "get_message_subtree_ids", None)
+    if anchor is None or not callable(reader):
+        return None
+    return tuple(
+        reader(
+            anchor,
+            subtree_message_ids=durable_seeds(database, seeds, scan_conversation_id),
+        )
     )
 
 
@@ -126,12 +215,7 @@ def write_subtree_delete(
             deleter = getattr(persistence, "delete_message_subtree", None)
             if not callable(deleter):
                 raise RuntimeError("Message deletion could not be persisted.")
-            saved = [
-                *plan.seeds,
-                *flat_roots.hidden_seeds(
-                    database, plan.scan_conversation_id, plan.seeds
-                ),
-            ]
+            saved = durable_seeds(database, plan.seeds, plan.scan_conversation_id)
             tombstones = deleter(message_id=plan.anchor, subtree_message_ids=saved)
         if (
             plan.on_active_path

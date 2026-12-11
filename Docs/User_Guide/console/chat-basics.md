@@ -967,14 +967,18 @@ itself, and offers Undo afterwards.
    removed yet: the message's own action row turns into **Delete N messages**
    and **Cancel**, and the line beneath it states the scope — for example
    "Delete this message and 7 later messages?", with "(2 on other branches)"
-   added when some of them sit on branches you can't see. Focus moves to
+   added when some of them sit on branches you can't see. The count is every
+   saved message the delete removes, including ones the transcript never
+   shows — a tool result, or an empty message left by a failed reply — so it
+   can be higher than the number of rows you see. Focus moves to
    **Cancel**. The Inspector's Selected Message section repeats the question,
    but you never need it open.
 2. Click **Delete N messages** to confirm. **Cancel**, **Esc**, or selecting
    another message clears the confirmation and removes nothing. If the
    messages under it change before you confirm (a new turn arrives under it,
    say), Delete asks again with the new count rather than removing more than
-   you saw.
+   you saw. If Delete can't read what it would remove, it says so and
+   removes nothing.
 3. A receipt opens straight away. While the delete is being saved it reads
    **Deleting N messages…**; with thousands of messages that can take a
    moment, and the rest of Chatbook keeps responding while it saves
@@ -1002,8 +1006,8 @@ each message on its own, without a link to the message before it. Console
 reads such a conversation as one chain in saved order, so "later messages"
 means every message saved after the one you delete. Rows the transcript never
 shows, such as a tool result or an empty message saved between them, are
-deleted with them, so they leave search and exports too. They are not part of
-the count, and Undo puts them back with the rest.
+deleted with them, so they leave search and exports too. They are part of the
+count, and Undo puts them back with the rest.
 
 A new first message in such a conversation stays its own branch beside the
 old one: an **Edit & resend** of the first message, or a prompt sent after

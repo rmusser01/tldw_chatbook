@@ -4,7 +4,9 @@ TASK-33628.2 (Console UX review G1-02). The flow the message controller
 delegates its ``delete``/``delete-confirm``/``delete-cancel`` actions to:
 
 1. **Arm.** The first Delete measures the real scope (the message plus every
-   later message beneath it) and turns the selected row's action bar into
+   later message beneath it, counting the saved rows the transcript never
+   shows -- tool and empty rows -- read off the event loop, TASK-33628.3)
+   and turns the selected row's action bar into
    ``[Delete N messages] [Cancel]`` with the scoped question as its legend
    (the transcript renders it from :func:`pending_delete_scope`).
 2. **Confirm.** Deletes only the scope the user saw -- if the subtree
@@ -40,7 +42,7 @@ from ...Chat.console_message_delete import (
     ConsoleDeleteScope,
     ConsoleDeleteUndoError,
     console_delete_receipt_copy,
-    console_delete_scope,
+    console_delete_scope_off_loop,
     delete_subtree_off_loop,
     restore_subtree_off_loop,
     run_durable_off_loop,
@@ -103,23 +105,40 @@ async def handle_console_delete_action(
         await host._sync_native_console_chat_ui()
         return True
     store = host._ensure_console_chat_store()
+    pending = host._pending_console_delete_message_id
+    armed = pending_delete_scope(host)
     try:
         message = store.get_message(message_id)
-        scope = console_delete_scope(store, message_id)
+        # TASK-33628.3: counts the saved rows the delete removes, read off
+        # the event loop.
+        scope = await console_delete_scope_off_loop(store, message_id)
     except KeyError:
         host.app_instance.notify(
             "Console message action target no longer exists.", severity="warning"
         )
         return True
+    except Exception as exc:  # noqa: BLE001 - report at the UI boundary
+        logger.warning("Console delete scope read failed: {}", type(exc).__name__)
+        host.app_instance.notify(
+            "Delete couldn't check what it would remove. Nothing was deleted; "
+            "try again.",
+            severity="warning",
+        )
+        return True
+    if (
+        host._pending_console_delete_message_id != pending
+        or pending_delete_scope(host) is not armed
+    ):
+        # Cancelled, moved or re-armed while the rows were read: that wins.
+        return True
     result = host._console_message_action_service.dispatch("delete", message)
     if result.status != "completed":
         host.app_instance.notify(result.visible_copy, severity="warning")
         return True
-    armed = pending_delete_scope(host)
-    if host._pending_console_delete_message_id != message_id:
+    if pending != message_id:
         await _arm(host, scope)
         return True
-    if armed is not None and set(armed.subtree_ids) != set(scope.subtree_ids):
+    if armed is not None and not armed.same_rows(scope):
         await _arm(host, scope)
         host.app_instance.notify(
             "The messages under this one changed. Check the new count, then "

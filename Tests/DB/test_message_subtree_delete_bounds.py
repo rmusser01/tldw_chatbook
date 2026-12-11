@@ -174,3 +174,75 @@ def test_delete_and_restore_bind_ids_within_the_variable_limit(extra):
 
     assert len(rows) == len(tombstones) == len(restored) == len(ids)
     assert _live(db, ids) == [True] * len(ids)
+
+
+# --- TASK-33628.3: the preview counts exactly what the delete tombstones -----
+
+
+def _add(
+    db: CharactersRAGDB, conversation_id: str, role: str, parent: str | None
+) -> str:
+    return db.add_message(
+        {
+            "conversation_id": conversation_id,
+            "sender": role,
+            "role": role,
+            "content": f"{role} row",
+            "parent_message_id": parent,
+        }
+    )
+
+
+def test_subtree_preview_names_exactly_the_rows_the_delete_tombstones():
+    """Tool rows, flat seeds and branches: the preview and the delete agree."""
+    db = CharactersRAGDB(":memory:", "subtree-preview")
+    conversation_id = db.add_conversation({"title": "Preview"})
+    u1 = _add(db, conversation_id, "user", None)
+    a1 = _add(db, conversation_id, "assistant", u1)
+    tool = _add(db, conversation_id, "tool", a1)
+    a2 = _add(db, conversation_id, "assistant", tool)
+    branch = _add(db, conversation_id, "user", a1)
+    flat = _add(db, conversation_id, "user", None)  # reached only as a seed
+    other_conversation = db.add_conversation({"title": "Other"})
+    stranger = _add(db, other_conversation, "user", None)
+    seeds = (a1, flat, stranger, None)
+
+    preview = db.get_message_subtree_ids(a1, subtree_message_ids=seeds)
+    rows = db.soft_delete_message_subtree(
+        a1, db.get_message_by_id(a1)["version"], subtree_message_ids=seeds
+    )
+
+    assert sorted(preview) == sorted(row["message_id"] for row in rows)
+    assert set(preview) == {a1, tool, a2, branch, flat}
+    assert _live(db, [u1, stranger]) == [True, True]
+    # Once tombstoned, the selected row would remove nothing more.
+    assert db.get_message_subtree_ids(a1, subtree_message_ids=seeds) == []
+    assert db.get_message_subtree_ids("no-such-message") == []
+
+
+def test_subtree_preview_searches_children_by_parent_without_statistics():
+    """The preview runs the delete's own SELECT, with the delete's plan."""
+    db = CharactersRAGDB(":memory:", "subtree-preview")
+    conversation_id = db.add_conversation({"title": "Preview"})
+    ids = _chain(db, conversation_id, 6)
+    conn = db.get_connection()
+    statements: list[str] = []
+    conn.set_trace_callback(statements.append)
+    try:
+        preview = db.get_message_subtree_ids(ids[1])
+    finally:
+        conn.set_trace_callback(None)
+
+    assert set(preview) == set(ids[1:])
+    recursive = {
+        s for s in statements if s.lstrip().startswith("WITH RECURSIVE subtree")
+    }
+    assert len(recursive) == 1
+    (statement,) = recursive
+    plan = [str(row[3]) for row in conn.execute("EXPLAIN QUERY PLAN " + statement)]
+    child_steps = [detail for detail in plan if detail.split()[1:2] == ["child"]]
+    assert child_steps, plan
+    for detail in child_steps:
+        assert detail.startswith("SEARCH child USING INDEX"), plan
+        assert detail.endswith("(parent_message_id=?)"), plan
+    assert _live(db, ids) == [True] * len(ids)

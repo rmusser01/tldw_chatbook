@@ -49,9 +49,10 @@ A fork projection (a forked chat, saved or temporary) is never marked: its rows
 are always parent-linked, so it holds no flat rows to tell a fork from, and its
 save path stores fork-only facts in the same column instead.
 
-RESIDUAL EDGES. None loses data: the transcript, the Delete prompt's count, its
-receipt and the durable delete all follow the same in-memory tree, so whatever
-chains is shown, counted, deleted and restored by Undo together.
+RESIDUAL EDGES. None loses data: the transcript and the durable delete follow
+the same in-memory tree, and the Delete prompt's count and its receipt count
+what that delete tombstones, so whatever chains is shown, counted, deleted and
+restored by Undo together.
 
 * A root fork saved before the marker existed is unmarked and keeps the
   unmarked reading: in a legacy flat conversation it chains after the flat
@@ -72,8 +73,9 @@ conversation can also hold rows the Console never shows -- a tool-role row
 parentless roots between the flat rows. They are later rows of the same
 chain, so a Delete that removes chained roots also removes every such hidden
 root after the first deleted root, in the database's root order
-(TASK-33628.7). Undo restores them with the rest. They are not counted in the
-prompt, which counts only what the transcript shows. Finding them reads only
+(TASK-33628.7). Undo restores them with the rest, and the prompt and receipt
+count them (TASK-33628.3: the prompt reads the rows the delete would
+tombstone from these same seeds). Finding them reads only
 the conversation's parentless rows, a page at a time
 (``CharactersRAGDB.get_root_message_rows_page``), and only when the delete
 removes a chained root.

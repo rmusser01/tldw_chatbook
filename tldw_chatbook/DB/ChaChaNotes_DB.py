@@ -16914,10 +16914,7 @@ DELETE FROM keywords
                 version.
         """
         now = self._get_current_utc_timestamp_iso()
-        seeds = json.dumps(
-            [message_id, *(str(extra) for extra in subtree_message_ids if extra)],
-            separators=(",", ":"),
-        )
+        seeds = self._message_subtree_seeds(message_id, subtree_message_ids)
         # IMMEDIATE: hot messages writer; see add_message's scoping comment.
         with self.transaction(immediate=True) as conn:
             current = conn.execute(
@@ -16940,32 +16937,12 @@ DELETE FROM keywords
                     entity="messages",
                     entity_id=message_id,
                 )
-            # Unary ``+`` keeps the recursive step off the (conversation_id, id)
-            # index: with no sqlite_stat1 the planner otherwise scans the whole
-            # conversation once per subtree row instead of searching by parent.
             scope = (seeds, current["conversation_id"], current["conversation_id"])
-            rows = conn.execute(
-                """
-                WITH RECURSIVE subtree(id) AS (
-                    SELECT id FROM messages
-                     WHERE id IN (SELECT value FROM json_each(?))
-                       AND conversation_id = ? AND deleted = 0
-                    UNION
-                    SELECT child.id
-                      FROM messages AS child
-                      JOIN subtree AS parent ON child.parent_message_id = parent.id
-                     WHERE child.deleted = 0
-                       AND +child.conversation_id = ?
-                )
-                SELECT id, conversation_id, version
-                  FROM messages
-                 WHERE id IN (SELECT id FROM subtree)
-                """,
-                scope,
-            ).fetchall()
+            rows = self._live_message_subtree_rows(conn, scope)
             delete_proofs = self._capture_chat_delete_base_hashes(
                 conn, tuple(row["id"] for row in rows)
             )
+            # The same CTE as _live_message_subtree_rows, unary ``+`` included.
             conn.execute(
                 """
                 WITH RECURSIVE subtree(id) AS (
@@ -16999,6 +16976,86 @@ DELETE FROM keywords
                 }
                 for row in rows
             ]
+
+    def get_message_subtree_ids(
+        self, message_id: str, *, subtree_message_ids: Sequence[str | None] = ()
+    ) -> List[str]:
+        """Return the rows ``soft_delete_message_subtree`` would tombstone now.
+
+        TASK-33628.3: its read-only twin, so a confirmation can state what the
+        delete removes. The same seeds reach the same rows through the same
+        statement, tool-role and empty rows included -- rows the Console never
+        shows.
+
+        Args:
+            message_id: The selected message.
+            subtree_message_ids: The ids the delete will be seeded with; see
+                :meth:`soft_delete_message_subtree`.
+
+        Returns:
+            The live row ids, or an empty list when the selected message is
+            missing or already deleted.
+        """
+        seeds = self._message_subtree_seeds(message_id, subtree_message_ids)
+        with self.transaction() as conn:
+            current = conn.execute(
+                "SELECT conversation_id, deleted FROM messages WHERE id = ?",
+                (message_id,),
+            ).fetchone()
+            if current is None or current["deleted"]:
+                return []
+            scope = (seeds, current["conversation_id"], current["conversation_id"])
+            rows = self._live_message_subtree_rows(conn, scope)
+        return [str(row["id"]) for row in rows]
+
+    @staticmethod
+    def _message_subtree_seeds(
+        message_id: str, subtree_message_ids: Sequence[str | None]
+    ) -> str:
+        """Encode a subtree delete's seeds: the selected id, then the saved extras."""
+        return json.dumps(
+            [message_id, *(str(extra) for extra in subtree_message_ids if extra)],
+            separators=(",", ":"),
+        )
+
+    @staticmethod
+    def _live_message_subtree_rows(
+        conn: sqlite3.Connection | sqlite3.Cursor, scope: tuple[str, str, str]
+    ) -> list[sqlite3.Row]:
+        """Read the live subtree one delete reaches (TASK-33628.3).
+
+        The rows :meth:`soft_delete_message_subtree` tombstones and
+        :meth:`get_message_subtree_ids` counts; its UPDATE repeats this CTE.
+
+        Args:
+            conn: The open transaction's connection or cursor.
+            scope: ``(seeds JSON, conversation_id, conversation_id)``.
+
+        Returns:
+            One ``id``/``conversation_id``/``version`` row per live row.
+        """
+        # Unary ``+`` keeps the recursive step off the (conversation_id, id)
+        # index: with no sqlite_stat1 the planner otherwise scans the whole
+        # conversation once per subtree row instead of searching by parent.
+        return conn.execute(
+            """
+            WITH RECURSIVE subtree(id) AS (
+                SELECT id FROM messages
+                 WHERE id IN (SELECT value FROM json_each(?))
+                   AND conversation_id = ? AND deleted = 0
+                UNION
+                SELECT child.id
+                  FROM messages AS child
+                  JOIN subtree AS parent ON child.parent_message_id = parent.id
+                 WHERE child.deleted = 0
+                   AND +child.conversation_id = ?
+            )
+            SELECT id, conversation_id, version
+              FROM messages
+             WHERE id IN (SELECT id FROM subtree)
+            """,
+            scope,
+        ).fetchall()
 
     def restore_message_subtree(
         self, tombstones: Sequence[tuple[str, int]]

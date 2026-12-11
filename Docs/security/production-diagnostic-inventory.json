@@ -3312,8 +3312,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 2,
-      "diagnostic_digest": "a6efbb623aa66bc60789",
+      "call_count": 3,
+      "diagnostic_digest": "d860f8f911d097170c6d",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Console_Modules/message_delete.py",
       "reason": "remaining Chatbook production diagnostic owner"
