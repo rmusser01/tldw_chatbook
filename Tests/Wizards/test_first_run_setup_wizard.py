@@ -11746,7 +11746,6 @@ class TestCommandPaletteReentry:
         # instead of routing to the Console (the boot wizard's cancel now
         # lands there).
         assert callable(callback)
-        probe = MagicMock()
         screen.app._handle_first_run_wizard_result.reset_mock()
         callback(None)
         screen.app._handle_first_run_wizard_result.assert_called_once_with(
@@ -12645,7 +12644,6 @@ class TestComposeCrashPolicy:
         self, monkeypatch
     ):
         from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
-            RagStep,
             SetupWizardContainer,
             SummaryStep,
         )
@@ -13237,7 +13235,6 @@ class TestComposeCrashPolicy:
         must be fully drained before anything is yielded to Textual: either
         ALL of its widgets show up, or NONE do (notice only)."""
         from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
-            RagStep,
             SetupWizardContainer,
         )
         from tldw_chatbook.UI.Wizards.first_run_setup_state import STEP_RAG, TRACK_FULL
@@ -13400,7 +13397,6 @@ async def test_nav_text_total_is_stable_when_a_key_is_entered():
 async def test_auth_failed_probe_drives_row_gate_tracker_and_provider_notice(
     monkeypatch,
 ) -> None:
-    from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
     import tldw_chatbook.config as config_module
