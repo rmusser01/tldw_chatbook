@@ -2501,3 +2501,36 @@ async def test_section_factory_failure_rolls_back_mode_and_can_retry(
         assert not screen.query("#watchlists-content-pane")
         assert screen._responsive_priority_lease == parked_lease
         assert persisted == []
+
+
+async def test_a_header_refresh_keeps_the_tab_strip_so_a_tab_press_lands():
+    """TASK-45540: a header-only refresh swaps the status marker, not the tabs.
+
+    Data arriving after mount queues a header refresh (for example
+    `_apply_snapshot_to_live_surfaces`). It rebuilt `#wl-centre-status` whole,
+    tab strip included, and `Button.press` posts `Pressed` to the button
+    itself, so a tab press queued just before that rebuild died with the old
+    button and the section never switched (12-07 nightly; 5 of 5 locally with
+    the refresh queued first). The strip only depends on the active section,
+    so a header refresh for the same section must keep it.
+    """
+    app = _build_test_app()
+    watchlist_id = _seed(app)
+    async with _open(app, watchlist_id) as (screen, pilot, host):
+        strip = screen.query_one("#wl-tabs")
+
+        screen._request_surface_refresh(screen._SURFACE_HEADER)
+        await _settle(pilot, host)
+        assert screen.query_one("#wl-tabs") is strip, (
+            "a header refresh for the same section must keep the tab strip"
+        )
+
+        screen._request_surface_refresh(screen._SURFACE_HEADER)
+        screen.query_one("#wl-tab-sources", Button).press()
+        for _ in range(250):
+            if screen.active_section == "sources":
+                break
+            await pilot.pause(0.02)
+        assert screen.active_section == "sources", (
+            "a tab press made beside a header refresh was lost"
+        )

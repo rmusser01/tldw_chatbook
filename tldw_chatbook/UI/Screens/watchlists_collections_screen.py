@@ -2627,26 +2627,55 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             snapshot state.
         """
         section = self.active_section if section is None else section
-        children: list[Widget] = [
+        return Vertical(
             WatchlistsTabStrip(active_section=section, id="wl-tabs"),
-        ]
+            *self._centre_status_markers(section),
+            id="wl-centre-status",
+            classes="watchlists-centre-status",
+        )
+
+    def _centre_status_markers(self, section: str) -> list[Widget]:
+        """The centre header's status widgets, everything below the tab strip."""
         if section == "items" and self._read_recovery_active:
-            children.append(
+            return [
                 Static(
                     "Server-backed Read is unavailable. Switch to Local in Reader.",
                     id="watchlists-read-recovery-status",
                 )
+            ]
+        return list(
+            self._watchlists_status_marker_widgets(
+                self.scoped_source_rows(), section=section
             )
-        else:
-            scoped_rows = self.scoped_source_rows()
-            children.extend(
-                self._watchlists_status_marker_widgets(scoped_rows, section=section)
-            )
-        return Vertical(
-            *children,
-            id="wl-centre-status",
-            classes="watchlists-centre-status",
         )
+
+    async def _refresh_centre_status(self, workbench: WatchlistsWorkbench) -> None:
+        """Header-only refresh that keeps a tab strip already showing this section.
+
+        TASK-45540: only the status markers follow data; the strip depends on
+        the active section alone. Rebuilding it dropped a tab press queued on
+        the old button (`Button.press` posts `Pressed` to the button itself),
+        so a click landing as data arrived never switched the section. Swap
+        the markers only, and rebuild the whole header otherwise.
+
+        Args:
+            workbench: The mounted workbench, resolved once by the drainer.
+        """
+        try:
+            header = workbench.query_one("#wl-centre-status")
+            strip = header.query_one("#wl-tabs", WatchlistsTabStrip)
+        except NoMatches:
+            await workbench.refresh_header_content()
+            return
+        if strip.active_section != self.active_section:
+            await workbench.refresh_header_content()
+            return
+        await header.remove_children(
+            [child for child in header.children if child is not strip]
+        )
+        markers = self._centre_status_markers(self.active_section)
+        if markers:
+            await header.mount_all(markers)
 
     def _build_detail_pane(self, section: str | None = None) -> Vertical:
         """Build the ITEMS-region content: the active-section-routed pane.
@@ -4933,7 +4962,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     )
                 if self._SURFACE_HEADER in surfaces:
                     await self._rebuild_surface(
-                        workbench.refresh_header_content(),
+                        self._refresh_centre_status(workbench),
                         "the centre header",
                     )
                 if self._SURFACE_READER in surfaces:
