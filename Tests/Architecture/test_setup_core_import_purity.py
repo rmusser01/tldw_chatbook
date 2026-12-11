@@ -54,6 +54,8 @@ if not after_import:
 
     owner.read_setup_draft(DEFAULT_CONFIG_FROM_TOML)
     owner.has_usable_chat_provider(DEFAULT_CONFIG_FROM_TOML, {})
+    # The Summary's keyless question calls Console readiness itself.
+    owner.has_usable_chat_provider(DEFAULT_CONFIG_FROM_TOML, {}, provider="llama_cpp")
     after_calls = textual_modules()
 print("PROBE:" + json.dumps({
     "owner": owner_name,

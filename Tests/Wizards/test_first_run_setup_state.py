@@ -1815,12 +1815,14 @@ class TestSummaryRows:
         }
         assert rows["Provider"].ok is False
 
-    def test_provider_row_endpoint_ignored_without_wizard_involvement(self):
-        """The template's endpoint sitting in api_settings, matching
-        chat_defaults.provider, does NOT count on its own. TASK-34100.20: setup
-        provenance (or a value the user changed) is the "the user did this"
-        signal now, not the wizard's started flag, so the fixture holds the
-        template's own address."""
+    def test_provider_row_gives_readiness_verdict_for_a_keyless_default(self):
+        """TASK-34100.20 code review item 1b: for a keyless chat_defaults
+        provider the row is Console readiness's own verdict, which counts the
+        template's own address (Console would chat there). Dev's row ticked
+        it too once setup had started; the boot offer still never counts it
+        (test_setup_usable_chat_provider.py pins that)."""
+        from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
+
         cfg = {
             "api_settings": {"llama_cpp": {"api_url": "http://localhost:8080"}},
             "chat_defaults": {"provider": "llama_cpp", "model": ""},
@@ -1830,7 +1832,8 @@ class TestSummaryRows:
             row.label: row
             for row in build_summary_rows(cfg, {}, rag_deps_installed=False)
         }
-        assert rows["Provider"].ok is False
+        assert get_provider_readiness("llama_cpp", cfg, environ={}).ready is True
+        assert rows["Provider"].ok is True
 
     def test_provider_row_endpoint_for_a_different_provider_does_not_leak(self):
         """Cross-provider contamination guard: the shipped template ships
