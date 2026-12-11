@@ -109,6 +109,8 @@ def service(monkeypatch: pytest.MonkeyPatch) -> _Service:
         return fake
 
     monkeypatch.setattr(pane_module, "get_tts_service", get_service)
+    # No profile config here: the engine switch reads its default (ONNX).
+    monkeypatch.setattr(pane_module, "get_cli_setting", lambda section, key, default: default)
     monkeypatch.setattr(
         pane_module,
         "speech_local_dependency_availability",
@@ -441,6 +443,8 @@ async def test_preview_probes_the_kokoro_install_itself(store_file, service, mon
     from tldw_chatbook.UI.Lab_Modules import lab_speech_status
     from tldw_chatbook.Utils import optional_deps
 
+    # The `service` fixture stubs this helper for every other test; put the real
+    # one back so `_speech_dependency_installed` (patched below) is the probe driven.
     monkeypatch.setattr(
         pane_module,
         "speech_local_dependency_availability",
@@ -455,6 +459,48 @@ async def test_preview_probes_the_kokoro_install_itself(store_file, service, mon
         preview = app.query_one("#voice-mixer-preview", Button)
         await _until(pilot, lambda: not preview.disabled)
         assert preview.tooltip == "Speak the sample line with this mix"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("use_onnx", "installed", "ready"),
+    [
+        (True, "kokoro_onnx", True),
+        (True, "kokoro", False),
+        (False, "kokoro", True),
+        (False, "kokoro_onnx", False),
+    ],
+)
+async def test_preview_needs_the_runtime_the_engine_switch_selects(
+    store_file, service, monkeypatch, use_onnx, installed, ready
+) -> None:
+    """ONNX needs ``kokoro_onnx``; PyTorch needs the ``kokoro`` package."""
+    from tldw_chatbook.UI.Lab_Modules import lab_speech_status
+
+    reads: list[tuple] = []
+
+    def setting(*args):
+        reads.append(args)
+        return use_onnx
+
+    monkeypatch.setattr(pane_module, "get_cli_setting", setting)
+    monkeypatch.setattr(
+        pane_module,
+        "speech_local_dependency_availability",
+        lab_speech_status.speech_local_dependency_availability,
+    )
+    monkeypatch.setattr(lab_speech_status, "_speech_dependency_installed", lambda name: name == installed)
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        preview = app.query_one("#voice-mixer-preview", Button)
+        if ready:
+            await _until(pilot, lambda: not preview.disabled)
+        else:
+            await pilot.pause()
+            assert preview.disabled
+            assert "tldw_chatbook[local_tts]" in Content.from_markup(preview.tooltip).plain
+    # The switch the engine reads: [app_tts] KOKORO_USE_ONNX, ONNX by default.
+    assert reads == [("app_tts", "KOKORO_USE_ONNX", True)]
 
 
 @pytest.mark.asyncio

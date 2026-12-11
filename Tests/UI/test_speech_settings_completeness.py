@@ -98,6 +98,7 @@ async def test_voice_mixer_pane_mounts_every_mixer_operation(
         lambda: tmp_path / "kokoro_voice_blends.json",
     )
     # No readiness worker: this checks the controls, not the TTS service.
+    monkeypatch.setattr(voice_mixer_pane, "get_cli_setting", lambda section, key, default: default)
     monkeypatch.setattr(
         voice_mixer_pane,
         "speech_local_dependency_availability",

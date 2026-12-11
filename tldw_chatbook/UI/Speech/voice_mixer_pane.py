@@ -29,6 +29,7 @@ from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Button, Input, Select, Static
 
+from tldw_chatbook.config import get_cli_setting
 from tldw_chatbook.TTS import get_tts_service
 from tldw_chatbook.TTS.kokoro_voice_mix import (
     KOKORO_MIX_VOICES,
@@ -218,7 +219,9 @@ class VoiceMixerPane(Vertical):
 
     async def on_mount(self) -> None:
         self._reload_store()
-        if speech_local_dependency_availability(refresh=True).kokoro:
+        # The engine's own switch picks the runtime Preview needs: ONNX or PyTorch.
+        use_onnx = bool(get_cli_setting("app_tts", "KOKORO_USE_ONNX", True))
+        if speech_local_dependency_availability(refresh=True, kokoro_use_onnx=use_onnx).kokoro:
             self.run_worker(
                 self._check_readiness(),
                 group="voice-mixer-readiness",
