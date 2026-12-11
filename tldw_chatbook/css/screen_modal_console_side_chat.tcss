@@ -1,10 +1,10 @@
 /* ========================================
  * GENERATED FILE - DO NOT EDIT DIRECTLY
  * ========================================
- * console_side_chat-owned rules split out of features/_console.tcss
+ * console_side_chat-owned rules split out of features/_console_side_chat.tcss
  * by build_css.py (TASK-25812/TASK-24459). Loaded via the owning screen's
  * CSS_PATH, so these bytes are parsed on first visit instead of before
- * first paint. Edit features/_console.tcss and re-run build_css.py.
+ * first paint. Edit features/_console_side_chat.tcss and re-run build_css.py.
  * ======================================== */
 
 $ds-surface-panel: $panel;
@@ -308,7 +308,6 @@ $ds-approval-compact-body-height: 6;
 
 
 .tldw-agentic-split-preamble-end { }
-
 
 /* TASK-38932 / ADR-097: Side Chat loads this split when the modal opens. */
 .console-side-chat-screen {

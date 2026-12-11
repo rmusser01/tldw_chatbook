@@ -34,6 +34,7 @@ from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.Chat import console_first_send_modules as warm
 from tldw_chatbook.MCP import server
 from tldw_chatbook.UI.Console_Modules import transcript
+from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.Utils import ui_responsiveness as policy
 
 owner, measured, original = sys.argv[1:]
@@ -130,7 +131,7 @@ async def main():
         assert await asyncio.to_thread(entered.wait, 15), 'actual import not entered'
         if owner == 'navigation':
             app._handle_screen_navigation_locked = foreground
-            message = SimpleNamespace(target_ownership_committed=False, report_completion=lambda value: None)
+            message = NavigateToScreen('library')
             task = asyncio.create_task(app._run_admitted_screen_navigation(message))
         else:
             intent = SimpleNamespace(turn_id='early', session_id='unselected')
