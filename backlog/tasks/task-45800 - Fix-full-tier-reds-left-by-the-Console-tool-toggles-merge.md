@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-10T18:56:00Z'
-updated_date: '2026-12-11T01:06:06Z'
+updated_date: '2026-12-11T06:39:28Z'
 labels:
   - ci
   - dev-red
@@ -126,4 +126,6 @@ Replayed all seven original commits on dev ad87944714 without changing their pat
 Independent review identified that the active filter can retain settled rows during the resume-triggered browse reload. The focus fixture now waits for the Notes tree and Trash workers and the actual canvas repaint before selecting the row. The exact focus regression passed again.
 
 The broader Linux run reproduced SQLite locking in the test fixture itself: 131 cases passed, but the stop-during-retry case attempted its first note insert while Console mount work was still active. The shared Console fixture now seeds every case’s ordered saved result in the fresh file-backed DB before ConsoleHarness construction, under the fixture’s database cleanup. The focused Linux replay passed all 17 Library retry cases, including both the previously failing trace-refusal case and the reproduced lock case. Independent review checked all five callers and the retained assertions.
+
+Review follow-up on the later dev base: verify focus after the Notes canvas settles, and wait for the existing checked control-bar refresh before asserting the staged-source chip in a temporary chat. Both tests retain their focus, staged evidence, send and transcript assertions.
 <!-- SECTION:NOTES:END -->

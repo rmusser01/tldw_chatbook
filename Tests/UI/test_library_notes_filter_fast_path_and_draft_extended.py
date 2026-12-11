@@ -487,11 +487,6 @@ async def test_a_pane_key_during_a_pending_down_keeps_the_users_focus(
         await pilot.pause(0.3)
         host.pop_screen()
         await _wait(pilot, lambda: host.screen is screen, "the return from the dialog")
-        await pilot.pause(0.5)
-        focused = screen.focused
-        assert focused is None or not focused.has_class("library-notes-row"), (
-            _focused_id(screen)
-        )
 
         # R2-3: with a note open, F6 to its Save -- a control with a portable
         # role -- and after the landing focus is on that same control. The
@@ -517,6 +512,10 @@ async def test_a_pane_key_during_a_pending_down_keeps_the_users_focus(
             and (row := _row_titled(screen, THESIS)) is not None
             and row.is_attached,
             "the tree to repaint the Thesis row after the dialog",
+        )
+        focused = screen.focused
+        assert focused is None or not focused.has_class("library-notes-row"), (
+            _focused_id(screen)
         )
         _row_titled(screen, THESIS).press()
         await _armed_editor(screen, pilot, seeded.thesis_id)

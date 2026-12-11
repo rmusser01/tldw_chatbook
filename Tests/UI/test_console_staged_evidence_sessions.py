@@ -383,6 +383,7 @@ async def test_a_temporary_chats_send_shows_its_staged_sources_on_its_reply(
 
         launch = _launch(2)
         console._retrieval._stage_console_library_rag_launch(launch)
+        await _sync_console_control_bar_now(console)
         await _settle(pilot)
         _assert_staged(console, 2)
 
