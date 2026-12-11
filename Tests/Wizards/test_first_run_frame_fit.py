@@ -1106,6 +1106,7 @@ async def test_tall_tier_double_click_picks_the_provider_clicked(size, provider)
     and 200x50 a keyed provider's double-click misfires on dev too, and
     still does here (9 of these 14 at each): the picked section's key field
     starts below the fold there, so revealing it has to scroll the step.
+    That is filed as TASK-34100.12.5.
     """
     async with _opened(
         wizard_state.TRACK_QUICK, size, wizard_state.STEP_PROVIDER
