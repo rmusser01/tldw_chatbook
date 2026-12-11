@@ -1152,11 +1152,11 @@ async def test_tall_tier_double_click_picks_the_provider_clicked(size, provider)
     field's reveal scrolled the step while Provider still had the 50-row
     cap's step budget, and the scroll stayed after the panel grew (9 of 14
     at 200x60, BytePlus at 260x70). Provider now has its full ceiling from
-    the start. The clicks are 0.15 s apart, as a person's are. At 200x55
-    and 200x50 a keyed provider's double-click misfires on dev too, and
-    still does here (9 of these 14 at each): the picked section's key field
-    starts below the fold there, so revealing it has to scroll the step.
-    That is filed as TASK-34100.12.5.
+    the start. The clicks are 0.15 s apart, as a person's are. At 50-54
+    rows (50-56 at 100 columns) a keyed provider's double-click misfires on
+    dev too, and still does here (8 or 9 of these 14 at 200 columns, 7 to 9
+    at 100): the picked section's key field starts below the fold there, so
+    revealing it has to scroll the step. That is filed as TASK-34100.12.5.
     """
     async with _opened(
         wizard_state.TRACK_QUICK, size, wizard_state.STEP_PROVIDER

@@ -341,8 +341,9 @@ Setup fits the terminal it runs in:
   such as a local server's, a shorter one leaves blank rows below it rather
   than pulling anything up, and its scroll bar can stay. Picking a provider
   does not move the list under the pointer, with three exceptions, each
-  tracked for a fix: below about 57 rows, a pick can scroll the step up a
-  few rows to show the provider's key field (TASK-34100.12.5); picking a
+  tracked for a fix: below 55 rows (57 at 100 columns), a pick can scroll
+  the step up a few rows to show the provider's key field
+  (TASK-34100.12.5); picking a
   local server that setup found running adds a "✓ Using the … server found
   at …" line above the list, and below about 125 rows the list moves down by
   that line's rows, and back when another provider is picked, where taller
