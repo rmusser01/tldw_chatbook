@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import sys
 import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
@@ -72,6 +73,9 @@ DELETE_CONFIRMATION = (
     "Some screens may switch to another voice the next time they open."
 )
 KOKORO_NOT_INSTALLED = "Local Kokoro isn't installed (tldw_chatbook[local_tts])"
+KOKORO_PYTORCH_UNSUPPORTED = "Kokoro PyTorch doesn't run on Python 3.13+; select ONNX instead"
+# local_tts installs `kokoro`, the PyTorch runtime, only below Python 3.13 (pyproject.toml).
+_LOCAL_TTS_INSTALLS_KOKORO_PYTORCH = sys.version_info < (3, 13)
 SERVICE_UNAVAILABLE = "The TTS service is unavailable"
 _BAR_CELLS = 10
 
@@ -219,17 +223,23 @@ class VoiceMixerPane(Vertical):
 
     async def on_mount(self) -> None:
         self._reload_store()
-        # The engine's own switch picks the runtime Preview needs: ONNX or PyTorch.
+        # The engine's own switch picks the runtime Preview needs. With ONNX on, the
+        # engine falls back to PyTorch when kokoro_onnx is missing; never the reverse.
         use_onnx = bool(get_cli_setting("app_tts", "KOKORO_USE_ONNX", True))
-        if speech_local_dependency_availability(refresh=True, kokoro_use_onnx=use_onnx).kokoro:
+        installed = speech_local_dependency_availability(refresh=True, kokoro_use_onnx=use_onnx).kokoro or (
+            use_onnx and speech_local_dependency_availability(refresh=True, kokoro_use_onnx=False).kokoro
+        )
+        if installed:
             self.run_worker(
                 self._check_readiness(),
                 group="voice-mixer-readiness",
                 exclusive=True,
                 exit_on_error=False,
             )
-        else:
+        elif use_onnx or _LOCAL_TTS_INSTALLS_KOKORO_PYTORCH:
             self._block_preview(KOKORO_NOT_INSTALLED)
+        else:
+            self._block_preview(KOKORO_PYTORCH_UNSUPPORTED)
         await self._render_draft()
 
     def on_unmount(self) -> None:
