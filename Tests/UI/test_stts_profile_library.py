@@ -42,6 +42,10 @@ from tldw_chatbook.TTS import (
     TTSVoiceBundleImportResult,
     TTSVoiceBundleReview,
 )
+from tldw_chatbook.TTS import kokoro_voice_mix_store
+from tldw_chatbook.TTS.kokoro_voice_mix import MixTerm
+from tldw_chatbook.TTS.kokoro_voice_mix_store import MixStore, SavedMix
+from tldw_chatbook.TTS.legacy_catalogs import KOKORO_VOICES
 from tldw_chatbook.TTS.profile_service import TTSProfileDependencyProjection
 from tldw_chatbook.TTS.profile_portability import (
     PortableTTSProfile,
@@ -73,13 +77,21 @@ from tldw_chatbook.UI.STTS_Window import (
 pytestmark = pytest.mark.bootstrap_profile
 
 
-def test_audiobook_narrator_separator_preserves_voice_and_blend_ids() -> None:
+_DUET_MIX = SavedMix(
+    "0123456789ab",
+    "Duet",
+    (MixTerm("af_bella", 0.6), MixTerm("af_sarah", 0.4)),
+    1.0,
+)
+
+
+def test_audiobook_narrator_separator_preserves_voice_and_mix_ids() -> None:
     class _NarratorSelect:
         id = "narrator-voice-select"
         _options = [
             ("Bella (US Female)", "af_bella"),
-            ("──── Voice Blends ────", "_separator"),
-            ("Duet", "blend:duet"),
+            ("──── Voice Mixes ────", "_separator"),
+            ("Duet · mix", _DUET_MIX.voice_id),
         ]
 
         def __init__(self, value: object) -> None:
@@ -100,12 +112,12 @@ def test_audiobook_narrator_separator_preserves_voice_and_blend_ids() -> None:
     assert narrator.value == "af_bella"
     assert narrator.value != "Bella (US Female)"
 
-    narrator.value = "blend:duet"
+    narrator.value = _DUET_MIX.voice_id
     AudioBookGenerationWidget.on_audiobook_selects_changed(
         widget,
-        SimpleNamespace(select=narrator, value="blend:duet"),
+        SimpleNamespace(select=narrator, value=_DUET_MIX.voice_id),
     )
-    assert narrator.value == "blend:duet"
+    assert narrator.value == _DUET_MIX.voice_id
 
     fresh_widget = AudioBookGenerationWidget()
     fresh_narrator = _NarratorSelect("_separator")
@@ -1158,10 +1170,9 @@ async def test_voice_profiles_view_mounts_focused_library_without_hiding_other_v
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_audiobook_kokoro_blend_group_is_not_a_keyboard_select_option(
+async def test_audiobook_kokoro_mix_is_a_keyboard_select_option(
     request,
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
 ) -> None:
     class _OptionalAudioBookWidget(Widget):
         pass
@@ -1180,12 +1191,11 @@ async def test_audiobook_kokoro_blend_group_is_not_a_keyboard_select_option(
         "tldw_chatbook.Widgets.TTS.character_voice_widget",
         SimpleNamespace(CharacterVoiceWidget=_OptionalAudioBookWidget),
     )
-    blend_file = tmp_path / "voice-blends.json"
-    blend_file.write_text(
-        json.dumps({"duet": {"description": "Two voices"}}),
-        encoding="utf-8",
+    monkeypatch.setattr(
+        kokoro_voice_mix_store,
+        "load_mix_store",
+        lambda path=None: MixStore((_DUET_MIX,)),
     )
-    monkeypatch.setattr(stts_window_module, "kokoro_ui_blend_file", lambda: blend_file)
     app = _AudioBookHost()
 
     async with app.run_test(size=(120, 48)) as pilot:
@@ -1232,25 +1242,20 @@ async def test_audiobook_kokoro_blend_group_is_not_a_keyboard_select_option(
         narrator = app.query_one("#narrator-voice-select", Select)
         option_values = tuple(value for _label, value in narrator._options)
         assert "_separator" not in option_values
-        assert "blend:duet" in option_values
-        grouping = app.query_one("#audiobook-voice-blends-label", Static)
-        assert grouping.display
-        assert str(grouping.render()) == "Voice Blends"
+        assert set(KOKORO_VOICES) <= set(option_values)
+        assert option_values[-1] == _DUET_MIX.voice_id
+        assert not app.query("#audiobook-voice-blends-label")
 
         narrator.focus()
         await pilot.press("enter")
         await pilot.press("end")
         await pilot.press("enter")
         await pilot.pause()
-        assert narrator.value == "blend:duet"
-        assert narrator.value != "_separator"
+        assert narrator.value == _DUET_MIX.voice_id
 
 
 @pytest.mark.asyncio
-async def test_legacy_default_voice_select_has_no_keyboard_separator(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
+async def test_legacy_default_voice_select_has_no_keyboard_separator() -> None:
     class _DefaultVoiceWidget(SpeechSettingsMixin, Widget):
         def __init__(self) -> None:
             super().__init__()
@@ -1267,15 +1272,6 @@ async def test_legacy_default_voice_select_has_no_keyboard_separator(
         def compose(self) -> ComposeResult:
             yield _DefaultVoiceWidget()
 
-    blend_file = tmp_path / "voice-blends.json"
-    blend_file.write_text(
-        json.dumps({"duet": {"description": "Two voices"}}),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(
-        "tldw_chatbook.UI.Speech.speech_settings_mixin.kokoro_ui_blend_file",
-        lambda: blend_file,
-    )
     app = _DefaultVoiceHost()
 
     async with app.run_test() as pilot:
@@ -1284,13 +1280,13 @@ async def test_legacy_default_voice_select_has_no_keyboard_separator(
         voice = app.query_one("#default-voice-select", Select)
         option_values = tuple(value for _label, value in voice._options)
         assert "_separator" not in option_values
-        assert "blend:duet" in option_values
+        assert option_values[-1] == KOKORO_VOICES[-1]
 
         voice.focus()
         await pilot.press("enter")
         await pilot.press("end")
         await pilot.press("enter")
-        assert voice.value == "blend:duet"
+        assert voice.value == KOKORO_VOICES[-1]
 
 
 @pytest.mark.asyncio

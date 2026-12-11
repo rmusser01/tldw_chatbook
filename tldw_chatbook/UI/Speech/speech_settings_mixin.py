@@ -37,6 +37,7 @@ from tldw_chatbook.Event_Handlers.STTS_Events.stts_events import (
 )
 from tldw_chatbook.TTS import TTSPreferencesSnapshot, get_tts_service
 from tldw_chatbook.TTS.audio_cpp_config import AudioCppConfig
+from tldw_chatbook.TTS.kokoro_voice_mix import is_recipe
 from tldw_chatbook.TTS.legacy_catalogs import LEGACY_DEFAULT_VOICES, LEGACY_VOICE_OPTIONS
 from tldw_chatbook.TTS.voice_blend_paths import (
     kokoro_ui_blend_file,
@@ -67,12 +68,20 @@ LAB_STUDIO_COMPATIBILITY_SETTING_KEYS = frozenset(
 """Request-scoped legacy keys allowed across the Lab save boundary."""
 
 
+def is_kokoro_mix_voice(voice_id: str) -> bool:
+    """True for a ``mix:``/``blend:`` voice or a recipe, which only Kokoro can speak."""
+    return voice_id.lower().startswith(("mix:", "blend:")) or is_recipe(voice_id)
+
+
 def normalize_provider_voice_selection(
     provider_id: object,
     selected_voice_id: object,
     available_voice_ids: tuple[str, ...],
 ) -> str | None:
-    """Return a voice selection that is valid for the active provider."""
+    """Return a voice selection that is valid for the active provider.
+
+    Kokoro mix IDs (and old ``blend:`` aliases) and recipes are Kokoro-only.
+    """
 
     if type(provider_id) is not str:
         return None
@@ -82,7 +91,7 @@ def normalize_provider_voice_selection(
         if type(voice_id) is str
         and voice_id
         and not voice_id.startswith("_separator")
-        and (provider_id == "kokoro" or not voice_id.startswith("blend:"))
+        and (provider_id == "kokoro" or not is_kokoro_mix_voice(voice_id))
     )
     if type(selected_voice_id) is str and selected_voice_id in allowed:
         return selected_voice_id
@@ -526,28 +535,6 @@ class SpeechSettingsMixin:
         elif provider == "kokoro":
             logger.info(f"Setting up Kokoro voices for provider: {provider}")
             voice_options = list(LEGACY_VOICE_OPTIONS["kokoro"])
-
-            # Add saved voice blends
-            blend_file = kokoro_ui_blend_file()
-            if blend_file.exists():
-                try:
-                    import json
-
-                    with open(blend_file, "r") as f:
-                        blends = json.load(f)
-                        if blends:
-                            for blend_name, blend_data in blends.items():
-                                display_name = f"🎭 {blend_name}"
-                                if blend_data.get("description"):
-                                    display_name += (
-                                        f" - {blend_data['description'][:30]}"
-                                    )
-                                voice_options.append(
-                                    (display_name, f"blend:{blend_name}")
-                                )
-                except Exception as e:
-                    logger.error(f"Failed to load voice blends: {e}")
-
             voice_select.set_options(voice_options)
 
             # Keep rejecting obsolete separator values from persisted settings.
