@@ -152,9 +152,8 @@ current sources. Previewing must not open providers, read secrets or perform net
 I/O. Dispatch remains the authoritative selected tool count and budget check. This
 trades exact early source freshness for a cheap, non-owning preview.
 
-Full mode still tries ordinary discovery, compact discovery, then plain chat. A
-runtime-free direct light tier remains deferred in TASK-34100.5.3.1: enabling full
-mode can therefore yield fewer directly offered tools on a small window. Historical
+Full mode's fallback order is set by the 2026-12-11 amendment below ("the light set
+is full mode's last rung"), which replaces the deferral recorded here. Historical
 no-tools/inbox-only traces predate compact discovery and are not current guarantees.
 No new runtime authority or capacity limit is introduced by these repairs.
 
@@ -168,3 +167,79 @@ This ephemeral display metadata neither changes prepared totals nor persists a n
 format. Unknown current estimates remain unknown; the last-request breakdown remains
 historical. Changed sources or tool selection may make remembered overhead stale
 until another preflight, so dispatch accounting remains authoritative.
+
+## 2026-12-11 amendment: the light set is full mode's last rung (TASK-34100.5.3.1)
+
+Owner ruling, 2026-11-28 (recorded in TASK-34100.5.3.1's notes). With Full agent
+tools on, an ordinary Console send plans its first request in this order:
+
+1. ordinary direct disclosure, or deferred discovery (`find_tools`/`load_tools`)
+   when the direct set does not fit;
+2. ADR-253's compact discovery;
+3. **the light set**: plain chat's safe set (`LIGHT_SURFACE_TOOL_NAMES`: date and
+   time, calculator, ask-user) intersected, in order, with the send's allowed tools;
+4. plain chat, with no tools.
+
+ADR-253's ordering above the rung is unchanged. The rung is admitted all or nothing
+by the test light mode's direct set already uses: its schemas within 10% of the
+planning window, and the whole request within the window less the reply reserve.
+It never carries a subset.
+
+**Runtime-free.** The rung is planned and sent with the light direct prompt (the
+session prompt, or the neutral one-liner, plus the "answer directly" line), never
+the agent operating prompt or the run-log section. It carries no runtime schemas:
+no `spawn_subagent`, fleet tools, skill tools, chat fork or new chat, run-log tools,
+`find_tools`/`load_tools` or progress reader. It carries no agent definitions and a
+fleet size of one, and its workspace note is built for its own tools. Dispatch
+matches the disclosure: the run gets `max_subagents` 0; no fork/new-chat,
+skill-install, skill-script, managed-promotion or worktree closure; and no new fleet
+coordinator or progress inbox. Children an existing fleet already has keep running.
+
+**Frozen like a compact plan.** The rung keeps its input-token ceiling (the planning
+window less the reply reserve) for the whole run, so no late progress schema or
+instruction is added after planning (ADR-253).
+
+**Overrides and scope.** The rung is drawn from the send's allowed tools after
+ADR-375 session overrides and goal scope have narrowed them. A light tool disabled
+for the session, or whose own gate is off (`ask_user`), is not carried.
+
+**Which sends.** Ordinary full-surface sends only. A `$skill` turn, a goal iteration,
+a review-bound run and a workflow child keep ADR-253's fallback to plain chat. Light
+mode keeps its own ladder (the 2026-10-31 amendment and its safe-set rule). The
+context meter and the request preview re-plan with the same inputs, so they count
+the rung's tools and never add the progress reader to it.
+
+**When it fires.** Measured on 2026-12-11 on dev 647f3e6484 with
+`catalog_schema_tokens`, the planner's own measure (fenced: the Qwen2.5-0.5B GGUF id
+on llama.cpp; native: gpt-4 on OpenAI). `find_tools` lists the deferred catalog in
+its description, capped at 700 characters, so compact discovery has a range:
+
+| Request part | Fenced | Native |
+|---|---|---|
+| Light set with ask_user | 780 | 483 |
+| Light set without ask_user | 271 | 131 |
+| Compact: find_tools (empty to capped listing) + load_tools + read_agent_messages | 338 to 617 | 181 to 460 |
+| Compact without the progress reader, empty listing | 264 | 119 |
+| Light "answer directly" line | 14 | 14 |
+| Compact discovery line, plus the progress instructions | 26, plus 51 | 26, plus 51 |
+
+- With ask_user off (`[tools] ask_user_enabled = false`, the local-tools master
+  switch off, or ask_user disabled for the session), the light set and its line
+  (285 fenced, 145 native) are no larger than the smallest compact request and
+  smaller than any compact request that carries the progress reader. This is the
+  band the rung exists for: there, turning Full agent tools on used to leave fewer
+  tools than light mode.
+- With ask_user on and fenced tools, the light set (794 with its line) is larger
+  than compact discovery at any listing (at most 694): wherever compact fails, the
+  rung fails too, and the send stays tool-less, as light mode would send it.
+- With ask_user on and native tools, a listing near the 700-character cap makes
+  compact (up to 537 with its lines) larger than the light set (497), so the rung
+  can fire in that band of at most about 40 tokens.
+
+These are measurements of today's schemas; re-measure after a schema change
+(lessons-live-verification.md, "Re-run size-sensitive live checks after a rebase").
+
+**Rejected alternatives.** Offering the light set before compact discovery would
+trade catalog reachability for three tools, against ADR-253. Building the rung with
+the full-mode runtime flags would disclose sub-agents, skills, chat forks and
+run-log tools that the rung's budget never counted.

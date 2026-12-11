@@ -13,6 +13,8 @@ After full direct/deferred disclosure fails its whole-request budget, try a comp
 
 The runtime must not add progress schemas or their instructions to a frozen plain plan. Compact plans reserve progress schemas when available and never add late progress schemas or instructions after planning; ordinary plans retain existing late progress support.
 
+2026-12-11 (TASK-34100.5.3.1): in full mode, "keep the existing plain fallback" now means the light-set rung, then plain chat; see ADR-104's 2026-12-11 amendment.
+
 ## Alternatives
 
 Raising the unverified 4096-token limit would recreate real small-server overflow. Automatically executing guessed catalog tools would bypass disclosure. Keeping the all-or-nothing fallback unnecessarily removes usable discovery. Changing the model or requiring a larger server is not necessary when the compact request fits.
