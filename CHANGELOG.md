@@ -52,11 +52,10 @@ and this project adheres to Some kind of Versioning
   traced as its own call on the saved turn. To skip that extra request, turn
   Streaming off for that model ("Save as model default" in Chat settings) or
   provider (`[console.provider_defaults.<provider>] streaming = false`). A
-  cloud provider is never retried this way; when one refuses a streamed
-  request before any text, the failure now says how to turn Streaming off. OpenAI
-  is the exception for now: its refused streamed request is still sent up
-  to three times and fails as a general provider error (HTTP 502) without
-  OpenAI's message or that advice.
+  cloud provider, OpenAI included, is never retried this way; when one
+  refuses a streamed request before any text, the request is sent once and
+  the failure shows the provider's status and its own message where it sent
+  one, and says how to turn Streaming off.
 - Hosted provider presets (Together, Fireworks, Databricks and the other
   engine presets) now choose their API key the way the readiness check does.
   When the configuration records no key source (for example, a key written
