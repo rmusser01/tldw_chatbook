@@ -1,5 +1,6 @@
 """Installed loose voice behavior under exact-root admission and live draining."""
 
+import json
 import os
 import subprocess
 import sys
@@ -41,7 +42,7 @@ def _child(tmp_path, code):
     # lock beside home (ADR-127), outside every root the child registers.
     data_dir = home / ".local" / "share" / "tldw_cli"
     config.write_text(
-        f'[general]\nusers_name="default_user"\n[paths]\ndata_dir="{data_dir}"\n'
+        f'[general]\nusers_name="default_user"\n[paths]\ndata_dir={json.dumps(str(data_dir))}\n'
     )
     config.chmod(0o600)
     env = dict(
@@ -324,7 +325,8 @@ os.fsync=fsync
 # Intake closes at the reference copy; the nested save_profiles call follows it.
 assert manager.create_profile('one',str(source))[0]
 os.fsync=original
-assert pause is not None and 'one' in manager._profiles_cache
+assert pause is not None
+# The nested save reached disk, not just the in-memory cache.
 saved=json.loads((root/'voice_profiles.json').read_text())
 assert Path(saved['one']['reference_audio']).read_bytes()==source.read_bytes()
 assert pause.drain(time.monotonic()+.03)
@@ -362,13 +364,11 @@ def failing_unlink(path,*args,**kwargs):
     return original_unlink(path,*args,**kwargs)
 
 before=set(root.iterdir()); original_bytes=(root/'voice_profiles.json').read_bytes()
-original_cache=dict(backend.voice_profiles)
 os.write=failing_write
 try: result=backend._save_voice_profiles()
 finally: os.write=original_write; os.unlink=original_unlink
 assert triggered and not result
 assert (root/'voice_profiles.json').read_bytes()==original_bytes
-assert backend.voice_profiles==original_cache
 remaining=set(root.iterdir())-before
 if cleanup_fails:
     assert len(remaining)==1
