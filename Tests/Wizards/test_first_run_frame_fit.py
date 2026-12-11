@@ -942,6 +942,47 @@ async def test_the_step_change_reveal_outlasts_a_slow_tracker_recompose(monkeypa
         _assert_focus_visible(wizard, "80x14 Model after a 0.7 s tracker batch")
 
 
+@pytest.mark.asyncio
+async def test_focus_away_and_back_before_the_layout_reveals_once(monkeypatch):
+    """Re-review 2, item 3 (M3): one reveal per control, the latest one.
+
+    Textual's ``Signal.subscribe`` appends, so when focus left the Model
+    custom field and came back while its reveal was still waiting for the
+    new step's layout, both waiting reveals fired in one frame; the second
+    read regions the first one's scroll had made stale and scrolled one row
+    too far (80x14 Model ended at 2 instead of 1). Focus moves away and back
+    at the exact moment the first reveal starts waiting; only the latest
+    reveal may act.
+    """
+    from tldw_chatbook.UI.Wizards import first_run_frame_tier as tier
+
+    original = tier._after_next_layout
+    moved: list[str] = []
+
+    def away_and_back(screen, widget, callback):
+        original(screen, widget, callback)
+        if widget.id == "setup-model-custom" and not moved:
+            moved.append(widget.id)
+            screen.query_one("#wizard-cancel", Button).focus()
+            widget.focus()
+
+    monkeypatch.setattr(tier, "_after_next_layout", away_and_back)
+    async with _opened(wizard_state.TRACK_QUICK, (80, 14)) as (pilot, wizard):
+        await _show(pilot, wizard, wizard_state.STEP_PROVIDER)
+        await _show(pilot, wizard, wizard_state.STEP_MODEL)
+        await _settle(pilot, rounds=20)
+        assert moved, "precondition: the custom field's reveal waited for the layout"
+        _container, step = current_step(wizard)
+        custom = wizard.query_one("#setup-model-custom", Input)
+        assert wizard.app.focused is custom
+        _assert_focus_visible(wizard, "80x14 Model after focus away and back")
+        bottom = max(member.region.bottom for member in control_group(custom))
+        assert bottom == step.scrollable_content_region.bottom, (
+            f"scrolled to {step.scroll_y}: the field's group ends on row {bottom}, "
+            f"the step on {step.scrollable_content_region.bottom}"
+        )
+
+
 # -- AC#3: one bottom row --------------------------------------------------
 
 
