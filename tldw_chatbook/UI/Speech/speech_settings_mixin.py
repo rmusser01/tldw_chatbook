@@ -64,11 +64,17 @@ LAB_STUDIO_COMPATIBILITY_SETTING_KEYS = frozenset(
 
 
 def is_kokoro_mix_voice(voice_id: str) -> bool:
-    """True for a ``mix:``/``blend:`` voice or a recipe, which only Kokoro can speak."""
-    # Call-time import keeps the mix core out of the screen pre-import pass.
-    from tldw_chatbook.TTS.kokoro_voice_mix import is_recipe
+    """True for a ``mix:``/``blend:`` voice or a Kokoro recipe, which only Kokoro can speak.
 
-    return voice_id.lower().startswith(("mix:", "blend:")) or is_recipe(voice_id)
+    A recipe must match Kokoro's full syntax, so another engine's voice such as
+    ``Narrator (calm)`` or ``voice (1).wav`` is not one.
+    """
+    # Call-time import keeps the mix core out of the screen pre-import pass.
+    from tldw_chatbook.TTS.kokoro_voice_mix import RECIPE_SYNTAX_RE, is_recipe
+
+    if voice_id.lower().startswith(("mix:", "blend:")):
+        return True
+    return is_recipe(voice_id) and RECIPE_SYNTAX_RE.fullmatch(voice_id) is not None
 
 
 def normalize_provider_voice_selection(

@@ -4793,6 +4793,6 @@ Tests/UI/test_app_quit_in_flight_modals.py::test_a_save_after_a_conflict_shows_n
 Tests/UI/test_library_notes_cross_device_deletion.py
 # Kokoro voice mixer (spec 2026-12-10, task 6): starter and saved mixes in every
 # live Kokoro picker, stored blend: selections kept as their mix, and typed
-# mix voices Kokoro-only. 15 tests (two private-profile), 72 s serially at
-# load ~74.
+# mix voices Kokoro-only. 25 tests (four private-profile), 27 s serially at
+# load ~31.
 Tests/UI/test_kokoro_mix_pickers.py
