@@ -12116,7 +12116,15 @@ class LibraryScreen(BaseAppScreen):
                 self._library_entry_focus_capture = None
             return False
         if target is not None and not getattr(target, "disabled", False):
-            self.set_focus(target, scroll_visible=False)
+            # TASK-34000.33 round 5 ruling 3: the Import canvas reveals a focused
+            # control, which undid the scroll put back below (the batch-settle reconcile).
+            keeper = next(
+                (a for a in target.ancestors if hasattr(a, "restore_focus_keeping_scroll")), None
+            )
+            if keeper is not None:
+                keeper.restore_focus_keeping_scroll(target)
+            else:
+                self.set_focus(target, scroll_visible=False)
         if identity.scroll_offset is not None and hasattr(owner, "scroll_to"):
             owner.scroll_to(
                 x=identity.scroll_offset[0],
@@ -16394,7 +16402,11 @@ class LibraryScreen(BaseAppScreen):
         ):
             self._invalidate_library_conversation_reader_authority()
             self._library_unavailable_browse_scope = None
+        leaving_import = self._library_selected_row_id == LIBRARY_ROW_INGEST_MEDIA
         self._library_selected_row_id = row_id
+        if leaving_import and row_id != LIBRARY_ROW_INGEST_MEDIA:
+            # TASK-34000.33 round 5 M3: the rail re-read an Import batch held.
+            self._ingest_controller._pay_library_ingest_snapshot_if_owed()
 
     def _ensure_library_conversation_reader_selection(self) -> None:
         return self._conversation_reader_controller._ensure_library_conversation_reader_selection()

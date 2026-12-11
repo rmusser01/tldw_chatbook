@@ -3341,9 +3341,15 @@ with stray left-edge border fragments), and padding 0 1 so the full
     margin: $ds-space-1 $ds-space-0 $ds-space-1 $ds-space-0;
 }
 
-#library-ingest-queue-counts {
+/* TASK-34000.33 (round 5): the status lines above the batch headers stay
+   one line at narrow widths, so they never change height mid-batch and move
+   "Cancel remaining" under the pointer. */
+#library-ingest-queue-counts,
+#library-ingest-index-preparation {
     width: $ds-width-full;
-    height: auto;
+    height: 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
     color: $ds-text-muted;
     margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
 }
@@ -4461,7 +4467,10 @@ LibraryIngestCanvas .library-ingest-batch-header-row Button {
     margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1;
 }
 LibraryIngestCanvas #library-ingest-latest-batch {
-    height: auto;
+    width: $ds-width-full;
+    height: 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
     text-style: bold;
 }
 /* Library Notes panels: the workbench's row wrappers, New note, and lasting sync

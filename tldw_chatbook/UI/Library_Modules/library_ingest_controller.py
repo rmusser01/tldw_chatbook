@@ -1401,12 +1401,11 @@ class LibraryIngestController:
                 else:
                     self._library_ingest_snapshot_owed = False
                     self._refresh_local_source_snapshot()
-        if self._library_ingest_snapshot_owed and not self._library_screen_suspended and (
+        if (
             active_count == 0
             or self._library_selected_row_id != LIBRARY_ROW_INGEST_MEDIA
         ):
-            self._library_ingest_snapshot_owed = False
-            self._refresh_local_source_snapshot()
+            self._pay_library_ingest_snapshot_if_owed()
         attention = self._library_landing_attention_action()
         if attention != self._library_landing_attention_signature:
             self._library_landing_attention_signature = attention
@@ -1415,6 +1414,17 @@ class LibraryIngestController:
                 and not self._library_screen_suspended
             ):
                 self._sync_library_landing_lifecycle_presentation()
+
+    def _pay_library_ingest_snapshot_if_owed(self) -> None:
+        """Run the rail re-read an Import batch held back, once.
+
+        Paid when the batch settles, and when the user leaves Import mid-batch
+        (TASK-34000.33 round 5, M3) -- a long single file may not make another
+        registry change for minutes, and the rail's counts waited for one.
+        """
+        if self._library_ingest_snapshot_owed and not self._library_screen_suspended:
+            self._library_ingest_snapshot_owed = False
+            self._refresh_local_source_snapshot()
 
     def _report_library_ingest_batch_settle(self) -> None:
         """Report ONE completion toast for a batch that has gone idle.

@@ -14,9 +14,12 @@ from __future__ import annotations
 
 import threading
 import time
+import traceback
+from pathlib import Path
 
 import pytest
 from textual import events
+from textual.screen import Screen
 from textual.widgets import Button, Static
 
 from Tests.UI.test_library_ingest_canvas import _CanvasHost, _default_form
@@ -476,7 +479,7 @@ async def test_a_click_on_cancel_remaining_lands_while_the_batch_ticks(
         assert _receipts(toasts)[-1].endswith(f"· {counts['cancelled']} cancelled")
 
 
-async def _submitted_folder_at(tmp_path, monkeypatch, size):
+async def _submitted_folder_at(tmp_path, monkeypatch, size, files=None):
     """Open Import, then submit a folder of files the way a user does.
 
     The path is typed into the path field, Enter checks it ("import 60
@@ -486,7 +489,7 @@ async def _submitted_folder_at(tmp_path, monkeypatch, size):
     """
     folder = tmp_path / "bulk60"
     folder.mkdir()
-    for n in range(_TICKED_FILES):
+    for n in range(_TICKED_FILES if files is None else files):
         (folder / f"bulk-{n:02d}.md").write_text(f"# Note {n}\n\nBody {n}.\n", encoding="utf-8")
     app, host, toasts = await _seeded_screen(tmp_path, monkeypatch)
     registry = app.library_ingest_jobs
@@ -848,3 +851,602 @@ async def test_the_footer_does_not_offer_keys_the_focused_path_field_swallows(
         assert "/ search" not in live, live
         assert "r retry" not in live, live
         assert "typing in field" in live, live
+
+# --- TASK-34000.33 structural tick fix (owner ruling 2026-12-10) -----------
+# TASK-34000.33 structural tick fix: a registry tick paints the queue only.
+#
+# Owner ruling (2026-12-10), after three targeted fixes each exposed a new
+# mechanism: a progress tick updates only the queue rows, in place, keyed by
+# job id. It never rebuilds the canvas, never runs the screen's entry-state
+# reconcile, and never writes focus or scroll; the footer re-registers only
+# when its set of actions changes.
+#
+# The live r4 failure these pins reproduce (task-8-report.md "r4"): every file
+# that finished re-read the Library's source snapshot, and the entry reconcile
+# that followed detached focus from the path field and restored it -- each
+# restore scrolled the canvas back to the field (~0.65 s cadence at 100x30)
+# and a Tab landing in the detached window fell to the rail. Here the rail's
+# snapshot is made to change on every read, as importing files change it.
+#
+# Every pin is RED on 2b2d6301b1 (the head before this fix) for the reason
+# its docstring states.
+
+SIZES = [pytest.param((100, 30), id="100x30"), pytest.param((160, 45), id="160x45")]
+
+
+def _rail_changes_on_every_read(screen, monkeypatch) -> list[int]:
+    """Make each source-snapshot read report one more media item.
+
+    Importing files changes the Library's counts; the harness's media store
+    does not, so without this the re-read the r4 failure starts is a no-op.
+    """
+    reads: list[int] = []
+    read = screen._list_local_source_snapshot
+
+    async def growing_read(*args, **kwargs):
+        records, counts, *rest = await read(*args, **kwargs)
+        reads.append(1)
+        counts = dict(counts)
+        counts["media"] = int(counts.get("media") or 0) + len(reads)
+        return (records, counts, *rest)
+
+    monkeypatch.setattr(screen, "_list_local_source_snapshot", growing_read)
+    return reads
+
+
+class _FocusWrites:
+    """Record every ``Screen.set_focus`` while armed, with who asked."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.armed = False
+        self.writes: list[str] = []
+        set_focus = Screen.set_focus
+        recorder = self
+
+        def recording_set_focus(screen, widget, scroll_visible=True, from_app_focus=False):
+            if recorder.armed:
+                frames = traceback.extract_stack()[-6:-1]
+                recorder.writes.append(
+                    f"{getattr(widget, 'id', None)} via "
+                    + " <- ".join(frame.name for frame in reversed(frames))
+                )
+            return set_focus(screen, widget, scroll_visible, from_app_focus)
+
+        monkeypatch.setattr(Screen, "set_focus", recording_set_focus)
+
+    def foreign(self) -> list[str]:
+        """Writes a Tab key did not make."""
+        return [write for write in self.writes if "focus_next" not in write]
+
+
+async def _scroll_to_the_button(host, pilot, canvas) -> None:
+    """Wheel the canvas down, as the live driver does, until the button shows
+    with the path field scrolled away."""
+    x, y = canvas.region.x + canvas.region.width // 2, canvas.region.y + canvas.region.height // 2
+    for _ in range(80):
+        if _painted_label_at(host, LABEL) and canvas.scroll_y > 0:
+            return
+        host.post_message(
+            events.MouseScrollDown(None, x, y, 0, 0, 0, False, False, False, screen_x=x, screen_y=y)
+        )
+        await pilot.pause(0.1)
+    raise AssertionError("Cancel remaining never scrolled into view")
+
+
+async def _importing_folder(tmp_path, monkeypatch, size, files=None):
+    folder, app, host, toasts = await _submitted_folder_at(
+        tmp_path, monkeypatch, size, files=files
+    )
+    return folder, app, host
+
+
+@pytest.mark.parametrize("size", SIZES)
+async def test_ticks_write_no_focus_and_no_scroll_and_a_click_cancels(
+    tmp_path, monkeypatch, size
+):
+    """Focus left in the path field after Enter, the canvas wheeled down to
+    "Cancel remaining", five seconds of ticks: no focus write at all, the
+    scroll offset unchanged, and one terminal-shaped click cancels.
+
+    RED on 2b2d6301b1: each finished file re-read the source snapshot, and
+    the entry reconcile wrote focus twice (detach, restore to the path
+    field); at 100x30 each restore also scrolled the canvas to the field."""
+    folder, app, host = await _importing_folder(tmp_path, monkeypatch, size)
+    registry = app.library_ingest_jobs
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        _rail_changes_on_every_read(screen, monkeypatch)
+        focus = _FocusWrites(monkeypatch)
+        await _import_the_folder(screen, pilot, folder)
+        await _focus_left_in_the_path_field(screen, pilot)
+        await pilot.pause(1.5)  # the submit's own rebuild lands first
+        canvas = screen.query_one("LibraryIngestCanvas")
+        await _scroll_to_the_button(host, pilot, canvas)
+        held = canvas.scroll_y
+        with _BatchTicker(host, registry, period=_TICK_SECONDS) as ticker:
+            focus.armed = True
+            seen: list[float] = []
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                await pilot.pause(0.1)
+                seen.extend(c.scroll_y for c in screen.query("LibraryIngestCanvas"))
+            focus.armed = False
+            assert ticker.transitions >= 10, "the batch did not tick"
+            assert registry.counts()["done"] >= 2, "no file finished during the ticks"
+            assert not focus.writes, (
+                f"{len(focus.writes)} focus writes during ticks: {focus.writes[:4]}"
+            )
+            assert getattr(screen.focused, "id", None) == "library-ingest-path"
+            moved = sorted({y for y in seen if y != held})
+            assert not moved, f"the canvas left {held} during ticks: {moved}"
+            where = _painted_label_at(host, LABEL)
+            assert where is not None, "Cancel remaining left the screen while ticking"
+            await _terminal_click(host, pilot, where)
+            await _wait_for_condition(
+                pilot, lambda: registry.counts()["cancelled"] > 0, timeout=10.0,
+                message="the click on Cancel remaining did not cancel the batch",
+            )
+
+
+@pytest.mark.parametrize("size", SIZES)
+async def test_tab_from_the_path_field_reaches_cancel_remaining_during_ticks(
+    tmp_path, monkeypatch, size
+):
+    """Tab from the path field walks the Import form to "Cancel remaining"
+    while files finish, and Enter on it cancels. Nothing but the Tab key
+    moves focus meanwhile.
+
+    RED on 2b2d6301b1: the entry reconcile each finished file starts wrote
+    focus between the Tabs (detach, restore) -- live, a Tab landing in the
+    detached window fell to the rail and never came back to the form."""
+    folder, app, host = await _importing_folder(tmp_path, monkeypatch, size)
+    registry = app.library_ingest_jobs
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        _rail_changes_on_every_read(screen, monkeypatch)
+        focus = _FocusWrites(monkeypatch)
+        await _import_the_folder(screen, pilot, folder)
+        await _focus_left_in_the_path_field(screen, pilot)
+        await pilot.pause(1.0)
+        canvas = screen.query_one("LibraryIngestCanvas")
+        with _BatchTicker(host, registry, period=0.15) as ticker:
+            focus.armed = True
+            walked: list[str | None] = []
+            for _ in range(20):
+                await pilot.press("tab")
+                await pilot.pause(0.3)  # files finish between the presses
+                walked.append(getattr(screen.focused, "id", None))
+                if walked[-1] == BUTTON[1:]:
+                    break
+            focus.armed = False
+            assert ticker.transitions >= 6, "the batch did not tick"
+            foreign = focus.foreign()
+            assert not foreign, (
+                f"{len(foreign)} focus writes besides the Tabs: {foreign[:4]}"
+            )
+            assert walked[-1] == BUTTON[1:], f"Tab never reached Cancel remaining: {walked}"
+            assert all(
+                screen.query_one(f"#{wid}") in canvas.walk_children() for wid in walked if wid
+            ), f"Tab left the Import canvas: {walked}"
+            await pilot.press("enter")
+            await _wait_for_condition(
+                pilot, lambda: registry.counts()["cancelled"] > 0, timeout=10.0,
+                message="Enter on Cancel remaining did not cancel the batch",
+            )
+
+
+@pytest.mark.parametrize("size", SIZES)
+async def test_row_buttons_stay_the_same_widgets_and_take_clicks_during_ticks(
+    tmp_path, monkeypatch, size
+):
+    """A failed row's Show details, Retry and Dismiss and a running local
+    transcription's Cancel are the same widgets from tick to tick, and a
+    terminal-shaped click on each lands while the batch ticks.
+
+    RED on 2b2d6301b1: every tick rebuilt the queue's rows, so each of these
+    buttons was a new widget after a tick -- a press and its release could
+    land on different copies (the dropped clicks of L-30b)."""
+    folder, app, host = await _importing_folder(tmp_path, monkeypatch, size)
+    registry = app.library_ingest_jobs
+    cancelled: list[str] = []
+    app.cancel_local_ingest_job = cancelled.append
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        await _import_the_folder(screen, pilot, folder)
+        # Imports that land after the batch's: newest first, so their rows sit
+        # above it. (A row BELOW a running batch moves a line whenever a file
+        # above it gains or loses its progress line -- see the report.)
+        retry_me = registry.submit(source_path="/data/inbox/retry-me.md").job_id
+        registry.mark_failed(retry_me, error="Bad codec")
+        dismiss_me = registry.submit(source_path="/data/inbox/dismiss-me.md").job_id
+        registry.mark_failed(dismiss_me, error="Unreadable header")
+        talk = registry.submit(source_path="/data/talks/talk.wav", detected_type="audio").job_id
+        registry.mark_parsing(talk, detected_type="audio")
+        registry.update_progress(talk, progress={"phase": "transcribing"}, persist=False)
+        await _wait_for_selector(screen, pilot, f"#library-ingest-cancel-{talk}")
+        await pilot.pause(1.5)
+        selectors = {
+            "details": f"#library-ingest-details-{dismiss_me}",
+            "retry": f"#library-ingest-retry-{retry_me}",
+            "dismiss": f"#library-ingest-dismiss-{dismiss_me}",
+            "cancel": f"#library-ingest-cancel-{talk}",
+        }
+        with _BatchTicker(host, registry, period=_TICK_SECONDS) as ticker:
+            before = {name: screen.query_one(sel) for name, sel in selectors.items()}
+            await _wait_for_condition(
+                pilot, lambda: ticker.transitions >= 8, timeout=10.0,
+                message="the batch did not tick",
+            )
+            replaced = [
+                name for name, sel in selectors.items()
+                if screen.query_one(sel) is not before[name]
+            ]
+            assert not replaced, f"ticks replaced these row buttons: {replaced}"
+
+            async def click(name: str) -> None:
+                # Aim at the live button (the transcription's Cancel
+                # recomposes the screen -- a user action, not a tick), scrolled
+                # to the top of the canvas: pressing a button in the band the
+                # docked commit bar reserves scrolls the canvas before the
+                # release (Textual's focus scroll), which is not a tick's doing.
+                for _ in range(20):
+                    button = await _wait_for_selector(screen, pilot, selectors[name])
+                    live = screen.query_one("LibraryIngestCanvas")
+                    live.scroll_to_widget(button, animate=False, immediate=True, top=True)
+                    await pilot.pause(0.2)
+                    region = button.region
+                    try:
+                        hit = screen.get_widget_at(region.x + 1, region.y)[0]
+                    except Exception:  # noqa: BLE001 - off screen
+                        hit = None
+                    if hit is button:
+                        break
+                await _terminal_click(host, pilot, (region.x + 1, region.y))
+
+            await click("details")
+            await _wait_for_condition(
+                pilot,
+                lambda: str(screen.query_one(selectors["details"]).label) == "Hide details",
+                timeout=10.0, message="Show details did not take the click",
+            )
+            await click("dismiss")
+            await _wait_for_condition(
+                pilot,
+                lambda: getattr(registry.get_job(dismiss_me), "dismissed", False)
+                or not screen.query(selectors["dismiss"]),
+                timeout=10.0, message="Dismiss did not take the click",
+            )
+            await click("cancel")
+            await _wait_for_condition(
+                pilot, lambda: cancelled == [talk], timeout=10.0,
+                message="the transcription's Cancel did not take the click",
+            )
+            # Last: a retried file is a new, newest row -- above the others.
+            await click("retry")
+            await _wait_for_condition(
+                pilot,
+                lambda: registry.get_job(retry_me).state is not IngestJobState.FAILED
+                or any(
+                    getattr(job, "retry_of_job_id", None) == retry_me
+                    for job in registry.jobs()
+                ),
+                timeout=10.0, message="Retry did not take the click",
+            )
+
+
+async def test_a_tick_costs_one_queue_repaint_and_nothing_else(tmp_path, monkeypatch):
+    """Count what a tick runs on the UI thread (calls, not time): while files
+    parse and finish, the queue repaints, and nothing rebuilds the canvas,
+    recomposes the screen or the pre-flight summary, re-reads the source
+    snapshot, or runs the entry reconcile.
+
+    RED on 2b2d6301b1: every tick recomposed the pre-flight summary, and
+    every finished file re-read the source snapshot (and so ran the entry
+    reconcile)."""
+    from tldw_chatbook.UI.Navigation.base_app_screen import BaseAppScreen
+    from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+    from tldw_chatbook.Widgets.Library.library_ingest_canvas import (
+        LibraryIngestPreflightSummary,
+        LibraryIngestQueuePanel,
+    )
+
+    folder, app, host = await _importing_folder(tmp_path, monkeypatch, (100, 30))
+    registry = app.library_ingest_jobs
+    counts: dict[str, int] = {}
+    armed: list[bool] = []
+
+    def counting(owner, name, label, *, is_async=False):
+        original = getattr(owner, name)
+        if is_async:
+            async def wrapper(self, *args, **kwargs):
+                if armed:
+                    counts[label] = counts.get(label, 0) + 1
+                return await original(self, *args, **kwargs)
+        else:
+            def wrapper(self, *args, **kwargs):
+                if armed:
+                    counts[label] = counts.get(label, 0) + 1
+                return original(self, *args, **kwargs)
+        monkeypatch.setattr(owner, name, wrapper)
+
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        reads = _rail_changes_on_every_read(screen, monkeypatch)
+        await _import_the_folder(screen, pilot, folder)
+        await pilot.pause(1.5)
+        counting(
+            LibraryScreen, "_refresh_library_ingest_canvas_preserving_context", "canvas rebuild"
+        )
+        counting(LibraryScreen, "_reconcile_library_entry_state", "entry reconcile", is_async=True)
+        counting(BaseAppScreen, "recompose", "screen recompose", is_async=True)
+        counting(LibraryIngestPreflightSummary, "recompose", "summary recompose", is_async=True)
+        counting(LibraryIngestQueuePanel, "recompose", "queue repaint", is_async=True)
+        with _BatchTicker(host, registry, period=_TICK_SECONDS) as ticker:
+            reads.clear()
+            armed.append(True)
+            await _wait_for_condition(
+                pilot, lambda: registry.counts()["done"] >= 4, timeout=20.0,
+                message="files did not finish",
+            )
+            await pilot.pause(0.5)
+            armed.clear()
+            snapshot_reads = len(reads)
+            assert ticker.transitions >= 8
+        assert counts.get("queue repaint", 0) > 0, f"the ticks were never painted: {counts}"
+        extra = {label: n for label, n in counts.items() if label != "queue repaint"}
+        assert not extra and not snapshot_reads, (
+            f"a tick ran more than the queue: {extra}, {snapshot_reads} snapshot reads"
+        )
+
+
+async def test_the_keyed_reconcile_has_no_quadratic_membership_path():
+    """Review round 5, M2: a repaint matches children by key and identity
+    sets, never ``x in list`` -- a 1,000-file batch is ~2,000 queue children
+    on every tick. Counted, not timed: equality comparisons over a 1,000-row
+    reconcile stay linear. RED on d0de0b5824: list membership compared every
+    kept row with every other (hundreds of thousands)."""
+    from textual.app import App
+    from textual.containers import Vertical
+
+    from tldw_chatbook.Widgets.Library.library_ingest_canvas import (
+        _reconcile_keyed_children,
+    )
+
+    comparisons = [0]
+
+    class _Row(Static):
+        def __eq__(self, other):
+            comparisons[0] += 1
+            return self is other
+
+        __hash__ = Static.__hash__
+
+    rows = 1000
+
+    class _Host(App):
+        def compose(self):
+            yield Vertical(*(_Row(f"row {n}", id=f"r{n}") for n in range(rows)), id="host")
+
+    async def keep(old, fresh):
+        return False
+
+    async with _Host().run_test() as pilot:
+        parent = pilot.app.query_one("#host")
+        fresh = [_Row(f"row {n}", id=f"r{n}") for n in range(rows) if n % 100]
+        fresh.append(_Row("new", id="r-new"))
+        comparisons[0] = 0
+        await _reconcile_keyed_children(parent, fresh, keep)
+        await pilot.pause()
+        assert len(parent.children) == rows - 10 + 1
+        assert comparisons[0] < 10 * rows, (
+            f"{comparisons[0]} comparisons for a {rows}-row reconcile"
+        )
+
+
+async def test_a_tick_that_removes_the_focused_row_control_moves_focus_down_not_up(
+    tmp_path, monkeypatch
+):
+    """Review round 5, M1: a control a tick removes hands focus to the next
+    control below where it was -- the rule the batch header's Cancel already
+    had -- never back up to the path field at the top. Two cases: a failed
+    row's Retry absorbed into a collapsed same-cause group, and a local
+    transcription's Cancel as its file finishes. RED on d0de0b5824: both
+    landed on the path field (the canvas then scrolled to the top)."""
+    app, host, _toasts = await _seeded_screen(tmp_path, monkeypatch)
+    registry = app.library_ingest_jobs
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        queue = screen.query_one("LibraryIngestQueuePanel")
+
+        def landed_in_the_queue() -> bool:
+            return screen.focused is not None and queue in screen.focused.ancestors
+
+        first = registry.submit(source_path="/data/inbox/first.md").job_id
+        registry.mark_failed(first, error="Bad codec")
+        retry = await _wait_for_selector(screen, pilot, f"#library-ingest-retry-{first}")
+        retry.focus()
+        await pilot.pause(0.2)
+        second = registry.submit(source_path="/data/inbox/second.md").job_id
+        registry.mark_failed(second, error="Bad codec")  # same cause: the two collapse
+        await _wait_for_condition(
+            pilot, lambda: not screen.query(f"#library-ingest-retry-{first}"),
+            timeout=10.0, message="the two failures never collapsed",
+        )
+        await pilot.pause(0.3)
+        assert landed_in_the_queue(), (
+            f"the absorbed Retry sent focus to {getattr(screen.focused, 'id', None)!r}"
+        )
+
+        talk = registry.submit(source_path="/data/talks/talk.wav", detected_type="audio").job_id
+        registry.mark_parsing(talk, detected_type="audio")
+        registry.update_progress(talk, progress={"phase": "transcribing"}, persist=False)
+        cancel = await _wait_for_selector(screen, pilot, f"#library-ingest-cancel-{talk}")
+        cancel.focus()
+        await pilot.pause(0.2)
+        registry.mark_writing(talk)
+        registry.mark_done(talk, media_id=9)
+        await _wait_for_condition(
+            pilot, lambda: not screen.query(f"#library-ingest-cancel-{talk}"),
+            timeout=10.0, message="the finished transcription kept its Cancel",
+        )
+        await pilot.pause(0.3)
+        assert landed_in_the_queue(), (
+            f"the finished file's Cancel sent focus to {getattr(screen.focused, 'id', None)!r}"
+        )
+
+
+async def test_the_status_lines_above_the_batch_headers_stay_one_line_at_100x30(
+    tmp_path, monkeypatch
+):
+    """Review round 5, ruling 1: "Latest run", the counts line and the
+    index-preparation line sit above every batch header. At 100x30 (about 70
+    canvas columns) they wrapped as their counts grew, so "Cancel remaining"
+    moved a line under the pointer mid-batch. Each is one line, truncated
+    with an ellipsis. RED on d0de0b5824: the lines wrapped to two."""
+    from Tests.UI.test_library_ingest_canvas import _CanvasHost, _default_form
+    from tldw_chatbook.Library.library_ingest_state import build_library_ingest_state
+
+    long_jobs = tuple(
+        _job(n, state)
+        for n, state in enumerate(
+            [IngestJobState.QUEUED] * 40
+            + [IngestJobState.PARSING] * 3
+            + [IngestJobState.WRITING]
+            + [IngestJobState.DONE] * 12
+            + [IngestJobState.FAILED] * 2
+            + [IngestJobState.CANCELLED] * 2
+        )
+    ) + (_job(99, IngestJobState.DONE, batch_id="local-earlier00000", submitted_at=1.0),)
+    state = build_library_ingest_state(
+        long_jobs,
+        form=_default_form(),
+        index_preparation_line=(
+            "Preparing search for the first import: downloading the embedding "
+            "model nomic-ai/nomic-embed-text-v1.5 from huggingface.co (one time)"
+        ),
+    )
+    # The canvas alone, as narrow as the 100x30 screen leaves it and then
+    # some, with the sheets the Library screen loads (its own included).
+    from Tests.UI.consolidated_css import APP_STYLESHEETS
+    from tldw_chatbook.UI.Screens import library_screen
+
+    sheets = [str(path) for path in APP_STYLESHEETS] + [
+        str(Path(library_screen.__file__).resolve().parents[2] / "css" / "screen_agentic_library.tcss")
+    ]
+    async with _CanvasHost(state, css_path=sheets).run_test(size=(60, 30)) as pilot:
+        await pilot.pause()
+        heights = {
+            selector: pilot.app.query_one(selector).size.height
+            for selector in (
+                "#library-ingest-latest-batch",
+                "#library-ingest-queue-counts",
+                "#library-ingest-index-preparation",
+            )
+        }
+        assert set(heights.values()) == {1}, f"status lines wrapped: {heights}"
+
+    folder, app, host = await _importing_folder(tmp_path, monkeypatch, (100, 30))
+    registry = app.library_ingest_jobs
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        await _import_the_folder(screen, pilot, folder)
+        await pilot.pause(1.0)
+        canvas = screen.query_one("LibraryIngestCanvas")
+        header = screen.query_one(".library-ingest-batch-header-row")
+        seen: set[int] = set()
+        with _BatchTicker(host, registry, period=_TICK_SECONDS) as ticker:
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                await pilot.pause(0.1)
+                seen.add(canvas._content_y(header))
+            assert ticker.transitions >= 10
+        assert len(seen) == 1, f"the batch header moved mid-batch: rows {sorted(seen)}"
+
+
+async def test_a_batch_that_settles_on_its_own_leaves_the_scroll_where_the_user_put_it(
+    tmp_path, monkeypatch
+):
+    """Review round 5, ruling 3: with focus left in the path field and the
+    canvas wheeled down to the queue, the batch finishing on its own runs
+    the one held-back rail re-read; its entry reconcile hands focus back to
+    the path field without scrolling to it. RED on d0de0b5824: at 100x30
+    the canvas moved back up to the field at settle (10 -> 6 in review)."""
+    folder, app, host = await _importing_folder(tmp_path, monkeypatch, (100, 30), files=12)
+    registry = app.library_ingest_jobs
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        reads = _rail_changes_on_every_read(screen, monkeypatch)
+        await _import_the_folder(screen, pilot, folder)
+        await _focus_left_in_the_path_field(screen, pilot)
+        await pilot.pause(1.0)
+        canvas = screen.query_one("LibraryIngestCanvas")
+        await _scroll_to_the_button(host, pilot, canvas)
+        held = canvas.scroll_y
+        reads.clear()
+        seen: list[float] = []
+        with _BatchTicker(host, registry, period=_TICK_SECONDS):
+            await _wait_for_condition(
+                pilot,
+                lambda: not any(
+                    registry.counts()[s] for s in ("queued", "parsing", "writing")
+                ),
+                timeout=30.0, message="the batch never settled",
+            )
+        await _wait_for_condition(
+            pilot, lambda: bool(reads), timeout=10.0,
+            message="the held-back rail re-read never ran at settle",
+        )
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            await pilot.pause(0.1)
+            seen.append(screen.query_one("LibraryIngestCanvas").scroll_y)
+        assert getattr(screen.focused, "id", None) == "library-ingest-path"
+        moved = sorted({y for y in seen if y != held})
+        assert not moved, f"the settle reconcile moved the canvas from {held}: {moved}"
+
+
+async def test_leaving_import_mid_batch_pays_the_held_back_rail_read_at_once(
+    tmp_path, monkeypatch
+):
+    """Review round 5, M3: the rail re-read an Import batch holds back is
+    paid when the user leaves Import, not only on the next registry change
+    (a long single file may not make one for minutes). RED on d0de0b5824:
+    nothing re-read the rail until the registry changed again."""
+    from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_NOTES
+
+    folder, app, host = await _importing_folder(tmp_path, monkeypatch, (160, 45))
+    registry = app.library_ingest_jobs
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        reads = _rail_changes_on_every_read(screen, monkeypatch)
+        await _import_the_folder(screen, pilot, folder)
+        with _BatchTicker(host, registry, period=_TICK_SECONDS):
+            await _wait_for_condition(
+                pilot, lambda: registry.counts()["done"] >= 2, timeout=20.0,
+                message="no file finished",
+            )
+        await pilot.pause(0.5)
+        assert any(registry.counts()[s] for s in ("queued", "parsing", "writing"))
+        assert not reads, "the rail was re-read mid-batch"
+        await screen._select_library_rail_row(LIBRARY_ROW_BROWSE_NOTES)
+        await _wait_for_condition(
+            pilot, lambda: bool(reads), timeout=10.0,
+            message="leaving Import did not pay the held-back rail re-read",
+        )
+

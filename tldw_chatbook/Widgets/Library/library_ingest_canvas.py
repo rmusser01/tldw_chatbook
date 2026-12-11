@@ -733,6 +733,10 @@ async def _reconcile_keyed_children(
             by_key[key] = child
     ordered: list[Widget] = []
     kept: list[Widget] = []
+    # Identity sets, never list membership: a 1,000-file batch is ~2,000
+    # children, and ``x in list`` per child was quadratic per tick (review
+    # round 5, M2).
+    kept_ids: set[int] = set()
     focus_lost = False
     for node in fresh:
         key = _queue_child_key(node)
@@ -742,25 +746,29 @@ async def _reconcile_keyed_children(
             if adopted is not None:
                 focus_lost = focus_lost or bool(adopted)
                 kept.append(old)
+                kept_ids.add(id(old))
                 node = old
         ordered.append(node)
-    stale = [child for child in current if child not in kept]
+    stale = [child for child in current if id(child) not in kept_ids]
     focused = parent.app.focused
-    if focused is not None and any(
-        widget is focused or widget in focused.ancestors for widget in stale
-    ):
-        # Cleared before the removal so Textual does not hand it to
-        # unrelated chrome; the caller lands it next to where it was.
-        parent.screen.set_focus(None)
-        focus_lost = True
+    if focused is not None and stale:
+        stale_ids = {id(widget) for widget in stale}
+        if id(focused) in stale_ids or any(
+            id(node) in stale_ids for node in focused.ancestors
+        ):
+            # Cleared before the removal so Textual does not hand it to
+            # unrelated chrome; the caller lands it next to where it was.
+            parent.screen.set_focus(None)
+            focus_lost = True
     if stale:
         await parent.remove_children(stale)
-    if kept != [child for child in parent.children if child in kept]:
+    in_place = [child for child in parent.children if id(child) in kept_ids]
+    if any(a is not b for a, b in zip(in_place, kept)):
         for previous, widget in zip(kept, kept[1:]):
             parent.move_child(widget, after=previous)
     pending: list[Widget] = []
     for widget in ordered:
-        if widget in kept:
+        if id(widget) in kept_ids:
             if pending:
                 await parent.mount_all(pending, before=widget)
                 pending = []
@@ -791,29 +799,67 @@ class _KeyedQueueChildren:
         focused = self.app.focused
         inside = focused is not None and self in focused.ancestors
         focused_id = focused.id if inside else None
-        header = (
-            next(
-                (node for node in focused.ancestors if isinstance(node, _BatchHeaderRow)),
-                None,
+        before = [
+            child for child in self.children if not child.has_class("-textual-system")
+        ]
+        holder: Widget | None = None
+        position = 0
+        if inside:
+            holder = next(
+                (c for c in before if c is focused or c in focused.ancestors), None
             )
-            if inside
-            else None
-        )
+            if holder is not None and holder is not focused:
+                controls = [w for w in holder.walk_children() if w.focusable]
+                position = next(
+                    (i for i, w in enumerate(controls) if w is focused), 0
+                )
         async with self.batch():
             focus_lost = await _reconcile_keyed_children(
                 self, list(compose(self)), self._adopt_child
             )
         if not focus_lost:
             return
-        if header is not None and header.parent is self:
-            # The batch's "Cancel remaining" went: stay with the batch.
-            self._focus_next_under(header)
+        if focused is not None and focused.is_attached:
+            # Still here but disabled (an action that went unavailable): the
+            # documented fallback is the path field.
+            self._restore_queue_focus("#library-ingest-path")
             return
         match = next(iter(self.query(f"#{focused_id}")), None) if focused_id else None
         if match is not None and match.focusable:
             self.screen.set_focus(match)
             return
-        self._restore_queue_focus("#library-ingest-path")
+        if not isinstance(holder, (_RowActions, _BatchHeaderRow)):
+            # A queue-level action that went (Clear finished once nothing is
+            # left to clear): the documented fallback is the path field.
+            self._restore_queue_focus("#library-ingest-path")
+            return
+        # A row's control that went (a batch's "Cancel remaining" once
+        # nothing waits, a row's Cancel as its file finishes, a Retry
+        # absorbed into a collapsed group): the next control below where it
+        # was, never back up to the path field while anything follows
+        # (review round 5, M1).
+        self._focus_below(before, holder, position)
+
+    def _focus_below(
+        self, before: list[Widget], holder: Widget | None, position: int
+    ) -> None:
+        """Focus the first control at or after where focus was, else the path field.
+
+        Args:
+            before: The panel's children before the repaint.
+            holder: The child that held focus then (kept, or now gone).
+            position: Focus's index among ``holder``'s controls then.
+        """
+        if holder is not None and holder.parent is self:
+            controls = [w for w in holder.walk_children() if w.focusable]
+            if position < len(controls):
+                self.screen.set_focus(controls[position])
+                return
+            self._focus_next_under(holder)
+            return
+        index = before.index(holder) if holder in before else len(before)
+        survivors = [child for child in before[:index] if child.parent is self]
+        self._focus_next_under(survivors[-1] if survivors else None)
 
     async def _adopt_child(self, old: Widget, fresh: Widget) -> bool | None:
         return await _adopt_queue_child(old, fresh)
