@@ -460,7 +460,11 @@ async def _double_click_the_found_engine(size: tuple[int, int], monkeypatch) -> 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("size", ((200, 125), (220, 130)), ids=lambda size: f"{size[0]}x{size[1]}")
+@pytest.mark.parametrize(
+    "size",
+    ((200, 125), (220, 130), (200, 260), (200, 500)),
+    ids=lambda size: f"{size[0]}x{size[1]}",
+)
 async def test_double_clicking_a_found_engines_row_picks_it_where_the_top_has_room(
     size, monkeypatch
 ):
@@ -471,6 +475,10 @@ async def test_double_clicking_a_found_engines_row_picks_it_where_the_top_has_ro
     give, it moves up by them, so the list stays where it was and a double-
     click on the row picks it: from about 122 rows (125 at 80-100 columns)
     since re-review 4 reserved Provider's tallest section; 80 rows before.
+    On very tall terminals the top is clamped to the other steps' top, and
+    that clamp swallowed the banner's rows: 200x230 and 200x260 misfired at
+    re-review 3, and since re-review 4's larger reserve the clamp binds from
+    about 455 rows, hence 200x500 (re-review 4, item 2).
     """
     await _double_click_the_found_engine(size, monkeypatch)
 
@@ -749,3 +757,4 @@ async def test_the_transient_allowance_covers_every_line_below_the_step(width):
             f"({tallest_notice[:50]!r}..., {tallest_save[:30]!r}..., the busy line); "
             f"Provider's top keeps {FRAME_TRANSIENT_ROWS}"
         )
+
