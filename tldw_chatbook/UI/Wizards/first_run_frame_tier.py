@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Iterable, Literal
 
 from rich.text import Text
+from textual import on
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal
 from textual.events import Resize
@@ -359,6 +360,19 @@ def scroll_to_show(
         scroller.scroll_to(y=top, animate=False, immediate=True)
 
 
+def _highlighted_rows(choices: OptionList) -> tuple[int, int] | None:
+    """The screen rows of ``choices``'s highlighted option, or None."""
+    if choices.highlighted is None:
+        return None
+    try:
+        line = choices._index_to_line[choices.highlighted]
+        height = choices._heights[choices.highlighted]
+    except Exception:  # noqa: BLE001 - not laid out yet
+        return None
+    y = choices.region.y + choices.gutter.top + line - int(choices.scroll_offset.y)
+    return y, y + max(1, height)
+
+
 def _highlight_in_view(choices: OptionList) -> bool:
     """Whether ``choices``'s highlighted row is painted on screen.
 
@@ -412,6 +426,8 @@ class SetupStepViewport(Container):
     """
 
     _fit_pending = False
+    #: The provider whose section a browse last revealed.
+    _revealed_provider = ""
     #: What :meth:`_fit` last set: the step budget, Provider's own budget and
     #: list rows (None off Provider). None while the stylesheet's rules hold.
     _fitted: tuple[int, int | None, int | None] | None = None
@@ -432,6 +448,50 @@ class SetupStepViewport(Container):
         if focused is not None and self in focused.ancestors:
             reveal_after_refresh(focused)
         self.schedule_fit()
+
+    @on(ProviderChoiceList.Interacted)
+    def _on_provider_browsed(self) -> None:
+        self.call_after_refresh(self._reveal_browsed_section)
+
+    def _reveal_browsed_section(self) -> None:
+        """Bring the section of a provider picked by browsing into view.
+
+        Review r2 g09v6-r2-F4: arrowing onto OpenAI picked it and showed its
+        Authentication box without scrolling, so at 120x40 the key field
+        stayed below the fold; Enter's pick already scrolls to the field it
+        focuses. The section -- everything under the list: the
+        Authentication box, a local server's address and "Check again" rows,
+        Azure's fields -- gets the same smallest scroll, as far as it goes
+        while the list being browsed stays in view: its top edge through the
+        highlighted row (TASK-34100.6, G6-BV3-01), or the row alone when
+        both cannot fit. Only the list's own Interacted message gets here, so
+        a resumed provider never scrolls Provider's first paint.
+        """
+        shown = next((child for child in self.children if child.display), None)
+        choices = _shown_provider_list(shown)
+        if shown is None or choices is None or not choices.region:
+            return
+        picked = str(getattr(shown, "selected_provider_key", "") or "")
+        if not picked or picked == self._revealed_provider:
+            return
+        self._revealed_provider = picked
+        if self.screen.focused is not choices:
+            return
+        section = [
+            child
+            for child in choices.parent.children
+            if child.display
+            and child.region.height
+            and child.region.y >= choices.region.bottom
+        ]
+        scroller = _scroller(choices)
+        if not section or scroller is None:
+            return
+        row = _highlighted_rows(choices) or _rows_of([choices])
+        anchor = (choices.region.y, row[1])
+        if anchor[1] - anchor[0] > scroller.scrollable_content_region.height:
+            anchor = row
+        scroll_to_show(scroller, _rows_of(section), anchor)
 
     def _watch_step(self, step: Widget) -> None:
         """Refit when the step's content changes (Provider's section)."""
