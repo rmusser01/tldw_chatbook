@@ -13,7 +13,7 @@ import pytest_asyncio
 from tldw_chatbook.TTS.adapter_types import TTSOperationError
 from tldw_chatbook.TTS.audio_schemas import OpenAISpeechRequest
 from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend, map_voice_to_kokoro
-from tldw_chatbook.TTS.kokoro_voice_mix import MixTerm
+from tldw_chatbook.TTS.kokoro_voice_mix import KOKORO_MIX_VOICES, MixTerm
 
 
 class TestKokoroValidation:
@@ -61,6 +61,7 @@ class TestKokoroValidation:
 
         instance.create_stream = mock_create_stream
         instance.get_voice_style = lambda _voice: np.full((510, 1, 256), 0.1, np.float32)
+        instance.voices = KOKORO_MIX_VOICES
         return instance
 
     @pytest.mark.asyncio

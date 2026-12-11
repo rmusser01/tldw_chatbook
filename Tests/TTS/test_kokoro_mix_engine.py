@@ -62,8 +62,9 @@ def onnx(tmp_path):
             "KOKORO_VOICES_JSON_PATH": str(tmp_path / "voices.bin"),
         }
     )
+    # kokoro-onnx's loaded voice file (an NpzFile mapping) is ``Kokoro.voices``.
     backend.kokoro_instance = SimpleNamespace(
-        create_stream=create_stream, get_voice_style=get_voice_style
+        create_stream=create_stream, get_voice_style=get_voice_style, voices=styles
     )
     backend.model_loaded = True
     return SimpleNamespace(backend=backend, calls=calls, style_calls=style_calls, styles=styles)
@@ -165,6 +166,19 @@ async def test_onnx_missing_voice_is_clear_error(onnx):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("voice", ["mix:starter-ben", "am_echo"])
+async def test_single_voice_missing_from_voice_file_is_request_invalid(onnx, voice):
+    del onnx.styles["am_echo"]
+    with pytest.raises(TTSOperationError) as caught:
+        await speak(onnx.backend, voice)
+    assert caught.value.code == "request_invalid"
+    assert caught.value.retryable is False
+    assert caught.value.operation_id == "kokoro_voice"
+    assert "am_echo" in str(caught.value)
+    assert onnx.calls == []
+
+
+@pytest.mark.asyncio
 async def test_mix_voice_survives_legacy_request_lowercasing(onnx, mix_store):
     mix_store.value = MixStore((SAVED,))
     request, _ = build_legacy_speech_request(
@@ -219,9 +233,12 @@ async def test_pytorch_blends_packs(tmp_path, monkeypatch):
 async def test_old_mixing_paths_are_gone(onnx):
     assert not hasattr(KokoroTTSBackend, "_generate_mixed_voice")
     assert not hasattr(KokoroTTSBackend, "_parse_voice_config")
-    await speak(onnx.backend, "af_bella:0.5,af_sky:0.5")
-    (kwargs,) = onnx.calls
-    assert kwargs["voice"] == "af_bella:0.5,af_sky:0.5"
+    # Not parsed as a mix: the whole literal is one unknown plain voice.
+    with pytest.raises(TTSOperationError) as caught:
+        await speak(onnx.backend, "af_bella:0.5,af_sky:0.5")
+    assert caught.value.code == "request_invalid"
+    assert "'af_bella:0.5,af_sky:0.5' is not in the installed voice file" in str(caught.value)
+    assert onnx.calls == []
     assert onnx.style_calls == []
 
 

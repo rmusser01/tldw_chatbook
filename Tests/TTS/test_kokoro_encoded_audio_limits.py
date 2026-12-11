@@ -9,6 +9,7 @@ import pytest
 from tldw_chatbook.TTS.adapter_types import TTSOperationError
 from tldw_chatbook.TTS.audio_schemas import OpenAISpeechRequest
 from tldw_chatbook.TTS.backends import kokoro
+from tldw_chatbook.TTS.kokoro_voice_mix import KOKORO_MIX_VOICES
 
 
 @pytest.fixture
@@ -36,7 +37,9 @@ def make_backend(monkeypatch):
                 closed.append(voice)
 
         if engine == "onnx":
-            backend.kokoro_instance = SimpleNamespace(create_stream=create_stream)
+            backend.kokoro_instance = SimpleNamespace(
+                create_stream=create_stream, voices=KOKORO_MIX_VOICES
+            )
         else:
             backend.kokoro_model_pt = object()
             backend._torch = SimpleNamespace(Tensor=type("UnusedTensor", (), {}))
