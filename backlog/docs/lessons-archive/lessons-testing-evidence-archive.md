@@ -28426,3 +28426,11 @@ kind of input the selection distinguishes. The check that proves the
 prediction is end to end: acknowledge exactly what was predicted and require
 the later stage to pass. That is stronger than comparing two lists you built
 yourself.
+
+## An assertion behind an inherited red never ran (TASK-34100.16.1.3 review r2, 2026-12-03)
+
+The branch changed what `test_backup_restore_end_to_end.py[encrypted_credentials]` asserts about the credential material. That node is red on dev (ad28584637) at an earlier `db.agent_runs` preview assertion, so the changed assertions never ran: two review rounds recorded them only as "not executed here". Running the node once with just that earlier assertion disabled locally, and the line restored with an Edit afterwards, ran them: the node passed in 95.6 s, and the flow's own count of observed captures proved the changed block executed. When an assertion you change sits behind an inherited red, disable only that red for one local run, check that your block executed, record the run as such, and file the inherited red (here TASK-34100.16.1.11).
+
+## A single full-directory run filled the disk (TASK-34100.16.1.3 review r2, 2026-12-03 and 2026-12-10)
+
+One `Tests/Backup_Recovery` run (388 files, `-n 4`) died on 2026-12-03 at "No space left on device" with no summary, on a disk shared with other sessions. On 2026-12-10 the rerun had written 4.3 GB of basetemp by 10%. Restarted with `-o tmp_path_retention_policy=failed`, which makes pytest delete each passing test's `tmp_path` as soon as the test ends, it peaked at about 0.6 GB and finished (2 h 45 m). Module- and session-scoped `tmp_path_factory` directories are not deleted this way. Caveat: a later `-n 4` run of 74 files with the same option had one worker's basetemp turn "Operation not permitted", and every later `tmp_path` on that worker errored (170 errors). Rerunning those ids cleared them, so read a wall of `E` on one worker as one cascade, not 170 failures.

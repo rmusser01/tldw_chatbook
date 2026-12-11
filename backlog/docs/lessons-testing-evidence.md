@@ -48,6 +48,8 @@
   - Inside `run_test`, Textual redirects `sys.stdout`; write emergency diagnostics to fd 1 (`os.write(1, ...)`).
   - A timeout stack dump on an awaited `Event` hides the hung owner; dump every non-idle task's await chain (following `asend` via `frame.f_locals['self'].gen`).
   - Record failing line numbers (`traceback.extract_tb`) when `sys.monitoring` swallows bare `AssertionError`.
+- **An assertion you change behind an inherited red never runs (TASK-34100.16.1.3).** Disable only the earlier red for one local run, check that your block executed, and record the run as such.
+- **Run big directories with `-o tmp_path_retention_policy=failed` (TASK-34100.16.1.3).** Passing tests' temp folders filled the shared disk. Read a wall of `E` on one xdist worker as one cascade, not as many failures.
 
 ## Static Censuses, Benchmarks & Assertions
 
