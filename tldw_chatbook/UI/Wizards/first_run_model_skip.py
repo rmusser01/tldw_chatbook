@@ -323,7 +323,8 @@ def rows_after_skip(
     provider; it was ✓ when any provider had a key, so after an Anthropic
     skip on the shipped, keyless OpenAI default it read '✓ Provider — OpenAI'
     (review r1 F1). It now asks about that default's provider only
-    (TASK-34100.20 review r2), so the raw row reads ✗ there. What decides is whether that default can chat, not which
+    (TASK-34100.20 review r2), so the raw row reads ✗ there. What decides
+    is whether that default can chat, not which
     provider it is (review r2-01: r1's provider match painted '✗ Default
     model — not chosen' over a keyed OpenAI default Console would chat on).
     When both rows are ✓ and the default's provider is ready, the rows stay
