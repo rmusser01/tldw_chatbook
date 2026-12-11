@@ -50,6 +50,15 @@ WELCOME_HINTS = "Enter / Ctrl+N next · Ctrl+B back · Esc skip setup"
 STEP_HINTS = "Enter / Ctrl+N next · Ctrl+B back · Esc exit setup"
 _GLYPHS = ("✓", "✗", "–", "!")
 
+#: Rows between Welcome's last line and Next at 200x60 and 260x70 (24 today):
+#: the fixed-height, 50-row panel's trade-off, pinned so it cannot widen.
+WELCOME_NEXT_GAP_MAX = 25
+
+#: The tall tier's list cap (``_wizards.tcss``): the most rows a list can
+#: take while a whole Provider step (a cloud provider picked) or Model step
+#: still fits the 50-row panel.
+TALL_LIST_ROWS = 18
+
 
 def _wizard(track: str, step_id: str = wizard_state.STEP_WELCOME) -> FirstRunSetupWizard:
     draft = wizard_state.SetupDraft(
@@ -663,26 +672,93 @@ async def test_tall_tier_caps_and_centres_the_panel(size):
         )
         next_button = wizard.query_one("#wizard-next", Button)
         assert next_button.region.bottom <= region.bottom
-        assert next_button.region.y - region.y < 50
+        # Review r1 (F2): the gap that matters, measured. Welcome is the
+        # shortest step, so this is the widest gap between content and Next.
+        # The frame keeps one height on every step (Next does not move from
+        # step to step), so blank rows remain here by design; the cap is what
+        # bounds them (dev: Next 37 rows under Welcome's last line at 200x60,
+        # 43 at 260x70).
+        _container, step = current_step(wizard)
+        last_line = _last_content_row(wizard, step)
+        assert next_button.region.y - last_line <= WELCOME_NEXT_GAP_MAX, (
+            f"Next at row {next_button.region.y} is "
+            f"{next_button.region.y - last_line} rows under Welcome's last line "
+            f"(row {last_line}) at {size}"
+        )
 
 
 @pytest.mark.asyncio
-async def test_tall_tier_choice_lists_grow_and_the_key_field_stays_in_view():
+@pytest.mark.parametrize(
+    "size", ((200, 50), (200, 60), (260, 70)), ids=("200x50", "200x60", "260x70")
+)
+async def test_tall_tier_provider_step_fits_whole_with_the_list_at_its_cap(size):
+    """AC#10 (review r1 F1/F2): the provider list's tall-tier height, pinned.
+
+    The 50-row panel leaves a 35-36-row step. Dev's 40vh list (24 rows at 60,
+    28 at 70) would push the Authentication box out of it, so the list stops
+    at 18 rows: with OpenAI picked the whole step -- heading, intro, list and
+    the Authentication box with the key field and Check key -- fits, nothing
+    scrolls, and Next sits right under the content. That the list is shorter
+    than dev's at 60+ rows is the trade the cap makes (Implementation Notes).
+    """
     async with _opened(
-        wizard_state.TRACK_QUICK, (260, 70), wizard_state.STEP_PROVIDER
+        wizard_state.TRACK_QUICK, size, wizard_state.STEP_PROVIDER
     ) as (pilot, wizard):
         _container, step = current_step(wizard)
-        model_list_cap = wizard.query_one("#setup-model-choice").styles.max_height
-        assert model_list_cap is not None and model_list_cap.value > 7, (
-            f"the model list stays capped at {model_list_cap} on a 70-row terminal"
-        )
         await pick_provider(pilot, step, "openai")
-        field = key_input(step)
         await _settle(pilot)
-        choices = step.query_one("#setup-provider-choice")
-        assert choices.region.height > 7
-        assert _fully_visible(field) and step.region.contains_region(field.region), (
-            f"the key field at {field.region} is below the fold of {step.region}"
+        choices = step.query_one("#setup-provider-choice", OptionList)
+        auth = step.query_one("#setup-provider-auth-toggle")
+        next_button = wizard.query_one("#wizard-next", Button)
+        assert next_button.region.y - auth.region.bottom <= 4, (
+            f"Next at row {next_button.region.y} is not under the content "
+            f"(the Authentication box ends at row {auth.region.bottom})"
+        )
+        assert step.max_scroll_y == 0, (
+            f"the Provider step overflows its {step.region.height}-row viewport "
+            f"by {step.max_scroll_y} rows at {size}"
+        )
+        assert choices.region.height == TALL_LIST_ROWS, (
+            f"the provider list is {choices.region.height} rows at {size}"
+        )
+        check = step.query_one("#setup-provider-check-key", Button)
+        for widget in (
+            step.query_one(".setup-title", Static),
+            choices,
+            key_input(step),
+            check,
+            auth,
+        ):
+            assert _fully_visible(widget) and step.region.contains_region(
+                widget.region
+            ), f"{widget!r} at {widget.region} is not wholly in {step.region}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "size, rows",
+    (((120, 40), 7), ((200, 50), TALL_LIST_ROWS), ((260, 70), TALL_LIST_ROWS)),
+    ids=("120x40", "200x50", "260x70"),
+)
+async def test_tall_tier_model_list_grows_into_the_panel(size, rows):
+    """AC#10 (review r1 B-F2): a rendered list with 30 models, not a computed
+    style -- 7 rows at 120x40 (TASK-1495's cap), 18 in the tall tier, with
+    the custom-model field and the rest of the step still in view."""
+    async with _opened(
+        wizard_state.TRACK_QUICK, size, wizard_state.STEP_MODEL
+    ) as (pilot, wizard):
+        _container, step = current_step(wizard)
+        await step._render_models([f"example-model-{i:02d}" for i in range(30)])
+        await _settle(pilot)
+        choices = step.query_one("#setup-model-choice")
+        assert len(choices.query("RadioButton")) == 30
+        assert choices.region.height == rows, (
+            f"the model list is {choices.region.height} rows at {size}"
+        )
+        custom = step.query_one("#setup-model-custom", Input)
+        assert _fully_visible(custom) and step.region.contains_region(custom.region)
+        assert step.max_scroll_y == 0, (
+            f"the Model step overflows by {step.max_scroll_y} rows at {size}"
         )
 
 
