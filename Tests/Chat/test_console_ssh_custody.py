@@ -301,10 +301,16 @@ def use_bound_stock_mcp(h, request):
     "ssh_console,opaque,custom_factory",
     [
         ({"skills": False}, False, False),
-        ({"skills": True}, True, False),
+        # A skills service's install/script tools widen the claim when used;
+        # their availability alone is bounded (TASK-40715, ADR-285 "Late
+        # opaque widening").
+        ({"skills": True}, False, False),
+        # A replaced spec factory is an unknown identity: OPAQUE before it
+        # runs (ADR-285 "Pure declaration correction", TASK-45831).
         ({"skills": False}, True, True),
     ],
     indirect=["ssh_console"],
+    ids=["stock", "skills", "custom-factory"],
 )
 async def test_stock_local_declarations_keep_private_effects_bounded(
     ssh_console,
@@ -318,8 +324,9 @@ async def test_stock_local_declarations_keep_private_effects_bounded(
     from tldw_chatbook.Chat.console_ordinary_tree import current_ordinary_tree
 
     h = ssh_console
-    if not opaque:
-        use_bound_stock_mcp(h, request)
+    # Every param runs on the closed stock-MCP setup, so only the local
+    # source decides the footprint (TASK-45831).
+    use_bound_stock_mcp(h, request)
     binding = h.rig.registry.list_runtime_bindings(h.rig.session.workspace_id)[0]
     h.rig.registry.remove_runtime_binding(binding.binding_id)
     h.case.service.set_tool_state("local:fixture", "fixture", "deny", tool=h.case.tool)
@@ -330,13 +337,12 @@ async def test_stock_local_declarations_keep_private_effects_bounded(
         trees.append(current_ordinary_tree())
 
     h.before_model = observe
-    if not opaque:
-        from tldw_chatbook import config
+    from tldw_chatbook import config
 
-        raw = toml.loads(h.config_file.read_text())
-        raw.setdefault("tools", {})["read_file_enabled"] = True
-        h.config_file.write_text(toml.dumps(raw))
-        config.refresh_runtime_config_from_cli_config()
+    raw = toml.loads(h.config_file.read_text())
+    raw.setdefault("tools", {})["read_file_enabled"] = True
+    h.config_file.write_text(toml.dumps(raw))
+    config.refresh_runtime_config_from_cli_config()
     constructions = []
     if custom_factory:
         from tldw_chatbook.Agents import local_tool_provider as local
@@ -360,8 +366,7 @@ async def test_stock_local_declarations_keep_private_effects_bounded(
         tools["agent_run_budget_maximum"], max_subagents=0
     )
     configuration = replace(configuration, tool_configuration=tools)
-    if not opaque:
-        assert not configuration.mcp_definition_maximum
+    assert not configuration.mcp_definition_maximum
     assert (await h.submit(configuration=configuration)).accepted
     assert trees and all(tree is trees[0] for tree in trees)
     assert trees[0].footprint.opaque is opaque, (
@@ -392,8 +397,9 @@ async def test_original_local_virtual_source_and_roots_are_in_initial_maximum(
     from tldw_chatbook.Chat.console_ordinary_tree import current_ordinary_tree
 
     h, seen, constructions = ssh_console, [], []
-    if not custom_factory:
-        use_bound_stock_mcp(h, request)
+    # The closed stock-MCP setup for both params: a custom factory, not the
+    # MCP source, must be what keeps its turn OPAQUE (TASK-45831).
+    use_bound_stock_mcp(h, request)
     remote = h.rig.registry.list_runtime_bindings(h.rig.session.workspace_id)[0]
     h.rig.registry.remove_runtime_binding(remote.binding_id)
     local = h.root / "virtual-workspace"
@@ -435,6 +441,61 @@ async def test_original_local_virtual_source_and_roots_are_in_initial_maximum(
         assert constructions and all(
             tree is seen[0] and opaque for tree, opaque in constructions
         )
+
+
+@pytest.mark.parametrize(
+    "ssh_console", [{"skills": False, "virtual": True}], indirect=True
+)
+async def test_virtual_factory_replaced_after_capture_never_runs(
+    ssh_console, monkeypatch, request
+):
+    """A bounded capture refuses a later factory swap before it runs (TASK-45831)."""
+    from dataclasses import replace
+
+    from tldw_chatbook.Agents import virtual_cli_provider as virtual
+    from tldw_chatbook.Chat import console_ordinary_tree as ordinary
+
+    h, constructions, footprints = ssh_console, [], []
+    use_bound_stock_mcp(h, request)
+    remote = h.rig.registry.list_runtime_bindings(h.rig.session.workspace_id)[0]
+    h.rig.registry.remove_runtime_binding(remote.binding_id)
+    local = h.root / "virtual-workspace"
+    local.mkdir()
+    (local / "alpha.txt").write_text("original local virtual body\n")
+    binding = h.rig.registry.add_folder_binding(h.rig.session.workspace_id, local)
+    h.virtual_alias = binding.binding_id
+    h.case.service.set_tool_state("local:fixture", "fixture", "deny", tool=h.case.tool)
+    original = virtual.VirtualCliProvider
+    compose = h.rig.controller._compose_virtual_cli_provider
+
+    def custom(**kwargs):
+        constructions.append(ordinary.current_ordinary_tree())
+        return original(**kwargs)
+
+    def swap_then_compose(*args, **kwargs):
+        # After admission, before the factory runs: the capture's own
+        # re-check (admit_ordinary_turn) has already passed.
+        footprints.append(ordinary.current_ordinary_tree().footprint)
+        monkeypatch.setattr(virtual, "VirtualCliProvider", custom)
+        return compose(*args, **kwargs)
+
+    monkeypatch.setattr(
+        h.rig.controller, "_compose_virtual_cli_provider", swap_then_compose
+    )
+    configuration = await h.rig.controller.capture_turn_configuration_snapshot(
+        h.rig.session.id
+    )
+    tools = dict(configuration.tool_configuration)
+    tools["agent_run_budget_maximum"] = replace(
+        tools["agent_run_budget_maximum"], max_subagents=0
+    )
+    await asyncio.gather(
+        h.submit(configuration=replace(configuration, tool_configuration=tools)),
+        return_exceptions=True,
+    )
+    assert footprints and not footprints[0].opaque, "capture was not bounded"
+    assert constructions == [], "replaced factory ran under the bounded claim"
+    assert "original local virtual body" not in str(h.gateway.payloads)
 
 
 @pytest.mark.parametrize("descriptor_replaced", [False, True])
@@ -934,13 +995,14 @@ async def test_changed_original_provider_callback_refuses_after_enqueue(
     assert (await h.submit()).accepted
     assert not invoked and not h.fake.call_invocations()
     assert h.case.runtime.execution_capacity.snapshot().tool_workers == 0
-    # A swapped handler is refused first by the ordinary tree's own handler
-    # check (11d71e5db5, 064d5cb014), before the SSH executor's (ADR-285).
-    assert (
-        "ordinary local handler source changed"
-        if replacement == "handler"
-        else "original SSH"
-    ) in str(h.gateway.payloads[-1])
+    # A swapped handler, or a provider method the capture retained, is refused
+    # first by the ordinary tree's own source checks (handler: 11d71e5db5,
+    # 064d5cb014; provider methods: TASK-45831), before the SSH executor's
+    # (ADR-285).
+    assert {
+        "handler": "ordinary local handler source changed",
+        "provider": "ordinary local resource maximum changed",
+    }.get(replacement, "original SSH") in str(h.gateway.payloads[-1])
 
 
 @pytest.mark.parametrize(

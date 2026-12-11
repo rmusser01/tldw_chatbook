@@ -3734,9 +3734,9 @@ def _make_ask_user_handler(ask_user: AskUserCallback) -> Callable[[dict], str]:
     return _handler
 
 
-# Inert native declarations shared by actual spec construction and early admission.
-# Custom specs keep their opaque default; this table alone grants no source authority.
-_NATIVE_WORKTREE_EFFECTS = MappingProxyType(
+# Inert native declarations shared by actual spec construction and early admission,
+# which reads the definition-time name; a replaced table is OPAQUE (TASK-45831).
+_NATIVE_WORKTREE_EFFECTS = _ORDINARY_NATIVE_EFFECTS = MappingProxyType(
     {
         "fs_list": "read",
         "fs_read": "read",

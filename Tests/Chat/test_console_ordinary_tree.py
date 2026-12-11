@@ -2996,3 +2996,84 @@ async def test_rag_only_no_index_native_library_provider_binds_and_guards_mutati
     # A provider with a live service must still fail closed on a non-opaque tree.
     with pytest.raises(RuntimeError, match="ordinary Library source outside bounded maximum"):
         tree.bind_library_provider(LibraryRagToolProvider(object()), (RAG_TOOL_NAME,))
+
+
+@pytest.mark.parametrize(
+    "replace_source,tools,native",
+    [
+        (None, ("fs_read", "watchlists_create_sources", "character_save"), True),
+        ("spec", ("fs_read",), False),
+        ("provider", ("fs_read",), False),
+        ("handler", ("fs_read",), False),
+        ("executor", ("fs_read",), False),
+        ("effects", ("fs_read",), False),
+        ("watchlists-service", ("watchlists_create_sources",), False),
+        ("persona-service", ("character_save",), False),
+        # A replaced service no reachable tool reads leaves the turn bounded.
+        ("watchlists-service", ("fs_read",), True),
+    ],
+)
+async def test_local_source_identities_decide_ordinary_opaque(
+    monkeypatch, replace_source, tools, native
+):
+    """ADR-285: an unknown local factory/spec/handler/service is OPAQUE (TASK-45831)."""
+    from inspect import getattr_static
+    from types import MappingProxyType, SimpleNamespace
+
+    from tldw_chatbook.Agents import local_tool_provider as local
+    from tldw_chatbook.Character_Chat.local_character_persona_service import (
+        LocalCharacterPersonaService,
+    )
+    from tldw_chatbook.Agents.ordinary_tree import capture_ordinary_local_sources
+    from tldw_chatbook.Tools import workspace_tool_executor as executor
+    from tldw_chatbook.Tools.watchlists_command_service import WatchlistsCommandService
+
+    class CustomWatchlists(WatchlistsCommandService):
+        pass
+
+    class CustomPersonas(LocalCharacterPersonaService):
+        pass
+
+    def wrap(owner, name):
+        original = getattr_static(owner, name)
+        monkeypatch.setattr(owner, name, lambda *a, **k: original(*a, **k))
+
+    app = SimpleNamespace(
+        watchlists_command_service=WatchlistsCommandService.__new__(
+            WatchlistsCommandService
+        ),
+        local_character_persona_service=LocalCharacterPersonaService.__new__(
+            LocalCharacterPersonaService
+        ),
+    )
+    if replace_source == "spec":
+        wrap(local, "_default_specs")
+    elif replace_source == "provider":
+        monkeypatch.setattr(
+            local, "LocalToolProvider", type("Custom", (local.LocalToolProvider,), {})
+        )
+    elif replace_source == "handler":
+        wrap(local.LocalToolProvider, "invoke")
+    elif replace_source == "executor":
+        wrap(executor.WorkspaceToolExecutor, "execute")
+    elif replace_source == "effects":
+        monkeypatch.setattr(
+            local,
+            "_NATIVE_WORKTREE_EFFECTS",
+            MappingProxyType({**local._NATIVE_WORKTREE_EFFECTS, "fs_read": "none"}),
+        )
+    elif replace_source == "watchlists-service":
+        app.watchlists_command_service = CustomWatchlists.__new__(CustomWatchlists)
+    elif replace_source == "persona-service":
+        app.local_character_persona_service = CustomPersonas.__new__(CustomPersonas)
+    tree = SimpleNamespace(
+        app=app,
+        local_maximum={name: local._ORDINARY_NATIVE_EFFECTS[name] for name in tools},
+        local_source_values=(),
+    )
+    assert capture_ordinary_local_sources(tree) is native
+    # Every source read is retained, so a change after capture refuses too.
+    assert all(
+        getattr_static(owner, name, None) is value
+        for owner, name, value, _code in tree.local_source_values
+    )

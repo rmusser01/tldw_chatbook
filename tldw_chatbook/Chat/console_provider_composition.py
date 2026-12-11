@@ -705,6 +705,12 @@ def _compose_virtual_cli_provider(
     native_host.Callable[[list["native_host.ToolCall"], str], dict[str, str]] | None,
 ]:
     """Compose the read-only virtual CLI over this run's local root."""
+    from .console_ordinary_tree import current_ordinary_tree
+
+    # A source replaced after capture refuses before its factory runs (TASK-45831).
+    ordinary = current_ordinary_tree(self)
+    if ordinary is not None:
+        ordinary.check_local_sources()
     configured = (
         turn_context.tool_configuration.get(
             "local_tools_enabled", native_host.LOCAL_TOOLS_DEFAULT_ENABLED

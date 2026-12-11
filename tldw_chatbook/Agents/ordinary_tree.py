@@ -1054,6 +1054,72 @@ class OrdinaryTurn:
             self.return_host(self.owner, release)
 
 
+def capture_ordinary_local_sources(tree):
+    """Retain the local composition's sources; False when any is not native.
+
+    ADR-285: unknown factory, spec, handler or service identities require
+    OPAQUE before they run (TASK-45831; TASK-39147 had dropped this check).
+    Identity is the definition-time binding read with ``getattr_static``,
+    never code (ADR-356 rule 4). ``check_local_sources`` refuses a later change.
+    """
+    import sys
+
+    from tldw_chatbook.Agents import local_tool_provider as local
+    from tldw_chatbook.Tools import workspace_tool_executor as executor
+
+    functions = {record[0].__name__: record[0] for record in local._ORDINARY_NATIVE_FUNCTIONS}
+    executor_class = executor._NATIVE_ORDINARY_EXECUTOR_CLASS
+    expected = [
+        (local, "LocalToolProvider", local._ORDINARY_NATIVE_PROVIDER),
+        (local, "_default_specs", local._NATIVE_DEFAULT_SPECS),
+        (local, "_filesystem_specs", functions["_filesystem_specs"]),
+        (local, "_character_specs", functions["_character_specs"]),
+        (local, "_NATIVE_WORKTREE_EFFECTS", local._ORDINARY_NATIVE_EFFECTS),
+        (local, "WorkspaceToolExecutor", executor_class),
+        *(
+            (local._ORDINARY_NATIVE_PROVIDER, name, value)
+            for name, value in local._ORDINARY_NATIVE_PROVIDER_METHODS
+        ),
+        *(
+            (executor_class, name, value)
+            for name, value in executor._NATIVE_ORDINARY_EXECUTOR_METHODS
+        ),
+    ]
+    # Web handlers are imported when specs are built; an unloaded module holds none.
+    web = sys.modules.get("tldw_chatbook.Tools.web_tool_impls")
+    if web is not None:
+        expected += [
+            (web, name, value) for name, value, _code in web._NATIVE_LOCAL_WEB_FUNCTIONS
+        ]
+    values = [
+        (owner, name, getattr_static(owner, name, None), None)
+        for owner, name, _original in expected
+    ]
+    native = all(
+        value[2] is original
+        for value, (_owner, _name, original) in zip(values, expected, strict=True)
+    )
+    # App services the composition hands to reachable specs as they are.
+    from tldw_chatbook.Character_Chat.local_character_persona_service import (
+        LocalCharacterPersonaService,
+    )
+    from tldw_chatbook.Tools.watchlists_command_service import WatchlistsCommandService
+
+    for attribute, cls, prefix in (
+        ("watchlists_command_service", WatchlistsCommandService, "watchlists_"),
+        ("local_character_persona_service", LocalCharacterPersonaService, "character_"),
+    ):
+        service = getattr_static(tree.app, attribute, None)
+        values.append((tree.app, attribute, service, None))
+        native &= (
+            service is None
+            or type(service) is cls
+            or not any(name.startswith(prefix) for name in tree.local_maximum)
+        )
+    tree.local_source_values += tuple(values)
+    return native
+
+
 def capture_ordinary_local_provider_sources(provider, names):
     """Retain the actual composed receiving maps, not detached catalog labels."""
     specs = tuple((name, provider._specs[name]) for name in names)
