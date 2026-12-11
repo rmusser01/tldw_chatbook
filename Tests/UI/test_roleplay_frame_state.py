@@ -912,6 +912,26 @@ def test_every_key_table_row_has_a_binding_on_personas_screen():
     assert len({row.key for row in fs.KEY_TABLE}) == len(fs.KEY_TABLE)
 
 
+def test_slash_and_ctrl_f_are_priority_bindings():
+    """``/`` and Ctrl+F focus the items search (spec 4.6, R9) as priority
+    bindings: the App runs them before it forwards the next key, so a fast
+    ``/isolde`` or Ctrl+F then ``isolde`` types into the box instead of
+    reaching the list (``s`` sort, ``l`` Lore books). Each key has one
+    binding on the screen class; the burst itself is pressed in the
+    mounted keys file."""
+    from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
+
+    def bound(key):
+        return [
+            (binding.action, binding.priority)
+            for binding in PersonasScreen.BINDINGS
+            if key in binding.key.split(",")
+        ]
+
+    assert bound("slash") == [("roleplay_search", True)]
+    assert bound("ctrl+f") == [("personas_search", True)]
+
+
 # ---- Frame slice B3: the Escape ladder (spec 4.5; R4, R5; owner decision O3) ----
 
 #: (the control's name in CLASSIFIED or a field below, the state, the rung's
