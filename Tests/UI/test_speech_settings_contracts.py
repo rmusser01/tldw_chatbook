@@ -91,7 +91,6 @@ EXPECTED_CONTROL_IDS_BY_SCOPE = {
         "kokoro-max-tokens-input",
         "kokoro-performance-switch",
         "kokoro-use-onnx-switch",
-        "kokoro-voice-mixing-switch",
         "omnivoice-guidance-scale-input",
         "omnivoice-max-ref-duration-input",
         "omnivoice-model-root-input",
