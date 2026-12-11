@@ -1222,7 +1222,7 @@ async def test_keyed_double_clicks_at_the_band_edge_pick_the_provider_clicked(
 ):
     """TASK-34100.12.5: RED until that task lands; strict, so a fix announces itself.
 
-    The tallest sizes that still misfire, re-measured 2026-12-12: 9 of the 14
+    The tallest sizes that still misfire, re-measured 2026-12-11: 9 of the 14
     rows at 200x54 and at 100x56 (clicks 0.15 s apart, a fresh visit each).
     Remove the xfail mark when the task lands.
     """
