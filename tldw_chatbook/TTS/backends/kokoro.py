@@ -16,6 +16,7 @@ import time
 import wave
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import uuid4
@@ -48,7 +49,17 @@ from tldw_chatbook.TTS.adapter_types import TTSOperationError
 from tldw_chatbook.TTS.audio_schemas import OpenAISpeechRequest
 from tldw_chatbook.TTS.audio_service import get_audio_service
 from tldw_chatbook.TTS.base_backends import LocalTTSBackend
-from tldw_chatbook.TTS.kokoro_voice_mix import KOKORO_VOICE_LANGUAGES
+from tldw_chatbook.TTS.kokoro_voice_mix import (
+    KOKORO_MIX_VOICES,
+    KOKORO_VOICE_LANGUAGES,
+    KokoroMixError,
+    MixTerm,
+    blend_styles,
+    is_recipe,
+    parse_recipe,
+    voice_language,
+)
+from tldw_chatbook.TTS.kokoro_voice_mix_store import resolve_mix_voice
 from tldw_chatbook.TTS.text_processing import TextChunker, TextNormalizer
 from tldw_chatbook.Utils.path_validation import (
     validate_filename,
@@ -243,12 +254,33 @@ def _kokoro_stream_download(
         raise
 
 
+def _voice_error(message: str) -> TTSOperationError:
+    return TTSOperationError(
+        code="request_invalid",
+        message=message,
+        retryable=False,
+        operation_id="kokoro_voice",
+    )
+
+
+@dataclass(frozen=True)
+class ResolvedKokoroVoice:
+    """A request voice after mix/recipe/alias resolution; the first term is the base."""
+
+    base_voice: str
+    terms: tuple[MixTerm, ...]
+
+    @property
+    def is_blend(self) -> bool:
+        return len(self.terms) > 1
+
+
 class KokoroTTSBackend(LocalTTSBackend):
     """
     Kokoro Text-to-Speech backend supporting both ONNX and PyTorch models.
 
     Features:
-    - Voice mixing with weighted combinations
+    - Voice mixing: recipes and saved mixes blend style vectors
     - Advanced text chunking with token limits
     - Performance metrics tracking
     - Phoneme generation support
@@ -323,9 +355,6 @@ class KokoroTTSBackend(LocalTTSBackend):
         self._max_tokens = int(self.config.get("KOKORO_MAX_TOKENS", 500))
         self.text_chunker = TextChunker(max_tokens=self._max_tokens)
         self.normalizer = TextNormalizer()
-
-        # Voice mixing configuration
-        self.enable_voice_mixing = self.config.get("KOKORO_ENABLE_VOICE_MIXING", False)
 
         # Performance tracking
         self.track_performance = self.config.get("KOKORO_TRACK_PERFORMANCE", True)
@@ -789,28 +818,9 @@ class KokoroTTSBackend(LocalTTSBackend):
         start_time = time.time()
 
         try:
-            # Parse voice for potential mixing
-            voice_config = self._parse_voice_config(request.voice)
-
-            # Detect language from voice or use provided language code
-            if (
-                hasattr(request, "extra_params")
-                and request.extra_params
-                and "language" in request.extra_params
-            ):
-                lang = request.extra_params["language"]
-            else:
-                # Map voice prefix to espeak language codes
-                # kokoro voices: 'af_' = American Female, 'am_' = American Male,
-                #                'bf_' = British Female, 'bm_' = British Male
-                if (
-                    voice_config["primary_voice"]
-                    and len(voice_config["primary_voice"]) > 0
-                ):
-                    voice_prefix = voice_config["primary_voice"][0].lower()
-                    lang = KOKORO_VOICE_LANGUAGES.get(voice_prefix, "en-us")
-                else:
-                    lang = "en-us"  # Default to American English
+            resolved = self._resolve_voice(request.voice)
+            voice = self._onnx_voice(resolved)
+            lang = self._request_language(request, resolved)
 
             # Normalize text if requested
             text = request.input
@@ -819,7 +829,7 @@ class KokoroTTSBackend(LocalTTSBackend):
 
             logger.info(
                 f"KokoroTTSBackend: Generating audio for {len(text)} characters, "
-                f"voice={voice_config}, lang={lang}, format={request.response_format}"
+                f"voice={request.voice}, lang={lang}, format={request.response_format}"
             )
 
             # For PCM output, we can stream directly
@@ -837,17 +847,8 @@ class KokoroTTSBackend(LocalTTSBackend):
                     metrics={"format": "pcm"},
                 )
 
-                audio_generator = (
-                    self._generate_mixed_voice(
-                        text, voice_config, speed=request.speed, lang=lang
-                    )
-                    if voice_config["is_mixed"]
-                    else self._create_onnx_stream(
-                        text,
-                        voice=voice_config["primary_voice"],
-                        speed=request.speed,
-                        lang=lang,
-                    )
+                audio_generator = self._create_onnx_stream(
+                    text, voice=voice, speed=request.speed, lang=lang
                 )
                 async with aclosing(audio_generator):
                     async for samples, sample_rate in audio_generator:
@@ -902,21 +903,9 @@ class KokoroTTSBackend(LocalTTSBackend):
                 token_count = 0
                 total_samples = 0
                 sample_buffer = bytearray()
-                if voice_config["is_mixed"]:
-                    audio_generator = self._generate_mixed_voice(
-                        text,
-                        voice_config,
-                        speed=request.speed,
-                        lang=lang,
-                        max_samples=KOKORO_MAX_ENCODED_AUDIO_SAMPLES,
-                    )
-                else:
-                    audio_generator = self._create_onnx_stream(
-                        text,
-                        voice=voice_config["primary_voice"],
-                        speed=request.speed,
-                        lang=lang,
-                    )
+                audio_generator = self._create_onnx_stream(
+                    text, voice=voice, speed=request.speed, lang=lang
+                )
 
                 estimated_total_tokens = len(text.split()) * 2
                 async with aclosing(audio_generator):
@@ -1009,114 +998,54 @@ class KokoroTTSBackend(LocalTTSBackend):
                 recovery_action="retry",
             ) from e
 
-    def _parse_voice_config(self, voice_str: str) -> Dict[str, Any]:
-        """Parse voice string for potential mixing configuration or preset"""
-        # Check if it's a saved blend preset (starts with "blend:")
-        if voice_str.startswith("blend:"):
-            preset_name = voice_str[6:]  # Remove "blend:" prefix
-            blend_str = self.create_blend_from_preset(preset_name)
-            if blend_str:
-                voice_str = blend_str
-                logger.info(f"Using saved blend preset '{preset_name}': {blend_str}")
+    def _resolve_voice(self, voice: str) -> ResolvedKokoroVoice:
+        """Resolve a request voice to blend terms; never falls back to another voice.
+
+        Args:
+            voice: ``mix:``/``blend:`` ID, recipe (``af_nicole+af_aoede(0.2)``) or
+                plain voice/alias.
+
+        Returns:
+            The base voice and the terms to blend.
+
+        Raises:
+            TTSOperationError: ``request_invalid`` naming the problem.
+        """
+        try:
+            if voice.strip().lower().startswith(("mix:", "blend:")):
+                terms = parse_recipe(resolve_mix_voice(voice), KOKORO_MIX_VOICES)
+            elif is_recipe(voice):
+                terms = parse_recipe(voice, KOKORO_MIX_VOICES)
             else:
-                logger.warning(
-                    f"Blend preset '{preset_name}' not found, using default voice"
-                )
-                voice_str = "af_bella"
+                terms = [MixTerm(map_voice_to_kokoro(voice), 1.0)]
+        except KokoroMixError as exc:
+            raise _voice_error(str(exc)) from exc
+        return ResolvedKokoroVoice(terms[0].voice_id, tuple(terms))
 
-        if not self.enable_voice_mixing or ":" not in voice_str:
-            # Simple voice without mixing
-            return {
-                "primary_voice": map_voice_to_kokoro(voice_str),
-                "is_mixed": False,
-                "voices": [(map_voice_to_kokoro(voice_str), 1.0)],
-            }
+    def _onnx_voice(self, resolved: ResolvedKokoroVoice) -> str | np.ndarray:
+        """The ONNX ``voice`` argument: a plain ID, or one blended float32 style."""
+        if not resolved.is_blend:
+            return resolved.base_voice
 
-        # Parse mixed voice format: "voice1:weight1,voice2:weight2"
-        voices = []
-        total_weight = 0
+        def load_style(voice_id: str) -> np.ndarray:
+            try:
+                style = self.kokoro_instance.get_voice_style(voice_id)
+            except KeyError as exc:
+                raise _voice_error(
+                    f"Kokoro voice '{voice_id}' is not in the installed voice file"
+                ) from exc
+            return np.asarray(style, dtype=np.float32)
 
-        for voice_part in voice_str.split(","):
-            if ":" in voice_part:
-                voice_name, weight_str = voice_part.split(":", 1)
-                try:
-                    weight = float(weight_str)
-                except ValueError:
-                    weight = 1.0
-            else:
-                voice_name = voice_part
-                weight = 1.0
+        return np.asarray(blend_styles(resolved.terms, load_style), dtype=np.float32)
 
-            voices.append((map_voice_to_kokoro(voice_name.strip()), weight))
-            total_weight += weight
-
-        # Normalize weights to sum to 1.0
-        if total_weight > 0:
-            voices = [(v, w / total_weight) for v, w in voices]
-
-        return {
-            "primary_voice": voices[0][0],  # First voice as primary
-            "is_mixed": len(voices) > 1,
-            "voices": voices,
-        }
-
-    async def _generate_mixed_voice(
-        self,
-        text: str,
-        voice_config: dict[str, Any],
-        speed: float,
-        lang: str,
-        *,
-        max_samples: int | None = None,
-    ) -> AsyncGenerator[tuple[np.ndarray, int], None]:
-        """Generate audio with mixed voices"""
-        if not voice_config["is_mixed"]:
-            # Fallback to single voice
-            stream = self._create_onnx_stream(
-                text, voice=voice_config["primary_voice"], speed=speed, lang=lang
-            )
-            total_samples = 0
-            async with aclosing(stream):
-                async for samples, sr in stream:
-                    total_samples += int(np.size(samples))
-                    _check_audio_sample_limit(total_samples, max_samples)
-                    yield samples, sr
-            return
-
-        # Keep one running mix and one voice buffer, independent of voice count.
-        mixed_audio = np.zeros(0, dtype=np.float32)
-        sample_rate = 24000
-
-        for voice, weight in voice_config["voices"]:
-            sample_buffer = bytearray()
-            stream = self._create_onnx_stream(text, voice=voice, speed=speed, lang=lang)
-            async with aclosing(stream):
-                async for samples, sr in stream:
-                    sample_rate = sr
-                    _append_audio_samples(sample_buffer, samples, max_samples)
-            if not sample_buffer:
-                continue
-            voice_audio = np.frombuffer(sample_buffer, dtype=np.float32)
-            if len(voice_audio) > len(mixed_audio):
-                mixed_audio = np.pad(
-                    mixed_audio, (0, len(voice_audio) - len(mixed_audio))
-                )
-            mixed_audio[: len(voice_audio)] += voice_audio * weight
-            del voice_audio, sample_buffer
-
-        if not len(mixed_audio):
-            return
-
-        # Normalize to prevent clipping
-        max_val = np.abs(mixed_audio).max()
-        if max_val > 1.0:
-            mixed_audio /= max_val
-
-        # Yield in chunks for streaming
-        chunk_size = 8192
-        for i in range(0, len(mixed_audio), chunk_size):
-            chunk = mixed_audio[i : i + chunk_size]
-            yield chunk, sample_rate
+    @staticmethod
+    def _request_language(
+        request: OpenAISpeechRequest, resolved: ResolvedKokoroVoice
+    ) -> str:
+        """``extra_params["language"]`` wins; otherwise the base voice's prefix."""
+        if request.extra_params and "language" in request.extra_params:
+            return request.extra_params["language"]
+        return voice_language(resolved.base_voice.lower())
 
     def _update_performance_metrics(self, token_count: int, generation_time: float):
         """Update performance tracking metrics"""
@@ -1153,8 +1082,6 @@ class KokoroTTSBackend(LocalTTSBackend):
                         "build_model": kokoro_pytorch.build_model,
                         "generate": kokoro_pytorch.generate,
                         "load_voice": kokoro_pytorch.load_voice,
-                        "mix_voices": kokoro_pytorch.mix_voices,
-                        "parse_voice_mix": kokoro_pytorch.parse_voice_mix,
                         "get_available_voices": kokoro_pytorch.get_available_voices,
                     }
                 except ImportError as e:
@@ -1273,36 +1200,23 @@ class KokoroTTSBackend(LocalTTSBackend):
         start_time = time.time()
 
         try:
+            resolved = self._resolve_voice(request.voice)
             # Ensure model is loaded
             if not self.kokoro_model_pt:
                 await self._download_model_if_needed()
 
-            voice_config = self._parse_voice_config(request.voice)
-            voice = voice_config["primary_voice"]
-            voice_tensors = []
-            for name, weight in voice_config["voices"]:
-                await self._download_voice_if_needed(name)
-                pack = await self._run_native_work(self._load_voice_pack, name)
-                voice_tensors.append((pack, weight))
-            if voice_config["is_mixed"]:
-                voice_pack = self._kokoro_pt_modules["mix_voices"](voice_tensors)
-            else:
-                voice_pack = voice_tensors[0][0]
-
-            # Detect language from voice or use provided language code
-            if (
-                hasattr(request, "extra_params")
-                and request.extra_params
-                and "language" in request.extra_params
-            ):
-                lang = request.extra_params["language"]
-            else:
-                # Map voice prefix to espeak language codes
-                if voice and len(voice) > 0:
-                    voice_prefix = voice[0].lower()
-                    lang = KOKORO_VOICE_LANGUAGES.get(voice_prefix, "en-us")
-                else:
-                    lang = "en-us"
+            packs = {}
+            for term in resolved.terms:
+                await self._download_voice_if_needed(term.voice_id)
+                packs[term.voice_id] = await self._run_native_work(
+                    self._load_voice_pack, term.voice_id
+                )
+            voice_pack = (
+                blend_styles(resolved.terms, packs.__getitem__)
+                if resolved.is_blend
+                else packs[resolved.base_voice]
+            )
+            lang = self._request_language(request, resolved)
 
             # Split text into chunks
             text_chunks = self._split_text_for_pytorch(request.input)

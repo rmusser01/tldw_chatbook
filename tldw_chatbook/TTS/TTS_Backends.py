@@ -289,9 +289,6 @@ class TTSBackendManager:
                 ),
                 "KOKORO_DEVICE": config.get("KOKORO_DEVICE_DEFAULT", "cpu"),
                 "KOKORO_MAX_TOKENS": config.get("KOKORO_MAX_TOKENS", 500),
-                "KOKORO_ENABLE_VOICE_MIXING": config.get(
-                    "KOKORO_ENABLE_VOICE_MIXING", False
-                ),
                 "KOKORO_TRACK_PERFORMANCE": config.get(
                     "KOKORO_TRACK_PERFORMANCE", True
                 ),

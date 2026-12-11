@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-import re
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
@@ -16,6 +15,7 @@ import torch
 
 from tldw_chatbook.TTS.adapter_types import TTSOperationError
 from tldw_chatbook.TTS.kokoro_languages import japanese_dictionary_error
+from tldw_chatbook.TTS.kokoro_voice_mix import parse_recipe
 from tldw_chatbook.Utils.optional_deps import check_dependency
 from tldw_chatbook.Utils.path_validation import (
     validate_filename,
@@ -29,7 +29,6 @@ DEFAULT_MODEL_PATH = Path.home() / ".config" / "tldw_cli" / "models" / "kokoro"
 SAMPLE_RATE = 24000
 MODEL_REPO = "hexgrad/Kokoro-82M"
 MODEL_REVISION = "f3ff3571791e39611d31c381e3a41a3af07b4987"
-VOICE_PATTERN = re.compile(r"([a-z]+_[a-z]+)(?:\((\d+)\))?")
 LANGUAGE_CODES = {
     "en": "a",
     "en-us": "a",
@@ -252,24 +251,18 @@ def load_voice(voice_path: str, device: str = "cpu") -> torch.Tensor:
 
 
 def parse_voice_mix(voice_string: str) -> list[tuple[str, float]]:
-    """Parse weighted local voices such as ``af_bella(2)+af_sky(1)``.
+    """Parse a recipe such as ``af_bella(0.5)+af_sky`` with the shared mix grammar.
 
     Args:
-        voice_string: Plus-separated names with optional integer weights.
+        voice_string: Recipe; a term without a weight has weight one.
 
     Returns:
-        Name/weight pairs; bare nonempty names receive a weight of one.
-        Names are validated when resolving their local files.
+        Name/weight pairs. Names are validated when resolving their local files.
+
+    Raises:
+        KokoroMixError: The recipe is malformed (a ``ValueError``).
     """
-    voices = []
-    for part in voice_string.split("+"):
-        part = part.strip()
-        match = VOICE_PATTERN.fullmatch(part)
-        if match:
-            voices.append((match[1], float(match[2]) if match[2] else 1.0))
-        elif part:
-            voices.append((part, 1.0))
-    return voices
+    return [(t.voice_id, t.weight) for t in parse_recipe(voice_string)]
 
 
 def mix_voices(
