@@ -10,16 +10,13 @@
 
 /* ===== WIDGET: TraceFiltersDialog (UI/Widgets/trace_filter_bar.py) ===== */
 
-
 TraceFiltersDialog #trace-filter-dialog { width: 58; max-width: 94%; height: 17; padding: 0 2; background: $panel; }
 TraceFiltersDialog #trace-filter-dialog-title { height: 1; text-style: bold; }
 TraceFiltersDialog #trace-filter-dialog-time { height: 1; color: $text-muted; }
-
 TraceFiltersDialog #trace-filter-dialog-actions { height: 3; align-horizontal: right; }
 TraceFiltersDialog #trace-filter-dialog-actions Button { min-width: 9; }
 
 /* ===== WIDGET: ConsoleCapturePolicyDialog (Widgets/Console/console_capture_policy_dialog.py) ===== */
-
 
 ConsoleCapturePolicyDialog #capture-policy-dialog {
     width: 76; max-width: 96%; height: 22; max-height: 96%;
@@ -38,7 +35,6 @@ ConsoleCapturePolicyDialog #capture-policy-actions Button.capture-policy-action 
 ConsoleCapturePolicyDialog #capture-policy-status.-error { color: $error; }
 
 /* ===== WIDGET: ConsoleExchangeExportDialog (Widgets/Console/console_exchange_export_dialog.py) ===== */
-
 
 ConsoleExchangeExportDialog #exchange-export-dialog {
     width: 76;
@@ -68,8 +64,6 @@ ConsoleExchangeExportDialog #exchange-export-status.-error { color: $error; }
 
 /* ===== WIDGET: ConsolePromptComparisonModal (Widgets/Console/console_prompt_comparison_modal.py) ===== */
 
-
-
 ConsolePromptComparisonModal #console-prompt-comparison-modal {
     width: 90%;
     max-width: 100;
@@ -82,14 +76,12 @@ ConsolePromptComparisonModal #console-prompt-comparison-modal {
     color: $text;
     padding: 1 2;
 }
-
 ConsolePromptComparisonModal .console-prompt-comparison-label {
     width: 100%;
     height: 1;
     color: $text-muted;
     text-style: bold;
 }
-
 ConsolePromptComparisonModal #console-prompt-comparison-before,
 ConsolePromptComparisonModal #console-prompt-comparison-after {
     width: 100%;
@@ -98,7 +90,6 @@ ConsolePromptComparisonModal #console-prompt-comparison-after {
     border: solid $tldw-boundary;
     background: $surface;
 }
-
 ConsolePromptComparisonModal #console-prompt-comparison-actions {
     width: 100%;
     height: 3;
@@ -106,19 +97,16 @@ ConsolePromptComparisonModal #console-prompt-comparison-actions {
     margin: 1 0 0 0;
     align-horizontal: right;
 }
-
 ConsolePromptComparisonModal #console-prompt-comparison-restore {
     width: 18;
     min-width: 18;
 }
-
 ConsolePromptComparisonModal #console-prompt-comparison-keep {
     width: 22;
     min-width: 22;
 }
 
 /* ===== WIDGET: TraceExportDialog (Widgets/Console/trace_export_dialog.py) ===== */
-
 
 TraceExportDialog #trace-export-dialog {
     width: 78;
@@ -181,8 +169,6 @@ TraceExportDialog #trace-export-status.-error {
 
 /* ===== WIDGET: NoteSelectionDialog (Widgets/Note_Widgets/note_selection_dialog.py) ===== */
 
-
-
 NoteSelectionDialog #note-selection-container {
     width: 80;
     height: 50;
@@ -191,78 +177,63 @@ NoteSelectionDialog #note-selection-container {
     border: thick $primary;
     padding: 1;
 }
-
 NoteSelectionDialog .dialog-title {
     text-align: center;
     text-style: bold;
     margin-bottom: 1;
 }
-
 NoteSelectionDialog .search-row {
     height: 3;
     margin-bottom: 1;
 }
-
 NoteSelectionDialog #note-search-input {
     width: 100%;
 }
-
 NoteSelectionDialog #notes-list-container {
     height: 1fr;
     border: solid $secondary;
     margin-bottom: 1;
 }
-
 NoteSelectionDialog .note-item {
     padding: 1;
     margin-bottom: 1;
     border-bottom: dashed $secondary;
 }
-
 NoteSelectionDialog .note-item:hover {
     background: $boost;
 }
-
 NoteSelectionDialog .note-details {
     width: 1fr;
     margin-left: 1;
 }
-
 NoteSelectionDialog .note-title {
     text-style: bold;
 }
-
 NoteSelectionDialog .note-preview {
     color: $text-muted;
     text-style: italic;
     max-height: 2;
     overflow: hidden;
 }
-
 NoteSelectionDialog .note-date {
     color: $text-disabled;
 }
-
 NoteSelectionDialog .selection-info {
     height: 3;
     text-align: center;
     margin-bottom: 1;
 }
-
 NoteSelectionDialog .button-row {
     dock: bottom;
     height: 3;
     align: center middle;
     margin-top: 1;
 }
-
 NoteSelectionDialog .button-row Button {
     margin: 0 1;
 }
 
 /* ===== WIDGET: ConversationSelectionDialog (Widgets/conversation_selection_dialog.py) ===== */
-
-
 
 ConversationSelectionDialog #conversation-selection-container {
     width: 80;
@@ -272,81 +243,65 @@ ConversationSelectionDialog #conversation-selection-container {
     border: thick $primary;
     padding: 1;
 }
-
 ConversationSelectionDialog .dialog-title {
     text-align: center;
     text-style: bold;
     margin-bottom: 1;
 }
-
 ConversationSelectionDialog .search-row {
     height: 3;
     margin-bottom: 1;
 }
-
 ConversationSelectionDialog #conversation-search-input {
     width: 100%;
 }
-
 ConversationSelectionDialog #conversations-list-container {
     height: 1fr;
     border: solid $secondary;
     margin-bottom: 1;
 }
-
 ConversationSelectionDialog .conversation-item {
     padding: 1;
     margin-bottom: 1;
     border-bottom: dashed $secondary;
 }
-
 ConversationSelectionDialog .conversation-item:hover {
     background: $boost;
 }
-
 ConversationSelectionDialog .conversation-details {
     width: 1fr;
     margin-left: 1;
 }
-
 ConversationSelectionDialog .conversation-title {
     text-style: bold;
 }
-
 ConversationSelectionDialog .conversation-info {
     color: $text-muted;
 }
-
 ConversationSelectionDialog .conversation-date {
     color: $text-disabled;
 }
-
 ConversationSelectionDialog .options-section {
     height: auto;
     margin-bottom: 1;
     padding: 1;
     border: solid $secondary;
 }
-
 ConversationSelectionDialog .option-label {
     width: 20;
     margin-right: 1;
 }
-
 ConversationSelectionDialog .button-row {
     dock: bottom;
     height: 3;
     align: center middle;
     margin-top: 1;
 }
-
 ConversationSelectionDialog .button-row Button {
     margin: 0 1;
 }
 
 /* ===== WIDGET: EmojiPickerScreen (Widgets/emoji_picker.py) ===== */
-
-
 
 EmojiPickerScreen #dialog {
     width: 80%;
@@ -397,7 +352,6 @@ EmojiPickerScreen EmojiButton.emoji_button {
 EmojiPickerScreen EmojiButton.emoji_button:hover {
     background: $primary-background;
 }
-
 EmojiPickerScreen .no_emojis_message {
     width: 100%;
     content-align: center middle;
@@ -422,10 +376,6 @@ EmojiPickerScreen .dialog-title {
 
 /* ===== WIDGET: FileExtractionDialog (Widgets/file_extraction_dialog.py) ===== */
 
-
-
-
-
 FileExtractionDialog .dialog-title {
     text-align: center;
     text-style: bold;
@@ -433,38 +383,31 @@ FileExtractionDialog .dialog-title {
     background: $boost;
     width: 100%;
 }
-
 FileExtractionDialog #file-list {
     height: 15;
     margin: 1 0;
 }
-
 FileExtractionDialog #file-preview {
     height: 15;
     border: solid $primary;
     padding: 1;
     margin: 1 0;
 }
-
 FileExtractionDialog .dialog-buttons {
     dock: bottom;
     height: 3;
     align: center middle;
     padding: 1;
 }
-
 FileExtractionDialog .dialog-buttons Button {
     margin: 0 1;
 }
-
 FileExtractionDialog #filename-input {
     width: 100%;
     margin: 1 0;
 }
 
 /* ===== WIDGET: VoiceBlendDialog (Widgets/voice_blend_dialog.py) ===== */
-
-
 
 VoiceBlendDialog #voice-blend-container {
     width: 60;
@@ -474,53 +417,43 @@ VoiceBlendDialog #voice-blend-container {
     border: thick $primary;
     padding: 1;
 }
-
 VoiceBlendDialog .dialog-title {
     text-align: center;
     text-style: bold;
     margin-bottom: 1;
 }
-
 VoiceBlendDialog .form-row {
     height: 3;
     margin-bottom: 1;
 }
-
 VoiceBlendDialog .form-label {
     width: 15;
     height: 1;
     margin-top: 1;
 }
-
 VoiceBlendDialog #blend-name-input, VoiceBlendDialog #blend-description-input {
     width: 100%;
 }
-
 VoiceBlendDialog .voice-blend-entry {
     height: 3;
     margin-bottom: 1;
 }
-
 VoiceBlendDialog .weight-input {
     width: 15;
 }
-
 VoiceBlendDialog .remove-btn {
     width: 3;
     min-width: 3;
 }
-
 VoiceBlendDialog #add-voice-btn {
     margin: 1 0;
 }
-
 VoiceBlendDialog .button-row {
     dock: bottom;
     height: 3;
     align: center middle;
     margin-top: 1;
 }
-
 VoiceBlendDialog .button-row Button {
     margin: 0 1;
 }

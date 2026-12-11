@@ -10,30 +10,23 @@
 
 /* ===== WIDGET: ConsolePromptQueueRegion (UI/Console_Modules/prompt_queue.py) ===== */
 
-
-
-
-
 ConsolePromptQueueRegion #console-prompt-queue-summary {
     width: auto;
     min-width: 20;
     height: 1;
     color: $warning;
 }
-
 ConsolePromptQueueRegion #console-prompt-queue-preview {
     width: 1fr;
     height: 1;
     color: $text-muted;
     text-overflow: ellipsis;
 }
-
 ConsolePromptQueueRegion #console-prompt-queue-manage {
     min-width: 8;
     height: 1;
     padding: 0 1;
 }
-
 ConsolePromptQueueRegion #console-prompt-queue-pause {
     min-width: 15;
     height: 1;
@@ -42,59 +35,47 @@ ConsolePromptQueueRegion #console-prompt-queue-pause {
 
 /* ===== WIDGET: LLMManagementWindow (UI/LLM_Management_Window.py) ===== */
 
-
-
 LLMManagementWindow #llm-main-content {
     width: 1fr;
     height: 100%;
     background: $background;
     padding: 1 2;
 }
-
 LLMManagementWindow .prereq-hint {
     color: $text-muted;
     margin: 0 0 1 0;
     height: auto;
 }
-
 LLMManagementWindow .llm-view {
     display: none;
     height: 100%;
     width: 100%;
 }
-
 LLMManagementWindow .llm-view.-active {
     display: block;
 }
-
 LLMManagementWindow .section-title {
     text-style: bold;
     margin: 1 0;
     color: $primary;
 }
-
 LLMManagementWindow .section_label {
     text-style: bold;
     margin: 1 0;
     color: $secondary;
 }
-
 LLMManagementWindow .description {
     margin: 0 0 1 0;
     color: $text-muted;
 }
-
 LLMManagementWindow .label {
     margin: 1 0 0 0;
 }
-
 LLMManagementWindow .input_container {
     layout: horizontal;
     height: 3;
     margin: 0 0 1 0;
 }
-
-
 LLMManagementWindow .inline-label {
     width: 28;
     height: 3;
@@ -102,123 +83,99 @@ LLMManagementWindow .inline-label {
     padding-right: 1;
     color: $text;
 }
-
 LLMManagementWindow .input_container Input {
     width: 1fr;
     min-width: 16;
 }
-
 LLMManagementWindow .input_container Button {
     width: auto;
     margin: 0 0 0 1;
 }
-
 LLMManagementWindow .button_container {
     layout: horizontal;
     margin: 1 0;
     height: 3;
 }
-
 LLMManagementWindow .button_container Button {
     margin: 0 1 0 0;
 }
-
 LLMManagementWindow .log_output {
     height: 15;
     border: solid $primary;
     margin: 1 0;
 }
-
 LLMManagementWindow .help-text-display {
     height: 10;
     border: solid $secondary;
     padding: 1;
 }
-
 LLMManagementWindow .additional_args_textarea {
     height: 5;
     margin: 0 0 1 0;
 }
-
 LLMManagementWindow .separator {
     height: 1;
     margin: 1 0;
     color: $primary;
 }
-
 LLMManagementWindow .ollama-button-bar {
     layout: horizontal;
     height: 3;
     margin: 1 0;
 }
-
 LLMManagementWindow .ollama-button-bar Button {
     margin: 0 1 0 0;
 }
-
 LLMManagementWindow .ollama-actions-grid {
     layout: horizontal;
     margin: 1 0;
 }
-
 LLMManagementWindow .ollama-actions-column {
     width: 50%;
     padding: 0 1;
 }
-
 LLMManagementWindow .column-title {
     text-style: bold;
     margin: 0 0 1 0;
     color: $secondary;
 }
-
 LLMManagementWindow .input_field_short {
     width: 40%;
 }
-
 LLMManagementWindow .input_field_long {
     width: 100%;
 }
-
 LLMManagementWindow .action_button_short {
     width: auto;
 }
-
 LLMManagementWindow .full_width_button {
     width: 100%;
     margin: 1 0;
 }
-
 LLMManagementWindow .delete_button {
     background: $error;
 }
-
 LLMManagementWindow .embeddings_container {
     layout: horizontal;
     margin: 1 0;
 }
-
 LLMManagementWindow .embeddings_inputs {
     width: 70%;
 }
-
 LLMManagementWindow .action_button_tall {
     width: 30%;
     margin: 0 0 0 1;
 }
-
 LLMManagementWindow .output_textarea_medium {
     height: 10;
     margin: 1 0;
 }
-
 LLMManagementWindow .log_output_large {
     height: 20;
     margin: 1 0;
 }
 
 /* ===== WIDGET: SkillImportChoiceModal (UI/Library_Modules/skill_import_choice_modal.py) ===== */
-
 
 SkillImportChoiceModal #skill-import-choice {
     width: 88;
@@ -251,7 +208,6 @@ SkillImportChoiceModal #skill-import-choice-actions Button.skill-import-choice-m
 
 /* ===== WIDGET: SkillRecoveryReviewModal (UI/Library_Modules/skills_trust_modals.py) ===== */
 
-
 SkillRecoveryReviewModal #skills-recovery-review { width: 90%; max-width: 110; height: 90%; border: tall $accent; padding: 1 2; background: $surface; }
 SkillRecoveryReviewModal #skills-recovery-scroll { height: 1fr; }
 SkillRecoveryReviewModal #skills-recovery-scroll Static.skill-recovery-review-modal-static { height: auto; margin-bottom: 1; }
@@ -261,7 +217,6 @@ SkillRecoveryReviewModal #skills-recovery-status { height: auto; color: $warning
 
 /* ===== WIDGET: LogsWindow (UI/Logs_Window.py) ===== */
 
-
 LogsWindow #app-log-display {
     height: 1fr;
 }
@@ -270,8 +225,6 @@ LogsWindow #logs-empty-state {
 }
 
 /* ===== WIDGET: MCPAuditMode (UI/MCP_Modules/mcp_audit_mode.py) ===== */
-
-
 
 MCPAuditMode #mcp-audit-filter-bar {
     layout: vertical;
@@ -302,12 +255,10 @@ MCPAuditMode #mcp-audit-empty {
     height: auto;
     min-height: 0;
 }
-
 MCPAuditMode #mcp-audit-subview-strip {
     height: auto;
     min-height: 0;
 }
-
 MCPAuditMode #mcp-audit-executions-view,
 MCPAuditMode #mcp-audit-findings-view {
     width: 1fr;
@@ -326,52 +277,42 @@ MCPAuditMode #mcp-audit-findings-empty {
 
 /* ===== WIDGET: MCPInspector (UI/MCP_Modules/mcp_inspector.py) ===== */
 
-
-
 MCPInspector #mcp-inspector-test-panel {
     height: auto;
 }
-
 MCPInspector #mcp-inspector-state {
     width: 1fr;
     height: auto;
     min-height: 1;
 }
 MCPInspector #mcp-inspector-actions {
-
     height: auto;
     min-height: 0;
 }
-
 MCPInspector #mcp-inspector-tool {
     height: auto;
     min-height: 0;
     display: none;
 }
-
 MCPInspector #mcp-inspector-permission {
     height: auto;
     min-height: 0;
     display: none;
 }
-
 MCPInspector #mcp-inspector-audit {
     height: auto;
     min-height: 0;
     display: none;
 }
-
 MCPInspector #mcp-inspector-finding {
     height: auto;
     min-height: 0;
     display: none;
 }
-
 MCPInspector #mcp-inspector-audit-scroll {
     height: 12;
     min-height: 6;
 }
-
 MCPInspector #mcp-adv-collapsible {
     height: auto;
     min-height: 0;
@@ -393,11 +334,9 @@ MCPInspector Button.mcp-inspector-action {
     height: 1;
     min-height: 1;
     border: none;
-
     text-align: left;
     content-align: left middle;
 }
-
 MCPInspector Button.mcp-inspector-action:disabled {
     opacity: 100%;
     background: $surface;
@@ -410,22 +349,18 @@ MCPInspector Button.mcp-inspector-action:disabled:hover {
     color: $text-muted;
     text-style: none;
 }
-
 MCPInspector .mcp-status-muted {
     color: $text-muted;
 }
-
 MCPInspector .mcp-inspector-result-note {
     color: $text-muted;
     height: auto;
     min-height: 0;
 }
-
 MCPInspector #mcp-inspector-test-result-raw {
     height: auto;
     min-height: 0;
 }
-
 MCPInspector #mcp-inspector-test-result-raw-scroll {
     height: 12;
     min-height: 6;
@@ -433,13 +368,10 @@ MCPInspector #mcp-inspector-test-result-raw-scroll {
 
 /* ===== WIDGET: MCPPermissionsMode (UI/MCP_Modules/mcp_permissions_mode.py) ===== */
 
-
-
 MCPPermissionsMode #mcp-perm-filter-text {
     height: auto;
     min-height: 0;
 }
-
 MCPPermissionsMode #mcp-perm-table {
     height: auto;
     max-height: 70%;
@@ -449,39 +381,33 @@ MCPPermissionsMode #mcp-perm-preview {
     height: auto;
     min-height: 0;
 }
-
 MCPPermissionsMode #mcp-perm-legend {
     height: auto;
     min-height: 0;
     color: $text-muted;
 }
-
 MCPPermissionsMode #mcp-perm-profile-hint {
     height: auto;
     min-height: 0;
     color: $text-muted;
     padding: 0 1;
 }
-
 MCPPermissionsMode #mcp-perm-kill-switch-hint {
     height: auto;
     min-height: 0;
     color: $text-muted;
     padding: 0 1;
 }
-
 MCPPermissionsMode #mcp-perm-explainer {
     height: auto;
     min-height: 0;
     color: $text-muted;
     padding: 0 1;
 }
-
 MCPPermissionsMode #mcp-perm-server-profiles-slot {
     height: auto;
     min-height: 0;
 }
-
 MCPPermissionsMode #mcp-perm-suggestions-table {
     height: auto;
     max-height: 12;
@@ -496,23 +422,19 @@ MCPPermissionsMode #mcp-perm-suggestions-hint {
 
 /* ===== WIDGET: MCPRail (UI/MCP_Modules/mcp_rail.py) ===== */
 
-
 MCPRail Button.mcp-rail-row {
     width: 100%;
     height: 1;
     min-height: 1;
     padding: 0 1;
     border: none;
-
     text-align: left;
     content-align: left middle;
 }
-
 MCPRail #mcp-rail-empty {
     color: $text-muted;
     padding: 0 1;
 }
-
 MCPRail #mcp-rail-state-legend {
     height: auto;
     min-height: 0;
@@ -524,8 +446,6 @@ MCPRail #mcp-rail-console-warning {
 }
 
 /* ===== WIDGET: MCPServersMode (UI/MCP_Modules/mcp_servers_mode.py) ===== */
-
-
 
 MCPServersMode #mcp-servers-table {
     height: auto;
@@ -558,13 +478,11 @@ MCPServersMode #mcp-detail-tool-gates {
 MCPServersMode #mcp-overview-summary-glyph {
     width: 2;
 }
-
 MCPServersMode #mcp-overview-summary {
     width: 1fr;
     height: auto;
     min-height: 1;
 }
-
 MCPServersMode #mcp-servers-legend {
     height: auto;
     min-height: 0;
@@ -572,7 +490,6 @@ MCPServersMode #mcp-servers-legend {
 }
 
 /* ===== WIDGET: MCPToolsMode (UI/MCP_Modules/mcp_tools_mode.py) ===== */
-
 
 MCPToolsMode #mcp-tools-filter-bar {
     height: auto;
@@ -597,7 +514,6 @@ MCPToolsMode #mcp-tools-local-config-status.is-error {
     color: $error;
     text-style: bold;
 }
-
 MCPToolsMode #mcp-tools-local-enabled {
     min-width: 0;
     max-width: 100%;
@@ -620,7 +536,6 @@ MCPToolsMode #mcp-tools-filter-server-slot {
 MCPToolsMode #mcp-tools-filter-server-slot Select {
     width: 28;
 }
-
 MCPToolsMode #mcp-tools-table {
     height: auto;
     max-height: 70%;
@@ -633,7 +548,6 @@ MCPToolsMode #mcp-tools-empty {
 
 /* ===== WIDGET: MCPWorkbench (UI/MCP_Modules/mcp_workbench.py) ===== */
 
-
 MCPWorkbench #mcp-hub-grid {
     width: 100%;
     height: 100%;
@@ -645,7 +559,6 @@ MCPWorkbench #mcp-hub-canvas {
     height: 100%;
     min-height: 0;
 }
-
 MCPWorkbench #mcp-hub-grid.mcp-compact #mcp-hub-rail {
     width: 2fr;
     min-width: 16;
@@ -658,7 +571,6 @@ MCPWorkbench #mcp-hub-grid.mcp-compact #mcp-hub-inspector {
     width: 2fr;
     min-width: 20;
 }
-
 MCPWorkbench #mcp-hub-row {
     width: 8fr;
     min-width: 0;
@@ -669,7 +581,6 @@ MCPWorkbench #mcp-hub-grid.mcp-compact #mcp-hub-row {
     width: 9fr;
     min-width: 46;
 }
-
 MCPWorkbench #mcp-hub-grid.mcp-stacked {
     layout: vertical;
 }
@@ -689,8 +600,6 @@ MCPWorkbench #mcp-hub-grid.mcp-stacked #mcp-hub-inspector {
 }
 
 /* ===== WIDGET: BaseAppScreen (UI/Navigation/base_app_screen.py) ===== */
-
-
 
 BaseAppScreen #screen-content {
     width: 100%;
@@ -761,8 +670,6 @@ KanbanBoardScreen #kanban-card-inspector {
 
 /* ===== WIDGET: MainNavigationBar (UI/Navigation/main_navigation.py) ===== */
 
-
-
 MainNavigationBar .main-nav {
     height: 100%;
     width: 1fr;
@@ -773,7 +680,6 @@ MainNavigationBar .main-nav {
     overflow-x: auto;
     scrollbar-size-horizontal: 0;
 }
-
 MainNavigationBar .nav-button {
     margin: 0;
     padding: 0;
@@ -784,13 +690,11 @@ MainNavigationBar .nav-button {
     min-height: 3;
     content-align: center middle;
 }
-
 MainNavigationBar .nav-button:hover {
     background: $surface;
     border: solid $primary-lighten-1;
     text-style: bold;
 }
-
 MainNavigationBar .nav-button:focus {
     background: $surface;
     border: solid $primary;
@@ -798,14 +702,12 @@ MainNavigationBar .nav-button:focus {
     color: $text;
     outline: none;
 }
-
 MainNavigationBar .nav-button.is-active {
     background: $primary-darken-1;
     border: round $tldw-active-edge;
     text-style: bold;
     color: $text;
 }
-
 MainNavigationBar .nav-button.is-active:focus {
     background: $primary-darken-1;
     border: round $tldw-active-edge;
@@ -813,7 +715,6 @@ MainNavigationBar .nav-button.is-active:focus {
     color: $text;
     outline: none;
 }
-
 MainNavigationBar .nav-group-separator {
     margin: 0;
     padding: 0 1;
@@ -821,8 +722,6 @@ MainNavigationBar .nav-group-separator {
     width: auto;
     text-style: bold;
 }
-
-
 MainNavigationBar .nav-button.nav-button-clip-ghost,
 MainNavigationBar .nav-button.nav-button-clip-ghost:hover,
 MainNavigationBar .nav-button.nav-button-clip-ghost:focus,
@@ -835,7 +734,6 @@ MainNavigationBar .nav-button.nav-button-clip-ghost:disabled {
     opacity: 100% !important;
     text-opacity: 100% !important;
 }
-
 MainNavigationBar .nav-overflow-hint {
     width: auto;
     min-width: 0;
@@ -847,13 +745,11 @@ MainNavigationBar .nav-overflow-hint {
     background: transparent;
     border: none;
 }
-
 MainNavigationBar .nav-overflow-hint:hover {
     color: $text;
     background: $surface;
     text-style: bold;
 }
-
 MainNavigationBar .nav-overflow-hint:focus {
     background: $surface;
     color: $text;
@@ -862,16 +758,12 @@ MainNavigationBar .nav-overflow-hint:focus {
 
 /* ===== WIDGET: LibraryScreen (UI/Screens/library_screen.py) ===== */
 
-
-
-
 LibraryScreen #library-contract-grid {
     height: 1fr;
     min-height: 20;
     padding: 1;
     border: solid $surface-lighten-1;
 }
-
 LibraryScreen .library-region {
     min-width: 0;
     height: 100%;
@@ -879,21 +771,17 @@ LibraryScreen .library-region {
     padding: 1;
     border: solid $surface-lighten-1;
 }
-
 LibraryScreen #library-source-browser {
     width: 31;
     min-width: 31;
     max-width: 31;
 }
-
 LibraryScreen #library-source-detail {
     width: 5fr;
 }
-
 LibraryScreen #library-source-inspector {
     width: 2fr;
 }
-
 LibraryScreen #library-source-browser .library-source-action {
     height: 1;
     min-height: 1;
@@ -905,12 +793,10 @@ LibraryScreen #library-source-browser .library-source-action {
     content-align: left middle;
     text-style: none;
 }
-
 LibraryScreen #library-source-browser .library-source-action-spacer {
     height: 0;
     min-height: 0;
 }
-
 LibraryScreen .library-source-active-marker {
     height: 1;
     min-height: 1;
@@ -919,33 +805,27 @@ LibraryScreen .library-source-active-marker {
     color: $text;
     text-style: bold;
 }
-
 LibraryScreen .library-source-group-rule {
     height: 1;
     min-height: 1;
     color: $text-muted;
 }
-
 LibraryScreen .library-source-action-meta {
     color: $text-muted;
     height: 1;
     min-height: 1;
     margin-bottom: 1;
 }
-
 LibraryScreen .library-hub-spacer {
     height: 1;
     min-height: 1;
 }
-
-
 LibraryScreen .library-hub-meta {
     color: $text-muted;
     height: auto;
     min-height: 0;
     margin-top: 1;
 }
-
 LibraryScreen #library-hub-actions {
     height: auto;
     min-height: 0;
@@ -955,7 +835,6 @@ LibraryScreen Button.library-hub-action {
     height: 1;
     min-height: 1;
 }
-
 LibraryScreen Button.library-hub-recent {
     height: 1;
     min-height: 1;
@@ -963,7 +842,6 @@ LibraryScreen Button.library-hub-recent {
     text-align: left;
     content-align: left middle;
 }
-
 LibraryScreen #library-collection-form Input {
     height: 3;
     min-height: 3;
@@ -972,7 +850,6 @@ LibraryScreen #library-collection-form Input {
     background: $surface;
     color: $text;
 }
-
 LibraryScreen #library-collection-actions Button {
     height: 1;
     min-height: 1;
@@ -981,12 +858,10 @@ LibraryScreen #library-collection-actions Button {
     background: transparent;
     content-align: left middle;
 }
-
 LibraryScreen #library-notes-source-strip {
     height: 1;
     min-height: 1;
 }
-
 LibraryScreen #library-notes-source-strip Button {
     width: auto;
     min-width: 0;
@@ -996,11 +871,9 @@ LibraryScreen #library-notes-source-strip Button {
     border: none;
     background: transparent;
 }
-
 LibraryScreen #library-notes-source-strip Button.-selected {
     text-style: bold;
 }
-
 LibraryScreen #library-notes-source-separator {
     width: 1;
     min-width: 1;
@@ -1015,7 +888,6 @@ LibraryScreen #library-notes-authority {
     min-height: 1;
     color: $text-muted;
 }
-
 LibraryScreen #library-notes-filter-row,
 LibraryScreen #library-notes-status-row,
 LibraryScreen #library-note-heading,
@@ -1027,40 +899,32 @@ LibraryScreen #library-notes-create-heading {
     height: auto;
     min-height: 0;
 }
-
 LibraryScreen #library-notes-create-viewport {
     height: 1fr;
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
 }
-
-
 LibraryScreen #library-note-preview-region {
     margin: 0 0 1 0;
     border: solid $surface-lighten-1;
     overflow-y: auto;
     overflow-x: hidden;
 }
-
 LibraryScreen #library-note-context-region {
     border: solid $surface-lighten-1;
 }
-
-
 LibraryScreen #library-note-preview-region:focus,
 LibraryScreen #library-note-context-region:focus {
     border: heavy $accent;
     outline: none;
     background: $boost;
 }
-
 LibraryScreen #library-note-conflict-copy:focus {
     background: $boost;
     color: $text;
     text-style: bold underline;
 }
-
 LibraryScreen #library-note-preview-body {
     height: auto;
     min-height: 0;
@@ -1070,13 +934,11 @@ LibraryScreen #library-note-preview-body {
     overflow-y: hidden;
     overflow-x: hidden;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact {
     padding: 0;
     margin: 0;
     border: none;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-canvas {
     padding: 0;
     margin: 0;
@@ -1084,7 +946,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-canvas {
     overflow-x: hidden;
     overflow-y: hidden;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-notes-canvas,
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-work-pane {
     width: 1fr;
@@ -1115,7 +976,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-notes-header {
     text-wrap: nowrap;
     text-overflow: ellipsis;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-notes-filter-row {
     layout: horizontal;
     height: 1;
@@ -1123,13 +983,11 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-notes-filter-ro
     max-height: 1;
     margin: 0;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-notes-filter-label {
     width: 8;
     height: 1;
     padding: 0 1;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-notes-filter {
     width: 1fr;
     height: 1;
@@ -1138,7 +996,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-notes-filter {
     padding: 0 1;
     border: none;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-notes-browse-actions,
 LibraryScreen #library-shell-grid.library-notes-compact #library-notes-sort-choices,
 LibraryScreen #library-shell-grid.library-notes-compact #library-notes-transfer-actions,
@@ -1152,7 +1009,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-delete-act
     margin: 0;
     overflow-x: hidden;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact .library-canvas-action {
     width: auto;
     min-width: 0;
@@ -1163,7 +1019,6 @@ LibraryScreen #library-shell-grid.library-notes-compact .library-canvas-action {
     padding: 0 1;
     border: none;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-notes-status-row {
     layout: horizontal;
     height: 1;
@@ -1172,7 +1027,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-notes-status-ro
     margin: 0;
     overflow-x: hidden;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-notes-status {
     width: 1fr;
     height: 1;
@@ -1182,11 +1036,9 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-notes-status {
     text-wrap: nowrap;
     text-overflow: ellipsis;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-notes-filter-clear {
     width: auto;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-notes-selection-status {
     height: 1;
     min-height: 1;
@@ -1194,7 +1046,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-notes-selection
     margin: 0;
     padding: 0 1;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-notes-list {
     width: 1fr;
     max-width: 100%;
@@ -1205,7 +1056,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-notes-list {
     overflow-y: auto;
     overflow-x: hidden;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-notes-empty {
     height: 1fr;
     min-height: 0;
@@ -1214,7 +1064,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-notes-empty {
     overflow-y: auto;
     overflow-x: hidden;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-heading {
     layout: horizontal;
     height: 1;
@@ -1223,7 +1072,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-heading {
     margin: 0;
     overflow-x: hidden;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-editor-title,
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-preview-title,
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-title,
@@ -1238,7 +1086,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-notes-create-he
     text-wrap: nowrap;
     text-overflow: ellipsis;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-editor-region {
     height: 1fr;
     min-height: 0;
@@ -1246,7 +1093,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-editor-reg
     overflow-x: hidden;
     overflow-y: hidden;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-title-row,
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-keywords-row {
     layout: horizontal;
@@ -1255,7 +1101,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-keywords-r
     max-height: 1;
     margin: 0;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-title-label,
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-keywords-label,
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-keywords-label {
@@ -1263,7 +1108,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-ke
     height: 1;
     padding: 0 1;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-title,
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-keywords,
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-keywords {
@@ -1274,7 +1118,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-ke
     padding: 0 1;
     border: none;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-body-label {
     height: 1;
     min-height: 1;
@@ -1282,7 +1125,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-body-label
     margin: 0;
     padding: 0 1;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-body {
     height: 1fr;
     min-height: 0;
@@ -1290,7 +1132,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-body {
     margin: 0;
     overflow-x: hidden;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-preview-region {
     height: 1fr;
     min-height: 0;
@@ -1299,7 +1140,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-preview-re
     overflow-y: auto;
     overflow-x: hidden;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-preview-body {
     height: auto;
     min-height: 0;
@@ -1309,7 +1149,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-preview-bo
     overflow-y: hidden;
     overflow-x: hidden;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-region {
     height: 1fr;
     min-height: 0;
@@ -1318,28 +1157,23 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-re
     overflow-y: auto;
     overflow-x: hidden;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-region .destination-section,
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-region > .library-canvas-action {
     height: 1;
     min-height: 1;
     margin: 0;
 }
-
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-meta {
     height: auto;
     min-height: 1;
     margin: 0;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-keywords-row {
     layout: horizontal;
     height: 1;
     min-height: 1;
     margin: 0;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-status {
     height: 1;
     min-height: 1;
@@ -1349,7 +1183,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-status {
     text-wrap: nowrap;
     text-overflow: ellipsis;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact .library-note-validation #library-note-status {
     height: 2;
     min-height: 2;
@@ -1357,7 +1190,6 @@ LibraryScreen #library-shell-grid.library-notes-compact .library-note-validation
     text-wrap: wrap;
     text-overflow: clip;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-transfer-status,
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-transfer-status {
     display: none;
@@ -1365,14 +1197,12 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-context-tr
     min-height: 0;
     margin: 0;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-conflict-region {
     height: 3;
     min-height: 3;
     max-height: 3;
     margin: 0;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-conflict-copy {
     height: 2;
     min-height: 2;
@@ -1380,14 +1210,12 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-conflict-c
     margin: 0;
     padding: 0 1;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-delete-confirmation {
     height: 2;
     min-height: 2;
     max-height: 2;
     margin: 0;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-delete-confirm-copy {
     height: 1;
     min-height: 1;
@@ -1397,7 +1225,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-delete-con
     text-wrap: nowrap;
     text-overflow: ellipsis;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-notes-create-heading {
     layout: horizontal;
     height: 1;
@@ -1405,7 +1232,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-notes-create-he
     max-height: 1;
     margin: 0;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-notes-create-viewport {
     height: 1fr;
     min-height: 0;
@@ -1414,7 +1240,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-notes-create-vi
     overflow-y: auto;
     overflow-x: hidden;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-load-state {
     width: 100%;
     height: 1fr;
@@ -1423,14 +1248,12 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-load-state
     padding: 0;
     overflow: hidden;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-load-heading {
     height: 1;
     min-height: 1;
     max-height: 1;
     margin: 0;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-loading {
     height: 1;
     min-height: 1;
@@ -1440,7 +1263,6 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-loading {
     text-wrap: nowrap;
     text-overflow: ellipsis;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-note-loading-viewport {
     height: 1fr;
     min-height: 0;
@@ -1448,14 +1270,11 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-note-loading-vi
     overflow-y: auto;
     overflow-x: hidden;
 }
-
-
 LibraryScreen #library-media-workbench {
     width: 100%;
     height: 1fr;
     min-height: 0;
 }
-
 LibraryScreen #library-media-list,
 LibraryScreen #library-media-preview,
 LibraryScreen #library-media-detail-empty {
@@ -1466,27 +1285,22 @@ LibraryScreen #library-media-detail-empty {
     overflow-y: auto;
     overflow-x: hidden;
 }
-
 LibraryScreen #library-media-preview,
 LibraryScreen #library-media-detail-empty {
     margin: 0 0 0 1;
     padding: 0 1;
 }
-
 LibraryScreen #library-media-detail-empty {
     color: $text-muted;
 }
-
 LibraryScreen #library-media-workbench.has-preview #library-media-detail-empty {
     display: none;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-media-workbench {
     layout: vertical;
     height: 1fr;
     min-height: 0;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-media-list {
     width: 100%;
     height: 100%;
@@ -1495,29 +1309,23 @@ LibraryScreen #library-shell-grid.library-notes-compact #library-media-list {
     padding: 0;
     overflow-y: hidden;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-media-row-scroll {
     height: 1fr;
     min-height: 0;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact .library-media-row {
     height: 1;
     min-height: 1;
     margin: 0;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-media-preview {
     display: none;
 }
-
 LibraryScreen #library-shell-grid.library-notes-compact #library-media-detail-empty {
     display: none;
 }
 
 /* ===== WIDGET: ModelCatalogConsentModal (UI/Screens/model_catalog_consent.py) ===== */
-
-
 
 ModelCatalogConsentModal #model-catalog-consent-dialog {
     width: 72;
@@ -1526,22 +1334,18 @@ ModelCatalogConsentModal #model-catalog-consent-dialog {
     border: round $accent;
     padding: 1 2;
 }
-
 ModelCatalogConsentModal #model-catalog-consent-title {
     text-style: bold;
     margin-bottom: 1;
 }
-
 ModelCatalogConsentModal #model-catalog-consent-copy {
     height: auto;
     margin-bottom: 1;
 }
-
 ModelCatalogConsentModal #model-catalog-consent-actions {
     height: 3;
     align-horizontal: right;
 }
-
 ModelCatalogConsentModal #model-catalog-consent-actions Button {
     min-width: 16;
     height: 3;
@@ -1551,22 +1355,18 @@ ModelCatalogConsentModal #model-catalog-consent-actions Button {
 
 /* ===== WIDGET: PersonasScreen (UI/Screens/personas_screen.py) ===== */
 
-
-
 PersonasScreen #personas-mode-strip {
     height: 1;
     min-height: 1;
     padding: 0 1;
     overflow: hidden;
 }
-
 PersonasScreen #personas-mode-label {
     width: 8;
     min-width: 8;
     height: 1;
     min-height: 1;
 }
-
 PersonasScreen Button.personas-mode-chip {
     width: auto;
     min-width: 0;
@@ -1575,107 +1375,85 @@ PersonasScreen Button.personas-mode-chip {
     padding: 0 1;
     border: none;
 }
-
 PersonasScreen .personas-mode-chip.is-active {
     border: none;
     text-style: bold underline;
 }
-
 PersonasScreen #personas-workbench {
     height: 1fr;
-
     min-height: 10;
     padding: 1;
 }
-
 PersonasScreen #personas-workbench .destination-workbench-pane {
     min-width: 0;
     height: 100%;
     min-height: 6;
     padding: 0 1;
 }
-
 PersonasScreen #personas-library-pane {
     width: 2fr;
 }
-
 PersonasScreen #personas-work-area {
     width: 4fr;
-
     min-width: 40;
 }
-
 PersonasScreen #personas-inspector-pane {
     width: 2fr;
 }
-
 PersonasScreen #personas-workbench.personas-workbench-compact {
     padding: 0;
 }
-
 PersonasScreen #personas-library-pane.personas-workbench-compact-pane {
     width: 1fr;
     min-width: 16;
     padding: 0 1;
 }
-
 PersonasScreen #personas-work-area.personas-workbench-compact-pane {
     width: 3fr;
     min-width: 34;
     padding: 0 1;
 }
-
 PersonasScreen #personas-inspector-pane.personas-workbench-compact-pane {
     width: 1fr;
     min-width: 22;
     padding: 0 1;
 }
-
 PersonasScreen #personas-detail-stack {
     width: 100%;
     height: 1fr;
     min-height: 0;
 }
-
 PersonasScreen #personas-characters-empty {
     width: 1fr;
     height: 1fr;
-
     content-align: left top;
     text-align: left;
     padding: 1 2;
     color: $text-muted;
 }
-
 PersonasScreen #personas-library-rows {
     height: 1fr;
     min-height: 1;
 }
-
 PersonasScreen #personas-conversation-actions {
     height: 9;
     min-height: 9;
     width: 100%;
 }
-
 PersonasScreen #personas-conversation-actions Button {
     min-width: 0;
     height: 3;
     margin: 0;
 }
-
 PersonasScreen #personas-conversation-resume,
 PersonasScreen #personas-conversation-continue-console,
 PersonasScreen #personas-conversation-navigation-actions {
     width: 100%;
     height: 3;
 }
-
 PersonasScreen #personas-conversation-navigation-actions Button {
     width: 1fr;
 }
-
-
 PersonasScreen #personas-character-attachments {
     height: auto;
     width: 100%;
@@ -1683,9 +1461,7 @@ PersonasScreen #personas-character-attachments {
 
 /* ===== WIDGET: ConflictsTab (UI/Screens/scheduling/conflicts_tab.py) ===== */
 
-
 ConflictsTab #scheduling-conflicts-table {
-
     height: auto;
     max-height: 15;
 }
@@ -1698,7 +1474,6 @@ ConflictsTab #scheduling-conflict-actions {
     height: auto;
 }
 ConflictsTab #scheduling-conflict-detail {
-
     height: 1fr;
     padding: 0 1;
     color: $text;
@@ -1710,23 +1485,17 @@ ConflictsTab .conflict-detail-muted {
 
 /* ===== WIDGET: DefinitionAuditView (UI/Screens/scheduling/definition_audit_view.py) ===== */
 
-
 DefinitionAuditView #scheduling-audit-view-table {
     height: 1fr;
 }
 
 /* ===== WIDGET: AutomationDefinitionForm (UI/Screens/scheduling/forms/automation_definition_form.py) ===== */
 
-
-
-
-
 AutomationDefinitionForm #automation-form-footer {
     dock: bottom;
     height: auto;
     background: $surface;
 }
-
 AutomationDefinitionForm #automation-scope-sources-group,
 AutomationDefinitionForm #automation-run-at-group,
 AutomationDefinitionForm #automation-cron-group,
@@ -1736,63 +1505,52 @@ AutomationDefinitionForm #automation-cron-custom-group,
 AutomationDefinitionForm #automation-provider-group {
     height: auto;
 }
-
 AutomationDefinitionForm #automation-form-errors {
     display: none;
 }
-
 AutomationDefinitionForm #automation-question {
     height: 3;
     max-height: 5;
 }
-
 AutomationDefinitionForm .form-title {
     text-style: bold;
     text-align: center;
     padding: 0;
 }
-
 AutomationDefinitionForm .form-label {
     color: $text-muted;
     padding: 1 0 0 0;
 }
-
 AutomationDefinitionForm .form-helper {
     color: $text-muted;
     height: auto;
     padding: 0;
 }
-
 AutomationDefinitionForm .form-preview {
     color: $text-muted;
     height: auto;
     min-height: 1;
     padding: 0;
 }
-
 AutomationDefinitionForm .error-text {
     color: $error;
     text-style: bold;
     height: auto;
     padding: 0;
 }
-
 AutomationDefinitionForm .button-container {
     align: center middle;
     height: auto;
     padding: 0;
     margin-top: 1;
 }
-
 AutomationDefinitionForm .button-container Button.automation-definition-form-button {
     margin: 0 1;
 }
 
 /* ===== WIDGET: ResultsTab (UI/Screens/scheduling/results_tab.py) ===== */
 
-
 ResultsTab #scheduling-results-table {
-
     height: auto;
     max-height: 15;
 }
@@ -1802,7 +1560,6 @@ ResultsTab #scheduling-results-empty {
     display: none;
 }
 ResultsTab #scheduling-results-detail {
-
     height: 1fr;
     padding: 0 1;
     color: $text;
@@ -1814,7 +1571,6 @@ ResultsTab .results-detail-muted {
 
 /* ===== WIDGET: SyncStatusWidget (UI/Screens/scheduling/sync_status_widget.py) ===== */
 
-
 SyncStatusWidget #scheduling-owner-local, SyncStatusWidget #scheduling-owner-server {
     width: auto;
 }
@@ -1822,7 +1578,6 @@ SyncStatusWidget #scheduling-sync-local-note {
     width: auto;
     color: $text-muted;
 }
-
 SyncStatusWidget #scheduling-last-pull, SyncStatusWidget #scheduling-last-push {
     width: auto;
     margin-left: 2;
@@ -1844,29 +1599,23 @@ TaskDetail #scheduling-task-detail-metadata {
     height: auto;
     padding: 0;
 }
-
 TaskDetail #scheduling-task-detail-metadata Horizontal {
     height: auto;
     padding: 0;
     margin: 0;
 }
-
 TaskDetail .scheduling-detail-label {
     color: $text-muted;
     padding: 0 1 0 0;
     width: 10;
 }
-
-
 TaskDetail .scheduling-detail-label-stacked {
     width: auto;
     min-width: 0;
 }
-
 TaskDetail .scheduling-detail-value {
     color: $text;
 }
-
 TaskDetail .scheduling-detail-missed {
     color: $warning;
     margin: 0 0 0 11;
@@ -1874,7 +1623,6 @@ TaskDetail .scheduling-detail-missed {
 }
 
 /* ===== WIDGET: TrajectoryScreen (UI/Screens/trajectory_screen.py) ===== */
-
 
 TrajectoryScreen #trajectory-screen {
     width: 100%;
@@ -1920,9 +1668,6 @@ TrajectoryScreen #trajectory-inspector-overflow {
     height: 1;
     color: $text-muted;
 }
-
-
-
 TrajectoryScreen #trajectory-hints {
     height: 1;
     color: $text-disabled;
@@ -1930,14 +1675,11 @@ TrajectoryScreen #trajectory-hints {
 
 /* ===== WIDGET: TraceFilterBar (UI/Widgets/trace_filter_bar.py) ===== */
 
-
 TraceFilterBar #trace-filter-wide { width: 1fr; height: 3; }
 TraceFilterBar #trace-filter-counts { width: 20; height: 3; content-align: left middle; color: $text-muted; }
-
 TraceFilterBar #trace-filter-compact { width: 1fr; height: 1; color: $text-muted; }
 
 /* ===== WIDGET: ConsoleActivityOutcomeNotice (Widgets/Console/console_activity_outcome_notice.py) ===== */
-
 
 ConsoleActivityOutcomeNotice #console-activity-outcome-copy {
     width: 1fr;
@@ -1960,8 +1702,6 @@ ConsoleActivityOutcomeNotice #console-activity-outcome-dismiss {
 
 /* ===== WIDGET: ConsoleAppearancePickerModal (Widgets/Console/console_appearance_picker_modal.py) ===== */
 
-
-
 ConsoleAppearancePickerModal #console-appearance-picker-modal {
     width: 64;
     max-width: 100%;
@@ -1971,31 +1711,25 @@ ConsoleAppearancePickerModal #console-appearance-picker-modal {
     background: $panel;
     padding: 1 2;
 }
-
 ConsoleAppearancePickerModal #console-appearance-picker-filter {
     width: 100%;
     height: 3;
 }
-
 ConsoleAppearancePickerModal #console-appearance-picker-preview {
     width: 100%;
     height: 1;
     color: $text-muted;
 }
-
 ConsoleAppearancePickerModal #console-appearance-picker-emoji {
     width: 100%;
     height: 1fr;
     min-height: 3;
     background: $surface-darken-1;
 }
-
-
 ConsoleAppearancePickerModal #console-appearance-picker-emoji .emoji_row {
     height: 3;
     width: 100%;
 }
-
 ConsoleAppearancePickerModal #console-appearance-picker-emoji .emoji_button {
     width: 4;
     min-width: 4;
@@ -2004,20 +1738,16 @@ ConsoleAppearancePickerModal #console-appearance-picker-emoji .emoji_button {
     padding: 0;
     margin: 0;
 }
-
 ConsoleAppearancePickerModal #console-appearance-picker-colors {
-
     width: 100%;
     height: 4;
     margin-top: 0;
 }
-
 ConsoleAppearancePickerModal #console-appearance-picker-hex {
     width: 1fr;
     height: 3;
     margin-top: 0;
 }
-
 ConsoleAppearancePickerModal .console-appearance-swatch {
     width: 3;
     min-width: 3;
@@ -2030,42 +1760,34 @@ ConsoleAppearancePickerModal .console-appearance-swatch {
     text-align: center;
     content-align: center middle;
 }
-
 ConsoleAppearancePickerModal .console-appearance-swatch-selected {
-
     background: $accent 25%;
     text-style: bold;
 }
-
 ConsoleAppearancePickerModal #console-appearance-swatch-none {
     width: 6;
     min-width: 6;
     max-width: 6;
 }
-
 ConsoleAppearancePickerModal .console-appearance-emoji-selected {
     background: $accent 25%;
     text-style: bold;
 }
-
 ConsoleAppearancePickerModal #console-appearance-picker-actions {
     width: 100%;
     height: 3;
     margin-top: 1;
 }
-
 ConsoleAppearancePickerModal #console-appearance-picker-actions Button.console-appearance-picker-modal-button {
     width: 1fr;
     height: 3;
     border: none;
     margin: 0 1 0 0;
 }
-
 ConsoleAppearancePickerModal #console-appearance-picker-apply {
     background: $primary;
     color: $text;
 }
-
 ConsoleAppearancePickerModal #console-appearance-picker-clear,
 ConsoleAppearancePickerModal #console-appearance-picker-cancel {
     background: $surface;
@@ -2073,8 +1795,6 @@ ConsoleAppearancePickerModal #console-appearance-picker-cancel {
 }
 
 /* ===== WIDGET: AutoSpeakConsentModal (Widgets/Console/console_auto_speak_consent.py) ===== */
-
-
 
 AutoSpeakConsentModal #console-auto-speak-consent-modal {
     width: 68;
@@ -2085,11 +1805,9 @@ AutoSpeakConsentModal #console-auto-speak-consent-modal {
     color: $text;
     padding: 1 2;
 }
-
 AutoSpeakConsentModal #console-auto-speak-consent-modal Static {
     color: $text;
 }
-
 AutoSpeakConsentModal #console-auto-speak-consent-actions {
     height: auto;
     margin-top: 1;
@@ -2097,7 +1815,6 @@ AutoSpeakConsentModal #console-auto-speak-consent-actions {
 }
 
 /* ===== WIDGET: GlobalFullCaptureConfirmation (Widgets/Console/console_capture_policy_dialog.py) ===== */
-
 
 GlobalFullCaptureConfirmation #global-full-confirmation {
     width: 72; max-width: 96%; height: 18; max-height: 96%;
@@ -2110,7 +1827,6 @@ GlobalFullCaptureConfirmation #global-full-actions { height: 3; min-height: 3; a
 GlobalFullCaptureConfirmation #global-full-actions Button.global-full-action { min-width: 14; margin-left: 1; }
 
 /* ===== WIDGET: ConsoleTracePrivacyDialog (Widgets/Console/console_capture_policy_dialog.py) ===== */
-
 
 ConsoleTracePrivacyDialog #trace-privacy-dialog {
     width: 76; max-width: 96%; height: 24; max-height: 96%;
@@ -2127,7 +1843,6 @@ ConsoleTracePrivacyDialog #trace-privacy-status.-error { color: $error; }
 
 /* ===== WIDGET: ConsoleCodeReviewModal (Widgets/Console/console_code_review_modal.py) ===== */
 
-
 ConsoleCodeReviewModal #code-review-dialog {
     width: 95%; height: 95%; background: $panel;
     border: round $tldw-boundary; padding: 1;
@@ -2137,7 +1852,6 @@ ConsoleCodeReviewModal #code-review-actions { height: auto; }
 ConsoleCodeReviewModal Button.code-review-action { min-width: 6; width: 1fr; }
 
 /* ===== WIDGET: ConsoleConversationInspector (Widgets/Console/console_conversation_inspector.py) ===== */
-
 
 ConsoleConversationInspector #console-inspector-modal {
     width: 110; max-width: 95%; height: 42; max-height: 90%;
@@ -2158,7 +1872,6 @@ ConsoleConversationInspector .console-inspector-exchange-section { height: auto;
 ConsoleConversationInspector .console-inspector-exchange-message { height: auto; }
 ConsoleConversationInspector .console-inspector-exchange-call-actions { height: auto; margin-bottom: 1; }
 ConsoleConversationInspector #console-inspector-actions { height: auto; margin-top: 1; }
-
 ConsoleConversationInspector #console-inspector-next-send-pane { height: 1fr; }
 ConsoleConversationInspector #console-inspector-next-send-header { height: auto; }
 ConsoleConversationInspector #console-inspector-next-send-warning { height: auto; color: $text-warning; }
@@ -2173,8 +1886,6 @@ ConsoleConversationInspector .console-inspector-selection-row {
 
 /* ===== WIDGET: ConsoleEditThinkingModal (Widgets/Console/console_edit_message_modal.py) ===== */
 
-
-
 ConsoleEditThinkingModal #console-edit-thinking-modal {
     width: 92;
     height: 28;
@@ -2183,32 +1894,27 @@ ConsoleEditThinkingModal #console-edit-thinking-modal {
     color: $text;
     padding: 1 2;
 }
-
 ConsoleEditThinkingModal #console-edit-thinking-context {
     height: auto;
     margin: 1 0 1 0;
     color: $text;
 }
-
 ConsoleEditThinkingModal #console-edit-thinking-body {
     width: 100%;
     height: 1fr;
     min-height: 8;
 }
-
 ConsoleEditThinkingModal #console-edit-thinking-error {
     height: auto;
     min-height: 1;
     color: $text-error;
 }
-
 ConsoleEditThinkingModal #console-edit-thinking-actions {
     height: 3;
     min-height: 3;
     margin: 1 0 0 0;
     align-horizontal: right;
 }
-
 ConsoleEditThinkingModal #console-edit-thinking-cancel,
 ConsoleEditThinkingModal #console-edit-thinking-save {
     width: 10;
@@ -2219,8 +1925,6 @@ ConsoleEditThinkingModal #console-edit-thinking-save {
 
 /* ===== WIDGET: ConsoleFeedbackCommentModal (Widgets/Console/console_feedback_comment_modal.py) ===== */
 
-
-
 ConsoleFeedbackCommentModal #console-feedback-comment-modal {
     width: 56;
     height: auto;
@@ -2229,7 +1933,6 @@ ConsoleFeedbackCommentModal #console-feedback-comment-modal {
     color: $text;
     padding: 1 2;
 }
-
 ConsoleFeedbackCommentModal #console-feedback-comment-quote {
     height: 5;
     border: round $tldw-boundary;
@@ -2237,19 +1940,16 @@ ConsoleFeedbackCommentModal #console-feedback-comment-quote {
     margin: 1 0;
     color: $text-muted;
 }
-
 ConsoleFeedbackCommentModal #console-feedback-comment-input {
     width: 100%;
     margin: 0 0 1 0;
 }
-
 ConsoleFeedbackCommentModal #console-feedback-comment-actions {
     height: 3;
     min-height: 3;
     margin: 1 0 0 0;
     align-horizontal: right;
 }
-
 ConsoleFeedbackCommentModal #console-feedback-comment-cancel,
 ConsoleFeedbackCommentModal #console-feedback-comment-submit {
     width: 10;
@@ -2259,8 +1959,6 @@ ConsoleFeedbackCommentModal #console-feedback-comment-submit {
 }
 
 /* ===== WIDGET: ConsoleForkChatModal (Widgets/Console/console_fork_chat_modal.py) ===== */
-
-
 
 ConsoleForkChatModal #console-fork-chat-modal {
     width: 74;
@@ -2272,7 +1970,6 @@ ConsoleForkChatModal #console-fork-chat-modal {
     padding: 1 2;
     overflow-y: hidden;
 }
-
 ConsoleForkChatModal #console-fork-chat-content {
     height: 1fr;
     min-height: 0;
@@ -2280,34 +1977,28 @@ ConsoleForkChatModal #console-fork-chat-content {
     overflow-x: hidden;
     scrollbar-gutter: stable;
 }
-
 ConsoleForkChatModal #console-fork-chat-heading {
     text-style: bold;
     color: $text;
     height: 1;
 }
-
 ConsoleForkChatModal .console-fork-chat-summary {
     height: auto;
     color: $text-muted;
 }
-
 ConsoleForkChatModal #console-fork-chat-boundary {
     color: $text;
     margin-top: 1;
     max-height: 2;
     text-overflow: ellipsis;
 }
-
 ConsoleForkChatModal #console-fork-chat-destination {
     color: $accent;
     margin-top: 1;
 }
-
 ConsoleForkChatModal #console-fork-chat-warning {
     color: $warning;
 }
-
 ConsoleForkChatModal #console-fork-chat-disclosure {
     width: auto;
     min-width: 20;
@@ -2317,62 +2008,51 @@ ConsoleForkChatModal #console-fork-chat-disclosure {
     margin-top: 1;
     border: none;
 }
-
 ConsoleForkChatModal #console-fork-chat-exclusions {
     display: none;
     height: auto;
     color: $text-muted;
 }
-
 ConsoleForkChatModal #console-fork-chat-name-label {
     margin-top: 1;
     height: 1;
     text-style: bold;
 }
-
 ConsoleForkChatModal #console-fork-chat-title {
     width: 100%;
     height: 3;
     border: round $surface-lighten-1;
 }
-
 ConsoleForkChatModal #console-fork-chat-title:focus {
     border: round $accent;
 }
-
 ConsoleForkChatModal #console-fork-chat-status {
     width: 100%;
     height: auto;
     min-height: 1;
     color: $text-muted;
 }
-
 ConsoleForkChatModal #console-fork-chat-status:focus {
     background: $accent 10%;
     color: $text;
     text-style: bold;
 }
-
 ConsoleForkChatModal #console-fork-chat-actions {
     width: 100%;
     height: 3;
     align-horizontal: right;
 }
-
 ConsoleForkChatModal #console-fork-chat-actions Button {
     width: auto;
     min-width: 10;
     height: 3;
     min-height: 3;
 }
-
 ConsoleForkChatModal #console-fork-chat-open {
     display: none;
 }
 
 /* ===== WIDGET: ConsoleHeldToolSlotsModal (Widgets/Console/console_held_tool_slots.py) ===== */
-
-
 
 ConsoleHeldToolSlotsModal #console-held-tool-slots {
     width: 76;
@@ -2383,20 +2063,16 @@ ConsoleHeldToolSlotsModal #console-held-tool-slots {
     color: $text;
     padding: 1 2;
 }
-
 ConsoleHeldToolSlotsModal #console-held-tool-slots-rows {
     height: auto;
     max-height: 20;
     margin: 1 0;
 }
-
 ConsoleHeldToolSlotsModal .console-held-tool-slot {
     height: auto;
 }
 
 /* ===== WIDGET: ConsoleLibraryAccessModal (Widgets/Console/console_library_access_modal.py) ===== */
-
-
 
 ConsoleLibraryAccessModal #console-library-access {
     width: 76;
@@ -2407,41 +2083,34 @@ ConsoleLibraryAccessModal #console-library-access {
     background: $surface;
     padding: 1 2;
 }
-
 ConsoleLibraryAccessModal #console-library-access-body {
     height: 1fr;
     min-height: 0;
     max-height: 24;
     scrollbar-gutter: stable;
 }
-
 ConsoleLibraryAccessModal .console-library-access-axis {
     height: auto;
     margin: 1 0;
 }
-
 ConsoleLibraryAccessModal .console-library-access-local,
 ConsoleLibraryAccessModal .console-library-access-axis-copy {
     height: auto;
     color: $text-muted;
 }
-
 ConsoleLibraryAccessModal .console-library-access-local {
     margin-bottom: 1;
 }
-
 ConsoleLibraryAccessModal .console-library-access-axis-title {
     height: auto;
     text-style: bold;
 }
-
 ConsoleLibraryAccessModal .console-library-access-actions {
     height: 1;
     min-height: 1;
     max-height: 1;
     margin-top: 1;
 }
-
 ConsoleLibraryAccessModal #console-library-access .console-library-access-actions Button {
     width: auto;
     min-width: 0;
@@ -2452,14 +2121,12 @@ ConsoleLibraryAccessModal #console-library-access .console-library-access-action
     padding: 0;
     margin-right: 1;
 }
-
 ConsoleLibraryAccessModal #library-access-feedback {
     color: $text-muted;
     margin-top: 1;
 }
 
 /* ===== WIDGET: ConsoleProjectInstructionStatusRow (Widgets/Console/console_project_instructions.py) ===== */
-
 
 ConsoleProjectInstructionStatusRow #console-project-instruction-status-button {
     width: 100%;
@@ -2476,7 +2143,6 @@ ConsoleProjectInstructionStatusRow #console-project-instruction-status-button:fo
 
 /* ===== WIDGET: ConsoleProjectInstructionContextPanel (Widgets/Console/console_project_instructions.py) ===== */
 
-
 ConsoleProjectInstructionContextPanel .console-project-instruction-meta { height: auto; color: $text-muted; }
 ConsoleProjectInstructionContextPanel #console-project-instruction-recovery-actions { height: 1; margin-top: 1; }
 ConsoleProjectInstructionContextPanel .console-project-instruction-recovery-action {
@@ -2489,7 +2155,6 @@ ConsoleProjectInstructionContextPanel .console-project-instruction-recovery-acti
 }
 
 /* ===== WIDGET: ProjectInstructionSetupModal (Widgets/Console/console_project_instructions.py) ===== */
-
 
 ProjectInstructionSetupModal #console-project-setup-modal {
     width: 90%;
@@ -2507,7 +2172,6 @@ ProjectInstructionSetupModal #console-project-setup-actions { height: 1; margin-
 
 /* ===== WIDGET: ProjectInstructionNoticeModal (Widgets/Console/console_project_instructions.py) ===== */
 
-
 ProjectInstructionNoticeModal #console-project-notice-modal {
     width: 90%;
     max-width: 76;
@@ -2522,8 +2186,6 @@ ProjectInstructionNoticeModal #console-project-notice-actions { height: 1; margi
 
 /* ===== WIDGET: ConsoleReactionPickerModal (Widgets/Console/console_reaction_picker_modal.py) ===== */
 
-
-
 ConsoleReactionPickerModal #console-reaction-picker-modal {
     width: 76;
     max-width: 100%;
@@ -2533,31 +2195,26 @@ ConsoleReactionPickerModal #console-reaction-picker-modal {
     background: $panel;
     padding: 1 2;
 }
-
 ConsoleReactionPickerModal #console-reaction-picker-filter {
     width: 100%;
     height: 3;
 }
-
 ConsoleReactionPickerModal #console-reaction-picker-count {
     width: 100%;
     height: 1;
     color: $text-muted;
 }
-
 ConsoleReactionPickerModal #console-reaction-picker-body {
     width: 100%;
     height: 1fr;
     min-height: 4;
 }
-
 ConsoleReactionPickerModal #console-reaction-picker-results {
     width: 2fr;
     height: 100%;
     min-width: 0;
     background: $surface-darken-1;
 }
-
 ConsoleReactionPickerModal .console-reaction-picker-row {
     width: 100%;
     height: 1;
@@ -2570,13 +2227,11 @@ ConsoleReactionPickerModal .console-reaction-picker-row {
     content-align: left middle;
     text-align: left;
 }
-
 ConsoleReactionPickerModal .console-reaction-picker-row-highlighted {
     background: $accent 25%;
     color: $text;
     text-style: bold;
 }
-
 ConsoleReactionPickerModal #console-reaction-picker-preview {
     width: 1fr;
     height: 100%;
@@ -2585,56 +2240,46 @@ ConsoleReactionPickerModal #console-reaction-picker-preview {
     padding: 1;
     background: $surface;
 }
-
 ConsoleReactionPickerModal #console-reaction-picker-preview-label {
     width: 100%;
     height: auto;
     text-style: bold;
 }
-
 ConsoleReactionPickerModal #console-reaction-picker-preview-meta {
     width: 100%;
     height: auto;
     color: $text-muted;
 }
-
 ConsoleReactionPickerModal #console-reaction-picker-preview-image {
     width: 100%;
     height: 1fr;
     content-align: center middle;
 }
-
 ConsoleReactionPickerModal #console-reaction-picker-actions {
     width: 100%;
     height: 3;
     margin-top: 1;
 }
-
 ConsoleReactionPickerModal #console-reaction-picker-actions Button {
     width: 1fr;
     height: 3;
     border: none;
     margin: 0 1 0 0;
 }
-
 ConsoleReactionPickerModal #console-reaction-picker-select {
     background: $primary;
     color: $text;
 }
-
 ConsoleReactionPickerModal #console-reaction-picker-clear,
 ConsoleReactionPickerModal #console-reaction-picker-cancel {
     background: $surface;
     color: $text;
 }
-
 ConsoleReactionPickerModal #console-reaction-picker-actions Button:focus {
     outline: heavy $accent;
 }
 
 /* ===== WIDGET: ConsoleReviewNotesModal (Widgets/Console/console_review_notes_modal.py) ===== */
-
-
 
 ConsoleReviewNotesModal #console-review-notes-modal {
     width: 76;
@@ -2645,46 +2290,38 @@ ConsoleReviewNotesModal #console-review-notes-modal {
     color: $text;
     padding: 1 2;
 }
-
 ConsoleReviewNotesModal #console-review-notes-header {
     text-style: bold;
     margin-bottom: 1;
 }
-
 ConsoleReviewNotesModal #console-review-notes-list {
     height: auto;
     max-height: 26;
 }
-
 ConsoleReviewNotesModal .console-review-notes-row {
     height: auto;
     border: round $tldw-boundary;
     padding: 0 1;
     margin: 0 0 1 0;
 }
-
 ConsoleReviewNotesModal .console-review-notes-comment {
     height: auto;
     margin-bottom: 1;
 }
-
 ConsoleReviewNotesModal .console-review-notes-edit {
     height: 5;
     margin-bottom: 1;
 }
-
 ConsoleReviewNotesModal .console-review-notes-meta {
     color: $text-muted;
     height: auto;
     margin-bottom: 1;
 }
-
 ConsoleReviewNotesModal .console-review-notes-actions {
     height: 3;
     min-height: 3;
     align-horizontal: right;
 }
-
 ConsoleReviewNotesModal .console-review-notes-actions Button {
     width: 10;
     min-width: 10;
@@ -2692,14 +2329,12 @@ ConsoleReviewNotesModal .console-review-notes-actions Button {
     min-height: 3;
     margin-left: 1;
 }
-
 ConsoleReviewNotesModal #console-review-notes-close-bar {
     height: 3;
     min-height: 3;
     margin-top: 1;
     align-horizontal: right;
 }
-
 ConsoleReviewNotesModal #console-review-notes-close {
     width: 10;
     min-width: 10;
@@ -2708,7 +2343,6 @@ ConsoleReviewNotesModal #console-review-notes-close {
 }
 
 /* ===== WIDGET: ConsoleSaveMarkdownModal (Widgets/Console/console_save_markdown_modal.py) ===== */
-
 
 ConsoleSaveMarkdownModal #console-save-markdown-box {
     width: 64;
@@ -2732,8 +2366,6 @@ ConsoleSaveMarkdownModal #console-save-markdown-actions {
 
 /* ===== WIDGET: ConsoleSideChatModal (Widgets/Console/console_side_chat_modal.py) ===== */
 
-
-
 ConsoleSideChatModal #console-side-chat-modal {
     width: 92;
     height: 30;
@@ -2742,12 +2374,10 @@ ConsoleSideChatModal #console-side-chat-modal {
     color: $text;
     padding: 1 2;
 }
-
 ConsoleSideChatModal #console-side-chat-identity {
     height: auto;
     color: $text-muted;
 }
-
 ConsoleSideChatModal #console-side-chat-quote {
     height: 5;
     border: round $tldw-boundary;
@@ -2755,31 +2385,26 @@ ConsoleSideChatModal #console-side-chat-quote {
     margin: 1 0;
     color: $text-muted;
 }
-
 ConsoleSideChatModal #console-side-chat-prompt {
     height: 3;
     margin: 0 0 1 0;
 }
-
 ConsoleSideChatModal #console-side-chat-reply-scroll {
     height: 1fr;
     min-height: 3;
     margin: 0 0 1 0;
 }
-
 ConsoleSideChatModal #console-side-chat-status {
     height: auto;
     min-height: 1;
     color: $text-muted;
 }
-
 ConsoleSideChatModal #console-side-chat-actions {
     height: 3;
     min-height: 3;
     margin: 1 0 0 0;
     align-horizontal: right;
 }
-
 ConsoleSideChatModal #console-side-chat-close,
 ConsoleSideChatModal #console-side-chat-retry,
 ConsoleSideChatModal #console-side-chat-send,
@@ -2792,8 +2417,6 @@ ConsoleSideChatModal #console-side-chat-stop {
 
 /* ===== WIDGET: ConsoleSummarizePreviewModal (Widgets/Console/console_summarize_preview_modal.py) ===== */
 
-
-
 ConsoleSummarizePreviewModal #console-summarize-preview-modal {
     width: 64;
     max-width: 95%;
@@ -2803,7 +2426,6 @@ ConsoleSummarizePreviewModal #console-summarize-preview-modal {
     color: $text;
     padding: 1 2;
 }
-
 ConsoleSummarizePreviewModal #console-summarize-preview-actions {
     height: auto;
     margin-top: 1;
@@ -2811,8 +2433,6 @@ ConsoleSummarizePreviewModal #console-summarize-preview-actions {
 }
 
 /* ===== WIDGET: ConsoleTerminalSessionModal (Widgets/Console/console_terminal_session_modal.py) ===== */
-
-
 
 ConsoleTerminalSessionModal #console-terminal-session-modal {
     width: 72;
@@ -2822,12 +2442,10 @@ ConsoleTerminalSessionModal #console-terminal-session-modal {
     background: $surface;
     padding: 1 2;
 }
-
 ConsoleTerminalSessionModal #console-terminal-session-error {
     min-height: 1;
     color: $error;
 }
-
 ConsoleTerminalSessionModal #console-terminal-session-actions {
     height: auto;
     margin-top: 1;
@@ -2836,15 +2454,12 @@ ConsoleTerminalSessionModal #console-terminal-session-actions {
 
 /* ===== WIDGET: WorkspaceArchiveReceiptModal (Widgets/Console/console_workspace_switcher_modal.py) ===== */
 
-
 WorkspaceArchiveReceiptModal #workspace-archive-receipt { width: 60; height: auto; border: tall $primary;
     background: $surface; padding: 1 2; }
 WorkspaceArchiveReceiptModal #workspace-archive-receipt-actions { height: 3; }
 WorkspaceArchiveReceiptModal #workspace-archive-receipt-actions Button.workspace-archive-receipt-modal-button { width: auto; min-width: 8; margin-right: 1; }
 
 /* ===== WIDGET: PortraitRadio (Widgets/Console/portrait_radio.py) ===== */
-
-
 
 PortraitRadio #console-character-voice-status { color: $text-muted; }
 PortraitRadio #console-character-voice-status.voice-failed { color: $text-error; }
@@ -2853,13 +2468,11 @@ PortraitRadio #console-character-voice-meter.voice-suppressed { visibility: hidd
 
 /* ===== WIDGET: LibraryMediaCanvas (Widgets/Library/library_media_canvas.py) ===== */
 
-
 LibraryMediaCanvas .ds-toolbar > .library-canvas-action,
 LibraryMediaCanvas .ds-toolbar > .library-toolbar-count {
     width: auto;
     min-width: 0;
 }
-
 LibraryMediaCanvas #library-media-filter {
     width: 1fr;
 }
@@ -2867,7 +2480,6 @@ LibraryMediaCanvas #library-media-filter-clear {
     width: auto;
     min-width: 0;
 }
-
 LibraryMediaCanvas .library-media-receipt {
     width: 100%;
     height: auto;
@@ -2880,12 +2492,10 @@ LibraryMediaCanvas .library-media-receipt > .library-media-receipt-actions {
     width: 100%;
     height: auto;
 }
-
 LibraryMediaCanvas .library-media-speaker-row {
     width: 100%;
     height: auto;
 }
-
 LibraryMediaCanvas Static.library-media-speaker-label {
     width: auto;
     min-width: 0;
@@ -2896,13 +2506,9 @@ LibraryMediaCanvas Input.library-media-speaker-input {
 
 /* ===== WIDGET: LibraryNoteFolderNameDialog (Widgets/Library/library_note_folder_dialog.py) ===== */
 
-
-
 LibraryNoteFolderNameDialog #library-note-folder-dialog-actions { height: auto; align-horizontal: right; }
 
 /* ===== WIDGET: LibraryNoteFolderTargetDialog (Widgets/Library/library_note_folder_dialog.py) ===== */
-
-
 
 LibraryNoteFolderTargetDialog #library-note-folder-target-list { height: auto; max-height: 50vh; }
 LibraryNoteFolderTargetDialog #library-note-folder-target-list > .library-note-folder-target-row {
@@ -2916,8 +2522,6 @@ LibraryNoteFolderTargetDialog #library-note-folder-target-actions { height: auto
 
 /* ===== WIDGET: LibraryReviewSetPickerDialog (Widgets/Library/library_review_set_picker.py) ===== */
 
-
-
 LibraryReviewSetPickerDialog #library-review-set-picker-dialog {
     width: 72; max-height: 80%; height: auto; padding: 1 2;
     border: tall $accent; background: $surface;
@@ -2929,7 +2533,6 @@ LibraryReviewSetPickerDialog #library-review-set-picker-actions { height: auto; 
 
 /* ===== WIDGET: NotesRecoveryDialog (Widgets/Library/notes_recovery_dialog.py) ===== */
 
-
 NotesRecoveryDialog #notes-recovery-dialog { width: 85%; max-width: 100; height: 85%;
     border: round $accent; background: $surface; padding: 1 2; }
 NotesRecoveryDialog #notes-recovery-rows { height: 1fr; }
@@ -2937,7 +2540,6 @@ NotesRecoveryDialog #notes-recovery-actions { height: auto; }
 NotesRecoveryDialog #notes-recovery-dialog Static.notes-recovery-dialog-static { height: auto; margin-bottom: 1; }
 
 /* ===== WIDGET: BuddyConversationModal (Widgets/Persona_Widgets/buddy_conversation_modal.py) ===== */
-
 
 BuddyConversationModal #buddy-conversation { width: 90; max-width: 96%; height: 90%; max-height: 52;
     border: round $accent; background: $panel; padding: 0 1; }
@@ -2948,14 +2550,11 @@ BuddyConversationModal #buddy-transcript-navigation { height: 1; }
 BuddyConversationModal #buddy-transcript-navigation Button.buddy-conversation-modal-button { height: 1; min-width: 8; width: auto; }
 BuddyConversationModal #buddy-transcript { height: auto; padding: 1 0; }
 BuddyConversationModal #buddy-reply { height: 5; min-height: 3; }
-
-
 BuddyConversationModal #buddy-actions { height: 3; align-horizontal: right; }
 BuddyConversationModal #buddy-actions Button.buddy-conversation-modal-button { min-width: 8; width: auto; margin-left: 1; }
 BuddyConversationModal #buddy-reply-notice { color: $text-muted; }
 
 /* ===== WIDGET: BuddyManagementModal (Widgets/Persona_Widgets/buddy_management_modal.py) ===== */
-
 
 BuddyManagementModal #buddy-management {
     width: 78; max-width: 96%; height: 90%; max-height: 48;
@@ -2988,7 +2587,6 @@ BuddyManagementModal #buddy-management-actions Button.buddy-management-modal-but
 
 /* ===== WIDGET: BuddyWorkspaceModal (Widgets/Persona_Widgets/buddy_workspace_modal.py) ===== */
 
-
 BuddyWorkspaceModal #buddy-inbox {
     width: 82; max-width: 96%; height: 85%; max-height: 42;
     border: round $accent; background: $panel; padding: 0 1;
@@ -3002,7 +2600,6 @@ BuddyWorkspaceModal #buddy-inbox-actions Button.buddy-workspace-modal-button { w
 
 /* ===== WIDGET: BugReportDialog (Widgets/bug_report_dialog.py) ===== */
 
-
 BugReportDialog #bug-report-dialog {
     width: 120;
     max-width: 95%;
@@ -3014,7 +2611,6 @@ BugReportDialog #bug-report-dialog {
 }
 BugReportDialog #bug-report-describe, BugReportDialog #bug-report-review-stage { height: 1fr; }
 BugReportDialog #bug-report-describe { scrollbar-gutter: stable; }
-
 BugReportDialog #bug-report-review {
     height: 1fr;
     max-height: 100%;
@@ -3035,8 +2631,6 @@ BugReportDialog #bug-report-actions { dock: bottom; }
 
 /* ===== WIDGET: ProjectSkillsImportModal (Widgets/project_skills_import_modal.py) ===== */
 
-
-
 ProjectSkillsImportModal #project-skills-modal {
     width: 76;
     height: auto;
@@ -3046,39 +2640,32 @@ ProjectSkillsImportModal #project-skills-modal {
     color: $text;
     padding: 1 2;
 }
-
 ProjectSkillsImportModal #project-skills-provenance {
     color: $text-muted;
     margin: 0 0 1 0;
 }
-
 ProjectSkillsImportModal #project-skills-trust-line {
     color: $text-muted;
     margin: 0 0 1 0;
 }
-
 ProjectSkillsImportModal #project-skills-post-trust-line {
     color: $text-muted;
     margin: 0 0 1 0;
 }
-
 ProjectSkillsImportModal #project-skills-rows {
     height: auto;
     max-height: 18;
     margin: 0 0 1 0;
 }
-
 ProjectSkillsImportModal #project-skills-results {
     height: auto;
     max-height: 18;
     margin: 0 0 1 0;
 }
-
 ProjectSkillsImportModal #project-skills-footer {
     color: $text-muted;
     height: auto;
 }
-
 ProjectSkillsImportModal #project-skills-actions {
     height: auto;
     margin: 1 0 0 0;
@@ -3086,8 +2673,6 @@ ProjectSkillsImportModal #project-skills-actions {
 }
 
 /* ===== WIDGET: WorkspaceCreateModal (Widgets/workspace_create_modal.py) ===== */
-
-
 
 WorkspaceCreateModal #workspace-create-modal {
     width: 72;
@@ -3098,46 +2683,37 @@ WorkspaceCreateModal #workspace-create-modal {
     color: $text;
     padding: 1 2;
 }
-
 WorkspaceCreateModal #workspace-create-explainer {
     color: $text-muted;
     margin: 0 0 1 0;
 }
-
 WorkspaceCreateModal #workspace-create-error {
     color: $error;
     height: auto;
 }
-
 WorkspaceCreateModal #workspace-create-folder-row {
     height: auto;
 }
-
 WorkspaceCreateModal #workspace-create-folder-path {
     width: 1fr;
 }
-
 WorkspaceCreateModal #workspace-create-actions {
     height: auto;
     margin: 1 0 0 0;
     align-horizontal: right;
 }
-
 WorkspaceCreateModal #workspace-create-folder-list {
     height: auto;
 }
-
 WorkspaceCreateModal .workspace-create-folder-item {
     height: auto;
 }
-
 WorkspaceCreateModal .workspace-create-folder-locator {
     width: 1fr;
     content-align: left middle;
 }
 
 /* ===== WIDGET: WorkspacePersonaDefaultModal (Widgets/workspace_persona_default.py) ===== */
-
 
 WorkspacePersonaDefaultModal #workspace-default-dialog { width: 68; max-width: 95%; height: auto; max-height: 95%;
     background: $surface; border: tall $primary; padding: 1 2; }
