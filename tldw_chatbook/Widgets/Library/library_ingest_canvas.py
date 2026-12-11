@@ -552,6 +552,11 @@ class _BatchHeaderRow(Horizontal):
         remaining". While its rows are unarranged it takes their smallest
         key; Python's stable sort then keeps the queue's DOM order, which is
         its visual order.
+
+        Overrides a private Textual property (textual is exact-pinned; a bump
+        must re-run the Tab Pilot in test_library_ingest_batch_cancel.py).
+        Delete it with the follow-up that keeps queue rows by job id: kept,
+        laid-out rows remove the cause.
         """
         own = super()._focus_sort_key
         parent = self.parent

@@ -989,13 +989,50 @@ class LibraryIngestController:
         # TASK-34000.33 (L-30b live fix r3): while a whole-canvas rebuild is
         # in flight the regions this patches are gone, and the screen's
         # fallback started ANOTHER rebuild that captured the half-built
-        # canvas's scroll and focus -- the user's scroll was lost. The
-        # rebuild in flight composes the newest state anyway.
+        # canvas's scroll and focus -- the user's scroll was lost. A change
+        # the rebuild composed too early to see is repainted once it lands
+        # (review round 4, N-1).
         if self._library_ingest_canvas_rebuilding():
+            self._owe_library_ingest_repaint()
             return None
+        self._library_ingest_repaint_owed = False
         result = self._update_library_ingest_dynamic_regions_fn(*args, **kwargs)
         self._resync_library_ingest_footer()
         return result
+
+    #: A repaint skipped while a rebuild was in flight (TASK-34000.33 N-1).
+    _library_ingest_repaint_owed: bool = False
+
+    def _owe_library_ingest_repaint(self) -> None:
+        """Queue one repaint for after the rebuild in flight has landed.
+
+        The rebuild paints the state of the moment it composes; a change
+        landing after that, while the new canvas mounts, would otherwise
+        wait for the next registry change -- and a batch's last one has
+        none. One payer is queued however many ticks were skipped.
+        """
+        if self._library_ingest_repaint_owed:
+            return
+        self._library_ingest_repaint_owed = True
+        self.call_after_refresh(self._pay_library_ingest_repaint)
+
+    def _pay_library_ingest_repaint(self, _waits: int = 0) -> None:
+        """Repaint in place, footer included, once no rebuild is in flight.
+
+        The structural branch and the whole-screen fallback are barred, so
+        paying never starts the second rebuild the skip prevents. A repaint
+        that ran meanwhile has already paid. Bounded like the restore.
+        """
+        if not self._library_ingest_repaint_owed:
+            return
+        if self._library_ingest_canvas_rebuilding() and _waits < 50:
+            self.call_after_refresh(self._pay_library_ingest_repaint, _waits + 1)
+            return
+        self._library_ingest_repaint_owed = False
+        self._update_library_ingest_dynamic_regions_fn(
+            allow_structural_recompose=False, allow_screen_fallback=False
+        )
+        self._resync_library_ingest_footer()
 
     def _library_ingest_canvas_rebuilding(self) -> bool:
         """Whether a whole-canvas rebuild is in flight (TASK-34000.33 r3).
