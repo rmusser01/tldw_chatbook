@@ -337,9 +337,12 @@ Setup fits the terminal it runs in:
   list, and never below the other steps'), and a step grows only downward
   from it. Lines that come and go under a step, such as a refused Next's
   explanation or "Saving the OpenAI connection…", don't move it. While
-  Provider is on screen its step never gets shorter: after a tall section,
-  such as a local server's, a shorter one leaves blank rows below it rather
-  than pulling anything up, and its scroll bar can stay. Picking a provider
+  Provider is on screen its content never gets shorter: after a tall
+  section, such as a local server's, a shorter one leaves blank rows below
+  it rather than pulling anything up, and its scroll bar can stay. Rows that
+  a line under the step takes, such as a refused Next's explanation, stay
+  taken from the step until you leave Provider or resize the terminal, even
+  after the line goes away. Picking a provider
   does not move the list under the pointer, with three exceptions, each
   tracked for a fix: below 55 rows (57 at 100 columns), a pick can scroll
   the step up a few rows to show the provider's key field
