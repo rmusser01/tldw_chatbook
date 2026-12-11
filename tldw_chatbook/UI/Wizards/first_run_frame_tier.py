@@ -67,6 +67,18 @@ TALL_TIER_CLASS = "setup-frame-tall"
 #: The regular tier's lower rows (30-39): only the Summary changes there.
 SNUG_TIER_CLASS = "setup-frame-snug"
 
+#: The wizard's helper and status lines: a focused control's reveal shows
+#: those directly under it too (review r2 g09v6-r2-F5).
+HELPER_LINE_CLASSES = frozenset(
+    {
+        "setup-probe-status",
+        "setup-field-help",
+        "setup-step-note",
+        "setup-key-hint",
+        "setup-endpoint-value",
+    }
+)
+
 FrameTier = Literal["short", "regular", "tall"]
 
 
@@ -227,8 +239,11 @@ def reveal_after_refresh(widget: Widget) -> None:
     Never centres (Textual's ``Screen.set_focus`` does) and never animates,
     so reduce-motion has nothing to honour. A widget already fully in view
     does not move anything, and a widget taller than its viewport shows its
-    top. The provider list's target is its highlighted row: the list scrolls
-    the step to that row whenever the highlight moves
+    top. What has to show is the control's group: its row, and the helper
+    and status lines under it (review r2 g09v6-r2-F5: at 120x40 the key
+    field landed on the step's last row with its help below the fold). The
+    provider list's target is its highlighted row: the list scrolls the step
+    to that row whenever the highlight moves
     (``ProviderChoiceList.watch_highlighted``), so while the row shows,
     revealing the whole list would only push the step's heading away (review
     r1 g09v-1: Provider opened at 100x30 without its heading).
@@ -244,13 +259,104 @@ def reveal_after_refresh(widget: Widget) -> None:
     def reveal() -> None:
         if screen.focused is not widget or not widget.is_attached:
             return
-        if screen.can_view_entire(widget):
+        if isinstance(widget, ProviderChoiceList):
+            if not screen.can_view_entire(widget) and not _highlight_in_view(widget):
+                widget.scroll_visible(animate=False, immediate=True)
             return
-        if isinstance(widget, ProviderChoiceList) and _highlight_in_view(widget):
+        group = control_group(widget)
+        if all(screen.can_view_entire(member) for member in group):
             return
-        widget.scroll_visible(animate=False, immediate=True)
+        scroller = _scroller(widget)
+        if scroller is None or not screen.can_view_entire(scroller):
+            widget.scroll_visible(animate=False, immediate=True)
+            return
+        scroll_to_show(scroller, _rows_of(group), _rows_of([widget]))
 
     screen.call_after_refresh(reveal)
+
+
+def control_group(widget: Widget) -> list[Widget]:
+    """``widget``'s row, then the helper and status lines under it.
+
+    The row is the control itself, or the horizontal container holding it
+    beside its buttons (the key field's Show / Check key row). The lines are
+    the row's following siblings that carry a helper or status class
+    (:data:`HELPER_LINE_CLASSES`), hidden ones skipped, up to the first that
+    does not: a section's own text (Welcome's time line under the track
+    choice) is not the control's help.
+
+    Args:
+        widget: A focused control.
+
+    Returns:
+        The row first, then each line under it that has a size on screen.
+    """
+    row = widget
+    while isinstance(row.parent, Widget) and not row.parent.allow_vertical_scroll:
+        if getattr(row.parent.styles.layout, "name", "") != "horizontal":
+            break
+        row = row.parent
+    group = [row]
+    parent = row.parent
+    if not isinstance(parent, Widget):
+        return group
+    siblings = list(parent.children)
+    for sibling in siblings[siblings.index(row) + 1 :]:
+        if not sibling.display:
+            continue
+        if not HELPER_LINE_CLASSES.intersection(sibling.classes):
+            break
+        if sibling.region.height:
+            group.append(sibling)
+    return group
+
+
+def _scroller(widget: Widget) -> Widget | None:
+    """The nearest ancestor that scrolls vertically (the step), if any."""
+    for ancestor in widget.ancestors:
+        if isinstance(ancestor, Widget) and ancestor.allow_vertical_scroll:
+            return ancestor
+    return None
+
+
+def _rows_of(widgets: Iterable[Widget]) -> tuple[int, int]:
+    """The screen rows ``widgets`` span: ``(top, bottom)``, bottom exclusive."""
+    regions = [widget.region for widget in widgets]
+    return min(r.y for r in regions), max(r.bottom for r in regions)
+
+
+def scroll_to_show(
+    scroller: Widget, wanted: tuple[int, int], anchor: tuple[int, int]
+) -> None:
+    """Scroll ``scroller`` the least that shows ``wanted``, keeping ``anchor``.
+
+    Both are screen rows as laid out now. ``wanted`` that does not fit shows
+    as much as it can without pushing ``anchor`` (the focused control, or the
+    highlighted provider row) out of view; an anchor taller than the view
+    shows its top. Never centres, never animates.
+
+    Args:
+        scroller: The scrolling container both live in.
+        wanted: ``(top, bottom)`` rows to bring into view.
+        anchor: ``(top, bottom)`` rows that must stay in view.
+    """
+    view = scroller.scrollable_content_region
+    offset = int(scroller.scroll_y)
+    shift = offset - view.y  # screen row -> the scroller's content row
+    want_top, want_bottom = wanted[0] + shift, wanted[1] + shift
+    anchor_top, anchor_bottom = anchor[0] + shift, anchor[1] + shift
+    top = offset
+    if want_bottom > top + view.height:
+        top = want_bottom - view.height
+    if want_top < top:
+        top = want_top
+    if anchor_bottom - anchor_top > view.height or anchor_top < top:
+        top = anchor_top
+    elif anchor_bottom > top + view.height:
+        top = anchor_bottom - view.height
+    top = max(0, min(top, scroller.max_scroll_y))
+    if top != offset:
+        scroller.scroll_to(y=top, animate=False, immediate=True)
 
 
 def _highlight_in_view(choices: OptionList) -> bool:

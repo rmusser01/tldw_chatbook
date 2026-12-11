@@ -729,6 +729,49 @@ async def test_provider_opens_with_its_heading_and_highlighted_provider_at_100x3
 
 
 @pytest.mark.asyncio
+async def test_tabbing_to_a_field_reveals_its_helper_lines_too():
+    """AC#2 (review r2 g09v6-r2-F5): the reveal shows the control's group.
+
+    At 120x40, Tab from the provider list to the key field scrolled just far
+    enough to put the field on the step's last row, so the help under it
+    ('Needs an OpenAI API key -- paste it above ...') stayed below the fold;
+    dev's centring had shown it. The smallest scroll now shows the field
+    and the helper and status lines under it, never centring.
+    """
+    async with _opened(
+        wizard_state.TRACK_QUICK, (120, 40), wizard_state.STEP_PROVIDER
+    ) as (pilot, wizard):
+        _container, step = current_step(wizard)
+        await pick_provider(pilot, step, "openai")
+        await _settle(pilot)
+        choices = step.query_one("#setup-provider-choice", OptionList)
+        choices.focus()
+        step.scroll_home(animate=False, immediate=True)
+        await _settle(pilot)
+        field = key_input(step)
+        helper = step.query_one("#setup-provider-key-status", Static)
+        assert "Needs an OpenAI API key" in str(helper.render())
+        assert not _fully_visible(helper), "precondition: the help is below the fold"
+        before = step.scroll_y
+        for _ in range(4):  # the Authentication title may take focus first
+            await pilot.press("tab")
+            await _settle(pilot)
+            if wizard.app.focused is field:
+                break
+        assert wizard.app.focused is field
+        assert _fully_visible(field) and step.region.contains_region(field.region)
+        assert _fully_visible(helper) and step.region.contains_region(helper.region), (
+            f"the key field's help at {helper.region} is outside the step "
+            f"{step.region} after Tab"
+        )
+        # The least that shows the help: its last row on the step's last row.
+        assert helper.region.bottom == step.scrollable_content_region.bottom, (
+            f"scrolled {step.scroll_y - before} rows; help at {helper.region}, "
+            f"viewport {step.scrollable_content_region}"
+        )
+
+
+@pytest.mark.asyncio
 async def test_model_custom_input_is_on_screen_after_show_step_at_80x24():
     async with _opened(wizard_state.TRACK_QUICK, (80, 24)) as (pilot, wizard):
         await _show(pilot, wizard, wizard_state.STEP_MODEL)
