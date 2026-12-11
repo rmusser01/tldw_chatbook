@@ -4971,3 +4971,9 @@ Tests/UI/test_personas_dictionaries.py::TestDictionaryAttachmentsTab::test_load_
 Tests/UI/test_personas_dictionaries.py::TestDictionaryAttachFlow::test_attach_via_picker_then_detach
 # TASK-48431: the destination header's compact form at 80x24 and below, on no lane before. 19 s whole on CI.
 Tests/UI/test_destination_header_compact_floor.py
+# Roleplay frame B3 (TASK-33910.5, R16): Ctrl+S saves only from inside the
+# character or persona editor now (owner decision O1), and the save-in-place
+# pins press it from an editor field; the file ran in no PR lane. Whole file
+# (6 tests, 10.4 s serially, not bootstrap_profile), appended at the tail so
+# no existing entry changes shard.
+Tests/UI/test_personas_editor_save_in_place.py
