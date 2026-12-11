@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-11-18 20:31
-updated_date: '2026-12-10 22:45'
+updated_date: '2026-12-11 09:20'
 labels:
 - follow-up
 - ui
@@ -59,7 +59,7 @@ The race exists on dev (2fc70869d4), and this change fixes it. It shipped in TAS
   - So the pruning check is the guard both variants need. The `query()` return is defensive: neither variant can reach it while the check is in place.
 - **AC#2**:
   - `scripts/ui_pr_gate_census.txt` gains both deep-link nodes and the forcing test.
-  - `MINIMUM_FILES` goes from 3139 to 3142, the census checker's count.
+  - `MINIMUM_FILES` goes from 3197 to 3200, the census checker's count (re-counted 2026-12-11 after rebasing onto B3 101509dc77; 3139 to 3142 on the first base).
   - Both nodes ran 10 times at `-n 4`: 10 of 10 passed, 2 of 2 each run, load 18 to 25.
 - **Ratchet**: `Tests/Architecture/test_module_size_ratchet.py` row for `mcp_workbench.py` goes from 7012 to 7020, with the dated owner-decision comment (expand limits, never contort code).
 <!-- SECTION:NOTES:END -->
