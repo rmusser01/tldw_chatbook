@@ -502,8 +502,7 @@ async def _settings_on_the_chat_provider(pilot) -> None:
         pilot,
         lambda: (
             type(app.screen).__name__ == "SettingsScreen"
-            and app.screen.active_category
-            == SettingsCategoryId.PROVIDERS_MODELS.value
+            and app.screen.active_category == SettingsCategoryId.PROVIDERS_MODELS.value
         ),
         what="Settings on Providers & Models",
     )
