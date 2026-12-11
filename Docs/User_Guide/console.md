@@ -446,7 +446,10 @@ failure but never lock the composer, not even before a new profile's first
 reply: an empty chat shows the word and its reason on one line instead of the
 Get started card. Send again to retry; a reply clears them, as does saving
 any of that provider's settings (its key, endpoint or models). A later send to
-that model that fails another way also replaces "no reply". Saving
+that model that fails another way also replaces "no reply", and a "no reply"
+replaces an earlier "model not found". "No reply" says the model was slow,
+not that it is missing: it can still be made the default for new chats
+(**Ctrl+N**), and Home still counts Console as ready. Saving
 anything else, such as another provider or the app's own state when you
 visit a screen, keeps them. A 403 changes nothing, because it is often
 about one message or model rather than the key.
@@ -1769,13 +1772,16 @@ this tab's in-flight run, use **Stop**, **Ctrl+G**, or `/stop` instead.
   with no answer the reply line reads "Waiting for a reply · 42s · model may
   be loading" (a cloud model's line has no loading hint). The
   composer's **Stop** (Ctrl+G) ends the wait. When the window runs out,
-  Console waits up to 10 seconds more for an answer the provider may
-  already be sending, such as a rate-limit refusal that its handler retried
-  before giving up: that refusal is then shown as it would have been inside
-  the window, and is retried the same way. If nothing arrives (or only the
-  start of a reply), the failure says the model may still be loading and
-  names that setting, or suggests a smaller model, and the model reads
-  "Not ready · no reply" until a reply arrives. A cloud model's first token gets the 90-second
+  Console waits up to 10 seconds more for a refusal the provider may
+  already be sending, such as a rate limit that its handler retried
+  before giving up: an error status the provider itself sent (a 429, 401
+  or 404, say) is then shown as it would have been inside the window, and
+  is retried the same way. Stop, or a `/redirect` sent while the provider
+  is silent, ends those 10 seconds at once. If nothing else arrives (or
+  only the start of a reply, or a network error such as the request's own
+  read timeout running out), the failure says the model may still be
+  loading and names that setting, or suggests a smaller model, and the
+  model reads "Not ready · no reply" until a reply arrives. A cloud model's first token gets the 90-second
   window unless you set `first_token_timeout_seconds`; if it runs out, the
   failure says the provider hasn't started answering and suggests Retry or
   that same setting. Console stops waiting at once, but a local server may

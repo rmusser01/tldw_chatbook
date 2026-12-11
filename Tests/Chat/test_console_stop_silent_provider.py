@@ -515,7 +515,8 @@ async def test_a_stop_inside_the_grace_window_ends_the_turn_at_once(
         stopped_at = time.monotonic()
         assert app.controller.stop_active_run()
         result = await asyncio.wait_for(task, 15)
-        while unfinished_runs() and time.monotonic() - stopped_at < 15:
+        # The run record is written on the bridge's thread, not this loop.
+        while unfinished_runs() and time.monotonic() - stopped_at < 15:  # noqa: ASYNC110
             await asyncio.sleep(0.1)
         ended = time.monotonic() - stopped_at
         system = [
