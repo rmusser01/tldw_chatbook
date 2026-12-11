@@ -386,7 +386,7 @@ def test_unresolved_collision_blocks_approval_until_an_explicit_resolution() -> 
     assert resolved.can_approve is True
 
 
-def test_update_only_progress_names_the_updated_count() -> None:
+def test_folder_only_progress_names_the_filed_count() -> None:
     review = _file_review()
     state = begin_importing(
         set_approved_plan(review, approve_note_import_plan(review.plan))
@@ -396,7 +396,7 @@ def test_update_only_progress_names_the_updated_count() -> None:
         _progress(completed=1, imported=0, updated=1),
     )
 
-    assert "1 updated" in project_library_note_import_snapshot(state).progress_detail
+    assert "1 existing note filed" in project_library_note_import_snapshot(state).progress_detail
 
 
 def test_uncertain_create_new_is_approvable_but_update_requires_confirmation() -> None:
@@ -669,7 +669,7 @@ def test_review_projection_exposes_relative_source_membership_and_bounded_effect
         _item(
             classification=ImportClassification.CHANGED_REPEAT,
             selected_action=ImportAction.UPDATE_EXISTING,
-            replace_content=True,
+            replace_content=False,
             add_membership=True,
         ),
         source=replace(_item().source, display_path="alpha/record.md"),
@@ -685,7 +685,6 @@ def test_review_projection_exposes_relative_source_membership_and_bounded_effect
         item_id=item.item_id,
         target_title="Existing title",
         target_version=7,
-        content_diff="--- Existing\n+++ Imported\n-Old\n+New",
     )
     state = replace(state, review_effects=(effect,))
 
@@ -694,8 +693,7 @@ def test_review_projection_exposes_relative_source_membership_and_bounded_effect
     assert projected.name == "alpha/record.md"
     assert projected.target_label == "Existing note: Existing title (version 7)."
     assert projected.membership_summary == "Folder placement: add Imported / Alpha."
-    assert projected.effect_summary == "Replace existing content."
-    assert "-Old" in projected.content_diff
+    assert projected.effect_summary == "Keep existing content."
     assert "alpha/record.md" not in repr(projected)
     assert "Existing title" not in repr(projected)
 
@@ -1043,31 +1041,23 @@ def test_an_import_that_resolves_no_links_says_nothing_about_them() -> None:
 # --- task-32262 (review fidelity) -----------------------------------------
 
 
-def _diff_effect(item_id: str = "item-1") -> NoteImportReviewEffect:
+def _target_effect(item_id: str = "item-1") -> NoteImportReviewEffect:
     return NoteImportReviewEffect(
         item_id=item_id,
         target_title="Private 1",
         target_version=7,
-        content_diff="--- Existing note\n+++ Imported source\n-old line\n+new line",
     )
 
 
-def test_a_no_change_row_never_carries_a_changed_diff() -> None:
-    """"Content: no change." printed directly above a changed diff (32262).
-
-    The classification compares this source to the last import of it; the diff
-    compares the stored note to the raw source. Both were rendered on the same
-    row, answering different questions.
-    """
+def test_a_no_change_row_still_names_its_matched_note() -> None:
     state = _file_review(
         _plan(_item(classification=ImportClassification.UNCHANGED_REPEAT)),
     )
-    state = replace(state, review_effects=(_diff_effect(),))
+    state = replace(state, review_effects=(_target_effect(),))
 
     projected = project_library_note_import_snapshot(state)
 
     assert projected.preview_items[0].effect_summary == "No change."
-    assert projected.preview_items[0].content_diff == ""
     # The matched note is still named, so the row is not silent about it.
     assert projected.preview_items[0].target_label.startswith("Existing note:")
 
@@ -1109,8 +1099,7 @@ def test_no_review_row_effect_carries_the_content_prefix() -> None:
         assert summary[0].isupper(), summary
 
 
-def test_the_row_that_replaces_content_still_shows_what_it_replaces() -> None:
-    """The diff belongs on the one row it actually describes."""
+def test_the_review_blocks_replacement_even_if_the_draft_contains_it() -> None:
     state = _file_review(
         _plan(
             _item(
@@ -1120,18 +1109,11 @@ def test_the_row_that_replaces_content_still_shows_what_it_replaces() -> None:
             )
         ),
     )
-    state = replace(state, review_effects=(_diff_effect(),))
-
-    projected = project_library_note_import_snapshot(state)
-
-    assert projected.preview_items[0].effect_summary == (
-        "Replace existing content."
-    )
-    assert "+new line" in projected.preview_items[0].content_diff
+    assert state.can_approve is False
+    assert "only add folder placement" in state.approval_blocker
 
 
-def test_keeping_existing_content_shows_no_replacement_diff() -> None:
-    """"keep existing content" and a replacement diff cannot both be true."""
+def test_folder_only_review_is_approvable_and_names_unchanged_content() -> None:
     state = _file_review(
         _plan(
             _item(
@@ -1142,11 +1124,9 @@ def test_keeping_existing_content_shows_no_replacement_diff() -> None:
             )
         ),
     )
-    state = replace(state, review_effects=(_diff_effect(),))
-
     projected = project_library_note_import_snapshot(state)
-
-    assert projected.preview_items[0].content_diff == ""
+    assert projected.can_import
+    assert projected.preview_items[0].effect_summary == "Keep existing content."
 
 
 def test_a_resolved_collision_states_where_the_notes_will_go() -> None:

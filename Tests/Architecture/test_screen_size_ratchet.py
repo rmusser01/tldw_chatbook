@@ -1950,7 +1950,8 @@ def test_budget_is_not_left_slack_after_a_wave(rel_path: str) -> None:
 #: callbacks became the host's shell-service protocols, which LibraryScreen
 #: implements (owner ruling 2026-11-22); its 30 accessor and setter lambdas
 #: remain.
-_LIBRARY_INIT_LAMBDAS = 354
+# TASK-21533: the receipt provider and execution waiter left the screen.
+_LIBRARY_INIT_LAMBDAS = 352
 #: Measured at dev 26b2e677dd by `_unbound_class_calls` over Tests/**/*.py:
 #: 724 in 59 files. TASK-36952.2 lowered it to 722 (still 59 files): the two
 #: `LibraryScreen.handle_library_media_reader_more(fake, ...)` calls now call
@@ -2020,7 +2021,8 @@ _LIBRARY_INIT_LAMBDAS = 354
 #: trash +8, test_library_honesty_accessibility +4, test_library_skills_
 #: canvas +4, test_library_notes_deferred_visit_reload 1. Same owner
 #: decision: expand limits, don't contort code.
-_LIBRARY_UNBOUND_TEST_CALLS = 541
+# TASK-21533: only the app-owned import execution task is joined.
+_LIBRARY_UNBOUND_TEST_CALLS = 540
 
 
 def _library_init_lambdas() -> int:

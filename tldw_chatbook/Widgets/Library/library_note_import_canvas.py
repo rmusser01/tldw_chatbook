@@ -122,7 +122,7 @@ def _elide_name_middle(name: str, budget: int) -> str:
     # budget of 2), returning the WHOLE name after the ellipsis and busting
     # the budget it was given. Take the last ``tail`` characters explicitly;
     # a tail of 0 is the empty string, not the whole string.
-    return f"{name[:head]}…{name[len(name) - tail:] if tail else ''}"
+    return f"{name[:head]}…{name[len(name) - tail :] if tail else ''}"
 
 
 def bounded_row_name(name: str) -> str:
@@ -145,7 +145,7 @@ def bounded_row_name(name: str) -> str:
         return elide_path_middle(name, budget=_ROW_NAME_BUDGET)
     prefix = f"{folder}{separator}"
     if len(prefix) > _ROW_FOLDER_BUDGET:
-        prefix = f"…{prefix[len(prefix) - _ROW_FOLDER_BUDGET + 1:]}"
+        prefix = f"…{prefix[len(prefix) - _ROW_FOLDER_BUDGET + 1 :]}"
     return f"{prefix}{_elide_name_middle(base, _ROW_NAME_BUDGET - len(prefix))}"
 
 
@@ -353,6 +353,25 @@ class _ImportBody(VerticalScroll):
     can_focus = True
 
 
+class _ImportCommandButton(Button):
+    """Carry the approval revision whose choices the button actually shows."""
+
+    class Pressed(Button.Pressed):
+        def __init__(self, button: _ImportCommandButton) -> None:
+            super().__init__(button)
+            self.command_revision = button.command_revision
+
+    def __init__(self, label: str, *, revision: int, **kwargs) -> None:
+        super().__init__(label, **kwargs)
+        self.command_revision = revision
+
+    def press(self) -> _ImportCommandButton:
+        if not self.disabled and self.display:
+            self._start_active_affect()
+            self.post_message(self.Pressed(self))
+        return self
+
+
 class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
     """Render one immutable import snapshot and post typed physical intents."""
 
@@ -516,15 +535,6 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
             self.item_id = item_id
             self.action = action
 
-    class ItemChoiceRequested(Message):
-        """Report an independent content or membership decision."""
-
-        def __init__(self, item_id: str, choice: str, enabled: bool) -> None:
-            super().__init__()
-            self.item_id = item_id
-            self.choice = choice
-            self.enabled = enabled
-
     class UncertainMatchConfirmed(Message):
         """Request confirmation of one uncertain existing-note match."""
 
@@ -532,17 +542,22 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
             super().__init__()
             self.item_id = item_id
 
-    class ImportRequested(Message):
+    class _RenderedCommand(Message):
+        def __init__(self, revision: int) -> None:
+            super().__init__()
+            self.revision = revision
+
+    class ImportRequested(_RenderedCommand):
         """Request approval and execution of the exact reviewed plan."""
 
-    class CancelRequested(Message):
+    class CancelRequested(_RenderedCommand):
         """Request cooperative cancellation of checking or execution."""
 
-    class RetryRequested(Message):
+    class RetryRequested(_RenderedCommand):
         """Request retry of only receipt-reported retryable failures."""
 
-    class ViewImportedNotesRequested(Message):
-        """Request the Notes list that now holds what this import created."""
+    class ViewImportedNotesRequested(_RenderedCommand):
+        """Navigate from the exact receipt that offered the Notes action."""
 
     class PageRequested(Message):
         """Request a bounded preview-page change."""
@@ -657,6 +672,8 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
                     text=label,
                 )
             submit = self.query_one("#note-import-import", Button)
+            if isinstance(submit, _ImportCommandButton):
+                submit.command_revision = snapshot.command_revision
             submit.disabled = not snapshot.can_import
             submit.label = _disabled_action_label(
                 "Import selected items",
@@ -749,6 +766,7 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
         yield Static(
             state.status_line,
             id="note-import-status",
+            classes="ds-text-warning" if state.phase == "interrupted" else "",
             markup=False,
         )
         with _ImportBody(id="note-import-body"):
@@ -765,9 +783,9 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
                 yield from self._compose_primary_action(state)
             elif state.phase == "review":
                 yield from self._compose_review(state)
-            elif state.phase == "importing":
+            elif state.phase == "importing" and not state.inspecting_receipt:
                 yield from self._compose_importing(state)
-            elif state.phase == "receipt":
+            elif state.phase in {"receipt", "interrupted"}:
                 yield from self._compose_receipt(state)
         hint = Static(
             "More below — focus this panel and use Up/Down to scroll.",
@@ -799,8 +817,8 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
                 "Check the selected sources without changing Notes."
             )
             yield check
-        elif state.phase in {"checking", "importing"}:
-            yield Button(
+        elif state.phase in {"checking", "importing"} and not state.inspecting_receipt:
+            yield _ImportCommandButton(
                 (
                     "Cancel check"
                     if state.phase == "checking" and state.can_cancel
@@ -809,18 +827,20 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
                     else "Stopping…"
                 ),
                 id="note-import-cancel",
+                revision=state.command_revision,
                 classes="library-canvas-action note-import-primary",
                 compact=True,
                 disabled=not state.can_cancel,
             )
         elif state.phase == "review":
-            submit = Button(
+            submit = _ImportCommandButton(
                 _disabled_action_label(
                     "Import selected items",
                     disabled=not state.can_import,
                     reason=state.import_disabled_reason,
                 ),
                 id="note-import-import",
+                revision=state.command_revision,
                 classes="library-canvas-action note-import-primary",
                 compact=True,
                 disabled=not state.can_import,
@@ -829,30 +849,26 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
                 "Import the exact choices shown in this review."
             )
             yield submit
-        elif state.phase == "receipt":
-            if state.retry_available or state.retryable_failures:
-                noun = "failure" if state.retryable_failures == 1 else "failures"
-                yield Button(
-                    state.retry_label or f"Retry {state.retryable_failures} {noun}",
+        elif state.phase in {"receipt", "interrupted"}:
+            if state.retry_available:
+                yield _ImportCommandButton(
+                    state.retry_label,
                     id="note-import-retry",
+                    revision=state.command_revision,
                     classes="library-canvas-action note-import-primary",
                     compact=True,
                 )
-            if state.notes_written:
-                # task-32622 AC#1 (B cap 25): after a 54-note import the
-                # receipt offered a collapsed Skipped disclosure and "esc
-                # back to notes" -- no way forward from the biggest thing the
-                # user had done all session. The count is on the label so the
-                # control names its own destination.
-                noun = "note" if state.notes_written == 1 else "notes"
-                view = Button(
-                    f"View {state.notes_written} imported {noun}",
+            if state.notes_created or state.existing_notes_filed:
+                noun = "note" if state.notes_created == 1 else "notes"
+                yield _ImportCommandButton(
+                    f"View {state.notes_created} imported {noun}"
+                    if state.reveals_created_note
+                    else "View Notes",
                     id="note-import-view-notes",
+                    revision=state.command_revision,
                     classes="library-canvas-action note-import-primary",
                     compact=True,
                 )
-                view.tooltip = "Go to the Notes list holding these notes."
-                yield view
 
     def _compose_selection(self, state: LibraryNoteImportSnapshot) -> ComposeResult:
         count = len(state.selected_names)
@@ -916,6 +932,13 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
             )
 
     def _compose_review(self, state: LibraryNoteImportSnapshot) -> ComposeResult:
+        yield Static(
+            "Update existing only adds a folder placement. "
+            "To keep the file's changes, choose Create new.",
+            classes="note-import-quiet",
+            id="note-import-folder-only",
+            markup=False,
+        )
         if state.collision_kind:
             yield Static(
                 f"Folder collision: {state.collision_name}",
@@ -1153,7 +1176,11 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
                 update = Button(
                     _choice_label(
                         selected=item.action == "update_existing",
-                        text="Update existing",
+                        text=(
+                            "Folder only"
+                            if self.compact
+                            else "Update existing — folder only"
+                        ),
                     ),
                     id=f"note-import-action-{dom_token}-update",
                     name=f"{item.item_id}:update_existing",
@@ -1165,54 +1192,23 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
                     disabled=not item.can_update,
                 )
                 update.tooltip = (
-                    "Update the confirmed existing note."
+                    "Add folder placement without changing the existing note."
                     if item.can_update
                     else "Confirm the match before updating."
                 )
                 yield update
-        # The follow-on choices go on their own line. Five controls plus a path
-        # need about 120 columns; below that the trailing ones used to render
-        # entirely outside the body and could not be clicked (review of 32135).
-        if (item.uncertain and not item.confirmed) or item.action == "update_existing":
+        if item.uncertain and not item.confirmed:
             with Horizontal(classes="note-import-row"):
-                if item.uncertain and not item.confirmed:
-                    yield Button(
-                        "Confirm this match",
-                        id=f"note-import-confirm-{dom_token}",
-                        name=item.item_id,
-                        classes=(
-                            "library-canvas-action note-import-row-action "
-                            "note-import-confirm-match"
-                        ),
-                        compact=True,
-                    )
-                if item.action == "update_existing":
-                    yield Button(
-                        _choice_label(
-                            selected=item.replace_content,
-                            text="Replace note content",
-                        ),
-                        id=f"note-import-replace-{dom_token}",
-                        name=f"{item.item_id}:replace_content",
-                        classes=(
-                            "library-canvas-action note-import-row-action "
-                            "note-import-item-choice"
-                        ),
-                        compact=True,
-                    )
-                    yield Button(
-                        _choice_label(
-                            selected=item.add_membership,
-                            text="Add folder placement",
-                        ),
-                        id=f"note-import-membership-{dom_token}",
-                        name=f"{item.item_id}:add_membership",
-                        classes=(
-                            "library-canvas-action note-import-row-action "
-                            "note-import-item-choice"
-                        ),
-                        compact=True,
-                    )
+                yield Button(
+                    "Confirm this match",
+                    id=f"note-import-confirm-{dom_token}",
+                    name=item.item_id,
+                    classes=(
+                        "library-canvas-action note-import-row-action "
+                        "note-import-confirm-match"
+                    ),
+                    compact=True,
+                )
         if (
             self.compact
             and item.classification not in _NON_IMPORTABLE
@@ -1225,15 +1221,10 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
                 classes="note-import-row-destination note-import-quiet",
                 markup=False,
             )
-        # Only a matched item carries these, so the bulk of a review stays
+        # Only a matched item carries this, so the bulk of a review stays
         # exactly one line per source.
-        for detail in (item.target_label, item.content_diff):
-            if detail:
-                yield Static(
-                    detail,
-                    classes="note-import-quiet",
-                    markup=False,
-                )
+        if item.target_label:
+            yield Static(item.target_label, classes="note-import-quiet", markup=False)
 
     def _compose_importing(self, state: LibraryNoteImportSnapshot) -> ComposeResult:
         detail = f" · {state.progress_detail}" if state.progress_detail else ""
@@ -1320,10 +1311,10 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
         if separator and classification and action:
             self.post_message(self.GroupActionRequested(classification, action))
 
-    @on(Button.Pressed, "#note-import-view-notes")
-    def _view_imported_notes(self, event: Button.Pressed) -> None:
+    @on(_ImportCommandButton.Pressed, "#note-import-view-notes")
+    def _view_imported_notes(self, event: _ImportCommandButton.Pressed) -> None:
         event.stop()
-        self.post_message(self.ViewImportedNotesRequested())
+        self.post_message(self.ViewImportedNotesRequested(event.command_revision))
 
     @on(Button.Pressed, "#note-import-check")
     def _check(self, event: Button.Pressed) -> None:
@@ -1348,45 +1339,26 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, Vertical):
         if separator and item_id and action:
             self.post_message(self.ItemActionRequested(item_id, action))
 
-    @on(Button.Pressed, ".note-import-item-choice")
-    def _choose_item_effect(self, event: Button.Pressed) -> None:
-        event.stop()
-        item_id, separator, choice = (event.button.name or "").rpartition(":")
-        if not separator or not item_id or not choice:
-            return
-        current = next(
-            (item for item in self.snapshot.preview_items if item.item_id == item_id),
-            None,
-        )
-        if current is None:
-            return
-        enabled = (
-            not current.replace_content
-            if choice == "replace_content"
-            else not current.add_membership
-        )
-        self.post_message(self.ItemChoiceRequested(item_id, choice, enabled))
-
     @on(Button.Pressed, ".note-import-confirm-match")
     def _confirm_match(self, event: Button.Pressed) -> None:
         event.stop()
         if event.button.name:
             self.post_message(self.UncertainMatchConfirmed(event.button.name))
 
-    @on(Button.Pressed, "#note-import-import")
-    def _import(self, event: Button.Pressed) -> None:
+    @on(_ImportCommandButton.Pressed, "#note-import-import")
+    def _import(self, event: _ImportCommandButton.Pressed) -> None:
         event.stop()
-        self.post_message(self.ImportRequested())
+        self.post_message(self.ImportRequested(event.command_revision))
 
-    @on(Button.Pressed, "#note-import-cancel")
-    def _cancel(self, event: Button.Pressed) -> None:
+    @on(_ImportCommandButton.Pressed, "#note-import-cancel")
+    def _cancel(self, event: _ImportCommandButton.Pressed) -> None:
         event.stop()
-        self.post_message(self.CancelRequested())
+        self.post_message(self.CancelRequested(event.command_revision))
 
-    @on(Button.Pressed, "#note-import-retry")
-    def _retry(self, event: Button.Pressed) -> None:
+    @on(_ImportCommandButton.Pressed, "#note-import-retry")
+    def _retry(self, event: _ImportCommandButton.Pressed) -> None:
         event.stop()
-        self.post_message(self.RetryRequested())
+        self.post_message(self.RetryRequested(event.command_revision))
 
     @on(Button.Pressed, "#note-import-page-previous")
     def _previous_page(self, event: Button.Pressed) -> None:

@@ -34,12 +34,14 @@ from Tests.UI.test_library_notes_folder_picker_lists_every_folder import (
     _wait,
 )
 from Tests.UI.test_library_shell import _wait_for_selector
+from Tests.private_profile import private_profile_test
 from tldw_chatbook.Library.library_note_import_state import NoteImportPhase
 from tldw_chatbook.Notes.note_folder_repository import LocalNoteFolderRepository
 from tldw_chatbook.Notes.note_import_execution_models import (
     ImportExecutionReceipt,
     ImportSessionState,
 )
+from tldw_chatbook.UI.Library_Modules import library_note_import_wiring
 from tldw_chatbook.UI.Screens import library_screen as library_screen_module
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
@@ -148,16 +150,29 @@ async def _click_settled(host, pilot, selector: str) -> None:
     assert await pilot.click(selector), f"the click on {selector} hit nothing"
 
 
-async def _view_imported(host, screen, pilot, note_ids, folder_ids) -> None:
+async def _view_imported(
+    host,
+    screen,
+    pilot,
+    note_ids,
+    folder_ids,
+    *,
+    filed=False,
+    recovered=False,
+    partial=False,
+    click=True,
+) -> None:
     receipt = ImportExecutionReceipt(
         approval_id=str(uuid4()),
-        state=ImportSessionState.COMPLETED,
-        total=len(note_ids),
-        completed=len(note_ids),
-        imported=len(note_ids),
-        updated=0,
+        state=ImportSessionState.NEEDS_ATTENTION
+        if partial
+        else ImportSessionState.COMPLETED,
+        total=len(note_ids) + int(partial),
+        completed=len(note_ids) + int(partial),
+        imported=0 if filed else len(note_ids),
+        updated=len(note_ids) if filed else 0,
         skipped=0,
-        failed=0,
+        failed=int(partial),
         retryable=0,
         _note_ids=tuple(note_ids),
         _folder_ids=tuple(folder_ids),
@@ -168,12 +183,15 @@ async def _view_imported(host, screen, pilot, note_ids, folder_ids) -> None:
         phase=NoteImportPhase.RECEIPT,
         receipt=receipt,
         latest_receipt=receipt,
+        count_only_receipt=recovered,
+        latest_count_only_receipt=recovered,
     )
     controller.publish()
     screen._notes_state.view = "import"
     library_screen_module._sync_library_canvas(screen, "notes")
     await _wait_for_selector(screen, pilot, "#note-import-view-notes")
-    await _click_settled(host, pilot, "#note-import-view-notes")
+    if click:
+        await _click_settled(host, pilot, "#note-import-view-notes")
 
 
 def _focused_note(screen) -> str | None:
@@ -245,15 +263,73 @@ async def test_a_nested_destination_opens_every_ancestor(tmp_path) -> None:
         await _view_imported(host, screen, pilot, note_ids, (folder_id,))
         await _wait(
             pilot,
-            lambda: {projects, folder_id} <= screen._notes_state.tree_expanded_ids
-            and _focused_note(screen) == note_ids[0]
-            and _in_view(host, screen),
+            lambda: (
+                {projects, folder_id} <= screen._notes_state.tree_expanded_ids
+                and _focused_note(screen) == note_ids[0]
+                and _in_view(host, screen)
+            ),
             lambda: (
                 "the nested destination was not revealed: "
                 f"expanded={sorted(screen._notes_state.tree_expanded_ids)} "
                 f"focused={screen.focused!r}"
             ),
         )
+
+
+@pytest.mark.parametrize("receipt_kind", ["filed", "recovered", "partial"])
+async def test_generic_receipt_returns_without_revealing_a_note(
+    tmp_path, monkeypatch, receipt_kind
+) -> None:
+    host, tree = _mounted(tmp_path)
+    folder_id, note_ids = _seed_import(tree, count=2)
+    located = []
+    real_locate = tree.profile.scope_service.locate_note_tree_placement
+
+    async def record_location(**kwargs):
+        located.append(kwargs)
+        return await real_locate(**kwargs)
+
+    monkeypatch.setattr(
+        tree.profile.scope_service, "locate_note_tree_placement", record_location
+    )
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = await _notes_collapsed(host, pilot)
+        await _view_imported(
+            host,
+            screen,
+            pilot,
+            note_ids,
+            (folder_id,),
+            filed=receipt_kind == "filed",
+            recovered=receipt_kind == "recovered",
+            partial=receipt_kind == "partial",
+        )
+        await _wait(
+            pilot,
+            lambda: (
+                screen._notes_state.view == "list"
+                and _focused_note(screen) not in (None, "", *note_ids)
+            ),
+            "the ordinary Notes-list landing",
+        )
+        assert located == []
+        assert folder_id not in screen._notes_state.tree_expanded_ids
+
+
+async def test_a_queued_receipt_press_does_not_act_on_a_newer_receipt(tmp_path) -> None:
+    host, tree = _mounted(tmp_path)
+    folder_id, note_ids = _seed_import(tree, count=2)
+    async with host.run_test(size=(120, 36)) as pilot:
+        screen = await _notes_collapsed(host, pilot)
+        await _view_imported(host, screen, pilot, note_ids, (folder_id,), click=False)
+        button = screen.query_one("#note-import-view-notes", Button)
+        owner = screen._library_note_import_controller
+        button.press()
+        # The queued press belongs to the previous presentation revision.
+        owner.revisit_receipt()
+        await pilot.pause()
+        assert screen._notes_state.view == "import"
+        assert folder_id not in screen._notes_state.tree_expanded_ids
 
 
 async def test_a_first_note_that_no_longer_exists_lands_on_the_notes_page(
@@ -495,8 +571,9 @@ async def test_the_first_imported_note_is_revealed_in_other_destination_shapes(
             assert folder_id in screen._notes_state.tree_expanded_ids
 
 
+@private_profile_test
 async def test_a_real_folder_import_then_view_reveals_its_first_imported_note(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, request: pytest.FixtureRequest
 ) -> None:
     """AC#3 end to end: md-folder's ten files imported for real, then a click."""
     source = tmp_path / "import-source" / "md-folder"
@@ -506,7 +583,7 @@ async def test_a_real_folder_import_then_view_reveals_its_first_imported_note(
             f"# Imported {index:02d}\n\nBody {index}.\n", encoding="utf-8"
         )
     monkeypatch.setattr(
-        library_screen_module,
+        library_note_import_wiring,
         "get_notes_sync_state_db_path",
         lambda: tmp_path / "import-receipts.sqlite",
     )
@@ -540,12 +617,31 @@ async def test_a_real_folder_import_then_view_reveals_its_first_imported_note(
         view = screen.query_one("#note-import-view-notes", Button)
         assert str(view.label) == "View 10 imported notes"
 
+        # Settlement also schedules a real tree reload and a source-count
+        # refresh. A button can be painted before those repaints replace it.
+        await _wait(
+            pilot,
+            lambda: (
+                bool(screen._notes_state.tree_branches)
+                and all(
+                    not branch.loading
+                    for branch in screen._notes_state.tree_branches.values()
+                )
+                and not any(
+                    worker.group == "library_source_snapshot" and not worker.is_finished
+                    for worker in host.workers
+                )
+            ),
+            "the import's Notes refresh to settle",
+        )
         await _click_settled(host, pilot, "#note-import-view-notes")
         await _wait(
             pilot,
-            lambda: md_folder.folder_id in screen._notes_state.tree_expanded_ids
-            and _focused_note(screen) == first
-            and _in_view(host, screen),
+            lambda: (
+                md_folder.folder_id in screen._notes_state.tree_expanded_ids
+                and _focused_note(screen) == first
+                and _in_view(host, screen)
+            ),
             lambda: (
                 "the imported folder's first note was not revealed: "
                 f"expanded={sorted(screen._notes_state.tree_expanded_ids)} "

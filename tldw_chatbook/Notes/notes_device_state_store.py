@@ -688,6 +688,11 @@ class NotesDeviceStateStore:
     @core_getter
     def _get_connection(self) -> sqlite3.Connection:
         core_access(self)
+        borrowed = getattr(self._thread_local, "existing_connection", None)
+        if borrowed is not None:
+            if core_cached_connection(self, borrowed) is None:
+                raise sqlite3.OperationalError("The existing Notes ledger was retired.")
+            return borrowed
         connection = getattr(self._thread_local, "connection", None)
         if connection is not None and core_cached_connection(self, connection) is None:
             self._thread_local.connection = None
@@ -702,6 +707,22 @@ class NotesDeviceStateStore:
         with self._connections_guard:
             self._connections.append(connection)
         return connection
+
+    @contextmanager
+    def _borrow_existing_connection(self) -> Iterator[None]:
+        """Use one existing file for transactions in a finite synchronous operation."""
+        if self.is_memory_db:
+            raise ValueError("Existing-session recovery requires a durable Notes ledger.")
+        local = self._thread_local
+        if getattr(local, "existing_connection", None) is not None:
+            raise RuntimeError("A Notes ledger is already borrowed on this thread.")
+        connection = self._connect(must_exist=True, isolation_level=None)
+        local.existing_connection = connection
+        try:
+            yield
+        finally:
+            del local.existing_connection
+            connection.close()
 
     @core_transaction
     @contextmanager

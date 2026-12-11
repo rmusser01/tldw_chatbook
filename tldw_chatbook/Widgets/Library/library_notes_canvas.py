@@ -2968,8 +2968,9 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                         ),
                         active_value=self.sort_mode,
                     )
-                import_phase = (
-                    self.import_snapshot.phase
+                import_label = (
+                    self.import_snapshot.reopen_label
+                    or ("View import" if self.import_snapshot.phase == "importing" else "")
                     if self.import_snapshot is not None
                     else ""
                 )
@@ -2984,12 +2985,12 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                     ):
                         view_import = (
                             button_id == "library-notes-add-from-files"
-                            and import_phase == "importing"
+                            and bool(import_label)
                         )
                         disabled = list_state.operation_running and not view_import
                         yield Button(
                             library_disabled_action_label(
-                                "View import" if view_import else label, disabled
+                                import_label if view_import else label, disabled
                             ),
                             id=button_id,
                             classes="library-canvas-action",

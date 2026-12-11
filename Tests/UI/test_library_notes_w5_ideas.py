@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 import pytest
 from textual.widgets import Button, Input, Static
 
+from Tests.private_profile import private_profile_test
 from Tests.UI.test_library_notes_w4_editor import (
     _build_notes_host,
     _open_first_note,
@@ -73,6 +74,7 @@ async def _open_info(screen, pilot) -> None:
 # --- task-32642 AC#1/#4: one row per property, nothing dropped -------------
 
 
+@pytest.mark.bootstrap_profile
 async def test_info_gives_every_property_its_own_row_at_235x52():
     """task-32642 AC#1/AC#4.
 
@@ -106,6 +108,7 @@ async def test_info_gives_every_property_its_own_row_at_235x52():
         assert rows[3].endswith("words"), rows
 
 
+@pytest.mark.bootstrap_profile
 async def test_the_compact_property_block_keeps_one_column_and_no_truncation():
     """task-32642 AC#2.
 
@@ -181,6 +184,7 @@ def test_the_property_block_falls_back_to_the_joined_line_without_pairs():
 
 
 @pytest.mark.parametrize("size", (WIDE, COMPACT, NARROW))
+@pytest.mark.bootstrap_profile
 async def test_keywords_are_reachable_and_editable_from_the_editor(size):
     """task-32642 AC#3, at all three critique sizes.
 
@@ -264,6 +268,7 @@ def _location_row(screen) -> Static:
     return screen.query_one("#library-note-location", Static)
 
 
+@pytest.mark.bootstrap_profile
 async def test_a_database_only_note_says_so_and_claims_no_file():
     """task-32640 AC#1/AC#2, the unbound world.
 
@@ -299,6 +304,7 @@ async def test_a_database_only_note_says_so_and_claims_no_file():
             assert str(_location_row(screen).renderable) == line, control
 
 
+@pytest.mark.bootstrap_profile
 async def test_a_synced_note_names_its_file_and_when_it_was_written(tmp_path):
     """task-32640 AC#2/AC#4: the path from the live binding, the time from
     the FILE -- not from the note record, which knows neither.
@@ -585,7 +591,10 @@ def test_a_folder_inside_a_sync_root_is_already_synced(tmp_path):
     assert owner.folder_is_sync_root(elsewhere) is False
 
 
-async def test_picking_a_vault_folder_recognises_it_on_the_real_screen(tmp_path):
+@private_profile_test
+async def test_picking_a_vault_folder_recognises_it_on_the_real_screen(
+    tmp_path, request: pytest.FixtureRequest
+):
     """task-32641 AC#1/AC#4 through the screen, not the controller alone.
 
     ``_accept_library_note_import_path`` is the whole of what the picker's

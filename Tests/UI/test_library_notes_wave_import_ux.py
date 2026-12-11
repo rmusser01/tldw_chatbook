@@ -6,6 +6,7 @@ and 32135 (one-line review rows with per-group bulk actions).
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -34,10 +35,13 @@ from tldw_chatbook.Widgets.Library.library_notes_add_from_files_canvas import (
     LibraryNotesAddFromFilesCanvas,
 )
 from tldw_chatbook.Library.library_notes_state import LibraryNotesListState
+from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_BROWSE_NOTES
 from tldw_chatbook.Widgets.Library.library_notes_canvas import LibraryNotesCanvas
 from tldw_chatbook.app import TldwCli
 
-pytestmark = pytest.mark.asyncio
+# Picker construction reads the canonical config. Writes in these tests are
+# intercepted by the per-test preference saver.
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
 def _plain(widget: Static) -> str:
@@ -503,7 +507,16 @@ async def test_a_wide_row_does_not_repeat_its_destination() -> None:
 
 
 def _minimal_notes_screen() -> LibraryScreen:
-    return LibraryScreen(MagicMock())
+    from tldw_chatbook.UI.Library_Modules.library_note_import_wiring import (
+        build_library_note_import_controller,
+    )
+
+    app = MagicMock()
+    app._library_note_import_controller = build_library_note_import_controller(app)
+    screen = LibraryScreen(app)
+    screen._notes_state.view = "import"
+    screen._library_selected_row_id = LIBRARY_ROW_BROWSE_NOTES
+    return screen
 
 
 class _PickerHost:
@@ -512,6 +525,7 @@ class _PickerHost:
     def __init__(self) -> None:
         self.pushed = None
         self.callback = None
+        self.screen = None
 
     def push_screen(self, screen, callback=None):
         self.pushed = screen
@@ -519,10 +533,21 @@ class _PickerHost:
         return None
 
 
+@contextmanager
 def _as_host(screen: LibraryScreen, host: _PickerHost):
-    return patch.object(
-        LibraryScreen, "app", new_callable=lambda: property(lambda self: host)
-    )
+    owner = screen._library_note_import_controller
+    token = owner.attach_view(lambda snapshot: None, lambda: False)
+    screen._library_note_import_view = token
+    host.screen = screen
+    with (
+        patch.object(LibraryScreen, "app", new=property(lambda self: host)),
+        patch.object(LibraryScreen, "is_attached", new=property(lambda self: True)),
+    ):
+        try:
+            yield
+        finally:
+            owner.detach_view(token)
+            screen._library_note_import_view = None
 
 
 def _capture_saved_directories(monkeypatch) -> list[tuple]:
@@ -600,7 +625,6 @@ async def test_import_once_remembers_the_directory_it_selected(
     screen = _minimal_notes_screen()
     picked = tmp_path / "note.md"
     picked.write_text("# hi", encoding="utf-8")
-    screen._library_note_import_controller = MagicMock()
     monkeypatch.setattr(screen, "run_worker", lambda work, **kwargs: work())
     monkeypatch.setattr(
         "tldw_chatbook.UI.Screens.library_screen.get_cli_setting",
@@ -614,7 +638,7 @@ async def test_import_once_remembers_the_directory_it_selected(
         await host.callback(picked)
 
     assert saved == [("library.notes_import", "last_directory", str(tmp_path))]
-    screen._library_note_import_controller.accept_selected_path.assert_called_once()
+    assert screen._library_note_import_controller.snapshot.selected_paths == (picked,)
 
 
 async def test_import_once_and_ingest_keep_independent_last_directories(
@@ -651,7 +675,6 @@ async def test_import_once_and_ingest_keep_independent_last_directories(
         ),
     )
     monkeypatch.setattr(screen, "run_worker", lambda work, **kwargs: work())
-    screen._library_note_import_controller = MagicMock()
 
     ingest_dir = tmp_path / "ingest-dir"
     notes_dir = tmp_path / "notes-import-dir"
@@ -876,6 +899,7 @@ def _real_import_controller(root: Path):
     )
 
     database = CharactersRAGDB(root / "chachanotes.db", "wave-import-test")
+    repository = LocalNoteFolderRepository(database)
     published: list[object] = []
     controller = LibraryNoteImportController(
         bounds=ImportBounds(
@@ -885,7 +909,7 @@ def _real_import_controller(root: Path):
             max_depth=32,
         ),
         database=lambda: database,
-        folder_repository=lambda: LocalNoteFolderRepository(database),
+        folder_repository=lambda: repository,
         receipt_repository=lambda: NoteImportReceiptRepository(root / "receipts.db"),
         discover_import_sources=discover_import_sources,
         parse_import_sources=parse_import_sources,

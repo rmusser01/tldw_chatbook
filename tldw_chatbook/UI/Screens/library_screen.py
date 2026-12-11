@@ -72,7 +72,6 @@ from ...config import (
     TLDW_API_PLACEHOLDER_BASE_URL,
     current_config_identity,
     get_cli_setting,
-    get_notes_sync_state_db_path,
     read_cli_config_serialized,
     resolve_tldw_api_config,
     save_setting_to_cli_config,
@@ -544,8 +543,6 @@ if TYPE_CHECKING:
     from ...Library.review_set_service import ReviewSetService
     from ...Library.review_set_state import ReviewProgress
     from ...Model_Artifacts.acquisition import PreflightReport
-    from ...Notes.note_import_executor import NoteImportExecutor
-    from ...Notes.note_import_receipts import NoteImportReceiptRepository
     from ...Widgets.Library.library_file_notes_workspace import (
         LibraryFileNotesWorkspace,
     )
@@ -2399,18 +2396,6 @@ class LibraryScreen(BaseAppScreen):
         super().__init__(app_instance, "library", **kwargs)
         # The registry pre-imports this class without constructing the screen.
         # Keep runtime controllers and their service closures on first use.
-        from ...Notes.note_import_discovery import discover_import_sources
-        from ...Notes.note_import_execution_models import approve_note_import_plan
-        from ...Notes.note_import_parsers import parse_import_sources
-        from ...Notes.note_import_plan_models import ImportBounds
-        from ...Notes.note_import_planner import (
-            analyze_root_collision,
-            apply_item_override,
-            classify_import_batch,
-            confirm_uncertain_match,
-            resolve_root_collision,
-        )
-        from ...Notes.note_import_receipts import NoteImportReceiptRepository
         from ..Library_Modules.library_collections_controller import (
             LibraryCollectionsController,
         )
@@ -2423,8 +2408,8 @@ class LibraryScreen(BaseAppScreen):
         from ..Library_Modules.library_media_controller import (
             LibraryMediaController,
         )
-        from ..Library_Modules.library_note_import_controller import (
-            LibraryNoteImportController,
+        from ..Library_Modules.library_note_import_wiring import (
+            get_library_note_import_controller,
         )
         from ..Library_Modules.library_notes_sync_controller import (
             InertLastingSyncRuntime,
@@ -3495,9 +3480,6 @@ class LibraryScreen(BaseAppScreen):
             return_to_library_database_notes=(
                 lambda *a, **k: self._return_to_library_database_notes(*a, **k)
             ),
-            run_library_note_import_execution=(
-                lambda *a, **k: self._run_library_note_import_execution(*a, **k)
-            ),
             run_library_service_call=(
                 lambda *a, **k: self._run_library_service_call(*a, **k)
             ),
@@ -3702,30 +3684,10 @@ class LibraryScreen(BaseAppScreen):
         self._media_state.reader_layout: MediaReaderEffectiveLayout = (
             resolve_media_reader_layout(0, self._media_state.reader_preferences)
         )
-        self._library_note_import_controller = LibraryNoteImportController(
-            bounds=ImportBounds(
-                max_files=1_000,
-                max_file_bytes=16 * 1024 * 1024,
-                max_total_bytes=256 * 1024 * 1024,
-                max_depth=32,
-            ),
-            database=self._library_note_import_database,
-            folder_repository=self._library_note_import_folder_repository,
-            receipt_repository=lambda: NoteImportReceiptRepository(
-                get_notes_sync_state_db_path()
-            ),
-            discover_import_sources=discover_import_sources,
-            parse_import_sources=parse_import_sources,
-            classify_import_batch=classify_import_batch,
-            analyze_root_collision=analyze_root_collision,
-            resolve_root_collision=resolve_root_collision,
-            confirm_uncertain_match=confirm_uncertain_match,
-            apply_item_override=apply_item_override,
-            approve_note_import_plan=approve_note_import_plan,
-            executor_factory=self._build_library_note_import_executor,
-            publish_snapshot=self._publish_library_note_import_snapshot,
-            refresh_after_settlement=self._refresh_after_library_note_import,
+        self._library_note_import_controller = get_library_note_import_controller(
+            app_instance
         )
+        self._library_note_import_view: object | None = None
         self._notes_state.import_snapshot: LibraryNoteImportSnapshot = (
             self._library_note_import_controller.presentation_snapshot
         )
@@ -9362,6 +9324,7 @@ class LibraryScreen(BaseAppScreen):
         work already running on its thread).
         """
         self._library_screen_suspended = False
+        self._library_note_import_controller.publish()
         from ..Library_Modules import library_note_autosave as autosave
 
         # TASK-34000.9 (N-06): suspend stopped the autosave timer; a dirty
@@ -9532,6 +9495,7 @@ class LibraryScreen(BaseAppScreen):
                 self._notes_controller._tree_reload_owed = True
             else:
                 self._request_library_notes_tree_initial_load()
+                self._library_note_import_controller.mark_notes_refresh_scheduled()
         if (
             self._library_selected_row_id
             in (LIBRARY_ROW_BROWSE_PROMPTS, LIBRARY_ROW_CREATE_PROMPT)
@@ -9585,6 +9549,10 @@ class LibraryScreen(BaseAppScreen):
         """
         self._conversations_state.reader_mounted_authority = True
         self._media_state.trash_mounted_authority = True
+        self._library_note_import_view = self._library_note_import_controller.attach_view(
+            self._publish_library_note_import_snapshot,
+            self._refresh_visible_notes_after_import,
+        )
         self._register_footer_shortcuts()
         self.call_after_refresh(self._sync_library_media_reader_layout_from_shell)
         self.call_after_refresh(self._sync_library_ordinary_rail_width_contract)
@@ -9729,6 +9697,10 @@ class LibraryScreen(BaseAppScreen):
         ``False`` after removal) -- so this call is what actually closes
         the window, not the guard.
         """
+        token = self._library_note_import_view
+        if token is not None:
+            self._library_note_import_controller.detach_view(token)
+            self._library_note_import_view = None
         if self._media_state.analyze_running:
             # task-28007 AC#4: this screen owns the bulk-Analyze worker, so
             # Textual cancels it here (Widget._on_unmount -> cancel_node),
@@ -9826,7 +9798,6 @@ class LibraryScreen(BaseAppScreen):
             )
         if self._media_state.progress_pending_writes:
             await self._drain_library_media_progress_writes()
-        self._library_note_import_controller.cancel()
         workspace = self._notes_state.file_notes_workspace
         if workspace is not None:
             await workspace.shutdown()
@@ -21940,7 +21911,11 @@ class LibraryScreen(BaseAppScreen):
             row_id == LIBRARY_ROW_BROWSE_NOTES
             and self._notes_state.source == LIBRARY_NOTES_SOURCE_DATABASE
         ):
-            self._request_library_notes_tree_initial_load()
+            owner = self._library_note_import_controller
+            if owner.notes_refresh_owed and self._refresh_visible_notes_after_import():
+                owner.mark_notes_refresh_scheduled()
+            else:
+                self._request_library_notes_tree_initial_load()
         try:
             shell_width = self.query_one("#library-shell-grid").region.width
         except (NoMatches, QueryError):
@@ -26597,24 +26572,6 @@ class LibraryScreen(BaseAppScreen):
     def handle_library_prompt_conflict_reload(self, event: Button.Pressed) -> None:
         return self._prompts_controller.handle_library_prompt_conflict_reload(event)
 
-    def _library_note_import_database(self) -> CharactersRAGDB:
-        return self._notes_controller._library_note_import_database()
-
-    def _library_note_import_folder_repository(self) -> LocalNoteFolderRepository:
-        return self._notes_controller._library_note_import_folder_repository()
-
-    @staticmethod
-    def _build_library_note_import_executor(
-        database: CharactersRAGDB,
-        repository: LocalNoteFolderRepository,
-        receipts: NoteImportReceiptRepository,
-    ) -> NoteImportExecutor:
-        from ..Library_Modules.library_notes_controller import LibraryNotesController
-
-        return LibraryNotesController._build_library_note_import_executor(
-            database, repository, receipts
-        )
-
     def _publish_library_note_import_snapshot(
         self, snapshot: LibraryNoteImportSnapshot
     ) -> None:
@@ -26622,6 +26579,20 @@ class LibraryScreen(BaseAppScreen):
 
     def _refresh_after_library_note_import(self) -> None:
         return self._notes_controller._refresh_after_library_note_import()
+
+    def _refresh_visible_notes_after_import(self) -> bool:
+        if (
+            not _library_screen_is_current(self)
+            or not self._library_note_import_controller.is_current_view(
+                self._library_note_import_view
+            )
+            or self._library_selected_row_id != LIBRARY_ROW_BROWSE_NOTES
+            or self._notes_state.source != LIBRARY_NOTES_SOURCE_DATABASE
+            or self._notes_state.view not in {"list", "import", "trash"}
+        ):
+            return False
+        self._refresh_after_library_note_import()
+        return True
 
     def _publish_library_notes_lasting_sync_snapshot(
         self, snapshot: LibraryNotesLastingSyncSnapshot
@@ -26640,8 +26611,25 @@ class LibraryScreen(BaseAppScreen):
         when the picker returns one -- Cancel keeps what was already chosen.
         """
 
+        owner = self._library_note_import_controller
+        token = self._library_note_import_view
+        revision = owner.snapshot.revision
+        navigation = self._library_navigation_context_generation
+        if self._notes_state.view != "import" or owner.selection_locked:
+            return
+
         async def import_callback(selected_path: Path | None) -> None:
-            if selected_path is None:
+            if (
+                selected_path is None
+                or not self.is_attached
+                or not owner.is_current_view(token)
+                or owner.snapshot.revision != revision
+                or self._library_navigation_context_generation != navigation
+                or not _library_screen_is_current(self)
+                or self._notes_state.view != "import"
+                or self._library_selected_row_id != LIBRARY_ROW_BROWSE_NOTES
+                or owner.selection_locked
+            ):
                 return
             self._accept_library_note_import_path(selected_path, replace=replace)
 
@@ -26664,7 +26652,6 @@ class LibraryScreen(BaseAppScreen):
         here happens AFTER the dialog closes, so this is the whole of what
         picking a source does, and a test can walk it without a modal.
         """
-        self._persist_library_note_import_location(selected_path)
         try:
             is_folder = selected_path.is_dir()
             self._library_note_import_controller.accept_selected_path(
@@ -26675,6 +26662,7 @@ class LibraryScreen(BaseAppScreen):
         except (OSError, TypeError, ValueError):
             self._notify_library_note_import_failure()
             return
+        self._persist_library_note_import_location(selected_path)
         if not is_folder:
             return
         # task-32641: recognise the folder now, on the confirmation line,
@@ -27016,54 +27004,30 @@ class LibraryScreen(BaseAppScreen):
     ) -> None:
         return self._notes_controller.handle_library_note_import_item_action(event)
 
-    @on(LibraryNoteImportCanvas.ItemChoiceRequested)
-    def handle_library_note_import_item_choice(
-        self, event: LibraryNoteImportCanvas.ItemChoiceRequested
-    ) -> None:
-        return self._notes_controller.handle_library_note_import_item_choice(event)
-
     @on(LibraryNoteImportCanvas.PageRequested)
     def handle_library_note_import_page(
         self, event: LibraryNoteImportCanvas.PageRequested
     ) -> None:
         return self._notes_controller.handle_library_note_import_page(event)
 
-    async def _run_library_note_import_execution(
-        self, execution: asyncio.Task[None]
-    ) -> None:
-        try:
-            try:
-                await asyncio.shield(execution)
-            except asyncio.CancelledError:
-                await execution
-        except Exception as exc:  # noqa: BLE001 - controller publishes safe recovery
-            logger.warning(
-                "Notes import execution failed; error_type={}", type(exc).__name__
-            )
-            self._notify_library_note_import_failure()
-
     @on(LibraryNoteImportCanvas.ImportRequested)
     def handle_library_note_import_execute(
         self, event: LibraryNoteImportCanvas.ImportRequested
     ) -> None:
         event.stop()
+        if (
+            not _library_screen_is_current(self)
+            or self._notes_state.view != "import"
+            or self._library_notes_mutation_fenced()
+        ):
+            return
         try:
-            execution = self._library_note_import_controller.admit_execution(
-                retry=False
+            self._library_note_import_controller.admit_execution(
+                retry=False, expected_revision=event.revision
             )
-        except Exception as exc:  # noqa: BLE001 - publish only bounded recovery
-            logger.warning(
-                "Notes import admission failed; error_type={}", type(exc).__name__
-            )
+        except (TypeError, ValueError):
             self._notify_library_note_import_failure()
             return
-        if execution is None:
-            return
-        self.run_worker(
-            self._run_library_note_import_execution(execution),
-            exclusive=True,
-            group="library_note_import_execute",
-        )
 
     @on(LibraryNoteImportCanvas.ViewImportedNotesRequested)
     def handle_library_note_import_view_notes(

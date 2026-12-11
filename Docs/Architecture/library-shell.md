@@ -44,6 +44,13 @@ already-built owner; a failed preparation preserves known attention. The app's
 safe reader serializes failure publication as well as construction so concurrent
 initial readers share one outcome.
 
+One-time Notes import has a separate lazy app-session owner. Library visits
+attach a presentation callback and detach it on unmount; approved execution
+continues off-screen. The owner pins the reviewed Database Notes and local
+receipt ledger, verifies exact existing authority before recovery, and drains
+finite workers before SQLite retirement. Recovery cannot create a new session
+for a missing or unverifiable approval. See [ADR-059](../../backlog/decisions/059-notes-folder-import-and-device-local-sync-ownership.md#amendment-2026-12-10-import-once-execution-and-recovery).
+
 ## Adaptive reader
 
 `LibraryBrowseReaderShell` is **one resident shell** shared by the Media and Notes routes (route-neutral id, marker classes, single writer `apply_route`) — the decomposition spec records that per-route shells previously caused 177 mounts per media switch, 55 of them pure rebuild waste. Reader modes: read / analysis / highlights / info. Pane visibility and widths persist to `[library.reader]` and per-destination `[library.<dest>_reader]` sections.

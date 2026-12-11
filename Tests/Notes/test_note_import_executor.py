@@ -30,6 +30,7 @@ from tldw_chatbook.Notes.note_folder_models import (
     NoteFolder,
 )
 from tldw_chatbook.Notes.note_folder_repository import LocalNoteFolderRepository
+from tldw_chatbook.Notes.note_import_discovery import discover_import_sources
 from tldw_chatbook.Notes.note_import_execution_models import (
     ImportEffectState,
     ImportExecutionProgress,
@@ -61,15 +62,19 @@ from tldw_chatbook.Notes.note_import_plan_models import (
     RootCollisionChoice,
     RootCollisionState,
 )
+from tldw_chatbook.Notes.note_import_parsers import parse_import_sources
 from tldw_chatbook.Notes.note_import_planner import (
     PriorImportObservation,
     _private_payload_fingerprint,
+    classify_import_batch,
 )
 from tldw_chatbook.Notes.note_import_receipts import (
     ImportReceiptConflictError,
     NoteImportReceiptRepository,
 )
 from tldw_chatbook.Notes.Notes_Library import NotesInteropService
+
+pytestmark = pytest.mark.bootstrap_profile
 
 _FOLDER_ID = "00000000-0000-5000-8000-000000000001"
 _OTHER_FOLDER_ID = "00000000-0000-5000-8000-000000000002"
@@ -95,15 +100,17 @@ def target_harness(
         api_client_id="target-api",
         global_db_to_use=db,
     )
-    target_db = service._get_db("target-user")
-    folders = LocalNoteFolderRepository(target_db)
-    target = LocalNoteImportTarget(
-        db=target_db,
-        folder_repository=folders,
-    )
-    yield target, service, folders, target_db
-    service.close_all_user_connections()
-    db.close_connection()
+    try:
+        target_db = service._get_db("target-user")
+        folders = LocalNoteFolderRepository(target_db)
+        target = LocalNoteImportTarget(
+            db=target_db,
+            folder_repository=folders,
+        )
+        yield target, service, folders, target_db
+    finally:
+        service.close_all_user_connections()
+        db.close_connection()
 
 
 def _payload(
@@ -222,7 +229,10 @@ def real_executor(target_harness, tmp_path):
         receipt_repository=receipts,
         batch_size=25,
     )
-    return executor, target, receipts, service, folders, db
+    try:
+        yield executor, target, receipts, service, folders, db
+    finally:
+        receipts._store.close()
 
 
 def _expected_note_id(item_id: str, payload_index: int) -> str:
@@ -2273,6 +2283,56 @@ def test_executor_retry_failed_reuses_exact_session_and_only_retries_retryable_w
     ]
 
 
+@pytest.mark.parametrize("initial_state", [ImportSessionState.CANCELLED, ImportSessionState.RUNNING])
+def test_retry_resets_unfinished_failed_rows_once(
+    real_executor, monkeypatch: pytest.MonkeyPatch, initial_state: ImportSessionState,
+) -> None:
+    executor, target, receipts, _service, _folders, _db = real_executor
+    item = _execution_item(
+        item_id="reset-retry", payloads=(_payload(),), action=ImportAction.CREATE_NEW,
+        memberships=(ProposedFolderMembership(0, ("Retry Root",)),), add_membership=True,
+    )
+    approved = _approved_execution_plan(item, proposed_folder_paths=(("Retry Root",),))
+    create_note = target.create_note
+    event = threading.Event()
+    aggregate = receipts.aggregate_receipt
+
+    def fail_create(**kwargs):
+        raise ImportTargetRetryableError
+
+    def stop_after_work(approval_id):
+        observed = aggregate(approval_id)
+        if observed.failed == 1 and not event.is_set():
+            event.set()
+            if initial_state is ImportSessionState.RUNNING:
+                raise RuntimeError("Test interruption before terminal summary")
+            receipts.transition_session(approval_id, ImportSessionState.CANCELLED)
+            raise RuntimeError("Test interruption after cancellation")
+        return observed
+
+    monkeypatch.setattr(target, "create_note", fail_create)
+    monkeypatch.setattr(receipts, "aggregate_receipt", stop_after_work)
+    with pytest.raises(RuntimeError, match="Test interruption"):
+        executor.execute(approved)
+    monkeypatch.setattr(receipts, "aggregate_receipt", aggregate)
+    before = receipts.inspect_approved_read_only(approved)
+    assert (before.receipt.state, before.receipt.retryable) == (initial_state, 1)
+    monkeypatch.setattr(target, "create_note", create_note)
+    reset_effect = receipts.reset_retryable_effect
+
+    def stop_mid_reset(*args, **kwargs):
+        raise RuntimeError("Test interruption during a retry reset")
+
+    monkeypatch.setattr(receipts, "reset_retryable_effect", stop_mid_reset)
+    with pytest.raises(RuntimeError, match="during a retry reset"):
+        executor.retry_failed(approved, expected_session_id=before.session_id)
+    monkeypatch.setattr(receipts, "reset_retryable_effect", reset_effect)
+    retried = executor.retry_failed(approved, expected_session_id=before.session_id)
+    assert (retried.state, retried.imported, retried.retryable) == (
+        ImportSessionState.COMPLETED, 1, 0,
+    )
+
+
 def test_executor_retry_failed_rejects_changed_plan_digest_before_target_call(
     real_executor,
     monkeypatch: pytest.MonkeyPatch,
@@ -2372,6 +2432,30 @@ def test_executor_rejects_canonically_equivalent_text_substitution_before_target
     assert "Cafe\u0301" not in repr(substituted)
 
 
+def test_retry_missing_session_does_not_seed_work(real_executor, monkeypatch) -> None:
+    executor, target, receipts, _service, _folders, _db = real_executor
+    item = _execution_item(
+        item_id="missing-receipt", payloads=(_payload(),), action=ImportAction.CREATE_NEW,
+        add_membership=True,
+        memberships=(ProposedFolderMembership(0, ("Test Root",)),),
+    )
+    approved = _approved_execution_plan(item, proposed_folder_paths=(("Test Root",),))
+    calls = []
+    monkeypatch.setattr(target, "create_note", lambda **kwargs: calls.append(kwargs))
+    with pytest.raises(KeyError, match="session"):
+        executor.retry_failed(approved)
+    assert not receipts.db_path.exists()
+
+    receipts.begin(approved, batch_size=25)
+    with receipts.transaction(immediate=True) as connection:
+        connection.execute("DELETE FROM import_sessions WHERE approval_id = ?", (approved.approval_id,))
+    with pytest.raises(KeyError, match="session"):
+        executor.retry_failed(approved)
+    with receipts.transaction() as connection:
+        assert connection.execute("SELECT count(*) FROM import_sessions").fetchone()[0] == 0
+    assert not calls
+
+
 def test_executor_retry_failed_resumes_cancelled_pending_work_in_same_session(
     real_executor,
 ) -> None:
@@ -2399,6 +2483,46 @@ def test_executor_retry_failed_resumes_cancelled_pending_work_in_same_session(
     assert (
         receipts.load_session_snapshot(_EXECUTION_APPROVAL_ID).session_id == session_id
     )
+
+
+def test_retry_finishes_durable_filing_even_if_the_note_was_edited(
+    real_executor, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    executor, target, receipts, _service, folders, db = real_executor
+    original = target.create_note(note_id="filing-note", payload=_payload())
+    item = _execution_item(
+        item_id="filing-interrupt",
+        payloads=(_payload(),),
+        action=ImportAction.UPDATE_EXISTING,
+        memberships=(ProposedFolderMembership(0, ("Filed",)),),
+        match=ImportMatch(ImportMatchKind.EXACT, original.note_id, original.version),
+        add_membership=True,
+    )
+    approved = _approved_execution_plan(item, proposed_folder_paths=(("Filed",),))
+    transition = receipts.transition_item
+
+    def stop_before_summary(*args, **kwargs):
+        raise RuntimeError("Interruption before the item summary")
+
+    monkeypatch.setattr(receipts, "transition_item", stop_before_summary)
+    with pytest.raises(RuntimeError, match="before the item summary"):
+        executor.execute(approved)
+    observed = receipts.inspect_approved_read_only(approved)
+    assert observed.receipt.updated == 1
+    assert observed.receipt.state is ImportSessionState.RUNNING
+
+    edited = target.replace_note(
+        note_id=original.note_id,
+        expected_version=original.version,
+        payload=_payload(content="An edit after interruption"),
+    )
+    monkeypatch.setattr(receipts, "transition_item", transition)
+    retried = executor.retry_failed(approved, expected_session_id=observed.session_id)
+
+    assert (retried.state, retried.updated) == (ImportSessionState.COMPLETED, 1)
+    assert target.read_note(note_id=original.note_id) == edited
+    folder = folders.get_folder_by_path(("Filed",))
+    assert _active_membership_count(db, folder_id=folder.folder_id, note_id=original.note_id) == 1
 
 
 def test_executor_create_identity_collision_uses_note_conflict_reason(
@@ -2467,6 +2591,53 @@ def test_completed_single_payload_receipt_produces_private_exact_prior_observati
         observation.payload_fingerprint,
     ):
         assert private_value not in rendered
+
+
+def test_membership_only_receipt_preserves_prior_content_observation(
+    real_executor, tmp_path: Path
+) -> None:
+    executor, target, receipts, _service, _folders, _db = real_executor
+    source_path = tmp_path / "repeat.md"
+    original_text = "# Original title\n\nOriginal body"
+    changed_text = "# Changed title\n\nChanged body"
+    bounds = _execution_bounds()
+
+    def review(destination: str) -> NoteImportPlan:
+        discovery = discover_import_sources((source_path,), bounds)
+        batch = parse_import_sources(
+            discovery, bounds, destination_folder_segments=(destination,)
+        )
+        preliminary = classify_import_batch(batch, bounds)
+        return classify_import_batch(
+            batch, bounds,
+            prior_observations=receipts.prior_observations_for_plan_read_only(preliminary),
+        )
+
+    source_path.write_text(original_text, encoding="utf-8")
+    original = approve_note_import_plan(review("Inbox"))
+    assert executor.execute(original).imported == 1
+    former = receipts.prior_observations_for_plan_read_only(original.plan)
+    assert len(former) == 1
+    stored = target.read_note(note_id=former[0].note_id)
+
+    source_path.write_text(changed_text, encoding="utf-8")
+    changed = review("Filed")
+    assert changed.items[0].classification is ImportClassification.CHANGED_REPEAT
+    item = replace(
+        changed.items[0], selected_action=ImportAction.UPDATE_EXISTING,
+        add_membership=True, replace_content=False,
+    )
+    filing = approve_note_import_plan(replace(changed, items=(item,)))
+    assert executor.execute(filing).updated == 1
+    assert target.read_note(note_id=former[0].note_id) == stored
+    assert receipts.prior_observations_for_plan_read_only(original.plan) == former
+    source = original.plan.items[0].source
+    assert receipts.prior_imported_notes_read_only((source,))[source.display_path] == former[0]
+
+    source_path.write_text(original_text, encoding="utf-8")
+    assert review("Filed").items[0].default_action is ImportAction.SKIP
+    source_path.write_text(changed_text, encoding="utf-8")
+    assert review("Filed").items[0].default_action is ImportAction.CREATE_NEW
 
 
 def test_prior_observations_select_the_latest_completed_matching_source(
