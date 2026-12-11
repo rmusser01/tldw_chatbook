@@ -198,9 +198,13 @@ class TestFreshTemplateSummaryRow:
         # -> _persist_started_flag) plus ProviderStep.commit()'s one-click,
         # no-api-key path (build_provider_commit(api_key=None, api_url=...)
         # followed by invalidate_model_for_provider_change writing
-        # chat_defaults.provider).
+        # chat_defaults.provider). TASK-34100.20 review r2: a keyless endpoint
+        # counts only through the provenance record every provider save
+        # writes (build_provider_setup_mutation's provider_setup.confirmed),
+        # so the one-click commit writes it here too.
         _write(wizard_state.build_wizard_state_commit(started=True))
         _write({"api_settings.llama_cpp": {"api_url": "http://127.0.0.1:8080"}})
+        _write({"provider_setup.confirmed": {"llama_cpp": True}})
         _write({"chat_defaults": {"provider": "llama_cpp", "model": ""}})
         config = _reload()
         rows = {
