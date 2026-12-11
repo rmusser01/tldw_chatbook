@@ -1411,3 +1411,136 @@ def test_qodo12_failure_log_never_contains_full_url(monkeypatch, caplog):
     joined = " ".join(captured)
     assert "tok3n" not in joined and "sekret" not in joined, joined
     assert "h.example" in joined  # origin still identifiable
+
+
+# --- a still-encrypted secret never signs (TASK-34100.4.1) ---
+#
+# `[webhooks] secret` matches `is_sensitive_config_key`, so turning
+# encryption on encrypts it. A session that never unlocked (or a copied
+# config with encryption off) kept the `enc:` form, and delivery used the
+# ciphertext as the HMAC key: the receiver got a signature it could not
+# verify, and the ciphertext became the de-facto shared secret. The value
+# below is an obviously fake ciphertext; the screen is a prefix check.
+
+_STRANDED_SECRET = "enc:fake-stranded-ciphertext"
+
+
+def _record_delivery(monkeypatch):
+    from tldw_chatbook.Agents import run_webhooks
+
+    async def allowed(url, **k):
+        return None
+
+    monkeypatch.setattr(run_webhooks, "check_url_or_raise_async", allowed)
+    seen = {"posts": [], "counters": [], "warnings": []}
+
+    async def recording_post(url, body, headers, timeout):
+        seen["posts"].append((url, body, dict(headers)))
+
+    monkeypatch.setattr(
+        run_webhooks,
+        "log_counter",
+        lambda name, labels=None, **k: seen["counters"].append((name, labels)),
+    )
+    monkeypatch.setattr(
+        run_webhooks.logger,
+        "warning",
+        lambda msg, *a, **k: seen["warnings"].append(msg.format(*a) if a else msg),
+    )
+    return recording_post, seen
+
+
+def _settings(secret: str) -> dict:
+    return {
+        "webhooks": {
+            "enabled": True,
+            "url": "https://hook.example/x",
+            "secret": secret,
+            "events": ["completed"],
+        }
+    }
+
+
+def test_a_still_encrypted_settings_secret_never_signs_or_posts(monkeypatch):
+    post, seen = _record_delivery(monkeypatch)
+    config = webhook_config_from_settings(_settings(_STRANDED_SECRET))
+
+    delivered = _run(deliver_webhook(config, "completed", "run-1", post_fn=post))
+
+    assert delivered is False
+    assert seen["posts"] == []
+    assert config.secret == ""
+    assert seen["counters"] == [
+        ("run_webhook_blocked", {"reason": "secret_encrypted"})
+    ]
+    assert any("[webhooks] secret is still encrypted" in w for w in seen["warnings"])
+    logged_ciphertext = any("enc:" in w for w in seen["warnings"])
+    assert not logged_ciphertext
+
+
+def test_a_still_encrypted_secret_on_a_built_config_never_signs(monkeypatch):
+    # A directly built config (not from settings) is screened too.
+    post, seen = _record_delivery(monkeypatch)
+    config = WebhookConfig(
+        enabled=True,
+        url="https://hook.example/x",
+        secret=_STRANDED_SECRET,
+        events=("completed",),
+    )
+
+    delivered = _run(deliver_webhook(config, "completed", "run-1", post_fn=post))
+
+    assert delivered is False
+    assert seen["posts"] == []
+    assert seen["counters"] == [
+        ("run_webhook_blocked", {"reason": "secret_encrypted"})
+    ]
+
+
+def test_an_empty_secret_keeps_its_own_reason(monkeypatch):
+    post, seen = _record_delivery(monkeypatch)
+    config = webhook_config_from_settings(_settings(""))
+
+    assert _run(deliver_webhook(config, "completed", "run-1", post_fn=post)) is False
+    assert seen["counters"] == [("run_webhook_blocked", {"reason": "no_secret"})]
+
+
+def test_a_plain_settings_secret_still_signs(monkeypatch):
+    post, seen = _record_delivery(monkeypatch)
+    config = webhook_config_from_settings(_settings("plain-shared-secret"))
+
+    assert _run(deliver_webhook(config, "completed", "run-1", post_fn=post)) is True
+    [(_url, body, headers)] = seen["posts"]
+    expected = "sha256=" + hmac.new(
+        b"plain-shared-secret", body, hashlib.sha256
+    ).hexdigest()
+    assert headers[WEBHOOK_SIGNATURE_HEADER] == expected
+
+
+def test_the_delivery_worker_keeps_the_encrypted_secret_reason(monkeypatch):
+    # The worker copies each config at admission; the copy must keep the
+    # still-encrypted mark, or the refusal would be counted as "no_secret".
+    from tldw_chatbook.Agents import run_webhooks
+
+    captured = []
+    worker = _WebhookDeliveryWorker()
+    monkeypatch.setattr(
+        worker, "_start_generation_locked", lambda event: True
+    )
+    monkeypatch.setattr(
+        worker._queue, "put_nowait", lambda delivery: captured.append(delivery)
+    )
+    config = webhook_config_from_settings(_settings(_STRANDED_SECRET))
+
+    assert worker.submit(
+        run_webhooks._WebhookDelivery(
+            config=config,
+            event="completed",
+            run_id="run-1",
+            agent_id=None,
+            timestamp=None,
+            extra_ids=None,
+        )
+    )
+    assert captured[0].config.secret == ""
+    assert captured[0].config.secret_encrypted is True

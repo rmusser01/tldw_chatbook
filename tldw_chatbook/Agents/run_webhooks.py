@@ -58,6 +58,9 @@ class WebhookConfig:
     secret: str = ""
     events: tuple[str, ...] = ()
     timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS
+    #: TASK-34100.4.1: the saved secret was still `enc:` ciphertext, so it was
+    #: read as empty. Kept so the refusal names the real cause.
+    secret_encrypted: bool = False
 
 
 @dataclass(frozen=True)
@@ -135,6 +138,7 @@ class _WebhookDeliveryWorker:
                 secret=config.secret,
                 events=tuple(config.events),
                 timeout_seconds=_validated_timeout_seconds(config.timeout_seconds),
+                secret_encrypted=config.secret_encrypted,
             ),
             event=delivery.event,
             run_id=delivery.run_id,
@@ -329,15 +333,20 @@ def webhook_config_from_settings(settings: Mapping[str, Any]) -> WebhookConfig:
     )
     # Qodo #9 (PR #2301): strict boolean coercion -- "false"/"0"/junk must
     # not enable an outbound network feature (shared helper, default False).
-    from ..config import coerce_bool_setting
+    from ..config import coerce_bool_setting, is_encrypted_config_value
 
     enabled = bool(coerce_bool_setting(section.get("enabled", False), False))
+    secret = str(section.get("secret") or "")
+    # TASK-34100.4.1: still-encrypted ciphertext is never a signing key; read
+    # it as empty so delivery fails closed, and remember why.
+    secret_encrypted = is_encrypted_config_value(secret)
     return WebhookConfig(
         enabled=enabled,
         url=str(section.get("url") or "").strip(),
-        secret=str(section.get("secret") or ""),
+        secret="" if secret_encrypted else secret,
         events=events,
         timeout_seconds=timeout,
+        secret_encrypted=secret_encrypted,
     )
 
 
@@ -419,6 +428,19 @@ async def deliver_webhook(
     bounded timeout; any failure is logged + counted, not raised.
     """
     if not config.enabled or not config.url:
+        return False
+    from ..config import is_encrypted_config_value
+
+    # TASK-34100.4.1: a secret that is still `enc:` ciphertext (a session that
+    # never unlocked, or a copied config with encryption off) must never
+    # become the HMAC key. A config from settings already reads it as empty;
+    # a directly built one is screened here.
+    if config.secret_encrypted or is_encrypted_config_value(config.secret):
+        logger.warning(
+            "Run webhook is enabled but [webhooks] secret is still encrypted; "
+            "unlock the config or re-enter the secret. Refusing to deliver."
+        )
+        log_counter("run_webhook_blocked", labels={"reason": "secret_encrypted"})
         return False
     # Qodo #10 (PR #2301): a signature over an empty key is forgeable by
     # anyone; enabled-without-secret fails closed rather than emitting
