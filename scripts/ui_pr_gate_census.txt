@@ -4670,3 +4670,9 @@ Tests/UI/test_personas_workbench.py::test_a_duplicate_left_during_its_source_rea
 # propagates when nothing cancelled its caller (two node ids, each under 5 s).
 Tests/UI/test_personas_workbench.py::TestDelete::test_a_delete_failing_after_personas_is_left_reports_it_once
 Tests/UI/test_personas_workbench.py::test_a_shielded_body_error_propagates_when_its_caller_was_not_cancelled
+# Roleplay frame B3 (TASK-33910.5, R16): Ctrl+S saves only from inside the
+# character or persona editor now (owner decision O1), and the save-in-place
+# pins press it from an editor field; the file ran in no PR lane. Whole file
+# (6 tests, 10.4 s serially, not bootstrap_profile), appended at the tail so
+# no existing entry changes shard.
+Tests/UI/test_personas_editor_save_in_place.py
