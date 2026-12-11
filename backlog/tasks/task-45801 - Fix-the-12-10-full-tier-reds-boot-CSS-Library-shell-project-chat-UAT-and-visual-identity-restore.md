@@ -6,18 +6,18 @@ title: >-
 status: Done
 assignee:
   - '@claude'
-created_date: '2026-12-10 19:10'
-updated_date: '2026-12-10 20:22'
+created_date: '2026-12-10T19:10:00Z'
+updated_date: '2026-12-11T00:50:20Z'
 labels:
   - ci
   - nightly-reds
 dependencies: []
-priority: high
 references:
   - Tests/Performance/test_boot_css_byte_budget.py
   - Tests/UI/test_library_shell.py
   - Tests/QA/test_project_chat_uat.py
   - Tests/Backup_Recovery/test_visual_identity_restore.py
+priority: high
 ---
 
 ## Description
@@ -80,4 +80,6 @@ Two reds are fixed at their cause, one was attributed to the wrong node, and two
   - Red-node files plus touched files at -n 4, run twice: 1116 passed + 1 failed, then 1117 passed. The one failure was `test_library_shell_blank_note_autosaved_then_emptied_still_gcs_on_back`, and it also fails 5/5 alone on plain dev, so it was not introduced by this change.
   - Preflight and the ruff gate pass, and `ruff --select F` is clean.
   - Tests/Architecture, run serially on head: 2 failed (`test_code_identity_ratchet`, `__func__` 130 vs 128), and this diff adds no `__func__` reads. Plain dev 2fc70869d4 fails the same two (1607 passed on each), so no failure is head-only.
+
+On dev ad87944714, #4058 and this patch both changed the generated CSS. Rebuilt the sheets from the merged sources and refreshed the ADR-097 CSS snapshot using its generator. Boot CSS measured 607,777 B, 313 B below the unchanged 608,090 B cap. The bundle sync check reproduced all the generated sheets, and the focused CSS and Library layout run passed 245 cases.
 <!-- SECTION:NOTES:END -->
