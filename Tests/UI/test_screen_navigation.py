@@ -4946,6 +4946,7 @@ async def test_console_staged_live_work_launch_survives_navigate_away_and_back()
     installed instance is suspended on the way out and resumed on the way
     back, so the launch now survives on the very instance that staged it.
     """
+    from Tests.UI.test_console_send_acknowledgement import until
     from tldw_chatbook.Chat.console_live_work import ConsoleLiveWorkLaunch
     from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
 
@@ -4977,18 +4978,29 @@ async def test_console_staged_live_work_launch_survives_navigate_away_and_back()
         assert not app.pending_handoffs.has_pending(HandoffChannel.CONSOLE_LIVE_WORK)
 
         app.post_message(NavigateToScreen("home"))
-        await _settle(pilot, lambda: type(app.screen).__name__ == "HomeScreen")
+        await _settle(
+            pilot,
+            lambda: app.current_tab == "home" and type(app.screen).__name__ == "HomeScreen",
+        )
+        assert app.current_tab == "home"
         assert type(app.screen).__name__ == "HomeScreen"
         assert app.screen is not first_screen
 
-        app.post_message(NavigateToScreen("chat"))
-        await _settle(
-            pilot,
-            lambda: (
-                type(app.screen).__name__ == "ChatScreen"
-                and app.screen.query("#console-pending-launch-card")
-            ),
-        )
+        assert app.post_message(NavigateToScreen("chat"))
+        # Pilot can still be draining Home's widgets after this switch finishes.
+        # Wait for the real navigation worker and then for the resumed Console.
+        processed_resume = asyncio.Event()
+        async with asyncio.timeout(15.0):
+            await until(
+                lambda: (
+                    app.current_tab == "chat"
+                    and not app._screen_navigation_calls
+                    and app.screen is first_screen
+                    and first_screen.query("#console-pending-launch-card")
+                ),
+            )
+            assert first_screen.call_later(processed_resume.set)
+            await processed_resume.wait()
 
         restored_screen = app.screen
         assert type(restored_screen).__name__ == "ChatScreen"
