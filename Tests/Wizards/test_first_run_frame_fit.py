@@ -19,9 +19,10 @@ from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
 import pytest
+from textual.color import Color
 from textual.geometry import Region
 from textual.widget import Widget
-from textual.widgets import Button, Input, Static
+from textual.widgets import Button, Input, OptionList, Static
 
 from Tests.Wizards.provider_step_harness import (
     WizardHost,
@@ -119,22 +120,94 @@ def _fully_visible(widget: Widget) -> bool:
     return _visible_region(widget) == region
 
 
+def _highlighted_row(choices: OptionList) -> Region | None:
+    """The screen region of ``choices``'s highlighted option, or ``None``.
+
+    Reads OptionList's own line map (the one ``scroll_to_highlight`` uses).
+    """
+    index = choices.highlighted
+    if index is None:
+        return None
+    choices._update_lines()
+    line = choices._index_to_line[index]
+    content = choices.content_region
+    return Region(
+        content.x,
+        content.y + line - int(choices.scroll_y),
+        content.width,
+        choices._heights[index],
+    )
+
+
 def _assert_focus_visible(wizard: FirstRunSetupWizard, where: str) -> None:
     focused = wizard.app.focused
     assert focused is not None, f"{where}: nothing has focus"
     assert focused.screen is wizard, f"{where}: focus left the wizard"
     _container, step = current_step(wizard)
     screen = Region(0, 0, *wizard.size)
-    assert screen.contains_region(focused.region), (
-        f"{where}: focused {focused!r} at {focused.region} is off screen"
-    )
-    if step in focused.ancestors:
-        assert step.region.contains_region(focused.region) and _fully_visible(
-            focused
-        ), (
-            f"{where}: focused {focused!r} at {focused.region} is outside the "
+    if step not in focused.ancestors:
+        assert screen.contains_region(focused.region), (
+            f"{where}: focused {focused!r} at {focused.region} is off screen"
+        )
+        return
+    if isinstance(focused, ProviderChoiceList) and focused.highlighted is not None:
+        # The provider list keeps its highlighted row on screen (moving the
+        # highlight scrolls the step too), so what must show is that row
+        # (review r1 g09v-1: revealing the whole list scrolled Provider's
+        # heading away at 100x30).
+        row = _highlighted_row(focused)
+        assert row is not None and step.region.contains_region(row), (
+            f"{where}: the highlighted row {row} of {focused!r} is outside the "
             f"step viewport {step.region}"
         )
+        assert _visible_region(focused).contains_region(row), (
+            f"{where}: the highlighted row {row} of {focused!r} is not painted"
+        )
+        return
+    assert step.region.contains_region(focused.region) and _fully_visible(focused), (
+        f"{where}: focused {focused!r} at {focused.region} is outside the "
+        f"step viewport {step.region}"
+    )
+
+
+def _text_attributes(wizard: FirstRunSetupWizard, widget: Widget) -> set[str]:
+    """The non-colour text attributes painted on ``widget``'s first row.
+
+    The row goes through the app's own line filters, so under ``NO_COLOR``
+    this is what a no-colour terminal shows.
+    """
+    line = wizard._compositor.render_strips()[widget.region.y]
+    for line_filter in wizard.app.get_line_filters():
+        line = line.apply_filter(line_filter, Color(0, 0, 0))
+    attributes: set[str] = set()
+    x = 0
+    for segment in line:
+        end = x + segment.cell_length
+        if segment.style and x < widget.region.right and end > widget.region.x:
+            for name in ("bold", "underline", "reverse", "italic"):
+                if getattr(segment.style, name):
+                    attributes.add(name)
+        x = end
+    return attributes
+
+
+def _last_content_row(wizard: FirstRunSetupWizard, step: Widget) -> int:
+    """The last screen row inside ``step``'s viewport that paints any text."""
+    region = step.region
+    painted = _painted(wizard)
+    last = region.y
+    for y in range(region.y, min(region.bottom, len(painted))):
+        if painted[y][region.x : region.right].strip(" │▁▂▃▄▅▆▇█▔"):
+            last = y
+    return last
+
+
+def _keyword(label: str) -> str:
+    """The words a choice label leads with, before ' — ', ' · ' or ' ('."""
+    keyword = label.strip()
+    for cut in (" — ", " · ", " ("):
+        keyword = keyword.split(cut)[0]
+    return keyword.strip()
 
 
 def _assert_hints_whole(wizard: FirstRunSetupWizard, step, where: str) -> None:
@@ -500,6 +573,38 @@ async def test_moving_focus_scrolls_the_least_that_shows_the_target():
             f"fold; it sits at {target.region}, viewport "
             f"{step.scrollable_content_region}"
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("track", TRACKS)
+async def test_provider_opens_with_its_heading_and_highlighted_provider_at_100x30(
+    track,
+):
+    """AC#2 (review r1 g09v-1): a focused list's target is its highlighted row.
+
+    Revealing the whole 12-row provider list opened Provider at 100x30
+    scrolled past its heading and intro (dev showed them, with the list's
+    bottom rows below the fold). Moving the highlight scrolls the step on
+    its own, so the highlighted row is what has to show -- and still does
+    after the highlight walks past the fold.
+    """
+    async with _opened(track, (100, 30), wizard_state.STEP_PROVIDER) as (
+        pilot,
+        wizard,
+    ):
+        _container, step = current_step(wizard)
+        choices = step.query_one("#setup-provider-choice", OptionList)
+        assert wizard.app.focused is choices
+        for selector in (".setup-title", ".setup-subtitle"):
+            text = step.query_one(selector, Static)
+            assert _fully_visible(text), (
+                f"{selector} at {text.region} is scrolled out of {step.region}"
+            )
+        _assert_focus_visible(wizard, f"100x30 {track} Provider first paint")
+        for _ in range(12):
+            await pilot.press("down")
+        await _settle(pilot)
+        _assert_focus_visible(wizard, f"100x30 {track} Provider after 12 x Down")
 
 
 @pytest.mark.asyncio
