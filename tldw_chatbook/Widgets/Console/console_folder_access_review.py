@@ -37,6 +37,8 @@ _INLINE_PRESETS_MIN_WIDTH = 40
 class _FolderDecisionButton(Button):
     """Capture the rendered choice before Textual queues its message."""
 
+    DEFAULT_CLASSES = "folder-access-button"
+
     choice: tuple[FolderAccessReview, object, _Action] | None = None
 
     class Chosen(Message):
@@ -77,25 +79,45 @@ class ConsoleFolderAccessReview(Vertical):
                 placeholder="Folder path",
                 compact=True,
                 id="folder-access-path",
-                classes="approval-row-decision",
+                classes="w-fill",
             )
-            yield Button("Add", compact=True, id="folder-access-add")
-            yield Button("Browse…", compact=True, id="folder-access-browse")
+            yield Button(
+                "Add",
+                compact=True,
+                id="folder-access-add",
+                classes="folder-access-button",
+            )
+            yield Button(
+                "Browse…",
+                compact=True,
+                id="folder-access-browse",
+                classes="folder-access-button",
+            )
         with Horizontal(
             classes=(
                 "folder-access-controls approval-row-controls folder-selection-controls "
                 "folder-access-presets"
             )
         ):
-            yield Button("Documents", compact=True, id="folder-access-documents")
-            yield Button("Downloads", compact=True, id="folder-access-downloads")
+            yield Button(
+                "Documents",
+                compact=True,
+                id="folder-access-documents",
+                classes="folder-access-button",
+            )
+            yield Button(
+                "Downloads",
+                compact=True,
+                id="folder-access-downloads",
+                classes="folder-access-button",
+            )
             yield Select(
                 [],
                 prompt="Remove a folder",
                 compact=True,
                 disabled=True,
                 id="folder-access-remove",
-                classes="approval-row-decision",
+                classes="w-fill",
             )
         with Horizontal(classes="folder-access-controls approval-row-controls"):
             yield _FolderDecisionButton(
@@ -112,7 +134,11 @@ class ConsoleFolderAccessReview(Vertical):
 
     def on_resize(self) -> None:
         width = self.content_size.width
-        self.set_class(0 < width < _INLINE_PRESETS_MIN_WIDTH, "folder-access-stacked")
+        stacked = 0 < width < _INLINE_PRESETS_MIN_WIDTH
+        self.query_one(".folder-access-presets").set_class(
+            stacked, "folder-access-stacked"
+        )
+        self.query_one(_ReviewSummary).set_class(stacked, "h-5")
 
     def on_unmount(self) -> None:
         self._release()

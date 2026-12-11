@@ -3542,24 +3542,15 @@ MCPSchemaForm Checkbox.-on > .toggle--button {
 
 .approval-row-decision{width:$ds-approval-decision-width;}
 
-#console-folder-access-card .folder-access-controls > .approval-row-decision {
-  width: $ds-width-fill;
-  min-width: $ds-size-0;
-}
-#console-folder-access-card .folder-access-controls > Button {
+.folder-access-button {
   min-width: $ds-size-0;
 }
 
-.folder-access-stacked #folder-access-summary {
-  height: $ds-size-5;
-}
-.folder-access-stacked .folder-access-presets {
+.folder-access-stacked {
   layout: grid;
   grid-size: $ds-size-2;
-  grid-columns: $ds-width-fill $ds-width-fill;
-  grid-rows: $ds-height-auto;
 }
-.folder-access-stacked #folder-access-remove {
+#folder-access-remove {
   column-span: $ds-size-2;
 }
 

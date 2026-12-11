@@ -92,25 +92,16 @@
    out of this file so the two cannot drift apart again. */
 .approval-row-decision{width:$ds-approval-decision-width;}
 
-/* Allow the inputs to share the card's actual width with the visible actions. */
-#console-folder-access-card .folder-access-controls > .approval-row-decision {
-  width: $ds-width-fill;
+/* Let each folder action use its label width without indexing every Button. */
+.folder-access-button {
   min-width: $ds-size-0;
 }
-#console-folder-access-card .folder-access-controls > Button {
-  min-width: $ds-size-0;
-}
-/* Fit the additional selection row above the decisions in the short Console. */
-.folder-access-stacked #folder-access-summary {
-  height: $ds-size-5;
-}
-.folder-access-stacked .folder-access-presets {
+/* The auto-height row uses the grid's default auto rows and equal columns. */
+.folder-access-stacked {
   layout: grid;
   grid-size: $ds-size-2;
-  grid-columns: $ds-width-fill $ds-width-fill;
-  grid-rows: $ds-height-auto;
 }
-.folder-access-stacked #folder-access-remove {
+#folder-access-remove {
   column-span: $ds-size-2;
 }
 
