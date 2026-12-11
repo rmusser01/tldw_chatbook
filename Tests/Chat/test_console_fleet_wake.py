@@ -1124,6 +1124,16 @@ async def test_a_queued_intake_read_past_the_grace_keeps_agent_runs_unretired(
         chacha.close()
 
 
+def _with_app_services(app):
+    """Publish the app's marks service as production does (ADR-250 ``app.services``)."""
+    app.services = SimpleNamespace(
+        chat=SimpleNamespace(
+            conversation_local_marks_service=app.conversation_local_marks_service
+        )
+    )
+    return app
+
+
 def _excluded_settlement(conversation_id, run_id):
     """A child settling after its turn with a status no wake delivers."""
     return FleetChildSettled(
@@ -1147,6 +1157,7 @@ async def test_a_child_settlements_attention_read_keeps_agent_runs_unretired(
     chacha, app, runs_db, store, session, _gateway, _bridge, controller = (
         _controller_rig(tmp_path)
     )
+    _with_app_services(app)
     runtime = _runtime_for(app, store, controller, runs_db)
     wake = controller.fleet_wake
     wake.capture_loop_if_running()
@@ -1180,10 +1191,9 @@ async def test_a_child_settlements_attention_read_keeps_agent_runs_unretired(
         assert refusal == "sqlite_retirement_incomplete:AgentRuns (fleet-wake intake)"
     finally:
         release.set()
+        # The settlement thread's read, then its clear, end before it does.
         await asyncio.to_thread(child.join, 10)
-        await asyncio.wait_for(
-            asyncio.gather(*tuple(wake._intake_tasks), return_exceptions=True), 10
-        )
+        assert not child.is_alive(), "the child settlement did not finish"
         assert await asyncio.to_thread(returned.wait, 10)
         runs_db.close()
         chacha.close()
@@ -1260,9 +1270,8 @@ async def test_an_excluded_child_clears_attention_exactly_when_no_wake_run_is_ow
     _, stuck = _terminal_subagent_run(runs_db, session.id, status="stuck")
     assert set_fleet_unseen_completion(app, session.id)
     try:
+        # on_child_settled returns after its read and clear.
         wake.on_child_settled(_excluded_settlement(session.id, stuck))
-        # The read has returned and its intake, clear included, has ended.
-        assert await _settle(lambda: read_ids and not wake._intake_tasks)
         assert read_ids == [owed_ids]
         assert (session.id in fleet_unseen_conversation_ids(app)) is owed
     finally:
@@ -1295,6 +1304,7 @@ async def test_an_excluded_last_child_leaves_its_drains_badge(
     chacha, app, runs_db, _store, session, _gateway, _bridge, controller = (
         _controller_rig(tmp_path)
     )
+    _with_app_services(app)
     wake = controller.fleet_wake
     wake.capture_loop_if_running()
     service = None
@@ -1327,13 +1337,20 @@ async def test_an_excluded_last_child_leaves_its_drains_badge(
         wake.on_child_settled(FleetChildSettled(session.id, first))
         child = threading.Thread(target=settle_the_last_child)
         child.start()
-        await asyncio.to_thread(child.join, 10)
+        # Joined on the loop, so nothing the loop runs (a clear hopped there)
+        # can come between the drain's mark and this check.
+        child.join(10)
         assert not child.is_alive(), "the last child's settlement did not finish"
-        # Both reads have returned and every intake, clear included, has ended.
-        assert await _settle(lambda: len(read_ids) == 2 and not wake._intake_tasks)
+        # Both reads have run: on_child_settled returns after its read and
+        # clear, so this holds at once; a read deferred to the loop runs here.
+        assert await _settle(lambda: len(read_ids) == 2)
         assert read_ids == [[], []]
         assert session.id in fleet_unseen_conversation_ids(app), (
             "the excluded last child cleared the badge its own drain set"
+        )
+        # Nothing handed to the loop clears it afterwards either.
+        assert await _quiet(lambda: session.id not in fleet_unseen_conversation_ids(app)), (
+            "a clear the loop ran after the drain removed the drain's badge"
         )
     finally:
         await _close_controller_rig(chacha, runs_db, controller)

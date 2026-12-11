@@ -35,6 +35,9 @@ from tldw_chatbook.Chat.console_fleet_attention import (
     clear_fleet_unseen_completion,
     set_fleet_unseen_completion,
 )
+from tldw_chatbook.Chat.conversation_local_marks_service import (
+    ConversationLocalMarksService,
+)
 from tldw_chatbook.DB.base_db import (
     operation_owned_connection,
     run_owned_db_call,
@@ -2078,8 +2081,15 @@ class ConsoleFleetWakeCoordinator:
             except Exception:  # noqa: BLE001 - retain attention on an unreadable ledger, or at the fence
                 return
             if not eligible:
-                marks = getattr(self._app, "conversation_local_marks_service", None)
-                marks_db = getattr(marks, "db", None)
+                try:  # the app's marks service (ADR-250 services)
+                    marks = self._app.services.chat.conversation_local_marks_service
+                except AttributeError:
+                    marks = None
+                marks_db = (
+                    vars(marks)["db"]
+                    if type(marks) is ConversationLocalMarksService
+                    else None
+                )
                 with (
                     operation_owned_connection(marks_db)
                     if type(marks_db) is CharactersRAGDB and not marks_db.is_memory_db
