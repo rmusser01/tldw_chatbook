@@ -1433,9 +1433,7 @@ _MOVE_KEYS = {
 }
 
 
-@pytest.mark.parametrize(
-    "move", ["none", "down", "click", "shift+f6", "slash", "f6"]
-)
+@pytest.mark.parametrize("move", ["none", "down", "click", "shift+f6", "slash", "f6"])
 async def test_an_arrow_during_a_deep_link_load_keeps_the_users_focus(
     mock_app_instance, volume_348, move
 ):
@@ -1634,7 +1632,8 @@ async def test_the_tts_selector_never_steals_focus_after_a_click(
         original = screen.call_after_refresh
 
         def hold(callback, *args, **kwargs):
-            if getattr(callback, "__name__", "") == "_focus_character_tts_profile_selector":
+            name = getattr(callback, "__name__", "")
+            if name == "_focus_character_tts_profile_selector":
                 held.append((callback, args, kwargs))
                 return True
             return original(callback, *args, **kwargs)
@@ -1745,7 +1744,7 @@ async def test_the_projection_reads_each_control_s_role_and_context(
         conversations = screen.query_one("#personas-conversations-list")
         await wait_until(
             pilot,
-            lambda: checkbox in screen.focus_chain and conversations in screen.focus_chain,
+            lambda: {checkbox, conversations} <= set(screen.focus_chain),
             what="the Checkbox and the chats list",
         )
 
