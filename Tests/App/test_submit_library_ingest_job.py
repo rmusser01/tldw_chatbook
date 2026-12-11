@@ -2766,9 +2766,11 @@ class TestIngestJobOptionsWiring:
     def test_undispatchable_provider_records_skip_reason(self) -> None:
         """(task-3301 xhigh review round, F5) A readiness-ready provider
         with no chat dispatch handler must skip with a reason, not error
-        at analysis time."""
+        at analysis time. ``local_onnx`` is keyless-ready with no handler;
+        ``custom`` was the example until TASK-41143 mapped it to
+        ``custom-openai-api``."""
         app = _minimal_app()
-        app.app_config = {"analysis_defaults": {"provider": "custom"}}
+        app.app_config = {"analysis_defaults": {"provider": "local_onnx"}}
         job = _make_job(
             source_path="/tmp/test.txt",
             ingest_options={"generic": {"analyze": True}},
@@ -3061,7 +3063,8 @@ def test_folder_refusal_occurs_before_any_admitted_child(
     admitted = MagicMock()
     monkeypatch.setattr(app, "_submit_library_ingest_job_admitted", admitted)
     uuid4 = MagicMock()
-    monkeypatch.setattr(app_module.uuid, "uuid4", uuid4)
+    # The folder batch id is minted in app_ingest_queue since ee257a709f.
+    monkeypatch.setattr(ingest_queue_module.uuid, "uuid4", uuid4)
     app._parakeet_submitting_scope_ids = {"existing-scope"}
     sync_scopes = MagicMock()
     monkeypatch.setattr(app, "_sync_parakeet_source_scopes", sync_scopes)
