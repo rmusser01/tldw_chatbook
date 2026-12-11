@@ -113,8 +113,13 @@ def validate_mix(terms: Sequence[MixTerm], speed: float) -> tuple[tuple[MixTerm,
             raise KokoroMixError(
                 f"Weight for voice '{t.voice_id}' must be above 0 and at most {MIX_WEIGHT_MAX:g}"
             )
-    # Reuse the recipe rules: known voice, no duplicates.
-    parse_recipe("+".join(f"{t.voice_id}({t.weight:g})" for t in terms), KOKORO_MIX_VOICES)
+    seen: set[str] = set()
+    for t in terms:
+        if t.voice_id not in KOKORO_MIX_VOICES:
+            raise KokoroMixError(f"Unknown voice '{t.voice_id}' in voice mix")
+        if t.voice_id in seen:
+            raise KokoroMixError(f"Duplicate voice '{t.voice_id}' in voice mix")
+        seen.add(t.voice_id)
     if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not math.isfinite(speed):
         raise KokoroMixError("speed must be a finite number")
     if not MIX_SPEED_MIN <= speed <= MIX_SPEED_MAX:
