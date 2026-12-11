@@ -193,7 +193,7 @@ async def _settle_workers(host) -> None:
     test. Same helper as ``Tests/UI/test_console_agent_rail.py``, but it also
     waits on workers started while it waits, for a bounded number of rounds:
     a worker that keeps restarting fails here instead of hanging the test.
-    The waits themselves stay unbounded (see this module's note on waits).
+    The waits themselves stay unbounded; the caller bounds them.
     """
     for _ in range(_SETTLE_ROUNDS):
         pending = [worker for worker in list(host.workers) if not worker.is_finished]
@@ -207,6 +207,20 @@ async def _settle_workers(host) -> None:
     still = sorted(w.name or repr(w) for w in host.workers if not w.is_finished)
     if still:
         raise AssertionError(f"workers kept restarting: {still}")
+
+
+async def _until(pilot, predicate, what: str, *, timeout: float = 20.0) -> None:
+    """Pause until ``predicate()`` holds, or fail naming ``what``.
+
+    A button press reaches the screen a message hop or two later, and Play
+    runs on a worker, so one ``pilot.pause()`` is not enough under load
+    (TASK-45545). Same 20 s bound as the ``_press_*`` helpers.
+    """
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timed out waiting for {what}")
+        await pilot.pause(0.02)
 
 
 @asynccontextmanager
@@ -3822,11 +3836,23 @@ async def _press_synthesize(screen, pilot, app, script_id, *, timeout: float = 2
         await pilot.pause(0.02)
     while time.monotonic() < deadline:
         await pilot.pause(0.02)
-        if (
-            len(db.list_briefing_audio(script_id)) != rows_before
-            or getattr(app.notify, "call_count", 0) > notes_before
-        ):
+        rows = db.list_briefing_audio(script_id)
+        if len(rows) != rows_before:
+            # The row lands before the pane shows it: the worker's
+            # `_request_briefings_refresh()` repaints later (TASK-45545), so
+            # wait for the pane to hold the newest row (newest first) and
+            # for the script detail to be mounted again.
+            panes = screen.query("#watchlists-artifacts-pane")
+            pane = panes.first(ArtifactsPane) if panes else None
+            if (
+                pane is not None
+                and (pane.script_audio or {}).get("id") == rows[0]["id"]
+                and pane.query("#artifacts-script-detail")
+            ):
+                return
+        elif getattr(app.notify, "call_count", 0) > notes_before:
             return
+    raise AssertionError("Artifacts pane did not show the audio after Synthesize press")
 
 
 @pytest.mark.asyncio
@@ -4595,7 +4621,7 @@ async def test_play_calls_the_player_with_the_rows_path_and_stop_stops_it(
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-play-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: play_calls, "Play to reach the player")
 
         assert play_calls == [audio_file], (
             "Play must hand the player exactly this row's own file path"
@@ -5004,7 +5030,7 @@ async def test_handle_play_audio_requested_still_plays_a_normal_in_dir_path(
         key = (script_id, None, screen._loaded_script_audio["file_path"])
         attempt = screen._begin_file_output(key)
         screen.handle_play_audio_requested(PlayAudioRequested(attempt, key))
-        await pilot.pause()
+        await _until(pilot, lambda: play_calls, "Play to reach the player")
 
         assert play_calls == [audio_file]
 
@@ -6072,7 +6098,7 @@ async def test_pressing_serve_then_stop_round_trips_through_a_real_server(
 
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-serve-feed-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: screen._feed_server.is_running, "Serve to start")
 
         assert screen._feed_server.is_running is True
         url = screen._feed_server.url
@@ -6101,7 +6127,7 @@ async def test_pressing_serve_then_stop_round_trips_through_a_real_server(
         assert pane.query_one("#artifacts-stop-feed-button", Button).disabled is False
 
         pane.query_one("#artifacts-stop-feed-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: not screen._feed_server.is_running, "Stop to close")
 
         assert screen._feed_server.is_running is False
         with pytest.raises(httpx.ConnectError):
@@ -6131,7 +6157,7 @@ async def test_screen_teardown_stops_a_still_running_feed_server(monkeypatch, tm
         await pilot.pause()
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-serve-feed-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: screen._feed_server.is_running, "Serve to start")
         assert screen._feed_server.is_running is True
         feed_server = screen._feed_server
         served_url = screen._feed_server.url
