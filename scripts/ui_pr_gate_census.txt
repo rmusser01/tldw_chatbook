@@ -4625,3 +4625,9 @@ Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_delete_pressed
 Tests/UI/test_personas_workbench.py::TestDelete::test_single_persona_delete_toasts_after_the_list_redraw
 Tests/UI/test_personas_workbench.py::TestDelete::test_leaving_personas_mid_reload_cancels_the_single_delete_tail
 Tests/UI/test_personas_workbench.py::TestBulkLibraryActions::test_delete_pressed_while_one_finishes_keeps_unsaved_edits
+# Roleplay frame B3 (TASK-33910.5, R16): Ctrl+S saves only from inside the
+# character or persona editor now (owner decision O1), and the save-in-place
+# pins press it from an editor field; the file ran in no PR lane. Whole file
+# (6 tests, 10.4 s serially, not bootstrap_profile), appended at the tail so
+# no existing entry changes shard.
+Tests/UI/test_personas_editor_save_in_place.py
