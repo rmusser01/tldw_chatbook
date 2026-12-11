@@ -805,8 +805,9 @@ async def test_empty_mcp_maximum_preserves_plugin_route(snapshot_case, plugin_ma
     assert probe.provider_constructions == 1
     assert probe.catalog_preparations == 1 and probe.console_preparations == 0
     # The empty frozen bound needs no external tool, so the original route
-    # omits the external catalog read (3e618d7119, "A builtin-only frozen
-    # maximum omits unused external reads"); wave2 read it here.
+    # omits the external catalog read (077e5bfa09, PR #3050: "A builtin-only
+    # frozen maximum omits unused external reads", the include_external gate
+    # on _maximum_needs_external_catalog); wave2 read it here.
     assert probe.read_threads == []
 
 
