@@ -100,7 +100,11 @@ def preload_frame_sheet(screen: Screen) -> None:
     Settings with a long Console transcript mounted (the Delete receipt's
     TASK-33628.5.1 measurement). Every rule in the sheet names the wizard's
     own types or ``setup-frame-*`` classes, so no mounted node can match it;
-    the wizard's nodes take the rules as they mount.
+    the wizard's nodes take the rules as they mount. ``parse`` rather than
+    ``reparse`` (code review item 5): ``reparse`` builds a fresh stylesheet
+    with an empty cache and re-parses every source (about 138 ms in a
+    minimal host, more in the full app); ``parse`` reuses the cache for the
+    sources already parsed (about 2 ms).
 
     Args:
         screen: The wizard, while it is constructed. Built outside a running
@@ -115,7 +119,7 @@ def preload_frame_sheet(screen: Screen) -> None:
         return
     try:
         stylesheet.read(FRAME_SHEET)
-        stylesheet.reparse()
+        stylesheet.parse()
     except Exception:  # noqa: BLE001 - push_screen reports it as it always did
         stylesheet.source.pop((FRAME_SHEET, ""), None)
 
