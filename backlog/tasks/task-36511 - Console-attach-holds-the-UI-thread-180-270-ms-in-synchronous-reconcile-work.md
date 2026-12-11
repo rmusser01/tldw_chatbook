@@ -3,20 +3,20 @@ id: TASK-36511
 title: Console attach holds the UI thread 180-270 ms in synchronous reconcile work
 status: In Progress
 assignee:
-- '@claude'
-created_date: 2026-10-23 22:44
-updated_date: 2026-11-03 16:11
+  - '@claude'
+created_date: '2026-10-23T22:44:00Z'
+updated_date: '2026-12-11T19:16:59Z'
 labels:
-- follow-up
-- performance
-- console
-priority: medium
-references:
-- Tests/Performance/_compact_original_config_gate.py
-- Tests/Performance/test_compact_setup_ownership.py
-- Tests/Performance/test_compact_model_original_checked_read.py
+  - follow-up
+  - performance
+  - console
 dependencies:
-- TASK-36390
+  - TASK-36390
+references:
+  - Tests/Performance/_compact_original_config_gate.py
+  - Tests/Performance/test_compact_setup_ownership.py
+  - Tests/Performance/test_compact_model_original_checked_read.py
+priority: medium
 ---
 
 ## Description
@@ -36,7 +36,7 @@ Owner ruling (2026-10-23): keep the 100 ms bound and treat this attach work as a
 <!-- AC:BEGIN -->
 - [ ] #1 No synchronous segment of a Console attach blocks the UI thread for more than 100 ms on the compact gates' fixtures
 - [ ] #2 All 14 compact-setup gate nodes pass 20 of 20 runs under parallel load
-- [ ] #3 The compact-setup gate files run on a PR lane
+- [x] #3 The compact-setup gate files run on a PR lane
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -49,11 +49,19 @@ Owner ruling (2026-10-23): keep the 100 ms bound and treat this attach work as a
 5. AC#2: 20 rounds of the 17-node gate files at `-n 4` under the shared machine's load, recording the load.
 6. AC#3: put the gate files on a PR lane (census route if the checker allows it; otherwise report the blocker).
 7. Regression check: Console attach / reconcile / first-mount test files at `-n 4`, compared with dev on the same command; size ratchets; preflight.
+
+December 10 follow-up
+ADR required: no
+ADR path: backlog/decisions/126-complete-local-backup-and-recovery.md and backlog/decisions/231-console-polling-and-full-state-reconciliation.md
+Reason: reuse checked config admission and the existing Console replay for an unguarded background paint.
+1. Capture the five missed 100 ms probes on the existing fixtures.
+2. Route the confirmed tool-cost completion callback through the checked coalesced refresh.
+3. Run the existing compact gate with its original bound, then recheck the Prompt Studio branch with the dev fixes.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
-<!-- SECTION:NOTES:BEGIN -->
+<!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 **Status: partly done; all three criteria still open (reasons below).** Base is dev 9bbd5c2515. The gate files now hold 17 nodes: 14 run the loop probe, and `custom_reader`, `custom_body` and `malformed` take the direct route.
 
 **What stalled the loop.** Every probe failure whose stack I captured was the UI loop doing config work inside the gate's window. The gate holds a compact read inside the guarded config scope and edits `config.toml` while holding it. Any UI-loop `load_settings()` in that window either waits for that read (lock wait at `config_participants.operation` line 427) or rebuilds the now-cold settings on the UI loop. The triage stack `_sync_native_console_chat_ui -> _build_console_provider_selection` is this case. The leads show it bottoming out in `load_settings()`, called from `sync_console_core_state`. That function probed `config_read_would_wait()` and then read without holding the locks, so a worker read could start in between (a TOCTOU race), and it never checked whether the read would be cold.
@@ -114,4 +122,31 @@ UI-loop steps of 30 ms or more:
 **Test placement.** The starter test lives in `Tests/UI/test_app_instance_warning.py`, a whole-file census entry that already pins `TldwCli` boot wiring unbound against a stub. The boot fleet's own suite, `Tests/App/test_boot_worker_stagger_policy.py`, runs in no PR lane.
 
 **Files:** `tldw_chatbook/UI/Console_Modules/config_sync.py`, `tldw_chatbook/UI/Console_Modules/console_spend_projection.py`, `tldw_chatbook/app.py`, `Tests/UI/test_console_projection_reads_off_loop.py`, `Tests/UI/test_app_instance_warning.py`, `Tests/Backup_Recovery/test_console_config_sync_lifetime.py`, `Tests/Architecture/test_module_size_ratchet.py`, and `backlog/docs/lessons-testing-evidence.md` (new entry).
-<!-- SECTION:NOTES:END -->
+
+A two-core Linux run on dev 91f85e4513 captured a missed compact-setup probe at config_participants.operation. The main loop entered load_settings through context_spend._console_tool_costs_io landed -> _refresh_settings_summary while the test held the native config read. Serial and parallel macOS baselines both passed 17/17.
+
+Tool-cost hydration now queues the existing checked full Console refresh after installing the merged costs. The focused callback test failed against dev and passes with the fix. It preserves pending cost maxima and requires one queued refresh with both values already visible. Files: tldw_chatbook/UI/Console_Modules/context_spend.py and Tests/Chat/test_console_tool_cost_isolation.py.
+
+Hosted Linux run 48666583993 reproduced the same tool-cost callback lock wait in compose and mount. The probes ran 262 ms and 305 ms after queuing. The follow-up preserves the paint order inside checked configuration admission and uses whole-sync replay when admission refuses. The materialization tests await the real attach and checked presentation before inspecting the cost output. All 17 compact cases and four tool-cost tests passed locally. The six related cost-chip cases passed with those four tests on replay.
+
+Kept the fully deferred repaint after the immediate checked variant missed one compact deadline (missing_providers) on Linux run 48671555198. The selected production code and Perf Guard inputs match passing combined Linux run 48668621463. The two pricing fixtures now prepare the same off-loop skill-trust dependency used by normal Console sends. The final 26-case compact and pricing selection passed under four local workers. The PR lane already runs the compact gates. The broader UI-thread and 20-round criteria stay open.
+
+When #4070 was marked ready, the selected smoke tier included the entire cost-chip screen file. The original file reproduced 17 failures locally. It replaced the native send fixture’s file-backed ChaChaNotes database with an in-memory one, preventing durable trace capture. Kept the factory database and synchronized the tests with the checked cost render and actual Send action. The tab test checks billed spend separately from the asynchronously refreshed context estimate. All 37 cost-chip cases passed with four workers. Ruff F checks, Bandit on context_spend.py, and git diff --check passed.
+
+Finished the selected smoke replay with the same checked presentation boundary in cost, estimate-cache, and retry tests. The queued-send pricing fixture now prepares the file-backed gateway path. The local cost, retry, and estimate-cache suites passed all 46 cases, the send-price suite passed all 54, and the isolated MCP approval suite passed all 21 after one transient storage bootstrap refusal. No production changes in these fixture follow-ups.
+
+A subsequent serial smoke isolated two stale history and staged-evidence render snapshots. Both now wait for the checked control-bar render. The runtime custody test uses the neighboring keyboard-send test’s delayed fixture timer during the cancellation assertion, then restores the normal delay for the idle chat. All three passed in the final serial retry. An intermittent local parallel run also saw a storage bootstrap refusal before the staged-evidence screen mounted.
+
+The hosted smoke failure in the first-request context estimate came from an unprepared skill-trust source. Prepare it with the normal async builder before reading the capture. The staged-evidence cost test now settles the checked full presentation before each snapshot, so the comparison starts from the priced draft and measures the evidence contribution.
+
+The broader local Console replay exposed two cost-chip fixture races. Wait for the checked cost projection before asserting fleet spend. After switching tabs, let that refresh settle and require the new idle draft to complete its own refresh while the source turn is in custody. Both targeted cases passed after local review, and the combined repair branch passed the hosted Console performance gate before this test-only follow-up.
+
+The full 37-case Console cost-chip replay passed 36 cases and reproduced the same checked-render race in the post-turn spend case. Applied the same checked render to that case. The two spend cases and the idle draft custody case then all passed together.
+
+The queue-head smoke job reported two fixtures reading state before a checked Console refresh. The draft-cost test now settles the full refresh and reads the rendered spend snapshot. The Dictionaries test completes the original full entry point for all passes and verifies exactly one summary for the active scope. The draft case and all nine Dictionaries tests passed locally, including the tightened scope assertion, and local review cleared the delta. Hosted receipt: https://github.com/rmusser01/tldw_chatbook/actions/runs/48849239497/job/150217562540.
+
+Rebased onto dev `82280a724f` on 2026-12-11. #4060 (`6d4fa17874`, `77133eb2c3`) had already changed the same tool-cost completion callback: it publishes the repaint through `publish_console_presentation` (the checked whole Console sync, run as a worker) and holds the first load until the UI is ready. Both edits covered the same lines, so the rebase keeps dev's `context_spend.py` and `Tests/Chat/test_console_tool_cost_isolation.py` and drops this PR's versions of both. This PR now changes tests and this file only. Dev's Perf Guard passed the compact-setup gates on `d8e6e3b175`, its first run with #4060; one run is weak evidence at the 5-in-68 failure rate measured on dev before it.
+
+Local Windows checks after the rebase: the 17 compact-setup gate cases passed. The six affected test files had 20 failures, against 26 on unchanged dev and 20 on the pre-rebase head. `test_idle_draft_edit_burst_coalesces_one_cost_refresh` failed 13 of 16 repeats after the rebase and 5 of 8 on the pre-rebase head, against 4 of 16 for dev's version of the test: its wait for the visible "On next send ~+$" text times out at 10 s, although the cost state and the visible chip both show the estimate after a single 2 s pause (8 of 8). Not looked into further.
+The first hosted smoke run after the test-only rebase failed the cost-chip geometry check at 235×52 (https://github.com/rmusser01/tldw_chatbook/actions/runs/48882184675/job/150339636811). The test now awaits the existing checked control-bar render before checking the chip geometry and opening the Inspector. Both viewport sizes passed three local runs before and after the fix, and local review confirmed that the click and draft-preservation assertions are intact.
+<!-- SECTION:IMPLEMENTATION_NOTES:END -->

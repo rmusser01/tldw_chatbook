@@ -471,11 +471,11 @@ async def test_sync_native_console_chat_ui_does_not_resummarize_when_scope_is_un
         await _wait_for_selector(console, pilot, "#console-native-composer")
         _active_native_session(console).persisted_conversation_id = "conv-steady"
 
-        await console._sync_native_console_chat_ui()
+        await _settle_successful_full(console, pilot)
+        assert service.calls.count(("conv-steady", None, "local")) == 1
         calls_after_first = len(service.calls)
-        assert calls_after_first >= 1
 
         for _ in range(5):
-            await console._sync_native_console_chat_ui()
+            await _settle_successful_full(console, pilot)
 
         assert len(service.calls) == calls_after_first

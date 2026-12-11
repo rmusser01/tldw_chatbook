@@ -38,6 +38,7 @@ from Tests.UI.test_console_cost_chip_screen import (
     _AnthropicCostGateway,
     _configure_anthropic_ready_console,
 )
+from Tests.UI.test_console_native_chat_flow import _sync_console_control_bar_now
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
@@ -163,7 +164,8 @@ async def test_late_terminal_usage_replaces_settled_cost_without_payload_edit(
         answer = store.append_message(
             session_id, role=ConsoleMessageRole.ASSISTANT, content="answer"
         )
-        before = context_spend_for_test(console)._build_console_cost_state()
+        await _sync_console_control_bar_now(console)
+        before = context_spend_for_test(console)._last_console_cost_state
         payload_revision = store.payload_revision(session_id)
         store.set_message_usage(
             answer.id,
@@ -174,7 +176,8 @@ async def test_late_terminal_usage_replaces_settled_cost_without_payload_edit(
                 model="claude-sonnet-4-6",
             ),
         )
-        after = context_spend_for_test(console)._build_console_cost_state()
+        await _sync_console_control_bar_now(console)
+        after = context_spend_for_test(console)._last_console_cost_state
 
         assert store.payload_revision(session_id) == payload_revision
         assert before is not None and after is not None
