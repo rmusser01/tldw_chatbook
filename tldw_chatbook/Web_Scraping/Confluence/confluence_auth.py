@@ -358,21 +358,32 @@ def create_confluence_auth(base_url: str, config: Dict[str, Any]) -> ConfluenceA
     Returns:
         Configured ConfluenceAuth instance
     """
+    from ...config import without_ciphertext
+
     auth_method = config.get("auth_method", "api_token")
     auth = ConfluenceAuth(base_url, AuthMethod(auth_method))
 
+    # TASK-34100.4.1: a secret that is still `enc:` ciphertext (a session that
+    # never unlocked, a copied config) reads as absent, so the environment
+    # variable is used or the auth refuses; the ciphertext is never sent.
     if auth_method == "api_token":
         username = config.get("username") or os.getenv("CONFLUENCE_USERNAME")
-        api_token = config.get("api_token") or os.getenv("CONFLUENCE_API_TOKEN")
+        api_token = without_ciphertext(config.get("api_token")) or os.getenv(
+            "CONFLUENCE_API_TOKEN"
+        )
         auth.configure_api_token(username, api_token)
 
     elif auth_method == "basic":
         username = config.get("username") or os.getenv("CONFLUENCE_USERNAME")
-        password = config.get("password") or os.getenv("CONFLUENCE_PASSWORD")
+        password = without_ciphertext(config.get("password")) or os.getenv(
+            "CONFLUENCE_PASSWORD"
+        )
         auth.configure_basic_auth(username, password)
 
     elif auth_method == "oauth":
-        oauth_token = config.get("oauth_token") or os.getenv("CONFLUENCE_OAUTH_TOKEN")
+        oauth_token = without_ciphertext(config.get("oauth_token")) or os.getenv(
+            "CONFLUENCE_OAUTH_TOKEN"
+        )
         auth.configure_oauth(oauth_token)
 
     elif auth_method == "cookies":

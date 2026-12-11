@@ -823,7 +823,12 @@ class DocextOCRBackend(OCRBackend):
                     base_url = self.config.get(
                         "openai_base_url", "http://localhost:8000/v1"
                     )
-                    api_key = self.config.get("openai_api_key", "123")
+                    from tldw_chatbook.config import without_ciphertext
+
+                    # TASK-34100.4.1: never hand `enc:` ciphertext to the client.
+                    api_key = without_ciphertext(
+                        self.config.get("openai_api_key", "123"), "123"
+                    )
                     self.client = OpenAI(
                         api_key=api_key,
                         base_url=base_url,

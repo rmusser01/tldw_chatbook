@@ -606,3 +606,118 @@ def test_settings_test_search_never_sends_a_still_encrypted_saved_key(monkeypatc
     assert result.message == (
         "Saved API key for Serper is still encrypted — re-enter or clear it."
     )
+
+
+# --- Embeddings factory (TASK-34100.4.1) ---------------------------------------
+#
+# `OpenAICfg.api_key` is sent as `Authorization: Bearer` by the factory's
+# OpenAI embedder. Any reader that hands `[embedding_config].models.*.api_key`
+# to the factory must not send it while it is still `enc:`; the validator
+# reads it as absent, so `OPENAI_API_KEY` (or nothing) is used instead.
+
+
+def _openai_embedder_headers(monkeypatch, **cfg) -> dict:
+    from tldw_chatbook.Embeddings import Embeddings_Lib
+
+    sent: list[dict] = []
+
+    class _Session:
+        def __init__(self):
+            self.headers: dict = {}
+
+        def post(self, url, **kwargs):
+            sent.append(
+                {k: _search_ciphertext_free(v) for k, v in self.headers.items()}
+            )
+            raise _RequestSent()
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(Embeddings_Lib.requests, "Session", _Session)
+    embed, _close = Embeddings_Lib._openai_embedder(Embeddings_Lib.OpenAICfg(**cfg))
+    with pytest.raises(_RequestSent):
+        embed(["x"])
+    assert len(sent) == 1
+    return sent[0]
+
+
+def test_embeddings_factory_never_sends_a_still_encrypted_key(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    headers = _openai_embedder_headers(
+        monkeypatch, api_key=_enc("embed-real"), base_url="http://127.0.0.1:9/v1"
+    )
+
+    assert "Authorization" not in headers
+
+
+def test_embeddings_factory_uses_the_env_key_over_a_still_encrypted_one(
+    monkeypatch,
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "env-embed-key")
+
+    headers = _openai_embedder_headers(monkeypatch, api_key=_enc("embed-real"))
+
+    assert headers["Authorization"] == "Bearer env-embed-key"
+
+
+def test_embeddings_factory_refuses_a_still_encrypted_key_without_an_endpoint(
+    monkeypatch,
+):
+    from tldw_chatbook.Embeddings import Embeddings_Lib
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    cfg = Embeddings_Lib.OpenAICfg(api_key=_enc("embed-real"))
+
+    with pytest.raises(ValueError, match="embedding_provider_setup_required"):
+        Embeddings_Lib._openai_embedder(cfg)
+
+
+def test_embeddings_factory_still_sends_a_plain_key(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    headers = _openai_embedder_headers(monkeypatch, api_key="plain-embed-key")
+
+    assert headers["Authorization"] == "Bearer plain-embed-key"
+
+
+# --- OCR docext, OpenAI mode (TASK-34100.4.1) ----------------------------------
+#
+# Not config.toml-sourced in production: `OCRManager._register_backends` builds
+# every backend with no config, so `openai_api_key` is never read from the
+# profile. Defence in depth for a caller that does pass a config: a
+# still-encrypted key falls back to the backend's own local placeholder.
+
+
+def _docext_client_key(monkeypatch, api_key) -> str:
+    import sys
+    import types
+
+    from tldw_chatbook.Local_Ingestion import OCR_Backends
+
+    built: list[str] = []
+
+    class _Client:
+        def __init__(self, *, api_key, base_url, http_client):
+            built.append(str(_search_ciphertext_free(api_key)))
+
+    # The client constructor is the boundary; `openai` is an optional extra,
+    # so a stand-in module records what the backend hands it.
+    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(OpenAI=_Client))
+    monkeypatch.setattr(OCR_Backends, "OPENAI_AVAILABLE", True)
+    monkeypatch.setattr(OCR_Backends, "build_httpx_client", lambda **_k: None)
+    backend = OCR_Backends.DocextOCRBackend(
+        config={"mode": "openai", "openai_api_key": api_key}
+    )
+    backend.initialize()
+    assert len(built) == 1
+    return built[0]
+
+
+def test_docext_openai_client_never_holds_a_still_encrypted_key(monkeypatch):
+    assert _docext_client_key(monkeypatch, _enc("docext-real")) == "123"
+
+
+def test_docext_openai_client_still_holds_a_plain_key(monkeypatch):
+    assert _docext_client_key(monkeypatch, "plain-docext-key") == "plain-docext-key"

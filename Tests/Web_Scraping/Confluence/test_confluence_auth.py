@@ -334,3 +334,52 @@ class TestMakeRequestQueryConstruction:
             "https://example.atlassian.net/wiki/rest/api/content"
             "?expand=body&limit=5"
         )
+
+
+# TASK-34100.4.1: `api_token`, `password` and `oauth_token` match
+# `is_sensitive_config_key`, so turning encryption on encrypts them. A value
+# that is still `enc:` ciphertext must read as absent, so the environment
+# variable is used (or the auth refuses), never the ciphertext. The package is
+# not reachable from the app today; this keeps it safe if it is wired in.
+_STRANDED = "enc:fake-stranded-ciphertext"
+
+
+@pytest.mark.parametrize(
+    ("auth_method", "config_key", "env_var"),
+    [
+        ("api_token", "api_token", "CONFLUENCE_API_TOKEN"),
+        ("basic", "password", "CONFLUENCE_PASSWORD"),
+        ("oauth", "oauth_token", "CONFLUENCE_OAUTH_TOKEN"),
+    ],
+)
+def test_a_still_encrypted_secret_falls_back_to_its_env_var(
+    monkeypatch, auth_method, config_key, env_var
+):
+    monkeypatch.setenv(env_var, "env-confluence-secret")
+    monkeypatch.delenv("CONFLUENCE_USERNAME", raising=False)
+    config = {"auth_method": auth_method, "username": "user", config_key: _STRANDED}
+
+    auth = create_confluence_auth("https://example.atlassian.net/wiki", config)
+
+    if auth_method == "oauth":
+        assert auth.session.headers["Authorization"] == "Bearer env-confluence-secret"
+    else:
+        assert auth.session.auth.password == "env-confluence-secret"
+
+
+@pytest.mark.parametrize(
+    ("auth_method", "config_key", "env_var"),
+    [
+        ("api_token", "api_token", "CONFLUENCE_API_TOKEN"),
+        ("basic", "password", "CONFLUENCE_PASSWORD"),
+        ("oauth", "oauth_token", "CONFLUENCE_OAUTH_TOKEN"),
+    ],
+)
+def test_a_still_encrypted_secret_without_env_refuses(
+    monkeypatch, auth_method, config_key, env_var
+):
+    monkeypatch.delenv(env_var, raising=False)
+    config = {"auth_method": auth_method, "username": "user", config_key: _STRANDED}
+
+    with pytest.raises(ValueError):
+        create_confluence_auth("https://example.atlassian.net/wiki", config)

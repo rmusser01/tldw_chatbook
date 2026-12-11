@@ -273,9 +273,15 @@ class OpenAICfg(BaseModel):
     @model_validator(mode="after")
     def _default_api_key(self) -> "OpenAICfg":
         # base_url is validated only after the whole model has been parsed.
+        from tldw_chatbook.config import without_ciphertext
+
+        # TASK-34100.4.1: a still-encrypted `enc:` key (a session that never
+        # unlocked, a copied config) is never sent as the Bearer token; it
+        # reads as absent so the environment key, or none, is used.
+        self.api_key = without_ciphertext(self.api_key)
         if self.api_key:
             return self
-        self.api_key = os.environ.get("OPENAI_API_KEY") or None
+        self.api_key = without_ciphertext(os.environ.get("OPENAI_API_KEY")) or None
         # Catalog entries remain candidates without a credential. The actual
         # OpenAI endpoint is refused at construction/use until one is supplied.
         return self
