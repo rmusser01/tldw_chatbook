@@ -26,6 +26,7 @@ from tldw_chatbook.DB.ChaChaNotes_DB import (
     CharactersRAGDBError,
     ConflictError,
 )
+from tldw_chatbook.DB.transaction_observer import semantic_coordinator_for
 #
 ########################################################################################################################
 #
@@ -675,19 +676,44 @@ class TestCascadeAndLinkingProperties:
         """
         Property: A hard DELETE on a conversation should cascade and delete its
         messages, enforcing the FOREIGN KEY ... ON DELETE CASCADE constraint.
+
+        Since v57 a message with a live semantic revision (every add_message
+        row) may only leave through the semantic coordinator, so a raw
+        conversation delete is refused while one remains (pinned by
+        Tests/DB/test_chachanotes_v57_semantic_mutation_guard_migration.py).
+        The cascade still governs a message with no revision, the shape a
+        pre-v56 row keeps after an upgrade, so it is shown on such a row. The
+        tracked message leaves first, as Canvas's hard_purge_conversation does.
         """
         conv = populated_conversation["conv"]
         msg = populated_conversation["msg"]
+        legacy_id = str(uuid.uuid4())
+        now = db_instance._get_current_utc_timestamp_iso()
+        with db_instance.transaction(immediate=True) as cursor:
+            cursor.execute(
+                "INSERT INTO messages(id, conversation_id, sender, content, "
+                "timestamp, last_modified, client_id, version, deleted, role) "
+                "VALUES (?, ?, 'user', 'Legacy Msg', ?, ?, ?, 1, 0, 'user')",
+                (legacy_id, conv["id"], now, now, db_instance.client_id),
+            )
 
-        # 1. Verify message exists before
+        # 1. Verify both messages exist before
         assert db_instance.get_message_by_id(msg["id"]) is not None
+        assert db_instance.get_message_by_id(legacy_id) is not None
 
         # 2. Perform a hard delete in a clean transaction
-        with db_instance.transaction() as conn:
-            conn.execute("DELETE FROM conversations WHERE id = ?", (conv["id"],))
+        with db_instance.transaction(immediate=True) as cursor:
+            semantic_coordinator_for(db_instance).mutate_message(
+                cursor,
+                message_id=msg["id"],
+                creation_reason="hard_delete",
+                hard_delete=True,
+            )
+            cursor.execute("DELETE FROM conversations WHERE id = ?", (conv["id"],))
 
-        # 3. Now the message should be truly gone.
+        # 3. Now both messages should be truly gone; the legacy one by cascade.
         assert db_instance.get_message_by_id(msg["id"]) is None
+        assert db_instance.get_message_by_id(legacy_id) is None
 
     @settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
     @given(keyword_text=st_required_text)

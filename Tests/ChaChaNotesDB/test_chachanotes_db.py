@@ -22,6 +22,7 @@ from tldw_chatbook.DB.ChaChaNotes_DB import (
     InputError,
     ConflictError,
 )
+from tldw_chatbook.DB.transaction_observer import semantic_coordinator_for
 from Tests.ChaChaNotesDB.historical_bootstrap import (
     chachanotes_db_at_version,
     open_current_chachanotes_from_legacy,
@@ -1506,8 +1507,16 @@ class TestMessageAttachmentsTable:
                 }
             ],
         )
-        with db_instance.transaction() as cursor:
-            cursor.execute("DELETE FROM messages WHERE id = ?", (msg_id,))
+        # Since v57 a raw DELETE of a message with a live semantic revision is
+        # refused; the coordinator is the product's delete route, and its own
+        # DELETE still cascades to the attachment rows.
+        with db_instance.transaction(immediate=True) as cursor:
+            semantic_coordinator_for(db_instance).mutate_message(
+                cursor,
+                message_id=msg_id,
+                creation_reason="hard_delete",
+                hard_delete=True,
+            )
             cursor.execute(
                 "SELECT COUNT(*) FROM message_attachments WHERE message_id = ?",
                 (msg_id,),

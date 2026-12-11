@@ -482,13 +482,25 @@ class TestEntryVersionGuards:
 
     def test_every_migration_step_has_an_entry_version_guard(self) -> None:
         """No step may run without first checking the version it expects."""
+        # Steps from v85 on delegate the check to ``_run_sql_step`` (8caaeb5a75),
+        # which guards the start version it is passed. Such a step counts as
+        # guarded only if the delegate keeps that guard and the step passes
+        # its own entry version.
+        delegate_guarded = "self._require_migration_entry_version(conn, start," in (
+            _code_only(inspect.getsource(CharactersRAGDB._run_sql_step))
+        )
         unguarded = []
         for name, method in _migration_steps():
             source = inspect.getsource(method)
+            entry_version = re.fullmatch(r"_migrate_from_v(\d+)_to_v\d+", name)[1]
+            delegated = delegate_guarded and (
+                f"self._run_sql_step(conn, {entry_version}," in source
+            )
             if (
                 "_require_migration_entry_version" not in source
                 and "_get_db_version(conn) != " not in source
                 and "requires schema version" not in source
+                and not delegated
             ):
                 unguarded.append(name)
         assert not unguarded, (
