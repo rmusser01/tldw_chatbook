@@ -21,8 +21,8 @@ catalog refresh): those touch the app, this module does not.
 Table shape (for TASK-34100.15's setup registry, and the routes TASK-34100.23
 and .25 add): one frozen ``ExitRoute`` per route id, keyed by the id the
 wizard sends (``None`` for "no route"); each row names its destination tab,
-the ``completed`` value it requires, its context rule (``"none"`` or
-``"settings_category"``) and the fixed destination context. Pure data, no
+the ``completed`` value it requires, its context rule (``"absent"``,
+``"none"`` or ``"settings_category"``) and the fixed destination context. Pure data, no
 Textual, so a registry can read it without loading the wizard.
 """
 
@@ -71,7 +71,7 @@ REQUIRED_STEP_MANUAL_SETTINGS_CATEGORIES: Mapping[str, str] = {
 #: until TASK-34100.20's step-host slice removes that copy.
 EXIT_ROUTE_LIBRARY_NOTES = "library_notes"
 
-ExitContextRule = Literal["none", "settings_category"]
+ExitContextRule = Literal["absent", "none", "settings_category"]
 
 #: Longest route id a diagnostic repeats.
 _MAX_LOGGED_ROUTE_CHARS = 64
@@ -85,8 +85,9 @@ class ExitRoute:
         route_id: The ``exit_route`` value the wizard sends (None: no route).
         destination: The tab to open, or None for a catalog refresh only.
         requires_completed: The ``completed`` value the payload must carry.
-        context_rule: ``"none"`` (no context, or an empty dict) or
-            ``"settings_category"`` (exactly ``{"category": <known>}``).
+        context_rule: ``"absent"`` (no context at all), ``"none"`` (no
+            context, or an empty dict) or ``"settings_category"`` (exactly
+            ``{"category": <known>}``).
         screen_context: The fixed destination context the table supplies.
     """
 
@@ -101,7 +102,9 @@ class ExitRoute:
 
 EXIT_ROUTES: Mapping[str | None, ExitRoute] = MappingProxyType(
     {
-        None: ExitRoute(None, None, requires_completed=True),
+        # Dev parity: "no route" takes no context at all, not even the empty
+        # dict the tab routes accept (review g08-r1-06).
+        None: ExitRoute(None, None, requires_completed=True, context_rule="absent"),
         TAB_CHAT: ExitRoute(TAB_CHAT, TAB_CHAT, requires_completed=True),
         TAB_HOME: ExitRoute(TAB_HOME, TAB_HOME, requires_completed=True),
         # A required step's "set this up in Settings" exit leaves setup
@@ -155,6 +158,8 @@ ExitAdmission = Union[ExitNavigate, ExitCatalogRefresh, ExitRefused]
 
 
 def _context_refusal(route: ExitRoute, context: object) -> str | None:
+    if route.context_rule == "absent":
+        return None if context is None else "unexpected_context"
     if route.context_rule == "none":
         if context is None or (type(context) is dict and not context):
             return None
