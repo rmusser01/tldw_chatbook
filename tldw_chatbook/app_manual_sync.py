@@ -19,6 +19,37 @@ from tldw_chatbook.Sync_Interop import (
 )
 
 
+def poll_enrolled_notes_deletions(app: Any) -> None:
+    """Retry a returning replica, keeping at most one deletion pass active."""
+    if getattr(app, "_notes_deletion_poll_active", False):
+        return
+    service = getattr(app, "server_sync_service", None)
+    receive = getattr(service, "reconcile_library_note_purges", None)
+    db = getattr(app, "chachanotes_db", None)
+    if db is None or not callable(receive):
+        return
+    app._notes_deletion_poll_active = True
+
+    async def receive_deletions() -> None:
+        try:
+            removed = await receive(db)
+            for screen in app.screen_stack:
+                refresh = getattr(screen, "on_enrolled_notes_purged", None)
+                if refresh is None:
+                    notes = getattr(screen, "_notes_controller", None)
+                    refresh = getattr(notes, "on_enrolled_notes_purged", None)
+                if callable(refresh):
+                    refresh(removed)
+        except Exception:
+            # Durable receipts and confirmed requests survive network and keyring outages.
+            # The Library shows progress and actionable errors when the user opens Trash.
+            return
+        finally:
+            app._notes_deletion_poll_active = False
+
+    app.run_worker(receive_deletions(), group="notes_deletion_feed", exclusive=True)
+
+
 class ManualSyncWiringMixin:
     """Own the native sync selection and reactivate capture after startup."""
 
