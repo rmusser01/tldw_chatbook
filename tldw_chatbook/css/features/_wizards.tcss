@@ -1631,7 +1631,9 @@ WizardProgress .step-title.active {
 .setup-frame-hints {
     width: $ds-width-auto;
 }
-.setup-frame-note {
+/* Type-scoped so it outranks the boot `.setup-size-hint` rule (height auto,
+   centred) on specificity, whatever order the two sheets are read in. */
+FirstRunSetupWizard .setup-frame-note {
     width: $ds-width-fill;
     height: $ds-size-1;
     margin-left: $ds-space-2;
