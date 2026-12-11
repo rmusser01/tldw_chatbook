@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-23T22:44:00Z'
-updated_date: '2026-12-11T00:11:18Z'
+updated_date: '2026-12-11T00:24:06Z'
 labels:
   - follow-up
   - performance
@@ -132,4 +132,6 @@ Hosted Linux run 48666583993 reproduced the same tool-cost callback lock wait in
 Kept the fully deferred repaint after the immediate checked variant missed one compact deadline (missing_providers) on Linux run 48671555198. The selected production code and Perf Guard inputs match passing combined Linux run 48668621463. The two pricing fixtures now prepare the same off-loop skill-trust dependency used by normal Console sends. The final 26-case compact and pricing selection passed under four local workers. The PR lane already runs the compact gates. The broader UI-thread and 20-round criteria stay open.
 
 When #4070 was marked ready, the selected smoke tier included the entire cost-chip screen file. The original file reproduced 17 failures locally. It replaced the native send fixture’s file-backed ChaChaNotes database with an in-memory one, preventing durable trace capture. Kept the factory database and synchronized the tests with the checked cost render and actual Send action. The tab test checks billed spend separately from the asynchronously refreshed context estimate. All 37 cost-chip cases passed with four workers. Ruff F checks, Bandit on context_spend.py, and git diff --check passed.
+
+Finished the selected smoke replay with the same checked presentation boundary in cost, estimate-cache, and retry tests. The queued-send pricing fixture now prepares the file-backed gateway path. The local cost, retry, and estimate-cache suites passed all 46 cases, the send-price suite passed all 54, and the isolated MCP approval suite passed all 21 after one transient storage bootstrap refusal. No production changes in these fixture follow-ups.
 <!-- SECTION:NOTES:END -->

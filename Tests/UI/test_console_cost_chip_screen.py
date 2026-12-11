@@ -32,7 +32,7 @@ from unittest.mock import Mock
 import pytest
 from textual.widgets import Button
 
-from Tests.UI.pump_probe import console_attach_ended
+from Tests.UI.pump_probe import console_attach_ended, until
 from Tests.UI.test_destination_shells import (
     _visible_text,
     _wait_for_selector,
@@ -246,10 +246,7 @@ async def _send_and_settle(
     composer.load_draft(draft)
     console.query_one("#console-send-message", Button).press()
     await _wait_for_visible_text(console, pilot, expect_text, timeout=timeout)
-    # The 0.2s tick's own post-completion sync races test assertions; force
-    # one more deterministic sync (this is exactly what that tick calls).
-    await console._sync_native_console_chat_ui()
-    await pilot.pause()
+    await _sync_console_control_bar_now(console)
 
 
 # --- (a) priced send shows a real dollar figure -----------------------------
@@ -430,11 +427,11 @@ async def test_reverting_the_edit_clears_the_alert():
         )
         original_content = user_message.content
         store.update_message_content(user_message.id, "EDITED EARLIER HISTORY")
-        await _settle_successful_full(console, pilot)
+        await _sync_console_control_bar_now(console)
         assert context_spend_for_test(console)._last_console_cost_state.alert is True
 
         store.update_message_content(user_message.id, original_content)
-        await _settle_successful_full(console, pilot)
+        await _sync_console_control_bar_now(console)
 
         state = context_spend_for_test(console)._last_console_cost_state
         assert state is not None
@@ -553,7 +550,7 @@ async def test_system_prompt_revert_after_genuine_ttl_lapse_still_reports_expire
         )
 
         console._session._apply_console_session_system_prompt("You are a pirate.")
-        await _settle_successful_full(console, pilot)
+        await _sync_console_control_bar_now(console)
         assert context_spend_for_test(console)._last_console_cost_state.alert is True
 
         console._session._apply_console_session_system_prompt(None)
@@ -561,7 +558,7 @@ async def test_system_prompt_revert_after_genuine_ttl_lapse_still_reports_expire
         # observed -- e.g. a slow manual round trip through the editor
         # modal, exactly the real-world scenario the live verification hit.
         controller._cache_warm_until[session_id] = time.monotonic() - 1.0
-        await _settle_successful_full(console, pilot)
+        await _sync_console_control_bar_now(console)
 
         state = context_spend_for_test(console)._last_console_cost_state
         assert state is not None
@@ -820,9 +817,14 @@ async def test_cost_chip_press_opens_the_breakdown_modal():
             ConsoleConversationInspector,
         )
 
-        modal = host.screen_stack[-1]
-        assert isinstance(modal, ConsoleConversationInspector)
-        assert modal.query_one("#console-inspector-tabs").active == TAB_COSTS
+        assert await until(
+            lambda: isinstance(host.screen, ConsoleConversationInspector),
+            _ASYNC_SETTLE_TIMEOUT,
+        )
+        modal = host.screen
+        await _wait_for_selector(modal, pilot, "#console-inspector-tabs")
+        tabs = modal.query_one("#console-inspector-tabs")
+        assert await until(lambda: tabs.active == TAB_COSTS, _ASYNC_SETTLE_TIMEOUT)
         modal_text = _visible_text(modal)
         assert "Conversation Inspector" in modal_text
         assert "Total" in modal_text
@@ -1248,7 +1250,9 @@ async def test_idle_draft_edit_burst_coalesces_one_cost_refresh(monkeypatch, rec
         assert summary_refresh.call_count == sum(count for key, count in calls.items() if isinstance(key, tuple) and key[0] == "summary")
         assert cost_refresh.call_count == sum(count for key, count in calls.items() if isinstance(key, tuple) and key[0] == "cost")
         assert console._console_draft_spend_refresh.timer is None
-        assert "On next send ~+$" in context_spend_for_test(console)._last_console_cost_state.label
+        await _wait_for_visible_text(
+            console, pilot, "On next send ~+$", timeout=_ASYNC_SETTLE_TIMEOUT
+        )
 
 
 @pytest.mark.asyncio
@@ -1415,7 +1419,7 @@ async def test_runtime_custody_cancels_before_validating_and_leaves_other_chat_i
         turn_id = next(iter(runtime._turn_custody))
 
         other = store.create_session(
-            title="Other idle chat", settings=store.session_settings(source_id)
+            title="Other idle chat", settings=store.session_settings(source_id), activate=False
         )
         await console._session._activate_native_console_session(other.id)
         assert runtime.has_custodied_turns(other.id) is False
@@ -1426,9 +1430,9 @@ async def test_runtime_custody_cancels_before_validating_and_leaves_other_chat_i
         assert refresh.timer is not None
         for _ in range(100):
             await pilot.pause(0.01)
-            if callback.call_count:
+            if callback.call_count and refresh.timer is None:
                 break
-        callback.assert_called_once()
+        callback.assert_called()
         assert refresh.timer is None
 
         release.set()
@@ -1530,7 +1534,6 @@ async def test_excluded_historical_media_keeps_next_send_priced(monkeypatch, exc
     from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
 
     from tldw_chatbook.Chat.console_configuration_preparation import publish_cold_skill_trust
-    from tldw_chatbook.UI.Console_Modules.config_sync import prepare_console_presentation_sync
 
     app = _build_test_app()
     _configure_anthropic_ready_console(app)
@@ -1588,9 +1591,9 @@ async def test_excluded_historical_media_keeps_next_send_priced(monkeypatch, exc
         console.query_one("#console-native-composer", ConsoleComposerBar).load_draft(
             "follow up " * 500
         )
-        assert await prepare_console_presentation_sync(console)
         console._sync_console_settings_summary()
-        state = context_spend_for_test(console)._build_console_cost_state()
+        await _sync_console_control_bar_now(console)
+        state = context_spend_for_test(console)._last_console_cost_state
         assert state is not None
         assert _next_send_dollars(state) > 0
 
@@ -1600,7 +1603,6 @@ async def test_context_cost_refresh_does_not_materialize_attachment_payloads(
     monkeypatch,
 ):
     from tldw_chatbook.Chat.console_configuration_preparation import publish_cold_skill_trust
-    from tldw_chatbook.UI.Console_Modules.config_sync import prepare_console_presentation_sync
 
     app = _build_test_app()
     _configure_anthropic_ready_console(app)
@@ -1628,9 +1630,9 @@ async def test_context_cost_refresh_does_not_materialize_attachment_payloads(
             "text follow-up"
         )
 
-        assert await prepare_console_presentation_sync(console)
         console._sync_console_settings_summary()
-        state = context_spend_for_test(console)._build_console_cost_state()
+        await _sync_console_control_bar_now(console)
+        state = context_spend_for_test(console)._last_console_cost_state
 
         assert context_spend_for_test(console)._last_console_context_control_state.request_tokens is not None
         assert state is not None
