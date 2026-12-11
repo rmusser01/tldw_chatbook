@@ -113,6 +113,31 @@ async def test_audiobook_and_character_pickers_list_all_voices_and_mixes(mixes) 
             assert OLD.voice_id not in values, select_id
 
 
+@pytest.mark.asyncio
+async def test_narrator_rebuild_keeps_a_selected_mix_and_translates_a_stored_blend(
+    mixes,
+) -> None:
+    app = _AudiobookPickers()
+    async with app.run_test() as pilot:
+        narrator = app.query_one("#narrator-voice-select", Select)
+        AudioBookGenerationWidget._update_voice_options(app, "kokoro")
+        narrator.value = NARRATOR.voice_id
+        AudioBookGenerationWidget._update_voice_options(app, "kokoro")
+        await pilot.pause()
+        assert narrator.value == NARRATOR.voice_id
+
+        narrator.set_options([("Duet (stored)", "blend:Duet")])
+        narrator.value = "blend:Duet"
+        AudioBookGenerationWidget._update_voice_options(app, "kokoro")
+        await pilot.pause()
+        assert narrator.value == DUET.voice_id
+
+        # A mix is Kokoro-only: another provider falls back to its first voice.
+        AudioBookGenerationWidget._update_voice_options(app, "openai")
+        await pilot.pause()
+        assert narrator.value == "alloy"
+
+
 @pytest.mark.parametrize("current", ["af_heart", NARRATOR.voice_id])
 def test_settings_default_voice_lists_mixes_before_custom(mixes, current) -> None:
     panel = SimpleNamespace(

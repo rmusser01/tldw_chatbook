@@ -4590,3 +4590,8 @@ Tests/UI/test_console_no_reply_new_chat_default.py
 Tests/UI/test_home_no_reply_readiness.py
 # TASK-34100.5 code review item 3 (2026-12-10): 'no reply' offers no model switch as its fix.
 Tests/UI/test_console_no_reply_recovery_action.py
+# Kokoro voice mixer (spec 2026-12-10, task 6): starter and saved mixes in every
+# live Kokoro picker, stored blend: selections kept as their mix, and typed
+# mix voices Kokoro-only. 15 tests (two private-profile), 72 s serially at
+# load ~74.
+Tests/UI/test_kokoro_mix_pickers.py
