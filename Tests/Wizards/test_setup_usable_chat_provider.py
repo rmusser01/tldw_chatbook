@@ -411,6 +411,71 @@ class TestBehaviourDeltas:
         assert should_offer_wizard(config, {}) is False
 
 
+# --- a legacy keyless default: the offer is conservative, the Summary mirrors --
+# --- Console readiness (code review, item 1) -----------------------------------
+
+
+def _legacy_keyless_default() -> dict:
+    """chat_defaults names llama.cpp at the user's own address, saved before
+    ``[provider_setup]`` existed (or edited by hand): no provenance record."""
+    config = _template()
+    config.pop("first_run", None)
+    config["api_settings"]["llama_cpp"]["api_url"] = USER_LLAMA_URL
+    config["chat_defaults"]["provider"] = "llama_cpp"
+    config["chat_defaults"]["model"] = "qwen2.5-0.5b-instruct"
+    assert "provider_setup" not in config
+    return config
+
+
+class TestLegacyKeylessDefault:
+    def test_the_summary_ticks_it_as_dev_and_console_readiness_do(self):
+        """Code review item 1 (Important): with Provider skipped, no overlay
+        applies, so the raw rows show. Dev read "✓ Provider — llama_cpp",
+        "✓ Default model — qwen2.5-0.5b-instruct" and Start chatting, and
+        Console readiness is Ready; the round-r2 head read ✗, – and Review
+        provider setup."""
+        from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
+        from tldw_chatbook.UI.Wizards.first_run_setup_state import (
+            build_first_run_summary_actions,
+        )
+
+        config = _legacy_keyless_default()
+        config["first_run"] = {"setup_started": True}
+
+        assert get_provider_readiness("llama_cpp", config, environ={}).ready is True
+        rows = _rows(config, {})
+        assert (rows["Provider"].state, rows["Provider"].detail) == (
+            ROW_CONFIGURED,
+            "llama_cpp",
+        )
+        assert (rows["Default model"].state, rows["Default model"].detail) == (
+            ROW_CONFIGURED,
+            "qwen2.5-0.5b-instruct",
+        )
+        assert build_first_run_summary_actions(
+            provider_configured=rows["Provider"].ok,
+            model_configured=rows["Default model"].ok,
+        )[0] == "start_chatting"
+
+    def test_the_legacy_fallback_reaches_only_the_provider_the_rows_name(self):
+        config = _legacy_keyless_default()
+        config["first_run"] = {"setup_started": True}
+        config["chat_defaults"]["provider"] = "OpenAI"  # the template's, keyless
+
+        assert _provider_row(config, {}).ok is False
+
+    def test_the_same_profile_is_still_offered_setup_at_boot(self):
+        """The any-provider question stays confirmed-only (finisher item 2):
+        offered once, with dev's env-key notice, as on dev."""
+        config = _legacy_keyless_default()
+        environ = {"OPENAI_API_KEY": "sk-g08-env"}
+
+        assert _usable(config, {}) is False
+        assert should_offer_wizard(config, {}) is True
+        assert setup_recovery_action(config, {}) == "offer"
+        assert env_keys_that_silenced_first_run(config, environ) == ("OPENAI_API_KEY",)
+
+
 # --- the env-key notice follows the same gate ----------------------------------
 
 
