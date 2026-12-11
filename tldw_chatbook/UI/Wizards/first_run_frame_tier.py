@@ -31,9 +31,10 @@ from textual.containers import Container, Horizontal
 from textual.events import Resize
 from textual.screen import Screen
 from textual.widget import Widget
-from textual.widgets import Static
+from textual.widgets import OptionList, Static
 
 from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
+from tldw_chatbook.UI.Wizards.first_run_provider_list import ProviderChoiceList
 
 #: A terminal shorter than this many rows gets the short layout.
 SHORT_TIER_BELOW_ROWS = 30
@@ -203,7 +204,11 @@ def reveal_after_refresh(widget: Widget) -> None:
     Never centres (Textual's ``Screen.set_focus`` does) and never animates,
     so reduce-motion has nothing to honour. A widget already fully in view
     does not move anything, and a widget taller than its viewport shows its
-    top.
+    top. The provider list's target is its highlighted row: the list scrolls
+    the step to that row whenever the highlight moves
+    (``ProviderChoiceList.watch_highlighted``), so while the row shows,
+    revealing the whole list would only push the step's heading away (review
+    r1 g09v-1: Provider opened at 100x30 without its heading).
 
     Args:
         widget: The focused widget to reveal.
@@ -218,9 +223,34 @@ def reveal_after_refresh(widget: Widget) -> None:
             return
         if screen.can_view_entire(widget):
             return
+        if isinstance(widget, ProviderChoiceList) and _highlight_in_view(widget):
+            return
         widget.scroll_visible(animate=False, immediate=True)
 
     screen.call_after_refresh(reveal)
+
+
+def _highlight_in_view(choices: OptionList) -> bool:
+    """Whether ``choices``'s highlighted row is painted on screen.
+
+    The same row arithmetic as ``ProviderChoiceList`` uses to keep that row
+    on screen (OptionList's own line map).
+
+    Args:
+        choices: A focused, laid-out option list.
+
+    Returns:
+        ``False`` with no highlight, or when the row is clipped away.
+    """
+    if choices.highlighted is None:
+        return False
+    try:
+        line = choices._index_to_line[choices.highlighted]
+        clip = choices.screen.find_widget(choices).visible_region
+    except Exception:  # noqa: BLE001 - not laid out yet: reveal the list
+        return False
+    y = choices.region.y + choices.gutter.top + line - int(choices.scroll_offset.y)
+    return clip.y <= y < clip.bottom
 
 
 class SetupStepViewport(Container):
