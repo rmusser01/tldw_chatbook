@@ -67,15 +67,16 @@ async def test_custom_permission_switch_keeps_original_deny_and_caller_contract(
     thread = threading.current_thread()
     observed = []
 
+    # Each consumer calls the custom switch exactly where its original code
+    # does. For the catalog consumer that is now the UI loop: a provider whose
+    # sources are not the stock ones composes without captured sources, and
+    # dev reads the switch there on purpose, yielding after it (c67f5c907a,
+    # TASK-33620.15.5; run start back on the loop since 3aee8ca85f,
+    # TASK-33620.15.1). Wave2 read it in a worker; that design never merged.
     def deny(*args):
         observed.append(threading.current_thread())
-        if consumer == "catalog":
-            assert threading.current_thread() is not thread
-            with pytest.raises(RuntimeError):
-                asyncio.get_running_loop()
-        else:
-            assert threading.current_thread() is thread
-            assert asyncio.get_running_loop() is loop
+        assert threading.current_thread() is thread
+        assert asyncio.get_running_loop() is loop
         return True
 
     if kind == "instance":
@@ -116,7 +117,7 @@ async def test_custom_permission_switch_keeps_original_deny_and_caller_contract(
         )
         assert local is None
     assert observed
-    assert all((item is thread) is (consumer != "catalog") for item in observed)
+    assert all(item is thread for item in observed)
 
 
 @pytest.mark.parametrize("kind", ["permission_switch", "catalog", "load", "projection"])
@@ -471,7 +472,10 @@ async def test_exact_native_custom_catalog_keeps_late_inventory_receiver(
     provider = MCPToolProvider(service=case.service, main_loop=loop)
     with probe.installed():
         await provider.compose_catalog()
-    assert observed and all(item is not caller for item in observed)
+    # The late receiver's inventory is read where the original composition
+    # reads it: on the UI loop when the catalog callback is custom (no
+    # captured sources; c67f5c907a, TASK-33620.15.5), not in a worker.
+    assert observed and all(item is caller for item in observed)
     assert any("current_inventory" in row.name for row in provider.list_catalog())
     assert probe.permission_calls
     assert probe.leases and all(
@@ -587,8 +591,19 @@ class _EmptyMCPCompositionProbe(catalog_controls._ReadProbe):
             for instruction in dis.get_instructions(self.catalog_code)
             if instruction.opname == "RESUME" and instruction.arg == 0
         )
+        # Dev's stock route prepares the catalog in prepare_console_tools and
+        # adopts it, without entering _compose_catalog (3e618d7119).
+        from tldw_chatbook.MCP import console_tool_preparation
+
+        self.preparation_code = console_tool_preparation.prepare_console_tools.__code__
+        self.preparation_start = next(
+            instruction.offset
+            for instruction in dis.get_instructions(self.preparation_code)
+            if instruction.opname == "RESUME" and instruction.arg == 0
+        )
         self.provider_constructions = 0
         self.catalog_preparations = 0
+        self.console_preparations = 0
 
     def observe(self, frame, event, arg):
         if event == "call":
@@ -597,6 +612,12 @@ class _EmptyMCPCompositionProbe(catalog_controls._ReadProbe):
                 and frame.f_locals.get("service") is self.service
             ):
                 self.provider_constructions += 1
+            if (
+                frame.f_code is self.preparation_code
+                and frame.f_lasti == self.preparation_start
+                and frame.f_locals.get("service") is self.service
+            ):
+                self.console_preparations += 1
             if (
                 frame.f_code is self.catalog_code
                 and frame.f_lasti == self.catalog_start
@@ -694,7 +715,10 @@ async def test_empty_mcp_maximum_keeps_ordinary_bounds(
         )
     assert (provider is not None) is has_provider
     assert probe.provider_constructions == 1
-    assert probe.catalog_preparations == 1 and probe.read_threads
+    # The ordinary stock route prepares the catalog once, through the shared
+    # preparation that compose_run_mcp_provider adopts (3e618d7119), and
+    # reads the catalog sources.
+    assert probe.console_preparations == 1 and probe.read_threads
     assert all(lease not in storage_admission._live_leases for lease in probe.leases)
 
 
@@ -758,6 +782,14 @@ async def test_empty_mcp_maximum_preserves_plugin_route(snapshot_case, plugin_ma
     _loop_projection(case)
     _require_stock_empty_route(case)
     assert case.controller._skills_service is None
+    from tldw_chatbook.Chat.console_run_start_tools import capture_run_tool_read
+
+    # A plugin run start gets a token that is never shared (3e618d7119,
+    # capture_run_tool_read(plugins=True)), so composition keeps the original
+    # catalog route instead of the shared stock preparation.
+    token = capture_run_tool_read(
+        case.controller, case.session.id, None, None, plugins=True
+    )
     # An unavailable service refuses before platform-specific plugin imports.
     expected_error, reason = PermissionError, "plugin_mcp_authority_unavailable"
     with (
@@ -768,9 +800,14 @@ async def test_empty_mcp_maximum_preserves_plugin_route(snapshot_case, plugin_ma
             case.session.id,
             maximum_tool_ids=frozenset(),
             plugin_maximum=plugin_maximum,
+            local_kill_switch=token,
         )
     assert probe.provider_constructions == 1
-    assert probe.catalog_preparations == 1 and probe.read_threads
+    assert probe.catalog_preparations == 1 and probe.console_preparations == 0
+    # The empty frozen bound needs no external tool, so the original route
+    # omits the external catalog read (3e618d7119, "A builtin-only frozen
+    # maximum omits unused external reads"); wave2 read it here.
+    assert probe.read_threads == []
 
 
 @pytest.mark.asyncio
