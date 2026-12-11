@@ -12486,6 +12486,25 @@ async def _press_next(pilot, container) -> None:
     await pilot.pause(0.2)
 
 
+async def _mounted_setup_container(pilot, wizard) -> SetupWizardContainer:
+    """Wait (``_until``'s 5 s bound) until the wizard's container has mounted.
+
+    TASK-34100.8.1: ``_HostApp.on_mount`` pushes the wizard without awaiting
+    it, so a fixed ``pause(0.2)`` was the only wait before mount-time reads.
+    Textual sets ``is_mounted`` after the container's own Mount handlers
+    return, and ``_post_mount_hook`` runs inside them: the steps have
+    composed, and ``active_ids`` has been re-derived from their compose
+    failures (before the hook it still holds ``__init__``'s projection).
+    """
+    await _until(
+        pilot,
+        lambda: any(
+            container.is_mounted for container in wizard.query(SetupWizardContainer)
+        ),
+    )
+    return wizard.query_one(SetupWizardContainer)
+
+
 @pytest.mark.asyncio
 async def test_provider_reentry_with_visible_discovery_button_focuses_list():
     """Review finding: after discovery unhides the pinned button, re-entering
@@ -12606,7 +12625,6 @@ class TestComposeCrashPolicy:
     ):
         from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
             ProviderStep,
-            SetupWizardContainer,
         )
         from tldw_chatbook.UI.Wizards.first_run_setup_state import (
             STEP_PROVIDER,
@@ -12616,8 +12634,7 @@ class TestComposeCrashPolicy:
         wizard = _make_wizard()
         app = _HostApp(wizard)
         async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause(0.2)
-            container = wizard.query_one(SetupWizardContainer)
+            container = await _mounted_setup_container(pilot, wizard)
             failed_step = next(
                 step
                 for step in container.steps
@@ -12644,7 +12661,6 @@ class TestComposeCrashPolicy:
         self, monkeypatch
     ):
         from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
-            SetupWizardContainer,
             SummaryStep,
         )
         from tldw_chatbook.UI.Wizards.first_run_setup_state import TRACK_FULL
@@ -12653,10 +12669,12 @@ class TestComposeCrashPolicy:
         wizard = _make_wizard()
         app = _HostApp(wizard)
         async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause(0.2)
-            container = wizard.query_one(SetupWizardContainer)
+            container = await _mounted_setup_container(pilot, wizard)
             container.select_track(TRACK_FULL)
-            await pilot.pause(0.1)
+            await _until(
+                pilot,
+                lambda: container.skipped_step_reasons == {STEP_RAG: "compose_failed"},
+            )
             failed_step = next(
                 step
                 for step in container.steps
@@ -12688,7 +12706,6 @@ class TestComposeCrashPolicy:
     ):
         from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
             ProviderStep,
-            SetupWizardContainer,
         )
 
         original_compose = ProviderStep.compose_step
@@ -12696,8 +12713,7 @@ class TestComposeCrashPolicy:
         wizard = _make_wizard()
         app = _HostApp(wizard)
         async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause(0.2)
-            container = wizard.query_one(SetupWizardContainer)
+            container = await _mounted_setup_container(pilot, wizard)
             await _press_next(pilot, container)
             failed_step = container.steps[container.current_step]
             unchanged_steps = {
@@ -12735,15 +12751,13 @@ class TestComposeCrashPolicy:
     async def test_repeated_retry_failure_has_one_recovery_surface(self, monkeypatch):
         from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
             ProviderStep,
-            SetupWizardContainer,
         )
 
         monkeypatch.setattr(ProviderStep, "compose_step", _raising_compose_step)
         wizard = _make_wizard()
         app = _HostApp(wizard)
         async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause(0.2)
-            container = wizard.query_one(SetupWizardContainer)
+            container = await _mounted_setup_container(pilot, wizard)
             await _press_next(pilot, container)
 
             retired = []
@@ -12778,8 +12792,7 @@ class TestComposeCrashPolicy:
         wizard = _make_wizard()
         app = _HostApp(wizard)
         async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause(0.2)
-            container = wizard.query_one(SetupWizardContainer)
+            container = await _mounted_setup_container(pilot, wizard)
             await _press_next(pilot, container)
             failed_index = container.current_step
             failed_step = container.steps[failed_index]
@@ -12890,8 +12903,7 @@ class TestComposeCrashPolicy:
         wizard = _make_wizard()
         app = _HostApp(wizard)
         async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause(0.2)
-            container = wizard.query_one(SetupWizardContainer)
+            container = await _mounted_setup_container(pilot, wizard)
             await _press_next(pilot, container)
             failed_step = container.steps[container.current_step]
             failed_index = container.current_step
@@ -13007,8 +13019,7 @@ class TestComposeCrashPolicy:
         wizard = _make_wizard()
         app = _HostApp(wizard)
         async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause(0.2)
-            container = wizard.query_one(SetupWizardContainer)
+            container = await _mounted_setup_container(pilot, wizard)
             await _press_next(pilot, container)
             failed_step = container.steps[container.current_step]
             failed_index = container.current_step
@@ -13067,11 +13078,16 @@ class TestComposeCrashPolicy:
             wizard.query_one(action_selector, Button).press()
             await asyncio.wait_for(started.wait(), timeout=2)
             wizard.dismiss(None)
-            await pilot.pause(0.2)
+            # Screen.dismiss hands the result to the push_screen callback
+            # through call_next, so poll for it instead of a fixed 0.2 s.
+            await _until(pilot, lambda: app.wizard_results)
             assert app.wizard_results == [None]
 
             release.set()
             task_results = await asyncio.gather(*recovery_tasks, return_exceptions=True)
+            # Settle window for the "nothing happened" checks below: the
+            # gathered completion has already run to its end (the spies record
+            # at call time); this only gives any callback it queued a turn.
             await pilot.pause(0.2)
 
             assert task_results == [None]
@@ -13090,7 +13106,6 @@ class TestComposeCrashPolicy:
 
         from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
             ProviderStep,
-            SetupWizardContainer,
         )
 
         monkeypatch.setattr(ProviderStep, "compose_step", _raising_compose_step)
@@ -13098,8 +13113,7 @@ class TestComposeCrashPolicy:
         wizard.app_instance.app_config = {"first_run": {"setup_completed": False}}
         app = _HostApp(wizard)
         async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause(0.2)
-            container = wizard.query_one(SetupWizardContainer)
+            container = await _mounted_setup_container(pilot, wizard)
             await _press_next(pilot, container)
             saved_data = dict(container.wizard_data)
             persist = AsyncMock(return_value=True)
@@ -13125,15 +13139,13 @@ class TestComposeCrashPolicy:
 
         from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
             ProviderStep,
-            SetupWizardContainer,
         )
 
         monkeypatch.setattr(ProviderStep, "compose_step", _raising_compose_step)
         wizard = _make_wizard()
         app = _HostApp(wizard)
         async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause(0.2)
-            container = wizard.query_one(SetupWizardContainer)
+            container = await _mounted_setup_container(pilot, wizard)
             await _press_next(pilot, container)
             persist = AsyncMock(return_value=True)
             container.persist_current_checkpoint = persist
@@ -13150,21 +13162,31 @@ class TestComposeCrashPolicy:
 
         from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
             ProviderStep,
-            SetupWizardContainer,
         )
 
         monkeypatch.setattr(ProviderStep, "compose_step", _raising_compose_step)
         wizard = _make_wizard()
         app = _HostApp(wizard)
         async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause(0.2)
-            container = wizard.query_one(SetupWizardContainer)
+            container = await _mounted_setup_container(pilot, wizard)
             await _press_next(pilot, container)
-            container.persist_current_checkpoint = AsyncMock(return_value=False)
+            persist = AsyncMock(return_value=False)
+            container.persist_current_checkpoint = persist
 
             wizard.query_one("#setup-step-later", Button).press()
-            await pilot.pause(0.3)
+            # Wait for the action to finish, not a fixed 0.3 s: the checks
+            # below also pass before it has run at all. The running flag is
+            # already False before the press, so the write count is the start
+            # signal. A dismiss pops the screen synchronously, but the result
+            # callback lands one call_next later, hence the app.screen check.
+            await _until(
+                pilot,
+                lambda: persist.await_count >= 1
+                and not container._failure_action_running,
+            )
 
+            assert persist.await_count == 1
+            assert app.screen is wizard
             assert app.wizard_result == "UNSET"
             assert len(wizard.query("#setup-step-retry")) == 1
             assert len(wizard.query("#setup-step-manual")) == 1
@@ -13176,15 +13198,13 @@ class TestComposeCrashPolicy:
     ):
         from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
             ProviderStep,
-            SetupWizardContainer,
         )
 
         monkeypatch.setattr(ProviderStep, "compose_step", _raising_compose_step)
         wizard = _make_wizard()
         app = _HostApp(wizard)
         async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause(0.2)
-            container = wizard.query_one(SetupWizardContainer)
+            container = await _mounted_setup_container(pilot, wizard)
             await _press_next(pilot, container)
 
             for _ in range(5):
@@ -13200,7 +13220,6 @@ class TestComposeCrashPolicy:
         """Required failures are representable before any track interaction."""
         from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
             ModelStep,
-            SetupWizardContainer,
         )
         from tldw_chatbook.UI.Wizards.first_run_setup_state import STEP_MODEL
 
@@ -13210,8 +13229,7 @@ class TestComposeCrashPolicy:
             wizard = _make_wizard()
             app = _HostApp(wizard)
             async with app.run_test(size=(120, 40)) as pilot:
-                await pilot.pause(0.2)
-                container = wizard.query_one(SetupWizardContainer)
+                container = await _mounted_setup_container(pilot, wizard)
                 # No select_track()/Next/note_key_entered() call yet -- this
                 # is the wizard's INITIAL state, straight off mount.
                 failed_step = next(
@@ -13234,9 +13252,6 @@ class TestComposeCrashPolicy:
         (which then lied about the step having been skipped). compose_step()
         must be fully drained before anything is yielded to Textual: either
         ALL of its widgets show up, or NONE do (notice only)."""
-        from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
-            SetupWizardContainer,
-        )
         from tldw_chatbook.UI.Wizards.first_run_setup_state import STEP_RAG, TRACK_FULL
 
         original = RagStep.compose_step
@@ -13250,12 +13265,15 @@ class TestComposeCrashPolicy:
             wizard = _make_wizard()
             app = _HostApp(wizard)
             async with app.run_test(size=(120, 40)) as pilot:
-                await pilot.pause(0.2)
-                container = wizard.query_one(SetupWizardContainer)
+                container = await _mounted_setup_container(pilot, wizard)
                 container.select_track(TRACK_FULL)
-                await pilot.pause(0.1)
                 failed_step = next(
                     s for s in container.steps if s.config and s.config.id == STEP_RAG
+                )
+                await _until(
+                    pilot,
+                    lambda: failed_step.compose_failed
+                    and failed_step.query(".setup-step-error"),
                 )
                 assert failed_step.compose_failed is True
                 notice = str(
@@ -13278,7 +13296,6 @@ class TestComposeCrashPolicy:
     async def test_required_welcome_failure_stays_on_first_page(self):
         """A required first-step failure cannot vanish during initial mount."""
         from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
-            SetupWizardContainer,
             WelcomeStep,
         )
         from tldw_chatbook.UI.Wizards.first_run_setup_state import STEP_WELCOME
@@ -13290,8 +13307,7 @@ class TestComposeCrashPolicy:
             wizard = _make_wizard()
             app = _HostApp(wizard)
             async with app.run_test(size=(120, 40)) as pilot:
-                await pilot.pause(0.2)
-                container = wizard.query_one(SetupWizardContainer)
+                container = await _mounted_setup_container(pilot, wizard)
                 welcome_step = next(
                     s
                     for s in container.steps
