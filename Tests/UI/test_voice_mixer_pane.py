@@ -416,6 +416,33 @@ async def test_preview_disabled_when_kokoro_not_ready(store_file, service, monke
 
 
 @pytest.mark.asyncio
+async def test_preview_probes_the_kokoro_install_itself(store_file, service, monkeypatch) -> None:
+    """At a real app start nothing has filled DEPENDENCIES_AVAILABLE yet.
+
+    The live check (2026-12-10) found Preview disabled as "isn't installed" while
+    the playground beside it said Kokoro was ready: the mixer read the unprobed
+    cache instead of probing, as every other Speech readiness check does.
+    """
+    from tldw_chatbook.UI.Lab_Modules import lab_speech_status
+    from tldw_chatbook.Utils import optional_deps
+
+    monkeypatch.setattr(
+        pane_module,
+        "speech_local_dependency_availability",
+        lab_speech_status.speech_local_dependency_availability,
+    )
+    monkeypatch.setitem(optional_deps.DEPENDENCIES_AVAILABLE, "kokoro_onnx", False)
+    monkeypatch.setattr(
+        lab_speech_status, "_speech_dependency_installed", lambda name: name == "kokoro_onnx"
+    )
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        preview = app.query_one("#voice-mixer-preview", Button)
+        await _until(pilot, lambda: not preview.disabled)
+        assert preview.tooltip == "Speak the sample line with this mix"
+
+
+@pytest.mark.asyncio
 async def test_preview_plays_in_mixer_and_refuses_overlap(store_file, service, played) -> None:
     service.gate = asyncio.Event()
     app = _Host()
