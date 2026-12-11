@@ -150,26 +150,52 @@ def _chat_provider_use(
 
 
 def _chat_provider_uses(
-    app_config: Mapping[str, object], environ: Mapping[str, str]
+    app_config: Mapping[str, object],
+    environ: Mapping[str, str],
+    provider: str | None = None,
 ) -> list[tuple[ProviderUse, str | None]]:
+    """The per-table answers: how each usable table makes its provider usable.
+
+    With ``provider``, only the first ``[api_settings.*]`` table whose
+    normalised name is that provider's is read, as readiness resolves it.
+    """
     api_settings = app_config.get("api_settings")
     if not isinstance(api_settings, Mapping):
         return []
+    if provider is None:
+        tables = list(api_settings.items())
+    else:
+        from tldw_chatbook.Chat.provider_readiness import provider_config_key
+
+        wanted = provider_config_key(provider) if isinstance(provider, str) else ""
+        tables = [
+            (name, settings)
+            for name, settings in api_settings.items()
+            if wanted and isinstance(name, str) and provider_config_key(name) == wanted
+        ][:1]
     uses = (
         _chat_provider_use(app_config, name, settings, environ)
-        for name, settings in api_settings.items()
+        for name, settings in tables
     )
     return [use for use in uses if use is not None]
 
 
 def has_usable_chat_provider(
-    app_config: Mapping[str, object], environ: Mapping[str, str]
+    app_config: Mapping[str, object],
+    environ: Mapping[str, str],
+    *,
+    provider: str | None = None,
 ) -> bool:
-    """Whether at least one chat provider is usable (spec D7, §4.2).
+    """Whether a chat provider is usable (spec D7, §4.2).
 
-    The one setup entry predicate: the boot offer, the Summary step's Provider
-    row and, later, the dashboard-or-corridor choice all ask it. A provider is
-    usable when either:
+    The one setup entry predicate. The boot offer (and, later, the
+    dashboard-or-corridor choice) asks whether ANY provider is usable. The
+    Summary step's Provider and Default model rows ask it about
+    ``[chat_defaults]``' provider only (``provider=``), because those rows
+    name that provider and Start chatting opens Console on it: a saved
+    llama.cpp server must never tick the template's keyless OpenAI default
+    (task-2724/TASK-1504, review r2 g08-r2-01). A provider is usable when
+    either:
 
     - its credential resolves through the runtime's own resolver
       (``provider_readiness.resolve_provider_credential``: it honours
@@ -190,11 +216,13 @@ def has_usable_chat_provider(
     Args:
         app_config: The live app configuration.
         environ: The environment the runtime resolves variables from.
+        provider: Ask about this provider only (a key or display name, as
+            ``[chat_defaults] provider`` spells it); None asks about any.
 
     Returns:
-        True when any provider is usable.
+        True when any provider (or the named one) is usable.
     """
-    return bool(_chat_provider_uses(app_config, environ))
+    return bool(_chat_provider_uses(app_config, environ, provider))
 
 
 def _wizard_flag(app_config: Mapping[str, object], key: str) -> bool:
