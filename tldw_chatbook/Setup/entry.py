@@ -168,23 +168,13 @@ def _chat_provider_uses(
 ) -> list[tuple[ProviderUse, str | None]]:
     """The per-table answers: how each usable table makes its provider usable.
 
-    With ``provider`` (a keyed provider: ``has_usable_chat_provider`` asks
-    readiness itself about a keyless one), only the first
+    Without ``provider``, the any-provider question (boot offer, env-key
+    notice) reads every table. With ``provider``, only the first
     ``[api_settings.*]`` table whose ``provider_config_key`` equals that
-    provider's is read, and its key is resolved with
-    ``resolve_provider_credential``. That matches Console readiness
-    (``get_provider_readiness``) for most keyed providers and is looser for
-    six (code review, item 4; TASK-34100.20.3):
-
-    - moonshot and zai: readiness requires the exact canonical table, treats
-      a duplicate normalised spelling as invalid, and re-resolves the key
-      through the provider's send resolver;
-    - qwencloud: readiness merges an alias table under the canonical one;
-    - azure, cloudflare and databricks: readiness also requires a base URL,
-      so a key with none is usable here but not ready there.
-
-    Dev's predicates were the same or looser, and setup asks for those
-    three's URL above the key.
+    provider's is read and its key resolved with
+    ``resolve_provider_credential``. Only the Claude-subscription fallback in
+    ``has_usable_chat_provider`` asks that; every other one-provider question
+    is Console readiness's own verdict.
     """
     api_settings = app_config.get("api_settings")
     if not isinstance(api_settings, Mapping):
@@ -207,28 +197,26 @@ def _chat_provider_uses(
     return [use for use in uses if use is not None]
 
 
-def _keyless_provider_is_ready(
+def _readiness_verdict(
     app_config: Mapping[str, object], provider: str, environ: Mapping[str, str]
 ) -> bool | None:
-    """Console readiness's own verdict for a keyless provider, else None.
+    """Console readiness's own verdict for one provider, or None.
 
     Calls ``get_provider_readiness``, the function Console asks, so the
-    Summary and Console cannot drift. "Keyless" is readiness's own test
-    (``provider_config_key(provider)`` in ``KEYLESS_PROVIDER_KEYS``, its
-    ``_requires_api_key``), checked first so a keyed provider never reaches
-    readiness here: Anthropic's subscription check reads a credential file,
-    and this module does no I/O. For a keyless provider readiness reads only
-    the config and the environment: ready unless its stored key is still
-    encrypted or its settings are invalid, whatever the endpoint or the
-    provenance record says.
+    Summary and Console cannot drift, for keyed and keyless providers alike
+    (code review item 1b; re-review item 1). Readiness reads only the config
+    and the environment, except for Anthropic set to the Claude subscription,
+    where it reads the subscription credential file; this module does no
+    I/O, so that one case returns None, checked with readiness's own
+    ``uses_claude_subscription`` before readiness is called, and the caller
+    keeps its credential answer.
     """
     from tldw_chatbook.Chat.provider_readiness import (
         get_provider_readiness,
-        provider_config_key,
+        uses_claude_subscription,
     )
-    from tldw_chatbook.provider_registry import KEYLESS_PROVIDER_KEYS
 
-    if provider_config_key(provider) not in KEYLESS_PROVIDER_KEYS:
+    if uses_claude_subscription(provider, app_config):
         return None
     return get_provider_readiness(provider, app_config, environ=environ).ready is True
 
@@ -265,13 +253,14 @@ def has_usable_chat_provider(
       configured, so the wizard was never offered (UAT incident behind the
       old ``any_provider_configured``), and an old template's address never
       skips the offer.
-    - One provider (the Summary mirrors readiness): a keyless provider's
-      answer is Console readiness's own verdict for it
-      (``_keyless_provider_is_ready`` calls ``get_provider_readiness``), with
-      no provenance or template rule of its own, so the Summary equals what
-      Console will say (code review, items 1 and 1b). A keyed provider's
-      answer is its credential, resolved as above; that is looser than
-      readiness for six providers, which ``_chat_provider_uses`` lists.
+    - One provider (the Summary mirrors readiness): the answer is Console
+      readiness's own verdict for it (``_readiness_verdict`` calls
+      ``get_provider_readiness``), keyed or keyless, with no provenance,
+      template or table rule of its own, so the Summary equals what Console
+      will say (code review items 1 and 1b, re-review item 1). The one
+      exception is Anthropic set to the Claude subscription, where readiness
+      reads a credential file: the answer stays the credential resolved as
+      above, and nothing is read.
 
     Walks the NESTED ``api_settings`` dict; do not use
     ``config.get_detected_api_providers()``, which matches
@@ -287,7 +276,7 @@ def has_usable_chat_provider(
         True when any provider (or the named one) is usable.
     """
     if isinstance(provider, str):
-        ready = _keyless_provider_is_ready(app_config, provider, environ)
+        ready = _readiness_verdict(app_config, provider, environ)
         if ready is not None:
             return ready
     return bool(_chat_provider_uses(app_config, environ, provider))
