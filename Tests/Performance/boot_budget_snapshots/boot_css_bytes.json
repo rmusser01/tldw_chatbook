@@ -1,9 +1,9 @@
 {
   "_comment": "Boot-parsed CSS byte census. Written ONLY by scripts/update_boot_budget_snapshots.py (ADR-097).",
-  "total": 607777,
+  "total": 606635,
   "per_source": {
-    "screen_css_scoped.tcss": 12282,
-    "screen_css_self.tcss": 2316,
+    "screen_css_scoped.tcss": 11263,
+    "screen_css_self.tcss": 2193,
     "tldw_cli_modular.tcss": 434413,
     "widget_defaults_scoped.tcss": 75544,
     "widget_defaults_self.tcss": 83222
@@ -19,7 +19,6 @@
     "screen_css_scoped.tcss::NoteSelectionDialog (Widgets/Note_Widgets/note_selection_dialog.py)": 1408,
     "screen_css_scoped.tcss::TraceExportDialog (Widgets/Console/trace_export_dialog.py)": 1448,
     "screen_css_scoped.tcss::TraceFiltersDialog (UI/Widgets/trace_filter_bar.py)": 519,
-    "screen_css_scoped.tcss::VoiceBlendDialog (Widgets/voice_blend_dialog.py)": 1019,
     "screen_css_self.tcss::(header)": 453,
     "screen_css_self.tcss::ConsoleCapturePolicyDialog (Widgets/Console/console_capture_policy_dialog.py)": 159,
     "screen_css_self.tcss::ConsoleExchangeExportDialog (Widgets/Console/console_exchange_export_dialog.py)": 162,
@@ -31,7 +30,6 @@
     "screen_css_self.tcss::StudyScreen (UI/Screens/study_screen.py)": 122,
     "screen_css_self.tcss::TraceExportDialog (Widgets/Console/trace_export_dialog.py)": 135,
     "screen_css_self.tcss::TraceFiltersDialog (UI/Widgets/trace_filter_bar.py)": 254,
-    "screen_css_self.tcss::VoiceBlendDialog (Widgets/voice_blend_dialog.py)": 123,
     "tldw_cli_modular.tcss::(header)": 377,
     "tldw_cli_modular.tcss::components/_agentic_terminal.tcss": 48071,
     "tldw_cli_modular.tcss::components/_buttons.tcss": 1608,
