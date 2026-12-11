@@ -36,6 +36,7 @@ from Tests.Wizards.provider_step_harness import (
     wait_until,
 )
 from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
+from tldw_chatbook.UI.Wizards.first_run_frame_tier import control_group
 from tldw_chatbook.UI.Wizards.first_run_summary_step import attention_first
 from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
     SUMMARY_KEY_HINTS,
@@ -649,16 +650,51 @@ async def test_choice_labels_keep_their_keyword_at_80x24():
 # -- AC#2: first paint and focus scrolling ---------------------------------
 
 
+async def _refocus_from_the_nav(pilot, wizard, step, target: Widget) -> bool:
+    """Focus Next, scroll the step home, then give ``target`` focus again.
+
+    Returns whether ``target`` was wholly in view before it got focus back.
+    """
+    wizard.query_one("#wizard-next", Button).focus()
+    await _settle(pilot)
+    step.scroll_home(animate=False, immediate=True)
+    await _settle(pilot)
+    was_visible = _fully_visible(target)
+    target.focus()
+    await _settle(pilot)
+    assert wizard.app.focused is target
+    return was_visible
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("size", ((80, 24), (100, 30)), ids=("80x24", "100x30"))
+@pytest.mark.parametrize(
+    "size", ((80, 24), (100, 30), (80, 15)), ids=("80x24", "100x30", "80x15")
+)
 @pytest.mark.parametrize("track", TRACKS)
 async def test_welcome_first_paint_shows_heading_and_focused_track_choice(track, size):
+    """AC#2: Welcome shows its heading and the focused track choice together.
+
+    Review r2 (R2-5): at 80x24 the choice is in view with or without the
+    wizard's minimal-scroll ``set_focus`` (the step area's first resize
+    re-reveals focus the same way), so this test could not tell the two
+    apart. Focus coming back to the choice from the nav, with the step
+    scrolled home, goes through ``set_focus`` alone; at 80x15, where the
+    choice starts a row below the fold, Textual's own centring scrolls the
+    heading away (scroll 3) where the smallest scroll keeps it (scroll 1).
+    """
     async with _opened(track, size) as (pilot, wizard):
         _container, step = current_step(wizard)
         heading = step.query_one(".setup-title", Static)
         choice = step.query_one("#setup-track-choice")
         assert wizard.app.focused is choice
         assert _fully_visible(heading), f"heading at {heading.region} is scrolled away"
+        assert _fully_visible(choice) and step.region.contains_region(choice.region)
+        was_visible = await _refocus_from_the_nav(pilot, wizard, step, choice)
+        if size == (80, 15):
+            assert not was_visible, "precondition: the choice starts below the fold"
+        assert _fully_visible(heading), (
+            f"focus back on the choice scrolled the heading away ({step.scroll_y})"
+        )
         assert _fully_visible(choice) and step.region.contains_region(choice.region)
 
 
@@ -805,12 +841,33 @@ async def test_arrowing_onto_a_provider_reveals_its_section():
 
 
 @pytest.mark.asyncio
-async def test_model_custom_input_is_on_screen_after_show_step_at_80x24():
-    async with _opened(wizard_state.TRACK_QUICK, (80, 24)) as (pilot, wizard):
+@pytest.mark.parametrize("size", ((80, 24), (80, 14)), ids=("80x24", "80x14"))
+async def test_model_custom_input_is_on_screen_after_show_step(size):
+    """AC#2: on Model with no provider, the focused custom-model field shows.
+
+    Review r2 (R2-5): as on Welcome, the field is in view at 80x24 with or
+    without the minimal-scroll ``set_focus``, so focus also comes back to it
+    from the nav with the step scrolled home. At 80x14 the field then starts
+    below the fold, and the smallest scroll lands its group on the step's
+    last row; Textual's centring scrolled 4 rows where 1 shows it.
+    """
+    async with _opened(wizard_state.TRACK_QUICK, size) as (pilot, wizard):
         await _show(pilot, wizard, wizard_state.STEP_MODEL)
         focused = wizard.app.focused
         assert isinstance(focused, Input) and focused.id == "setup-model-custom"
-        _assert_focus_visible(wizard, "80x24 Model")
+        where = f"{size[0]}x{size[1]} Model"
+        _assert_focus_visible(wizard, where)
+        _container, step = current_step(wizard)
+        was_visible = await _refocus_from_the_nav(pilot, wizard, step, focused)
+        _assert_focus_visible(wizard, f"{where}, focus back from the nav")
+        if size == (80, 14):
+            assert not was_visible, "precondition: the field starts below the fold"
+        if not was_visible:
+            bottom = max(member.region.bottom for member in control_group(focused))
+            assert bottom == step.scrollable_content_region.bottom, (
+                f"{where}: scrolled {step.scroll_y} rows; the field's group ends "
+                f"on row {bottom}, the step on {step.scrollable_content_region.bottom}"
+            )
 
 
 # -- AC#3: one bottom row --------------------------------------------------
