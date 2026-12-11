@@ -596,17 +596,58 @@ class SetupStepViewport(Container):
         if provider and step is not None and ceiling is not None:
             step.styles.max_height = max(1, ceiling - self._frame_rows)
 
+    def _chrome_rows(self) -> int:
+        """The rows the panel always spends around its step.
+
+        Its border and padding, the title, the tracker (or the short tier's
+        one-row header) and the nav bar, with the margins between them as
+        Textual's vertical layout collapses them (the larger of two that
+        meet). Lines that come and go below the step are left out: the
+        pinned step error, the busy line, the save status, Welcome's footer.
+        Re-review 2 counted the whole measured frame, so a refused Next moved
+        Provider's panel up two rows and the click that cleared the error
+        moved it back, under the second click of a double-click (re-review
+        3, item 1). Until the nav bar first lays out, the last measured frame
+        stands in.
+
+        Returns:
+            The rows, with no transient line counted.
+        """
+        container = self.parent
+        if not isinstance(container, Widget):
+            return self._frame_rows
+        rows = container.gutter.height
+        below: int | None = None
+        laid_out = False
+        for child in container.children:
+            if child is not self and not _is_frame_chrome(child):
+                continue
+            if not child.display:
+                continue
+            margin = child.styles.margin
+            rows += margin.top if below is None else max(below, margin.top)
+            if child is not self:
+                rows += child.outer_size.height
+                laid_out = laid_out or (
+                    child.has_class("wizard-navigation") and bool(child.outer_size.height)
+                )
+            below = margin.bottom
+        if not laid_out:
+            return self._frame_rows
+        return rows + (below or 0)
+
     def _provider_fixed_rows(self, step: Widget, choices: Widget) -> int:
         """Every row of the Provider panel but its list and a picked section.
 
-        The frame around the step, the step's own padding, and what sits
-        above the list -- the heading, the intro (two rows at 100 columns,
-        one at 200) and the filter row -- as laid out, so the width they wrap
-        at counts (re-review 2, item 2: a fixed 42-row reserve, measured at
-        260 columns, left llama.cpp's section 2 rows short at 80x100). None
-        of it changes with a pick, so neither does the top. Until Provider
-        first lays out, :data:`PROVIDER_HEAD_FALLBACK_ROWS` stands in for the
-        step's part.
+        The frame's permanent chrome (:meth:`_chrome_rows`; never a line that
+        comes and goes below the step), the step's own padding, and what
+        sits above the list -- the heading, the intro (two rows at 100
+        columns, one at 200) and the filter row -- as laid out, so the width
+        they wrap at counts (re-review 2, item 2: a fixed 42-row reserve,
+        measured at 260 columns, left llama.cpp's section 2 rows short at
+        80x100). None of it changes with a pick or a status line, so neither
+        does the top. Until Provider first lays out,
+        :data:`PROVIDER_HEAD_FALLBACK_ROWS` stands in for the step's part.
 
         Args:
             step: The shown Provider step.
@@ -616,7 +657,7 @@ class SetupStepViewport(Container):
             The rows, frame included.
         """
         if not choices.outer_size.height:
-            return self._frame_rows + PROVIDER_HEAD_FALLBACK_ROWS
+            return self._chrome_rows() + PROVIDER_HEAD_FALLBACK_ROWS
         rows = 0
         node: Widget = choices
         while node is not step and isinstance(node.parent, Widget):
@@ -629,7 +670,7 @@ class SetupStepViewport(Container):
                     margin = sibling.styles.margin
                     rows += sibling.outer_size.height + margin.top + margin.bottom
             node = parent
-        return self._frame_rows + rows
+        return self._chrome_rows() + rows
 
     def on_resize(self, event: Resize) -> None:
         del event
@@ -795,6 +836,18 @@ def provider_top(available: int, terminal_rows: int, fixed_rows: int) -> int:
     )
     other_steps_top = (available - TALL_PANEL_CAP_ROWS) // 2
     return max(0, min(available - reserve, other_steps_top))
+
+
+def _is_frame_chrome(widget: Widget) -> bool:
+    """Whether ``widget`` is the setup panel's permanent chrome around its step.
+
+    The title, the tracker, the short tier's one-row header and the nav bar
+    (re-review 3, item 1); the panel's other rows come and go.
+    """
+    return isinstance(widget, SetupFrameHeader) or any(
+        widget.has_class(name)
+        for name in ("wizard-title", "wizard-progress", "wizard-navigation")
+    )
 
 
 def _step_at(container: Widget, index: int) -> Widget | None:
