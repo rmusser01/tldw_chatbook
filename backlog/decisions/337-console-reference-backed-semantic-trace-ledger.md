@@ -1953,8 +1953,13 @@ modes, by a new send and by every replay that runs the hook.
    (`TraceProvenanceSource.HOOK_CONTEXT`), stored once under the call's
    frozen policy like any other artifact. It is admitted in the active
    request and in the compactable-history provenance category, never in the
-   system, memory or mandatory categories. (Compact now stops at the first turn
-   that carries a hook row: TASK-33620.1.18.1.11.)
+   system, memory or mandatory categories. (Compact now stopped at the first
+   turn that carried a hook row until TASK-33620.1.18.1.11, 2026-12-11.
+   Compaction now leaves a run hook's System rows out of each turn's unit, by
+   role and origin, so every unit ends at its reply and a hook chat compacts
+   as one without a hook does. The next send's rewritten tail hangs off that
+   reply, the memory's boundary, past the hook row, by the existing rules; no
+   trace rule changed.)
 2. **On the wire it is still a plain user row.** The marker is for the trace
    only. The row is not runtime guidance: the provider projection does not
    treat it as a control, so a reviewed Qwen template does not wrap it in

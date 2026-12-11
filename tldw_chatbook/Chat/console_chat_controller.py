@@ -23611,6 +23611,7 @@ class ConsoleChatController:
                     selected_variant_index=variant_index,
                     attachment_digests=tuple(attachment_digests),
                     visual_attachments=tuple(visual_attachments),
+                    origin=getattr(message.metadata, "origin", "") or "",
                 )
             )
         return tuple(snapshots)

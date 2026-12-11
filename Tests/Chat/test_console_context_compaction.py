@@ -33,6 +33,7 @@ from tldw_chatbook.Chat.console_context_compaction import (
     NO_LEGACY_MEMORY,
     build_compaction_messages,
     compactable_units_after,
+    complete_durable_units,
     decide_compaction,
     plan_compaction,
     plan_manual_range,
@@ -85,6 +86,7 @@ from tldw_chatbook.Chat.console_provider_gateway import (
     ConsoleProviderGateway,
     ConsoleProviderResolution,
 )
+from tldw_chatbook.Chat.message_metadata import MESSAGE_ORIGIN_HOOK
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
 from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationRestoreTarget,
@@ -528,6 +530,90 @@ def test_automatic_compactable_units_use_the_normative_complete_predicate() -> N
     )
 
     assert compactable_units_after(messages) == ()
+
+
+def _hook_row(message_id: str, content: str = "hook context") -> DurableMessageSnapshot:
+    """A run hook's saved SYSTEM row, as the Console snapshots it."""
+
+    return replace(
+        _message(message_id, "system", content),
+        provider_visible=False,
+        origin=MESSAGE_ORIGIN_HOOK,
+    )
+
+
+@pytest.mark.parametrize(
+    "lineage",
+    [
+        # A send saves its hook row below its reply (TASK-33620.1.18.1.8).
+        ("u1", "a1", "h1", "u2", "a2", "h2", "u3", "a3", "h3"),
+        # Wherever it sits in the turn, by role and origin.
+        ("u1", "h1", "a1", "u2", "h2", "a2", "u3", "h3", "a3"),
+        # A send its hook blocked leaves only its notice below the turn before.
+        ("u1", "a1", "h1", "blocked", "u2", "a2", "u3", "a3"),
+    ],
+    ids=["below-the-reply", "above-the-reply", "blocked-notice"],
+)
+def test_complete_units_leave_a_run_hook_row_out_of_its_turn(lineage) -> None:
+    """TASK-33620.1.18.1.11: a hook row neither ends nor joins a unit.
+
+    Each unit is the provider-visible exchange and ends at the turn's reply,
+    as in a chat without a hook; the hook rows are in no unit.
+    """
+
+    rows = tuple(
+        _hook_row(name)
+        if name.startswith(("h", "blocked"))
+        else _message(name, "user" if name.startswith("u") else "assistant", name)
+        for name in lineage
+    )
+
+    units = complete_durable_units(rows)
+
+    assert [[row.message_id for row in unit.messages] for unit in units] == [
+        ["u1", "a1"],
+        ["u2", "a2"],
+        ["u3", "a3"],
+    ]
+    assert compactable_units_after(rows, boundary_message_id="a1") == units[1:]
+
+
+@pytest.mark.parametrize(
+    ("row", "units"),
+    [
+        # A SYSTEM row of another origin still leaves its turn unfinished,
+        # so grouping stops there (before this task, so did a hook row).
+        (_message("notice", "system", "not a hook row"), []),
+        (
+            replace(_message("wake", "system", "wake notice"), origin="agent_wake"),
+            [],
+        ),
+        # A hook-origin USER row (a hook's continuation input) is a user turn.
+        (
+            replace(_message("u-hook", "user", "go on"), origin=MESSAGE_ORIGIN_HOOK),
+            [["u1", "a1"], ["u-hook", "a-hook"]],
+        ),
+    ],
+    ids=["unmarked-system", "wake-notice", "hook-continuation-user"],
+)
+def test_only_a_hook_origin_system_row_is_left_out(row, units) -> None:
+    """Negative controls: the rule reads role and origin, not position."""
+
+    rows = (
+        _message("u1", "user", "one"),
+        _message("a1", "assistant", "two"),
+        replace(row, provider_visible=row.role == "user"),
+        *(
+            (_message("a-hook", "assistant", "continued"),)
+            if row.role == "user"
+            else (_message("u2", "user", "three"), _message("a2", "assistant", "four"))
+        ),
+    )
+
+    assert [
+        [message.message_id for message in unit.messages]
+        for unit in complete_durable_units(rows)
+    ] == units
 
 
 @pytest.mark.parametrize(

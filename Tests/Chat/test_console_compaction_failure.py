@@ -37,6 +37,7 @@ from tldw_chatbook.Chat.console_context_compaction import (
     LegacyMemorySnapshot,
     compaction_retry_fence,
 )
+from tldw_chatbook.Chat.message_metadata import MESSAGE_ORIGIN_HOOK
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
 
 _PRICED = ProviderUsage(
@@ -451,6 +452,36 @@ async def test_a_compact_now_pause_covers_requests_that_resume_its_latest_exchan
 
     assert result.suppressed is paused
     assert gateway.calls == (1 if paused else 2)
+
+
+def test_a_compact_now_fence_keeps_a_latest_exchange_followed_by_its_hook_row() -> None:
+    """TASK-33620.1.18.1.11: the latest exchange stays history for Compact now.
+
+    A send saves its run hook's SYSTEM row below its reply, so the lineage
+    Compact now sees ends with that row. The exchange is complete all the
+    same: the fence keeps it in its history, as without a hook, and holds no
+    request. A send's fence still splits at its own user turn.
+    """
+
+    prefix = _transaction_inputs()[2]
+    hook = replace(
+        _message("h2", "system", "hook context"),
+        provider_visible=False,
+        origin=MESSAGE_ORIGIN_HOOK,
+    )
+    lineage = prefix + (hook,)
+
+    compact_now = _lineage_fence(lineage, active_request=False)
+
+    assert compact_now.history == lineage
+    assert compact_now.request == ()
+    send = _lineage_fence(lineage + (_message("u3", "user", "next"),))
+    assert send.history == lineage
+    # Negative control: a SYSTEM row of no hook origin still leaves the
+    # exchange looking unfinished, so it is held as the request.
+    unmarked = prefix + (replace(hook, origin=""),)
+    held = _lineage_fence(unmarked, active_request=False)
+    assert held.request == unmarked[-3:]
 
 
 @pytest.mark.asyncio

@@ -54,6 +54,7 @@ from tldw_chatbook.Chat.console_context_repository import (
     MemorySelectionKind,
     validate_branch_memory_commit,
 )
+from tldw_chatbook.Chat.message_metadata import MESSAGE_ORIGIN_HOOK
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
 from tldw_chatbook.Chat.console_prepared_request import (
     IDLE_REQUEST_SENTINEL,
@@ -239,10 +240,16 @@ class DurableMessageSnapshot:
     )
     tool_calls: tuple[Mapping[str, Any], ...] = field(default=(), repr=False)
     tool_call_id: str | None = None
+    #: The row's saved ``MessageMetadata.origin`` ("" for an ordinary row).
+    #: It never changes once the row is saved, so it stays out of the
+    #: digests, which mirror the repository's persisted lineage.
+    origin: str = ""
 
     def __post_init__(self) -> None:
         if not self.message_id or not self.role:
             raise ValueError("Durable message identity and role are required.")
+        if not isinstance(self.origin, str):
+            raise TypeError("Durable message origin must be text.")
         if self.version is not None and (
             isinstance(self.version, bool) or not isinstance(self.version, int)
         ):
@@ -599,7 +606,9 @@ def compaction_retry_fence(
     user_positions = [i for i, row in enumerate(snapshots) if row.role == "user"]
     pending = bool(user_positions) and (
         active_request
-        or not _is_complete_durable_unit(snapshots[user_positions[-1] :])
+        or not _is_complete_durable_unit(
+            _exchange_rows(snapshots[user_positions[-1] :])
+        )
     )
     split = user_positions[-1] if pending else len(snapshots)
     history = tuple(snapshots[:split])
@@ -789,10 +798,37 @@ def _persisted_prefix_digest(
     )
 
 
+def _is_run_hook_row(message: DurableMessageSnapshot) -> bool:
+    """Whether a durable row is a run hook's SYSTEM row.
+
+    A ``UserPromptSubmit`` hook's context, a "Send blocked by hook: ..."
+    notice, or the old withholding notice (TASK-33620.1.18.1.11). Provider
+    history never carries one, so it is the turn's audit row, not part of its
+    exchange. It is told apart by role and origin, never by where it sits: a
+    send saves it below its reply (TASK-33620.1.18.1.8), and a send its hook
+    blocked saves only the notice, below the previous turn.
+    """
+
+    return message.role == "system" and message.origin == MESSAGE_ORIGIN_HOOK
+
+
+def _exchange_rows(
+    messages: Sequence[DurableMessageSnapshot],
+) -> tuple[DurableMessageSnapshot, ...]:
+    """One turn's rows without its run hook rows (``_is_run_hook_row``)."""
+
+    return tuple(message for message in messages if not _is_run_hook_row(message))
+
+
 def complete_durable_units(
     messages: Sequence[DurableMessageSnapshot],
 ) -> tuple[DurableConversationUnit, ...]:
     """Return consecutive complete user-led durable conversation units.
+
+    A turn runs from its user row to the next user row. Its run hook rows
+    (``_is_run_hook_row``) are left out of its unit, wherever they sit, so a
+    unit holds only the exchange that provider history carries and its
+    boundary is the turn's reply.
 
     Args:
         messages: Ordered durable snapshots from one active conversation path.
@@ -827,7 +863,7 @@ def complete_durable_units(
             ),
             len(rows),
         )
-        candidate = rows[start:end]
+        candidate = _exchange_rows(rows[start:end])
         if not _is_complete_durable_unit(candidate):
             break
         units.append(DurableConversationUnit(candidate))

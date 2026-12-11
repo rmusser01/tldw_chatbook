@@ -338,6 +338,24 @@ uncompacted; when that attempt made a summary call, one transcript note
 discloses the cause and spend. Compact now is not a send, so the failure
 behavior never changes what it reports.
 
+### 2026-12-11 clarification: a run hook's rows are in no unit (TASK-33620.1.18.1.11)
+
+A complete durable unit runs from a user row to the next user row, but a run
+hook's SYSTEM rows (a `UserPromptSubmit` hook's context, "Send blocked by
+hook: ...", the old withholding notice; hook origin) are left out of it,
+wherever they sit. Provider history never carries them. They are recognized
+by role and origin, never by position. A send saves its hook row below its
+reply, so grouping by position ended the first hooked turn at that row, the
+unit failed the "ends with a complete reply" check, and Compact now found no
+unit to compact. Each unit now ends at its reply, which is the memory's
+boundary and the anchor of the next send's rewritten trace tail. The rows
+stay in the durable lineage and its digests (unchanged), and they are not
+summarized. Any other SYSTEM row still leaves its turn incomplete. The
+retry fence's "unsent last turn" test reads the same rows, so a latest
+exchange followed by its hook row is history for Compact now. The
+`/rewind` summary actions still require the current leaf to end a unit, and
+in a hook chat the leaf is the hook row (TASK-33620.1.18.1.15).
+
 ## Context
 
 The Console already has manual rewind summarization, persisted

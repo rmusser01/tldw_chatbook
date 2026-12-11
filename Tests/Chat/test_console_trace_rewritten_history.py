@@ -19,8 +19,21 @@ is the Console default; the plain-provider path is what character chats and
 
 from __future__ import annotations
 
-import pytest
+import json
+import sys
+from contextlib import asynccontextmanager, nullcontext
+from types import SimpleNamespace
 
+import pytest
+import toml
+
+from Tests.Agents.test_hook_permissions import _approve
+from Tests.Agents.test_hook_permissions import hook_file as _hook_file
+from Tests.Chat.test_console_hook_context_trace_component import (
+    CONTEXT_SCRIPT,
+    MARKER,
+    _context,
+)
 from Tests.Chat.test_console_send_diagnostics import sinks  # noqa: F401
 from Tests.Chat.test_console_trace_current_turn_transforms import (  # noqa: F401
     make_database,
@@ -31,7 +44,13 @@ from tldw_chatbook.Chat import console_trace_rewritten_tail
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
 from tldw_chatbook.Chat.console_chat_models import ConsoleRunStatus
-from tldw_chatbook.Chat.console_context_compaction import ConsoleCompactionService
+from tldw_chatbook.Chat.console_context_compaction import (
+    COMPACTION_INPUT_CLOSE,
+    COMPACTION_INPUT_OPEN,
+    TRANSCRIPT_LABEL,
+    ConsoleCompactionService,
+    EffectiveMemoryKind,
+)
 from tldw_chatbook.Chat.console_context_policy import (
     ConsoleContextPolicyOverrides,
     ContextBudgetMode,
@@ -41,9 +60,14 @@ from tldw_chatbook.Chat.console_conversation_hydration import (
     console_messages_from_conversation_tree,
 )
 from tldw_chatbook.Chat.console_prepared_request import MEMORY_OPEN_TAG
+from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.Chat.console_trace_native_reader import ConsoleTraceNativeReader
 from tldw_chatbook.Chat.console_trace_runtime import ConsoleTraceBoundaryFactory
+from tldw_chatbook.Chat.console_workflow_runs import native_workflow_qualified
+from tldw_chatbook.Chat.message_metadata import MESSAGE_ORIGIN_HOOK
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+
+hook_file = _hook_file
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -181,6 +205,166 @@ async def test_captured_sends_after_compact_now_keep_trace_capture(
     _assert_captured(harness, following, sent, reserved)
     assert [row["content"] for row in sent[0]][-1] == "and again"
     assert len(harness.rechecks) == 1, "a plain append needs no rewrite proof"
+
+
+@asynccontextmanager
+async def _context_hook(harness, hook_file):
+    """Give the harness's controller a real, approved UserPromptSubmit hook.
+
+    The hook is a ``[[hooks.hook]]`` command run by the run hooks engine, as
+    in ``test_console_hook_context_trace_component.py``; it prints a context
+    naming the prompt it was given.
+    """
+    raw = toml.loads(hook_file.read_text())
+    raw["hooks"] = {
+        "enabled": True,
+        "hook": [
+            {
+                "id": "context",
+                "event": "UserPromptSubmit",
+                "command": [sys.executable, "-c", CONTEXT_SCRIPT],
+                "timeout_s": 20,
+            }
+        ],
+    }
+    hook_file.write_text(toml.dumps(raw))
+    host = SimpleNamespace(app_config={})
+    runtime = ConsoleRuntime(host)
+    host.console_runtime = runtime
+    runtime.set_chat_store(harness.store)
+    _approve(runtime.ensure_hook_permissions())
+    harness.controller._ensure_run_hooks = runtime.ensure_run_hooks
+    harness.controller._hook_permissions_accessor = runtime.ensure_hook_permissions
+    try:
+        yield
+    finally:
+        engine = runtime.ensure_run_hooks()
+        if engine is not None:
+            engine.close()
+            for pool in (
+                engine._notify_worker,
+                engine._notification_pool,
+                engine._pool,
+            ):
+                pool.shutdown(wait=True, cancel_futures=True)
+        await runtime.dispose()
+
+
+def _summary_transcript(harness) -> list[tuple[str, str]]:
+    """Roles and contents of the one Compact now summary request's transcript."""
+
+    (request,) = [
+        entry
+        for entry in harness.entries
+        if entry and str(entry[-1]["content"]).startswith(COMPACTION_INPUT_OPEN)
+    ]
+    text = request[-1]["content"]
+    body = text.split(f"{TRANSCRIPT_LABEL}=\n", 1)[1]
+    body = body.rsplit(f"\n{COMPACTION_INPUT_CLOSE}", 1)[0]
+    return [
+        (row["role"], row["content"])
+        for row in (json.loads(line) for line in body.splitlines())
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("harness", ["agent"], indirect=True)
+@pytest.mark.parametrize("hooked", [False, True], ids=["no-hook", "context-hook"])
+async def test_compact_now_compacts_turns_that_carry_hook_rows(
+    harness, request, hooked
+):
+    """TASK-33620.1.18.1.11: Compact now with a prompt hook that prints context.
+
+    Each turn's hook row is a hook-origin SYSTEM row saved below its reply
+    (TASK-33620.1.18.1.8), so the next user hangs off it. On dev 5a51ea5a37
+    Compact now grouped each turn from its user to the next user, the hook
+    row ended the group, and the first turn already failed the "ends with a
+    complete reply" check: "There are not enough older complete turns to
+    compact yet." The ``no-hook`` case is the paired control: the hooked chat
+    must compact the same turns into the same memory, and the summary call
+    must see the same transcript (a hook row is not provider history). The
+    next captured message is then sent and traced, with its own context.
+    """
+    if hooked and not native_workflow_qualified():
+        pytest.skip("native POSIX group custody required for a real run hook")
+    harness.store.set_session_context_policy_overrides(
+        SESSION,
+        ConsoleContextPolicyOverrides(
+            budget_mode=ContextBudgetMode.CUSTOM,
+            custom_budget_tokens=1_800,
+            compaction_mode=ContextCompactionMode.OFF,
+            summary_max_tokens=100,
+        ),
+    )
+    async with (
+        _context_hook(harness, request.getfixturevalue("hook_file"))
+        if hooked
+        else nullcontext()
+    ):
+        turns = await _four_long_turns(harness)
+        prompts = [f"q{index}: {_LONG}" for index in range(4)]
+        hook_rows = [
+            message
+            for message in harness.store.messages_for_session(SESSION)
+            if getattr(message.metadata, "origin", None) == MESSAGE_ORIGIN_HOOK
+        ]
+        # The hook ran for every turn, and its row sits below that turn's reply.
+        assert [row.content for row in hook_rows] == (
+            [_context(prompt) for prompt in prompts] if hooked else []
+        )
+        if hooked:
+            for turn, row in zip(turns, hook_rows, strict=True):
+                assert row.parent_message_id == turn.assistant_message_id
+
+        succeeded, copy = await harness.controller.compact_context_now(SESSION)
+
+        assert succeeded is True, copy
+        assert (
+            copy == "Conversation memory updated; transcript messages were unchanged."
+        )
+        _overrides, _global, effective = harness.controller.context_control_inputs(
+            SESSION
+        )
+        assert effective.kind is EffectiveMemoryKind.GENERATED_PREFIX
+        assert effective.memory.summary_text == "answer"
+        # The same eligible older turns are replaced as without a hook: the
+        # first three, ending at the third reply; the latest turn is kept.
+        replies = [
+            harness.store.get_message(turn.assistant_message_id).persisted_message_id
+            for turn in turns
+        ]
+        assert effective.memory.boundary_message_id == replies[2]
+        assert _summary_transcript(harness) == [
+            row
+            for prompt in prompts[:3]
+            for row in (("user", prompt), ("assistant", "answer"))
+        ]
+
+        result, sent, reserved = await _send(harness, "after compaction")
+        _assert_captured(harness, result, sent, reserved)
+        assert [witness.memory_anchor for witness in harness.rechecks] == [True]
+        contents = [row["content"] for row in sent[0]]
+        assert not any(
+            str(content).startswith(("q0:", "q1:", "q2:")) for content in contents
+        )
+        assert contents.count(prompts[3]) == 1, "the latest turn is kept"
+        assert contents[-2:] == (
+            ["after compaction", _context("after compaction")]
+            if hooked
+            else ["answer", "after compaction"]
+        )
+        assert not any(MARKER in str(content) for content in contents[:-1]), (
+            "an earlier turn's hook context was replayed"
+        )
+        user = harness.store.get_message(result.user_message_id)
+        (call,) = ConsoleTraceNativeReader(harness.db).read_calls(
+            user.persisted_message_id
+        )
+        assert str(call.capture.request["system_message"]).startswith(MEMORY_OPEN_TAG)
+
+        following, sent, reserved = await _send(harness, "and again")
+        _assert_captured(harness, following, sent, reserved)
+        assert len(harness.rechecks) == 1, "a plain append needs no rewrite proof"
 
 
 @pytest.mark.asyncio
