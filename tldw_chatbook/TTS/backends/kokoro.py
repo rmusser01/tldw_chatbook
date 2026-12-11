@@ -1208,6 +1208,13 @@ class KokoroTTSBackend(LocalTTSBackend):
 
         try:
             resolved = self._resolve_voice(request.voice)
+            if ":" in resolved.base_voice or "," in resolved.base_voice:
+                # The removed voice:weight,... grammar, refused before any I/O
+                # (ONNX refuses it against its voice file).
+                raise _voice_error(
+                    f"Kokoro voice '{resolved.base_voice}' is not a voice ID; "
+                    "mix voices with a recipe such as af_bella+af_sky(0.5)"
+                )
             # Ensure model is loaded
             if not self.kokoro_model_pt:
                 await self._download_model_if_needed()
