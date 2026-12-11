@@ -1722,6 +1722,13 @@ MINIMUM_FILES = 3385
 # TASK-33621.79, TASK-40970, TASK-40971 (PR #3610): append 6 Console Stop and Library onboarding/rail checks; 3338 + 6.
 # Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,344); the floor is the measured entry count.
 MINIMUM_FILES = 3391
+# 2026-11-26, TASK-33910.5 (Roleplay frame B3, R16): the save-in-place pins
+# enter at the tail as a whole file. The floor is the measured entry count
+# (re-counted 2026-12-10, 2026-12-11 after rebasing onto dev 647f3e6484,
+# 2026-12-13 after rebasing onto dev 5f89b829c1, 2026-12-14 after rebasing
+# onto dev b11544bd2a, 2026-12-17 after rebasing onto dev 6b971b68b5, and
+# again 2026-12-17 after rebasing onto dev 54d02af728).
+MINIMUM_FILES = 3392
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
