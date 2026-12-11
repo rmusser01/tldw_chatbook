@@ -12489,12 +12489,15 @@ async def _press_next(pilot, container) -> None:
 async def _mounted_setup_container(pilot, wizard) -> SetupWizardContainer:
     """Wait (``_until``'s 5 s bound) until the wizard's container has mounted.
 
-    TASK-34100.8.1: ``_HostApp.on_mount`` pushes the wizard without awaiting
-    it, so a fixed ``pause(0.2)`` was the only wait before mount-time reads.
-    Textual sets ``is_mounted`` after the container's own Mount handlers
-    return, and ``_post_mount_hook`` runs inside them: the steps have
-    composed, and ``active_ids`` has been re-derived from their compose
-    failures (before the hook it still holds ``__init__``'s projection).
+    TASK-34100.8.1: replaces the fixed ``pause(0.2)`` these tests took after
+    ``run_test``. ``_HostApp.on_mount`` pushes the wizard without awaiting
+    it; ``run_test`` happens to wait for that mount today (a probe found the
+    container mounted in every run), and this states the wait instead of
+    leaning on it. Textual sets ``is_mounted`` after the container's own
+    Mount handlers return, and ``_post_mount_hook`` runs inside them: the
+    steps have composed, and ``active_ids`` has been re-derived from their
+    compose failures (before the hook it still holds ``__init__``'s
+    projection).
     """
     await _until(
         pilot,
