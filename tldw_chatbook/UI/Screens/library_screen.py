@@ -29969,29 +29969,6 @@ class LibraryScreen(BaseAppScreen):
     def _leave_library_notes_trash(self) -> None:
         return self._notes_controller._leave_library_notes_trash()
 
-    def on_enrolled_notes_purged(self, note_ids: tuple[str, ...]) -> None:
-        """Retire a visible deleted Note, its Undo affordance and loaded Library rows."""
-        notes = self._notes_controller
-        if not note_ids:
-            if notes._library_notes_view == "trash" and getattr(
-                notes._library_notes_trash, "deletion_status", ""
-            ):
-                notes._refresh_library_deletion_progress()
-            return
-        if notes._selected_note_id in note_ids:
-            notes._reset_library_note_editor_state()
-            _sync_library_canvas(self, "notes")
-        receipt = notes._library_note_delete_receipt
-        if receipt is not None and receipt.note_id in note_ids:
-            notes._library_note_delete_receipt = None
-        if notes._library_notes_view == "trash":
-            notes._refresh_library_notes_trash()
-        self.run_worker(
-            notes._refresh_library_notes_tree_in_place(),
-            exclusive=True,
-            group="library_note_purge_refresh",
-        )
-
     def _refresh_library_notes_trash(self) -> None:
         return self._notes_controller._refresh_library_notes_trash()
 
