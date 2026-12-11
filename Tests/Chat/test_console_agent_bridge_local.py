@@ -375,6 +375,9 @@ def test_skill_run_child_still_approval_gated(tmp_path):
             system_prompt="s",
             allowed_tools=(
                 "web-research",
+                # A skill child's allow-list is intersected with its parent's
+                # (agent_native_execution.py, `parent_permitted`), and a real
+                # Console parent lists its local tools, so web_fetch is here.
                 "web_fetch",
                 "calculator",
                 "get_current_datetime",
