@@ -40,47 +40,33 @@ SEARCH_CHOICE_LABEL = "When you chat:"
 SEARCH_ON_REQUEST_LABEL = "Search my Library only when I ask (default)"
 SEARCH_AUTOMATIC_LABEL = "Search my Library automatically"
 
-#: AC#5, owner ruling 2026-10-20: without the extras the automatic choice is
-#: shown unavailable and says why, directly under the control. Console's
-#: automatic search runs in ``rag`` mode, which the Library search service
-#: answers with a blocked outcome when the RAG runtime is absent
-#: (``library_local_rag_search_service._rag_mode_unavailable_recovery_state``),
-#: so the send pauses as "Not sent: Library search failed"
-#: (``console_turn_preparation.LIBRARY_PAUSE_COPY``). Library ▸ Search /
-#: RAG's keyword Search mode works without the extras. A keyword fallback
-#: for Console's automatic search is TASK-34100.35, not this step.
-SEARCH_AUTOMATIC_UNAVAILABLE_LABEL = f"{SEARCH_AUTOMATIC_LABEL} — unavailable"
-SEARCH_UNAVAILABLE_COPY = (
-    "Unavailable: Console's automatic search needs the optional search "
-    "extras, which aren't installed. Until then, search your Library "
-    "yourself from Library ▸ Search / RAG."
+#: TASK-34100.35 (replacing TASK-34100.13 AC#5's "unavailable", owner ruling
+#: 2026-10-20 that the fallback is this task): without the extras, Console's
+#: automatic search falls back to the Library's keyword search
+#: (``library_local_rag_search_service._search_rag``) instead of pausing every
+#: send at "Library search failed", and each searched turn's Library line says
+#: "keyword search". So the choice is offered as usual, and this line, directly
+#: under it, says what it will do. It holds for either saved choice.
+#: Review r1: the Library's keyword query needs every word of the message
+#: (its prefix rescue drops only small function words), so the copy says that
+#: rather than "shares your words" (R1-1); and only the fallback marks a turn,
+#: not a BM25 Only profile's keyword search, so the mark is scoped (R1-2).
+#: Review r2 V2-F3: a contraction such as "what's" is never dropped, so the
+#: copy says so rather than implying every small word is.
+SEARCH_KEYWORD_MODE_COPY = (
+    "Keyword mode: the optional search extras aren't installed, so automatic "
+    "search finds Library passages that contain every word of your message "
+    '(small words like "the" are skipped, but contractions like "what\'s" are '
+    "not), not ones that only mean the same thing. "
+    "A message searched by keyword because the extras are missing is marked "
+    '"keyword search".'
 )
-#: The same, for a re-run where automatic search was saved before.
-SEARCH_UNAVAILABLE_SAVED_ON_COPY = (
-    "Unavailable: automatic search is on, but it needs the optional search "
-    "extras, which aren't installed, so each Console message stops at "
-    '"Library search failed" before it is sent. Choose "only when I ask" '
-    "to chat without it."
-)
-#: The secondary line under the package name: no installer is assumed.
+#: The secondary line under the package name: what the extras add (no longer
+#: a precondition for automatic search). No installer is assumed.
 SEARCH_EXTRAS_INSTALL_COPY = (
-    "Install it with the tool you installed chatbook with, restart chatbook, "
-    f"then turn on Automatic retrieval in {SEARCH_SETTINGS_PATH}."
+    "It adds search by meaning: install it with the tool you installed "
+    "chatbook with, then restart chatbook."
 )
-
-
-def search_unavailable_copy(*, saved_automatic: bool) -> str:
-    """Why automatic search is unavailable without the extras.
-
-    Args:
-        saved_automatic: Whether automatic search is already the saved choice.
-
-    Returns:
-        The line shown directly under the "When you chat" control.
-    """
-    if saved_automatic:
-        return SEARCH_UNAVAILABLE_SAVED_ON_COPY
-    return SEARCH_UNAVAILABLE_COPY
 
 
 @dataclass(frozen=True)
@@ -138,12 +124,27 @@ def embedding_location_phrase(facts: EmbeddingModelFacts) -> str:
     return "on this computer"
 
 
-def embedding_model_line(facts: EmbeddingModelFacts | None) -> str:
-    """The step's read-only model line (no control: changing it rebuilds the index)."""
+def embedding_model_line(
+    facts: EmbeddingModelFacts | None, *, extras_installed: bool = True
+) -> str:
+    """The step's read-only model line (no control: changing it rebuilds the index).
+
+    Args:
+        facts: The resolved model, or None when the profile cannot be read.
+        extras_installed: Whether the RAG extras are installed. Without them
+            no model runs (automatic search is keyword, TASK-34100.35), so the
+            line names the model the extras would use (review r1 R1-6/F1).
+
+    Returns:
+        The line shown under the keyword-mode note.
+    """
+    label = "Embedding model"
+    if not extras_installed:
+        label = "Embedding model (with the search extras)"
     if facts is None or not facts.name:
-        return f"Embedding model: see {SEARCH_SETTINGS_PATH}."
+        return f"{label}: see {SEARCH_SETTINGS_PATH}."
     return (
-        f"Embedding model: {facts.name} · {embedding_location_phrase(facts)} · "
+        f"{label}: {facts.name} · {embedding_location_phrase(facts)} · "
         f"change it in {SEARCH_SETTINGS_PATH}"
     )
 
@@ -225,7 +226,7 @@ def automatic_download_note(facts: EmbeddingModelFacts | None) -> str:
     )
 
 
-#: The Summary's half-sentence for missing extras (AC#5).
+#: The Summary's half-sentence for missing extras.
 SEARCH_EXTRAS_MISSING_SUMMARY = "the optional search extras aren't installed"
 
 
@@ -237,20 +238,17 @@ def search_summary_detail(
 ) -> str:
     """The Summary's Search row detail: the flag, then the resolved model.
 
-    Without the extras no model runs, so the row says automatic search is
-    unavailable instead of naming one (AC#5).
+    Without the extras no model runs, so the row names keyword search (what
+    automatic search runs then, TASK-34100.35) instead of a model. On "only
+    when you ask" it is scoped to automatic search (review r1 R1-3): the
+    Console's on-request search has no keyword fallback.
     """
-    if not extras_installed:
-        if auto_retrieve:
-            return (
-                "automatic when you chat — unavailable: "
-                f"{SEARCH_EXTRAS_MISSING_SUMMARY}"
-            )
-        return (
-            "only when you ask · automatic search unavailable: "
-            f"{SEARCH_EXTRAS_MISSING_SUMMARY}"
-        )
     when = "automatic when you chat" if auto_retrieve else "only when you ask"
+    if not extras_installed:
+        kind = "keyword search"
+        if not auto_retrieve:
+            kind = "automatic search would use keyword search"
+        return f"{when} · {kind}: {SEARCH_EXTRAS_MISSING_SUMMARY}"
     if facts is None or not facts.name:
         return when
     return f"{when} · {facts.name} ({embedding_location_phrase(facts)})"

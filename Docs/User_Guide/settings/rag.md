@@ -72,6 +72,23 @@ the assistant receives any Library tool schema. The **Allowed Library access**
 checkbox chooses Direct tools or the single Library RAG tool only when access
 is Allowed. Existing conversations retain their own device-local choices.
 
+On a built-in profile, Settings cannot save these defaults yet. Every install
+starts on one (Hybrid Basic). Pressing Save shows "Built-in profile is
+read-only — Clone to edit." and the category stays a Draft. This happens even
+when you changed only **Automatic retrieval**, because the same save also
+writes the profile. Until this is fixed, the way to turn automatic search on
+for new conversations is setup's Search step: run setup again from Settings ▸
+Diagnostics ▸ Run Setup Wizard and pick **Search my Library automatically**.
+To change one existing conversation, use the Console's Library chip.
+
+Without the optional search extras (`tldw_chatbook[embeddings_rag]`) the
+card's first line adds that **Automatic retrieval** uses keyword search: it
+finds passages that contain every word of the message (small words like "the"
+are skipped, but contractions like "what's" are not), not ones that only mean
+the same thing. In the Console, a turn
+searched by keyword because the extras are missing is marked "keyword search";
+a BM25 Only profile searches by keyword anyway and its turns carry no mark.
+
 ### The Profiles card
 
 | Control | What it does |
@@ -235,7 +252,8 @@ the **active profile** plus the pointer naming it, not sections of your config
 file. Success reads "Library/RAG defaults saved.", gaining " This change
 re-points to a new (empty) index — run Backfill." when an index-determining
 field moved. Editing a built-in blocks with "Built-in profile is read-only —
-Clone to edit."; saving or reverting mid-preview is refused with "Return to the
+Clone to edit.", and so does a save that changed only the Conversation
+defaults (see above); saving or reverting mid-preview is refused with "Return to the
 active profile to save." / "…to revert." `t` re-checks the index rather than
 testing a connection ("RAG check started." → "RAG check: `<state>` index ·
 `<summary>`") — the footer labels it **check index**.

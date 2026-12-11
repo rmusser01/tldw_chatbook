@@ -211,6 +211,45 @@ LIBRARY_CLOUD_MODEL_PRIVACY_COPY = (
     "on-device."
 )
 
+#: The New Console conversations card's first line (Settings ▸ Domain Defaults
+#: ▸ RAG), and the sentence it gains without the RAG extras (TASK-34100.35:
+#: the Console's automatic search then falls back to keyword search). Plain
+#: text with no brackets: the card's Static renders with markup on.
+CONSOLE_RAG_DEFAULTS_COPY = (
+    "Defaults apply only to chats created after you save. "
+    "Existing conversations keep their own local policy."
+)
+#: Review r1 R1-1: the Library's keyword query needs every word of the message
+#: (its prefix rescue drops only small function words; review r2 V2-F3: never
+#: a contraction such as "what's").
+CONSOLE_AUTOMATIC_KEYWORD_COPY = (
+    "The optional search extras aren't installed, so Automatic retrieval uses "
+    "keyword search: it finds passages that contain every word of the message "
+    '(small words like "the" are skipped, but contractions like "what\'s" are '
+    "not), not ones that only mean the same thing."
+)
+
+
+def console_rag_defaults_copy(extras_installed: bool | None = None) -> str:
+    """The New Console conversations card's first line.
+
+    Args:
+        extras_installed: Whether the ``embeddings_rag`` extras are installed;
+            None probes them (``find_spec`` only, no imports).
+
+    Returns:
+        The defaults sentence, plus what Automatic retrieval does without the
+        extras when they are missing.
+    """
+    if extras_installed is None:
+        from tldw_chatbook.Utils.optional_deps import embeddings_rag_deps_installed
+
+        extras_installed = embeddings_rag_deps_installed()
+    if extras_installed:
+        return CONSOLE_RAG_DEFAULTS_COPY
+    return f"{CONSOLE_RAG_DEFAULTS_COPY} {CONSOLE_AUTOMATIC_KEYWORD_COPY}"
+
+
 #: Visible copy for the provider-mode selector. Rendered below the control as
 #: plain text so Direct/RAG cannot be mistaken for either policy axis.
 CONSOLE_DIRECT_LIBRARY_TOOLS_COPY = (

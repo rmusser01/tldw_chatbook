@@ -4480,3 +4480,5 @@ Tests/UI/test_provider_setup_credential_only.py::test_a_fenced_credential_only_s
 Tests/UI/test_provider_setup_credential_only.py::test_a_precondition_binds_only_to_a_credential_only_mutation
 Tests/UI/test_provider_setup_credential_only.py::test_the_projected_precondition_is_the_config_the_write_produces
 Tests/UI/test_first_run_model_skip_summary.py::test_a_resumed_sign_in_skip_reads_saved_while_its_status_is_pending
+# TASK-34100.35 review r1 (R1-5): the Settings RAG card names keyword search without the RAG extras.
+Tests/UI/test_settings_rag_keyword_fallback_copy.py

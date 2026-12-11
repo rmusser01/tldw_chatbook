@@ -3102,6 +3102,7 @@ class _DispatchRetryContext:
     provider_messages: list[dict[str, Any]]
     turn_context: ConsoleTurnExecutionContext
     library_sent: int | None = None  # what the Retry's search sent (TASK-33621.83)
+    library_search_kind: str | None = None  # "keyword": no RAG extras (TASK-34100.35)
 
 
 class _DispatchRecoveryRefusal(RuntimeError):
@@ -13847,7 +13848,7 @@ class ConsoleChatController:
         )
         from .console_library_preparation import retry_searches_library
 
-        library_sent = None
+        library_sent = library_kind = None
         if (
             authority.policy.auto_retrieve is ConsoleAutoRetrieve.AUTOMATIC
             and await retry_searches_library(self, session_id, recovery)
@@ -13864,6 +13865,7 @@ class ConsoleChatController:
             # TASK-33621.20: shown ("Searching Library…") and stoppable, too.
             from tldw_chatbook.Chat.console_library_search import (
                 automatic_search_outcome,
+                outcome_search_kind,
             )
 
             result, error_code = await automatic_search_outcome(
@@ -13873,7 +13875,7 @@ class ConsoleChatController:
                 reason = library_pause_copy(error_code or "library_retrieval_failed")
                 raise _DispatchRecoveryRefusal(f"{reason}; the retry was not sent.")
             rows = tuple(result.results or ())
-            library_sent = 0
+            library_sent, library_kind = 0, outcome_search_kind(result)
             if rows:
                 bundle = build_library_rag_evidence_bundle(
                     rows,
@@ -13891,6 +13893,7 @@ class ConsoleChatController:
             provider_messages=provider_messages,
             turn_context=turn_context,
             library_sent=library_sent,
+            library_search_kind=library_kind,
         )
 
     @staticmethod
@@ -14062,6 +14065,7 @@ class ConsoleChatController:
             record = RetryLibraryRecord.for_retry(
                 self, session_id, checkpoint, retry_attempt_id, turn_context,
                 getattr(context, "library_sent", None),
+                getattr(context, "library_search_kind", None),
             )
             dispatch: dict[str, Any] = {}
             if record is not None:  # recorded as its request goes out

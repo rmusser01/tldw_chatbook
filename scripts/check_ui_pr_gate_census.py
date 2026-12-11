@@ -1602,6 +1602,8 @@ MINIMUM_FILES = 3148
 # node id at the tail. Re-counted after rebasing onto dev ad87944714 (g04 merged); the
 # floor is the measured entry count.
 MINIMUM_FILES = 3186
+# TASK-34100.35 review r1: register the Settings RAG card's keyword-search copy render.
+MINIMUM_FILES = 3187
 
 
 def read_census(path: Path) -> list[str]:

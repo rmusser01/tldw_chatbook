@@ -45,6 +45,7 @@ async def run_bounded_library_search(
     *,
     search_budget: float,
     initialization_budget: float = LIBRARY_INITIALIZATION_TIMEOUT_SECONDS,
+    keyword_fallback: bool = False,
 ) -> Any:
     """Start the Library service if needed, then run one budgeted search.
 
@@ -54,6 +55,11 @@ async def run_bounded_library_search(
             top_k, include_citations, scope).
         search_budget: Seconds the search itself may take.
         initialization_budget: Seconds the service's first-use build may take.
+        keyword_fallback: TASK-34100.35: ask the service to search by keyword
+            when the RAG extras are missing, instead of reporting it cannot
+            search. Passed to ``prewarm`` and ``search`` only when the service
+            declares ``accepts_keyword_fallback``; other backends and test
+            doubles keep their exact call shape.
 
     Returns:
         The service's raw search result, for the caller to normalise.
@@ -68,10 +74,12 @@ async def run_bounded_library_search(
     search = getattr(service, "search", None)
     if not callable(search):
         raise LibrarySearchUnavailable("library service unavailable")
+    accepts = getattr(service, "accepts_keyword_fallback", False) is True
+    options = {"keyword_fallback": True} if keyword_fallback and accepts else {}
     prewarm = getattr(service, "prewarm", None)
     if callable(prewarm):
         async with asyncio.timeout(initialization_budget):
-            built = prewarm()
+            built = prewarm(**options)
             if inspect.isawaitable(built):
                 built = await built
         # Only an explicit False means "did not build"; a hook that returns
@@ -84,6 +92,7 @@ async def run_bounded_library_search(
     }
     if request.scope is not None:
         kwargs["scope"] = request.scope
+    kwargs.update(options)
     async with asyncio.timeout(search_budget):
         raw = search(request.query, request.source_types, request.mode, **kwargs)
         if inspect.isawaitable(raw):
@@ -94,6 +103,28 @@ async def run_bounded_library_search(
 #: The run chip's copy while an automatic Library search (or the Library's
 #: first-use build ahead of it) runs; defined with the run state models.
 LIBRARY_SEARCHING_COPY = CONSOLE_LIBRARY_SEARCHING_COPY
+
+
+def outcome_search_kind(outcome: Any) -> str | None:
+    """The search kind a turn's record keeps for this outcome (TASK-34100.35).
+
+    Args:
+        outcome: The normalised ``LibraryRagSearchOutcome`` of an automatic
+            search.
+
+    Returns:
+        ``"keyword"`` when the service fell back to keyword search because
+        the RAG extras are missing, else None (the record then keeps its
+        exact v1 bytes).
+    """
+    from tldw_chatbook.Library.library_rag_state import (
+        LIBRARY_RAG_KEYWORD_FALLBACK_KEY,
+    )
+
+    diagnostics = getattr(outcome, "diagnostics", None) or {}
+    if diagnostics.get(LIBRARY_RAG_KEYWORD_FALLBACK_KEY) is True:
+        return "keyword"
+    return None
 
 
 async def automatic_search_outcome(
@@ -134,6 +165,8 @@ async def automatic_search_outcome(
             request,
             search_budget=controller._library_preparation_timeout,
             initialization_budget=controller._library_initialization_timeout,
+            # TASK-34100.35: without the RAG extras, search by keyword.
+            keyword_fallback=True,
         )
     )
     searches: dict[str, asyncio.Task] = controller._library_search_tasks

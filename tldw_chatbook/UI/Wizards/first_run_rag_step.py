@@ -11,6 +11,10 @@ one setting that changes what happens when you chat -- whether new Console
 conversations search the Library on every send -- and shows the embedding
 model RAG actually resolves, read-only. The facts and copy live in
 ``first_run_rag_state``.
+
+TASK-34100.35: without the RAG extras, Console's automatic search falls back
+to keyword search, so the automatic choice is offered as usual (it used to be
+disabled and read "unavailable"), with a line under it naming keyword mode.
 """
 
 from __future__ import annotations
@@ -88,25 +92,17 @@ class RagStep(SetupStep):
                     value=not self.auto_retrieve,
                     id="setup-rag-auto-retrieve-on-request",
                 )
-                # AC#5 (owner ruling 2026-10-20): without the extras every
-                # automatic search is blocked and each send pauses, so the
-                # choice reads unavailable and cannot be picked. A saved
-                # "automatic" stays pressed (that is the setting today);
-                # "only when I ask" still turns it off.
+                # TASK-34100.35: offered with or without the extras; without
+                # them automatic search runs by keyword (the line below).
                 yield SetupRadioButton(
-                    rag_state.SEARCH_AUTOMATIC_LABEL
-                    if deps
-                    else rag_state.SEARCH_AUTOMATIC_UNAVAILABLE_LABEL,
+                    rag_state.SEARCH_AUTOMATIC_LABEL,
                     value=self.auto_retrieve,
                     id="setup-rag-auto-retrieve-automatic",
-                    disabled=not deps,
                 )
             if not deps:
                 yield Static(
-                    rag_state.search_unavailable_copy(
-                        saved_automatic=self._current_auto_retrieve
-                    ),
-                    id="setup-rag-unavailable",
+                    rag_state.SEARCH_KEYWORD_MODE_COPY,
+                    id="setup-rag-keyword-mode",
                     classes="setup-step-note",
                     markup=False,
                 )
@@ -127,7 +123,8 @@ class RagStep(SetupStep):
             download.display = False
             yield download
             if not deps:
-                # The secondary line: the package to add, with a copy action.
+                # The secondary line: the package that adds meaning search,
+                # with a copy action (the upgrade path, not a precondition).
                 with Horizontal(
                     id="setup-rag-extras-row", classes="setup-rag-extras-row"
                 ):
@@ -178,7 +175,11 @@ class RagStep(SetupStep):
             privacy = self.query_one("#setup-rag-privacy", Static)
         except NoMatches:
             return
-        line.update(rag_state.embedding_model_line(facts))
+        line.update(
+            rag_state.embedding_model_line(
+                facts, extras_installed=self._extras_installed
+            )
+        )
         if facts is not None and facts.cloud:
             privacy.update(rag_state.cloud_privacy_copy())
             privacy.display = True
@@ -192,7 +193,7 @@ class RagStep(SetupStep):
 
     def _show_download_note(self) -> None:
         """Under "automatically": what the first automatic search can fetch
-        (nothing without the extras: no search runs)."""
+        (nothing without the extras: keyword search needs no model)."""
         try:
             note = self.query_one("#setup-rag-download", Static)
         except NoMatches:
@@ -243,9 +244,6 @@ class RagStep(SetupStep):
             return False, "Saving the search setting failed."
         self.auto_retrieve = chosen
         self._current_auto_retrieve = chosen
-        # Review R8: Back shows this step again without a rebuild.
-        for line in self.query("#setup-rag-unavailable").results(Static):
-            line.update(rag_state.search_unavailable_copy(saved_automatic=chosen))
         return True, ""
 
     def get_step_data(self) -> Dict[str, Any]:

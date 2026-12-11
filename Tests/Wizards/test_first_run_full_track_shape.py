@@ -244,14 +244,14 @@ async def test_a_resumed_draft_puts_search_and_appearance_choices_back(
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_a_resumed_automatic_search_is_not_restored_without_the_extras(
+async def test_a_resumed_automatic_search_is_restored_without_the_extras(
     monkeypatch,
 ) -> None:
-    """Pre-merge review (2026-11-12): a draft saved with "automatically"
-    resumed by pressing the disabled "automatic — unavailable" radio once the
-    RAG extras were gone, and Next then wrote the flag the step says cannot
-    run. The draft's choice is restored only when it can be chosen; otherwise
-    the step shows what is saved and Next writes nothing."""
+    """TASK-34100.35 rewrites the 2026-11-12 pre-merge pin. That pin kept a
+    resumed "automatically" from pressing the disabled "automatic —
+    unavailable" radio once the RAG extras were gone. Without the extras
+    automatic search now runs by keyword, so the radio is no longer disabled:
+    the draft's choice is restored, and Next writes it."""
     from unittest.mock import AsyncMock
 
     from textual.widgets import RadioSet
@@ -281,11 +281,15 @@ async def test_a_resumed_automatic_search_is_not_restored_without_the_extras(
         choice = rag.query_one("#setup-rag-auto-retrieve", RadioSet)
         pressed = choice.pressed_button
         automatic = rag.query_one("#setup-rag-auto-retrieve-automatic")
+        keyword_lines = len(rag.query("#setup-rag-keyword-mode"))
         container.commit_config = AsyncMock(return_value=True)
         ok, _ = await rag.commit()
         data = rag.get_step_data()
-    assert automatic.disabled
-    assert pressed is not None and pressed.id == "setup-rag-auto-retrieve-on-request"
+    assert not automatic.disabled
+    assert keyword_lines == 1  # the step shows the extras-less install
+    assert pressed is not None and pressed.id == "setup-rag-auto-retrieve-automatic"
     assert ok
-    container.commit_config.assert_not_awaited()
-    assert data == {"auto_retrieve": False}
+    container.commit_config.assert_awaited_once_with(
+        {"chat_defaults": {"rag_auto_retrieve_on_send": True}}
+    )
+    assert data == {"auto_retrieve": True}
