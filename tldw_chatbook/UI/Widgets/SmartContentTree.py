@@ -17,6 +17,7 @@ from typing import Dict, List, Set, Optional, Callable, Any
 from dataclasses import dataclass
 from enum import Enum
 
+from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal
 from textual.widgets import Tree, Input, Checkbox, Button, Static
@@ -118,7 +119,8 @@ class SmartContentTree(Container):
         self._last_render_had_search: bool = False
         self.all_nodes: List[TreeNode] = []
         self.content_nodes: Dict[tuple[ContentType, str], TreeNode] = {}
-        self.original_labels: Dict[TreeNode, str] = {}  # Store original labels
+        # Original (unselected) label per row, as literal Text (TASK-34781).
+        self.original_labels: Dict[TreeNode, Text] = {}
 
         # Debounce timer handle for search-as-you-type filter passes (B18).
         self._search_debounce_timer = None
@@ -356,9 +358,11 @@ class SmartContentTree(Container):
                     item.search_text or ""
                 ):
                     continue
-                label = item.title
+                # Tree parses a str label as Rich markup; user titles are data,
+                # so build literal Text (TASK-34781: "[/b]" raised MarkupError).
+                label = Text(item.title)
                 if item.subtitle:
-                    label += f" ({item.subtitle})"
+                    label.append(f" ({item.subtitle})")
 
                 node = parent_node.add(label)
                 node.data = item
@@ -398,10 +402,12 @@ class SmartContentTree(Container):
 
     def _mark_node_selected(self, node: TreeNode, selected: bool) -> None:
         """Mark a node as selected or unselected."""
-        original_label = self.original_labels.get(node, node.label.plain)
+        original_label = self.original_labels.get(node)
+        if original_label is None:
+            original_label = Text(node.label.plain)
 
         if selected:
-            node.set_label(f"✓ {original_label}")
+            node.set_label(Text.assemble("✓ ", original_label))
             # TreeNode doesn't have add_class, just update the label
         else:
             node.set_label(original_label)
