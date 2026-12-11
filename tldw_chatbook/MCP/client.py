@@ -29,7 +29,7 @@ from tldw_chatbook.Backup_Recovery.runtime_producer_lifetime import (
 )
 from tldw_chatbook.Utils.timestamps import utc_now_iso
 
-from .activation import client_guard, guarded, tool_client_guard, tool_guarded, tool_worker_isolation
+from .activation import client_guard, guarded, retain_admission, tool_client_guard, tool_guarded, tool_worker_isolation
 from .local_store import TransportProfile
 
 from .tool_results import (
@@ -674,6 +674,7 @@ class _StdioJSONRPCConnection:
             progress_tokens[request_id] = token
 
         sent = False
+        retained = False
         observation = _dispatch if _dispatch is not None else MCPDispatchObservation()
         timeout = self.request_timeout_seconds if timeout_seconds is None else timeout_seconds
         try:
@@ -716,6 +717,7 @@ class _StdioJSONRPCConnection:
                 # TASK-38582: a deadline with a provably live transport fails
                 # only THIS request; teardown is reserved for transport
                 # uncertainty (reader dead, write errors).
+                retained = self._retain_until_settled(future)
                 raise TimeoutError(
                     f"Timed out waiting for MCP response to '{method}'"
                 ) from exc
@@ -733,12 +735,44 @@ class _StdioJSONRPCConnection:
                 await self._settle_failed_request()
             raise
         finally:
-            self._pending_requests.pop(request_id, None)
+            if not retained:
+                self._pending_requests.pop(request_id, None)
+                if not future.done():
+                    future.cancel()
             completed_token = progress_tokens.pop(request_id, None)
             if completed_token is not None:
                 self._progress_observers.pop(completed_token, None)
-            if not future.done():
-                future.cancel()
+
+    def _retain_until_settled(self, future) -> bool:
+        """Keep a timed-out request admitted until the server settles it.
+
+        TASK-43105: after a TASK-38582 deadline the server may still be
+        running the request, so a recovery maintenance must not start yet.
+        The request stays pending; its late reply releases the hold, or the
+        connection's end once the child has actually exited. A deadline never
+        stops the server.
+        """
+        lease = retain_admission()
+        if lease is None:
+            return False
+
+        async def hold() -> None:
+            try:
+                await asyncio.wait((future,))
+                if self._reader_unavailable:
+                    # Like the app's own maintenance, wait for actual exit,
+                    # however long; no caller waits on this.
+                    await self.process.wait()
+            finally:
+                lease.close()
+
+        holds = getattr(self, "_retained_requests", None)
+        if holds is None:
+            holds = self._retained_requests = set()
+        task = asyncio.create_task(hold())
+        holds.add(task)
+        task.add_done_callback(holds.discard)
+        return True
 
     def _deadline_transport_healthy(self) -> bool:
         """Prove the transport is alive before keeping it after a deadline.

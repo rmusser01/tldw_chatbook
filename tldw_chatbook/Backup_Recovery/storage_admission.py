@@ -2110,6 +2110,25 @@ def acquire_storage(
         attempt.close()
 
 
+def retain_storage(lease: StorageLease) -> StorageLease | None:
+    """Count one more owner of the native hold a live lease already has.
+
+    TASK-43105: accepted work can outlive the scope that admitted it (an MCP
+    request whose deadline passed while its server still runs it). It keeps
+    that same hold and makes no new admission decision, so a restore that is
+    already waiting cannot refuse it. None when the lease holds nothing native.
+    """
+    with _lock:
+        key = lease._key
+        hold = _holds.get(key) if key is not None else None
+        if lease not in _live_leases or not _hold_serving(hold) or key[0] != os.getpid():
+            return None
+        hold.count += 1
+        token = StorageLease(key)
+        token._execution_selection = lease._execution_selection
+    return token
+
+
 # The installed raw-member batch uses only this registered original; a
 # replaced module binding keeps the per-member route (ADR-356 rule 4: decided
 # from the current binding, never from code or defaults).

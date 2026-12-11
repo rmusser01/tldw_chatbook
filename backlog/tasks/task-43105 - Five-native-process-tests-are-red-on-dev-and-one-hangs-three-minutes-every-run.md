@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-29 12:35'
-updated_date: '2026-12-03 21:55'
+updated_date: '2026-12-11 12:21'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -47,6 +47,13 @@ The six red nodes of `Tests/Chat/test_workflow_phase_wave_native.py` seen in the
 4. `[timeout]`: stop and report if the product, not the test, is wrong and the fix is a design choice.
 5. Lanes: no PR lane runs either file. List both under "Lane entries needed".
 6. Covering runs head against base, failing ids compared: both files plus `test_runtime_producer_settlement.py`, which reuses `_TRANSPORT`.
+
+**Round 2 (2026-12-11, `[timeout]` after #3951 and #3920 merged; dev 2bb0e6277d).**
+
+7. Re-measure `[timeout]` alone and both files on dev. Name the cause of any node red since round 1 (failing commit by a written loop, no `git bisect run`).
+8. Fix a red that the test causes in the test. Then make `[timeout]` assert the ruled contract: `mcp_tool_timeout`, server and session kept, admission held while the call runs, released after the late reply. Show it red on the unchanged product.
+9. Product fix in `_StdioJSONRPCConnection.request`, where every TASK-38582 deadline is produced. Keep the timed-out call's native hold (one more token on the hold the call already has, no new admission decision) until its late reply arrives or the connection ends and the child exits. Never stop the server.
+10. Negative control (fix reverted, node red). Covering runs head against base at 2bb0e6277d: both files, `test_runtime_producer_settlement.py`, and every test file that imports or patches the changed modules. Then Tests/Architecture serially, preflight, `ruff --select F` and `ruff_gate.py`. AC #4 (lanes) stays with the coordinator.
 
 ## Implementation Notes
 
@@ -92,3 +99,52 @@ No node waited for its bound at head; the slowest call in these files was 31 s.
 - Four `Tests/Backup_Recovery/test_mcp_recovery_review.py` nodes are red on dev, with identical ids at the base and head of this batch (covering runs above): `test_actual_rebackup_retains_fresh_and_historical_mcp_files`, `test_actual_unbound_fresh_root_never_selects_foreign_context`, `test_actual_next_restore_reviews_edited_fresh_definitions_and_retains_history` and `test_actual_captured_retained_mcp_destination_rejects_foreign_mapping`. Each fails on its child script's nonzero exit (`_run`'s `assert returncode == 0`).
 
 **Files.** `Tests/Backup_Recovery/test_activation_mcp.py`, `Tests/integration/test_console_terminal_lifetime.py`, `backlog/docs/lessons-testing-evidence.md` (the startup-lease trap).
+
+### Round 2 (2026-12-11): `[timeout]` fixed in the product; two regressions from #3920 fixed in the test
+
+**Re-measured on dev 2bb0e6277d** (#3951 closed, #3920 merged). `[timeout]` alone still fails: `AssertionError: {'error': 'mcp_tool_timeout'}` (its old pre-TASK-38582 assertion). Both files, `-n 4`: 17 failed, 29 passed in 48.6 s. 16 of the 17 are `test_activation_mcp.py` nodes; on 12-03 only `[timeout]` was red there.
+
+**New red 1 (test): the startup lease came back.** 14 nodes, `[cancel]` among them, failed on an `authority.maintenance(...)` that timed out. A probe of the `[success]` script found one live `StorageLease` in `storage_admission._startups`, and `tldw_chatbook.RAG_Search` newly imported during the run. An import hook traced the import: `_StdioJSONRPCConnection._send_message` → `MCP/tool_dispatch.require_tool_dispatch` → `Agents.mcp_tool_provider` → `tool_catalog` → `library_rag_tool_provider` → `library_local_rag_search_service` → `RAG_Search`, whose import-time `admit_startup()` re-enrolled the process. `request` passes a dispatch observation for every method, so this runs on `initialize` too. The import came from 3a6f692a46 (#3920). In the base worktree, `[success]`, `[nested]`, `[cancel]` and `[worker_timeout]` pass at the merge's first parent 417290fe5b; `[success]`, `[nested]` and `[cancel]` fail at the merge 1188295bde with the maintenance timeout, and `[worker_timeout]` fails there too (red 2). Round 1's lifecycle-only import-then-close did not cover these routes.
+
+**New red 2 (test): `[worker_timeout]`** (`RuntimeError: Timed out after 0s`, at `entered.wait`). Deterministic since the same merge (passes at 417290fe5b, fails at 1188295bde). A probe measured 0.315 s from the hub call to the tool body, importing 108 `tldw_chatbook` modules on the first dispatch check, against the node's 0.2 s budget. In the app these modules are already loaded at boot.
+
+**Fix for both (test only).** A shared `_ADMISSION_SETUP` imports `tldw_chatbook.Agents.mcp_tool_provider` and then closes the startup lease again; `_RETENTION` and `_TRANSPORT` use it. The lifecycle route's own import-then-close is removed as redundant. Result on the unchanged product: 1 failed (`[timeout]`), 44 passed in 28 s. `test_runtime_producer_settlement.py` builds its MCP scripts from `_TRANSPORT`. There, `test_local_upper_route_records_native_result_before_child_pause` had its own `import tldw_chatbook.RAG_Search` before its lease close. It asserted that close appears once, so with the shared setup `[approved]` failed (`assert 2 == 1`). That per-test insertion is removed because the shared setup now covers it. The file passes: 19 passed. At base, two of its nodes, `test_idle_established_mcp_child_exits_before_maintenance` and `test_ordinary_idle_mcp_resume_requires_explicit_connect`, fail on the same `AdmissionTimeout` in their maintenance; at head both pass.
+
+**`[timeout]`: cause (product).** Unchanged from round 1. After a TASK-38582 deadline on a healthy transport, `_StdioJSONRPCConnection.request` raises `TimeoutError` at once. The call's guard exits and releases its recovery admission, while the server is still running the accepted call. A recovery maintenance from another process (a restore) can then start mid-call. The app's own runtime maintenance is not affected: it tears connected sessions down first.
+
+**Fix (product), as ruled.**
+- `Backup_Recovery/storage_admission.py`: new `retain_storage(lease)` adds one more owner token to the native hold a live lease already has. All of a process's leases share one refcounted hold per (pid, root). It makes no new admission decision. A fresh admission would not be safe: once a restore has called `register_pending`, `startup_permission` refuses new acquisitions, which is exactly when the hold matters.
+- `MCP/activation.py`: new `retain_admission()` finds the current execution's leases (in the task or in its tool worker's context) and retains one.
+- `MCP/client.py`: the deadline branch of `_StdioJSONRPCConnection.request`, which every TASK-38582 deadline goes through, calls the new `_retain_until_settled(future)`. That leaves the request pending (no pop, no cancel), so the late reply still resolves it. A task held on the connection keeps the token until the reply arrives. If the connection ends instead (`_reader_unavailable`), it waits for the child's actual exit, as the app's own maintenance does, then closes the token. A deadline never stops the server. The token is not a `producer_call` operation, so the app's runtime maintenance drains calls, tears the session down, and so frees it before its local pause drain.
+
+**Test, red first.** `[timeout]` now asserts the ruled contract: `mcp_tool_timeout`; the server and session are kept; `assert_held()` (maintenance refused) while the call runs; after `release`, maintenance enters within its bounded poll (about 6 s), `finished` exists, and the session is still the same. The new `[timeout_closed]` pins the connection-end condition. Its stub ignores SIGTERM, and `_TERMINATE_TIMEOUT_SECONDS=.4`. After the deadline, `disconnect_from_server` fails the request; admission is still held while the child is alive after `terminate`, and released once the child has exited. `[cancel]` is unchanged.
+- RED (unchanged product): `run.sh ... pytest -p no:xdist "...::test_mcp_established_request_settles_before_admission_release"` gave 2 failed, 1 passed. `[timeout]` and `[timeout_closed]` both failed at script line 149, the first `assert_held()` after the deadline: `AssertionError: transport lost native admission`.
+- GREEN: 3 passed in 9.5 s (`[timeout]` 2.9 s, `[cancel]` 2.8 s, `[timeout_closed]` 3.3 s).
+- Negative control 1 (the three product files restored from HEAD): same 2 failed, same line and message. Fix restored: green.
+- Negative control 2 (only the wait for exit removed): `[timeout_closed]` failed at line 163, the `assert_held()` after `terminate`; `[timeout]` passed.
+- Negative control 3 (a hold that never releases, reachable from the connection): both deadline routes failed at line 169, `admission outlived the timed-out call`. A first attempt that awaited an unreferenced future passed: GC collected the pending holder task and its `finally` released the token. So the holder is also kept in a set on the connection, `_retained_requests`.
+
+**Covering runs.** Set A is 99 files: both AC#2 files, `test_runtime_producer_settlement.py`, every `Tests/MCP/test_*.py`, every test file that imports or patches `MCP.client` or `MCP.activation`, and the source scanners. Each run used `-n 4`, head against base 2bb0e6277d in a separate worktree.
+- Base: 108 failed, 2445 passed. Head run 1: 82 failed, 2472 passed. Head run 2, after the settlement test fix: 88 failed, 2466 passed. Neither head run has a failure in `test_activation_mcp.py`; run 2 has none in `test_runtime_producer_settlement.py`.
+- 61 ids in 15 files fail at base and in head run 1; 53 of them also fail in head run 2. The 8 that do not are all `test_streamable_http.py` nodes, which depend on test order (see below). Of the 61, six are in `test_mcp_recovery_review.py` (see below), and one is the terminal test.
+- Head run 1 had 23 ids that failed only at head. Rerun alone at head, 20 passed. Of the other 3, `[approved]` was caused by my test change and is fixed above. The other two (`test_rag_search_tool.py::...::test_semantic_mode_rows_keep_real_score`, `test_server_media_db_path.py::test_media_db_path_is_not_the_old_cwd_relative_literal`) also fail at base when run alone.
+- 17 ids failed in both head runs but not at base: 14 in `test_streamable_http.py` and 3 in `test_owned_mcp_tools.py`. All are HTTP transport tests; this change touches only the stdio deadline branch. A serial run of 8 files in a fixed order, the stdio deadline files first and then these two, gave 81 failed. With the three product files restored to base, the same command gave the same 81 ids. The two HTTP files alone at head: 129 passed. At base, `Tests/MCP/test_stdio_request_timeout.py` run before `test_server_request_and_batch_rules_are_profile_specific` in one process makes all 3 of its nodes fail. So these failures depend on test order, and the order dependency was already there at base; that order-dependent pollution is not addressed here.
+
+**Tests/Architecture** (serial, `-p no:xdist --timeout=2400`): head and base each 1609 passed, 5 skipped, so no failure is head-only.
+
+**Static checks.** `ruff check --select F` on the five touched `.py` files: all passed. `Tests/lint/ruff_gate.py`: rc 0, every rule at or below its baseline. The extended gate rules on `client.py` report only `B018` at line 214, which base reports too. Preflight: all derived-artifact checks passed.
+
+**AC#2, still open.** Every node of `test_activation_mcp.py` passes at head. `Tests/integration/test_console_terminal_lifetime.py::test_posix_mounted_real_terminal_focus_input_and_navigation` still fails on this machine, at base and at head: the shell shows the developer's oh-my-zsh update prompt. The cause is in the product, not in a zsh setting. `Terminal/launch.py::_read_account_values` sets `HOME` from `pwd.getpwuid(os.getuid()).pw_dir`, the real account home rather than `$HOME`. `build_terminal_environment` uses it, because the test injects no `account_reader`. `_shell_choice` then starts zsh with `-l -i`, so the login shell reads the real home's startup files. Fixing that needs a decision about the terminal's HOME, which is outside this task's ruling.
+
+**AC#4 (for the coordinator's lanes).** `[timeout]` is fixed, so it no longer needs to be deselected. The file has one new node, `[timeout_closed]` (about 3 s).
+
+**Found here, not fixed.**
+- `Tests/Backup_Recovery/test_mcp_recovery_review.py::test_actual_review_retains_accepted_native_lifetime[nested]` and `[worker_cancel]` fail at base and at head with `AdmissionTimeout`. The test builds its script from `_RETENTION` sliced from `import threading` onward, which skips `_ADMISSION_SETUP`. Its own setup closes the startup lease before the first dispatch check imports `RAG_Search`, so this is likely the same #3920 lease cause. That file belongs to TASK-45911.
+- `require_tool_dispatch` runs on every stdio request, `initialize` and `tools/list` included, not only `tools/call`, so a process's first MCP send imports the Agents catalog (about 100 modules, 0.3 s here).
+- A server that honours the client's `notifications/cancelled` may never reply. Its timed-out call then keeps the admission until the connection ends, which the ruling accepts. The HTTP transport has no late-reply path, so this change does not cover it.
+- If the event loop itself is torn down while a timed-out call is still held (for example, `asyncio.run` cancelling leftover tasks), the holder task is cancelled and releases the token at once. The app's quit path disconnects local MCP sessions first (`app_lifecycle._disconnect_local_mcp_client`), so there the holder waits for the child to exit.
+- `Tests/UI/test_console_archive_cancellation.py:50` still calls `ChatScreen._submit_console_native_draft_observed`; `grep -rn` finds no definition under `tldw_chatbook/` at 2bb0e6277d.
+
+**Docs.** `Docs/Architecture/mcp-hub.md`, failure-behaviors table: the tool-timeout row now states the hold. `backlog/docs/lessons-testing-evidence.md`: the startup-lease entry records this recurrence.
+
+**Files (round 2).** `tldw_chatbook/MCP/client.py`, `tldw_chatbook/MCP/activation.py`, `tldw_chatbook/Backup_Recovery/storage_admission.py`, `Tests/Backup_Recovery/test_activation_mcp.py`, `Tests/Backup_Recovery/test_runtime_producer_settlement.py`, `Docs/Architecture/mcp-hub.md`, `backlog/docs/lessons-testing-evidence.md`.

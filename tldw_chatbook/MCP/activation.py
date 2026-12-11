@@ -193,6 +193,27 @@ def tool_worker_active() -> bool:
     )
 
 
+def retain_admission():
+    """Another owner of this execution's native hold, for work that outlives it.
+
+    TASK-43105: the scope ends when its call returns; an MCP request whose
+    deadline passed is still running on its server. None when nothing native
+    is held.
+    """
+    from tldw_chatbook.Backup_Recovery.storage_admission import retain_storage
+
+    state = (
+        _tool_worker.get().context.get(_guard.context)
+        if tool_worker_active()
+        else _guard.context.get()
+    )
+    for lease in state.leases.values() if state is not None else ():
+        retained = retain_storage(lease)
+        if retained is not None:
+            return retained
+    return None
+
+
 def tool_worker_sources(guard: RecoveryAdmissionGuard) -> tuple | None:
     """Read the issuing task's source observations from its live native guard."""
     worker = _tool_worker.get()

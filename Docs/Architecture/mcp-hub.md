@@ -104,7 +104,7 @@ and profile authority fails closed. Dismissals remain policy-independent.
 | External server crash | Reader marked unavailable; session dropped; next execute reconnects on demand; discovery snapshot flips `is_connected=false` (stale badge, "N servers not connected") |
 | Permission resolver raise | `gate_error` verdict → pinned refusal copy + `denied-unresolved` audit |
 | Approval timeout/cancel | Fail closed per key; `unresolved_keys` recorded |
-| Tool execution timeout | Bounded refuse + execution-log row; best-effort future cancel |
+| Tool execution timeout | Bounded refuse + execution-log row; best-effort future cancel. A stdio wire deadline keeps the server and its session (TASK-38582) and holds the call's recovery admission until the late reply arrives or the connection ends and the child exits, so no backup or restore starts mid-call (TASK-43105) |
 | Governance denial | Recorded `status=blocked`, `error_category=governance_denied`, re-raised |
 
 ## Governing decisions

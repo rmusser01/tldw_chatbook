@@ -180,8 +180,25 @@ def test_mcp_actual_independent_sources(tmp_path, state):
     _run(tmp_path, "plane", state, script=_SCRIPT)
 
 
-_RETENTION = (
+# TASK-43105: since 3a6f692a46 (#3920) a process's first MCP dispatch check
+# imports Agents.mcp_tool_provider: about 100 modules, 0.3 s here, which spent
+# [worker_timeout]'s 0.2 s budget before its tool body started. They include
+# RAG_Search, whose import-time admit_startup() (ADR-126) enrolls this process
+# again after _APPROVED_SETUP closed its startup lease, so every closing
+# maintenance timed out. Import it first and close that lease too, so only each
+# call's own admission is observed.
+_ADMISSION_SETUP = (
     _APPROVED_SETUP
+    + r"""
+import tldw_chatbook.Agents.mcp_tool_provider
+startup=storage._startups.pop((os.getpid(),str(root)),None)
+if startup is not None: startup.close()
+"""
+)
+
+
+_RETENTION = (
+    _ADMISSION_SETUP
     + r"""
 import threading
 from tldw_chatbook.Backup_Recovery.admission import AdmissionTimeout
@@ -279,7 +296,7 @@ def test_mcp_native_accepted_lifetime(tmp_path, route):
 
 
 _TRANSPORT = (
-    _APPROVED_SETUP
+    _ADMISSION_SETUP
     + r'''
 # TASK-41030: _run stops this script by 180 s; a killed pytest cannot.
 import faulthandler; faulthandler.dump_traceback_later(240, exit=True)
@@ -327,13 +344,6 @@ client_module._StdioJSONRPCConnection._send_message=send
 if route=='timeout': client_module.CONNECT_TIMEOUT_SECONDS=.15
 async def run():
     if route=='lifecycle':
-        # TASK-43105: the hub path's first import of RAG_Search admits this
-        # process's startup again (ADR-126). Import it first and close that
-        # lease as the setup closed the first, so only the call's own
-        # admission is observed.
-        import tldw_chatbook.RAG_Search
-        startup=storage._startups.pop((os.getpid(),str(root)),None)
-        if startup is not None: startup.close()
         local_store.save_profile(LocalExternalMCPProfile(profile_id='real',command=sys.executable,args=('-u','-c',server,'ok')))
         await plane.connect_local_profile('real')
         result=await client.call_tool('real','sentinel',{})
@@ -381,7 +391,12 @@ _REQUEST_SETTLEMENT = _REQUEST_SETTLEMENT.replace(
 ) + r'''
 async def run():
     entered=base/'entered'; release=base/'release'; finished=base/'finished'
-    assert await client.connect_to_server('real',sys.executable,['-u','-c',server,'ok',str(entered),str(release),str(finished)])
+    stub=server
+    if route=='timeout_closed':
+        # The stub outlives the stop request, as a busy server can.
+        stub=server.replace('import json, sys, time', 'import json, sys, time, signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)')
+        client_module._TERMINATE_TIMEOUT_SECONDS=.4
+    assert await client.connect_to_server('real',sys.executable,['-u','-c',stub,'ok',str(entered),str(release),str(finished)])
     session=client.sessions['real']
     process=session.process
     session.request_timeout_seconds=.1
@@ -394,15 +409,47 @@ async def run():
         if route=='cancel': waiter.cancel()
         try: result=await waiter
         except asyncio.CancelledError: assert route=='cancel'
-        else: assert result['error']=='mcp_transport_unavailable',result
-        # Removing a request future is not completion of the child operation.
-        assert process.returncode is not None, 'accepted tool still runs after waiter release'
+        else: assert result['error']=='mcp_tool_timeout',result
         assert not finished.exists()
-        with authority.maintenance(tuple(witness['namespaces']),.2):
+        if route=='cancel':
+            # Removing a request future is not completion of the child operation.
+            assert process.returncode is not None, 'accepted tool still runs after waiter release'
+            with authority.maintenance(tuple(witness['namespaces']),.2):
+                release.write_text('go')
+                await asyncio.sleep(.05)
+                assert not finished.exists()
+            assert 'real' not in client.sessions
+            return
+        # TASK-38582: a wire deadline keeps the server and its session. The call
+        # it accepted still runs there, so its admission holds until the late
+        # reply arrives or the connection ends (TASK-43105).
+        assert process.returncode is None and client.sessions['real'] is session
+        assert_held()
+        if route=='timeout':
             release.write_text('go')
+        else:
+            stopping=asyncio.Event()
+            original_terminate=process.terminate
+            def terminate():
+                stopping.set(); original_terminate()
+            process.terminate=terminate
+            closing=asyncio.create_task(client.disconnect_from_server('real'))
+            await asyncio.wait_for(stopping.wait(),5)
             await asyncio.sleep(.05)
-            assert not finished.exists()
-        assert 'real' not in client.sessions
+            # The request has failed with the connection; its child has not exited.
+            assert process.returncode is None
+            assert_held()
+            assert await closing
+        for _ in range(300):
+            try:
+                with authority.maintenance(tuple(witness['namespaces']),.01): break
+            except AdmissionTimeout: await asyncio.sleep(.01)
+        else: raise AssertionError('admission outlived the timed-out call')
+        if route=='timeout':
+            assert finished.exists() and process.returncode is None
+            assert client.sessions['real'] is session
+        else:
+            assert process.returncode is not None and not finished.exists()
     finally:
         release.write_text('go')
         await client.disconnect_all()
@@ -412,7 +459,7 @@ print('retired and reopened')
 '''
 
 
-@pytest.mark.parametrize('route', ['timeout', 'cancel'])
+@pytest.mark.parametrize('route', ['timeout', 'cancel', 'timeout_closed'])
 def test_mcp_established_request_settles_before_admission_release(tmp_path, route):
     _run(tmp_path, route, 'approved', script=_REQUEST_SETTLEMENT)
 
