@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 from textual.app import App
 from textual.widgets import Button, Input, Select, SelectionList, Static, TextArea
+from textual.widgets.select import InvalidSelectValueError
 
 from Tests.UI.pump_probe import until
 
@@ -60,13 +61,30 @@ def studio_service(*, supports_save=True):
     )
 
 
+async def choose_loaded_option(app, selector, value):
+    def select_when_loaded():
+        if not app.screen.query(selector):
+            return False
+        try:
+            app.screen.query_one(selector, Select).value = value
+        except InvalidSelectValueError:
+            return False
+        return True
+
+    assert await until(select_when_loaded, seconds=10.0), (
+        f"{selector} did not load option {value}"
+    )
+
+
 async def choose_versions(app, pilot):
-    await pilot.pause()
-    app.screen.query_one("#project", Select).value = 8
-    await pilot.pause()
-    app.screen.query_one("#candidate", Select).value = 35
-    await pilot.pause()
-    assert app.screen.query_one("#baseline", Select).value == 18
+    await choose_loaded_option(app, "#project", 8)
+    await choose_loaded_option(app, "#candidate", 35)
+    screen = app.screen
+    assert await until(
+        lambda: screen.query_one("#baseline", Select).value == 18
+        and not screen.query_one("#compare", Button).disabled,
+        seconds=10.0,
+    ), "The candidate's parent did not become the comparison baseline"
     app.screen.query_one("#variables", TextArea).text = '{"q":"original"}'
     app.screen.query_one("#provider", Input).value = "local"
     app.screen.query_one("#model", Input).value = "mock"
@@ -410,7 +428,8 @@ async def test_library_entry_keyboard_results_and_clear_project(width, monkeypat
             compare = app.screen.query_one("#compare", Button)
             compare.focus()
             await pilot.press("enter")
-            await pilot.pause()
+            await wait_for_text(app.screen, "#baseline-output", "Unassigned")
+            await wait_for_text(app.screen, "#candidate-output", "Sam")
             assert [body["prompt_id"] for body in executed] == [18, 35]
             reachable = set()
             for _ in range(7):
