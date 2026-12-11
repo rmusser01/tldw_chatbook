@@ -352,7 +352,8 @@ def configured_provider_keys(
     A provider counts when it has a credential (a key saved in config or one
     its env var resolves) or an endpoint the user changed. Every profile
     carries the shipped template's localhost endpoints, so an endpoint equal
-    to the template's proves nothing (``has_usable_chat_provider``'s rule).
+    to the template's proves nothing (the rule of ``has_usable_chat_provider``'s
+    any-provider question, the setup offer).
 
     Args:
         catalog: The provider catalog to check.
