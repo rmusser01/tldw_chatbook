@@ -22,6 +22,7 @@ from tldw_chatbook.TTS import kokoro_pytorch
 from tldw_chatbook.TTS.adapter_types import TTSOperationError
 from tldw_chatbook.TTS.audio_schemas import OpenAISpeechRequest
 from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
+from tldw_chatbook.TTS.kokoro_voice_mix import KOKORO_MIX_VOICES
 
 
 @pytest.fixture
@@ -696,7 +697,9 @@ async def test_backend_voice_language_is_consistent_for_all_generation_paths(
 
     backend.model_loaded = True
     backend.use_onnx = engine == "onnx"
-    backend.kokoro_instance = SimpleNamespace(create_stream=create_stream)
+    backend.kokoro_instance = SimpleNamespace(
+        create_stream=create_stream, voices=KOKORO_MIX_VOICES
+    )
     backend.kokoro_model_pt = object()
     backend._kokoro_pt_modules = {"generate": generate}
     monkeypatch.setattr(backend, "_download_voice_if_needed", AsyncMock())

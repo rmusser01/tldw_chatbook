@@ -1023,20 +1023,27 @@ class KokoroTTSBackend(LocalTTSBackend):
         return ResolvedKokoroVoice(terms[0].voice_id, tuple(terms))
 
     def _onnx_voice(self, resolved: ResolvedKokoroVoice) -> str | np.ndarray:
-        """The ONNX ``voice`` argument: a plain ID, or one blended float32 style."""
+        """The ONNX ``voice`` argument: a plain ID, or one blended float32 style.
+
+        Raises:
+            TTSOperationError: ``request_invalid`` if any voice is missing from the
+                installed voice file (``Kokoro.voices``).
+        """
+        runtime = self.kokoro_instance
+        for term in resolved.terms:
+            if term.voice_id not in runtime.voices:
+                raise _voice_error(
+                    f"Kokoro voice '{term.voice_id}' is not in the installed voice file"
+                )
         if not resolved.is_blend:
             return resolved.base_voice
-
-        def load_style(voice_id: str) -> np.ndarray:
-            try:
-                style = self.kokoro_instance.get_voice_style(voice_id)
-            except KeyError as exc:
-                raise _voice_error(
-                    f"Kokoro voice '{voice_id}' is not in the installed voice file"
-                ) from exc
-            return np.asarray(style, dtype=np.float32)
-
-        return np.asarray(blend_styles(resolved.terms, load_style), dtype=np.float32)
+        style = blend_styles(
+            resolved.terms,
+            lambda voice_id: np.asarray(
+                runtime.get_voice_style(voice_id), dtype=np.float32
+            ),
+        )
+        return np.asarray(style, dtype=np.float32)
 
     @staticmethod
     def _request_language(
