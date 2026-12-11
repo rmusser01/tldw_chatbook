@@ -185,13 +185,17 @@ async def refresh_reasoning_prefill_for_admission(
     from .console_preparation_reads import run_preparation_read
 
     try:
-        read, version = await run_preparation_read(
-            read_saved_pin,
-            creator=creator,
-            session_id=session_id,
-            reads=reads,
-            require_current=require_current,
-        )
+        if getattr(persistence.db, "is_memory_db", False) is True:
+            # In-memory SQLite is connection-local. Read on its owning thread.
+            read, version = persistence.read_reasoning_prefill(conversation_id)
+        else:
+            read, version = await run_preparation_read(
+                read_saved_pin,
+                creator=creator,
+                session_id=session_id,
+                reads=reads,
+                require_current=require_current,
+            )
     except PrefillUnavailableError:
         raise
     except Exception:  # noqa: BLE001 - provider admission fails closed
