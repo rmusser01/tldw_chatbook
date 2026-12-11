@@ -256,6 +256,27 @@ async def test_pytorch_unresolvable_voice_is_request_invalid_before_any_io(pytor
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("voice", ["af_bella:0.5,af_sky:0.5", "af_bella:1"])
+async def test_pytorch_old_voice_weight_text_is_request_invalid_before_any_io(
+    pytorch, monkeypatch, voice
+):
+    """The removed ``voice:weight,...`` grammar fails as on ONNX, before any I/O."""
+    model_download = AsyncMock()
+    monkeypatch.setattr(pytorch.backend, "_download_model_if_needed", model_download)
+    pytorch.backend.kokoro_model_pt = None  # so a model download would come next
+    with pytest.raises(TTSOperationError) as caught:
+        await speak(pytorch.backend, voice)
+    assert caught.value.code == "request_invalid"
+    assert caught.value.retryable is False
+    assert caught.value.operation_id == "kokoro_voice"
+    assert f"Kokoro voice '{voice}' is not a voice ID" in str(caught.value)
+    model_download.assert_not_awaited()
+    pytorch.download.assert_not_awaited()
+    assert pytorch.loaded == []
+    assert pytorch.used == []
+
+
+@pytest.mark.asyncio
 async def test_pytorch_mismatched_pack_shapes_fail_instead_of_broadcasting(pytorch):
     pytorch.packs["af_aoede"] = pytorch.torch.full((510, 256), 3.0)
     with pytest.raises(TTSOperationError) as caught:
