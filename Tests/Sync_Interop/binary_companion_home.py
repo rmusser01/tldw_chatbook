@@ -8,8 +8,8 @@ import secrets
 import socket
 
 
-def main():
-    import uvicorn
+def provision_notes_ledger(data: Path) -> None:
+    """Register an independent Notes deletion ledger for this disposable home."""
     from tldw_Server_API.app.core.DB_Management.Sync_DB import SyncDatabase
     from tldw_Server_API.app.core.DB_Management.notes_deletion_home import (
         NotesDeletionHome,
@@ -20,7 +20,6 @@ def main():
     )
     from tldw_Server_API.app.core.Sync.v2.store import SyncV2Store
 
-    data = Path.cwd()
     independent = data.parent / (data.name + "-ledger")
     independent.mkdir(mode=0o700)
     database = SyncDatabase(user_id="1")
@@ -52,6 +51,13 @@ def main():
         }
     )
     NotesDeletionHome(database).enroll("1", dataset)
+
+
+def main():
+    import uvicorn
+
+    data = Path.cwd()
+    provision_notes_ledger(data)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         sock.listen()

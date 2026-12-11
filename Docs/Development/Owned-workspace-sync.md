@@ -18,4 +18,14 @@ Older servers stored a selected flag on each source. On upgrade, a workspace wit
 
 The exchange supports up to 4,096 sources per workspace. If any target is missing, trashed, private to the device, or outside the enrolled Media library, that workspace's source list is held together. Resolve the target or unlink it in the originating workspace and sync again. **Review source changes…** compares independently edited lists. Source folders and annotations stay on the device. A workspace with a mixed Notes and Media retrieval scope needs that scope resolved before its direct source selection can travel.
 
-Quick Notes, conversation membership and studio artifacts have separate owners. Folder paths, SSH bindings, tools and sharing permissions are configured by the installation or server that grants them. [Workspace ownership decision](../../backlog/decisions/382-owned-workspace-sync.md)
+Conversation membership and studio artifacts have separate owners. Folder paths, SSH bindings, tools and sharing permissions are configured by the installation or server that grants them. [Workspace ownership decision](../../backlog/decisions/382-owned-workspace-sync.md)
+
+## Research Quick Notes
+
+Enable and sync **Database Notes** and **Owned workspaces** with the same personal home on each Chatbook. In the Default workspace, open **Settings → Overview → Research Quick Notes…** and enable it. Run Database Notes sync for text and Quick Notes sync for workspace links and tags. When first linking populated libraries, run both controls again so each can see the Notes imported by the other.
+
+Quick Notes require a home that can verify its independent Notes deletion ledger. PostgreSQL installations using a restricted role that cannot inspect deletion dependencies leave the exchange unavailable.
+
+Existing Notes with identical text keep their own identities. A Note explicitly linked to two workspaces shares its title, body and ordinary tags. **Remove link** in a server workspace keeps the Note in the library and its other workspaces. Confirmed **Delete forever** in the Notes library applies to all enrolled replicas, including returning devices.
+
+An unresolved source or message reference holds that workspace’s Quick Notes for review. Sync the relevant sources first. Workspace Chat enrollment is still pending, so Notes with message references stay held. Open **Review Quick Note changes…** to inspect competing edits. Older browser Notes identified only by workspace-name tags remain searchable. Saving a Note in the selected owned workspace establishes an explicit link.
