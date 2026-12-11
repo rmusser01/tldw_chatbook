@@ -319,20 +319,27 @@ Setup fits the terminal it runs in:
 - **At every size**, the bottom row shows the step's keys (Welcome's
   "Esc skip setup", the other steps' "Esc exit setup", the Summary's own
   hints). Below 100 columns or 30 rows a "Small terminal" note shares that
-  row; the note is cut short with "…" first, so the keys are always shown
-  whole.
+  row; the note is cut short with "…" first, so at 80 columns and wider the
+  keys are always shown whole.
 - **50 rows or taller**, the setup panel stops growing at 50 rows and sits
-  in the middle of the screen, so Next stays close to the step's content.
-  The provider and model lists show up to 20 rows.
+  in the middle of the screen. The panel keeps the same height on every
+  step, so Next stays in one place: right under the content on a long step
+  such as Provider, with some empty rows above it on a short one such as
+  Welcome. The provider and model lists show up to 18 rows, which still
+  fits a whole Provider step (with its Authentication box) or Model step in
+  the panel.
 
 Moving the keyboard to a control scrolls the step only as far as needed to
 show it, so the step's heading stays in view where it fits; Welcome opens
-with its heading and the track choice both visible at 80×24. When the
-terminal is resized, or an error line appears above the buttons, the step
-scrolls the field you are typing in back into view.
+with its heading and the track choice both visible at 80×24. In the
+provider list, what has to show is the highlighted provider, so Provider
+opens with its heading in view at 80×24 and 100×30 as well, and arrowing
+down the list scrolls the step along with it. When the terminal is resized, or an error line above the
+buttons appears or clears, the step scrolls the field you are typing in
+back into view.
 
-The Summary lists anything that needs attention first (✗ lines, then !
-lines), at every size, then the rest in their usual order.
+The Summary lists anything that needs attention (✗ lines) first, at every
+size, then the rest in their usual order.
 
 ## Welcome
 
