@@ -466,19 +466,11 @@ print('retired and reopened')
 
 @pytest.mark.parametrize("state", ["ordinary", "approved"])
 def test_local_upper_route_records_native_result_before_child_pause(tmp_path, state):
+    # _TRANSPORT's setup finishes the lazy tool imports, then retires this
+    # fixture's startup lease again (TASK-43105).
     script = _MCP_UPPER
     if state == "ordinary":
         script = _ordinary_mcp_script(script)
-    retirement = (
-        "startup = storage._startups.pop((os.getpid(),str(root)),None)"
-        if state == "ordinary"
-        else "startup=storage._startups.pop((os.getpid(),str(root)),None)"
-    )
-    assert script.count(retirement) == 1
-    # Finish lazy tool imports before retiring this fixture's startup lease.
-    script = script.replace(
-        retirement, "import tldw_chatbook.RAG_Search\n" + retirement
-    )
     _run(tmp_path, "upper", state, script=script)
 
 
