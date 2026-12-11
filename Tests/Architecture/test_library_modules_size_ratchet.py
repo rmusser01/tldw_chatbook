@@ -337,7 +337,10 @@ _BUDGETS: dict[str, int] = {
     # during the rebuild -- including the moment between the old canvas's
     # removal and the new one's mount -- no longer starts a second one:
     # 3360 -> 3415 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3415,
+    # 2026-12-10, TASK-34000.33 review round 4 N-1 (same owner decision): a
+    # repaint skipped during a rebuild is owed and paid once, in place, after
+    # the rebuilt canvas lands: 3415 -> 3452 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3452,
     # Re-pinned to the measured value 2026-09-19 by the core-review ratchet
     # re-baseline (TASK-32809.1), which SUPERSEDES the prior Library-wave
     # stance of holding this row at 371. That stance was correct FOR A
