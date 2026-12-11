@@ -1049,3 +1049,53 @@ async def test_a_picks_key_reveal_runs_once_when_the_pick_changes_no_size(
         )
         await _settle(pilot, rounds=30)
         assert reveals == [True], f"{first} then {second}: a late reveal ran: {reveals}"
+
+
+# -- Final check, item 1: a layout wait runs once, and only the newest ---------
+
+
+def _subscriber_counts(signal) -> dict[object, int]:
+    """Who is subscribed to ``signal``, and with how many callbacks."""
+    return {node: len(callbacks) for node, callbacks in signal._subscriptions.items()}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interleaving", ("double-publish", "newer-wait-queued"))
+async def test_a_layout_wait_runs_once_and_only_the_newest(interleaving, monkeypatch):
+    """TASK-34100.12 final check, item 1: no window between publish and run.
+
+    A layout wait's callback reaches its subscriber through ``call_next``, so
+    it ran some time after the publish, still subscribed until then. Two
+    publishes in that window ran it twice; and a newer wait for the same
+    subscriber, asked for in that window, was unsubscribed by the older
+    callback, which then ran the older wait instead of the newer one -- so
+    "only the latest pick's reveal runs" did not hold. Either way, the
+    signal's subscribers must be back to where they started.
+    """
+    from tldw_chatbook.UI.Wizards.first_run_frame_tier import run_after_next_layout
+
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", _no_servers)
+    wizard = _opened_on(wizard_state.STEP_PROVIDER)
+    app = WizardHost(wizard)
+    async with app.run_test(size=(200, 60)) as pilot:
+        await wait_for_step(pilot, wizard, wizard_state.STEP_PROVIDER)
+        await _settle(pilot, rounds=15)
+        _container, step = current_step(wizard)
+        signal = wizard.screen_layout_refresh_signal
+        baseline = _subscriber_counts(signal)
+        runs: list[str] = []
+        run_after_next_layout(wizard, step, lambda: runs.append("older"))
+        signal.publish(wizard)  # the older wait's callback is now queued on the step
+        if interleaving == "double-publish":
+            signal.publish(wizard)
+            expected = ["older"]
+        else:
+            run_after_next_layout(wizard, step, lambda: runs.append("newer"))
+            expected = ["newer"]
+        await _settle(pilot, rounds=15)
+        signal.publish(wizard)  # a layout pass for the newer wait, if none came
+        await _settle(pilot, rounds=15)
+        assert runs == expected, f"{interleaving}: ran {runs}, expected {expected}"
+        assert _subscriber_counts(signal) == baseline, (
+            f"{interleaving}: subscribers {_subscriber_counts(signal)}, were {baseline}"
+        )
