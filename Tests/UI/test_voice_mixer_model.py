@@ -94,19 +94,37 @@ def test_steps_clamp_and_round() -> None:
 @pytest.mark.parametrize(
     ("recipe", "up", "down"),
     [
-        ("af_bella(3)+af_sky(1)", 0.4, 0.3),  # 0.333... snaps to 0.35 first
-        ("af_bella(100)+af_sky(1)", 0.05, 0.05),  # 0.01 snaps to the 0.05 floor
+        # 0.333... sits between grid points: each press takes the next one that way.
+        ("af_bella(3)+af_sky(1)", 0.35, 0.3),
+        # 0.01 is below the 0.05 floor: + goes up to it, - never raises it.
+        ("af_bella(100)+af_sky(1)", 0.05, 0.01),
     ],
 )
-def test_weight_steps_snap_loaded_weights_onto_the_grid(recipe, up, down) -> None:
+def test_weight_steps_move_to_the_next_grid_point_the_way_pressed(recipe, up, down) -> None:
     draft = draft_from_recipe(recipe)
     assert step_weight(draft, 1, 1).terms[1].weight == up
     assert step_weight(draft, 1, -1).terms[1].weight == down
 
 
-def test_speed_steps_snap_onto_the_grid() -> None:
-    assert step_speed(MixerDraft(speed=0.93), 1).speed == 1.0
-    assert step_speed(MixerDraft(speed=0.93), -1).speed == 0.9
+@pytest.mark.parametrize(
+    ("speed", "steps", "expected"),
+    [
+        (0.875, 1, 0.9),  # off the grid: the nearest grid point that way, no skip
+        (0.875, -1, 0.85),
+        (0.925, 1, 0.95),
+        (0.925, -1, 0.9),
+        (0.93, 1, 0.95),
+        (0.93, -1, 0.9),
+        (0.9, 1, 0.95),  # on the grid: one step
+        (0.9, -1, 0.85),
+        (0.5, -1, 0.5),  # a stored speed below the range: Slower never speeds up
+        (0.5, 1, 0.6),
+        (2.0, 1, 2.0),  # above the range: Faster never slows down
+        (2.0, -1, 1.3),
+    ],
+)
+def test_speed_steps_move_only_the_way_pressed(speed, steps, expected) -> None:
+    assert step_speed(MixerDraft(speed=speed), steps).speed == expected
 
 
 def test_language_group_merges_english() -> None:
