@@ -915,3 +915,150 @@ async def test_review_shows_progress_skips_a_repeat_press_and_cancels_on_edit(
     finally:
         gate.set()
         await asyncio.to_thread(service.close)
+
+
+def _blocking_service(tmp_path, monkeypatch, *, block_preview, block_pass):
+    """A service whose preview and/or credential pass waits on a gate."""
+    import threading
+    from dataclasses import replace as dc_replace
+
+    from tldw_chatbook.Backup_Recovery.credential_review import CredentialReview
+    from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
+
+    gate = threading.Event()
+    calls = {"previews": 0, "passes": []}
+    service = RecoveryService(tmp_path / "control")
+
+    def preview_restore(inspection, **c):
+        calls["previews"] += 1
+        if block_preview:
+            gate.wait(10)
+        return dc_replace(_plan(c["acknowledged_credential_issues"]), mode=c["mode"])
+
+    def review_restore_credentials(inspection, plan, cancel=None, **choices):
+        calls["passes"].append(cancel)
+        if block_pass:
+            gate.wait(10)
+        return plan, CredentialReview(())
+
+    monkeypatch.setattr(service, "preview_restore", preview_restore)
+    monkeypatch.setattr(service, "restore_group_requirements", lambda *a, **k: None)
+    monkeypatch.setattr(
+        service, "replacement_capability", lambda plan: (True, "release_capability_available")
+    )
+    monkeypatch.setattr(service, "review_restore_credentials", review_restore_credentials)
+    return service, gate, calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["isolated", "replace"])
+async def test_a_form_edit_while_review_plans_never_mentions_credentials(
+    tmp_path, monkeypatch, mode
+):
+    """Only a running credential check is reported as stopped (re-review M1).
+
+    "Stopped checking credentials…" was written whenever any Review was in
+    flight: an isolated Review, which never checks credentials, or a Replace
+    Review still planning. Review now shows a neutral "Reviewing…" when it
+    starts, and an edit before any credential check says only that the review
+    stopped.
+    """
+    from textual.widgets import Input, Select, Static
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
+
+    service, gate, calls = _blocking_service(
+        tmp_path, monkeypatch, block_preview=True, block_pass=False
+    )
+
+    class Harness(App):
+        def on_mount(self):
+            self.push_screen(BackupRestoreScreen(service))
+
+    async def until(condition):
+        async with asyncio.timeout(10):
+            while not condition():
+                await asyncio.sleep(0.02)
+
+    app = Harness()
+    try:
+        async with app.run_test(size=(110, 44)) as pilot:
+            screen = app.screen
+            screen._show_mode("inspect")
+            screen._inspection_id = "fixture-inspection"
+            screen._inspection_summary = {"destination_slots": (), "profile_ids": ()}
+            screen.query_one("#backup-restore-form").display = True
+            screen.query_one("#backup-restore-mode", Select).value = mode
+            await pilot.pause()
+            preview = screen.query_one("#backup-restore-preview", Static)
+            screen._review_restore()
+            await until(lambda: calls["previews"] == 1)
+            await pilot.pause()
+            assert str(preview.render()).startswith("Reviewing")
+
+            screen.query_one("#backup-rollback-password", Input).value = "edited"
+            await pilot.pause()
+            text = str(preview.render())
+            assert "Review stopped because the form changed" in text
+            assert "credential" not in text.lower()
+            assert calls["passes"] == []
+    finally:
+        gate.set()
+        await asyncio.to_thread(service.close)
+
+
+@pytest.mark.asyncio
+async def test_a_non_form_invalidation_during_the_check_shows_no_stop_line(
+    tmp_path, monkeypatch
+):
+    """Invalidations that are not form edits say nothing about stopping (re-review M1).
+
+    ``_select_required_safety``, ``_review_extraction`` and the poll's
+    ``_show_credential_review`` also invalidate. They cancel a running check,
+    but they are not "the form changed", so the preview shows neither stop
+    line; the cancelled check's "Checking…" line is cleared, not left behind.
+    """
+    from textual.widgets import Select, Static
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
+
+    service, gate, calls = _blocking_service(
+        tmp_path, monkeypatch, block_preview=False, block_pass=True
+    )
+
+    class Harness(App):
+        def on_mount(self):
+            self.push_screen(BackupRestoreScreen(service))
+
+    async def until(condition):
+        async with asyncio.timeout(10):
+            while not condition():
+                await asyncio.sleep(0.02)
+
+    app = Harness()
+    try:
+        async with app.run_test(size=(110, 44)) as pilot:
+            screen = app.screen
+            screen._show_mode("inspect")
+            screen._inspection_id = "fixture-inspection"
+            screen._inspection_summary = {"destination_slots": (), "profile_ids": ()}
+            screen.query_one("#backup-restore-form").display = True
+            screen.query_one("#backup-restore-mode", Select).value = "replace"
+            await pilot.pause()
+            preview = screen.query_one("#backup-restore-preview", Static)
+            screen._review_restore()
+            await until(lambda: "Checking which credentials" in str(preview.render()))
+            cancel = calls["passes"][0]
+
+            screen._invalidate()
+            await pilot.pause()
+            text = str(preview.render())
+            assert cancel.is_set()
+            assert "Stopped checking credentials" not in text
+            assert "Review stopped" not in text
+            assert "Checking which credentials" not in text
+    finally:
+        gate.set()
+        await asyncio.to_thread(service.close)
