@@ -1590,12 +1590,6 @@ ConsoleSessionTabButton {
     text-overflow: clip;
 }
 
-/* ===== WIDGET: ConsoleSideChatModal (Widgets/Console/console_side_chat_modal.py) ===== */
-
-ConsoleSideChatModal {
-    align: center middle;
-}
-
 /* ===== WIDGET: ConsoleSummarizePreviewModal (Widgets/Console/console_summarize_preview_modal.py) ===== */
 
 ConsoleSummarizePreviewModal {

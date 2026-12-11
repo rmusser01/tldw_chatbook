@@ -786,14 +786,35 @@ options = asyncio.run(ConsoleImageController._console_generate_image_llm_context
 assert type(options) is owner.LLMContextOptions
 assert not options.enabled
 
-from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
+from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleProviderSelection
+from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Widgets.Console.console_selection_menu import ConsoleSideChatRequested
+
+store = ConsoleChatStore()
+session = store.ensure_session()
+store.append_message(session.id, role=ConsoleMessageRole.USER, content="parent turn")
 pushed = []
+app = SimpleNamespace(push_screen=lambda modal, *, callback: pushed.append(modal))
 gateway = object()
 selection = ConsoleProviderSelection(provider="openai", explicit_model="test")
-screen = SimpleNamespace(app=SimpleNamespace(push_screen=pushed.append),
+screen = SimpleNamespace(
+    app=app,
+    app_instance=app,
+    is_mounted=True,
+    _console_chat_store=store,
+    _console_composer_or_none=lambda: None,
+    _session=SimpleNamespace(_active_native_console_session=lambda: session),
+    _ensure_console_chat_store=lambda: store,
     _ensure_console_provider_gateway=lambda: gateway,
-    _build_console_provider_selection=lambda: selection)
+    _build_console_provider_selection=lambda: selection,
+    _provider_readiness_app_config=lambda: {},
+)
+deferred_side_helpers = (
+    names[1],
+    "tldw_chatbook.Chat.console_side_chat_context",
+    "tldw_chatbook.UI.Console_Modules.side_chat_retention",
+)
+assert all(name not in sys.modules for name in deferred_side_helpers)
 ChatScreen._console_side_chat_requested(screen, ConsoleSideChatRequested(quote="selected text", mode="ask"))
 from tldw_chatbook.Chat.console_side_chat import ConsoleSideChatService
 assert len(pushed) == 1
@@ -801,6 +822,8 @@ assert type(pushed[0]._service) is ConsoleSideChatService
 assert pushed[0]._service.gateway is gateway
 assert pushed[0]._provider_selection is selection
 assert pushed[0]._auto_send_prompt is None
+assert pushed[0]._snapshot.messages == (("user", "parent turn"),)
+assert pushed[0]._origin_is_current()
 print("FIRST_USE_IDENTITY_OK")
 """
     profile = tmp_path / "first-use-profile"

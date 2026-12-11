@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from pathlib import Path
 from time import monotonic
 
 from loguru import logger
@@ -28,7 +29,6 @@ from tldw_chatbook.Widgets.Console.console_selection_menu import selection_note_
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 from tldw_chatbook.Widgets.status_line import set_status_line
 
-_CONTENT = "#console-side-chat-modal"
 _IDENTITY = "#console-side-chat-identity"
 _QUOTE = "#console-side-chat-quote"
 _PROMPT = "#console-side-chat-prompt"
@@ -67,61 +67,13 @@ SIDE_CHAT_WORKER_GROUP = "console-side-chat"
 class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
     """Ask about a captured conversation, optionally focusing on a selection."""
 
-    BUNDLED_CSS = """
-    ConsoleSideChatModal {
-        align: center middle;
-    }
+    CSS_PATH = str(
+        Path(__file__).resolve().parents[2]
+        / "css"
+        / "screen_modal_console_side_chat.tcss"
+    )
 
-    #console-side-chat-modal {
-        width: $ds-size-92;
-        max-width: $ds-width-full;
-        height: $ds-size-30;
-        max-height: $ds-height-full;
-        border: tall $ds-control-edge;
-        background: $ds-surface-panel;
-        color: $ds-text-primary;
-        padding: $ds-space-1 $ds-space-2;
-    }
-
-    #console-side-chat-identity, #console-side-chat-context,
-    #console-side-chat-answer-label, #console-side-chat-status {
-        height: $ds-height-auto;
-        color: $ds-text-muted;
-    }
-
-    #console-side-chat-quote {
-        height: $ds-size-5;
-        border: round $ds-control-edge;
-        padding: $ds-space-0 $ds-space-inline;
-        margin: $ds-space-stack $ds-space-0;
-        color: $ds-text-muted;
-    }
-
-    #console-side-chat-prompt {
-        height: $ds-control-height;
-        margin-bottom: $ds-space-stack;
-    }
-
-    #console-side-chat-reply-scroll {
-        height: $ds-height-fill;
-    }
-
-    #console-side-chat-actions, #console-side-chat-retain-actions {
-        height: $ds-control-height;
-    }
-
-    #console-side-chat-actions {
-        align-horizontal: right;
-    }
-
-    #console-side-chat-modal Button {
-        width: $ds-width-auto;
-        min-width: $ds-size-10;
-        height: $ds-control-height;
-    }
-    """
-
-    SAFE_MODAL_CONTENT = _CONTENT
+    SAFE_MODAL_CONTENT = "#console-side-chat-modal"
     BINDINGS = (("escape", "request_safe_cancel", "Cancel"),)
 
     def __init__(
@@ -137,7 +89,7 @@ class ConsoleSideChatModal(SafeModalDismissMixin, ModalScreen[bool | None]):
         origin_is_current: Callable[[], bool] | None = None,
         retain_answer: RetainAnswer | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(classes="console-side-chat-screen")
         self._snapshot = snapshot
         self._origin_is_current = origin_is_current
         self._retain_answer = retain_answer
