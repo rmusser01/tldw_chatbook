@@ -1,7 +1,7 @@
 ---
 id: TASK-27017
 title: Console send after workspace switch persists the wrong provider
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-09-01 19:04'
 labels:
@@ -20,3 +20,26 @@ Deterministic red on dev, found while baselining the tray recompose work and re-
 <!-- AC:BEGIN -->
 - [ ] #1 The test passes, or the intended provider-derivation behaviour after a workspace switch is re-decided and the test updated to pin it
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Run the test alone on current origin/dev and record how it fails.
+2. Trace the openai-vs-llama_cpp symptom through dev's history (the test's fixture and the product's provider source for new sessions).
+3. If it still fails, fix the cause it now fails on, following the precedent its sibling tests set; otherwise report it stale.
+4. Repeat the test with the fix to separate a real failure from machine-load timing.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+The filed symptom (openai instead of llama_cpp) is stale, and was a test-fixture drift, not a product one. 1df0c4cb4f (2026-07-27) removed `chat_api_provider_value` from tldw_chatbook entirely (grep at 3f30fb686, the sha this task was re-verified on, finds no reference), so the test's `app.chat_api_provider_value = "llama_cpp"` set an attribute nothing read, and the Workspace B session took the saved config default, openai. 149acda36b (PR #2707, TASK-32817 AC #5, 2026-09-18) re-decided the fixture: capture-gateway consumers persist provider defaults before mount (`_configure_native_ready_console`), because new sessions read saved defaults (`console_runtime._default_session_settings_for_app` -> `default_console_session_settings(_provider_config_for_app(app))`). Its red log is Docs/superpowers/qa/2026-09-18-console-capture-gateway/workspace-default-consumer-red.txt.
+
+On origin/dev 647f3e6484 the test still failed, for a different reason: since e7e70c2278 (TASK-39147, 2026-11-07) `_build_console_send_test_app` saves config at setup, and under the per-test profile redirect that save fails closed in config admission (`RecoveryRequired`, assert at test line 222) before the test body runs. Fix: the per-node `bootstrap_profile` marker, the same fix this file's other config-saving tests got for the same failure (5149234414, TASK-33628.2; e834b627e1, TASK-33620.15.1). Product code unchanged.
+
+Verified (Windows, private-profile runner, base 647f3e6484): unmarked, 2 of 2 runs fail at setup with RecoveryRequired. Marked, the provider assertion (`active_session.settings.provider == "llama_cpp"`) and the workspace assertions passed in 6 of 6 runs. The whole test passed in 2 of them. The other 4 failed later, at `_wait_for_reply`'s 4 s budget, with the reply still "Generating..." while machine CPU was at 99% from other sessions. Repeating the node inside one process fails by design (the shared bootstrap data home already holds "Workspace A"). The file's other marked tests fail in the same load-timing way with and without this test selected (5-6 of 14), so the marker does not cause them.
+
+Probe (not committed): with `_wait_for_reply`'s budget temporarily raised from 80 to 1200 polls, the marked test passed 1 of 1 (call 27 s at 99% CPU), so the send completes and the 4 s failures are load timing. Status stays In Progress: AC #1 still needs a run that passes at the test's own 4 s budget on a quiet machine or in Linux CI. This file is not in scripts/ui_pr_gate_census.txt, so the PR's light CI may not run it.
+
+Files: Tests/UI/test_console_native_chat_flow.py (one marker line).
+<!-- SECTION:NOTES:END -->

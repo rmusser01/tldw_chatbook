@@ -6377,6 +6377,7 @@ async def test_console_send_refreshes_workspace_conversation_rail_after_persiste
         assert len(console.query("#console-workspace-empty-conversations")) == 0
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_console_send_after_workspace_switch_persists_to_selected_workspace():
     app = _build_console_send_test_app()
