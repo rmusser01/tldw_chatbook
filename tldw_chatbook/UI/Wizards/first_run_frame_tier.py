@@ -102,10 +102,13 @@ def preload_frame_sheet(screen: Screen) -> None:
     TASK-33628.5.1 measurement). Every rule in the sheet names the wizard's
     own types or ``setup-frame-*`` classes, so no mounted node can match it;
     the wizard's nodes take the rules as they mount. ``parse`` rather than
-    ``reparse`` (code review item 5): ``reparse`` builds a fresh stylesheet
-    with an empty cache and re-parses every source (about 138 ms in a
-    minimal host, more in the full app); ``parse`` reuses the cache for the
-    sources already parsed (about 2 ms).
+    ``reparse`` (code review item 5): a plain Textual ``Stylesheet``'s
+    ``reparse`` builds a fresh stylesheet with an empty cache and re-parses
+    every source (about 160 ms in a minimal test host), while ``parse``
+    reuses the cache. In the app it makes no difference either way: TldwCli
+    installs ``TieAwareStylesheet``, whose ``reparse`` already shares the
+    parse cache (TASK-33120), and a real boot measured both at well under a
+    few milliseconds with identical rules (re-review item 5).
 
     Args:
         screen: The wizard, while it is constructed. Built outside a running
