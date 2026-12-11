@@ -37,6 +37,7 @@ from tldw_chatbook.UI.Screens.stts_screen import STTSScreen
 from tldw_chatbook.UI.Speech.speech_catalog_mixin import SpeechCatalogMixin
 from tldw_chatbook.UI.Speech.speech_playground_pane import SpeechPlaygroundPane
 from tldw_chatbook.UI.Speech.speech_settings_mixin import (
+    is_kokoro_mix_voice,
     normalize_provider_voice_selection,
 )
 from tldw_chatbook.UI.Speech.speech_settings_pane import SpeechSettingsPane
@@ -45,7 +46,6 @@ from tldw_chatbook.Widgets.Settings_Widgets.speech_tts_settings_panel import (
     _CUSTOM_ID_SENTINEL,
     SpeechTTSSettingsPanel,
 )
-from tldw_chatbook.Widgets.TTS.character_voice_widget import CharacterVoiceWidget
 
 NARRATOR = SavedMix(
     "a1b2c3d4e5f6", "Narrator", (MixTerm("af_nicole", 1.0), MixTerm("af_aoede", 0.2)), 0.9
@@ -59,6 +59,8 @@ DUET = SavedMix(
     legacy_key="Duet",
 )
 STARTER_IDS = tuple(f"mix:starter-{starter.slug}" for starter in STARTER_MIXES)
+# The 54 voices, then the starters in STARTER_MIXES order, then active mixes by name.
+KOKORO_ORDER = [*KOKORO_VOICES, *STARTER_IDS, DUET.voice_id, NARRATOR.voice_id]
 RECIPE = "af_nicole+af_aoede(0.2)"
 
 
@@ -86,54 +88,82 @@ def test_playground_choices_include_starters_and_active_mixes(mixes) -> None:
     assert all(not value.startswith("blend:") for _label, value in choices)
 
 
-class _AudiobookPickers(App[None]):
-    """The audiobook narrator select and the character voice widget, bare."""
-
-    _is_valid_voice = AudioBookGenerationWidget._is_valid_voice
+class _AudiobookHost(App[None]):
+    """The real audiobook widget, which embeds the character voice widget."""
 
     def compose(self) -> ComposeResult:
-        yield Select([("Alloy", "alloy")], id="narrator-voice-select")
-        yield CharacterVoiceWidget(provider="kokoro")
+        yield AudioBookGenerationWidget()
 
 
-@pytest.mark.asyncio
-async def test_audiobook_and_character_pickers_list_all_voices_and_mixes(mixes) -> None:
-    app = _AudiobookPickers()
-    async with app.run_test() as pilot:
-        AudioBookGenerationWidget._update_voice_options(app, "kokoro")
-        await pilot.pause()
-        expected = {*KOKORO_VOICES, *STARTER_IDS, NARRATOR.voice_id, DUET.voice_id}
+def _values(select: Select) -> list[object]:
+    return [value for _label, value in select._options if value is not Select.NULL]
+
+
+async def _switch_audiobook_to_kokoro(pilot, app: App) -> AudioBookGenerationWidget:
+    """Let the mount defaults land, then pick Kokoro on the real provider select."""
+    widget = app.query_one(AudioBookGenerationWidget)
+    await _wait_until(
+        pilot, lambda: widget.query_one("#audiobook-format-select", Select).value == "m4b"
+    )
+    widget.query_one("#audiobook-provider-select", Select).value = "kokoro"
+    pickers = [
+        widget.query_one(select_id, Select)
         for select_id in (
             "#narrator-voice-select",
             "#character-voice-select",
             "#bulk-voice-select",
-        ):
-            values = {value for _label, value in app.query_one(select_id, Select)._options}
-            assert expected <= values, select_id
-            assert OLD.voice_id not in values, select_id
+        )
+    ]
+    await _wait_until(
+        pilot, lambda: all(NARRATOR.voice_id in _values(picker) for picker in pickers)
+    )
+    await pilot.pause()
+    return widget
 
 
 @pytest.mark.asyncio
-async def test_narrator_rebuild_keeps_a_selected_mix_and_translates_a_stored_blend(
-    mixes,
+@private_profile_test
+async def test_audiobook_and_character_pickers_list_voices_then_starters_then_mixes(
+    request, mixes
 ) -> None:
-    app = _AudiobookPickers()
-    async with app.run_test() as pilot:
-        narrator = app.query_one("#narrator-voice-select", Select)
-        AudioBookGenerationWidget._update_voice_options(app, "kokoro")
+    app = _AudiobookHost()
+    async with app.run_test(size=(120, 48)) as pilot:
+        widget = await _switch_audiobook_to_kokoro(pilot, app)
+
+        assert len(KOKORO_VOICES) == 54
+        narrator = widget.query_one("#narrator-voice-select", Select)
+        assert _values(narrator) == KOKORO_ORDER
+        for select_id in ("#character-voice-select", "#bulk-voice-select"):
+            values = _values(widget.query_one(select_id, Select))
+            assert values == ["narrator", *KOKORO_ORDER], select_id
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_narrator_rebuild_keeps_a_selected_mix_and_translates_a_stored_blend(
+    request, mixes
+) -> None:
+    app = _AudiobookHost()
+    async with app.run_test(size=(120, 48)) as pilot:
+        widget = await _switch_audiobook_to_kokoro(pilot, app)
+        narrator = widget.query_one("#narrator-voice-select", Select)
+
         narrator.value = NARRATOR.voice_id
-        AudioBookGenerationWidget._update_voice_options(app, "kokoro")
+        await pilot.pause()
+        widget._update_voice_options("kokoro")
         await pilot.pause()
         assert narrator.value == NARRATOR.voice_id
 
         narrator.set_options([("Duet (stored)", "blend:Duet")])
         narrator.value = "blend:Duet"
-        AudioBookGenerationWidget._update_voice_options(app, "kokoro")
+        widget._update_voice_options("kokoro")
         await pilot.pause()
+        assert _values(narrator) == KOKORO_ORDER
         assert narrator.value == DUET.voice_id
 
         # A mix is Kokoro-only: another provider falls back to its first voice.
-        AudioBookGenerationWidget._update_voice_options(app, "openai")
+        widget.query_one("#audiobook-provider-select", Select).value = "openai"
+        await _wait_until(pilot, lambda: _values(narrator)[:1] == ["alloy"])
         await pilot.pause()
         assert narrator.value == "alloy"
 
@@ -211,6 +241,30 @@ def test_mix_ids_and_recipes_are_kokoro_only(voice) -> None:
     assert normalize_provider_voice_selection("kokoro", voice, (voice, "af_bella")) == voice
 
 
+@pytest.mark.parametrize(
+    ("voice", "is_mix"),
+    [
+        ("Narrator (calm)", False),
+        ("voice (1).wav", False),
+        ("af_bella", False),
+        (RECIPE, True),
+        ("mix:starter-grace", True),
+        ("blend:Duet", True),
+    ],
+)
+def test_only_kokoro_mix_syntax_is_kokoro_only(voice, is_mix) -> None:
+    assert is_kokoro_mix_voice(voice) is is_mix
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "voice"),
+    [("chatterbox", "Narrator (calm)"), ("alltalk", "voice (1).wav")],
+)
+def test_other_engines_ids_with_parentheses_stay_selectable(provider_id, voice) -> None:
+    assert normalize_provider_voice_selection(provider_id, voice, ("default", voice)) == voice
+    assert normalize_provider_voice_selection(provider_id, RECIPE, (RECIPE, voice)) == voice
+
+
 class _StudioHost(App[None]):
     def compose(self) -> ComposeResult:
         yield SpeechSettingsPane(
@@ -240,6 +294,25 @@ async def test_studio_exact_mix_voice_needs_kokoro(voice) -> None:
         assert str(error.render()) == "Voice mixes are available only with Kokoro"
 
         candidate = candidate_for("kokoro")
+        assert candidate is not None
+        assert candidate.selection.voice_id == voice
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_id", "voice"),
+    [("chatterbox", "Narrator (calm)"), ("alltalk", "voice (1).wav")],
+)
+async def test_studio_exact_voice_with_parentheses_is_not_a_mix(provider_id, voice) -> None:
+    app = _StudioHost()
+    async with app.run_test(size=(120, 48)) as pilot:
+        await pilot.pause()
+        pane = app.query_one(SpeechSettingsPane)
+        pane._apply_provider(provider_id)
+        pane.query_one("#studio-tts-voice-mode", Select).value = "exact"
+        pane.query_one("#studio-tts-voice-id", Input).value = voice
+
+        candidate = pane._collect_candidate(show_errors=True)
         assert candidate is not None
         assert candidate.selection.voice_id == voice
 
