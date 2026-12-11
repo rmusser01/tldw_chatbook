@@ -51,14 +51,14 @@ def test_voice_profiles_action_never_opens_blend_editor() -> None:
     assert target.label == "Voice Profiles"
 
 
-def test_voice_blends_are_labeled_and_scoped_to_kokoro() -> None:
+def test_voice_mixer_is_labeled_and_scoped_to_kokoro() -> None:
     resolver = getattr(stts_window_module, "resolve_speech_navigation", None)
 
     assert callable(resolver), "Speech destinations need one explicit resolver"
     target = resolver("voice-blends")
     assert target.view == "blends"
     assert target.provider_id == "kokoro"
-    assert target.label == "Voice Blends"
+    assert target.label == "Voice Mixer"
 
 
 @pytest.fixture(autouse=True)
@@ -420,7 +420,7 @@ async def test_voice_profiles_returns_to_originating_studio_action() -> None:
 
 
 @pytest.mark.asyncio
-async def test_voice_blends_opens_kokoro_tool_and_returns_to_origin() -> None:
+async def test_voice_mixer_opens_as_an_ordinary_view_without_back() -> None:
     app = _SpeechHost({"view": "settings"})
     screen = app.screen_under_test
 
@@ -449,15 +449,9 @@ async def test_voice_blends_opens_kokoro_tool_and_returns_to_origin() -> None:
             "Voice Mixer · Kokoro"
         )
         assert not pane.query(STTSProfileLibrary)
-
-        screen.query_one("#speech-destination-back", Button).press()
-        await _wait_until(
-            pilot,
-            lambda: (
-                screen.stts_window.current_view == "settings"
-                and getattr(app.focused, "id", None) == "voice-blends"
-            ),
-        )
+        # The mixer has its own rail row: no Back, no retained origin.
+        assert not screen.query("#speech-destination-back")
+        assert screen.stts_window._voice_tool_origin is None
 
 
 @pytest.mark.asyncio
@@ -508,12 +502,12 @@ async def test_voice_tool_back_is_single_flight_and_recovers_after_failure(
     screen = app.screen_under_test
 
     async with app.run_test(size=(150, 55)) as pilot:
-        await _wait_until(pilot, lambda: len(screen.query("#voice-blends")) == 1)
-        screen.query_one("#voice-blends", Button).press()
+        await _wait_until(pilot, lambda: len(screen.query("#voice-profiles")) == 1)
+        screen.query_one("#voice-profiles", Button).press()
         await _wait_until(
             pilot,
             lambda: (
-                screen.stts_window.current_view == "blends"
+                screen.stts_window.current_view == "profiles"
                 and len(screen.query("#speech-destination-back")) == 1
             ),
         )
@@ -521,6 +515,7 @@ async def test_voice_tool_back_is_single_flight_and_recovers_after_failure(
         origin = window._voice_tool_origin
         assert origin is not None
         back = screen.query_one("#speech-destination-back", Button)
+        await _wait_until(pilot, lambda: not back.disabled)
         gate = asyncio.Event()
         requests: list[tuple[str, dict[str, object]]] = []
 
