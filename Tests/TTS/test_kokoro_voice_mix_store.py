@@ -289,3 +289,35 @@ def test_choice_labels_and_order():
 def test_choice_labels_escape_markup():
     s = upsert_mix(MixStore(), _mix("[b]Loud[/b]"))
     assert kokoro_mix_choices(s)[-1][0] == escape_markup("[b]Loud[/b]") + " · mix"
+
+
+def test_legacy_long_key_cut_at_space_is_trimmed_and_round_trips(p):
+    v = [["af_bella", 1.0]]
+    k1 = "a" * 79 + " " + "b" * 20
+    k2 = "a" * 79 + " " + "c" * 20
+    p.write_text(json.dumps({k1: {"voices": v}, k2: {"voices": v}}))
+    s = load_mix_store(p)
+    assert [m.name for m in s.mixes] == ["a" * 79, "a" * 76 + " (2)"]
+    save_mix_store(s, p)
+    again = load_mix_store(p)
+    assert again.error is None and again.mixes == s.mixes
+
+
+def test_legacy_suffix_cut_at_space_has_no_double_space(p):
+    v = [["af_bella", 1.0]]
+    k1 = "a" * 75 + " " + "b" * 10 + "x"
+    k2 = "a" * 75 + " " + "b" * 10 + "y"
+    p.write_text(json.dumps({k1: {"voices": v}, k2: {"voices": v}}))
+    s = load_mix_store(p)
+    assert s.mixes[1].name == "a" * 75 + " (2)"
+    save_mix_store(s, p)
+    assert load_mix_store(p).error is None
+
+
+def test_unique_mix_name_long_base_cut_at_space_is_trimmed():
+    base = "a" * 79 + " " + "b" * 20
+    name = unique_mix_name(MixStore(), base)
+    assert name == "a" * 79
+    s = upsert_mix(MixStore(), _mix(name))
+    assert unique_mix_name(s, base) == "a" * 76 + " (2)"
+    assert upsert_mix(s, _mix(unique_mix_name(s, base))).mixes[-1].name == "a" * 76 + " (2)"
