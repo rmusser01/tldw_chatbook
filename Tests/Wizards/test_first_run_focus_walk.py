@@ -28,6 +28,7 @@ from textual import on
 from textual.app import App, ComposeResult
 from textual.widgets import RadioButton
 
+from tldw_chatbook.app_service_wiring import ServiceWiringMixin
 from tldw_chatbook.config import ConfigMutationResult
 from tldw_chatbook.Event_Handlers.STTS_Events.stts_events import (
     STTSSettingsSaveEvent,
@@ -55,6 +56,8 @@ class _Host(App):
     """The app stylesheet loaded, so ``.hidden`` really hides, as in production."""
 
     CSS_PATH = str(_BUNDLE)
+    # b109a068e6 routes the voice sample through the app's output owner.
+    audio_output = ServiceWiringMixin.audio_output
 
     def __init__(self, wizard: FirstRunSetupWizard) -> None:
         super().__init__()

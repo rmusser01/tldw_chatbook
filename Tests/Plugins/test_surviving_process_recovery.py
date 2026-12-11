@@ -53,6 +53,7 @@ def reopen(stack, *, clean):
 def test_actual_native_fields_stable_in_separate_processes(data_cleanup_case):
     case = data_cleanup_case
     ref = create_root(case)
+    # 41b61996cc replaced the DIR_FLAGS constant with _directory_flags().
     code = """
 import json, os, socket, sys
 from pathlib import Path
@@ -60,8 +61,8 @@ socket.socket.connect = lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("net
 import tldw_chatbook
 assert Path(tldw_chatbook.__file__).resolve().parents[1] == Path(sys.argv[2])
 assert os.environ["PYTHON_KEYRING_BACKEND"] == "keyring.backends.null.Keyring"
-from tldw_chatbook.Plugins.data_cleanup import physical_identity, boot_identity, DIR_FLAGS
-fd = os.open(sys.argv[1], DIR_FLAGS)
+from tldw_chatbook.Plugins.data_cleanup import physical_identity, boot_identity, _directory_flags
+fd = os.open(sys.argv[1], _directory_flags())
 try:
  print(json.dumps({"identity": physical_identity(fd), "boot": boot_identity()}))
 finally:

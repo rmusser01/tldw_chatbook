@@ -906,6 +906,9 @@ async def test_bridge_validates_captured_requirements_without_availability_rows(
                 skills_service=rig.skills,
                 get_hooks_v2=runtime.get_hooks_v2,
             )
+            # The app's runtime owns the bridge it hands the controller;
+            # since 064d5cb014 a send refuses when the two differ.
+            runtime.set_agent_bridge(bridge)
             rig.controller.update_agent_runtime(enabled=True, bridge=bridge)
             result = await rig.controller.submit_draft(
                 "ordinary input", session_id=rig.session.id
