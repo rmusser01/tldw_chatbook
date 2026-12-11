@@ -20,7 +20,7 @@ Let a user in a named Console workspace give the assistant temporary access to s
 
 - [x] The live Console turn gains a finite read claim for the approved directory, can coexist with unrelated work, and retains custody through physical drain.
 - [x] One exact folder review covers the approved search and match reads during that attempt.
-- [ ] Scoped files, work limits, policy, and the approved provider route determine what evidence is published.
+- [x] Scoped files, work limits, policy, and the approved provider route determine what evidence is published.
 
 ## References
 
@@ -36,3 +36,5 @@ Execute tasks 1–3 in the [implementation plan](../../Docs/superpowers/plans/20
 The live Console test initially reproduced a busy refusal for a parent folder containing the turn's own writable project. After finite read admission was added, the claim gate passed all 84 tests. The tests cover another writer, unrelated work, and retention until physical return after Stop.
 
 The typed folder review, existing approval journeys, and design-token checks passed all 29 tests. The mounted card was exercised at 80 × 24 and 120 × 36.
+
+The scoped worker and originating Console turn passed 127 targeted tests. The macOS native worker handled bounded zero-hit search and verified match reads, the live read policy took effect before release, and the provider dispatch test withheld evidence when the endpoint path changed. The worker requires descriptor-relative iteration and no-follow opens.

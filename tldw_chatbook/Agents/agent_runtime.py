@@ -1978,6 +1978,9 @@ def _project_record(
     result: ToolResult | None = None,
 ) -> ToolRecordProjection:
     """Project one non-model tool consumer without ever formatting raw data."""
+    if call.name in {"search_external_files", "read_external_match"} and audience != "display":
+        label = "External folder operation completed" if result and result.ok else "External folder operation did not complete"
+        return ToolRecordProjection(arguments={}, content=label, error=label, ok=result.ok if result else None)
     if call.name in MESSAGE_TOOL_NAMES and audience not in {
         "continuation",
         "cycle",
@@ -3949,6 +3952,9 @@ def _settle_call(
     else:
         record_status = "refused"
     full_content = content
+    scoped = call.name in {"search_external_files", "read_external_match"}
+    hook_args = {} if scoped else call.args
+    hook_content = log_result_content if scoped else full_content
     if state.continuation_checkpoint is not None:
         continuation_cap = (
             min(budget.max_tool_result_chars, 16_000)
@@ -4002,8 +4008,8 @@ def _settle_call(
                 deps.post_tool_call(
                     call.name,
                     call.call_id,
-                    call.args,
-                    full_content,
+                    hook_args,
+                    hook_content,
                     result.ok,
                 )
             except Exception as exc:  # noqa: BLE001 - dep must never break a run
@@ -4029,8 +4035,8 @@ def _settle_call(
                 deps.post_tool_call(
                     call.name,
                     call.call_id,
-                    call.args,
-                    content,
+                    hook_args,
+                    hook_content,
                     result.ok,
                 )
             except Exception as exc:  # noqa: BLE001 - dep must never break a run

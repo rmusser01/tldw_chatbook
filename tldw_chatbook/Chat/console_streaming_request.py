@@ -296,6 +296,9 @@ def chat_call_impl(
                 sampling_overlays=sampling_overlays,
                 execution_provider=execution_provider,
             )
+        external_files = getattr(self, "_external_files", None)
+        if external_files is not None:
+            external_files.route.before_send(effective_resolution, primary=not is_subagent)
         window = getattr(effective_resolution, "context_window", None)
         resolve_window = getattr(self._gateway, "resolve_context_window", None)
         if (

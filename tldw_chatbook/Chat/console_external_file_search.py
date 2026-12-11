@@ -1,0 +1,417 @@
+"""Foreground Console tool authority and accounting for reviewed local files."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
+from uuid import uuid4
+
+from tldw_chatbook.Agents.execution_capacity import (
+    CapacityRefused,
+    WorkOrigin,
+    current_execution_owner,
+)
+from tldw_chatbook.Agents.run_context import current_run_actor
+from tldw_chatbook.Agents.tool_catalog import ToolResult
+from tldw_chatbook.Chat.console_external_file_access import (
+    ExternalFolderAccess,
+    FolderAccessRequest,
+    ProviderRoute,
+)
+from tldw_chatbook.Tools.external_file_scan import (
+    DEFAULT_EXTERNAL_READ_BUDGET,
+    ExternalReadBudget,
+    external_file_worker_available,
+    read_external_file,
+    scan_external_files,
+)
+from tldw_chatbook.Tools.workspace_tool_executor import WorkspaceToolExecutionError
+from tldw_chatbook.Utils.sensitive_paths import SensitiveExclusion
+from tldw_chatbook.Workspaces.models import DEFAULT_WORKSPACE_ID, RuntimeBindingKind
+from tldw_chatbook.Workspaces.worktree_activity import WorktreeScope
+
+SEARCH_EXTERNAL_FILES = "search_external_files"
+READ_EXTERNAL_MATCH = "read_external_match"
+EXTERNAL_FILE_TOOLS = frozenset({SEARCH_EXTERNAL_FILES, READ_EXTERNAL_MATCH})
+
+
+class ExternalDeliveryRefused(RuntimeError):
+    """The next provider request cannot carry the reviewed evidence."""
+
+
+class ScopedProviderRoute:
+    """Retain the actual primary destination and fence later scoped delivery."""
+
+    def __init__(self) -> None:
+        self.current: ProviderRoute | None = None
+        self.evidence_route: ProviderRoute | None = None
+        self._lock = threading.Lock()
+
+    def before_send(self, resolution, *, primary: bool) -> None:
+        from tldw_chatbook.provider_registry import RECORDS_BY_KEY
+
+        provider = resolution.execution_key or resolution.provider
+        record = RECORDS_BY_KEY.get(provider)
+        endpoint = resolution.base_url or (record.default_base_url if record else None)
+        try:
+            route = ProviderRoute.capture(provider, resolution.model, endpoint)
+        except ValueError:
+            route = None
+        with self._lock:
+            if self.evidence_route is not None and route != self.evidence_route:
+                raise ExternalDeliveryRefused(
+                    "External file evidence was withheld because the model destination changed."
+                )
+            if primary:
+                self.current = route
+
+    def mark_evidence(self, route: ProviderRoute | None = None) -> None:
+        with self._lock:
+            if self.current is None or (route is not None and self.current != route):
+                raise ExternalDeliveryRefused(
+                    "External file evidence has no approved model destination."
+                )
+            self.evidence_route = self.current
+
+
+class ConsoleExternalFiles:
+    """One provider attachment, bound to the originating native turn."""
+
+    def __init__(self, tree, registry, permissions, requires_call_approval) -> None:
+        self.tree = tree
+        self.registry = registry
+        self.permissions = permissions
+        self.requires_call_approval = requires_call_approval
+        self.route = ScopedProviderRoute()
+        self.access: ExternalFolderAccess | None = None
+        self.budget = DEFAULT_EXTERNAL_READ_BUDGET
+        self.matches = {}
+        self._exclusion_floor = frozenset()
+        self.folders = {}
+        self._operation = threading.Lock()
+        controller = tree.controller
+        self.cancel_event = controller._bind_round_cancel_signal(tree.session.id)
+        self.visit_event = controller._bind_visit_cancel_signal()
+
+    def current(self) -> bool:
+        if (
+            self.cancel_event is None
+            or self.cancel_event.is_set()
+            or self.visit_event.is_set()
+            or self.tree.sealed
+            or self.tree.runtime._disposed
+        ):
+            return False
+        try:
+            self.tree.check()
+        except RuntimeError:
+            return False
+        return True
+
+    def _exclusions(self) -> frozenset[Path]:
+        return frozenset(
+            Path(binding.locator) / entry.path
+            for binding in self.registry.list_runtime_bindings(self.tree.workspace)
+            if binding.binding_kind == RuntimeBindingKind.LOCAL_FILESYSTEM
+            for entry in self.registry.list_binding_exclusions(binding.binding_id)
+        )
+
+    def _live_root_exclusions(self, directory, approved):
+        self._exclusion_floor |= approved | self._exclusions()
+        return self._root_exclusions(directory, self._exclusion_floor)
+
+    def invoke(self, provider, name: str, args: dict) -> ToolResult:
+        owner = self.tree.owner
+        actor = current_run_actor()
+        if (
+            not self.current()
+            or owner is None
+            or current_execution_owner() is not owner
+            or actor is None
+            or actor.run_id != owner.run_id
+            or actor.parent_run_id is not None
+        ):
+            return ToolResult.blocked(
+                "External folders require the owning foreground Console turn."
+            )
+        if not self._operation.acquire(blocking=False):
+            return ToolResult.blocked(
+                "This turn already has a folder request in progress."
+            )
+        try:
+            return self._invoke(provider, name, args)
+        except CapacityRefused as error:
+            from tldw_chatbook.Chat.console_ordinary_tree import activity_refusal_copy
+
+            return ToolResult.blocked(activity_refusal_copy(error))
+        except ExternalDeliveryRefused as error:
+            return ToolResult.blocked(str(error))
+        except (OSError, ValueError):
+            return ToolResult.blocked(
+                "The external folder request or its file identity is unavailable."
+            )
+        finally:
+            self._operation.release()
+
+    def _invoke(self, provider, name: str, args: dict) -> ToolResult:
+        mode = args.get("mode", "text")
+        search = name == SEARCH_EXTERNAL_FILES
+        reads_content = not search or mode == "text"
+        if refusal := self._policy(provider, name, reads_content):
+            return ToolResult.blocked(refusal)
+        if search:
+            query = args.get("query")
+            expand = args.get("expand_scope", False)
+            if (
+                not isinstance(query, str)
+                or not query.strip()
+                or len(query) > 1024
+                or mode not in ("text", "name")
+                or type(expand) is not bool
+                or set(args) - {"query", "mode", "expand_scope"}
+            ):
+                return ToolResult.blocked(
+                    "Enter a literal query and choose name or text search."
+                )
+            if self.access is None:
+                approved_route = self.route.current
+                workspace = self.registry.get_workspace(self.tree.workspace)
+                if approved_route is None or workspace is None or workspace.archived:
+                    return ToolResult.blocked(
+                        "The owning workspace or model destination is unavailable."
+                    )
+                self.access = ExternalFolderAccess(
+                    self.tree.session.id,
+                    workspace.workspace_id,
+                    workspace.name,
+                    self.tree.owner.execution_id,
+                    approved_route,
+                    current=self.current,
+                    current_route=lambda: self.route.current,
+                    exclusions=self._exclusions,
+                )
+            if self.access.grant is None or expand:
+                if not self.access.can_request_search:
+                    return ToolResult.blocked(
+                        "This turn cannot request additional external folder access."
+                    )
+                choice = self.tree.controller._interrupt_host.request_folder_access(
+                    FolderAccessRequest(self.access, query)
+                )
+                if choice is None or choice.action != "allow_search":
+                    return ToolResult.blocked("External search scope was not approved.")
+        grant = self.access.grant if self.access else None
+        if grant is None:
+            return ToolResult.blocked(
+                "Search approved folders in this turn before reading a match."
+            )
+        if search:
+            directories = grant.directories
+            match = None
+        else:
+            reference = args.get("match_id")
+            start = args.get("start_line", 1)
+            count = args.get("line_count", 200)
+            if (
+                not isinstance(reference, str)
+                or type(start) is not int
+                or start < 1
+                or type(count) is not int
+                or not 1 <= count <= 200
+                or set(args) - {"match_id", "start_line", "line_count"}
+            ):
+                return ToolResult.blocked(
+                    "Use a search match reference and a range of up to 200 lines."
+                )
+            observed = self.matches.get(reference)
+            if observed is None:
+                return ToolResult.blocked(
+                    "The match is unavailable. Search the approved folders again."
+                )
+            directory, match = observed
+            if directory not in grant.directories:
+                return ToolResult.blocked(
+                    "The match is unavailable. Search the approved folders again."
+                )
+            directories = (directory,)
+        if refusal := self._policy(provider, name, reads_content):
+            return ToolResult.blocked(refusal)
+        scopes = tuple(
+            WorktreeScope(folder.canonical_root, True, folder) for folder in directories
+        )
+        rows = []
+        partial = None
+        with self.tree.external_read_scope(scopes):
+            for directory in directories:
+                if not self.current() or self.access.grant is not grant:
+                    return ToolResult.blocked("External folder access expired.")
+                if self.budget.seconds <= 0 or (search and self.budget.entries <= 0):
+                    partial = "turn_work_limit"
+                    break
+                floor = self._live_root_exclusions(directory, grant.exclusions)
+                started = time.monotonic()
+                try:
+                    if search:
+                        result = scan_external_files(
+                            directory,
+                            query=query,
+                            mode=mode,
+                            budget=self.budget,
+                            exclusions=floor,
+                        )
+                    else:
+                        result = read_external_file(
+                            directory,
+                            match,
+                            start_line=start,
+                            line_count=count,
+                            budget=self.budget,
+                            exclusions=floor,
+                        )
+                except WorkspaceToolExecutionError as error:
+                    if error.code == "cleanup_unproven":
+                        self.tree.owner.mark_cleanup_unproven()
+                    self.budget = ExternalReadBudget(0, 0, 0, 0, 0)
+                    return ToolResult.blocked(
+                        "The reviewed folder changed or the local file worker could not finish."
+                    )
+                self.budget = replace(
+                    self.budget,
+                    entries=self.budget.entries - result.entries_visited,
+                    input_bytes=self.budget.input_bytes - result.bytes_inspected,
+                    seconds=max(0, self.budget.seconds - (time.monotonic() - started)),
+                    output_bytes=self.budget.output_bytes - result.bytes_returned,
+                    matches=self.budget.matches - len(result.matches),
+                )
+                if self._live_root_exclusions(directory, grant.exclusions) != floor:
+                    return ToolResult.blocked(
+                        "Workspace exclusions changed. Search the approved folders again."
+                    )
+                if refusal := self._policy(provider, name, reads_content):
+                    return ToolResult.blocked(refusal)
+                if not self.current() or self.access.grant is not grant:
+                    return ToolResult.blocked("External folder access expired.")
+                partial = partial or result.partial_reason
+                if search:
+                    rows.extend(self._model_matches(directory, result.matches))
+                else:
+                    if result.text:
+                        self.route.mark_evidence(grant.route)
+                    return ToolResult(
+                        ok=True,
+                        content=json.dumps(
+                            {
+                                "text": result.text,
+                                "start_line": start,
+                                "partial_reason": partial,
+                            },
+                            ensure_ascii=False,
+                        ),
+                    )
+            if rows:
+                self.route.mark_evidence(grant.route)
+            return ToolResult(
+                ok=True,
+                content=json.dumps(
+                    {
+                        "matches": rows,
+                        "partial_reason": partial,
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+
+    @staticmethod
+    def _root_exclusions(
+        directory, exclusions: frozenset[Path]
+    ) -> tuple[SensitiveExclusion, ...]:
+        root = directory.canonical_root
+        relative = {
+            SensitiveExclusion("subtree", path.relative_to(root).as_posix())
+            if path.is_relative_to(root)
+            else SensitiveExclusion("subtree", ".")
+            for path in exclusions
+            if path.is_relative_to(root) or root.is_relative_to(path)
+        }
+        return tuple(sorted(relative))
+
+    def _model_matches(self, directory, found) -> list[dict]:
+        folder_id, label = self.folders.setdefault(
+            directory, (uuid4().hex, f"Folder {len(self.folders) + 1}")
+        )
+        rows = []
+        for entry in found:
+            match_id = uuid4().hex
+            self.matches[match_id] = (directory, replace(entry, excerpt=""))
+            rows.append(
+                {
+                    "folder": label,
+                    "folder_id": folder_id,
+                    "relative_path": entry.relative_path,
+                    "match_id": match_id,
+                    "line": entry.line,
+                    "excerpt": entry.excerpt,
+                }
+            )
+        return rows
+
+    def _policy(self, provider, name: str, reads_content: bool) -> str:
+        from tldw_chatbook.MCP.permission_store import ALWAYS_ASK_TOOLS
+
+        try:
+            if not _enabled() or self.permissions.get_kill_switch():
+                return "External folder access is Off."
+            workspace = self.registry.get_workspace(self.tree.workspace)
+            if workspace is None or workspace.archived:
+                return "The owning workspace is unavailable."
+            hubs = [provider.hub_tool_for(name)]
+            if reads_content:
+                hubs.append(provider.external_read_policy_tool())
+            for hub in hubs:
+                state = provider._resolve_state(hub)
+                if state.state == "deny":
+                    return f"{hub.name} is Off under the current tool policy."
+                if state.state not in {"ask", "allow"}:
+                    return "External folder permission could not be read."
+                if (
+                    hub.server_key,
+                    hub.name,
+                ) in ALWAYS_ASK_TOOLS or self.requires_call_approval(hub.name):
+                    return f"{hub.name} requires individual approval for each call."
+        except Exception:
+            return "External folder permission could not be read."
+        return ""
+
+
+def _enabled() -> bool:
+    from tldw_chatbook.config import coerce_bool_setting, get_cli_setting
+
+    return coerce_bool_setting(
+        get_cli_setting("tools", "external_folder_access_enabled", True), True
+    )
+
+
+def compose_external_files(
+    tree, service, requires_call_approval
+) -> ConsoleExternalFiles | None:
+    """Advertise only from a foreground primary local workspace turn."""
+    if (
+        tree is None
+        or tree.origin != WorkOrigin.MANUAL
+        or tree.light_surface
+        or tree.workspace in {None, "", DEFAULT_WORKSPACE_ID}
+        or getattr(tree.session, "runtime_backend", "local") != "local"
+        or getattr(tree.app, "served_relay_publisher", None) is not None
+        or not _enabled()
+        or not external_file_worker_available()
+    ):
+        return None
+    registry = getattr(tree.app, "workspace_registry_service", None)
+    return (
+        ConsoleExternalFiles(tree, registry, service, requires_call_approval)
+        if registry is not None
+        else None
+    )

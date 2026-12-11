@@ -76,6 +76,7 @@ class ExternalFolderGrant:
     workspace_id: str
     route: ProviderRoute
     directories: tuple[DirectoryChain, ...] = field(repr=False)
+    exclusions: frozenset[Path] = field(default=frozenset(), repr=False)
 
 
 @dataclass(eq=False, slots=True)
@@ -88,7 +89,8 @@ class ExternalFolderAccess:
     attempt_id: str
     route: ProviderRoute
     current: Callable[[], bool] = field(repr=False)
-    current_route: Callable[[], ProviderRoute] = field(repr=False)
+    current_route: Callable[[], ProviderRoute | None] = field(repr=False)
+    exclusions: Callable[[], frozenset[Path]] | None = field(default=None, repr=False)
     _grant: ExternalFolderGrant | None = field(default=None, init=False, repr=False)
     _search_denied: bool = field(default=False, init=False)
     _pending: bool = field(default=False, init=False)
@@ -127,6 +129,7 @@ class ExternalFolderAccess:
         self,
         decision: FolderAccessDecision | None,
         directories: tuple[DirectoryChain, ...],
+        exclusions: frozenset[Path],
     ) -> FolderAccessDecision | None:
         with self._lock:
             self._pending = False
@@ -142,8 +145,13 @@ class ExternalFolderAccess:
             )
             if not additions:
                 return None
+            previous_exclusions = self._grant.exclusions if self._grant else frozenset()
             self._grant = ExternalFolderGrant(
-                self.attempt_id, self.workspace_id, self.route, previous + additions
+                self.attempt_id,
+                self.workspace_id,
+                self.route,
+                previous + additions,
+                previous_exclusions | exclusions,
             )
             return decision
 
@@ -161,6 +169,7 @@ class _FolderReviewState:
     directories: tuple[DirectoryChain, ...] = ()
     token: object | None = None
     decision: FolderAccessDecision | None = None
+    exclusions: frozenset[Path] = frozenset()
 
     def update(
         self, directories: tuple[DirectoryChain, ...], error: str
@@ -253,7 +262,9 @@ class FolderAccessReviewMixin:
             if outcome == "decided" and not self._folder_round_cancelled(state):
                 decision = review.decision
         finally:
-            accepted = access._close_search_review(decision, review.directories)
+            accepted = access._close_search_review(
+                decision, review.directories, review.exclusions
+            )
         return accepted
 
     def _folder_round_cancelled(self, state: dict) -> bool:
@@ -380,10 +391,17 @@ class FolderAccessReviewMixin:
             if decision.action == "allow_search" and not directories:
                 return False
         invalid = ()
+        exclusions = frozenset()
         if decision.action == "allow_search":
             invalid = tuple(
                 chain for chain in directories if not _same_directory(chain)
             )
+            capture_exclusions = review.request.access.exclusions
+            if capture_exclusions is not None:
+                try:
+                    exclusions = capture_exclusions()
+                except Exception:
+                    return False
         with self.lock:
             review = self._answerable_folder_review_locked(decision, presentation_token)
             if review is None:
@@ -399,6 +417,7 @@ class FolderAccessReviewMixin:
                 return False
             state = self.registries["approval"][request_id]
             review.decision = decision
+            review.exclusions = exclusions
             state.update(settled=True, terminal_reason="user")
             state["event"].set()
             return True

@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import stat
 import sys
-from typing import BinaryIO
+from typing import BinaryIO, Callable
 
 from tldw_chatbook.Tools.local_tool_impls import _is_relative_sensitive_path
 from tldw_chatbook.Tools.project_index_scan_protocol import (
@@ -70,6 +70,11 @@ def _safe_stat(value, *, directory=False):
 
 def _state(value):
     return (value.st_dev, value.st_ino, value.st_mode, value.st_size, value.st_mtime_ns)
+
+
+def file_revision(value: os.stat_result) -> tuple[int, ...]:
+    """The exact file metadata seen through a no-follow lookup."""
+    return (*_state(value), value.st_ctime_ns)
 
 
 def _allowed(path, exclusions, *, directory, policy=None):
@@ -196,7 +201,12 @@ def _directory(path, exclusions):
 
 
 def capture_candidate(
-    path: str, exclusions: tuple[SensitiveExclusion, ...]
+    path: str,
+    exclusions: tuple[SensitiveExclusion, ...],
+    *,
+    max_bytes: int = MAX_FILE_BYTES,
+    expected_revision: tuple[int, ...] | None = None,
+    on_bytes: Callable[[int], None] | None = None,
 ) -> FileCapture | None:
     """Capture strict UTF-8, identity and digest from one bounded descriptor read.
 
@@ -218,7 +228,9 @@ def capture_candidate(
             kwargs = {} if os.name == "nt" else {"dir_fd": parent_fd}
             target = base / candidate.name if os.name == "nt" else candidate.name
             before = _safe_stat(os.stat(target, follow_symlinks=False, **kwargs))
-            if before.st_size > MAX_FILE_BYTES:
+            if expected_revision is not None and file_revision(before) != expected_revision:
+                raise UnsafeCapture("file_changed")
+            if before.st_size > min(MAX_FILE_BYTES, max_bytes):
                 return None
             flags = (
                 os.O_RDONLY
@@ -235,14 +247,13 @@ def capture_candidate(
                 opened = _safe_stat(os.fstat(fd))
                 if _state(before) != _state(opened):
                     raise UnsafeCapture("file_changed")
-                # A regular file may still yield short reads; never read past 1MiB+1.
                 raw = bytearray()
-                while len(raw) <= MAX_FILE_BYTES:
-                    part = os.read(
-                        fd, min(TEXT_PART_BYTES, MAX_FILE_BYTES + 1 - len(raw))
-                    )
+                while len(raw) < before.st_size:
+                    part = os.read(fd, min(TEXT_PART_BYTES, before.st_size - len(raw)))
                     if not part:
                         break
+                    if on_bytes is not None:
+                        on_bytes(len(part))
                     raw.extend(part)
                 finished = _safe_stat(os.fstat(fd))
             finally:

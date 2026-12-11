@@ -610,7 +610,7 @@ class WorktreeActivity:
         try:
             yield admitted
         finally:
-            if admitted:
+            if admitted and not owner.cleanup_unproven:
                 with self._lock:
                     del state.finite_reads[lease]
                     retired = self._retire_if_settled(claim.id)

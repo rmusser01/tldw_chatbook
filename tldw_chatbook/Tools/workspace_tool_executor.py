@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, BinaryIO, Callable
+from typing import TYPE_CHECKING, Any, BinaryIO, Callable
 
 from tldw_chatbook.STT.executor_process_tree import (
     ExecutorProcessTree,
@@ -53,6 +53,9 @@ from tldw_chatbook.Utils.sensitive_paths import (
     resolve_sensitive_context,
     sensitive_exclusions_under,
 )
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Tools.external_file_scan import _LocalScanRequest
 
 WORKSPACE_HELPER_TIMEOUT_SECONDS = 300
 DIAGNOSTIC_STDERR_MAX_BYTES = 8 * 1024
@@ -194,10 +197,17 @@ def _worker_argv() -> list[str]:
     return [sys.executable, "-I", "-m", _FIXED_WORKER_MODULE]
 
 
-def _spawn_worker(environment: dict[str, str]) -> subprocess.Popen[bytes]:
+def _spawn_worker(
+    environment: dict[str, str], *, external_read: bool = False
+) -> subprocess.Popen[bytes]:
     """Start one worker process; it blocks reading its request from stdin."""
+    argv = (
+        [sys.executable, "-I", "-B", "-m", "tldw_chatbook.Tools.external_file_scan"]
+        if external_read
+        else _worker_argv()
+    )
     return subprocess.Popen(
-        _worker_argv(),
+        argv,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -504,6 +514,13 @@ class WorkspaceToolExecutor:
                 "(use the ssh transport executor)"
             )
         request = self._build_request(operation, arguments, intent=intent)
+        return self._execute_local_request(request)
+
+    def _execute_local_request(
+        self, request: WorkspaceToolRequest | _LocalScanRequest, *, external_read: bool = False
+    ) -> str:
+        if self._remote_root is not None:
+            raise WorkspaceToolExecutionError("invalid_request")
         deadline = time.monotonic() + request.timeout_seconds
         process: subprocess.Popen[bytes] | None = None
         tree: ExecutorProcessTree | None = None
@@ -517,12 +534,16 @@ class WorkspaceToolExecutor:
         cleanup_attempted = False
         try:
             environment = workspace_worker_environment(self._workspace_root)
-            spares = _spares_usable()
+            spares = not external_read and _spares_usable()
             key = _spare_key(environment) if spares else None
             if key is not None:
                 process = _take_spare(key)
             if process is None:
-                process = _spawn_worker(environment)
+                process = (
+                    _spawn_worker(environment, external_read=True)
+                    if external_read
+                    else _spawn_worker(environment)
+                )
             if key is not None:
                 _start_spare(key, environment)
             adapter = _PopenProcessAdapter(process)
