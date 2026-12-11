@@ -338,6 +338,38 @@ class TestBehaviourDeltas:
             "not selected",
         )
 
+    @pytest.mark.parametrize("provider", ["local_mlx_lm", "local_llm"])
+    def test_a_real_save_dev_misread_now_ticks_the_summary(self, provider):
+        """Code review item 2 (a favourable delta, delta 4). Dev's row read an
+        ``api_url``/``api_base_url`` from the table named exactly like
+        chat_defaults' provider. MLX-LM saves a host and port instead
+        (TASK-41145), and local_llm's table is ``[api_settings.local-llm]``,
+        so dev read ✗ right after the wizard's own save; the predicate reads
+        the save's provenance record and ticks."""
+        config = _template()
+        draft = ProviderSetupDraft(
+            provider=provider,
+            model="m1",
+            endpoint=USER_LLAMA_URL,
+            credential_source="none",
+            credential_revision=0,
+            draft_generation=0,
+        )
+        config = _apply(config, build_provider_setup_mutation(draft, config))
+        config["first_run"] = {"setup_started": True}
+
+        assert config["chat_defaults"]["provider"] == provider
+        assert config["provider_setup"]["confirmed"] == {provider: True}
+        rows = _rows(config, {})
+        assert (rows["Provider"].state, rows["Provider"].detail) == (
+            ROW_CONFIGURED,
+            provider,
+        )
+        assert (rows["Default model"].state, rows["Default model"].detail) == (
+            ROW_CONFIGURED,
+            "m1",
+        )
+
     def test_the_defaults_own_provider_ticks_both_rows(self):
         config = _template()
         config["first_run"] = {"setup_started": True}
