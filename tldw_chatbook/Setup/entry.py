@@ -185,7 +185,20 @@ def _chat_provider_uses(
     """The per-table answers: how each usable table makes its provider usable.
 
     With ``provider``, only the first ``[api_settings.*]`` table whose
-    normalised name is that provider's is read, as readiness resolves it.
+    ``provider_config_key`` equals that provider's is read, and its key is
+    resolved with ``resolve_provider_credential``. That matches Console
+    readiness (``get_provider_readiness``) for most providers and is looser
+    for six (code review, item 4; TASK-34100.20.3):
+
+    - moonshot and zai: readiness requires the exact canonical table, treats
+      a duplicate normalised spelling as invalid, and re-resolves the key
+      through the provider's send resolver;
+    - qwencloud: readiness merges an alias table under the canonical one;
+    - azure, cloudflare and databricks: readiness also requires a base URL,
+      so a key with none is usable here but not ready there.
+
+    Dev's predicates were the same or looser, and setup asks for those
+    three's URL above the key.
     """
     api_settings = app_config.get("api_settings")
     if not isinstance(api_settings, Mapping):
@@ -248,7 +261,8 @@ def has_usable_chat_provider(
     ``[provider_setup]`` table also reads that provider's legacy
     value-vs-template provenance, so the Summary agrees with Console
     readiness on a keyless default set up before the record existed (code
-    review, item 1).
+    review, item 1). The per-provider answer is still looser than readiness
+    for six providers; ``_chat_provider_uses`` lists them.
 
     Template values never count. Every profile carries the template's
     ``[api_settings.*]`` tables, with about a dozen local endpoints and a
