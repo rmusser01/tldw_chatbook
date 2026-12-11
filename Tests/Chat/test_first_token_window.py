@@ -1202,6 +1202,35 @@ def test_make_default_for_new_chats_takes_a_no_reply_model(outcome, refused) -> 
         assert mutation is not None
 
 
+# Review round r2 (G06-CR2-01): round r1 opened the default to a 'no reply'
+# model at the save, but Chat settings' default buttons still read "can it
+# send natively" ("Unavailable: …", Make default disabled).
+
+
+@pytest.mark.parametrize(
+    ("outcome", "refused"), [("no_reply", False), ("404", True), ("401", True)]
+)
+@pytest.mark.usefixtures("_fresh_ledger")
+def test_chat_settings_default_actions_take_a_no_reply_model(outcome, refused) -> None:
+    from tldw_chatbook.Chat.console_session_settings import default_save_refusal
+
+    if outcome == "no_reply":
+        CONSOLE_SEND_OUTCOMES.record_no_reply("openai", "gpt-4o")
+    else:
+        CONSOLE_SEND_OUTCOMES.record_status("openai", "gpt-4o", KEY, int(outcome))
+    readiness = _timeout_readiness()
+    assert readiness.blocker == {
+        "no_reply": "no_reply_on_send",
+        "404": "model_unavailable",
+        "401": "key_rejected_on_send",
+    }[outcome]
+
+    copy = default_save_refusal(readiness, readiness)
+
+    assert copy.startswith("Unavailable: ") is refused
+    assert bool(copy) is refused
+
+
 @pytest.mark.usefixtures("_fresh_ledger")
 def test_the_switcher_judges_the_timed_out_model_on_its_own_row() -> None:
     CONSOLE_SEND_OUTCOMES.record_no_reply("openai", "gpt-4o")

@@ -449,7 +449,8 @@ any of that provider's settings (its key, endpoint or models). A later send to
 that model that fails another way also replaces "no reply", and a "no reply"
 replaces an earlier "model not found". "No reply" says the model was slow,
 not that it is missing: it can still be made the default for new chats
-(**Ctrl+N**), and Home still counts Console as ready. Saving
+(**Ctrl+N**, or **Make default for new chats** in Chat settings), and Home
+still counts Console as ready. Saving
 anything else, such as another provider or the app's own state when you
 visit a screen, keeps them. A 403 changes nothing, because it is often
 about one message or model rather than the key.

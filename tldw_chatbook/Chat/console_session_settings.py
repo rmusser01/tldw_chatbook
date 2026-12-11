@@ -4326,7 +4326,9 @@ def default_save_refusal(
     'Make default for new chats' also apply the pair to this chat, so a draft
     whose replies fill its model's window is refused as Apply and the
     switcher refuse it, in the capacity verdict's own words; otherwise a
-    pair that cannot send natively is refused as before.
+    pair new chats cannot start on is refused as before. TASK-34100.5 review
+    r2: that is ``accepts_new_chats``, as Ctrl+N and the switcher read it, so
+    a 'no reply' model (slow, not missing) is not refused here either.
 
     Args:
         readiness: The open draft's verdict (its own Max tokens).
@@ -4337,6 +4339,6 @@ def default_save_refusal(
     """
     if readiness.blocker == "capacity_exhausted":
         return f"Unavailable: {readiness.detail}"
-    if not default_readiness.native_send_supported:
+    if not default_readiness.accepts_new_chats:
         return f"Unavailable: {default_readiness.detail}"
     return ""
