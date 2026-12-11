@@ -4768,3 +4768,9 @@ Tests/UI/test_library_crit8_polish_shell.py::test_the_keywords_field_is_its_own_
 Tests/UI/test_library_crit8_polish_shell.py::test_overlapping_syncs_mid_edit_keep_the_readers_place
 Tests/UI/test_library_crit8_polish_shell.py::test_a_sync_mid_edit_repaints_the_list_pane_and_keeps_its_scroll
 Tests/UI/test_chunking_lab_edit_publication.py::test_status_preparation_preserves_unhandled_json_input
+# Roleplay frame B3 (TASK-33910.5, R16): Ctrl+S saves only from inside the
+# character or persona editor now (owner decision O1), and the save-in-place
+# pins press it from an editor field; the file ran in no PR lane. Whole file
+# (6 tests, 10.4 s serially, not bootstrap_profile), appended at the tail so
+# no existing entry changes shard.
+Tests/UI/test_personas_editor_save_in_place.py
