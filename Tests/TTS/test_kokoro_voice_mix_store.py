@@ -336,3 +336,39 @@ def test_legacy_blend_whose_recipe_would_not_parse_is_skipped(p):
     assert s.error is None
     assert [m.legacy_key for m in s.mixes] == ["Duet"]
     assert any("Skipping old Kokoro blend 'Tiny'" in line for line in warnings)
+
+
+HUGE = 10**400  # a JSON integer too large for a float: float() raises OverflowError
+
+
+@pytest.mark.parametrize("field", ["weight", "speed"])
+def test_v1_number_too_large_for_a_float_is_unreadable_not_a_crash(p, field):
+    mix = {"id": "0123456789ab", "name": "A", "speed": 1, "voices": [{"id": "af_bella", "weight": 1}]}
+    if field == "weight":
+        mix["voices"][0]["weight"] = HUGE
+    else:
+        mix["speed"] = HUGE
+    p.write_text(json.dumps({"format": "kokoro_voice_mixes", "version": 1, "mixes": [mix]}))
+    s = load_mix_store(p)
+    assert s.error and s.mixes == ()
+
+
+def test_legacy_weight_too_large_for_a_float_skips_only_that_blend(p):
+    p.write_text(json.dumps({"Huge": {"voices": [["af_bella", HUGE]]}, **OLD}))
+    s = load_mix_store(p)
+    assert s.error is None
+    assert [m.legacy_key for m in s.mixes] == ["Duet"]
+
+
+def test_legacy_blend_named_format_still_migrates(p):
+    p.write_text(json.dumps({"format": {"voices": [["af_bella", 1.0]]}, **OLD}))
+    s = load_mix_store(p)
+    assert s.error is None
+    assert [m.name for m in s.mixes] == ["format", "Duet"]
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_unique_mix_name_never_returns_a_blank_name(blank):
+    assert unique_mix_name(MixStore(), blank) == "Untitled mix"
+    taken = upsert_mix(MixStore(), _mix("Untitled mix"))
+    assert unique_mix_name(taken, blank) == "Untitled mix (2)"
