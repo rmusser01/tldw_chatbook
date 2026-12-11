@@ -26,9 +26,8 @@ from __future__ import annotations
 
 import math
 from fractions import Fraction
-from functools import partial
 from pathlib import Path
-from typing import Iterable, Literal
+from typing import Callable, Iterable, Literal
 
 from rich.text import Text
 from textual import on
@@ -68,12 +67,6 @@ SHORT_TIER_CLASS = "setup-frame-short"
 TALL_TIER_CLASS = "setup-frame-tall"
 #: The regular tier's lower rows (30-39): only the Summary changes there.
 SNUG_TIER_CLASS = "setup-frame-snug"
-
-#: A focus reveal waits for the focused control's step to be laid out after
-#: a step change, polling this often, at most this many times (half a second
-#: in all; code review item 2).
-REVEAL_LAYOUT_POLL_SECONDS = 0.02
-REVEAL_LAYOUT_WAITS = 25
 
 #: The wizard's helper and status lines: a focused control's reveal shows
 #: those directly under it too (review r2 g09v6-r2-F5).
@@ -264,12 +257,12 @@ def reveal_after_refresh(widget: Widget) -> None:
     and the refresh this waits for can land before that step has any layout
     (code review item 2: every region still ``Region(0, 0, 0, 0)``, so the
     reveal moved nothing and nothing revealed afterwards). Until the widget
-    and its scroll container have a size, the reveal polls on a short timer,
-    at most :data:`REVEAL_LAYOUT_WAITS` times. A timer rather than the next
-    refresh: on a step change the tracker's ``recompose`` holds
-    ``App.batch_update`` across its awaits, Textual still runs after-refresh
-    callbacks then without laying out, and re-arming per refresh spun
-    through every try inside that batch without letting it finish.
+    and its scroll container have a size, the reveal waits for the screen's
+    next layout: ``screen_layout_refresh_signal``, which Textual publishes at
+    the end of every layout refresh (re-review item 2). Not the next refresh:
+    on a step change the tracker's ``recompose`` holds ``App.batch_update``
+    across its awaits, and Textual runs after-refresh callbacks then without
+    laying out; a 0.5 s timer poll gave up silently under a 0.7 s hold.
 
     Args:
         widget: The focused widget to reveal.
@@ -279,17 +272,14 @@ def reveal_after_refresh(widget: Widget) -> None:
     except Exception:  # noqa: BLE001 - detached: nothing to reveal
         return
 
-    def reveal(waits: int = 0) -> None:
+    def reveal() -> None:
         if screen.focused is not widget or not widget.is_attached:
             return
         scroller = _scroller(widget) or widget.parent
         if not widget.region or (
             isinstance(scroller, Widget) and not scroller.region
         ):
-            if waits < REVEAL_LAYOUT_WAITS:
-                screen.set_timer(
-                    REVEAL_LAYOUT_POLL_SECONDS, partial(reveal, waits + 1)
-                )
+            _after_next_layout(screen, widget, reveal)
             return
         if isinstance(widget, ProviderChoiceList):
             if not screen.can_view_entire(widget) and not _highlight_in_view(widget):
@@ -305,6 +295,23 @@ def reveal_after_refresh(widget: Widget) -> None:
         scroll_to_show(scroller, _rows_of(group), _rows_of([widget]))
 
     screen.call_after_refresh(reveal)
+
+
+def _after_next_layout(screen: Screen, widget: Widget, callback: Callable[[], None]) -> None:
+    """Call ``callback`` once, after ``screen``'s next layout refresh.
+
+    Args:
+        screen: The screen whose layout is awaited.
+        widget: The subscriber; a later call for it replaces this one.
+        callback: What to run once the layout has landed.
+    """
+    signal = screen.screen_layout_refresh_signal
+
+    def once(_screen: Screen) -> None:
+        signal.unsubscribe(widget)
+        callback()
+
+    signal.subscribe(widget, once)
 
 
 def control_group(widget: Widget) -> list[Widget]:
