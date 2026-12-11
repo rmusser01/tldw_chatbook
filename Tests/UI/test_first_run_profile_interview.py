@@ -270,8 +270,9 @@ async def test_completed_exit_route_continues_once_after_interview() -> None:
 
 def test_first_run_rerun_result_can_offer_interview_once() -> None:
     app = _FirstRunHarness()
-    app._handle_first_run_wizard_result = lambda result: (
-        TldwCli._handle_first_run_wizard_result(app, result)
+    # TASK-34100.10: the public alias now forwards ``cancel_to_console``.
+    app._handle_first_run_wizard_result = lambda result, **kwargs: (
+        TldwCli._handle_first_run_wizard_result(app, result, **kwargs)
     )
 
     TldwCli.handle_first_run_wizard_result(

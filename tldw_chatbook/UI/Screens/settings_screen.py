@@ -32598,15 +32598,14 @@ class SettingsScreen(BaseAppScreen):
     @on(Button.Pressed, "#settings-run-setup-wizard")
     def handle_run_setup_wizard(self, event: Button.Pressed) -> None:
         event.stop()
-        from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import FirstRunSetupWizard
-
-        # Wire the app-level result callback so a truthy exit_route off the
-        # Summary step ("Go to Chat") still navigates -- without it, the
-        # exit_route is silently dropped and re-run's "Go to Chat" is dead.
-        self.app.push_screen(
-            FirstRunSetupWizard(self.app_instance, rerun=True),
-            self.app_instance.handle_first_run_wizard_result,
+        from tldw_chatbook.UI.Wizards.setup_entry import (
+            ORIGIN_SETTINGS,
+            open_setup_wizard,
         )
+
+        # TASK-34100.10: the one guarded entry wires the app's result handler
+        # (the Summary's exits still navigate) and returns here on cancel.
+        open_setup_wizard(self.app_instance, origin=ORIGIN_SETTINGS)
 
     @on(Button.Pressed, ".settings-advanced-guided-path-button")
     def handle_advanced_guided_path(self, event: Button.Pressed) -> None:

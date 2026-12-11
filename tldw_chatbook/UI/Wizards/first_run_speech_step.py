@@ -190,12 +190,10 @@ class SpeechSetupStep(SetupStep):
         # first_run_speech_step_state.should_persist_speech_config.
         self._acted_this_run = False
         app_config = getattr(self.wizard.app_instance, "app_config", {}) or {}
-        transcription = (
-            app_config.get("transcription", {})
-            if isinstance(app_config, Mapping)
-            else {}
-        )
-        prefill = speech_state.read_speech_prefill(app_config)
+        # TASK-34100.10 AC#11: load_settings() drops [transcription] (a known
+        # drop), so after a restart only the file's own table holds it.
+        transcription = wizard_state_sections(self.wizard)
+        prefill = self._prefill()
         if prefill.provider_id == speech_state.routing_policy().parakeet_provider_id:
             selected = speech_state.resolve_speech_selection(
                 selected_language=prefill.language,
@@ -268,12 +266,9 @@ class SpeechSetupStep(SetupStep):
     def _model_label(self) -> str:
         selection = self._selection()
         descriptor = parakeet_descriptor(selection.model_id, selection.precision)
-        policy = speech_state.routing_policy()
-        version = "v2" if descriptor.model_id == policy.parakeet_v2_model_id else "v3"
-        language = speech_state.LANGUAGE_DISPLAY_NAMES.get(
-            selection.language, selection.language
+        return speech_state.parakeet_label(
+            descriptor.model_id, selection.language, descriptor.precision
         )
-        return f"Parakeet {version} ({language}, {descriptor.precision.upper()})"
 
     # -- review finding 2: read the PRESSED radio, never a hardcoded default --
     _PRECISION_RADIO_ID_PREFIX = "setup-speech-precision-"
@@ -410,37 +405,52 @@ class SpeechSetupStep(SetupStep):
         return button_id[len(id_prefix) :]
 
     def _prefill(self) -> Any:
-        app_config = getattr(self.wizard.app_instance, "app_config", {}) or {}
-        return speech_state.read_speech_prefill(app_config)
+        """The saved ``[transcription]`` defaults (the file's, not the projection's)."""
+        return speech_state.read_speech_prefill(
+            {speech_state.TRANSCRIPTION_SECTION: wizard_state_sections(self.wizard)}
+        )
 
     def _installed_active(self) -> bool:
         item = self._installed_item
         return bool(item is not None and item.active)
 
+    @staticmethod
+    def _selection_differs(
+        prefill: speech_state.SpeechPrefill,
+        selection: speech_state.SpeechSelection,
+    ) -> bool:
+        return (selection.model_id, selection.language) != (
+            prefill.model_id,
+            prefill.language,
+        ) or prefill.precision not in ("", selection.precision)
+
     def _prefill_status_text(self) -> str:
         """AC#5's "re-run prefills" clause: show what is already persisted.
 
-        Reads ``self.wizard.app_instance.app_config`` directly -- the same
-        in-memory, already-loaded dict other steps read synchronously in
-        compose_step() (e.g. RagStep._embedding_model_ids()) -- so this
-        needs no worker. ``installed_active``/``acted_this_run`` make the
+        Reads the config file's ``[transcription]`` through ``_prefill()``
+        (``wizard_config_sections``; ``load_settings()`` drops that table,
+        TASK-34100.10 AC#11), a cached read, so this needs no worker.
+        ``installed_active``/``acted_this_run`` make the
         copy state-aware (review NEW-2): the "installing or activating"
         promise is only shown when one of those is still a real action.
         """
+        prefill, selection = self._prefill(), self._selection()
         return speech_state.speech_prefill_status(
-            self._prefill(),
+            prefill,
             installed_active=self._installed_active(),
             acted_this_run=self._acted_this_run,
             runtime_installed=self._runtime_installed(),
             selected_label=self._model_label(),
+            # TASK-34100.10 AC#11: picking another model warns before it replaces.
+            selection_differs=self._selection_differs(prefill, selection),
         )
 
     def _use_as_default_offer(self) -> bool:
         """Review NEW-2: offer the real affordance the prefill sentence
         promises -- installed AND active (so neither Install nor Activate
-        is available), a DIFFERENT provider is currently persisted, the
-        runtime can actually run Parakeet, and the user has not already
-        opted in this run (once acted, commit() already persists on Next).
+        is available), a DIFFERENT provider or Parakeet selection is currently
+        persisted, the runtime can actually run Parakeet, and the user has not
+        already opted in this run (once acted, commit() already persists on Next).
         """
         if self._acted_this_run:
             return False
@@ -448,8 +458,10 @@ class SpeechSetupStep(SetupStep):
             return False
         if not self._installed_active():
             return False
-        prefill = self._prefill()
-        return prefill.provider_id != speech_state.routing_policy().parakeet_provider_id
+        prefill, selection = self._prefill(), self._selection()
+        return prefill.provider_id != speech_state.routing_policy().parakeet_provider_id or self._selection_differs(
+            prefill, selection
+        )
 
     @property
     def _lifecycle_pending(self) -> bool:

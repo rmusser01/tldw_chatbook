@@ -373,9 +373,8 @@ class TestSpeechPrefillStatus:
             language="en",
         )
         text = speech_prefill_status(prefill)
-        assert "Already" in text
-        assert "nemo-parakeet-tdt-0.6b-v2" in text
-        assert "en" in text
+        # TASK-34100.10 code review: the saved default is named as the pick is.
+        assert text == "Already your default: Parakeet v2 (English)."
 
     def test_runtime_absent_states_the_config_without_directing_to_a_button(self):
         """Final-review residual of NEW-2: with the onnx-asr runtime absent

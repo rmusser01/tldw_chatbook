@@ -508,6 +508,14 @@ step reads choice first, then action: a "Recommended:" card with the download
 size, a Language list, **Review and install…**, and an **Advanced** section
 with precision, "Use model from disk…" and the transcribe.cpp GGUF option.
 Nothing is written to `[transcription]` unless you chose something in this run.
+On a re-run, even after a restart, the step starts from what config.toml
+saved: a saved Parakeet model has its language and precision preselected and
+reads "Already your default: …", a configured transcribe.cpp GGUF says so, and
+picking a different model or precision warns that installing or activating it
+will replace your default. On a first run the step names the dictation engine
+your new config.toml already uses (picked for this computer: parakeet-mlx or
+lightning-whisper-mlx on a Mac that has them, otherwise faster-whisper), since
+installing Parakeet here replaces it.
 
 The Appearance step lists themes by name with their tone ("Default dark",
 "Nord · dark"), offers **Startup animation: Off / Short (2 s) / Full**,
@@ -659,6 +667,14 @@ just won't resume from that step. **Skip setup** on the first step does the
 same when it cannot record that setup is finished; exiting then means setup
 opens again the next time chatbook starts.
 
+Skipping or exiting a first-run setup lands on Console, with its **Get
+started** card. After **Skip setup**, later launches open Console too. **Exit
+setup** leaves setup unfinished, so when it saved where you were, the next
+launch opens Home and asks "Continue setup?". **Skip setup** also records the
+Summary's default answer to the online model-list question (off), so skipping
+never raises "Check model lists online?" afterwards; turn the check on any
+time in Settings.
+
 Choosing **OmniVoice** shows a local panel instead of the endpoint fields: it
 tells you if the `omnivoice_tts` engine is missing, installs the 1.1 GB model
 through the same consent dialog as the model browser, and tests a sample on
@@ -718,7 +734,10 @@ Console opening, a single notice names the model Console is using instead.
 The Summary also asks — once, default off — whether chatbook may check your
 configured providers' model lists online at startup. Whatever you choose is
 final until you change it in Settings; finishing setup never hands you a
-separate consent pop-up afterwards. Local servers (see *Local servers*) are
+separate consent pop-up afterwards. When chatbook does ask (an exported key, or
+a config from before this question existed), it names only the providers whose
+model lists it would check with your key, and it doesn't ask when none has a
+key. Local servers (see *Local servers*) are
 auto-detected on localhost only; no probe traffic leaves your machine without
 your action.
 
@@ -987,7 +1006,13 @@ once. The full setup is still in Settings ▸ Diagnostics ▸ Run setup wizard.
 ## Running it again
 
 - **Settings ▸ Diagnostics ▸ Run Setup Wizard**, or
-- Command palette: "Setup: Run setup wizard…"
+- Command palette: "Setup: Run setup wizard…", or
+- the hint beside Console's composer when sending is blocked on provider setup (click it).
+
+Cancelling a re-run (**Exit setup**, or **Skip setup** on its first step)
+returns to the screen you opened it from. Only one setup can be open: asking
+again while it is open keeps you where you are and says "Setup is already
+open."
 
 On a re-run, current values are prefilled and stored API keys are shown only
 as "configured" — never displayed.
