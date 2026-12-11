@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -18,6 +19,9 @@ class StudioDialog(ModalScreen):
     """Scope asynchronous results to the mounted view and active authenticated client."""
 
     BINDINGS = [("escape", "close", "Close")]
+    CSS_PATH = str(
+        Path(__file__).resolve().parents[2] / "css" / "screen_agentic_library.tcss"
+    )
     DEFAULT_CSS = """
     StudioDialog { align: center middle; }
     StudioDialog > VerticalScroll {
@@ -26,11 +30,11 @@ class StudioDialog(ModalScreen):
     }
     StudioDialog TextArea { height: 5; }
     StudioDialog Button { margin: 0 1 0 0; }
-    StudioDialog .answer { padding: 0 1; border-left: solid $primary; min-height: 2; }
+    StudioDialog .library-studio-answer { padding: 0 1; border-left: solid $primary; min-height: 2; }
     """
 
     def __init__(self, service: Any, account: Callable[[], object]) -> None:
-        super().__init__()
+        super().__init__(classes="library-studio-dialog")
         self.service = service
         self.account = account
         self.owner = account()
@@ -119,7 +123,6 @@ class StudioCompareModal(StudioDialog):
     StudioCompareModal .version-result { width: 1fr; }
     StudioCompareModal.narrow #answers { layout: vertical; }
     StudioCompareModal.narrow .version-result { width: 100%; }
-    StudioCompareModal .answer:focus { border-left: heavy $accent; }
     """
 
     def on_resize(self, event: events.Resize) -> None:
@@ -150,7 +153,7 @@ class StudioCompareModal(StudioDialog):
                     with Vertical(classes="version-result"):
                         yield Label(side.capitalize())
                         result = Static(
-                            "", id=f"{side}-output", classes="answer", markup=False
+                            "", id=f"{side}-output", classes="library-studio-answer", markup=False
                         )
                         result.can_focus = True
                         yield result
@@ -418,7 +421,7 @@ class ReviewCaseDraft(StudioDialog):
             yield Label("Original run input")
             yield Static(original, markup=False)
             yield Label("Observed answer")
-            yield Static(self.answer, markup=False, classes="answer")
+            yield Static(self.answer, markup=False, classes="library-studio-answer")
             yield Label("Test input (editable)")
             yield TextArea(original, id="case-input")
             yield Label("Reviewer note")

@@ -2978,3 +2978,13 @@ LibraryIngestCanvas #library-ingest-latest-batch {
     height: auto;
     text-style: bold;
 }
+
+StudioCompareModal.library-studio-dialog .library-studio-answer:focus {
+    border-left: heavy $ds-grid-line;
+}
+
+/* The shared Studio frame widens when its Library sheet loads. */
+App.-wide-viewport StudioDialog.library-studio-dialog > VerticalScroll {
+    width: $ds-percent-85;
+    max-width: $ds-size-170;
+}

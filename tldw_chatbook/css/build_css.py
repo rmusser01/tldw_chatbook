@@ -512,6 +512,7 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         prefixes={
             "library": (
                 "library",
+                "-wide-viewport",
                 "input--placeholder",
                 "input--selection",
                 "input--cursor",

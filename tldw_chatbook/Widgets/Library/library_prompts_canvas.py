@@ -685,18 +685,19 @@ class LibraryPromptsListCanvas(PostRecomposeCallback, Vertical):
                 if browse_result.status in {"loading", "error"}
                 else browse_result.total_items
             )
-        yield Static(
-            "Prompts" if total is None else f"Prompts ({total})",
-            id="library-prompts-header",
-            classes="destination-section",
-            markup=False,
-        )
-        yield Button(
-            "Open Prompt Studio",
-            id="library-open-prompt-studio",
-            classes="library-canvas-action",
-            compact=True,
-        )
+        with Horizontal(classes="h-auto"):
+            yield Static(
+                "Prompts" if total is None else f"Prompts ({total})",
+                id="library-prompts-header",
+                classes="destination-section w-fill",
+                markup=False,
+            )
+            yield Button(
+                "Open Prompt Studio",
+                id="library-open-prompt-studio",
+                classes="library-canvas-action",
+                compact=True,
+            )
         # TASK-41502: prune-safe, because the Library snapshot reconcile can
         # replace this canvas while a recompose's new filter is still composing.
         type_filter = PruneSafeSelect(

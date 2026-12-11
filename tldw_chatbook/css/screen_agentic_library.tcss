@@ -4455,6 +4455,16 @@ LibraryIngestCanvas #library-ingest-latest-batch {
     height: auto;
     text-style: bold;
 }
+
+StudioCompareModal.library-studio-dialog .library-studio-answer:focus {
+    border-left: heavy $ds-grid-line;
+}
+
+/* The shared Studio frame widens when its Library sheet loads. */
+App.-wide-viewport StudioDialog.library-studio-dialog > VerticalScroll {
+    width: $ds-percent-85;
+    max-width: $ds-size-170;
+}
 /* Library Notes panels: the workbench's row wrappers, New note, and lasting sync
    (roots, status, review and history rows). Carved verbatim from the tail of
    _library_panels.tcss on 2026-10-20 (ADR-161 spec 3.5's 2,000-line ceiling,
