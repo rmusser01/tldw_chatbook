@@ -1361,12 +1361,15 @@ def test_every_footer_chip_is_armed_where_it_shows(control, state):
         ("Delete…", "enter delete…"),
         ("Re\nlabel", "enter re label"),
         ("A" + "b" * 40, "enter a" + "b" * 22 + "…"),
+        # An acronym keeps its case (no Roleplay button starts with one yet).
+        ("TTS preview", "enter TTS preview"),
     ],
 )
 def test_enter_names_a_button_by_its_label_as_a_short_verb(label, chip):
     """The Enter chip repeats a work button's label as a verb on one line,
     cut so a long label never takes the footer; a symbol-only label (a rail
-    collapse) names nothing."""
+    collapse) names nothing, and only a leading capital that starts a word
+    is lowered."""
     focus = fs.FocusFacts("personas-some-button", WHERE["card"], "button", label)
     context = fs.footer_context("WORK_BTN", focus, fs.KeyState())
     enter = [f"{a.key} {a.label}" for a in context.actions if a.key == "enter"]
