@@ -887,6 +887,9 @@ Backup coverage is still growing: the Review lists each store, and one
 marked `unsupported` (on some profiles that includes the config and the main
 databases) is not in the archive. Until the Review shows what you need as
 included, carry config.toml and the data folder as described above.
+Console run logs kept in a project folder bound to a workspace (its
+`.agent-runs` folder) are listed and included as well, so the removed-folder
+problem below applies to that folder too.
 
 On the new machine, restore the archive as an isolated profile. First make
 a private folder for restores, for example `mkdir -m 700 ~/chatbook-restores`:
