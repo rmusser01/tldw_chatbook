@@ -3,10 +3,10 @@ id: TASK-36191
 title: >-
   Tests: the timer-path update inventory is red on origin/dev
   (ProjectIndexBindingCard poll)
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-10-22 18:22'
-updated_date: '2026-11-15 02:25'
+updated_date: '2026-12-11 16:00'
 labels:
   - tests
   - dev-red
@@ -28,9 +28,9 @@ Reproduce: run the file alone from a detached origin/dev worktree (`.venv/bin/py
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each ProjectIndexBindingCard update reached from its poll passes layout= or has a CLASSIFIED_SITES row saying why it needs none
-- [ ] #2 The card's poll is in EXPECTED_CLOCK_ROOTS
-- [ ] #3 The file passes on origin/dev, and is on a PR-required lane or the reason it is not is recorded
+- [x] #1 Each ProjectIndexBindingCard update reached from its poll passes layout= or has a CLASSIFIED_SITES row saying why it needs none
+- [x] #2 The card's poll is in EXPECTED_CLOCK_ROOTS
+- [x] #3 The file passes on origin/dev, and is on a PR-required lane or the reason it is not is recorded
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -40,3 +40,11 @@ Reproduce: run the file alone from a detached origin/dev worktree (`.venv/bin/py
 **2026-11-15 (round-14 closeout).** Still red at the round-14 stack top c7d4a41717: `Tests/Architecture/test_timer_path_static_update_inventory.py` serially through run.sh, 2 failed (`test_no_timer_path_update_defaults_to_layout_true`, `test_clock_root_set_is_pinned`), 17 passed. No new task was filed; this task owns both.
 
 **2026-11-18 (round 16).** Still red at the round-16 wave-1 stack top (dev 97f8c58c0c plus wave 1): 2 failed / 17 passed serially through run.sh. Several round-16 implementers saw it; no new task was filed (a duplicate filed in round 16 was dropped in review).
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**Closed 2026-12-11: already fixed on dev; no code change.** Duplicate of TASK-42147 (Done): `c0f146afe5` "test(architecture): move two reviewed diagnostic rows and pin the project-index clock root" added the `Widgets/Settings_Widgets/project_index_binding_card.py` CLASSIFIED_SITES rows and the `_poll` clock root in `Tests/Architecture/test_timer_path_static_update_inventory.py`; `b81aeefa42` put the file on the architecture-guards PR lane.
+
+Re-checked: private-profile runner on Windows, dev `82280a724f`, 2026-12-11: `Tests/Architecture/test_timer_path_static_update_inventory.py` passed. All 3 open acceptance criteria are met by the change and tests named above.
+<!-- SECTION:NOTES:END -->

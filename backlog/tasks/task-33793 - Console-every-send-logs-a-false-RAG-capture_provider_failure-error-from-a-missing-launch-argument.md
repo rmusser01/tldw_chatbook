@@ -3,7 +3,7 @@ id: TASK-33793
 title: >-
   Console: every send logs a false RAG capture_provider_failure error from a
   missing launch argument
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-10-02 04:57'
 labels:
@@ -38,8 +38,16 @@ This is also the Console review ledger's G2-37: TASK-33621 lists it among relate
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A Console send with nothing staged logs no capture_provider_failure error and writes no "Retrieval failed" Trace event.
-- [ ] #2 A Console send with staged evidence still captures it exactly as before.
-- [ ] #3 When the capture provider genuinely fails, the log line names the exception type and contains no draft or evidence content.
-- [ ] #4 A test exercises the Console's RAG capture with the provider exactly as production wires it, not a stub with a different signature; it fails on the current code.
+- [x] #1 A Console send with nothing staged logs no capture_provider_failure error and writes no "Retrieval failed" Trace event.
+- [x] #2 A Console send with staged evidence still captures it exactly as before.
+- [x] #3 When the capture provider genuinely fails, the log line names the exception type and contains no draft or evidence content.
+- [x] #4 A test exercises the Console's RAG capture with the provider exactly as production wires it, not a stub with a different signature; it fails on the current code.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**Closed 2026-12-11: already fixed on dev; no code change.** Duplicate of TASK-33940.4 (Done; review finding G2-37), fixed by `9fcf153421` "fix(console): unblock system-prompt captures and runtime RAG capture": `Chat/console_chat_controller.py` calls `captured = await provider(draft, turn_context, launch=None)` with the production signature and logs `exception_type=` (no content) on a real failure. Pinned by `Tests/Chat/test_console_runtime_rag_capture_wiring.py` (real runtime wiring, not a stub).
+
+Re-checked: private-profile runner on Windows, dev `82280a724f`, 2026-12-11: `Tests/Chat/test_console_runtime_rag_capture_wiring.py` passed. All 4 open acceptance criteria are met by the change and tests named above.
+<!-- SECTION:NOTES:END -->

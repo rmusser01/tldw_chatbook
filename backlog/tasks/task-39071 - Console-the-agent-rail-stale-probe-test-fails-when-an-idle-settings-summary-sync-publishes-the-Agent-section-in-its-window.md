@@ -3,7 +3,7 @@ id: TASK-39071
 title: >-
   Console: the agent-rail stale-probe test fails when an idle settings-summary
   sync publishes the Agent section in its window
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-06 16:11'
 labels:
@@ -22,7 +22,15 @@ Tests/UI/test_console_agent_rail.py::test_full_log_slow_probe_is_off_thread_and_
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The test fails when the stale probe's result (run-a's availability) is published after the target moved to run-b, and passes when only unrelated Agent-section syncs run in that window
-- [ ] #2 A mutant that publishes the stale probe's result still fails the test
-- [ ] #3 The test passes 10 of 10 runs on dev under concurrent load (for example two other pytest processes running)
+- [x] #1 The test fails when the stale probe's result (run-a's availability) is published after the target moved to run-b, and passes when only unrelated Agent-section syncs run in that window
+- [x] #2 A mutant that publishes the stale probe's result still fails the test
+- [x] #3 The test passes 10 of 10 runs on dev under concurrent load (for example two other pytest processes running)
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**Closed 2026-12-11: already fixed on dev; no code change.** Duplicate of TASK-42469 (Done), fixed by `64991d97d2` "test(console): agent rail doubles answer the Console's own tick; badge and rail files laned": `Tests/UI/test_console_agent_rail.py` counts only Agent-section syncs inside the probe's own publication. TASK-42469's notes record the negative control (a product edit that publishes twice still fails all four counting tests) and its soak under load, covering ACs #1-#3.
+
+Re-checked: private-profile runner on Windows, dev `82280a724f`, 2026-12-11: `Tests/UI/test_console_agent_rail.py` passed. All 3 open acceptance criteria are met by the change and tests named above.
+<!-- SECTION:NOTES:END -->
