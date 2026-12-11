@@ -1337,6 +1337,34 @@ async def test_provider_top_at_100_rows_leaves_room_for_the_tallest_section():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("size", ((220, 240), (100, 240)), ids=("220x240", "100x240"))
+async def test_provider_never_starts_below_the_other_steps_top(size):
+    """Re-review 2, item 1 (M1): "on Provider it starts higher" holds everywhere.
+
+    Provider's top leaves room for dev's list (40% of the terminal) and the
+    tallest section, while the other steps sit where a 50-row panel would be
+    centred; past about 200 rows the first grows faster than the second, and
+    Provider started below every other step (row 98 against 94 at 220x240).
+    It is capped at the other steps' top, which only adds room below it.
+    """
+    async with _opened(wizard_state.TRACK_QUICK, size) as (pilot, wizard):
+        container = wizard.query_one(SetupWizardContainer)
+        welcome_top = container.region.y
+        await _show(pilot, wizard, wizard_state.STEP_PROVIDER)
+        _container, step = current_step(wizard)
+        top = container.region.y
+        where = f"{size[0]}x{size[1]}"
+        assert top <= welcome_top, (
+            f"{where}: Provider's panel starts on row {top}, below Welcome's {welcome_top}"
+        )
+        for provider in ("llama_cpp", "azure"):
+            await pick_provider(pilot, step, provider)
+            await _settle(pilot, rounds=10)
+            assert container.region.y == top, f"{where}: picking {provider} moved the panel"
+            assert step.max_scroll_y == 0, f"{where}: {provider}'s step scrolls"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("size", ((200, 60), (260, 70)), ids=("200x60", "260x70"))
 async def test_tall_tier_model_list_stays_put_while_models_load(size):
     """Code review item 1: the panel no longer re-centres as content grows.
