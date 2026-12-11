@@ -211,6 +211,17 @@ class _ClaimState:
     custody: WorktreeActivityClaim
     members: dict[str, _OwnerState] = field(default_factory=dict)
     widened_from: WorktreeFootprint | None = None
+    finite_reads: dict[object, tuple[WorktreeScope, ...]] = field(default_factory=dict)
+
+    def conflict_footprint(self) -> WorktreeFootprint:
+        if not self.finite_reads or self.footprint.opaque:
+            return self.footprint
+        extra_reads = tuple(
+            scope for lease in self.finite_reads.values() for scope in lease
+        )
+        return WorktreeFootprint(
+            reads=self.footprint.reads + extra_reads, writes=self.footprint.writes
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,7 +273,7 @@ class WorktreeActivity:
             if self._ready_manual or any(
                 footprint._conflicts(protected)
                 for protected in (
-                    *(state.footprint for state in self._claims.values()),
+                    *(state.conflict_footprint() for state in self._claims.values()),
                     *self._recovery.values(),
                     *(item.footprint for item in self._waves.values()),
                 )
@@ -422,7 +433,7 @@ class WorktreeActivity:
             if foreign_wave or any(
                 footprint._conflicts(protected)
                 for protected in (
-                    *(s.footprint for s in self._claims.values()),
+                    *(s.conflict_footprint() for s in self._claims.values()),
                     *self._recovery.values(),
                 )
             ):
@@ -504,7 +515,7 @@ class WorktreeActivity:
                 member
                 for key, state in self._claims.items()
                 if (excluding is None or key != excluding.id)
-                and footprint._conflicts(state.footprint)
+                and footprint._conflicts(state.conflict_footprint())
                 for member in state.members.values()
             ]
             never = any(m.never_durable for m in members)
@@ -545,6 +556,66 @@ class WorktreeActivity:
         ):
             raise ValueError("live original activity claim custody required")
         return state
+
+    @contextmanager
+    def reserve_read_scope(
+        self,
+        *,
+        claim: WorktreeActivityClaim,
+        owner: ExecutionOwner,
+        footprint: WorktreeFootprint,
+        reads: tuple[WorktreeScope, ...],
+    ) -> Iterator[bool]:
+        """Coordinate finite reads for an existing turn through worker return.
+
+        The caller establishes file authority separately and keeps this scope
+        through the native operation and final publication or discard.
+        """
+        requested = WorktreeFootprint(reads=reads)
+        if not owner.is_admitted:
+            raise ValueError("activity claim owner is not admitted")
+        self._prune_recovery()
+        lease = object()
+        with self._lock:
+            state = self._held_state(claim, owner, footprint)
+            original = state.footprint
+            additional = ()
+            if not original.opaque:
+                covered = original.reads + original.writes
+                additional = tuple(
+                    target
+                    for target in requested.reads
+                    if not any(
+                        (scope.subtree and target.path.is_relative_to(scope.path))
+                        or (scope.path == target.path and not target.subtree)
+                        for scope in covered
+                    )
+                )
+            extension = WorktreeFootprint(reads=additional)
+            admitted = not additional or not any(
+                extension._conflicts(other)
+                for other in (
+                    *(
+                        s.conflict_footprint()
+                        for s in self._claims.values()
+                        if s is not state
+                    ),
+                    *self._recovery.values(),
+                    *(fence.footprint for fence in self._waves.values()),
+                )
+            )
+            if admitted:
+                state.finite_reads[lease] = additional
+
+        try:
+            yield admitted
+        finally:
+            if admitted:
+                with self._lock:
+                    del state.finite_reads[lease]
+                    retired = self._retire_if_settled(claim.id)
+                if additional or retired:
+                    self._notify_released()
 
     def widen_to_opaque(
         self,
@@ -690,7 +761,7 @@ class WorktreeActivity:
 
     def _retire_if_settled(self, claim_id: str) -> bool:
         state = self._claims[claim_id]
-        if all(
+        if not state.finite_reads and all(
             member.drained is True and member.durable
             for member in state.members.values()
         ):

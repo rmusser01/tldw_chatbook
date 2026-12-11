@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from concurrent.futures import Future
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from inspect import getattr_static
 from threading import Lock
+from typing import TYPE_CHECKING
 
 from tldw_chatbook.app_services import read_mcp_service
 from tldw_chatbook.Utils.filesystem_identity import capture_directory_chain
@@ -16,6 +18,9 @@ from loguru import logger
 
 from .activation import OriginalSourceChanged
 from .execution_capacity import CapacityRefused, CleanupUnprovenRefused, WorkOrigin
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Workspaces.worktree_activity import WorktreeScope
 
 
 @dataclass
@@ -810,6 +815,22 @@ class OrdinaryTurn:
             self.claim, owner=self.owner, footprint=self.footprint
         )
         return self.owner
+
+    @contextmanager
+    def external_read_scope(self, reads: tuple[WorktreeScope, ...]) -> Iterator[None]:
+        """Reserve precise activity coverage for one approved external read."""
+        from tldw_chatbook.Workspaces.worktree_activity import WorktreeFootprint
+
+        owner = self.borrow(self.runtime, opaque=False)
+        with self.activity.reserve_read_scope(
+            claim=self.claim, owner=owner, footprint=self.footprint, reads=reads
+        ) as admitted:
+            if not admitted:
+                refusal = self.activity.restart_refusal(
+                    WorktreeFootprint(reads=reads), excluding=self.claim
+                )
+                raise refusal or CapacityRefused("worktree_activity_busy")
+            yield
 
     def widen(self):
         """Make this turn's own claim OPAQUE before an undeclarable effect.

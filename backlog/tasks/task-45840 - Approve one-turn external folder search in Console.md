@@ -1,0 +1,36 @@
+---
+id: TASK-45840
+title: Approve one-turn external folder search in Console
+status: In Progress
+assignee:
+  - '@codex'
+created_date: '2026-12-10'
+labels:
+  - console
+  - files
+  - approvals
+dependencies: []
+---
+
+## Description
+
+Let a user in a named Console workspace give the assistant temporary access to search and read selected folders during one turn.
+
+## Acceptance Criteria
+
+- [x] The live Console turn gains a finite read claim for the approved directory, can coexist with unrelated work, and retains custody through physical drain.
+- [ ] One exact folder review covers the approved search and match reads during that attempt.
+- [ ] Scoped files, work limits, policy, and the approved provider route determine what evidence is published.
+
+## References
+
+- [ADR-382](../decisions/382-console-approved-external-folder-access.md)
+- [Implementation plan](../../Docs/superpowers/plans/2026-12-10-console-external-folder-access.md)
+
+## Implementation Plan
+
+Execute tasks 1–3 in the [implementation plan](../../Docs/superpowers/plans/2026-12-10-console-external-folder-access.md), starting with the failing live Console read-claim test. [ADR-382](../decisions/382-console-approved-external-folder-access.md) defines the additional finite read coverage and reviewed authority.
+
+## Milestone evidence
+
+The live Console test initially reproduced a busy refusal for a parent folder containing the turn's own writable project. After finite read admission was added, the claim gate passed all 84 tests. The tests cover another writer, unrelated work, and retention until physical return after Stop.
