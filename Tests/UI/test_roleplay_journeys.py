@@ -535,12 +535,15 @@ async def test_a_focused_chip_never_reads_as_active_and_the_active_chip_shows_fo
 
         other.focus()
         await settle(pilot)
+        # The style read is of the chip that holds focus (TASK-33910.65).
+        assert screen.focused is other, screen.focused
         focused = _label_style(screen, other)
         assert focused.bold and not focused.underline, focused
         assert not focused.reverse, focused
 
         active.focus()
         await settle(pilot)
+        assert screen.focused is active, screen.focused
         active_focused = _label_style(screen, active)
         assert active_focused.bold and active_focused.underline, active_focused
         assert active_focused.reverse, active_focused
