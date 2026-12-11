@@ -1439,9 +1439,9 @@ ConfirmationDialog.setup-skip-model-confirm .confirmation-scroll {
     display: none;
 }
 
-/* TASK-1505: persistent key-hints line docked under the wizard. */
+/* TASK-1505: persistent key-hints line under the wizard. TASK-34100.12: its
+   row (.setup-frame-bottom, below) docks, so the size note can share it. */
 .setup-key-hints {
-    dock: bottom;
     height: $ds-size-1;
     color: $text-muted;
     text-align: center;
@@ -1576,9 +1576,9 @@ WizardProgress .step-title.active {
     text-style: bold underline;
 }
 
-/* TASK-21148 (UAT Z-2): sub-minimum terminal nudge in the wizard chrome. */
+/* TASK-21148 (UAT Z-2): sub-minimum terminal nudge in the wizard chrome,
+   beside the key hints on their row (TASK-34100.12). */
 .setup-size-hint {
-    dock: bottom;
     height: auto;
     color: $warning;
     text-align: center;
@@ -1611,3 +1611,99 @@ WizardProgress .step-title.active {
 .setup-step Collapsible > Contents { padding: $ds-space-0 $ds-space-1; }
 .setup-step Collapsible > Contents .setup-field-label { margin-top: $ds-space-0; }
 .setup-step Collapsible > Contents .setup-probe-status { margin-top: $ds-space-0; }
+
+/* ===== TASK-34100.12 slice (a): the frame's height tiers =====
+ * Every selector below names only `setup-frame-*` tokens (plus widget types),
+ * so build_css.py moves these rules out of the boot bundle into
+ * screen_modal_setup_frame.tcss, which FirstRunSetupWizard.CSS_PATH loads
+ * (ADR-097; MODAL_OWNED_SPLIT_SHEETS). The tier classes are set from Python
+ * on mount and resize (UI/Wizards/first_run_frame_tier.py): Textual CSS has
+ * no media queries. `!important` only where an id rule (#wizard-next,
+ * #setup-provider-choice) would otherwise win on specificity. */
+
+/* a11y-03: one bottom row -- the hints whole, then the note cut short. */
+.setup-frame-bottom {
+    dock: bottom;
+    height: $ds-size-1;
+    align: center middle;
+    background: $panel;
+}
+.setup-frame-hints {
+    width: $ds-width-auto;
+}
+.setup-frame-note {
+    width: $ds-width-fill;
+    height: $ds-size-1;
+    margin-left: $ds-space-2;
+    text-align: left;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+/* a11y-01: the short tier's header row -- title, then the one-line tracker.
+   Composed in every tier, shown only below 30 rows. */
+.setup-frame-header {
+    display: none;
+    height: $ds-size-1;
+    background: $panel;
+}
+.setup-frame-header-title {
+    width: $ds-width-fill;
+    padding: $ds-space-0 $ds-space-2;
+    text-style: bold;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+.setup-frame-header-track {
+    width: $ds-width-auto;
+    padding: $ds-space-0 $ds-space-2;
+}
+
+/* Short tier (< 30 rows): no outer border, the 3-row title and 4-row
+   tracker give way to the header row, and the nav and the Summary exits
+   take one row each (about 19 of 24 step rows at 80x24). App-wide Button
+   focus is bold underline, so a focused one-row button still differs
+   under NO_COLOR. */
+FirstRunSetupWizard.setup-frame-short SetupWizardContainer {
+    border: none;
+}
+FirstRunSetupWizard.setup-frame-short .setup-frame-title,
+FirstRunSetupWizard.setup-frame-short SetupWizardProgress {
+    display: none;
+}
+FirstRunSetupWizard.setup-frame-short .setup-frame-header {
+    display: block;
+}
+FirstRunSetupWizard.setup-frame-short SetupWizardContainer SetupWizardNavigation {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    border-top: none;
+}
+FirstRunSetupWizard.setup-frame-short .setup-frame-nav-button {
+    height: $ds-size-1 !important;
+}
+FirstRunSetupWizard.setup-frame-short SetupStep {
+    padding: $ds-space-0 $ds-space-2;
+}
+FirstRunSetupWizard.setup-frame-short .setup-frame-exits {
+    padding: $ds-space-0 $ds-size-4;
+}
+FirstRunSetupWizard.setup-frame-short .setup-frame-exit-row {
+    margin-bottom: $ds-space-0;
+}
+
+/* a11y-04, tall tier (>= 50 rows): the panel is capped and centred (the
+   screen aligns center middle), and the choice lists grow into the room
+   while Provider's key field stays above the fold. The hints row stays the
+   screen's last row, as in every tier. */
+FirstRunSetupWizard.setup-frame-tall SetupWizardContainer {
+    max-height: $ds-size-50;
+}
+FirstRunSetupWizard.setup-frame-tall SetupRadioSet {
+    max-height: $ds-size-20;
+}
+/* The provider list's regular cap is 40vh; the panel is capped now, so its
+   share is of the panel instead (40% of 50 rows). */
+FirstRunSetupWizard.setup-frame-tall ProviderChoiceList {
+    max-height: $ds-size-20 !important;
+}

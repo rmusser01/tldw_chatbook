@@ -1200,7 +1200,12 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits): TASK-34100.7 code review +3 --
     # each provider save starts with no last result, so a refusal before the
     # write never repeats the attempt before it (item 3); 3,268 -> 3,271, exact.
-    "tldw_chatbook/UI/Wizards/FirstRunSetupWizard.py": 3271,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.12 +27 -- the
+    # frame's height tiers: the one-row header and bottom row composed, the
+    # step viewport that re-reveals focus on resize, and the minimal-scroll
+    # set_focus (the tier logic itself is in first_run_frame_tier.py);
+    # 3,271 -> 3,298, exact.
+    "tldw_chatbook/UI/Wizards/FirstRunSetupWizard.py": 3298,
     # TASK-34100.1: the step modules the split left at 1,000 lines or more
     # are pinned at their exact size, so the split cannot regrow a god module
     # a step at a time: Provider, Speech, Voice (moved out by TASK-33921) and
