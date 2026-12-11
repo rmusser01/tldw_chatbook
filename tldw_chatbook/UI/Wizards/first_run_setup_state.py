@@ -14,8 +14,6 @@ actively wrong -- the shipped config.toml template ships ~12 default
 
 from __future__ import annotations
 
-import json
-import math
 import os
 import re
 from collections.abc import Mapping
@@ -25,34 +23,73 @@ from unicodedata import category as unicode_category
 
 from tldw_chatbook.Utils.Utils import elide_path_middle
 
+# TASK-34100.20: the tracks, the setup draft and the entry predicates moved to
+# the Textual-free setup core (tldw_chatbook/Setup/). Every moved name is
+# re-exported here, so older ``first_run_setup_state.<name>`` imports keep working.
+from tldw_chatbook.Setup.entry import (
+    DRAFT_ACTIVE_STEP_KEY as DRAFT_ACTIVE_STEP_KEY,
+    DRAFT_RESUME_ATTEMPTED_KEY as DRAFT_RESUME_ATTEMPTED_KEY,
+    DRAFT_TRACK_KEY as DRAFT_TRACK_KEY,
+    DRAFT_VALUES_KEY as DRAFT_VALUES_KEY,
+    DRAFT_VERSION_KEY as DRAFT_VERSION_KEY,
+    ENV_KEY_NOTICE_KEY as ENV_KEY_NOTICE_KEY,
+    SETUP_COMPLETED_KEY as SETUP_COMPLETED_KEY,
+    SETUP_DRAFT_KEYS as SETUP_DRAFT_KEYS,
+    SETUP_DRAFT_VERSION as SETUP_DRAFT_VERSION,
+    SETUP_STARTED_KEY as SETUP_STARTED_KEY,
+    SetupDraft as SetupDraft,
+    WIZARD_STATE_SECTION as WIZARD_STATE_SECTION,
+    _MAX_SETUP_DRAFT_BYTES as _MAX_SETUP_DRAFT_BYTES,
+    _MAX_SETUP_DRAFT_FIELDS as _MAX_SETUP_DRAFT_FIELDS,
+    _RETIRED_DRAFT_FIELDS as _RETIRED_DRAFT_FIELDS,
+    _RETIRED_DRAFT_STEPS as _RETIRED_DRAFT_STEPS,
+    _SECRET_FIELD_TOKENS as _SECRET_FIELD_TOKENS,
+    _SETUP_DRAFT_FIELD_TYPES as _SETUP_DRAFT_FIELD_TYPES,
+    _canonical_setup_draft_size as _canonical_setup_draft_size,
+    _contains_secret_field_name as _contains_secret_field_name,
+    _is_real_provider_api_key as _is_real_provider_api_key,
+    _mapping_contains_secret_key as _mapping_contains_secret_key,
+    _normalized_field_name as _normalized_field_name,
+    _validated_setup_draft as _validated_setup_draft,
+    _without_retired_draft_parts as _without_retired_draft_parts,
+    _wizard_flag as _wizard_flag,
+    any_provider_configured as any_provider_configured,
+    build_setup_draft_mutation as build_setup_draft_mutation,
+    coerce_wizard_flag as coerce_wizard_flag,
+    env_keys_that_silenced_first_run as env_keys_that_silenced_first_run,
+    read_setup_draft as read_setup_draft,
+    setup_draft_checkpoint as setup_draft_checkpoint,
+    setup_recovery_action as setup_recovery_action,
+    should_offer_wizard as should_offer_wizard,
+    should_show_resume_toast as should_show_resume_toast,
+)
+from tldw_chatbook.Setup.tracks import (
+    STEP_APPEARANCE as STEP_APPEARANCE,
+    STEP_MODEL as STEP_MODEL,
+    STEP_NOTES as STEP_NOTES,
+    STEP_PROTECT as STEP_PROTECT,
+    STEP_PROVIDER as STEP_PROVIDER,
+    STEP_RAG as STEP_RAG,
+    STEP_SPEECH as STEP_SPEECH,
+    STEP_SUMMARY as STEP_SUMMARY,
+    STEP_TITLES as STEP_TITLES,
+    STEP_TOOLS as STEP_TOOLS,
+    STEP_VOICE as STEP_VOICE,
+    STEP_WELCOME as STEP_WELCOME,
+    TRACK_FULL as TRACK_FULL,
+    TRACK_QUICK as TRACK_QUICK,
+    _FULL_TRACK as _FULL_TRACK,
+    _QUICK_TRACK as _QUICK_TRACK,
+    active_step_ids as active_step_ids,
+)
+
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.provider_setup_persistence import ProviderSetupMutation
 
-WIZARD_STATE_SECTION = "first_run"
-SETUP_STARTED_KEY = "setup_started"
-SETUP_COMPLETED_KEY = "setup_completed"
-SETUP_DRAFT_VERSION = 1
-
-DRAFT_VERSION_KEY = "draft_version"
-DRAFT_TRACK_KEY = "draft_track"
-DRAFT_ACTIVE_STEP_KEY = "active_step_id"
-DRAFT_VALUES_KEY = "draft_values"
-DRAFT_RESUME_ATTEMPTED_KEY = "resume_attempted"
-SETUP_DRAFT_KEYS = (
-    DRAFT_VERSION_KEY,
-    DRAFT_TRACK_KEY,
-    DRAFT_ACTIVE_STEP_KEY,
-    DRAFT_VALUES_KEY,
-    DRAFT_RESUME_ATTEMPTED_KEY,
-)
-
-_MAX_SETUP_DRAFT_FIELDS = 64
-_MAX_SETUP_DRAFT_BYTES = 16 * 1024
 _MAX_PROVIDER_CHARS = 128
 _MAX_ENDPOINT_CHARS = 4096
 _MAX_CREDENTIAL_CHARS = 8192
 _MAX_IDENTITY_COUNTER = 2**63 - 1
-_SECRET_FIELD_TOKENS = ("api_key", "credential", "password", "token", "secret")
 _CREDENTIAL_SOURCES = frozenset({"none", "draft", "environment", "stored"})
 _ENDPOINT_REQUIRED_PROVIDER_KEYS = frozenset(
     {"custom", "custom_2", "llama_cpp", "local_llamacpp"}
@@ -939,23 +976,6 @@ def build_first_run_summary_actions(
     return primary, "explore_home", "review_settings"
 
 
-def coerce_wizard_flag(raw: Any) -> bool:
-    """Tolerantly parse a persisted wizard flag.
-
-    Args:
-        raw: Whatever the TOML loader produced for the key.
-
-    Returns:
-        True only for bool True, int 1, or the string "true" (case-insensitive).
-    """
-    if isinstance(raw, bool):
-        return raw
-    if isinstance(raw, int):
-        return raw == 1
-    if isinstance(raw, str):
-        return raw.strip().lower() == "true"
-    return False
-
 
 def _is_real_secret(value: Any) -> bool:
     """A non-empty string that is not a generic template placeholder."""
@@ -967,64 +987,6 @@ def _is_real_secret(value: Any) -> bool:
         and stripped.endswith(_PLACEHOLDER_MARKERS[1])
     )
 
-
-def _is_real_provider_api_key(value: Any) -> bool:
-    """Return the shared canonical provider-credential validity decision."""
-    from tldw_chatbook.config import is_valid_provider_api_key
-
-    return is_valid_provider_api_key(value)
-
-
-def any_provider_configured(
-    app_config: Mapping[str, object], environ: Mapping[str, str]
-) -> bool:
-    """Return True when any provider has a real, user-supplied credential.
-
-    Walks the NESTED ``app_config["api_settings"]`` dict. Do not replace this
-    with config.get_detected_api_providers(): that helper matches
-    "api_settings.<p>" as a top-level key and always returns [].
-
-    Deliberately does NOT check endpoint-URL keys (api_url, api_base_url,
-    etc.). UAT incident: the shipped config.toml template (config.py's
-    CONFIG_TOML_CONTENT) pre-populates roughly a dozen [api_settings.*]
-    blocks with default local-server endpoint URLs -- llama.cpp
-    http://localhost:8080, Ollama, vLLM, the HuggingFace router, and more --
-    on EVERY fresh install, none of them entered by the user. Counting those
-    template defaults as "configured" made a truly fresh install
-    indistinguishable from an already-configured one, so the wizard never
-    auto-offered in the real app (confirmed live via tmux UAT; every
-    existing unit test used a synthetic config and missed it because none
-    reproduced the template's baked-in endpoint defaults).
-
-    Consequence accepted deliberately: a user who has hand-configured a
-    local endpoint only (no API key at all) will still get exactly ONE
-    auto-offer of the wizard. Skipping it persists ``setup_completed``, so
-    it never re-offers -- the same one-time-then-never-again behavior the
-    upgrader path already relies on.
-    """
-    api_settings = app_config.get("api_settings")
-    if not isinstance(api_settings, Mapping):
-        return False
-    for settings in api_settings.values():
-        if not isinstance(settings, Mapping):
-            continue
-        if _is_real_provider_api_key(settings.get("api_key")):
-            return True
-        env_var = settings.get("api_key_env_var")
-        if (
-            isinstance(env_var, str)
-            and env_var.strip()
-            and _is_real_provider_api_key(environ.get(env_var.strip()))
-        ):
-            return True
-    return False
-
-
-def _wizard_flag(app_config: Mapping[str, object], key: str) -> bool:
-    section = app_config.get(WIZARD_STATE_SECTION)
-    if not isinstance(section, Mapping):
-        return False
-    return coerce_wizard_flag(section.get(key))
 
 
 def _api_settings_entry_for_provider(
@@ -1170,102 +1132,6 @@ def provider_summary_configured(
     )
 
 
-def should_offer_wizard(
-    app_config: Mapping[str, object], environ: Mapping[str, str]
-) -> bool:
-    """Auto-offer once: no wizard state keys AND nothing configured."""
-    if _wizard_flag(app_config, SETUP_STARTED_KEY):
-        return False
-    if _wizard_flag(app_config, SETUP_COMPLETED_KEY):
-        return False
-    return not any_provider_configured(app_config, environ)
-
-
-#: TASK-21147 (UAT E-1): one-time acknowledgement flag for env-key installs.
-ENV_KEY_NOTICE_KEY = "env_key_notice_shown"
-
-
-def env_keys_that_silenced_first_run(
-    app_config: Mapping[str, object], environ: Mapping[str, str]
-) -> tuple[str, ...]:
-    """Env var names whose keys made a fresh install skip the wizard offer.
-
-    TASK-21147 (UAT E-1): with a provider env var exported — the standard
-    developer pattern — a fresh install boots straight to Console with no
-    acknowledgement at all: no mention the key was found, no hint the
-    setup wizard (voice, tools, key encryption) exists. This names the
-    vars so the app can say so exactly once.
-
-    Returns:
-        The env var names (deduplicated, config order) to mention, or ()
-        when no notice is due: setup was started/completed, the notice was
-        already shown, an INLINE config key exists (that user actively
-        configured the app), or no env credential is present.
-    """
-    if _wizard_flag(app_config, SETUP_STARTED_KEY):
-        return ()
-    if _wizard_flag(app_config, SETUP_COMPLETED_KEY):
-        return ()
-    if _wizard_flag(app_config, ENV_KEY_NOTICE_KEY):
-        return ()
-    api_settings = app_config.get("api_settings")
-    if not isinstance(api_settings, Mapping):
-        return ()
-    names: list[str] = []
-    for settings in api_settings.values():
-        if not isinstance(settings, Mapping):
-            continue
-        if _is_real_provider_api_key(settings.get("api_key")):
-            return ()
-        env_var = settings.get("api_key_env_var")
-        if (
-            isinstance(env_var, str)
-            and env_var.strip()
-            and _is_real_provider_api_key(environ.get(env_var.strip()))
-        ):
-            names.append(env_var.strip())
-    return tuple(dict.fromkeys(names))
-
-
-def should_show_resume_toast(
-    app_config: Mapping[str, object], environ: Mapping[str, str]
-) -> bool:
-    """Started but never finished: point at Settings, never re-push."""
-    return _wizard_flag(app_config, SETUP_STARTED_KEY) and not _wizard_flag(
-        app_config, SETUP_COMPLETED_KEY
-    )
-
-
-TRACK_QUICK = "quick"
-TRACK_FULL = "full"
-
-STEP_WELCOME = "welcome"
-STEP_PROVIDER = "provider"
-STEP_MODEL = "model"
-STEP_VOICE = "voice"
-STEP_RAG = "rag"
-STEP_SPEECH = "speech"
-STEP_TOOLS = "tools"
-#: Retired by TASK-34100.13 (fulltrack-05): the Notes step configured nothing.
-#: Kept only so drafts saved at it still resume (see ``_RETIRED_DRAFT_STEPS``).
-STEP_NOTES = "notes"
-STEP_APPEARANCE = "appearance"
-STEP_PROTECT = "protect-keys"
-STEP_SUMMARY = "summary"
-
-STEP_TITLES: Mapping[str, str] = {
-    STEP_WELCOME: "Welcome",
-    STEP_PROVIDER: "Provider",
-    STEP_MODEL: "Model",
-    STEP_VOICE: "Voice",
-    STEP_RAG: "RAG",
-    STEP_SPEECH: "Speech",
-    STEP_TOOLS: "Tools",
-    STEP_APPEARANCE: "Style",
-    STEP_PROTECT: "Protect",
-    STEP_SUMMARY: "Summary",
-}
-
 
 @dataclass(frozen=True, slots=True)
 class SetupProgressItem:
@@ -1305,328 +1171,6 @@ def progress_glyph(state: str, index: int) -> str:
     return PROGRESS_GLYPHS.get(state, str(index + 1))
 
 
-# TASK-1301: Speech transcription joins the FULL track only, right after RAG
-# (both are optional model-setup steps) -- QUICK_TRACK stays byte-identical
-# on purpose, see AC#1.
-_FULL_TRACK = (
-    STEP_WELCOME,
-    STEP_PROVIDER,
-    STEP_MODEL,
-    STEP_VOICE,
-    STEP_RAG,
-    STEP_SPEECH,
-    STEP_TOOLS,
-    STEP_APPEARANCE,
-    STEP_PROTECT,
-    STEP_SUMMARY,
-)
-_QUICK_TRACK = (
-    STEP_WELCOME,
-    STEP_PROVIDER,
-    STEP_MODEL,
-    STEP_VOICE,
-    STEP_PROTECT,
-    STEP_SUMMARY,
-)
-
-_SETUP_DRAFT_FIELD_TYPES: Mapping[str, Mapping[str, type]] = {
-    STEP_WELCOME: {"track": str},
-    STEP_PROVIDER: {"provider_key": str, "provider_value": str},
-    STEP_MODEL: {"model_id": str},
-    STEP_VOICE: {
-        "endpoint": str,
-        "authentication_mode": str,
-        "model_id": str,
-        "voice_id": str,
-        "response_format": str,
-        "speed": float,
-        "sample_text": str,
-        "use_as_default": bool,
-        "preset": str,
-    },
-    STEP_RAG: {"auto_retrieve": bool},
-    STEP_SPEECH: {},
-    STEP_TOOLS: {},
-    STEP_APPEARANCE: {
-        "theme": str,
-        "startup": str,
-        "reduce_motion": bool,
-        "ascii_glyphs": bool,
-    },
-    STEP_PROTECT: {"encryption_enabled": bool},
-    STEP_SUMMARY: {},
-}
-
-
-#: TASK-34100.13: steps that left the tracks, mapped to the step a draft
-#: saved at them resumes on. Their values are dropped, not rejected, so an
-#: upgrade mid-setup keeps every other choice.
-_RETIRED_DRAFT_STEPS: Mapping[str, str] = {STEP_NOTES: STEP_APPEARANCE}
-
-#: TASK-34100.13: draft fields whose control left a step (the RAG step's
-#: embedding-model picker, the Appearance step's splash-card gallery).
-_RETIRED_DRAFT_FIELDS: Mapping[str, frozenset[str]] = {
-    STEP_RAG: frozenset({"embedding_model"}),
-    STEP_APPEARANCE: frozenset({"splash_card"}),
-}
-
-
-def _without_retired_draft_parts(
-    active_step_id: object, values: object
-) -> tuple[object, object]:
-    """Map a retired active step forward and drop retired steps and fields."""
-    if isinstance(active_step_id, str):
-        active_step_id = _RETIRED_DRAFT_STEPS.get(active_step_id, active_step_id)
-    if not isinstance(values, Mapping):
-        return active_step_id, values
-    cleaned: dict[object, object] = {}
-    for step_id, step_values in values.items():
-        if step_id in _RETIRED_DRAFT_STEPS:
-            continue
-        retired = _RETIRED_DRAFT_FIELDS.get(step_id) if isinstance(step_id, str) else None
-        if retired and isinstance(step_values, Mapping):
-            step_values = {
-                name: value for name, value in step_values.items() if name not in retired
-            }
-        cleaned[step_id] = step_values
-    return active_step_id, cleaned
-
-
-@dataclass(frozen=True, slots=True)
-class SetupDraft:
-    """Bounded, non-secret checkpoint for resuming first-run setup."""
-
-    version: int
-    track: str
-    active_step_id: str
-    values: Mapping[str, Mapping[str, object]]
-    resume_attempted: bool = False
-
-
-def _normalized_field_name(name: object) -> str:
-    if not isinstance(name, str):
-        return ""
-    with_word_boundaries = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
-    return re.sub(r"[^a-z0-9]+", "_", with_word_boundaries.casefold()).strip("_")
-
-
-def _contains_secret_field_name(name: object) -> bool:
-    normalized = _normalized_field_name(name)
-    return any(token in normalized for token in _SECRET_FIELD_TOKENS)
-
-
-def _canonical_setup_draft_size(payload: Mapping[str, object]) -> int | None:
-    try:
-        serialized = json.dumps(
-            payload,
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=True,
-            allow_nan=False,
-        )
-    except (TypeError, ValueError):
-        return None
-    return len(serialized.encode("utf-8"))
-
-
-def _mapping_contains_secret_key(value: object, seen: set[int] | None = None) -> bool:
-    """Inspect nested mapping keys before applying the scalar allowlist."""
-
-    if not isinstance(value, Mapping):
-        return False
-    if seen is None:
-        seen = set()
-    identity = id(value)
-    if identity in seen:
-        return False
-    seen.add(identity)
-    for key, nested_value in value.items():
-        if _contains_secret_field_name(key):
-            return True
-        if _mapping_contains_secret_key(nested_value, seen):
-            return True
-    return False
-
-
-def _validated_setup_draft(
-    *,
-    version: object,
-    track: object,
-    active_step_id: object,
-    values: object,
-    resume_attempted: object,
-) -> SetupDraft | None:
-    if type(version) is not int or version != SETUP_DRAFT_VERSION:
-        return None
-    if track not in (TRACK_QUICK, TRACK_FULL):
-        return None
-    active_step_id, values = _without_retired_draft_parts(active_step_id, values)
-    if not isinstance(active_step_id, str):
-        return None
-    allowed_steps = active_step_ids(str(track), key_entered=True)
-    if active_step_id not in allowed_steps:
-        return None
-    if not isinstance(resume_attempted, bool) or not isinstance(values, Mapping):
-        return None
-
-    field_count = 0
-    clean_values: dict[str, dict[str, object]] = {}
-    for step_id, step_values in values.items():
-        if not isinstance(step_id, str) or step_id not in _SETUP_DRAFT_FIELD_TYPES:
-            return None
-        if step_id not in allowed_steps or not isinstance(step_values, Mapping):
-            return None
-        allowed_fields = _SETUP_DRAFT_FIELD_TYPES[step_id]
-        clean_step: dict[str, object] = {}
-        for field_name, value in step_values.items():
-            field_count += 1
-            if field_count > _MAX_SETUP_DRAFT_FIELDS:
-                return None
-            if _contains_secret_field_name(field_name):
-                return None
-            if not isinstance(field_name, str) or field_name not in allowed_fields:
-                return None
-            if _mapping_contains_secret_key(value):
-                return None
-            expected_type = allowed_fields[field_name]
-            if expected_type is bool:
-                if not isinstance(value, bool):
-                    return None
-            elif not isinstance(value, expected_type) or isinstance(value, bool):
-                return None
-            if isinstance(value, float) and not math.isfinite(value):
-                return None
-            clean_step[field_name] = value
-        clean_values[step_id] = clean_step
-
-    payload = {
-        DRAFT_VERSION_KEY: version,
-        DRAFT_TRACK_KEY: track,
-        DRAFT_ACTIVE_STEP_KEY: active_step_id,
-        DRAFT_VALUES_KEY: clean_values,
-        DRAFT_RESUME_ATTEMPTED_KEY: resume_attempted,
-    }
-    size = _canonical_setup_draft_size(payload)
-    if size is None or size > _MAX_SETUP_DRAFT_BYTES:
-        return None
-    welcome_values = clean_values.get(STEP_WELCOME)
-    if welcome_values is not None and welcome_values.get("track") != track:
-        return None
-    return SetupDraft(
-        version=version,
-        track=str(track),
-        active_step_id=active_step_id,
-        values=clean_values,
-        resume_attempted=resume_attempted,
-    )
-
-
-def read_setup_draft(app_config: Mapping[str, object]) -> SetupDraft | None:
-    """Parse a setup checkpoint defensively; malformed drafts fail closed."""
-
-    try:
-        first_run = app_config.get(WIZARD_STATE_SECTION)
-        if not isinstance(first_run, Mapping):
-            return None
-        return _validated_setup_draft(
-            version=first_run.get(DRAFT_VERSION_KEY),
-            track=first_run.get(DRAFT_TRACK_KEY),
-            active_step_id=first_run.get(DRAFT_ACTIVE_STEP_KEY),
-            values=first_run.get(DRAFT_VALUES_KEY),
-            resume_attempted=first_run.get(DRAFT_RESUME_ATTEMPTED_KEY, False),
-        )
-    except Exception:
-        return None
-
-
-def setup_draft_checkpoint(
-    *,
-    track: str,
-    active_step_id: str,
-    values: Mapping[str, Mapping[str, object]],
-    resume_attempted: bool = False,
-) -> SetupDraft:
-    """Select allowlisted checkpoint fields from completed wizard-step data."""
-
-    clean_values: dict[str, dict[str, object]] = {}
-    allowed_steps = set(active_step_ids(track, key_entered=True))
-    for step_id, allowed_fields in _SETUP_DRAFT_FIELD_TYPES.items():
-        if step_id not in allowed_steps:
-            continue
-        raw_step = values.get(step_id)
-        if not isinstance(raw_step, Mapping):
-            continue
-        clean_step: dict[str, object] = {}
-        for field_name, expected_type in allowed_fields.items():
-            value = raw_step.get(field_name)
-            if expected_type is bool:
-                valid = isinstance(value, bool)
-            else:
-                valid = isinstance(value, expected_type) and not isinstance(value, bool)
-            if valid:
-                clean_step[field_name] = value
-        if clean_step:
-            clean_values[step_id] = clean_step
-
-    draft = _validated_setup_draft(
-        version=SETUP_DRAFT_VERSION,
-        track=track,
-        active_step_id=active_step_id,
-        values=clean_values,
-        resume_attempted=resume_attempted,
-    )
-    if draft is None:
-        raise ValueError("setup draft checkpoint is invalid")
-    return draft
-
-
-def build_setup_draft_mutation(
-    draft: SetupDraft | None,
-) -> tuple[dict[str, dict[str, object]], dict[str, tuple[str, ...]]]:
-    """Build the isolated first-run set/delete mutation for a checkpoint."""
-
-    if draft is None:
-        return {}, {WIZARD_STATE_SECTION: SETUP_DRAFT_KEYS}
-    if type(draft) is not SetupDraft:
-        raise TypeError("setup draft mutation requires SetupDraft")
-    validated = _validated_setup_draft(
-        version=draft.version,
-        track=draft.track,
-        active_step_id=draft.active_step_id,
-        values=draft.values,
-        resume_attempted=draft.resume_attempted,
-    )
-    if validated is None:
-        raise ValueError("setup draft is invalid")
-    return {
-        WIZARD_STATE_SECTION: {
-            DRAFT_VERSION_KEY: validated.version,
-            DRAFT_TRACK_KEY: validated.track,
-            DRAFT_ACTIVE_STEP_KEY: validated.active_step_id,
-            DRAFT_VALUES_KEY: {
-                key: dict(value) for key, value in validated.values.items()
-            },
-            DRAFT_RESUME_ATTEMPTED_KEY: validated.resume_attempted,
-        }
-    }, {}
-
-
-def setup_recovery_action(
-    app_config: Mapping[str, object], environ: Mapping[str, str]
-) -> Literal["offer", "prompt", "home", "none"]:
-    """Choose the single startup action for setup or recovery."""
-
-    if should_offer_wizard(app_config, environ):
-        return "offer"
-    if _wizard_flag(app_config, SETUP_COMPLETED_KEY):
-        return "none"
-    if not _wizard_flag(app_config, SETUP_STARTED_KEY):
-        return "none"
-    draft = read_setup_draft(app_config)
-    if draft is None:
-        return "none"
-    return "home" if draft.resume_attempted else "prompt"
-
 
 WIZARD_OWNED_SECTIONS = frozenset(
     {
@@ -1655,23 +1199,6 @@ WIZARD_OWNED_SECTIONS = frozenset(
 )
 _API_SETTINGS_PREFIX = "api_settings."
 
-
-def active_step_ids(track: str, *, key_entered: bool) -> tuple[str, ...]:
-    """Resolve the ordered active step ids for a track.
-
-    TASK-21148 (UAT N-6): STEP_PROTECT is always on both tracks. It used
-    to join only once a key was entered, which moved the goalposts
-    mid-flight — "Step 2 of 5" became "Step 3 of 6" the moment a key was
-    typed. A stable total beats a shorter one; the Protect step itself
-    renders a nothing-to-do state while no key exists.
-
-    Args:
-        track: TRACK_QUICK or TRACK_FULL (anything else falls back to full).
-        key_entered: Retained for call-site compatibility; no longer gates
-            any step.
-    """
-    del key_entered
-    return _QUICK_TRACK if track == TRACK_QUICK else _FULL_TRACK
 
 
 def setup_attention_ids(
