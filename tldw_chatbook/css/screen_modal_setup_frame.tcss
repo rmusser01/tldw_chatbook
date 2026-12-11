@@ -316,8 +316,10 @@ $ds-approval-compact-body-height: 6;
  * screen_modal_setup_frame.tcss, which FirstRunSetupWizard.CSS_PATH loads
  * (ADR-097; MODAL_OWNED_SPLIT_SHEETS). The tier classes are set from Python
  * on mount and resize (UI/Wizards/first_run_frame_tier.py): Textual CSS has
- * no media queries. `!important` only where an id rule (#wizard-next,
- * #setup-provider-choice) would otherwise win on specificity. */
+ * no media queries. `!important` only on the short tier's one-row nav
+ * buttons, where the `#wizard-back, #wizard-next` id rule would otherwise
+ * win on specificity (the provider list's tall-tier rule went in review r2:
+ * the tier module sizes that list). */
 
 /* a11y-03: one bottom row -- the hints whole, then the note cut short. */
 .setup-frame-bottom {
