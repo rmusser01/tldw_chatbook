@@ -41,6 +41,7 @@ _MAX_FILE_BYTES = 1024 * 1024
 _OWN_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 _BLEND_PREFIX = "blend:"
 _UNTITLED = "Untitled blend"
+_UNTITLED_MIX = "Untitled mix"
 
 
 def _unreadable_message(error: str) -> str:
@@ -116,11 +117,12 @@ def unique_mix_name(store: MixStore, base: str) -> str:
     Args:
         store: The store whose active mixes' names are taken.
         base: Wanted name; trimmed, and cut so the result fits the name cap.
+            A blank base becomes "Untitled mix".
 
     Returns:
-        A name no active mix uses (casefold).
+        A non-empty name no active mix uses (casefold).
     """
-    return _fit_name(base.strip(), {m.name.casefold() for m in store.active()})
+    return _fit_name(base.strip() or _UNTITLED_MIX, {m.name.casefold() for m in store.active()})
 
 
 def _terms(voices: Any) -> tuple[MixTerm, ...]:
@@ -133,7 +135,7 @@ def _convert_legacy(raw: Mapping[str, Any]) -> tuple[SavedMix, ...]:
     for key, entry in raw.items():
         try:
             terms, speed = validate_mix(_terms(entry["voices"]), 1.0)
-        except (KokoroMixError, TypeError, ValueError) as exc:
+        except (KokoroMixError, TypeError, ValueError, OverflowError) as exc:
             logger.warning("Skipping old Kokoro blend {!r}: {}", key, exc)
             continue
         name = _fit_name(key.strip() or _UNTITLED, taken)
@@ -194,7 +196,7 @@ def load_mix_store(path: Path | None = None) -> MixStore:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("top level is not an object")
-        if "format" in data:
+        if isinstance(data.get("format"), str):  # an old blend named "format" is a dict
             if data["format"] != MIXES_FILE_FORMAT or data.get("version") != MIXES_FILE_VERSION:
                 raise ValueError("unknown format or version")
             return _parse_v1(data)
@@ -203,7 +205,7 @@ def load_mix_store(path: Path | None = None) -> MixStore:
         return MixStore(_convert_legacy(data), data or None)
     except KeyError as exc:
         return MixStore(error=f"missing field {exc}")
-    except (OSError, ValueError, TypeError, AttributeError, RecursionError) as exc:
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError, OverflowError) as exc:
         return MixStore(error=str(exc) or type(exc).__name__)
 
 
