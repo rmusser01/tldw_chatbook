@@ -239,6 +239,20 @@ class NoteImportWorkflowSnapshot:
             )
         )
 
+    @property
+    def receipt_reveal_note_id(self) -> str:
+        """Private destination for an ordinary completed creation receipt."""
+        receipt = self.receipt
+        if (
+            self.phase is NoteImportPhase.RECEIPT
+            and not self.count_only_receipt
+            and receipt is not None
+            and receipt.state is ImportSessionState.COMPLETED
+            and receipt.imported
+        ):
+            return receipt.first_note_id
+        return ""
+
     def to_diagnostic(self) -> NoteImportWorkflowDiagnostic:
         return NoteImportWorkflowDiagnostic(
             phase=self.phase,
@@ -322,6 +336,7 @@ class LibraryNoteImportSnapshot:
     resolved_links: int = 0
     notes_created: int = 0
     existing_notes_filed: int = 0
+    reveals_created_note: bool = False
     reopen_label: str = ""
     inspecting_receipt: bool = False
     command_revision: int = 0
@@ -1133,6 +1148,7 @@ def project_library_note_import_snapshot(
         resolved_links=state.latest_resolved_links if receipt else 0,
         notes_created=receipt.imported if receipt else 0,
         existing_notes_filed=receipt.updated if receipt else 0,
+        reveals_created_note=bool(state.receipt_reveal_note_id),
         retryable_failures=receipt.retryable if receipt else 0,
         retry_available=state.can_retry,
         obsidian_available=state.vault_detected,

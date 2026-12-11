@@ -1250,8 +1250,8 @@ Obsidian embeds, the receipt says so too ("3 embedded files left as text").
 The receipt counts created notes separately from existing notes filed.
 **View N imported notes** opens the destination and focuses the first note
 created, unless you already moved focus or the note can no longer be found.
-For filed-only and recovery receipts, **View Notes** returns to the normal
-Notes list without revealing a particular note.
+For filed-only, partial, and recovery receipts, **View Notes** returns to
+the normal Notes list without revealing a particular note.
 A file the app skipped for you — an unchanged repeat, an empty or
 unsupported source — keeps its own reason there; only a row you set to Skip
 yourself reads "Skipped by you." A partial receipt states what finished. Retryable failures show

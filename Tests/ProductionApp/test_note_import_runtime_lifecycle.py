@@ -16,6 +16,7 @@ from Tests.ProductionApp.test_personas_library_root_state import (
     _wait_for_screen,
 )
 from Tests.UI.test_library_shell import _wait_for_condition, _wait_for_selector
+from Tests.UI.test_library_notes_w4_import_keyboard import _press_until_focused
 from Tests.private_profile import private_profile_test
 from tldw_chatbook.Constants import TAB_LIBRARY, TAB_PERSONAS
 from tldw_chatbook.Library.library_note_import_state import NoteImportPhase
@@ -65,10 +66,12 @@ async def _prepared_import(app, pilot, folder: Path):
 
 @pytest.mark.asyncio
 @private_profile_test
+@pytest.mark.parametrize("columns", [60, 120])
 async def test_import_authority_survives_fresh_library_visit(
     request: pytest.FixtureRequest,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    columns: int,
 ) -> None:
     # Use the normal navigation route; exercise real removal rather than a
     # reusable route's ordinary suspend/resume.
@@ -104,7 +107,7 @@ async def test_import_authority_survives_fresh_library_visit(
         return created
 
     monkeypatch.setattr(LocalNoteImportTarget, "create_note", interrupt_after_effect)
-    async with app.run_test(size=(116, 35)) as pilot:
+    async with app.run_test(size=(columns, 40)) as pilot:
         try:
             first, owner = await _prepared_import(app, pilot, folder)
             delayed_paths = []
@@ -122,7 +125,7 @@ async def test_import_authority_survives_fresh_library_visit(
             assert execution is not None
             approved = owner.snapshot.approved_plan
             assert await asyncio.to_thread(reached.wait, 8)
-            app.post_message(NavigateToScreen("ccp"))
+            await pilot.press("ctrl+4")
             await _wait_for_screen(app, pilot, PersonasScreen, TAB_PERSONAS)
             await _wait_for_condition(
                 pilot,
@@ -139,7 +142,11 @@ async def test_import_authority_survives_fresh_library_visit(
             assert owner.snapshot.approved_plan is approved
             assert first._notes_state.import_snapshot is retired_projection
 
-            second = await _open_notes(app, pilot)
+            await pilot.press("ctrl+3")
+            second = await _wait_for_screen(app, pilot, LibraryScreen, TAB_LIBRARY)
+            (
+                await _wait_for_selector(second, pilot, "#library-row-browse-notes")
+            ).press()
             assert second is not first
             assert second._library_note_import_controller is owner
             await _wait_for_selector(second, pilot, "#library-notes-add-from-files")
@@ -147,7 +154,8 @@ async def test_import_authority_survives_fresh_library_visit(
                 second.query_one("#library-notes-add-from-files", Button).label.plain
                 == "Recover import"
             )
-            second.query_one("#library-notes-add-from-files", Button).press()
+            await _press_until_focused(pilot, "library-notes-add-from-files")
+            await pilot.press("enter")
             await _wait_for_selector(second, pilot, "#note-import-retry")
             await _wait_for_condition(
                 pilot,
@@ -157,7 +165,9 @@ async def test_import_authority_survives_fresh_library_visit(
             assert second.query_one("#note-import-status", Static).has_class(
                 "ds-text-warning"
             )
-            second.query_one("#note-import-retry", Button).press()
+            await pilot.press("tab")
+            assert getattr(second.focused, "id", None) == "note-import-retry"
+            await pilot.press("enter")
             await _wait_for_selector(second, pilot, "#note-import-view-notes")
             assert owner.snapshot.approved_plan is approved
             assert owner.snapshot.receipt.imported == 1

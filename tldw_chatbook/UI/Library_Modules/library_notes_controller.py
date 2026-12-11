@@ -7192,18 +7192,24 @@ class LibraryNotesController:
 
         Focus lands where Import once's Escape does (TASK-41504, TASK-41128).
 
-        TASK-34000.30 (N-27): when the receipt names the notes it wrote, the
-        first one (import order) is then revealed -- its folder path opened,
-        its folder's notes loaded -- and focused in view, unless the user's
-        own input comes first. With no ids, or a note that cannot be found,
-        that landing stands.
+        TASK-34000.30 (N-27): an ordinary completion can reveal the first
+        created note unless the user's own input comes first. Filed-only,
+        partial, and recovery receipts leave the ordinary landing in place.
         """
         event.stop()
+        snapshot = self._library_note_import_controller.snapshot
+        if (
+            not _library_screen_is_current(self._screen)
+            or self._library_selected_row_id != LIBRARY_ROW_BROWSE_NOTES
+            or self._library_notes_source != LIBRARY_NOTES_SOURCE_DATABASE
+            or self._library_notes_view != "import"
+            or snapshot.phase is not NoteImportPhase.RECEIPT
+            or event.revision != snapshot.revision
+        ):
+            return
         self._library_notes_view = "list"
         self._import_reveal_note_id = ""
-        snapshot = self._library_note_import_controller.snapshot
-        receipt = snapshot.receipt or snapshot.latest_receipt
-        note_id = receipt.first_note_id if receipt is not None else ""
+        note_id = snapshot.receipt_reveal_note_id
         if not note_id:
             _sync_library_canvas(self, "notes", then=self._land_on_library_notes_page)
             return

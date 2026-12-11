@@ -16,7 +16,7 @@
 
 **Base checked:** `de1e1eca1b7deae96f3275a780b443bb528d41b6`
 
-**Implementation rebase:** `origin/dev` at `2bb0e6277d` (2026-12-11).
+**Implementation rebase:** `origin/dev` at `9d8a9e2f55` (2026-12-11).
 
 ADR required: yes — amendment
 
@@ -386,3 +386,45 @@ Reason: The lifetime of one-time import approval and execution moves from a scre
   In Progress: broader adjacent Notes probes still fail before reaching the
   intended behavior because of older profile fixtures, and a full suite and
   hosted CI were not run. No branch was pushed and no PR was opened or merged.
+
+### Follow-up verification plan
+
+1. Compare the remaining Notes preview and lasting-sync lifecycle failures
+   against a clean `origin/dev` export. Restore the admitted test profile at
+   the affected nodes without weakening storage admission or sharing their
+   mutable SQLite fixtures.
+2. Preserve dev's TASK-34000.30 destination reveal for an ordinary completed
+   import with a note it created. Keep filed-only, recovery, and partial
+   receipts on the normal Notes list; do not use their private identities
+   for navigation. Verify both lanes and fence a stale receipt action.
+3. Rerun the adjacent suites, import/storage/lifecycle checks and preflight
+   on the rebased tree. Record any pre-existing failures or separate backlog
+   scope without claiming a full sweep.
+
+ADR required: no new ADR. The follow-up preserves the existing destination
+reveal and implements the recovery privacy/lifetime boundary from [ADR-059](../../../backlog/decisions/059-notes-folder-import-and-device-local-sync-ownership.md#amendment-2026-12-10-import-once-execution-and-recovery).
+
+### Follow-up results
+
+- A clean export of `dev` reproduced the 22 original lifecycle and preview
+  failures. Once the tests used admitted config, lifecycle fixtures needed the
+  current boot evidence and had to wait for Library's own asynchronous
+  refreshes. The callout's heading was already correct; the frame-based
+  assertion had included the pane border. All 67 tests in the three affected
+  files passed after those repairs; the same run passed four production import
+  lifecycle cases as well.
+- The rebased receipt preserves the original destination reveal only for an
+  ordinary completed creation. Generic returns and stale-press refusal ran
+  through a mounted screen; the actual ten-note import exercised the destination
+  reveal. In the production keyboard cases, Ctrl+4 leaves Library after a real
+  write and Ctrl+3 returns to a new Library instance. At 60 and 120 columns, the
+  keyboard reopened and retried the exact interrupted approval without
+  duplicating its note. These were guarded Textual Pilot runs, not manual PTY
+  runs. The 767 import planner/storage tests, native backup roundtrip,
+  architecture checks, Ruff ratchet and derived-artifact preflight passed.
+- The full `test_library_notes_files_sync_journey.py` file was also run on both
+  trees: 11 passed / 33 failed here, versus 7 passed / 37 failed on `dev`. The
+  four improved nodes cover Import once. The remaining failed node IDs and
+  assertion/refusal reasons match the clean comparison. The whole-file repair
+  belongs to [TASK-34000.30.15](../../../backlog/tasks/task-34000.30.15%20-%20test_library_notes_files_sync_journey.py-has-37-CI-shaped-reds-behind-RecoveryRequired.md).
+  No repository-wide or hosted suite ran; no PR was opened or merged.
