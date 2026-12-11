@@ -423,6 +423,14 @@ class SetupStepViewport(Container):
     panel grows past 50 rows, up to the terminal, by exactly what dev's list
     needs; where even the terminal is too short, the list keeps dev's height
     and the step scrolls, as on dev.
+
+    Nothing moves within a step (code review item 1): a centred auto-height
+    panel re-centred on every content change, so a double-click on
+    llama.cpp at 200x60 picked Baidu Qianfan. The screen aligns to the top
+    in the tall tier and :meth:`_place_panel` pins the panel's top per step,
+    from the terminal's height alone: ``(available - 50) // 2``, where a
+    full 50-row panel sits centred, and 0 on Provider, whose panel may grow
+    to the terminal's full height. A step then grows only downward.
     """
 
     _fit_pending = False
@@ -431,6 +439,8 @@ class SetupStepViewport(Container):
     #: What :meth:`_fit` last set: the step budget, Provider's own budget and
     #: list rows (None off Provider). None while the stylesheet's rules hold.
     _fitted: tuple[int, int | None, int | None] | None = None
+    #: The panel's pinned top margin (rows); None while the stylesheet's holds.
+    _top: int | None = None
 
     def on_mount(self) -> None:
         container = self.parent
@@ -438,9 +448,48 @@ class SetupStepViewport(Container):
             # The panel's content height moves when the frame around the step
             # changes (an error line, Welcome's footer) or another step shows.
             self.watch(container, "virtual_size", self._on_layout, init=False)
+            if hasattr(container, "current_step"):
+                self.watch(
+                    container, "current_step", self._on_step_changed, init=False
+                )
+                self._place_panel(_step_at(container, container.current_step))
         for step in self.children:
             self._watch_step(step)
         self.schedule_fit()
+
+    def _on_step_changed(self, old: int, new: int) -> None:
+        # Before the new step lays out: its first frame already has its top.
+        del old
+        container = self.parent
+        if isinstance(container, Widget):
+            self._place_panel(_step_at(container, new))
+        self.schedule_fit()
+
+    def _available_rows(self) -> int:
+        """Screen rows above the bottom hints row (one row until laid out)."""
+        screen = self.screen
+        bottom = sum(
+            max(1, row.outer_size.height)
+            for row in screen.query(SetupFrameBottomRow).results(SetupFrameBottomRow)
+            if row.display
+        )
+        return screen.size.height - bottom
+
+    def _place_panel(self, step: Widget | None) -> None:
+        """Pin the panel's top for ``step`` from the terminal's height alone."""
+        container = self.parent
+        if not isinstance(container, Widget) or not self.screen.has_class(
+            TALL_TIER_CLASS
+        ):
+            return
+        available = self._available_rows()
+        if _shown_provider_list(step) is not None:
+            top = 0  # Provider's panel may grow to the full height (ruling A)
+        else:
+            top = max(0, (available - TALL_PANEL_CAP_ROWS) // 2)
+        if top != self._top:
+            self._top = top
+            container.styles.margin = (top, 0, 0, 0)
 
     def on_resize(self, event: Resize) -> None:
         del event
@@ -513,12 +562,14 @@ class SetupStepViewport(Container):
 
     def release_panel(self) -> None:
         """Hand the frame's heights back to the stylesheet (left the tall tier)."""
-        if self._fitted is None:
+        if self._fitted is None and self._top is None:
             return
         self._fitted = None
+        self._top = None
         container = self.parent
         if isinstance(container, Widget):
             container.styles.max_height = None
+            container.styles.margin = None
         for step in self.children:
             step.styles.max_height = None
         for choices in self.query(ProviderChoiceList).results(ProviderChoiceList):
@@ -535,12 +586,7 @@ class SetupStepViewport(Container):
             return
         if not container.size.height:
             return
-        bottom = sum(
-            row.outer_size.height
-            for row in screen.query(SetupFrameBottomRow).results(SetupFrameBottomRow)
-            if row.display
-        )
-        available = screen.size.height - bottom
+        available = self._available_rows()
         # The rows the panel spends around the step: border, title, tracker,
         # an error or busy line, the nav, Welcome's footer. The panel's
         # virtual height is its whole content even while the cap clips it.
@@ -551,6 +597,7 @@ class SetupStepViewport(Container):
         )
         budget = max(1, min(TALL_PANEL_CAP_ROWS, available) - frame)
         shown = next((child for child in self.children if child.display), None)
+        self._place_panel(shown)
         choices = _shown_provider_list(shown)
         own: int | None = None
         rows: int | None = None
@@ -573,6 +620,12 @@ class SetupStepViewport(Container):
         )
         if choices is not None:
             choices.styles.max_height = rows
+
+
+def _step_at(container: Widget, index: int) -> Widget | None:
+    """The wizard container's step at ``index``, or None."""
+    steps = getattr(container, "steps", None) or ()
+    return steps[index] if 0 <= index < len(steps) else None
 
 
 def _shown_provider_list(step: Widget | None) -> ProviderChoiceList | None:

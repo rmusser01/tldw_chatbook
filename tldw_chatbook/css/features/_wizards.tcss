@@ -1711,17 +1711,24 @@ FirstRunSetupWizard.setup-frame-snug .setup-frame-summary-note {
     margin-bottom: $ds-space-0;
 }
 
-/* a11y-04, tall tier (>= 50 rows): the panel is capped and centred (the
-   screen aligns center middle), and the choice lists grow into the room
-   while Provider's key field stays above the fold. The hints row stays the
-   screen's last row, as in every tier. Review r2 (coordinator ruling B): the
-   panel sizes to the shown step, up to the cap, so the nav sits right under
-   the content -- the panel, the step area and the step are all `auto`, and
-   the step (the scroll viewport) stops at the rows the cap leaves it. 36 is
-   the 50-row cap less the usual 14 rows of frame; the tier module refines it
-   from the frame actually shown (a pinned error line, Welcome's footer). The
-   step drops its bottom padding row, so the last widget's own margin is all
-   that separates the content from the nav bar (at most 2 blank rows). */
+/* a11y-04, tall tier (>= 50 rows): the panel is capped, and the choice
+   lists grow into the room while Provider's key field stays above the fold.
+   The hints row stays the screen's last row, as in every tier. Review r2
+   (coordinator ruling B): the panel sizes to the shown step, up to the cap,
+   so the nav sits right under the content -- the panel, the step area and
+   the step are all `auto`, and the step (the scroll viewport) stops at the
+   rows the cap leaves it. 36 is the 50-row cap less the usual 14 rows of
+   frame; the tier module refines it from the frame actually shown (a pinned
+   error line, Welcome's footer). The step drops its bottom padding row, so
+   the last widget's own margin is all that separates the content from the
+   nav bar (at most 2 blank rows). Code review item 1: a centred auto-height
+   panel re-centred whenever the step's content changed, moving the rows
+   under the pointer, so the screen aligns to the top and the tier module
+   pins the panel's top per step (a full 50-row panel still sits centred);
+   the step grows only downward. */
+FirstRunSetupWizard.setup-frame-tall {
+    align: center top;
+}
 FirstRunSetupWizard.setup-frame-tall SetupWizardContainer {
     height: $ds-height-auto;
     max-height: $ds-size-50;

@@ -907,9 +907,10 @@ async def test_hints_and_small_terminal_note_share_the_last_row(size, step_id):
 async def test_tall_tier_panel_hugs_every_step_capped_and_centred(track, size):
     """AC#10 (review r2 R2-3/F2, coordinator ruling B): Next near the content.
 
-    The panel sizes to its step, up to the 50-row cap, and stays centred
-    above the hints row, so the nav sits right under the content on every
-    step of both tracks (Next moving between steps is accepted). The
+    The panel sizes to its step, up to the 50-row cap, from a top pinned
+    where a full panel sits centred above the hints row (code review item
+    1), so the nav sits right under the content on every step of both
+    tracks (Next moving between steps is accepted). The
     widest gap is reported; a fixed 50-row panel left Protect keys 30-31
     blank rows and Welcome 23-24 at 260x70. Provider's panel may pass the
     cap, by dev's list height only (ruling A, the next test).
@@ -933,11 +934,17 @@ async def test_tall_tier_panel_hugs_every_step_capped_and_centred(track, size):
                 )
             else:
                 assert region.height <= 50, f"{where}: the panel is {region.height} rows"
-            # Centred in the rows above the hints, which stay the last row.
+            # Code review item 1: the top is pinned per step from the height
+            # alone -- where a full 50-row panel sits centred above the hints
+            # row (the last row), or the first row on Provider.
             assert hints.region.y == size[1] - 1, where
-            assert abs(region.y - (hints.region.y - region.bottom)) <= 1, (
-                f"{where}: the panel at {region} is not centred above the "
-                f"hints row {hints.region}"
+            expected_top = (
+                0
+                if step_id == wizard_state.STEP_PROVIDER
+                else (hints.region.y - 50) // 2
+            )
+            assert region.y == expected_top, (
+                f"{where}: the panel's top is row {region.y}, not {expected_top}"
             )
             assert nav.region.bottom <= region.bottom, where
             gaps[step_id] = nav.region.y - _last_content_row(wizard, step) - 1
@@ -978,6 +985,114 @@ async def test_tall_tier_capped_step_keeps_the_nav_when_an_error_line_pins():
         assert container.region.height == 50, (
             f"Tools scrolls inside a {container.region.height}-row panel"
         )
+
+
+def _option_row_y(choices: OptionList, option_id: str) -> int:
+    """The screen row ``choices`` paints option ``option_id`` on, as laid out now."""
+    index = choices.get_option_index(option_id)
+    choices._update_lines()
+    return choices.content_region.y + choices._index_to_line[index] - int(choices.scroll_y)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ("llama_cpp", "ollama"))
+@pytest.mark.parametrize("size", ((200, 60), (260, 70)), ids=("200x60", "260x70"))
+async def test_tall_tier_double_click_picks_the_provider_clicked(size, provider):
+    """Code review item 1: nothing moves within a step under the pointer.
+
+    Ruling B as first built left an auto-height panel in a centred screen,
+    so a pick that grew the step re-centred the whole panel between the two
+    clicks of a double-click: at 200x60 a double-click on llama.cpp picked
+    Baidu Qianfan and one on Ollama picked Azure OpenAI (dev stayed put).
+    The panel's top is pinned now and the step grows only downward.
+    """
+    async with _opened(
+        wizard_state.TRACK_QUICK, size, wizard_state.STEP_PROVIDER
+    ) as (pilot, wizard):
+        _container, step = current_step(wizard)
+        choices = step.query_one("#setup-provider-choice", OptionList)
+        x = choices.content_region.x + 4
+        y = _option_row_y(choices, f"provider-{provider}")
+        list_y = choices.region.y
+        await pilot.click(offset=(x, y))
+        await pilot.pause(0.05)
+        await pilot.click(offset=(x, y))
+        await _settle(pilot, rounds=10)
+        where = f"{size[0]}x{size[1]} double-click on {provider}"
+        assert step.selected_provider_key == provider, (
+            f"{where} picked {step.selected_provider_key!r}"
+        )
+        assert choices.region.y == list_y, (
+            f"{where}: the list moved from row {list_y} to {choices.region.y}"
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", ((200, 60), (260, 70)), ids=("200x60", "260x70"))
+async def test_tall_tier_model_list_stays_put_while_models_load(size):
+    """Code review item 1: the panel no longer re-centres as content grows.
+
+    Loading 30 models at 200x60 moved the panel's top from row 15 to row 5,
+    so everything in the step jumped up under the pointer. Now the top and
+    the step's heading stay and the step grows downward; Next still follows
+    the content. The list itself moves down only by the rows the Model step
+    adds above it as the models arrive (the provider line grows from one row
+    to three and a selection hint appears), as on dev.
+    """
+    async with _opened(
+        wizard_state.TRACK_QUICK, size, wizard_state.STEP_MODEL
+    ) as (pilot, wizard):
+        container = wizard.query_one(SetupWizardContainer)
+        _container, step = current_step(wizard)
+        heading = step.query_one(".setup-title", Static)
+        choices = step.query_one("#setup-model-choice")
+        top, heading_y = container.region.y, heading.region.y
+        await step._render_models([f"example-model-{i:02d}" for i in range(30)])
+        await _settle(pilot)
+        assert len(choices.query("RadioButton")) == 30
+        assert (container.region.y, heading.region.y) == (top, heading_y), (
+            f"panel top {top} -> {container.region.y}, heading {heading_y} -> "
+            f"{heading.region.y} while the models loaded"
+        )
+        nav = container.query_one(".wizard-navigation")
+        assert nav.region.y - _last_content_row(wizard, step) - 1 <= CONTENT_NAV_GAP_MAX
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", ((200, 60), (260, 70)), ids=("200x60", "260x70"))
+async def test_tall_tier_arrowing_down_the_list_never_moves_the_panel(size):
+    """Code review item 1: under the keyboard the panel stays put.
+
+    Down from Anthropic onto Ollama at 260x70 moved the highlighted row up
+    from row 21 to 17, because the local section re-centred the panel. Each
+    Down now moves the highlight down the step's content; the panel's top
+    never moves (a reveal may still scroll the step, as arrow picks do).
+    """
+    async with _opened(
+        wizard_state.TRACK_QUICK, size, wizard_state.STEP_PROVIDER
+    ) as (pilot, wizard):
+        container = wizard.query_one(SetupWizardContainer)
+        _container, step = current_step(wizard)
+        choices = step.query_one("#setup-provider-choice", OptionList)
+        assert wizard.app.focused is choices
+        choices.highlighted = choices.get_option_index("provider-anthropic")
+        await _settle(pilot)
+        top = container.region.y
+        rows = [_highlighted_row(choices).y + int(step.scroll_y)]
+        screen_rows = [_highlighted_row(choices).y]
+        for _ in range(4):  # Ollama, llama.cpp, then past the Cloud heading
+            await pilot.press("down")
+            await _settle(pilot)
+            assert container.region.y == top, (
+                f"{size}: the panel moved from row {top} to {container.region.y}"
+            )
+            rows.append(_highlighted_row(choices).y + int(step.scroll_y))
+            screen_rows.append(_highlighted_row(choices).y)
+        assert rows == sorted(set(rows)), f"{size}: highlight content rows {rows}"
+        if step.max_scroll_y == 0:
+            assert screen_rows == sorted(set(screen_rows)), (
+                f"{size}: the highlighted row moved {screen_rows}"
+            )
 
 
 @pytest.mark.asyncio
