@@ -153,3 +153,55 @@ async def test_chat_settings_opens_on_tuning_for_no_reply_and_on_the_fix_for_404
         is_collapsed = disclosure.collapsed
 
     assert is_collapsed is collapsed
+
+
+# Re-review (2026-12-10): the same check found the gate behind the message
+# actions. ``_console_provider_blocker_copy`` treated every not-ready readiness
+# but an active run as a provider setup gap, so after a timed-out first reply
+# the message actions Retry/Resend, Regenerate, Continue and edit-resend were
+# refused with "Model not ready: the model sent no reply to the last message",
+# and the Inspector said "Send is blocked until setup is finished." -- for a
+# model the next send goes to. On dev the readiness read Ready there and
+# nothing was refused. 'No reply' is not a setup gap; a 404's refusal and rows
+# are pre-existing (TASK-34100.70) and kept as the control.
+
+
+@pytest.mark.parametrize(("outcome", "refused"), [("no_reply", False), ("404", True)])
+@private_profile_test
+async def test_no_reply_never_refuses_a_retry_or_reads_as_a_setup_block(
+    request, outcome, refused
+) -> None:
+    from Tests.UI.test_console_setup_card_switcher import (
+        _console_app,
+        _Harness,
+        _wait_for_selector,
+    )
+    from tldw_chatbook.Chat.console_session_settings import CONSOLE_SEND_OUTCOMES
+
+    app = _console_app(
+        {
+            "chat_defaults": {"provider": "llama_cpp", "model": "model-a"},
+            "api_settings.llama_cpp": {"api_url": _SAVED_LLAMA, "model": "model-a"},
+        },
+        {"llama_cpp": ["model-a", "model-b"]},
+    )
+    harness = _Harness(app)
+    async with harness.run_test(size=(211, 44)) as pilot:
+        console = harness.screen
+        await _wait_for_selector(console, pilot, "#console-settings-open")
+        if outcome == "no_reply":
+            CONSOLE_SEND_OUTCOMES.record_no_reply("llama_cpp", "model-a")
+        else:
+            CONSOLE_SEND_OUTCOMES.record_status("llama_cpp", "model-a", None, 404)
+        _settings, readiness = console._active_console_settings_readiness()
+        assert readiness.refuses_turn is False  # neither refuses a send
+        controller = console._ensure_console_chat_controller()
+        # The gate Retry/Resend, Regenerate, Continue and edit-resend read.
+        refusal = console._message._generation_refusal_copy(
+            controller, controller.store.active_session_id
+        )
+        inspector = console._derive_console_inspector_state(None)
+        labels = [row.label for row in inspector.rows]
+
+    assert bool(refusal) is refused, refusal
+    assert ("Blocked impact" in labels) is refused, labels

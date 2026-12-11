@@ -117,8 +117,9 @@ _RECOVERY_COPY = {
     ),
     # TASK-34100.5 code review item 3: 'no reply' (a slow first reply, often a
     # cold local load) needs no fix: the button reads as when Ready, and the
-    # "none" target keeps the empty chat from offering one. The detail lists
-    # the options (send again, wait longer, another model).
+    # "none" target opens Chat settings on tuning, not the model. It is no
+    # setup gap either (re-review), so the empty chat offers no fix button.
+    # The detail lists the options (send again, wait longer, another model).
     "send_again": ("Configure", "none", "Configure Console settings"),
 }
 _ENDPOINT_COPY = {

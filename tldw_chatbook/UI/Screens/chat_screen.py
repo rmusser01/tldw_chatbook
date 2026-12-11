@@ -13828,9 +13828,9 @@ class ChatScreen(BaseAppScreen):
             if settings_readiness is None
             else settings_readiness
         )
-        if (
+        if (  # TASK-34100.5 re-review: 'no reply' (send_again) is no setup gap
             readiness.operability == "ready_to_send"
-            or readiness.recovery_action == "wait_for_active_run"
+            or readiness.recovery_action in {"wait_for_active_run", "send_again"}
         ):
             return ""
         return build_console_readiness_presentation(readiness).detail
@@ -13935,12 +13935,12 @@ class ChatScreen(BaseAppScreen):
         blocker_copy = self._console_provider_blocker_copy(
             settings_readiness=settings_readiness
         )
-        action_label, action_target, action_tooltip = (
+        action_label, _action_target, action_tooltip = (
             self._console_provider_recovery_action(
                 settings_readiness=settings_readiness
             )
         )
-        if blocker_copy and action_target != "none":  # 'no reply': no fix button
+        if blocker_copy:
             empty_action_label, empty_action_tooltip = (
                 self._console_empty_recovery_action_copy(
                     blocker_copy,
