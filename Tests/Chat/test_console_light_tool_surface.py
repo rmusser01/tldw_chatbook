@@ -19,6 +19,7 @@ anywhere else would not show the light surface.
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -1041,6 +1042,40 @@ def test_the_light_surface_refuses_a_runtime_tool_it_did_not_offer(
     assert marker in follow_up, follow_up[-600:]
     result = follow_up.split(marker, 1)[1].strip()
     assert result == f"ERROR: Tool not permitted: {tool}", result
+    assert outcome.status == "done"
+
+
+def _fenced_names(gateway, call) -> list[str]:
+    """The tools the fenced protocol's system row lists on request ``call``."""
+    system = str(gateway.messages_seen[call][0]["content"])
+    return re.findall(r'^  "name": "([^"]+)"', system, re.MULTILINE)
+
+
+def test_a_refused_load_tools_leaves_the_light_working_set_alone(tmp_path):
+    """The ``load-tools`` case above names ``local:web_search``, which fails
+    to load even when dispatched ("invalid tool ids"), so it cannot show that
+    nothing loads. A light tool's id does load when dispatched, and a load
+    replaces the working set: with 704454a45e's wiring undone, this call
+    answered "loaded: ask_user" and the next request listed only ask_user.
+    Refused, the next request lists exactly the tools the first did."""
+    bridge, gateway, session, assistant_id = _production_bridge(
+        tmp_path, [[_fence("load_tools", {"ids": ["local:ask_user"]})], ["hi"]]
+    )
+
+    outcome = _send(
+        bridge,
+        session,
+        assistant_id,
+        _test_resolution(),
+        review_tool_calls=_review_nothing,
+    )
+
+    assert _tool_trace(outcome, "load_tools") == [
+        ("tool_result", "blocked", "ERROR: Tool not permitted: load_tools")
+    ]
+    first = _fenced_names(gateway, 0)
+    assert set(first) == LIGHT, first
+    assert _fenced_names(gateway, 1) == first
     assert outcome.status == "done"
 
 
