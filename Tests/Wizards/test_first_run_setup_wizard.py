@@ -12674,9 +12674,15 @@ class TestComposeCrashPolicy:
         async with app.run_test(size=(120, 40)) as pilot:
             container = await _mounted_setup_container(pilot, wizard)
             container.select_track(TRACK_FULL)
+            # select_track is synchronous and the mount already recorded the
+            # skip, so this returns on its first check today. RAG is never on
+            # the Quick track, so "RAG not active" alone proves nothing: the
+            # Full projection (Speech is Full-only) must have been applied.
             await _until(
                 pilot,
-                lambda: container.skipped_step_reasons == {STEP_RAG: "compose_failed"},
+                lambda: container.track == TRACK_FULL
+                and STEP_SPEECH in container.active_ids
+                and container.skipped_step_reasons == {STEP_RAG: "compose_failed"},
             )
             failed_step = next(
                 step
@@ -12684,6 +12690,8 @@ class TestComposeCrashPolicy:
                 if step.config and step.config.id == STEP_RAG
             )
             assert failed_step.required is False
+            assert container.track == TRACK_FULL
+            assert STEP_SPEECH in container.active_ids
             assert STEP_RAG not in container.active_ids
             assert container.skipped_step_reasons == {STEP_RAG: "compose_failed"}
 
@@ -13273,6 +13281,9 @@ class TestComposeCrashPolicy:
                 failed_step = next(
                     s for s in container.steps if s.config and s.config.id == STEP_RAG
                 )
+                # Every step composes at mount, so the flag and the notice
+                # already exist here and this returns on its first check
+                # today; it is a bounded guard, not a known race.
                 await _until(
                     pilot,
                     lambda: failed_step.compose_failed
