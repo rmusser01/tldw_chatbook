@@ -120,7 +120,7 @@ WIDE_TIER_BUNDLE = CSS_ROOT / "tldw_cli_modular.tcss"
 #: dialogs use the sheet loaded on entry to the Workflows route.
 WIDE_TIER_SPLITS = (
     (
-        "features/_console.tcss",
+        "features/_console_side_chat.tcss",
         "screen_modal_console_side_chat.tcss",
         "#console-side-chat-modal",
     ),

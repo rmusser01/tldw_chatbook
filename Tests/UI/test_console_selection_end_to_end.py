@@ -226,7 +226,14 @@ class _FakeSideChatGateway(ConsoleProviderGateway):
         )
 
     async def stream_chat(
-        self, resolution, request, *, route=None, ephemeral, before_provider_dispatch
+        self,
+        resolution,
+        request,
+        *,
+        route=None,
+        ephemeral,
+        before_provider_dispatch,
+        before_fallback_dispatch,
     ):
         assert route is None and ephemeral
         await before_provider_dispatch()

@@ -722,15 +722,13 @@ async def test_activate_console_session_for_workspace_keeps_temporary_chip_hones
     from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
         ConsoleHarness,
     )
-    from tldw_chatbook.Widgets.Console.console_status_chips import (
-        ConsoleTemporaryChip,
-    )
+    from Tests.UI.pump_probe import console_attach_ended
 
     app = _build_test_app()
     host = ConsoleHarness(app)
     async with host.run_test(size=(160, 44)) as pilot:
-        await pilot.pause(0.2)
         console = host.screen_stack[-1]
+        await console_attach_ended(console)
         store = console._ensure_console_chat_store()
 
         normal = store.create_session(title="Normal", workspace_id="workspace-b")

@@ -8196,6 +8196,9 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
     text-style: bold underline;
 }
 
+/* ===== MODULE: features/_console_side_chat.tcss ===== */
+
+
 /* ===== MODULE: features/_console_panels.tcss ===== */
 
 
