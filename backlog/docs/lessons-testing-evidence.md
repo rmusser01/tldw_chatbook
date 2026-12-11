@@ -1,5 +1,11 @@
 # Lessons: what counts as evidence a change works
 
+## A truncated pytest diff of two thread lists was filed as "a read still made on the main thread"; it was one read too many (TASK-42575, 2026-12-11)
+
+**Incident.** TASK-42575 listed `test_builtin_only_schema_fallback_keeps_external_catalog_unused` as failing on "a read still made on the main thread", and the dispatch for #4086's smoke reds repeated it as a possible product defect. The failure line was `assert [<_MainThread... 8321080704)>] == [<_MainThread... 8321080704)>]`. pytest had cut both reprs to the same text; the next line, `Left contains one more item`, showed the real mismatch: three manifest reads where the test expected two, all on the loop, which is where the test requires them. The extra read was run start's catalog fingerprint (3aee8ca85f), so the node was test drift.
+
+**What to do.** When the two sides of a pytest diff print the same, read the `Left contains ...` / `Right contains ...` line or rerun with `-vv` before you name the cause. Record the counts, not the thread names, in the task.
+
 ## Three "expects OPAQUE" params pinned nothing for a month: the fixture's MCP source made every turn OPAQUE (TASK-45831, 2026-12-11)
 
 **Incident.** 06f8b0bf94 (TASK-39147, 2026-11-07) deleted `_capture_native_local_sources`, the early maximum's check that `_default_specs`, `LocalToolProvider` and the virtual CLI sources are the native ones (ADR-285: "Unknown factory/spec/handler/service identities require OPAQUE"). `test_console_ssh_custody.py` kept two params that replace those factories and expect OPAQUE, plus a skills param that expects OPAQUE. All three stayed green. Their `mcp_case` fixture serves a custom manifest from an unbound MCP store, and ADR-285 keeps such a source OPAQUE, so every turn in that rig was OPAQUE whatever the local source was. Only when TASK-41060 built a closed stock-MCP setup (`use_bound_stock_mcp`) for the bounded params did the gap show: on it, a replaced `_default_specs` ran under a bounded claim and a custom `VirtualCliProvider` read the file. The skills param, expecting OPAQUE, was also stale: TASK-40715 had made skills bounded.
