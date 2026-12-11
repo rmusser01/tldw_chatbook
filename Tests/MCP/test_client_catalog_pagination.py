@@ -13,6 +13,23 @@ import pytest
 
 from tldw_chatbook.MCP import client as client_module
 
+# Imported before any test swaps client_module._StdioJSONRPCConnection, which
+# StreamableHTTPConnection subclasses: client.py imports this module lazily on
+# disconnect, so a first import inside a swap builds the HTTP class on the fake
+# for the rest of the process (TASK-45914).
+from tldw_chatbook.MCP import streamable_http  # noqa: F401
+
+_REAL_STDIO_CONNECTION = client_module._StdioJSONRPCConnection
+
+
+@pytest.fixture(autouse=True)
+def _http_connection_keeps_its_real_base():
+    yield
+    http = sys.modules.get("tldw_chatbook.MCP.streamable_http")
+    assert http is None or http.StreamableHTTPConnection.__bases__ == (
+        _REAL_STDIO_CONNECTION,
+    ), "StreamableHTTPConnection was built on a test's fake (TASK-45914)"
+
 
 MAX_OUTPUT_LINE_BYTES = 1_048_576
 
