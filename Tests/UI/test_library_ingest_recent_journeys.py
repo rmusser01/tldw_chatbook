@@ -5,6 +5,7 @@ from textual.widgets import Collapsible, Input
 
 from Tests.UI.test_library_ingest_queue_journeys import (
     _queue_host,
+    _queue_reads,
     _stage_draft,
     _tab_to,
 )
@@ -55,9 +56,12 @@ async def test_recent_disclosure_survives_queue_transition(
             screen.set_focus(title)
         await _wait_for_condition(
             pilot,
-            lambda: screen.query_one("#library-ingest-recent") is not recent,
-            message="Queue transition did not rebuild Recent imports",
+            lambda: _queue_reads(screen, "writing", "active.txt"),
+            message="Queue transition never reached the queue",
         )
+        # TASK-34000.33 structural tick fix (owner ruling 2026-12-10): a tick
+        # keeps Recent imports (and its focusable title) in place.
+        assert screen.query_one("#library-ingest-recent") is recent
         assert (
             screen.query_one("#library-ingest-recent", Collapsible).collapsed
             is not opened

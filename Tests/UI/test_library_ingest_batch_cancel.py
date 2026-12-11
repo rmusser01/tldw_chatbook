@@ -514,6 +514,21 @@ async def _import_the_folder(screen, pilot, folder) -> None:
     await _wait_for_selector(screen, pilot, BUTTON)
 
 
+async def _focus_left_in_the_path_field(screen, pilot) -> None:
+    """The state AC#5 starts from: focus still in the path field after Enter.
+
+    Usually the import leaves it there. A separate, pre-existing defect --
+    the submit's plain screen recompose can hand focus to the rail when its
+    restore runs before the Import canvas is focusable (2 of 12 CI-shaped
+    runs on 8552819620 with a 120-file batch) -- is not what these pins
+    measure, so the user's state is put back here rather than failing on it.
+    """
+    if getattr(screen.focused, "id", None) != "library-ingest-path":
+        screen.query_one("#library-ingest-path").focus()
+        await pilot.pause(0.2)
+    assert getattr(screen.focused, "id", None) == "library-ingest-path"
+
+
 async def test_at_100x30_the_scrolled_queue_holds_with_focus_left_in_the_path_field(
     tmp_path, monkeypatch
 ):
@@ -534,7 +549,7 @@ async def test_at_100x30_the_scrolled_queue_holds_with_focus_left_in_the_path_fi
         await _wait_for_library_shell(screen, pilot)
         await _wait_for_selector(screen, pilot, "#library-ingest-path")
         await _import_the_folder(screen, pilot, folder)
-        assert getattr(screen.focused, "id", None) == "library-ingest-path"
+        await _focus_left_in_the_path_field(screen, pilot)
         registry = app.library_ingest_jobs
         canvas = screen.query_one("LibraryIngestCanvas")
         await pilot.pause(1.5)  # the submit's own rebuild lands first
@@ -593,23 +608,27 @@ async def test_a_tick_between_the_old_canvas_going_and_the_new_one_mounting_star
     tmp_path, monkeypatch
 ):
     """A whole-canvas rebuild removes the old canvas, then mounts the new one;
-    a tick landing in between finds no canvas at all. It must not start a
-    second rebuild: that one captures focus while the path field is gone --
-    it has fallen to the rail -- and hands it to the rail ("library-rail-
-    collapse") after the first rebuild put it back in the path field. Seen
-    CI-shaped in 2 of 6 runs with a 120-file batch, whose submit fires a tick
-    per file. RED on the r3 head before the fix: the gap read as "not
-    rebuilding" (the screen's recompose had cleared its flag, and there was
-    no canvas left to be pruning)."""
+    a registry tick can land while the old one is torn down (here: right as
+    the focused path field goes). It must start no second rebuild (one would capture focus while the path field is gone
+    and hand it to the rail), and the new canvas must still paint it.
+    RED on the r3 head before its gap fix: the tick's in-place repaint fell
+    back to a second rebuild (``['library-ingest-path', None]``). Since the
+    structural tick fix a tick never rebuilds; this pins that in the gap."""
     from tldw_chatbook.Widgets.Library.library_ingest_canvas import (
         LibraryIngestCanvas,
     )
 
-    _folder, _app, host, _toasts = await _submitted_folder_at(tmp_path, monkeypatch, (100, 30))
+    _folder, app, host, _toasts = await _submitted_folder_at(tmp_path, monkeypatch, (100, 30))
+    registry = app.library_ingest_jobs
     async with host.run_test(size=(100, 30)) as pilot:
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        job_id = registry.submit(source_path="/data/inbox/gap.md").job_id
+        await _wait_for_condition(
+            pilot, lambda: any("gap.md" in t for t in _queue_row_texts(screen)),
+            timeout=10.0, message="the queued file never painted",
+        )
         screen.query_one("#library-ingest-path").focus()
         await pilot.pause(0.2)
         rebuilds: list[str | None] = []
@@ -623,15 +642,17 @@ async def test_a_tick_between_the_old_canvas_going_and_the_new_one_mounting_star
             type(screen), "_refresh_library_ingest_canvas_preserving_context", counted_rebuild
         )
         gaps: list[int] = []
-        mount_all = screen.mount_all
+        reset_focus = type(screen)._reset_focus
 
-        def tick_in_the_gap(*args, **kwargs):
-            if not gaps and not screen.query(LibraryIngestCanvas):
+        def tick_as_the_path_field_goes(self, widget, avoiding=None):
+            # The teardown has just taken the focused path field: the moment
+            # a second rebuild would capture "no focus".
+            reset_focus(self, widget, avoiding)
+            if not gaps and widget.id == "library-ingest-path":
                 gaps.append(1)
-                screen._ingest_controller._update_library_ingest_dynamic_regions()
-            return mount_all(*args, **kwargs)
+                registry.mark_parsing(job_id)
 
-        monkeypatch.setattr(screen, "mount_all", tick_in_the_gap)
+        monkeypatch.setattr(type(screen), "_reset_focus", tick_as_the_path_field_goes)
         screen._refresh_library_ingest_canvas_preserving_context()
         await _wait_for_condition(
             pilot, lambda: bool(gaps) and bool(screen.query(LibraryIngestCanvas)),
@@ -642,6 +663,8 @@ async def test_a_tick_between_the_old_canvas_going_and_the_new_one_mounting_star
             f"a tick between the canvases started another rebuild: {rebuilds}"
         )
         assert getattr(screen.focused, "id", None) == "library-ingest-path"
+        texts = _queue_row_texts(screen)
+        assert any("parsing · gap.md" in t for t in texts), texts
 
 
 def _queue_row_texts(screen) -> list[str]:

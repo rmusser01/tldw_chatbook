@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import weakref
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime, timezone
 from pathlib import PurePath
 from typing import Any
@@ -297,6 +297,28 @@ def ingest_tooling_summary_line(state: Any) -> str:
     return f"⚠ {scope} {verb} optional tooling — {outcome}"
 
 
+def ingest_summary_lines(state: Any) -> tuple[Any, ...]:
+    """What ``LibraryIngestPreflightSummary`` paints from ``state``.
+
+    TASK-34000.33 (structural tick fix): a registry tick repaints the summary
+    only when this changed -- it is form state, so normally never.
+    """
+    return tuple(
+        getattr(state, name, None)
+        for name in (
+            "duplicate_line",
+            "empty_line",
+            "errors",
+            "errors_are_path_problem",
+            "estimate_line",
+            "preflight_checking",
+            "type_breakdown_line",
+            "unsupported_line",
+            "warning_commands",
+        )
+    )
+
+
 class LibraryIngestPreflightSummary(Vertical):
     """Render-from-state pre-flight summary block (task-2042).
 
@@ -502,7 +524,7 @@ def _cancel_remaining_button(group: IngestQueueGroup) -> Button | None:
     """
     if not (group.cancel_remaining and group.batch_id):
         return None
-    return Button(
+    return _kept_queue_button(Button(
         group.cancel_label,
         id=f"{INGEST_CANCEL_BATCH_ID_PREFIX}{group.batch_id}",
         classes=(
@@ -513,7 +535,7 @@ def _cancel_remaining_button(group: IngestQueueGroup) -> Button | None:
             "Stops the files that have not started. Files already "
             "importing finish and are kept."
         ),
-    )
+    ))
 
 
 class _BatchHeaderRow(Horizontal):
@@ -544,19 +566,18 @@ class _BatchHeaderRow(Horizontal):
     def _focus_sort_key(self) -> tuple[int, int]:
         """Keep this kept row ahead of its own rows in Tab order (r3).
 
-        Textual sorts siblings by laid-out position. The rows under this one
-        are rebuilt on every registry tick and have no layout until the next
-        refresh (``Region()``: a key near ``(0, 0)``), so this kept row, laid
-        out further down, sorted after all of them, and Tab from the path
-        field visited every row's "Open in Library" before "Cancel
-        remaining". While its rows are unarranged it takes their smallest
-        key; Python's stable sort then keeps the queue's DOM order, which is
-        its visual order.
+        Textual sorts siblings by laid-out position, and a widget mounted
+        since the last layout has none (``Region()``: a key near ``(0, 0)``).
+        Queue rows are kept by job id now (structural tick fix), but a tick
+        still mounts a new action row when a file gains one -- "Open in
+        Library" as it finishes -- and for that frame it sorted ahead of this
+        row: Tab from the path field visited it before "Cancel remaining"
+        (the Tab Pilot: 1-2 of ~10 reconciles without this). While rows
+        under this one are unarranged it takes their smallest key; Python's
+        stable sort then keeps the queue's DOM order, its visual order.
 
         Overrides a private Textual property (textual is exact-pinned; a bump
         must re-run the Tab Pilot in test_library_ingest_batch_cancel.py).
-        Delete it with the follow-up that keeps queue rows by job id: kept,
-        laid-out rows remove the cause.
         """
         own = super()._focus_sort_key
         parent = self.parent
@@ -599,82 +620,208 @@ class _BatchHeaderRow(Horizontal):
         return False
 
 
-class _KeepsBatchHeaderRows:
-    """A queue rebuild that keeps each batch's header row.
+def _kept_queue_button(button: Button) -> Button:
+    """A queue button that a repaint keeps: no press flash (task-31945's rule).
 
-    TASK-34000.33 (L-30b live fix). Every registry tick rebuilds the queue,
-    and Textual's hit test reads the last laid-out frame: while a batch ran, a
-    click on "Cancel remaining" went to a REMOVED copy of the button
-    (``attached=False``) and was dropped -- 3 of 17 live clicks landed. The
-    header rows are now the same widgets from tick to tick, their text and
-    button updated in place; every other queue widget is rebuilt exactly as
-    before. When the button goes while it has focus, focus moves to the next
-    control under its header, not back up to the path field.
+    Textual drops a press that lands during the previous press's 0.2 s
+    ``-active`` flash. A rebuilt queue hid that -- the second press met a
+    fresh button -- but queue buttons are now kept across repaints, so a
+    quick second press (Show then Hide the files, a two-press Clear) would be
+    lost, exactly as on the Library list rows ``library_row_button`` fixed.
+    """
+    button.active_effect_duration = 0
+    return button
+
+
+class _RowActions(Horizontal):
+    """A queue row's (or a collapsed group's) action buttons.
+
+    TASK-34000.33 (structural tick fix): keyed by its row, so a registry tick
+    keeps it and its buttons -- the same widgets from tick to tick, a label
+    or a button added or removed in place.
+    """
+
+    def __init__(self, *buttons: Button, id: str) -> None:
+        super().__init__(*buttons, id=id, classes="library-ingest-row-actions")
+        #: The buttons this row asks for; what ``adopt`` reads off a fresh copy.
+        self.buttons = [_kept_queue_button(button) for button in buttons]
+
+    async def adopt(self, fresh: "_RowActions") -> bool:
+        """Take ``fresh``'s buttons in place.
+
+        Returns:
+            True when a removed button held focus.
+        """
+        self.buttons = fresh.buttons
+        return await _reconcile_keyed_children(self, fresh.buttons)
+
+
+def _sync_library_classes(old: Widget, fresh: Widget) -> None:
+    """Match ``old``'s ``library-*`` classes to ``fresh``'s.
+
+    Only the classes this module sets: a mounted Button also carries
+    Textual's own (variant, compact), which a fresh copy has not got yet.
+    """
+    mine = {name for name in old.classes if name.startswith("library-")}
+    theirs = {name for name in fresh.classes if name.startswith("library-")}
+    if mine != theirs:
+        old.remove_class(*(mine - theirs))
+        old.add_class(*(theirs - mine))
+
+
+def _queue_child_key(node: Widget) -> str | None:
+    if isinstance(node, _BatchHeaderRow):
+        return f"header:{node.row_key}"
+    return node.id
+
+
+async def _adopt_queue_child(old: Widget, fresh: Widget) -> bool | None:
+    """Update ``old`` in place to match ``fresh``.
+
+    Returns:
+        None when ``old`` cannot take ``fresh`` (another kind of widget);
+        otherwise whether a control removed inside it held focus.
+    """
+    if type(old) is not type(fresh):
+        return None
+    if isinstance(old, (_BatchHeaderRow, _RowActions)):
+        return await old.adopt(fresh)
+    if isinstance(old, Button):
+        lost = False
+        if str(old.label) != str(fresh.label):
+            old.label = fresh.label
+        if old.disabled != fresh.disabled:
+            if fresh.disabled and old.has_focus:
+                old.screen.set_focus(None)
+                lost = True
+            old.disabled = fresh.disabled
+        if old.tooltip != fresh.tooltip:
+            old.tooltip = fresh.tooltip
+        _sync_library_classes(old, fresh)
+        return lost
+    if type(old) is Static:
+        if old.content != fresh.content:
+            old.update(fresh.content)
+        _sync_library_classes(old, fresh)
+        return False
+    return None
+
+
+async def _reconcile_keyed_children(
+    parent: Widget,
+    fresh: list[Widget],
+    adopt: Callable[[Widget, Widget], Any] = _adopt_queue_child,
+) -> bool:
+    """Make ``parent``'s children match ``fresh``, keeping widgets by key.
+
+    TASK-34000.33 (structural tick fix). A kept widget takes the fresh copy's
+    text, label and classes in place; a new key mounts at its place; a gone
+    key is removed. A tick therefore replaces nothing a user can be pressing,
+    and focus and scroll stay where they are.
+
+    Returns:
+        True when a removed widget held focus (focus is then cleared, for the
+        caller to land it).
+    """
+    current = [
+        child for child in parent.children if not child.has_class("-textual-system")
+    ]
+    by_key: dict[str, Widget] = {}
+    for child in current:
+        key = _queue_child_key(child)
+        if key is not None and key not in by_key:
+            by_key[key] = child
+    ordered: list[Widget] = []
+    kept: list[Widget] = []
+    focus_lost = False
+    for node in fresh:
+        key = _queue_child_key(node)
+        old = by_key.pop(key, None) if key is not None else None
+        if old is not None:
+            adopted = await adopt(old, node)
+            if adopted is not None:
+                focus_lost = focus_lost or bool(adopted)
+                kept.append(old)
+                node = old
+        ordered.append(node)
+    stale = [child for child in current if child not in kept]
+    focused = parent.app.focused
+    if focused is not None and any(
+        widget is focused or widget in focused.ancestors for widget in stale
+    ):
+        # Cleared before the removal so Textual does not hand it to
+        # unrelated chrome; the caller lands it next to where it was.
+        parent.screen.set_focus(None)
+        focus_lost = True
+    if stale:
+        await parent.remove_children(stale)
+    if kept != [child for child in parent.children if child in kept]:
+        for previous, widget in zip(kept, kept[1:]):
+            parent.move_child(widget, after=previous)
+    pending: list[Widget] = []
+    for widget in ordered:
+        if widget in kept:
+            if pending:
+                await parent.mount_all(pending, before=widget)
+                pending = []
+        else:
+            pending.append(widget)
+    if pending:
+        await parent.mount_all(pending)
+    return focus_lost
+
+
+class _KeyedQueueChildren:
+    """A queue repaint that updates its rows in place, keyed by job.
+
+    TASK-34000.33 (structural tick fix; owner ruling 2026-12-10: a progress
+    tick updates only the queue rows in place). Every repaint of the queue
+    -- a registry tick, a row toggle -- reconciles the panel's children by
+    key (``_reconcile_keyed_children``) instead of rebuilding them, so the
+    widgets under the pointer and the one holding focus are the ones the
+    next frame still shows. When a control that held focus goes (a batch's
+    "Cancel remaining" once nothing waits), focus lands on the next control
+    below where it was, else on the same id if it came back as a new widget,
+    else on the path field.
     """
 
     async def recompose(self) -> None:
         if not self.is_attached or self._pruning:
             return
-        kept = {
-            child.row_key: child
-            for child in self.children
-            if isinstance(child, _BatchHeaderRow)
-        }
-        reused: list[Widget] = []
-        focus_lost_under: Widget | None = None
-        async with self.batch():
-            await self.remove_children(
-                [
-                    child
-                    for child in self.children
-                    if child not in kept.values()
-                    and not child.has_class("-textual-system")
-                ]
+        focused = self.app.focused
+        inside = focused is not None and self in focused.ancestors
+        focused_id = focused.id if inside else None
+        header = (
+            next(
+                (node for node in focused.ancestors if isinstance(node, _BatchHeaderRow)),
+                None,
             )
-            if not self.is_attached:
-                return
-            ordered: list[Widget] = []
-            for node in compose(self):
-                old = (
-                    kept.pop(node.row_key, None)
-                    if isinstance(node, _BatchHeaderRow)
-                    else None
-                )
-                if old is not None:
-                    if await old.adopt(node):
-                        focus_lost_under = old
-                    reused.append(old)
-                    node = old
-                ordered.append(node)
-            stale = list(kept.values())
-            focused = self.app.focused
-            if focused is not None and any(
-                row is focused or row in focused.ancestors for row in stale
-            ):
-                self.screen.set_focus(None)
-                focus_lost_under = self
-            if stale:
-                await self.remove_children(stale)
-            if reused != [child for child in self.children if child in reused]:
-                for previous, widget in zip(reused, reused[1:]):
-                    self.move_child(widget, after=previous)
-            pending: list[Widget] = []
-            for widget in ordered:
-                if widget in reused:
-                    if pending:
-                        await self.mount_all(pending, before=widget)
-                        pending = []
-                else:
-                    pending.append(widget)
-            if pending:
-                await self.mount_all(pending)
-        if focus_lost_under is not None:
-            self._focus_next_under(focus_lost_under)
+            if inside
+            else None
+        )
+        async with self.batch():
+            focus_lost = await _reconcile_keyed_children(
+                self, list(compose(self)), self._adopt_child
+            )
+        if not focus_lost:
+            return
+        if header is not None and header.parent is self:
+            # The batch's "Cancel remaining" went: stay with the batch.
+            self._focus_next_under(header)
+            return
+        match = next(iter(self.query(f"#{focused_id}")), None) if focused_id else None
+        if match is not None and match.focusable:
+            self.screen.set_focus(match)
+            return
+        self._restore_queue_focus("#library-ingest-path")
 
-    def _focus_next_under(self, row: Widget) -> None:
+    async def _adopt_child(self, old: Widget, fresh: Widget) -> bool | None:
+        return await _adopt_queue_child(old, fresh)
+
+    def _focus_next_under(self, row: Widget | None) -> None:
         """Focus the first control below ``row``, else the path field."""
         children = list(self.children)
-        start = children.index(row) + 1 if row in children else len(children)
+        start = children.index(row) + 1 if row in children else 0
         for child in children[start:]:
             for widget in child.walk_children(with_self=True):
                 if widget.focusable:
@@ -683,7 +830,7 @@ class _KeepsBatchHeaderRows:
         self._restore_queue_focus("#library-ingest-path")
 
 
-class LibraryIngestQueuePanel(PostRecomposeCallback, _KeepsBatchHeaderRows, Vertical):
+class LibraryIngestQueuePanel(PostRecomposeCallback, _KeyedQueueChildren, Vertical):
     """Render-from-state queue block: counts, rows, actions, clear, recent.
 
     Its own widget so registry job ticks recompose ONLY the queue (task-2042):
@@ -707,32 +854,30 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, _KeepsBatchHeaderRows, Vert
         # identity, so an expansion survives every tick that matters.
         self.expanded_groups: set[str] = set()
         self._recent_collapsed = True
+        #: The Recent list's lines as last painted (``_adopt_child``).
+        self._recent_signature: tuple[str, ...] = ()
         self.add_class("w-fill")
         self.add_class("h-auto")
 
     async def recompose(self) -> None:
-        """Capture queue focus at the actual rebuild, including late Tab input."""
+        """Remember the Recent fold, then repaint in place (keyed)."""
         recent = next(iter(self.query("#library-ingest-recent")), None)
         if isinstance(recent, Collapsible):
             self._recent_collapsed = recent.collapsed
-        focused = self.app.focused
-        if (
-            focused is not None
-            and self in focused.ancestors
-            # A kept header row keeps its focus (``_KeepsBatchHeaderRows``).
-            and not any(
-                isinstance(node, _BatchHeaderRow) for node in focused.ancestors
-            )
-        ):
-            selector = f"#{focused.id}" if focused.id else None
-            if recent is not None and focused is recent.query_one("CollapsibleTitle"):
-                selector = "#library-ingest-recent > CollapsibleTitle"
-            if selector:
-                self.queue_default_after_recompose(
-                    lambda: self._restore_queue_focus(selector)
-                )
-                self.screen.set_focus(None)
         await super().recompose()
+
+    async def _adopt_child(self, old: Widget, fresh: Widget) -> bool | None:
+        """Keep "Recent imports" (and its focusable title), refilling its list."""
+        if isinstance(old, Collapsible) and type(old) is type(fresh):
+            items = self._recent_item_widgets(self.state)
+            signature = tuple(str(item.content) for item in items)
+            if signature != self._recent_signature:
+                contents = old.query_one(Collapsible.Contents)
+                await contents.remove_children()
+                await contents.mount_all(items)
+                self._recent_signature = signature
+            return False
+        return await _adopt_queue_child(old, fresh)
 
     def _restore_queue_focus(self, control_selector: str) -> None:
         """Restore before older action callbacks, without replacing newer focus."""
@@ -785,13 +930,13 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, _KeepsBatchHeaderRows, Vert
             # analysis-skipped id currently in the queue -- the id is
             # fixed/singular (never job- or batch-suffixed), so this is
             # the ONLY place it is composed.
-            yield Button(
+            yield _kept_queue_button(Button(
                 f"Analyze {len(state.analyze_skipped_media_ids)} skipped",
                 id="library-ingest-analyze-skipped",
                 classes="library-canvas-action",
                 compact=True,
                 disabled=state.analyze_skipped_running,
-            )
+            ))
         # (task-2221) Per-submission group headers: rendered before the
         # first row of each headed group. Rows keep their flat order and
         # identity semantics -- the header is an extra Static, not a
@@ -833,104 +978,224 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, _KeepsBatchHeaderRows, Vert
                 classes=group_classes,
                 markup=False,
             )
-            with Horizontal(classes="library-ingest-row-actions"):
-                yield Button(
-                    (
-                        f"Hide the {len(group.members)} files"
-                        if group.expanded
-                        else f"Show the {len(group.members)} files"
-                    ),
-                    id=f"library-ingest-group-expand-{group.key}",
-                    classes=(
-                        "library-canvas-action library-ingest-group-expand "
-                        "library-ingest-row-action"
-                    ),
-                    compact=True,
-                )
-                # (review finding 1) The SAME predicate the member rows use
-                # (`row.can_retry and not stt_actions`, below): an
-                # ``stt_failure`` offers "Choose another GGUF…" / "Retry
-                # with faster-whisper" INSTEAD of a bare Retry, because a
-                # plain requeue fails the same way against the same broken
-                # provider. A folder of audio files failing on one missing
-                # model is a contiguous run of identical failures, so it
-                # collapses -- and the collapsed row must not offer what the
-                # expanded rows withhold. Those recovery actions are
-                # per-file (a GGUF picker addresses one job), so they stay
-                # behind "Show the N files" rather than being lifted here.
-                if group.can_retry and not any(
-                    _stt_recovery_actions(member) for member in group.members
-                ):
-                    yield Button(
-                        "Retry all",
-                        id=f"library-ingest-group-retry-{group.key}",
-                        classes=(
-                            "library-canvas-action library-ingest-group-retry "
-                            "library-ingest-row-action"
-                        ),
-                        compact=True,
-                    )
-                if group.can_dismiss:
-                    yield Button(
-                        "Dismiss all",
-                        id=f"library-ingest-group-dismiss-{group.key}",
-                        classes=(
-                            "library-canvas-action "
-                            "library-ingest-group-dismiss "
-                            "library-ingest-row-action"
-                        ),
-                        compact=True,
-                    )
+            yield _RowActions(
+                *self._group_action_buttons(group),
+                id=f"library-ingest-group-actions-{group.key}",
+            )
             for member in group.members:
                 if group.expanded:
                     yield from self._compose_queue_row(index, member, member_headers)
                 index += 1
         if state.queue_show_clear_finished:
-            yield Button(
+            yield _kept_queue_button(Button(
                 state.queue_clear_finished_label,
                 id="library-ingest-clear-finished",
                 classes="library-canvas-action",
                 compact=True,
-            )
+            ))
         # (task-2100) Hidden when empty: after a clear it expanded to an
         # unlabeled empty shell (round-3 critique; deliberately flips the
         # earlier always-visible contract on that evidence).
         if state.recent_jobs:
+            items = self._recent_item_widgets(state)
+            self._recent_signature = tuple(str(item.content) for item in items)
             with Collapsible(
                 title="Recent imports",
                 collapsed=self._recent_collapsed,
                 id="library-ingest-recent",
             ):
-                for job in state.recent_jobs:
-                    dismissed_suffix = (
-                        " (dismissed)" if getattr(job, "dismissed", False) else ""
-                    )
-                    # (task-2223) Basename + relative time first -- a list
-                    # of ~130-char absolute paths was unscannable. The full
-                    # path keeps a muted second line.
-                    name = PurePath(str(job.source_path)).name
-                    age = (
-                        format_console_relative_age(
-                            job.finished_at_wall,
-                            now=datetime.now(timezone.utc),
-                        )
-                        if getattr(job, "finished_at_wall", "")
-                        else ""
-                    )
-                    age_suffix = f" · {age}" if age else ""
-                    # (task-3305, MI-14) ``markup=False`` already renders
-                    # these literally -- escaping on top of it painted the
-                    # escape backslashes into bracketed filenames.
-                    yield Static(
-                        f"{name} — {job.state.value}{dismissed_suffix}{age_suffix}",
-                        classes="library-ingest-recent-item",
-                        markup=False,
-                    )
-                    yield Static(
-                        str(job.source_path),
-                        classes="library-ingest-recent-path",
-                        markup=False,
-                    )
+                yield from items
+
+    def _recent_item_widgets(self, state: LibraryIngestCanvasState) -> list[Static]:
+        """The "Recent imports" lines: a name line and a muted path line per job."""
+        items: list[Static] = []
+        for job in state.recent_jobs:
+            dismissed_suffix = " (dismissed)" if getattr(job, "dismissed", False) else ""
+            # (task-2223) Basename + relative time first -- a list of
+            # ~130-char absolute paths was unscannable. The full path keeps
+            # a muted second line.
+            name = PurePath(str(job.source_path)).name
+            age = (
+                format_console_relative_age(
+                    job.finished_at_wall,
+                    now=datetime.now(timezone.utc),
+                )
+                if getattr(job, "finished_at_wall", "")
+                else ""
+            )
+            age_suffix = f" · {age}" if age else ""
+            # (task-3305, MI-14) ``markup=False`` already renders these
+            # literally -- escaping on top of it painted the escape
+            # backslashes into bracketed filenames.
+            items.append(
+                Static(
+                    f"{name} — {job.state.value}{dismissed_suffix}{age_suffix}",
+                    classes="library-ingest-recent-item",
+                    markup=False,
+                )
+            )
+            items.append(
+                Static(
+                    str(job.source_path),
+                    classes="library-ingest-recent-path",
+                    markup=False,
+                )
+            )
+        return items
+
+    def _group_action_buttons(self, group: Any) -> Iterator[Button]:
+        """A collapsed outcome group's buttons (see ``_RowActions``)."""
+        yield Button(
+            (
+                f"Hide the {len(group.members)} files"
+                if group.expanded
+                else f"Show the {len(group.members)} files"
+            ),
+            id=f"library-ingest-group-expand-{group.key}",
+            classes=(
+                "library-canvas-action library-ingest-group-expand "
+                "library-ingest-row-action"
+            ),
+            compact=True,
+        )
+        # (review finding 1) The SAME predicate the member rows use
+        # (`row.can_retry and not stt_actions`, below): an
+        # ``stt_failure`` offers "Choose another GGUF…" / "Retry
+        # with faster-whisper" INSTEAD of a bare Retry, because a
+        # plain requeue fails the same way against the same broken
+        # provider. A folder of audio files failing on one missing
+        # model is a contiguous run of identical failures, so it
+        # collapses -- and the collapsed row must not offer what the
+        # expanded rows withhold. Those recovery actions are
+        # per-file (a GGUF picker addresses one job), so they stay
+        # behind "Show the N files" rather than being lifted here.
+        if group.can_retry and not any(
+            _stt_recovery_actions(member) for member in group.members
+        ):
+            yield Button(
+                "Retry all",
+                id=f"library-ingest-group-retry-{group.key}",
+                classes=(
+                    "library-canvas-action library-ingest-group-retry "
+                    "library-ingest-row-action"
+                ),
+                compact=True,
+            )
+        if group.can_dismiss:
+            yield Button(
+                "Dismiss all",
+                id=f"library-ingest-group-dismiss-{group.key}",
+                classes=(
+                    "library-canvas-action "
+                    "library-ingest-group-dismiss "
+                    "library-ingest-row-action"
+                ),
+                compact=True,
+            )
+
+    def _row_action_buttons(
+        self, row: IngestQueueRow, stt_actions: frozenset[str]
+    ) -> Iterator[Button]:
+        """One queue row's buttons, keyed by job id (see ``_RowActions``)."""
+        if row.can_open:
+            yield Button(
+                "Open in Library",
+                id=f"library-ingest-open-{row.job_id}",
+                classes=(
+                    "library-canvas-action library-ingest-open "
+                    "library-ingest-row-action"
+                ),
+                compact=True,
+            )
+        if row.can_open_on_server:
+            # Its own action rather than a reworded "Open in
+            # Library": that one resolves a LOCAL media row, and a
+            # server ingest has none. The label says where the
+            # content actually is. The id prefix must not collide
+            # with ``library-ingest-open-`` (that handler strips
+            # the prefix to recover a job id).
+            yield Button(
+                "View on server",
+                id=f"library-ingest-view-server-{row.job_id}",
+                classes=(
+                    "library-canvas-action "
+                    "library-ingest-view-server "
+                    "library-ingest-row-action"
+                ),
+                compact=True,
+            )
+        if row.can_show_details:
+            yield Button(
+                "Hide details" if row.details_expanded else "Show details",
+                id=f"library-ingest-details-{row.job_id}",
+                classes=(
+                    "library-canvas-action library-ingest-details "
+                    "library-ingest-row-action"
+                ),
+                compact=True,
+            )
+        if "choose_another_gguf" in stt_actions:
+            yield Button(
+                "Choose another GGUF…",
+                id=f"library-ingest-choose-gguf-{row.job_id}",
+                classes=(
+                    "library-canvas-action library-ingest-choose-gguf "
+                    "library-ingest-row-action"
+                ),
+                compact=True,
+            )
+        if "retry_faster_whisper" in stt_actions:
+            yield Button(
+                "Retry with faster-whisper",
+                id=(f"library-ingest-retry-faster-whisper-{row.job_id}"),
+                classes=(
+                    "library-canvas-action "
+                    "library-ingest-retry-faster-whisper "
+                    "library-ingest-row-action"
+                ),
+                compact=True,
+            )
+        if row.can_retry and not stt_actions:
+            yield Button(
+                ("Retry Research source" if row.research_owned else "Retry"),
+                id=f"library-ingest-retry-{row.job_id}",
+                classes=(
+                    "library-canvas-action library-ingest-retry "
+                    "library-ingest-row-action"
+                ),
+                compact=True,
+            )
+        if row.can_cancel:
+            yield Button(
+                "Cancel",
+                id=f"library-ingest-cancel-{row.job_id}",
+                classes=(
+                    "library-canvas-action library-ingest-cancel "
+                    "library-ingest-row-action"
+                ),
+                compact=True,
+            )
+        if row.can_force_stop:
+            yield Button(
+                "Force stop",
+                id=f"library-ingest-force-stop-{row.job_id}",
+                classes=(
+                    "library-canvas-action "
+                    "library-ingest-force-stop "
+                    "library-ingest-row-action"
+                ),
+                compact=True,
+            )
+        if row.can_dismiss:
+            yield Button(
+                "Dismiss",
+                id=f"library-ingest-dismiss-{row.job_id}",
+                classes=(
+                    "library-canvas-action library-ingest-dismiss "
+                    "library-ingest-row-action"
+                ),
+                compact=True,
+            )
 
     def _compose_batch_header(self, group: IngestQueueGroup) -> ComposeResult:
         """A batch's header row: its header line, then -- while a local batch
@@ -1040,106 +1305,10 @@ class LibraryIngestQueuePanel(PostRecomposeCallback, _KeepsBatchHeaderRows, Vert
         # (PR #591 review, F1). One Horizontal per row so a failed row's
         # actions sit on one line (L5, F1b).
         if has_actions:
-            with Horizontal(classes="library-ingest-row-actions"):
-                if row.can_open:
-                    yield Button(
-                        "Open in Library",
-                        id=f"library-ingest-open-{row.job_id}",
-                        classes=(
-                            "library-canvas-action library-ingest-open "
-                            "library-ingest-row-action"
-                        ),
-                        compact=True,
-                    )
-                if row.can_open_on_server:
-                    # Its own action rather than a reworded "Open in
-                    # Library": that one resolves a LOCAL media row, and a
-                    # server ingest has none. The label says where the
-                    # content actually is. The id prefix must not collide
-                    # with ``library-ingest-open-`` (that handler strips
-                    # the prefix to recover a job id).
-                    yield Button(
-                        "View on server",
-                        id=f"library-ingest-view-server-{row.job_id}",
-                        classes=(
-                            "library-canvas-action "
-                            "library-ingest-view-server "
-                            "library-ingest-row-action"
-                        ),
-                        compact=True,
-                    )
-                if row.can_show_details:
-                    yield Button(
-                        "Hide details" if row.details_expanded else "Show details",
-                        id=f"library-ingest-details-{row.job_id}",
-                        classes=(
-                            "library-canvas-action library-ingest-details "
-                            "library-ingest-row-action"
-                        ),
-                        compact=True,
-                    )
-                if "choose_another_gguf" in stt_actions:
-                    yield Button(
-                        "Choose another GGUF…",
-                        id=f"library-ingest-choose-gguf-{row.job_id}",
-                        classes=(
-                            "library-canvas-action library-ingest-choose-gguf "
-                            "library-ingest-row-action"
-                        ),
-                        compact=True,
-                    )
-                if "retry_faster_whisper" in stt_actions:
-                    yield Button(
-                        "Retry with faster-whisper",
-                        id=(f"library-ingest-retry-faster-whisper-{row.job_id}"),
-                        classes=(
-                            "library-canvas-action "
-                            "library-ingest-retry-faster-whisper "
-                            "library-ingest-row-action"
-                        ),
-                        compact=True,
-                    )
-                if row.can_retry and not stt_actions:
-                    yield Button(
-                        ("Retry Research source" if row.research_owned else "Retry"),
-                        id=f"library-ingest-retry-{row.job_id}",
-                        classes=(
-                            "library-canvas-action library-ingest-retry "
-                            "library-ingest-row-action"
-                        ),
-                        compact=True,
-                    )
-                if row.can_cancel:
-                    yield Button(
-                        "Cancel",
-                        id=f"library-ingest-cancel-{row.job_id}",
-                        classes=(
-                            "library-canvas-action library-ingest-cancel "
-                            "library-ingest-row-action"
-                        ),
-                        compact=True,
-                    )
-                if row.can_force_stop:
-                    yield Button(
-                        "Force stop",
-                        id=f"library-ingest-force-stop-{row.job_id}",
-                        classes=(
-                            "library-canvas-action "
-                            "library-ingest-force-stop "
-                            "library-ingest-row-action"
-                        ),
-                        compact=True,
-                    )
-                if row.can_dismiss:
-                    yield Button(
-                        "Dismiss",
-                        id=f"library-ingest-dismiss-{row.job_id}",
-                        classes=(
-                            "library-canvas-action library-ingest-dismiss "
-                            "library-ingest-row-action"
-                        ),
-                        compact=True,
-                    )
+            yield _RowActions(
+                *self._row_action_buttons(row, stt_actions),
+                id=f"library-ingest-actions-{row.job_id}",
+            )
 
 
 _STT_RECOVERY_ACTIONS = frozenset({"choose_another_gguf", "retry_faster_whisper"})
