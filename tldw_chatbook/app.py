@@ -392,11 +392,11 @@ from tldw_chatbook.app_command_providers import (
     PatternGalleryProvider,
     QuickActionsProvider,
     SettingsProvider,
-    SetupWizardProvider,
     TabNavigationProvider,
     ThemeProvider,
     _bindings_to_shortcuts,
 )
+from tldw_chatbook.UI.setup_command_provider import SetupWizardProvider
 from tldw_chatbook.app_feature_glue import (
     FeatureGlueMixin,
     setup_owns_startup_networking,  # noqa: F401 -- re-export
