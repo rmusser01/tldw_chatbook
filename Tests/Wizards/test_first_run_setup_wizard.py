@@ -12205,7 +12205,10 @@ async def test_quick_track_progress_recovers_titles_after_live_resize(theme: str
     app = _StyledHostApp(wizard)
     app.theme = theme
 
-    async with app.run_test(size=(80, 24)) as pilot:
+    # TASK-34100.12: 80x30, not 80x24 -- below 30 rows the short frame hides
+    # this tracker behind its one-row header, so only a width change can
+    # exercise the compact mode here.
+    async with app.run_test(size=(80, 30)) as pilot:
         await pilot.pause(0.2)
         progress = wizard.query_one(".wizard-progress")
 
@@ -12240,7 +12243,7 @@ async def test_quick_track_progress_recovers_titles_after_live_resize(theme: str
         for current, following in zip(rows, rows[1:]):
             assert current.region.right <= following.region.x
 
-        await pilot.resize_terminal(80, 24)
+        await pilot.resize_terminal(80, 30)
         await pilot.pause(0.2)
         assert_compact()
 
@@ -12264,7 +12267,10 @@ async def test_first_run_provider_layout_stays_ordered_across_sizes_and_themes(
         container.update_progress()
         await pilot.pause(0.1)
 
-        progress = wizard.query_one(".wizard-progress")
+        # TASK-34100.12: below 30 rows the one-row header replaces the tracker.
+        progress = wizard.query_one(
+            ".setup-frame-header" if size[1] < 30 else ".wizard-progress"
+        )
         steps = wizard.query_one(".wizard-steps-container")
         choices = wizard.query_one("#setup-provider-choice", OptionList)
         navigation = wizard.query_one(".wizard-navigation")
