@@ -158,9 +158,9 @@ def _label(record: dict, owners: dict[str, str]) -> str:
 
 
 def _cause(code: str) -> str:
-    from .recovery_service import issue_message
+    from .recovery_service import credential_row_cause
 
-    return issue_message(code.split(":", 1)[0])
+    return credential_row_cause(code.split(":", 1)[0])
 
 
 def _affected(plan):
