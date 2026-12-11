@@ -220,9 +220,10 @@ class _GraceEnded(Exception):
 class _NoOutcomeInGrace(Exception):
     """Inside the grace window the read ended with no answer and no outcome.
 
-    A blank delta, the stream's end, or a failure the caller does not count
-    as an outcome: the first-token stall stands. (A non-blank item is the
-    reply starting, and is returned: code review item 1.)
+    The stream's end, or a failure the caller does not count as an outcome:
+    the first-token stall stands. (An item is returned: a non-blank one is
+    the reply starting, code review item 1; a blank delta passes through
+    and the read goes on until the same grace deadline, re-review item 2.)
     """
 
 
@@ -243,7 +244,8 @@ async def _next_item(
     *,
     grace_outcome: Optional[Callable[[BaseException], bool]] = None,
     end_grace_when: Optional[Callable[[], bool]] = None,
-) -> _T:
+    grace_deadline: Optional[float] = None,
+) -> tuple[_T, Optional[float]]:
     """Await ``it``'s next item, re-reading ``should_stop`` while none arrives.
 
     The read stays inline in the caller's task, exactly as under
@@ -263,22 +265,38 @@ async def _next_item(
             :data:`STOP_POLL_SECONDS` after: once true, the grace ends at once
             (review round r1: a redirect never waits it out) with
             :class:`_GraceEnded`.
+        grace_deadline: Re-review item 2: the loop time a grace already under
+            way ends (a blank delta arrived in it). The read is in that grace
+            from the start and its limit is this deadline, carried across
+            reads and never reset; ``window`` and ``grace`` are then unused.
+
+    Returns:
+        The item, and the grace deadline when it arrived inside a grace (the
+        caller carries it past a blank delta), else ``None``.
 
     Raises:
         _Stopped: ``should_stop()`` turned true before an item arrived.
         _GraceEnded: ``end_grace_when()`` ended the grace (review r2).
-        _NoOutcomeInGrace: After ``window``, inside ``grace``, a blank delta
-            arrived, the stream ended, or a failure ``grace_outcome`` refused.
-            A non-blank item there is returned: the reply started.
-        TimeoutError: ``window`` (plus ``grace``) passed with no item.
+        _NoOutcomeInGrace: After ``window``, inside ``grace``, the stream
+            ended or a failure ``grace_outcome`` refused.
+        TimeoutError: ``window`` (plus ``grace``), or ``grace_deadline``,
+            passed with no item.
     """
     loop = asyncio.get_running_loop()
-    grace = max(0.0, grace) if window is not None else 0.0
-    limit = None if window is None else window + grace
     started = loop.time()
+    carried = grace_deadline is not None
+    if carried:
+        window_end: Optional[float] = started
+        deadline: Optional[float] = grace_deadline
+        limit: Optional[float] = max(0.0, grace_deadline - started)
+    else:
+        grace = max(0.0, grace) if window is not None else 0.0
+        window_end = None if window is None else started + window
+        deadline = None if window is None or grace <= 0 else started + window + grace
+        limit = None if window is None else window + grace
 
     def in_grace() -> bool:
-        return grace > 0 and loop.time() - started > window
+        return carried or (deadline is not None and loop.time() > window_end)
 
     stopped = grace_ended = False
     try:
@@ -312,8 +330,8 @@ async def _next_item(
 
             if should_stop is not None:
                 poll_handle = loop.call_later(STOP_POLL_SECONDS, poll, poll)
-            if grace > 0 and end_grace_when is not None:
-                grace_handle = loop.call_at(started + window, end_grace, end_grace)
+            if deadline is not None and end_grace_when is not None:
+                grace_handle = loop.call_at(window_end, end_grace, end_grace)
             try:
                 item = await it.__anext__()
             except StopAsyncIteration:
@@ -334,11 +352,11 @@ async def _next_item(
         if grace_ended:
             raise _GraceEnded from None
         raise
-    if in_grace() and not _starts_the_answer(item):
-        # Code review item 1: a reply that starts in the grace is the answer,
-        # returned like any other; a blank delta there is not, and stalls.
-        raise _NoOutcomeInGrace
-    return item
+    # Code review item 1: a reply that starts in the grace is the answer,
+    # returned like any other. Re-review item 2: a blank delta there passes
+    # through too, and the caller carries this grace's deadline to the next
+    # read, so blank deltas can never extend it.
+    return item, deadline if in_grace() else None
 
 
 async def watch_content_stalls(
@@ -370,10 +388,13 @@ async def watch_content_stalls(
             propagates unchanged, as it would have inside the window, and a
             non-blank item there is the reply starting and is yielded (code
             review item 1: the answer the app already has is never thrown
-            away). Anything else (a blank delta, the stream's end, another
-            failure, or nothing) still ends the stream with the first-token
-            :class:`StreamStallError`. A Stop ends it at once. Gaps between
-            items never get one.
+            away). A blank delta there is yielded too, and the read goes on
+            until the same grace deadline, which blank deltas never extend
+            (re-review item 2; inside the window a blank delta restarts the
+            wait, A-F5). Anything else (the stream's end, another failure,
+            or nothing by the deadline) still ends the stream with the
+            first-token :class:`StreamStallError`. A Stop ends it at once.
+            Gaps between items never get one.
         first_item_grace_outcome: TASK-34100.3.2 review round r1: which
             failures raised inside the grace window are a definite outcome
             (the Console's: a refusal the provider sent). ``None``: every
@@ -406,6 +427,7 @@ async def watch_content_stalls(
             yield item
         return
     first = True
+    grace_deadline: Optional[float] = None
     try:
         while True:
             window = (
@@ -416,13 +438,14 @@ async def watch_content_stalls(
                 else timeout_seconds
             )
             try:
-                item = await _next_item(
+                item, item_grace_deadline = await _next_item(
                     it,
                     window,
                     should_stop,
                     grace=first_item_grace_seconds if watching and first else 0.0,
                     grace_outcome=first_item_grace_outcome,
                     end_grace_when=end_grace_when,
+                    grace_deadline=grace_deadline,
                 )
             except (StopAsyncIteration, _Stopped):
                 return
@@ -452,6 +475,11 @@ async def watch_content_stalls(
                 # Review round 1 (A-F5): a blank delta from a cold server
                 # still reading the prompt is not the answer starting.
                 first = False
+                grace_deadline = None
+            else:
+                # Inside the window a blank delta restarts the wait (A-F5);
+                # inside the grace it keeps that grace's deadline (re-review).
+                grace_deadline = item_grace_deadline
             yield item
     finally:
         # A consumer that breaks/cancels out of the loop must not leak the

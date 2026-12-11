@@ -785,15 +785,40 @@ async def test_a_reply_that_starts_inside_the_grace_window_is_delivered(
     assert items == [first_item, " there"]
 
 
-async def test_a_blank_delta_inside_the_grace_window_still_ends_on_the_stall() -> None:
-    async def late_blank():
+# Re-review item 2 (2026-12-10): a reply whose first streamed chunk is
+# whitespace was still lost in the grace. Inside the window a blank delta
+# passes through and the wait goes on (A-F5); in the grace the same delta
+# ended the turn on the stall. It now passes through there too, and the read
+# goes on until the SAME grace deadline: blank deltas never extend it. The
+# stream's end, or no item by that deadline, still stalls.
+
+
+async def test_a_blank_delta_then_text_inside_the_grace_window_is_delivered() -> None:
+    async def late_blank_then_text():
+        await asyncio.sleep(UNIT_WINDOW + 0.3)
+        yield "\n"
+        await asyncio.sleep(0.02)
+        yield "Hello"
+
+    items = await _collect(
+        late_blank_then_text(),
+        UNIT_WINDOW,
+        first_item_timeout_seconds=UNIT_WINDOW,
+        first_item_grace_seconds=5.0,
+        should_stop=lambda: False,
+    )
+
+    assert items == ["\n", "Hello"]
+
+
+async def test_a_blank_delta_then_the_end_inside_the_grace_window_is_a_stall() -> None:
+    async def late_blank_then_end():
         await asyncio.sleep(UNIT_WINDOW + 0.3)
         yield "  \n"
-        yield "never reached"  # pragma: no cover
 
     with pytest.raises(StreamStallError) as caught:
         await _collect(
-            late_blank(),
+            late_blank_then_end(),
             UNIT_WINDOW,
             first_item_timeout_seconds=UNIT_WINDOW,
             first_item_grace_seconds=5.0,
@@ -802,6 +827,54 @@ async def test_a_blank_delta_inside_the_grace_window_still_ends_on_the_stall() -
 
     assert caught.value.first_token is True
     assert caught.value.timeout_seconds == UNIT_WINDOW
+
+
+async def _until_stall(source, grace: float) -> tuple[list, float, StreamStallError]:
+    items: list = []
+    started = time.monotonic()
+    with pytest.raises(StreamStallError) as caught:
+        async for item in watch_content_stalls(
+            source,
+            UNIT_WINDOW,
+            first_item_timeout_seconds=UNIT_WINDOW,
+            first_item_grace_seconds=grace,
+            should_stop=lambda: False,
+        ):
+            items.append(item)
+    return items, time.monotonic() - started, caught.value
+
+
+async def test_a_blank_delta_then_silence_inside_the_grace_stalls_at_its_deadline() -> None:
+    grace = 1.0
+
+    async def late_blank_then_silence():
+        await asyncio.sleep(UNIT_WINDOW + 0.3)
+        yield "\n"
+        await asyncio.Event().wait()
+        yield "never"  # pragma: no cover
+
+    items, elapsed, stall = await _until_stall(late_blank_then_silence(), grace)
+
+    assert items == ["\n"]
+    assert stall.first_token is True
+    # The grace's own deadline (window + grace), not a new one from the blank.
+    assert UNIT_WINDOW + grace - 0.05 <= elapsed < UNIT_WINDOW + grace + 0.6, elapsed
+
+
+async def test_repeated_blank_deltas_never_extend_the_grace_deadline() -> None:
+    grace = 1.0
+
+    async def blanks_forever():
+        await asyncio.sleep(UNIT_WINDOW + 0.1)
+        while True:
+            yield " "
+            await asyncio.sleep(0.15)
+
+    items, elapsed, stall = await _until_stall(blanks_forever(), grace)
+
+    assert stall.first_token is True
+    assert len(items) >= 3 and set(items) == {" "}  # they passed through
+    assert UNIT_WINDOW + grace - 0.05 <= elapsed < UNIT_WINDOW + grace + 0.6, elapsed
 
 
 async def test_after_a_late_first_item_a_gap_gets_the_gap_window_and_no_grace() -> None:

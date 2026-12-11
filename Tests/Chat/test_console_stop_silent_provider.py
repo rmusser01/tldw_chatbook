@@ -546,10 +546,21 @@ class _LateFirstToken(_Moonshot):
         return response
 
 
+class _LateFirstTokenAfterABlankDelta(_LateFirstToken):
+    """The same late reply, its first streamed chunk a blank line (re-review)."""
+
+    CHUNKS = ("\n", "Hello there, late reply.")
+
+
+@pytest.mark.parametrize(
+    "provider_class",
+    [_LateFirstToken, _LateFirstTokenAfterABlankDelta],
+    ids=["text-first", "blank-first"],
+)
 @pytest.mark.bootstrap_profile
 @pytest.mark.usefixtures("_no_backoff_sleep")
 async def test_a_reply_that_starts_inside_the_grace_window_is_shown_in_full(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, provider_class
 ):
     """Code review item 1 (2026-12-10, on 312b3ce9c3): the reply's first token
     arrives 2.4 s after the request, inside the grace that follows the 2 s
@@ -558,7 +569,7 @@ async def test_a_reply_that_starts_inside_the_grace_window_is_shown_in_full(
     it as ``stopped`` and readiness read "Not ready · no reply" for a model
     that had replied. The reply is now shown in full, the trace call settles
     ``complete``, and nothing is recorded for readiness."""
-    async with _console(tmp_path, monkeypatch, _LateFirstToken(2.4), retries=0) as app:
+    async with _console(tmp_path, monkeypatch, provider_class(2.4), retries=0) as app:
         result = await app.controller.submit_draft("Reply with just: hi")
         messages = app.store.messages_for_session(app.session.id)
         system = [m.content for m in messages if m.role is ConsoleMessageRole.SYSTEM]
@@ -570,7 +581,7 @@ async def test_a_reply_that_starts_inside_the_grace_window_is_shown_in_full(
 
     assert result.accepted
     assert not any("first token" in copy for copy in system), system
-    assert assistant and assistant[-1] == "Hello there, late reply.", assistant
+    assert assistant and assistant[-1].strip() == "Hello there, late reply.", assistant
     assert status != "failed", (status, system)
     assert calls == [("agent_first", "complete")], calls
     assert CONSOLE_SEND_OUTCOMES.outcome_for("moonshot", MODEL, KEY) is None

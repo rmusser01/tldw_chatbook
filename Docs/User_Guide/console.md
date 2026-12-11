@@ -1785,7 +1785,8 @@ this tab's in-flight run, use **Stop**, **Ctrl+G**, or `/stop` instead.
   composer's **Stop** (Ctrl+G) ends the wait. When the window runs out,
   Console waits up to 10 seconds more for an answer the provider may
   already be sending. A reply that starts in those 10 seconds is shown as
-  usual. So is a refusal, such as a rate limit that its handler retried
+  usual, even one whose first streamed piece is blank; blank pieces alone
+  never stretch those 10 seconds. So is a refusal, such as a rate limit that its handler retried
   before giving up: an error status the provider itself sent (a 429, 401
   or 404, say) is then shown as it would have been inside the window, and
   is retried the same way (except a 500, 502, 503 or 504, which Console
