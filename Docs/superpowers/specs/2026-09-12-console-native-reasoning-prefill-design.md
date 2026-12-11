@@ -61,6 +61,10 @@ section exposes its enabled state, text, Save, and Clear. The modal uses the
 existing dirty-draft dismissal contract: closing or switching chats cannot
 silently apply or discard edits. Application targets the originating chat and
 revision; a stale editor keeps its draft and reports the conflict.
+Saving, clearing, or resetting one section keeps the editor open and preserves
+the other section's draft. A successful section save refreshes the editor's
+revision and that section's saved baseline; edits made while Save is pending
+remain dirty. Closing checks both sections for unsaved changes.
 
 The Context summary identifies the effective lifetime and reports **Supported**,
 **Unsupported**, or **Unverified**, with one concise explanation and relevant
@@ -120,6 +124,11 @@ next-send value. Resolving that retry cannot erase the new value. An explicit
 release abandons the failed turn's reservation; the UI explains whether the
 original slot becomes available or has already been superseded. Queue failure
 and stop follow the existing queue-pause rules, preventing automatic reuse.
+The reservation belongs to the submission; every explicit retry has a distinct
+attempt identity. Only the owning attempt may settle it. Duplicate or delayed
+callbacks from an earlier attempt are harmless no-ops, while failure followed
+by a successful explicit retry may consume the original reserved revision.
+Unknown delivery never permits an automatic new attempt.
 
 Consumption follows the terminal outcome of the owning Console run, not the
 first model call's successful tool response. Changing pin/enable state during a
@@ -140,6 +149,12 @@ An unknown target is Unverified and blocked while a seed is active. Documented,
 qualified combinations may be Supported without requiring every user to make a
 probe request. Local support rules must declare their server/template constraints;
 if those constraints cannot be established for a target, it remains Unverified.
+Destination identity is derived from the actual resolved endpoint and API route,
+not a saved endpoint's name or slug. Editing a URL under the same slug invalidates
+the previous capability. Before dispatch, the final destination must still match
+the frozen qualified target, including redirect handling. Local server/template
+identity needs a trustworthy current source; saved labels or model names alone
+are not evidence.
 An OpenAI-compatible label or support for reasoning replay does not satisfy this
 contract. No automatic paid compatibility probes run at startup or send time.
 
@@ -186,7 +201,7 @@ ADR-090: suffix-only display data is not treated as a complete replay record.
 When replay requires a seed that cannot be reconstructed from the compatible
 owner, Auto omits that optional block and Include reports incompatibility before
 send. Never reconstruct it from today's pinned value. Required replay takes
-precedence over optional Include/Exclude policy as it does today.
+precedence over optional Include/Exclude policy as it does today. Local native tool replay extends that protected owner with checkpoint v4 and exact fresh target hashes. Managed continuations keep their existing contracts. Peers must advertise `chat.provider_continuation.v4` for that local record and `chat.thinking.v2` for replay-ineligible display suffixes. Refuse or retain pending incompatible intent without stripping new semantics; see ADR-159 for the bounded fields.
 
 Budget from the same serialized projection sent to the backend. Count the seed
 once as input, never as model-generated output. Mandatory continuation and its
@@ -205,9 +220,17 @@ Unicode code points, matching the current response-prefill size bound without
 copying its trimming behavior. Reject invalid controls through the existing
 boundary validator; never normalize or silently rewrite accepted whitespace.
 Transient disabled empty editor drafts are not persisted as pins.
+Validation failures must not expose input through exception strings, structured
+error payloads, chained exceptions, UI notices, or logs. Field repr redaction
+alone does not meet this requirement.
 
-Pin updates merge only this key under the existing transaction and optimistic
-revision rules. Persist both enabled and disabled pins. A failed save remains
+Pin updates merge the owned object and a content-free sibling marker,
+`reasoning_prefill_configured_version: 1`, under the existing transaction and
+optimistic revision rules. The marker uses strict integer version validation
+(boolean values are invalid); unknown/invalid versions require explicit reset.
+It survives explicit clear/reset and lossless exchange, and is excluded together
+with the pin from fork/default inheritance. A legacy present pin establishes
+configured intent without the marker; subsequent writes add it. Persist both enabled and disabled pins. A failed save remains
 visibly unsaved, and stale asynchronous completion cannot overwrite a newer edit.
 Temporary chats keep the pin in memory; promotion persists the current value.
 The pin is excluded from global/model defaults and from automatically inherited
@@ -221,6 +244,19 @@ on unrelated writes but cannot be executed; a present invalid/unknown pin causes
 an explicit recovery state instead of silently behaving as though no pin exists.
 Backends that cannot round-trip this object must reject persistent enabling/save
 before provider contact. Do not describe it as local-only metadata.
+
+Sync may coalesce superseded local pin edits that never reached the durable
+outbox. It publishes the latest committed source intent against the last proven
+delivery baseline; already-enqueued envelopes retain their exact chain. Missing
+baseline evidence permits only create-if-absent behavior, and older source
+versions cannot publish after newer ones. This does not add historical seed
+retention to the conversation Sync log. A conversation with neither pin nor
+configured marker bypasses the new peer capability gate. Explicit clear provenance
+requires publication of null even without a baseline, conflicting if the peer
+already has an unknown pin. The marker does not change the encrypted pin payload;
+its existing null value communicates clear intent. First receipt of a clear
+persists the marker even when the pin was already absent, so lossless exchange
+retains that intent; later replay remains idempotent.
 
 The next-send slot and accepted submission's seed snapshot are process-memory
 state, excluded from disk screen snapshots, sync/export, forks, and global
@@ -254,7 +290,11 @@ Generation capture, continuation, context budgeting, persistence hydration,
 import/export/sync validation, settings drafts, and fork exclusion all participate
 in the same ownership contract. Reuse the existing versioned columns; increment
 their envelope versions and advertised capabilities if their serialized contracts
-change. Any actual SQL schema change follows the repository migration policy.
+change. The planned thinking-envelope v2 preserves v1 reading and lossless v1
+writing when no new semantics are present. A suffix marked ineligible for replay
+cannot be downgraded by dropping that flag. Version-limited destinations must
+refuse such records without loss, while ordinary unseeded history remains usable.
+Any actual SQL schema change follows the repository migration policy.
 
 The existing response-prefill feature is a compatibility reference, not an
 implementation shortcut. Its current durable-acceptance clearing differs from
@@ -283,6 +323,13 @@ Targeted checks must cover:
 - Existing response-prefill, thinking display/replay, agent continuation, queue,
   and recovery regressions, plus applicable lint, formatting, token-governance,
   and stylesheet bundle checks.
+
+An initial bounded live feasibility gate must establish at least one native
+candidate before the main state, persistence, runtime, and UI implementation.
+It verifies native boundary, stream/non-stream output, echo behavior, and the
+reasoning-to-answer transition. Missing targets or failed candidates stop that
+implementation sequence; this early evidence does not enable production support.
+Final qualification still runs through the complete Console path.
 
 Live checks use an explicitly configured test target and report actual coverage.
 No live provider calls or feature tests have run during this design work. Do not

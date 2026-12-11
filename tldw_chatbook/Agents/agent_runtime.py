@@ -708,6 +708,7 @@ class LoopDeps:
     # the call (fail safe). ``None`` (the default) wires no stop at all.
     # Appended to preserve the positional constructor slots above.
     emergency_stop_refusal: Callable[[], str | None] | None = None
+    continuation_owner_key: str | None = None
 
 
 def _continuation_calls_match(
@@ -803,11 +804,13 @@ def _same_continuation_target(
         current.protocol,
         current.model,
         current.api_base_url,
+        current.native_target,
     ) == (
         candidate.provider,
         candidate.protocol,
         candidate.model,
         candidate.api_base_url,
+        candidate.native_target,
     )
 
 
@@ -824,32 +827,10 @@ def _valid_batch_update(
     )
 
 
-def _valid_final_update(
-    current: ProviderContinuationCheckpoint,
-    candidate: ProviderContinuationCheckpoint,
-    assistant_content: str,
-) -> bool:
-    if (
-        candidate.state != "complete"
-        or not _same_continuation_target(current, candidate)
-        or candidate.checkpoint_revision != current.checkpoint_revision + 1
-    ):
-        return False
-    if current.provider == "moonshot" and moonshot_model_returns_reasoning_content(
-        current.model
-    ):
-        final_round = candidate.rounds[-1]
-        if not final_round.calls:
-            return (
-                candidate.rounds[:-1] == current.rounds
-                and final_round.assistant_content == assistant_content
-            )
-        # Reasoning-absent family completion keeps the pre-19170 durable
-        # shape (rounds unchanged). kimi-k3 cannot reach this arm through
-        # canonical parse -- its complete checkpoints must end with the
-        # final reasoning round (TASK-19170).
-        return candidate.rounds == current.rounds
-    return candidate.rounds == current.rounds
+def _valid_final_update(current, candidate, assistant_content: str) -> bool:
+    from .agent_continuation_settlement import valid_final_update
+
+    return valid_final_update(current, candidate, assistant_content)
 
 
 def _catalog_lines(entries: list) -> str:
@@ -1200,6 +1181,7 @@ class LoopState:
     #: consumed by ``_continuation_error`` or ``_keep_reply_without_replay``.
     continuation_store_failure: str | None = None
     restored_calls: list[ToolCall] | None = None
+    first_native_continuation_batch: bool = False
     restore_history_start: int | None = None
     recent_calls: deque = field(
         default_factory=lambda: deque(maxlen=LOOP_DETECTION_N * MAX_LOOP_PERIOD)
@@ -2268,6 +2250,14 @@ def _expand_restore_history(
             rows[index] = {**row, "content": original}
     if state.restore_history_start is None:
         state.restore_history_start = len(state.messages)
+    if (
+        rows and state.deps.continuation_owner_key
+        and (checkpoint.native_target is not None or checkpoint.provider == "deepseek")
+    ):
+        context = state.deps.continuation_context
+        if context is None or not context.owner_message_id:
+            return False
+        rows[0] = {**rows[0], state.deps.continuation_owner_key: context.owner_message_id}
     state.messages[state.restore_history_start :] = rows
     return True
 
@@ -2984,6 +2974,10 @@ def _phase_persist_tool_batch(state: LoopState) -> RunOutcome | None:
         )
         if not _persist_continuation(state, batch_event):
             return _continuation_error(state, "batch_persist_failed")
+        state.first_native_continuation_batch = (
+            state.continuation_checkpoint is None
+            and (candidate.native_target is not None or candidate.provider == "deepseek")
+        )
         state.continuation_checkpoint = candidate
         state.ephemeral_continuation = bool(
             context is not None and context.durability == "ephemeral"
@@ -3137,9 +3131,16 @@ def _phase_record_model_turn(state: LoopState) -> RunOutcome | None:
             assistant_message=turn.assistant_message,
         )
     if not state.restoring_batch:
-        state.messages.append(
+        assistant_row = dict(
             turn.assistant_message or {"role": "assistant", "content": turn.text}
         )
+        if state.first_native_continuation_batch and state.deps.continuation_owner_key:
+            context = state.deps.continuation_context
+            if context is None or not context.owner_message_id:
+                return _continuation_error(state, "deferred_batch_owner_missing")
+            assistant_row[state.deps.continuation_owner_key] = context.owner_message_id
+        state.first_native_continuation_batch = False
+        state.messages.append(assistant_row)
     return None
 
 

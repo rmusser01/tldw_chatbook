@@ -181,6 +181,9 @@ class CharactersRAGDBChatSyncSource:
 
     db: CharactersRAGDB
 
+    def continuation_round_trip_version(self) -> int:
+        return self.db.continuation_round_trip_version()
+
     def read_committed_chat_sync_intent(
         self,
         *,

@@ -44,6 +44,8 @@ async def _run_agent_reply(
     preparation_id: str | None = None,
     generation_token: int | None = None,
     before_provider_dispatch: host.Callable[[], host.Awaitable[None]] | None = None,
+    native_provider_dispatched: host.Callable[[], None] | None = None,
+    response_prefill: str | None = None,
     capture_mode_override: host.ConsoleTraceCaptureMode | None = None,
     trace_request: host.PreparedConsoleRequest | None = None,
     propagate_trace_call_persistence_errors: bool = False,
@@ -115,11 +117,10 @@ async def _run_agent_reply(
     scratch_snapshot = turn_context.scratch_space
     if scratch_snapshot is None:
         return self._block(session_id, "Private scratch space is unavailable.")
-    thinking_block = self._thinking_persistence_preflight(
-        session_id=session_id,
-        resolution=resolution,
-    )
-    if thinking_block is not None:
+    if thinking_block := self._thinking_persistence_preflight(
+        session_id=session_id, resolution=resolution,
+        reasoning_prefill=turn_context.reasoning_prefill,
+    ):
         return thinking_block
     scratch_lease = host.functools.partial(
         self._scratch_spaces.lease,
@@ -788,17 +789,16 @@ async def _run_agent_reply(
                 trace_request,
                 trusted_profile_user_message_id,
             )
-        # run_reply returns (run_id, outcome): run_id lets us write the
-        # produced reply's PERSISTED id back onto the run after
-        # completion (the load-bearing write for resume marker anchoring).
         reply_loop = host.asyncio.get_running_loop()
         settled_budgets = []
-        accepted_chain = self.prompt_queue_coordinator._chains.get(session_id)
-        accepted_turn_id = getattr(
-            getattr(accepted_chain, "request", None), "turn_id", None
-        )
+        accepted_turn_id = self.prompt_queue_coordinator.active_chain_turn_id(session_id)
         provider_worker = self._run_maintenance_agent_call(
             self._agent_bridge.run_reply,
+            **({
+                'reasoning_prefill': turn_context.reasoning_prefill,
+                'response_prefill': response_prefill,
+                'native_provider_dispatched': native_provider_dispatched,
+            } if turn_context.reasoning_prefill is not None else {}),
             work_origin=work_origin,
             work_chain_id=work_chain_id,
             conversation_id=work_conversation_id,

@@ -277,7 +277,9 @@ def test_response_format_is_frozen_and_dispatched_only_when_present() -> None:
 
     assert prepared.response_format is not None
     assert prepared.response_format["json_schema"]["required"] == ("answer",)
-    kwargs = ConsoleProviderGateway._chat_api_kwargs_from_prepared(resolution, prepared)
+    kwargs = ConsoleProviderGateway()._chat_api_kwargs_from_prepared(
+        resolution, prepared
+    )
     assert kwargs["response_format"]["json_schema"]["required"] == ["answer"]
     assert kwargs["api_base_url"] == "https://api.openai.com/v1"
 
@@ -289,7 +291,7 @@ def test_response_format_is_frozen_and_dispatched_only_when_present() -> None:
         capacity=_capacity(None),
         count_fn=_word_count,
     )
-    plain_kwargs = ConsoleProviderGateway._chat_api_kwargs_from_prepared(
+    plain_kwargs = ConsoleProviderGateway()._chat_api_kwargs_from_prepared(
         resolution, plain
     )
     assert "response_format" not in plain_kwargs
@@ -957,7 +959,19 @@ def test_prepared_request_counts_and_evicts_private_groups_with_owner_units() ->
 
 
 def test_active_private_group_is_mandatory_and_fails_closed_when_over_budget() -> None:
+    from dataclasses import replace
+
+    from tldw_chatbook.Chat.provider_continuation import ContinuationResult
+
     group = _private_group("a1", call_id="call_1", active=True)
+    round_ = group.rounds[0]
+    call = replace(
+        round_.calls[0], state="completed", result=ContinuationResult("done")
+    )
+    rounds = (replace(round_, calls=(call,)),)
+    group = replace(
+        group, checkpoint=replace(group.checkpoint, rounds=rounds), rounds=rounds
+    )
     semantic = build_console_request(
         [
             {"role": "user", "content": "current"},
@@ -965,7 +979,15 @@ def test_active_private_group_is_mandatory_and_fails_closed_when_over_budget() -
                 "role": "assistant",
                 "content": "",
                 CONTINUATION_OWNER_KEY: "a1",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "lookup", "arguments": "{}"},
+                    }
+                ],
             },
+            {"role": "tool", "tool_call_id": "call_1", "content": "done"},
         ],
         continuation_groups=(group,),
     )

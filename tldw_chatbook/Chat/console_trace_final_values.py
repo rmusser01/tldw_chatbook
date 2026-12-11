@@ -1337,6 +1337,9 @@ def reconstruct_provider_gateway_kwargs(
     )
     if template_options:
         kwargs["chat_template_kwargs"] = template_options
+    if getattr(request, "reasoning_prefill", None) is not None:
+        kwargs["api_base_url"] = resolution.base_url
+        kwargs["api_mode"] = resolution.api_mode or "chat_completions"
     if supports_local_reasoning(provider, resolution.model or ""):
         kwargs["api_base_url"] = base_url
         kwargs["api_key_resolved"] = True

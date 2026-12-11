@@ -588,6 +588,21 @@ For a later native batch, `console_trace_service` proves the unchanged raw prefi
 
 Explicit Resume projects only assistant text, exact native calls and existing results through `ConsoleProviderGateway.expand_provider_continuation`. After existing target, runtime and permission checks, `begin_generation_attempt` rechecks the active checkpoint and persisted owner version under the generation scope before resetting live attempt bookkeeping; it preserves partial text, private bytes and durable versions. Executing, foreign or stale owners refuse. It does not retry or activate automatically. A final-only response without prior native state still follows ordinary text settlement.
 
+### Native reasoning prefill
+
+`/reasoning-prefill` and the Context editor share per-session next-send and
+pinned input. The Console refreshes a saved pin through the persistence owner
+before accepting a new send. Accepted submissions retain their captured text
+and target. Deleting a failed response releases only that response's saved
+attempt reservation after the subtree delete commits.
+
+The gateway renews expired local target metadata before a protected tool
+continuation and validates the same endpoint and serving identity again at
+adapter entry. Protected local checkpoints use version 4. The managed
+continuation formats retain versions 2 and 3. The authored preview is held by
+the mounted Context inspector and omitted from exported payloads. See
+[ADR-159](../../backlog/decisions/159-console-native-reasoning-prefill.md).
+
 The recovery subtree in `UI/Console_Modules/provider_continuation_recovery.py` defers `ProviderContinuationTranscriptRegion.sync_recovery()` until mounted. Its `on_mount` queues a fresh builder read after Textual sets `is_mounted`, so a partial-mount poll cannot query pending action buttons or leave an old recovery state behind.
 
 ## Config keys (`[console]`, parsed in `config.py`)

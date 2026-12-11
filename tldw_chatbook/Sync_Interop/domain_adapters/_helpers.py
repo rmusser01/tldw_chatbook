@@ -17,7 +17,13 @@ def decrypt_envelope_payload(
     if not envelope.payload_ciphertext:
         return {}
     return decrypt_sync_payload(
-        json.loads(envelope.payload_ciphertext), key=dataset_key
+        json.loads(envelope.payload_ciphertext),
+        key=dataset_key,
+        strict_json=(
+            envelope.domain == "chat"
+            and envelope.routing_metadata.get("record_type")
+            == "conversation_reasoning_prefill"
+        ),
     )
 
 

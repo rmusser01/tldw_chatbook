@@ -13,6 +13,7 @@ from typing import Literal, cast
 
 
 THINKING_ENVELOPE_VERSION = 1
+SUPPORTED_THINKING_ENVELOPE_VERSIONS = (1, 2)
 MAX_THINKING_BLOCKS = 32
 MAX_THINKING_TEXT_BYTES = 256 * 1024
 MAX_THINKING_ENVELOPE_BYTES = 1024 * 1024
@@ -57,7 +58,7 @@ _CANONICAL_ENCODER = json.JSONEncoder(
 
 
 class ThinkingEnvelopeValidationError(ValueError):
-    """Raised when a thinking envelope is not canonical V1 data."""
+    """Raised when a thinking envelope is not supported canonical thinking data."""
 
 
 class ThinkingEnvelopeVersionError(ThinkingEnvelopeValidationError):
@@ -127,6 +128,7 @@ class DisplayableThinkingBlock:
     source_format: str
     status: ThinkingStatus
     text: str = field(repr=False)
+    prefill_replay_eligible: bool = True
     visibility: Literal["displayable"] = field(default="displayable", init=False)
 
     def __post_init__(self) -> None:
@@ -141,6 +143,8 @@ class DisplayableThinkingBlock:
                 self.status,
             )
             _bounded_text(self.text)
+            if type(self.prefill_replay_eligible) is not bool:
+                _fail("prefill replay eligibility")
         except _InvalidThinking as error:
             raise ThinkingEnvelopeValidationError(
                 _INVALID_MESSAGE.format(rule=error)
@@ -236,12 +240,18 @@ def _exact_mapping(value: object, keys: frozenset[str]) -> Mapping[str, object]:
     return cast(Mapping[str, object], value)
 
 
-def _parse_block(value: object) -> ThinkingBlock:
+def _parse_block(value: object, *, version: int) -> ThinkingBlock:
     if type(value) is not dict:
         _fail("blocks")
     raw = cast(Mapping[str, object], value)
     visibility = raw.get("visibility")
     expected_keys = _DISPLAYABLE_KEYS if visibility == "displayable" else _BLOCK_KEYS
+    if (
+        version == 2
+        and visibility == "displayable"
+        and "prefill_replay_eligible" in raw
+    ):
+        expected_keys = expected_keys | {"prefill_replay_eligible"}
     item = _exact_mapping(value, expected_keys)
     shared = {
         "block_id": _bounded_string(
@@ -262,7 +272,11 @@ def _parse_block(value: object) -> ThinkingBlock:
     }
     if visibility == "displayable":
         text = _bounded_text(item["text"])
-        return DisplayableThinkingBlock(text=text, **shared)  # type: ignore[arg-type]
+        return DisplayableThinkingBlock(
+            text=text,
+            prefill_replay_eligible=item.get("prefill_replay_eligible", True),
+            **shared,
+        )  # type: ignore[arg-type]
     if visibility == "proprietary":
         return ProprietaryThinkingBlock(**shared)  # type: ignore[arg-type]
     _fail("visibility")
@@ -270,6 +284,7 @@ def _parse_block(value: object) -> ThinkingBlock:
 
 def _envelope_value(envelope: ThinkingEnvelope) -> dict[str, object]:
     blocks: list[dict[str, object]] = []
+    version = 1
     for block in envelope.blocks:
         value: dict[str, object] = {
             "block_id": block.block_id,
@@ -283,8 +298,11 @@ def _envelope_value(envelope: ThinkingEnvelope) -> dict[str, object]:
         }
         if isinstance(block, DisplayableThinkingBlock):
             value["text"] = block.text
+            if not block.prefill_replay_eligible:
+                version = 2
+                value["prefill_replay_eligible"] = False
         blocks.append(value)
-    return {"version": THINKING_ENVELOPE_VERSION, "blocks": blocks}
+    return {"version": version, "blocks": blocks}
 
 
 def _validate_canonical_size(envelope: ThinkingEnvelope) -> None:
@@ -300,18 +318,24 @@ def _parse_value(value: object) -> ThinkingEnvelope:
         _fail("JSON text")
     raw = cast(str, value)
     item = _exact_mapping(_strict_json_loads(raw), _TOP_LEVEL_KEYS)
-    if type(item["version"]) is not int or item["version"] != THINKING_ENVELOPE_VERSION:
+    if (
+        type(item["version"]) is not int
+        or item["version"] not in SUPPORTED_THINKING_ENVELOPE_VERSIONS
+    ):
         _fail("version")
     if type(item["blocks"]) is not list:
         _fail("blocks")
-    blocks = tuple(_parse_block(block) for block in cast(list[object], item["blocks"]))
+    blocks = tuple(
+        _parse_block(block, version=cast(int, item["version"]))
+        for block in cast(list[object], item["blocks"])
+    )
     envelope = ThinkingEnvelope(blocks=blocks)
     _validate_canonical_size(envelope)
     return envelope
 
 
 def parse_thinking_blocks_json(value: object) -> ThinkingEnvelope:
-    """Strictly parse one canonical V1 JSON envelope."""
+    """Strictly parse a supported canonical V1 or V2 JSON envelope."""
     try:
         return _parse_value(value)
     except ThinkingEnvelopeValidationError:
@@ -338,7 +362,7 @@ def read_thinking_blocks_json(value: object) -> ThinkingEnvelopeRead:
         if (
             type(decoded) is dict
             and type(decoded.get("version")) is int
-            and decoded["version"] != THINKING_ENVELOPE_VERSION
+            and decoded["version"] not in SUPPORTED_THINKING_ENVELOPE_VERSIONS
         ):
             if len(raw.encode("utf-8")) > MAX_THINKING_ENVELOPE_BYTES:
                 return ThinkingEnvelopeRead(

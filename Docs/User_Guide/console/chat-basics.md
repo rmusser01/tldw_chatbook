@@ -1154,3 +1154,39 @@ prior exports, or backups. See [Context, RAG, and exchange capture](context-and-
   user message), the failure says the app could not build the request, that
   it was not sent, and which field failed the check (`messages`). It does not
   report a provider HTTP error, because the provider never saw the request.
+
+## Native reasoning prefill
+
+Open **Context → Reasoning prefill**, or type `/reasoning-prefill`, to edit
+user-authored input at a native reasoning boundary. This is separate from
+`/prefill <text>`, which still prepares the answer prefix; `/prefill reasoning…`
+is ordinary literal answer-prefix text.
+
+**Next send** and **Pinned to this chat** have independent multiline text,
+Enabled, Save, and Clear controls. Save keeps the editor open and preserves the
+other draft. Disable retains text. Clearing or disabling Next send reveals an
+enabled pin. A reserved Next send belongs to its accepted turn; editing it does
+not alter that turn. Completion consumes its captured revision, while failure
+retains recovery ownership. Retry a failed response to reuse its captured input,
+or delete the failed response to release it. Use explicit discard when delivery
+is unknown.
+
+A failed or stale save keeps both drafts. **Refresh / review** shows current
+state and lets you explicitly retry; it does not apply your drafts. Close or
+Escape guards either unsaved section. An unreadable or unknown stored pin is
+preserved until **Reset unreadable pin** is explicitly chosen.
+
+Context summaries show source, enabled/reserved state, length, and compatibility
+without text excerpts. The Inspector's **Context** tab shows exact input under
+**User-authored reasoning prefill**. Its total input token count is an estimate;
+when runtime inputs cannot be determined, it says the estimate is unavailable.
+The disposable body is omitted from Context JSON and Copy/Save exports. Next-send
+values do not survive process loss; pins belong to the conversation and its
+lossless export/sync settings.
+
+**Unsupported** and **Unverified** active input block sending; edit, disable,
+or change model without losing your text. Tools, answer prefill, and thinking
+mode must be supported together. Only an exact reviewed local llama.cpp deployment
+is currently qualified; other targets and answer-prefix coexistence stay gated.
+See the [qualification inventory](../../../backlog/docs/console-native-reasoning-prefill-qualification.md)
+for tested settings and limits.

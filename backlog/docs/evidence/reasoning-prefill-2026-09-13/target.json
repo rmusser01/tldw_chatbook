@@ -1,0 +1,9 @@
+{
+  "provider": "llama_cpp",
+  "configured_model": "local-model",
+  "build_info": "b10430-4c1a0af40",
+  "template_sha256": "1d35a24a2a63cc600c0cab43628a6df4cd3318e959b03307cf5f9f7e29ecf783",
+  "served_model_identity_sha256": "561c1cee1846c2afe2a2addd40d3dbd654042ff3cbac52703db96c9771bc00b6",
+  "probe_only": true,
+  "production_qualified": false
+}

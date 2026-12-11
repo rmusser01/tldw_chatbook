@@ -2400,7 +2400,7 @@ def test_gateway_consumes_provider_owned_reasoning_disposition(
         ("ignored", 1),
         ("displayable", None),
         ("displayable", True),
-        ("displayable", 2),
+        ("displayable", 3),
         ("proprietary", None),
     ],
 )

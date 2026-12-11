@@ -52,7 +52,7 @@ if TYPE_CHECKING:
     from tldw_chatbook.Chat.console_voice_promotion import (
         CompletedVoicePairCommit, ResolvedVoicePromotionDestination, VoicePromotionContext, VoicePromotionIdentitySet,
     )
-from tldw_chatbook.Chat.console_prefill import PINNED_PREFILL_METADATA_KEY
+    from tldw_chatbook.Chat.reasoning_prefill import PrefillRead, PrefillValue
 from tldw_chatbook.Chat.console_roleplay_metadata import (
     ConsoleRoleplayContext, merge_console_roleplay_context, parse_console_roleplay_context,
 )
@@ -264,6 +264,35 @@ class GoalConversationConflict(ValueError):
 
 
 class ChatPersistenceService:
+    supports_reasoning_prefill_version = 1
+
+    def read_reasoning_prefill(self, conversation_id: str) -> "tuple[PrefillRead, int]":
+        from .reasoning_prefill_persistence import ReasoningPrefillRepository
+
+        return ReasoningPrefillRepository(self.db).read(conversation_id)
+
+    def write_reasoning_prefill(
+        self,
+        conversation_id: str,
+        value: "PrefillValue | None",
+        *,
+        expected_version: int,
+    ) -> int:
+        from .reasoning_prefill_persistence import ReasoningPrefillRepository
+
+        return ReasoningPrefillRepository(self.db).write(
+            conversation_id, value, expected_version=expected_version
+        )
+
+    def reset_reasoning_prefill(
+        self, conversation_id: str, *, expected_version: int
+    ) -> int:
+        from .reasoning_prefill_persistence import ReasoningPrefillRepository
+
+        return ReasoningPrefillRepository(self.db).reset(
+            conversation_id, expected_version=expected_version
+        )
+
     def __init__(
         self,
         db: CharactersRAGDB,
@@ -461,10 +490,15 @@ class ChatPersistenceService:
             ),
         )
 
+    def continuation_round_trip_version(self) -> int:
+        """Report the actual whole-record backend's protected replay support."""
+        reader = getattr(self.db, "continuation_round_trip_version", None)
+        return reader() if callable(reader) else 0
+
     @staticmethod
     def thinking_round_trip_version() -> int:
-        """Return the thinking envelope version this local adapter round-trips."""
-        return 1
+        """Return the latest thinking version supported, including V1 history."""
+        return 2
 
     def persist_console_library_activity(
         self,
@@ -2923,36 +2957,12 @@ class ChatPersistenceService:
         conversation_id: str,
         pinned_prefill: str | None,
     ) -> bool:
-        """Set or clear the pinned response prefill in conversation metadata.
+        """Set or clear the pinned response prefill in conversation metadata."""
+        from .console_reasoning_store import update_answer_prefill
 
-        Merge-safe: re-parses the current ``metadata`` JSON and rewrites only
-        its own key, preserving siblings such as ``active_dictionaries``
-        (mirrors ``LocalChatDictionaryService._write_active_dictionaries``).
-        Optimistic-lock conflicts (``ConflictError``) propagate to the caller.
-
-        Returns:
-            True when the write happened; False when the conversation does
-            not exist.
-        """
-        record = self.db.get_conversation_by_id(str(conversation_id))
-        if record is None:
-            return False
-        try:
-            meta = json.loads(record.get("metadata") or "{}")
-        except (TypeError, ValueError):
-            meta = {}
-        if not isinstance(meta, dict):
-            meta = {}
-        if pinned_prefill:
-            meta[PINNED_PREFILL_METADATA_KEY] = pinned_prefill
-        else:
-            meta.pop(PINNED_PREFILL_METADATA_KEY, None)
-        self.db.update_conversation(
-            str(conversation_id),
-            {"metadata": json.dumps(meta)},
-            expected_version=record["version"],
+        return update_answer_prefill(
+            self.db, conversation_id=conversation_id, pinned_prefill=pinned_prefill
         )
-        return True
 
     def update_conversation_console_session_settings(
         self,

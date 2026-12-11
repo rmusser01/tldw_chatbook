@@ -96,6 +96,7 @@ def test_default_console_registry_registers_prompt_system_skills_prefill_and_gen
         "system",
         "skills",
         "fewer-permission-prompts",
+        "reasoning-prefill",
         "prefill",
         "generate-image",
         "generate-video",
@@ -122,6 +123,7 @@ def test_default_console_registry_registers_prompt_system_skills_prefill_and_gen
         "goal",
         "workflow",
     )
+    assert registry.parse("/reasoning-prefill") == CommandParse("command", "reasoning-prefill", "")
     assert registry.parse("/prompt") == CommandParse("command", "prompt", "")
     assert registry.parse("/system") == CommandParse("command", "system", "")
     assert registry.parse("/skills") == CommandParse("command", "skills", "")

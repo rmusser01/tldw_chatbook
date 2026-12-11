@@ -79,6 +79,79 @@ class ChatSyncV2OutboxProducer:
         self.dataset_keys = dict(dataset_keys or {})
         self.source = source
 
+    def reconcile_reasoning_prefill_intents(self, *, conversation_id, **scope):
+        """Reconcile pending exact historical pin mutations in source order."""
+        from .reasoning_prefill_sync import committed_prefill_intents
+
+        if self.source is None:
+            return {"status": "skipped", "reason": "source_intent_unavailable"}
+        intents = committed_prefill_intents(getattr(self.source, "db", self.source), conversation_id)
+        if not intents:
+            return {"status": "skipped", "reason": "source_intent_unavailable"}
+        for intent in intents:
+            if not intent["configured"]:
+                continue
+            result = self.reconcile_reasoning_prefill_intent(
+                conversation_id=conversation_id,
+                conversation_version=intent["conversation_version"],
+                payload_hash=intent["payload_hash"],
+                **scope,
+            )
+            if result["status"] != "enqueued":
+                return result
+        return {"status": "enqueued"}
+
+    def reconcile_reasoning_prefill_intent(
+        self,
+        *,
+        server_profile_id,
+        authenticated_principal_id,
+        workspace_scope,
+        conversation_id,
+        conversation_version,
+        payload_hash,
+    ):
+        """Publish only a hash/version-proven committed pin to a capable peer."""
+        from .reasoning_prefill_sync import (
+            committed_prefill_intents,
+            peer_supports_prefill,
+        )
+
+        if not getattr(self.state_repository, "is_durable", False):
+            return {"status": "skipped", "reason": "state_repository_not_durable"}
+        scope = {
+            "server_profile_id": server_profile_id,
+            "authenticated_principal_id": authenticated_principal_id,
+            "workspace_scope": workspace_scope,
+        }
+        if self.source is None or type(conversation_version) is not int:
+            return {"status": "skipped", "reason": "source_intent_unavailable"}
+        matches = [
+            item
+            for item in committed_prefill_intents(getattr(self.source, "db", self.source), conversation_id)
+            if item["conversation_version"] == conversation_version
+            and item["payload_hash"] == payload_hash
+        ]
+        if len(matches) != 1:
+            return {"status": "skipped", "reason": "source_intent_unavailable"}
+        if not matches[0]["configured"]:
+            return {"status": "enqueued"}
+        profile = self._sync_ready_profile(**scope)
+        if profile["status"] != "ready":
+            return profile
+        saved = self.state_repository.get_sync_v2_profile_state(**scope)
+        if not peer_supports_prefill(saved.get("capabilities")):
+            return {"status": "skipped", "reason": "peer_reasoning_prefill_unsupported"}
+        from .reasoning_prefill_sync import enqueue_prefill_projection
+
+        return enqueue_prefill_projection(
+            self.state_repository,
+            scope=scope,
+            dataset_id=profile["dataset_id"],
+            source=matches[0],
+            builder=self._builder(profile),
+        )
+
     def reconcile_chat_message_intent(
         self,
         *,
@@ -108,6 +181,36 @@ class ChatSyncV2OutboxProducer:
         )
         if source_record is None:
             return {"status": "skipped", "reason": "source_intent_unavailable"}
+
+        if source_record.provider_continuation_json is not None:
+            import json
+
+            version = json.loads(source_record.provider_continuation_json)[
+                "schema_version"
+            ]
+            saved = self.state_repository.get_sync_v2_profile_state(
+                server_profile_id=server_profile_id,
+                authenticated_principal_id=authenticated_principal_id,
+                workspace_scope=workspace_scope,
+            )
+            flags = (saved.get("capabilities") or {}).get("compatibility_flags", {})
+            if version in {2, 4} and flags.get(f"chat.provider_continuation.v{version}") is not True:
+                return {"status": "skipped", "reason": "peer_continuation_unsupported"}
+
+        if source_record.thinking_blocks_json is not None:
+            import json
+
+            # Canonical source records remain pending until the peer can retain
+            # the complete semantics; never downgrade a false eligibility flag.
+            version = json.loads(source_record.thinking_blocks_json)["version"]
+            saved = self.state_repository.get_sync_v2_profile_state(
+                server_profile_id=server_profile_id,
+                authenticated_principal_id=authenticated_principal_id,
+                workspace_scope=workspace_scope,
+            )
+            flags = (saved.get("capabilities") or {}).get("compatibility_flags", {})
+            if version == 2 and flags.get("chat.thinking.v2") is not True:
+                return {"status": "skipped", "reason": "peer_thinking_unsupported"}
 
         envelope = self._builder(profile).build_chat_message(
             conversation_id=source_record.conversation_id,

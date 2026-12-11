@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from tldw_chatbook.Provider_Contract.thinking_blocks import (
-    THINKING_ENVELOPE_VERSION,
+    SUPPORTED_THINKING_ENVELOPE_VERSIONS,
     DisplayableThinkingBlock,
     ThinkingEnvelope,
     ThinkingHistoryPolicy,
@@ -122,7 +122,8 @@ def _claims_local_compatibility(
         and target.model == block.model
         and target.protocol == block.protocol
         and target.disposition == "displayable"
-        and target.round_trip_version == THINKING_ENVELOPE_VERSION
+        and type(target.round_trip_version) is int
+        and target.round_trip_version in SUPPORTED_THINKING_ENVELOPE_VERSIONS
     )
 
 
@@ -137,6 +138,7 @@ def resolve_thinking_history(
     policy: object,
     sidecars: tuple[ProviderThinkingSidecar, ...] = (),
     continuation_required: bool = False,
+    required_owner_ids: frozenset[str] = frozenset(),
 ) -> ResolvedThinkingHistory:
     """Resolve optional replay without changing its saved conversation policy.
 
@@ -145,6 +147,7 @@ def resolve_thinking_history(
         policy: Saved conversation replay preference to normalize.
         sidecars: Canonical thinking envelopes paired with assistant owners.
         continuation_required: Whether provider continuation requires replay.
+        required_owner_ids: Owners whose compatible protected continuation was validated.
 
     Returns:
         The saved and effective policies plus compatible owner groups.
@@ -181,6 +184,13 @@ def resolve_thinking_history(
         resolved: list[ResolvedThinkingBlock] = []
         for block in sidecar.envelope.blocks:
             if not isinstance(block, DisplayableThinkingBlock):
+                continue
+            if not block.prefill_replay_eligible:
+                if (
+                    saved == "include"
+                    and sidecar.owner_message_id not in required_owner_ids
+                ):
+                    raise ThinkingHistorySerializationError(_SERIALIZATION_ERROR)
                 continue
             if block.status != "complete" or not _claims_local_compatibility(
                 block, target

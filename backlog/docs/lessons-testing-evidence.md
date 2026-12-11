@@ -18759,6 +18759,20 @@ The regression now uses that actual gateway and waits for its worker's terminal
 acknowledgement; both callback and stream drain the same assistant-owned task
 before terminal settlement.
 
+
+TASK-32530 final review (2026-09-13) found the inverse boundary error in native
+reasoning prefill: the controller reused that durable pre-worker callback as
+proof of provider dispatch. A real runtime stopped at the bridge-entry barrier
+made zero HTTP POSTs but consumed Next send. Keep durable checkpoint publication
+and actual first primary dispatch as separate facts. A post-token Stop test
+cannot cover startup cancellation; assert HTTP count, reservation release and
+retained input at a pre-worker barrier as well as consumption after dispatch.
+
+The same task's delayed editor-refresh control found a removed Textual modal
+still reporting `is_mounted=True`. Its result could therefore pass a mounted-only
+origin guard after dismissal. Check membership in the actual app screen stack
+alongside the session/revision identity before publishing asynchronous modal work.
+
 ## Trace integration tests must use the production boundary factory (TASK-31714, 2026-09-05)
 
 During mounted snapshot UAT, ordinary second sends failed even without any

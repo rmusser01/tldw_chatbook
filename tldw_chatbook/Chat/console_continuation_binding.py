@@ -141,6 +141,7 @@ def validate_durable_continuation_binding(
                     api_base_url=current.api_base_url,
                     selected_provider=current.selected_provider
                     or continuation_target.selected_provider,
+                    native_target=current.native_target,
                 ),
             )
             if current.managed_resume is not None and not has_finalizer:
@@ -152,7 +153,7 @@ def validate_durable_continuation_binding(
             and dispatch_recovery.checkpoint is not None
             and dispatch_recovery.assistant_message_id == message.id
         ):
-            if checkpoint.schema_version != 3:
+            if checkpoint.schema_version not in {3, 4}:
                 raise RuntimeError("Durable continuation destination is unavailable.")
             destination = dispatch_recovery.checkpoint.resolved_destination
             validate_continuation_restore(
@@ -163,6 +164,7 @@ def validate_durable_continuation_binding(
                     model=destination.model,
                     api_base_url=destination.continuation_base_url,
                     selected_provider=destination.provider,
+                    native_target=continuation_target.native_target,
                 ),
             )
     except ValueError:

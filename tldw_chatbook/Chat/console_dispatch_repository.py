@@ -1698,7 +1698,7 @@ class ConsoleDispatchRepository:
             destination = parse_console_resolved_destination_json(
                 row["resolved_destination_json"]
             )
-            if continuation.schema_version != 3:
+            if continuation.schema_version not in {3, 4}:
                 return False
             validate_continuation_restore(
                 continuation,
@@ -1708,6 +1708,7 @@ class ConsoleDispatchRepository:
                     model=destination.model,
                     api_base_url=destination.continuation_base_url,
                     selected_provider=destination.provider,
+                    native_target=continuation.native_target,
                 ),
             )
             return True

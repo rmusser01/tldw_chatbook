@@ -68,8 +68,8 @@ _STORE = _CHAT / "console_chat_store.py"
 #: TASK-37653 put the managed pre-seal (``_presealed_continuation_finalizer``,
 #: applied by ``_continuation_event_owner_scope``) on the path.
 _PERSIST_PATH = {
-    _STORE: {
-        "persist_provider_continuation_event",
+    _STORE: {"persist_provider_continuation_event"},
+    _CHAT / "console_reasoning_store.py": {
         "_continuation_write_value",
         "_presealed_continuation_finalizer",
         "ensure_provider_continuation_durable",
@@ -1033,8 +1033,8 @@ def test_every_continuation_error_exit_passes_a_distinct_code() -> None:
     ]
 
     assert shape_sites == 1
-    # 20 exits, plus dev's instruction-deferral transition (105f593355).
-    assert len(literals) == 21, sorted(literals)
+    # Includes instruction deferral and the deferred native batch's owner check.
+    assert len(literals) == 22, sorted(literals)
     assert len(shape_codes) == 6, shape_codes
     duplicates = sorted(
         code for code in set(literals) if literals.count(code) > 1

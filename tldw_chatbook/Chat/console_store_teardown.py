@@ -55,6 +55,8 @@ def end_store_runtime(store: Any, *, replace_state: bool) -> None:
             store._settle_all_provider_trace_settlements()
             store._drain_retained_provider_trace_settlements_on_teardown()
             if replace_state:
+                store._reasoning_prefill_states.clear()
+                store._reasoning_prefill_persistence.clear()
                 with store._preparation_lock:
                     store._dispatch_recoveries_by_session.clear()
                     store._dispatch_recovery_message_baselines.clear()

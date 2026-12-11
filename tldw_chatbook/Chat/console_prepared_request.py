@@ -13,7 +13,7 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from tldw_chatbook.Agents.agent_models import FENCE_TOOL_RESULT_PREFIX
 from tldw_chatbook.Agents.agent_runtime import split_visible_text_and_tool_call
@@ -66,8 +66,10 @@ from tldw_chatbook.Chat.local_reasoning import (
     effective_replay_policy,
     starts_reasoning_exchange,
 )
-from tldw_chatbook.Provider_Contract.provider_continuation import ContinuationOwnerGroup
+from tldw_chatbook.Provider_Contract.provider_continuation import (ContinuationOwnerGroup, continuation_round_messages)
 from tldw_chatbook.Provider_Contract.thinking_blocks import ThinkingHistoryPolicy
+if TYPE_CHECKING:
+    from tldw_chatbook.Chat.reasoning_prefill import PrefillCapability, PrefillSnapshot
 
 MIXIN_ATTEMPT_KEY = "_tldw_mixin_attempt"
 
@@ -703,6 +705,11 @@ class PreparedProviderRequest:
     )
 
     live_native_custody: object | None = field(default=None, repr=False, compare=False)
+    reasoning_prefill: PrefillSnapshot | None = field(default=None, repr=False)
+    reasoning_prefill_capability: PrefillCapability | None = field(
+        default=None, repr=False
+    )
+    response_prefill: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.semantic, PreparedConsoleRequest):
@@ -756,6 +763,15 @@ class PreparedProviderRequest:
             self.semantic,
             self.wire_style,
         )
+        expected_payload, expected_messages = _project_native_messages(
+            expected_payload,
+            expected_messages,
+            self.tools,
+            self.model,
+            self.reasoning_prefill,
+            self.reasoning_prefill_capability,
+            self.response_prefill,
+        )
         object.__setattr__(
             self,
             "cache_boundary",
@@ -791,6 +807,7 @@ class PreparedProviderRequest:
                 self.wire_style,
                 system_message=self.system_message,
             )
+            expected_provenance = _native_provenance(expected_provenance, self.reasoning_prefill, self.semantic)
             if provenance != expected_provenance:
                 raise TraceProvenanceAlignmentError(
                     "trace provenance alignment mismatch: provider provenance"
@@ -1210,12 +1227,164 @@ def positive_token_cap(capabilities: Mapping[str, Any], *names: str) -> int | No
     return None
 
 
+def _project_continuation_unit(
+    rows: Sequence[Mapping[str, Any]], groups: Sequence[ContinuationOwnerGroup]
+) -> tuple[
+    list[dict[str, Any]], list[tuple[tuple[int, ...], str | None]], frozenset[str]
+]:
+    """Project required native rows with original-row causes inside one unit."""
+    mutable = [dict(row) for row in rows]
+    replacements = {}
+    changed = {}
+    projected = set()
+    for group in groups:
+        checkpoint = group.checkpoint
+        if not (checkpoint.schema_version == 4 or checkpoint.provider == "deepseek"):
+            continue
+        owner = group.owner_message_id
+        indices = [
+            i for i, row in enumerate(rows) if row.get(CONTINUATION_OWNER_KEY) == owner
+        ]
+        if len(indices) != 1:
+            raise ValueError("Required continuation owner is unavailable.")
+        start = indices[0]
+        stop = next(
+            (
+                i
+                for i in range(start + 1, len(rows))
+                if rows[i].get(CONTINUATION_OWNER_KEY) is not None
+            ),
+            len(rows),
+        )
+        if not rows[start].get("tool_calls"):
+            if checkpoint.state != "complete":
+                raise ValueError("Active continuation requires expanded tool history.")
+            expanded = continuation_round_messages(
+                checkpoint.rounds, require_results=True
+            )
+            if checkpoint.rounds[-1].calls:
+                final = dict(rows[start])
+                final.pop(THINKING_OWNER_KEY, None)
+                expanded.append(final)
+            elif checkpoint.rounds[-1].assistant_content != rows[start].get("content"):
+                raise ValueError(
+                    "Continuation final owner does not match visible answer."
+                )
+            replacements[start] = expanded
+            changed[start] = (owner, start)
+        else:
+            cursor = start
+            for round_index, round_ in enumerate(checkpoint.rounds):
+                expected = tuple(
+                    (call.call_id, call.name, call.arguments) for call in round_.calls
+                )
+                matches = []
+                for i in range(cursor, stop):
+                    row = rows[i]
+                    actual = tuple(
+                        (
+                            call.get("id"),
+                            call.get("function", {}).get("name"),
+                            call.get("function", {}).get("arguments"),
+                        )
+                        for call in row.get("tool_calls", ())
+                    )
+                    if (
+                        row.get("role") == "assistant"
+                        and row.get("content") == round_.assistant_content
+                        and actual == expected
+                    ):
+                        matches.append(i)
+                if len(matches) != 1:
+                    raise ValueError(
+                        "Required continuation tool owner is ambiguous or missing."
+                    )
+                index = matches[0]
+                next_protocol_row = next(
+                    (
+                        i
+                        for i in range(cursor, stop)
+                        if rows[i].get("role") in {"assistant", "tool"}
+                    ),
+                    None,
+                )
+                if index != next_protocol_row or (round_index == 0 and index != start):
+                    raise ValueError(
+                        "Required continuation does not match its ordered owner."
+                    )
+                if round_.reasoning_blocks:
+                    mutable[index]["reasoning_content"] = "".join(
+                        round_.reasoning_blocks
+                    )
+                mutable[index].pop(THINKING_OWNER_KEY, None)
+                changed[index] = (owner, start)
+                cursor = index + 1
+                for call in round_.calls:
+                    if call.result is None:
+                        raise ValueError("Continuation call is not ready for replay.")
+                    results = [
+                        i
+                        for i in range(cursor, stop)
+                        if rows[i].get("role") == "tool"
+                        and rows[i].get("tool_call_id") == call.call_id
+                    ]
+                    if (
+                        len(results) != 1
+                        or rows[results[0]].get("content") != call.result.value
+                        or results[0]
+                        != next(
+                            (
+                                i
+                                for i in range(cursor, stop)
+                                if rows[i].get("role") in {"assistant", "tool"}
+                            ),
+                            None,
+                        )
+                    ):
+                        raise ValueError(
+                            "Required continuation result does not match its owner."
+                        )
+                    cursor = max(cursor, results[0] + 1)
+        projected.add(owner)
+    output, origins = [], []
+    for index, row in enumerate(mutable):
+        for value in replacements.get(index, (row,)):
+            output.append(value)
+            cause = changed.get(index)
+            origins.append(
+                (
+                    (cause[1], index) if cause and cause[1] != index else (index,),
+                    cause[0] if cause else None,
+                )
+            )
+    return output, origins, frozenset(projected)
+
+
+def _projected_semantic_rows(
+    semantic: PreparedConsoleRequest,
+) -> tuple[tuple[Mapping[str, Any], ...], frozenset[str]]:
+    rows = [*semantic.system, *semantic.memory, *semantic.mandatory]
+    owners = set()
+    for unit in semantic.compactable:
+        projected, _origins, used = _project_continuation_unit(
+            unit.messages, unit.continuation_groups
+        )
+        rows.extend(projected)
+        owners.update(used)
+    projected, _origins, used = _project_continuation_unit(
+        semantic.active_request, semantic.active_continuation_groups
+    )
+    rows.extend(projected)
+    owners.update(used)
+    return tuple(rows), frozenset(owners)
+
+
 def _project_runtime_guidance(
     semantic: PreparedConsoleRequest,
     serialized: tuple[Mapping[str, Any], ...] | None = None,
 ) -> tuple[list[dict[str, Any]], list[tuple[tuple[int, ...], bool]]]:
     """Return wire controls and their exact original-row causal index groups."""
-    originals = semantic.flattened_messages()
+    originals, _projected_owners = _projected_semantic_rows(semantic)
     source = serialized if serialized is not None else originals
     family = (
         semantic.reasoning_replay.template_family if semantic.reasoning_replay else ""
@@ -1365,7 +1534,8 @@ def _serialize_messages(
             + semantic.active_thinking_groups
         )
     }
-    for message in semantic.flattened_messages():
+    projected_rows, _projected_owners = _projected_semantic_rows(semantic)
+    for message in projected_rows:
         thinking_owner = message.get(THINKING_OWNER_KEY)
         row = {
             key: value
@@ -1448,6 +1618,7 @@ def _serialize_provenance(
     wire_style: WireStyle,
     *,
     system_message: str | None,
+    validate_only: bool = False,
 ) -> ProviderRequestProvenance | None:
     """Mirror serialization while retaining owners of exact provider rewrites."""
 
@@ -1470,6 +1641,8 @@ def _serialize_provenance(
     ) -> None:
         rows = unit.messages
         descriptors = unit_provenance.messages
+        unit_start = len(flattened)
+        tool_start = len(tool_loop)
         descriptor_by_thinking_owner = {
             owner_id: descriptor
             for message, descriptor in zip(rows, descriptors, strict=True)
@@ -1575,6 +1748,32 @@ def _serialize_provenance(
             raise TraceProvenanceAlignmentError(
                 "tool-loop provenance does not match its message overlay"
             )
+        if validate_only:
+            return
+        projected_rows, origins, _owners = _project_continuation_unit(
+            rows, unit.continuation_groups
+        )
+        source_descriptors = flattened[unit_start:]
+        flattened[unit_start:] = [
+            DerivedTraceProvenance(
+                TraceTransformKind.CONTINUATION_REPLAY,
+                (
+                    *tuple(descriptors[index] for index in indices),
+                    continuation_by_owner[owner],
+                ),
+                artifact=ProviderArtifactTraceProvenance(
+                    TraceProvenanceSource.CONTINUATION, capture_policy
+                ),
+            )
+            if owner is not None
+            else source_descriptors[indices[0]]
+            for indices, owner in origins
+        ]
+        tool_loop[tool_start:] = [
+            unit_start + index
+            for index, row in enumerate(projected_rows)
+            if _is_tool_loop_row(row)
+        ]
 
     for unit, unit_provenance in zip(
         semantic.compactable,
@@ -1595,6 +1794,8 @@ def _serialize_provenance(
         continuations=provenance.active_continuations,
     )
     extend_unit(active_unit, active_provenance)
+    if validate_only:
+        return None
     _transformed, origins = _project_runtime_guidance(semantic)
     original_tool_indices = set(tool_loop)
     tool_loop = [
@@ -1692,8 +1893,20 @@ def _count_wire(
     model: str,
     per_image_tokens: int,
     count_fn: Callable[[list[dict[str, Any]], str], int],
+    reasoning_prefill: PrefillSnapshot | None = None,
+    reasoning_prefill_capability: PrefillCapability | None = None,
+    response_prefill: str | None = None,
 ) -> int:
     _system, _payload, counted = _serialize_messages(semantic, wire_style)
+    _payload, counted = _project_native_messages(
+        _payload,
+        counted,
+        semantic.tools,
+        model,
+        reasoning_prefill,
+        reasoning_prefill_capability,
+        response_prefill,
+    )
     mutable = [thaw_json(message) for message in counted]
     total = count_fn(mutable, model)
     if semantic.tools:
@@ -1705,18 +1918,15 @@ def _count_wire(
         )
         + semantic.active_continuation_groups
     )
-    replay_owners = {
-        semantic.flattened_messages()[index][CONTINUATION_OWNER_KEY]
-        for index in _completed_replays(semantic)
-    }
+    _projected_rows, projected_owners = _projected_semantic_rows(semantic)
     total += sum(
         count_provider_continuation_tokens(
             group,
             model=model,
             count_fn=count_fn,
-            wire_replayed=group.owner_message_id in replay_owners,
         )
         for group in groups
+        if group.owner_message_id not in projected_owners
     )
     return total
 
@@ -1877,6 +2087,64 @@ def _account_categories(
     )
 
 
+def _project_native_messages(
+    payload: tuple[Mapping[str, Any], ...],
+    counted: tuple[Mapping[str, Any], ...],
+    tools: tuple[Mapping[str, Any], ...],
+    model: str,
+    seed: PrefillSnapshot | None,
+    capability: PrefillCapability | None,
+    response_prefill: str | None,
+) -> tuple[tuple[Mapping[str, Any], ...], tuple[Mapping[str, Any], ...]]:
+    """Project the same final native row for validation, accounting and dispatch."""
+    if seed is None:
+        if capability is not None or response_prefill is not None:
+            raise ValueError("Native prefill owner is missing.")
+        return payload, counted
+    if capability is None:
+        raise ValueError("Native prefill capability is missing.")
+    options = {}
+    if capability.target.thinking_enabled is not None:
+        if capability.wire_format == "llamacpp_reasoning":
+            options["chat_template_kwargs"] = {
+                "enable_thinking": capability.target.thinking_enabled
+            }
+        else:
+            options["thinking"] = {
+                "type": "enabled" if capability.target.thinking_enabled else "disabled"
+            }
+    from tldw_chatbook.LLM_Calls.reasoning_prefill import build_native_prefill_payload
+
+    projected = build_native_prefill_payload(
+        {"model": model, "messages": payload, "tools": tools, **options},
+        target=capability.target,
+        capability=capability,
+        seed=seed,
+        response_prefill=response_prefill,
+    )
+    native_row = freeze_json(projected["messages"][-1])
+    return (*payload, native_row), (*counted, native_row)
+
+
+def _native_provenance(
+    provenance: ProviderRequestProvenance | None,
+    seed: PrefillSnapshot | None,
+    semantic: PreparedConsoleRequest,
+) -> ProviderRequestProvenance | None:
+    """Assign authored input to the existing opt-in prefill capture category."""
+    if provenance is None or seed is None:
+        return provenance
+    assert semantic.provenance is not None
+    descriptor = ProviderArtifactTraceProvenance(
+        TraceProvenanceSource.PREFILL, semantic.provenance.capture_policy
+    )
+    return replace(
+        provenance,
+        messages=(*provenance.messages, descriptor),
+        messages_payload=(*provenance.messages_payload, descriptor),
+    )
+
+
 def prepare_provider_request(
     semantic: PreparedConsoleRequest,
     *,
@@ -1889,6 +2157,9 @@ def prepare_provider_request(
     apply_safety_window: bool = True,
     response_format: Mapping[str, Any] | None = None,
     reasoning_replay: ReasoningReplayPolicy | None = None,
+    reasoning_prefill: PrefillSnapshot | None = None,
+    reasoning_prefill_capability: PrefillCapability | None = None,
+    response_prefill: str | None = None,
 ) -> PreparedProviderRequest:
     """Window, serialize once, and account one exact provider request.
 
@@ -1906,6 +2177,9 @@ def prepare_provider_request(
         response_format: Optional structured-response configuration to freeze.
         reasoning_replay: Frozen local policy applied before serialization and
             counting; defaults to the policy already attached to ``semantic``.
+        reasoning_prefill: Accepted native input owned by this exact request.
+        reasoning_prefill_capability: Exact application-owned qualification.
+        response_prefill: Accepted answer prefix combined by the native projector.
 
     Returns:
         One immutable provider artifact whose serialized messages, ownership,
@@ -1923,6 +2197,8 @@ def prepare_provider_request(
     semantic = project_thinking_history(
         semantic, reasoning_replay or semantic.reasoning_replay
     )
+    # Validate exact source/sidecar alignment before any expansion or counting.
+    _serialize_provenance(semantic, wire_style, system_message=None, validate_only=True)
     counter = count_fn or (
         lambda messages, selected_model: count_console_messages_tokens(
             messages,
@@ -1950,6 +2226,9 @@ def prepare_provider_request(
                 model=model,
                 per_image_tokens=per_image_tokens,
                 count_fn=counter,
+                reasoning_prefill=reasoning_prefill,
+                reasoning_prefill_capability=reasoning_prefill_capability,
+                response_prefill=response_prefill,
             )
             if candidate_tokens <= ceiling:
                 best = candidate_drop
@@ -1981,6 +2260,9 @@ def prepare_provider_request(
         model=model,
         per_image_tokens=per_image_tokens,
         count_fn=counter,
+        reasoning_prefill=reasoning_prefill,
+        reasoning_prefill_capability=reasoning_prefill_capability,
+        response_prefill=response_prefill,
     )
     if final_total != accounting.total_input_tokens:
         accounting = replace(
@@ -1994,7 +2276,20 @@ def prepare_provider_request(
             ),
         )
     overflow = ceiling is not None and accounting.total_input_tokens > ceiling
+    payload, counted = _project_native_messages(
+        payload,
+        counted,
+        selected.tools,
+        model,
+        reasoning_prefill,
+        reasoning_prefill_capability,
+        response_prefill,
+    )
+    provider_provenance = _native_provenance(provider_provenance, reasoning_prefill, selected)
     return PreparedProviderRequest(
+        reasoning_prefill=reasoning_prefill,
+        reasoning_prefill_capability=reasoning_prefill_capability,
+        response_prefill=response_prefill,
         semantic=selected,
         wire_style=wire_style,
         provider=provider,

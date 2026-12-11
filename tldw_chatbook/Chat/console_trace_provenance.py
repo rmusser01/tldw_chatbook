@@ -147,6 +147,7 @@ class TraceTransformKind(str, Enum):
     REPLACEMENT = "replacement"
     THINKING_ATTACHMENT = "thinking_attachment"
     CONTINUATION_ATTACHMENT = "continuation_attachment"
+    CONTINUATION_REPLAY = "continuation_replay"
     VISUAL_COMPACTION = "visual_compaction"
     TEXT_COMPACTION = "text_compaction"
     HYBRID_COMPACTION = "hybrid_compaction"
@@ -960,6 +961,41 @@ def _validate_derived_shape(descriptor: DerivedTraceProvenance) -> None:
                 "completed replay transform requires its exact saved continuation owner"
             )
         return
+    if transform is TraceTransformKind.CONTINUATION_REPLAY:
+        sources, attachment = descriptor.inputs[:-1], descriptor.inputs[-1]
+
+        def excluded_source(item: TraceProvenance) -> bool:
+            if type(item) is OmittedTraceProvenance:
+                return True
+            if type(item) is ProviderArtifactTraceProvenance:
+                return item.source is TraceProvenanceSource.PROJECT_INSTRUCTION
+            return type(item) is DerivedTraceProvenance and (
+                any(excluded_source(source) for source in item.inputs)
+                or (item.artifact is not None and excluded_source(item.artifact))
+            )
+
+        if (
+            len(sources) not in {1, 2}
+            or any(excluded_source(item) for item in sources)
+            or any(
+                type(item) is DerivedTraceProvenance
+                and item.transform
+                in {
+                    TraceTransformKind.THINKING_ATTACHMENT,
+                    TraceTransformKind.CONTINUATION_ATTACHMENT,
+                }
+                for item in sources
+            )
+            or type(attachment) is not DerivedTraceProvenance
+            or attachment.transform is not TraceTransformKind.CONTINUATION_ATTACHMENT
+            or attachment.inputs[0] not in sources
+            or artifact is None
+            or artifact.source is not TraceProvenanceSource.CONTINUATION
+        ):
+            raise TraceProvenanceAlignmentError(
+                "continuation replay requires exact owner sources and attachment"
+            )
+        return
     required_artifacts = {
         TraceTransformKind.MESSAGE_REWRITE: frozenset({TraceProvenanceSource.THINKING}),
         TraceTransformKind.PROVIDER_OVERLAY: frozenset(
@@ -1085,6 +1121,17 @@ def _descriptor_matches_category(
     allow_saved: bool,
     artifact_sources: frozenset[TraceProvenanceSource],
 ) -> bool:
+    if (
+        type(descriptor) is DerivedTraceProvenance
+        and descriptor.transform is TraceTransformKind.CONTINUATION_REPLAY
+    ):
+        # The final source is the row rewritten; preceding causes still undergo
+        # the normal recursive admission walk, including private policy gates.
+        return _descriptor_matches_category(
+            descriptor.inputs[-2],
+            allow_saved=allow_saved,
+            artifact_sources=artifact_sources,
+        )
     if (
         type(descriptor) is DerivedTraceProvenance
         and descriptor.transform is TraceTransformKind.RUNTIME_GUIDANCE

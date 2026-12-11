@@ -831,7 +831,9 @@ def test_failed_atomic_terminal_create_remains_unsaved_retryable_and_unrecorded(
 
     monkeypatch.setattr(service, "create_message", fail_create)
 
-    with pytest.raises(RuntimeError, match="did not commit"):
+    with pytest.raises(
+        RuntimeError, match="Terminal assistant persistence was refused"
+    ):
         store.mark_message_complete(message.id)
     result = store.get_message(message.id)
 
@@ -929,12 +931,12 @@ def test_normal_terminal_projects_paired_thinking_status(
     assert {block.status for block in durable.blocks} == {expected_status}
 
 
-def test_local_persistence_advertises_exact_thinking_round_trip_v1(
+def test_local_persistence_advertises_exact_thinking_round_trip_v2(
     tmp_path: Path,
 ) -> None:
     db, _conversation_id, _repository = _database(tmp_path / "capability.sqlite")
     try:
-        assert ChatPersistenceService(db).thinking_round_trip_version() == 1
+        assert ChatPersistenceService(db).thinking_round_trip_version() == 2
     finally:
         db.close_connection()
 
@@ -952,9 +954,9 @@ def test_local_persistence_advertises_exact_thinking_round_trip_v1(
         ),
         pytest.param(
             type(
-                "FuturePersistence", (), {"thinking_round_trip_version": lambda self: 2}
+                "FuturePersistence", (), {"thinking_round_trip_version": lambda self: 3}
             )(),
-            id="future-v2",
+            id="future-v3",
         ),
         pytest.param(
             type(
@@ -1356,3 +1358,107 @@ def test_thinking_edit_reconcile_records_sync_version_hash(tmp_path: Path) -> No
 
     stable_key = f"{conversation_id}:assistant-1"
     assert store._sync_v2_message_versions.get(stable_key) == "hash-after-edit"
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_upgraded_persistence_preflight_accepts_ordinary_thinking(version):
+    backend = type(
+        "Backend", (), {"thinking_round_trip_version": lambda self: version}
+    )()
+    require_thinking_persistence_support(
+        backend, persistent=True, may_emit_thinking=True
+    )
+
+
+def test_v2_suffix_refuses_v1_backend_before_live_owner_mutation(tmp_path):
+    db, conversation_id, _repository = _database(tmp_path / "old-backend.sqlite")
+    try:
+        message_id = db.add_message(
+            {
+                "id": "assistant-1",
+                "conversation_id": conversation_id,
+                "sender": "assistant",
+                "role": "assistant",
+                "content": "answer",
+            }
+        )
+        store, _session_id = _restored_store(db, conversation_id)
+        store.persistence.thinking_round_trip_version = lambda: 1
+        before = store.get_message(message_id)
+        suffix = ThinkingEnvelope(
+            (replace(_thinking("suffix").blocks[0], prefill_replay_eligible=False),)
+        )
+        with pytest.raises(ConsoleThinkingCompatibilityError):
+            store.replace_message_thinking(message_id, suffix)
+        assert store.get_message(message_id) == before
+        assert db.get_message_by_id(message_id)["thinking_blocks_json"] is None
+    finally:
+        db.close_connection()
+
+
+def test_v2_selected_generation_restore_and_edit_retain_eligibility(tmp_path):
+    db, conversation_id, repository = _database(tmp_path / "v2-selected.sqlite")
+    try:
+        _insert(db, repository, _acceptance(conversation_id))
+        suffix = ThinkingEnvelope(
+            (replace(_thinking("suffix").blocks[0], prefill_replay_eligible=False),)
+        )
+        db.update_message(
+            "assistant-1",
+            {
+                "content": "original",
+                "thinking_blocks_json": dump_thinking_blocks_json(suffix),
+                "assistant_generation_state": "complete",
+            },
+            1,
+        )
+        store, _session_id = _restored_store(db, conversation_id)
+        assert store.get_message("assistant-1").thinking == suffix
+        store.begin_variant_stream("assistant-1")
+        store.replace_message_thinking("assistant-1", _thinking("unseeded"))
+        store.append_stream_chunk("assistant-1", "new")
+        store.finalize_variant_stream("assistant-1")
+        restored = store.select_variant("assistant-1", 0)
+        assert restored.thinking == suffix
+        edited = store.update_message_thinking_block(
+            "assistant-1", "reasoning-1", "edited suffix"
+        )
+        assert edited.thinking.blocks[0].prefill_replay_eligible is False
+        assert (
+            parse_thinking_blocks_json(
+                db.get_message_by_id("assistant-1")["thinking_blocks_json"]
+            )
+            .blocks[0]
+            .prefill_replay_eligible
+            is False
+        )
+    finally:
+        db.close_connection()
+
+
+def test_initial_v2_generation_save_refuses_old_backend_without_partial_record(
+    tmp_path,
+):
+    db, conversation_id, repository = _database(tmp_path / "v2-create.sqlite")
+    try:
+        _insert(db, repository, _acceptance(conversation_id))
+        store, session_id = _restored_store(db, conversation_id)
+        store.persistence.thinking_round_trip_version = lambda: 1
+        message = store.append_message(
+            session_id,
+            role=ConsoleMessageRole.ASSISTANT,
+            content="",
+            persist=True,
+            defer_terminal_persistence=True,
+        )
+        live = store._message_or_raise(message.id)
+        live.thinking = ThinkingEnvelope(
+            (replace(_thinking("suffix").blocks[0], prefill_replay_eligible=False),)
+        )
+        store.append_stream_chunk(message.id, "answer")
+        with pytest.raises(ConsoleThinkingCompatibilityError):
+            store.mark_message_complete(message.id)
+        assert db.get_message_by_id(message.id) is None
+        assert store.get_message(message.id).persisted_message_id is None
+    finally:
+        db.close_connection()

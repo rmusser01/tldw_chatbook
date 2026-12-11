@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .reasoning_prefill import PrefillSnapshot
+
 from . import console_agent_bridge as native_host
+from .console_chat_store import require_continuation_persistence_support
 
 # Under Capture On a spawned child's preset fallback is a new chain of the
 # child (ADR-337 amendment 2026-11-26, TASK-42564). The trace compares the
@@ -151,7 +157,12 @@ def _prepare_native_reply(
     on_tool_surface_selected: native_host.Callable[[int], None] | None = None,
     session_disabled_tools: native_host.Collection[str] = (),
     _workflow_preparation: native_host.Any | None = None,
+    native_provider_dispatched: native_host.Callable[[], None] | None = None,
+    reasoning_prefill: PrefillSnapshot | None = None,
+    response_prefill: str | None = None,
 ):
+    from .reasoning_prefill import PrefillUnsupportedError
+
     from .console_preparation_reads import current_planning_preparation
 
     planning = current_planning_preparation()
@@ -199,6 +210,18 @@ def _prepare_native_reply(
             from tldw_chatbook.Agents.fleet_messages import MessageError
 
             raise MessageError("unavailable")
+    if (
+        restore_provider_continuation is not None
+        and restore_provider_continuation.provider in {"llama_cpp", "deepseek"}
+    ):
+        continuation_target = self._gateway.continuation_restore_target(resolution)
+        if restore_provider_continuation.schema_version == 4:
+            require_continuation_persistence_support(
+                self._store.persistence,
+                persistent=not self._store.session_is_ephemeral(session_id),
+            )
+        if expand_provider_continuation is None:
+            expand_provider_continuation = self._gateway.expand_provider_continuation
     protocol = getattr(resolution, "continuation_protocol", None)
     if continuation_target is None and isinstance(protocol, str) and protocol:
         provider = getattr(resolution, "execution_key", None)
@@ -616,6 +639,20 @@ def _prepare_native_reply(
     automatic = current_automatic_work()
     if automatic is not None and automatic.goal is not None:
         config = automatic.goal.narrow_config(config, registry)
+    native_tools = config.native_tools and native_host.provider_supports_native_tools(
+        first_request_plan.api_endpoint,
+        reasoning_replay=config.reasoning_replay,
+    )
+    if reasoning_prefill is not None:
+        if not native_tools:
+            raise PrefillUnsupportedError(
+                "Native reasoning requires the captured native-tool protocol."
+            )
+        continuation_target = self._gateway.continuation_restore_target(resolution)
+        if continuation_owner_key is None:
+            continuation_owner_key = native_host.CONTINUATION_OWNER_KEY
+        if expand_provider_continuation is None:
+            expand_provider_continuation = self._gateway.expand_provider_continuation
     project_instruction_context = None
     service_confirm_project_instruction_dispatch = confirm_project_instruction_dispatch
     if startup_instruction_candidate is not None:
@@ -635,11 +672,7 @@ def _prepare_native_reply(
             on_activation=on_project_instruction_activation,
             final_payload_fits=(
                 None
-                if config.native_tools
-                and native_host.provider_supports_native_tools(
-                    first_request_plan.api_endpoint,
-                    reasoning_replay=config.reasoning_replay,
-                )
+                if native_tools
                 else lambda rows: native_host._fenced_project_instruction_payload_fits(
                     rows,
                     model=config.model,
@@ -1163,7 +1196,17 @@ def _prepare_native_reply(
     if _workflow_preparation is not None:
         _workflow_preparation.turn_lifeline = turn_lifeline
     thinking_capture = native_host.ThinkingCapture(
-        assistant_owner_id=assistant_message_id
+        assistant_owner_id=assistant_message_id,
+        initial_envelope=(
+            self._store.get_message(assistant_message_id).thinking
+            if resume_provider_continuation
+            else None
+        ),
+        initial_round_ordinal=(
+            len(restore_provider_continuation.rounds)
+            if resume_provider_continuation and restore_provider_continuation is not None
+            else 0
+        ),
     )
     adapter = native_host._StreamingModelAdapter(
         store=self._store,
@@ -1173,13 +1216,7 @@ def _prepare_native_reply(
         session_id=session_id if _workflow_preparation is not None else None,
         should_cancel=should_cancel,
         loop=turn_lifeline.loop if turn_lifeline is not None else None,
-        native_tools=(
-            config.native_tools
-            and native_host.provider_supports_native_tools(
-                first_request_plan.api_endpoint,
-                reasoning_replay=config.reasoning_replay,
-            )
-        ),
+        native_tools=native_tools,
         provider_stream_signals=provider_stream_signals,
         continuation_sidecar=continuation_sidecar,
         continuation_target=continuation_target,
@@ -1191,6 +1228,9 @@ def _prepare_native_reply(
         generation_token=generation_token,
         capture_mode=capture_mode,
         trace_request=trace_request,
+        native_provider_dispatched=native_provider_dispatched,
+        reasoning_prefill=reasoning_prefill,
+        response_prefill=response_prefill,
         fallback_providers=tuple(config.fallback_providers or ()),
         preset_fallback_state=self._db.get_run_fallback_state,
     )

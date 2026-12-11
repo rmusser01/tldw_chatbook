@@ -141,11 +141,21 @@ class ContinuationRound:
         return f"ContinuationRound(calls={len(self.calls)}, private_fields=<redacted>)"
 
 
+@dataclass(frozen=True)
+class NativeContinuationTarget:
+    """Content-free native target facts required for exact local tool replay."""
+
+    endpoint_key: str
+    server_version: str
+    template_sha256: str
+    served_model_sha256: str
+
+
 @dataclass(frozen=True, repr=False)
 class ProviderContinuationCheckpoint:
     """Canonical durable provider continuation with optional host binding."""
 
-    schema_version: Literal[1, 2, 3]
+    schema_version: Literal[1, 2, 3, 4]
     checkpoint_revision: int
     provider: ContinuationProvider
     protocol: ContinuationProtocol
@@ -155,6 +165,7 @@ class ProviderContinuationCheckpoint:
     rounds: tuple[ContinuationRound, ...]
     managed_resume: str | None = None
     selected_provider: str | None = None
+    native_target: NativeContinuationTarget | None = None
 
     def __repr__(self) -> str:
         return (
@@ -206,6 +217,7 @@ class ContinuationRestoreTarget:
     protocol: str
     api_base_url: str
     selected_provider: str | None = None
+    native_target: NativeContinuationTarget | None = None
 
     def __repr__(self) -> str:
         return (
@@ -442,6 +454,16 @@ def _checkpoint_value(checkpoint: ProviderContinuationCheckpoint) -> dict[str, o
         "state": checkpoint.state,
         "rounds": rounds,
     }
+    if checkpoint.native_target is not None:
+        value["native_target"] = {
+            name: getattr(checkpoint.native_target, name)
+            for name in (
+                "endpoint_key",
+                "server_version",
+                "template_sha256",
+                "served_model_sha256",
+            )
+        }
 
     if checkpoint.schema_version == 3:
         value["selected_provider"] = checkpoint.selected_provider
@@ -486,13 +508,15 @@ def _parse_value(value: object) -> ProviderContinuationCheckpoint:
         value = _strict_json_loads(raw)
     payload_nodes, _ = _json_shape(value)
     version = value.get("schema_version") if type(value) is dict else None
-    if type(version) is not int or version not in {1, 2, 3}:
+    if type(version) is not int or version not in {1, 2, 3, 4}:
         _fail()
     keys = _TOP_LEVEL_KEYS
     if version in {2, 3}:
         keys = keys | {"managed_resume"}
     if version == 3:
         keys = keys | {"selected_provider"}
+    if version == 4:
+        keys = keys | {"native_target"}
     item = _exact_mapping(value, keys)
     selected_provider = None
     if version == 3:
@@ -509,13 +533,34 @@ def _parse_value(value: object) -> ProviderContinuationCheckpoint:
             separators=(",", ":"),
             sort_keys=True,
         )
+    native_target = None
+    if version == 4:
+        facts = _exact_mapping(
+            item["native_target"],
+            frozenset(
+                {
+                    "endpoint_key",
+                    "server_version",
+                    "template_sha256",
+                    "served_model_sha256",
+                }
+            ),
+        )
+        for name, fact in facts.items():
+            text = _exact_string(fact, nonblank=True)
+            _bounded_utf8(text, _MAX_IDENTITY_BYTES)
+            if name.endswith("sha256") and re.fullmatch(r"[0-9a-f]{64}", text) is None:
+                _fail()
+        native_target = NativeContinuationTarget(**facts)
     revision = item["checkpoint_revision"]
     if type(revision) is not int or cast(int, revision) <= 0:
         _fail()
 
     provider = _exact_string(item["provider"])
     protocol = _exact_string(item["protocol"])
-    if (provider, protocol) not in _PAIRINGS:
+    if (version != 4 and (provider, protocol) not in _PAIRINGS) or (
+        version == 4 and (provider, protocol) != ("llama_cpp", "chat_completions")
+    ):
         _fail()
     model = _exact_string(item["model"], nonblank=True)
     api_base_url = _exact_string(item["api_base_url"], nonblank=True)
@@ -566,6 +611,13 @@ def _parse_value(value: object) -> ProviderContinuationCheckpoint:
                 _fail()
             continue
         if (
+            version == 4
+            and state == "complete"
+            and index == len(rounds) - 1
+            and index > 0
+        ):
+            continue
+        if (
             provider != "moonshot"
             or state != "complete"
             or index != len(rounds) - 1
@@ -591,6 +643,7 @@ def _parse_value(value: object) -> ProviderContinuationCheckpoint:
         schema_version=version,
         managed_resume=managed_resume,
         selected_provider=selected_provider,
+        native_target=native_target,
         checkpoint_revision=cast(int, revision),
         provider=cast(ContinuationProvider, provider),
         protocol=cast(ContinuationProtocol, protocol),
@@ -745,7 +798,7 @@ def validate_continuation_target(target: ContinuationRestoreTarget) -> None:
     try:
         if type(target) is not ContinuationRestoreTarget:
             _fail()
-        if (target.provider, target.protocol) not in _PAIRINGS:
+        if (target.provider, target.protocol) not in _PAIRINGS | {("llama_cpp", "chat_completions")}:
             _fail()
         for value in (target.model, target.api_base_url):
             _bounded_utf8(_exact_string(value, nonblank=True), _MAX_IDENTITY_BYTES)
@@ -824,6 +877,13 @@ def validate_continuation_execution_target(
         )
     ):
         raise ContinuationValidationError(_INVALID_MESSAGE) from None
+    if (
+        canonical.schema_version == 4
+        and target.native_target != canonical.native_target
+    ):
+        raise ContinuationConflictError(
+            "Continuation restore target mismatch."
+        ) from None
     checkpoint_endpoint = canonical_connection_identity(
         canonical.provider, canonical.api_base_url
     )
@@ -914,4 +974,106 @@ def project_provider_continuation(
             for call in round_.calls
             if call.result is not None
         )
+    return rows
+
+
+def build_native_tool_continuation(
+    *,
+    current: ProviderContinuationCheckpoint | None,
+    target: ContinuationRestoreTarget,
+    assistant_content: str,
+    reasoning_text: str,
+    tool_calls: list[dict[str, Any]],
+) -> ProviderContinuationCheckpoint | None:
+    """Build protected native tool ownership using existing canonical rounds.
+
+    Args:
+        current: Active exact tool owner, if this is a subsequent round.
+        target: Already validated current provider identity.
+        assistant_content: This call's visible answer.
+        reasoning_text: Exact provider-required reasoning, including native input.
+        tool_calls: Complete native calls returned by the provider.
+
+    Returns:
+        Validated pending batch or final checkpoint; immediate answers own none.
+
+    Raises:
+        ContinuationValidationError: If native tool ownership is invalid.
+    """
+    if not tool_calls and current is None:
+        return None
+    try:
+        if current is not None:
+            validate_continuation_restore(current, target)
+            if current.state != "active":
+                _fail()
+        rounds = current.rounds if current is not None else ()
+        if tool_calls or target.provider == "llama_cpp":
+            rounds += (
+                ContinuationRound(
+                    assistant_content=assistant_content,
+                    reasoning_blocks=(reasoning_text,) if reasoning_text else (),
+                    calls=tuple(
+                        ContinuationCall(
+                            call_id=call["id"],
+                            name=call["function"]["name"],
+                            arguments=call["function"]["arguments"],
+                            state="pending",
+                        )
+                        for call in tool_calls
+                    ),
+                ),
+            )
+        candidate = ProviderContinuationCheckpoint(
+            schema_version=4 if target.provider == "llama_cpp" else 1,
+            checkpoint_revision=current.checkpoint_revision + 1 if current else 1,
+            provider=target.provider,
+            protocol=target.protocol,
+            model=target.model,
+            api_base_url=target.api_base_url,
+            state="active" if tool_calls else "complete",
+            rounds=rounds,
+            native_target=target.native_target,
+        )
+        return _parse_checkpoint(candidate)
+    except Exception:  # noqa: BLE001, S110 -- discard private parser exception context
+        pass
+    raise ContinuationValidationError(_INVALID_MESSAGE) from None
+
+
+def continuation_round_messages(
+    rounds: tuple[ContinuationRound, ...], *, require_results: bool
+) -> list[dict]:
+    """Serialize exact rounds for dispatch or recovery before tools settle.
+
+    Recovery includes pending call stubs and only results already available;
+    dispatch requires every call to have its terminal result.
+    """
+    rows = []
+    for round_ in rounds:
+        row = {"role": "assistant", "content": round_.assistant_content}
+        if round_.reasoning_blocks:
+            row["reasoning_content"] = "".join(round_.reasoning_blocks)
+        if round_.calls:
+            row["tool_calls"] = [
+                {
+                    "id": call.call_id,
+                    "type": "function",
+                    "function": {"name": call.name, "arguments": call.arguments},
+                }
+                for call in round_.calls
+            ]
+        rows.append(row)
+        for call in round_.calls:
+            if call.result is None:
+                if require_results:
+                    raise ContinuationValidationError(_INVALID_MESSAGE)
+                continue
+            rows.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.call_id,
+                    "content": call.result.value,
+                }
+            )
     return rows

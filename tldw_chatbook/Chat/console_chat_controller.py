@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+
 import asyncio
 import copy
 from contextlib import contextmanager
@@ -17,7 +18,6 @@ import contextlib
 import threading
 import time
 import traceback
-from contextlib import nullcontext
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
@@ -39,6 +39,10 @@ from uuid import uuid4
 import weakref
 
 from loguru import logger
+
+if TYPE_CHECKING:
+    from .reasoning_prefill import PrefillSnapshot, PrefillTarget
+
 from tldw_chatbook.Utils.input_validation import escape_markup
 
 from tldw_chatbook.Agents.activation import capture_callable_source
@@ -184,7 +188,6 @@ from tldw_chatbook.Chat.console_history_budget import (
 )
 
 # ADR-097 boot ratchet: deferred off the boot path (loads on first use). (console_auxiliary_routing imports at its one call site.)
-from tldw_chatbook.Agents.agent_service import append_personal_context
 from tldw_chatbook.Chat.console_context_compaction import (
     NO_LEGACY_MEMORY,
     CompactionAdmission,
@@ -265,7 +268,6 @@ from tldw_chatbook.Chat.console_library_policy import (
 from tldw_chatbook.Chat.console_scratch_space import ConsoleScratchSpaceManager
 from tldw_chatbook.Chat.console_prepared_request import (
     CONTINUATION_OWNER_KEY,
-    MEMORY_OWNER_KEY,
     PERSISTED_CONVERSATION_ID_KEY,
     PERSISTED_MESSAGE_ID_KEY,
     THINKING_OWNER_KEY,
@@ -2967,6 +2969,7 @@ class _PreparedSendContinuation:
     prompt_mixin_capture: tuple[Any, Any, Callable[[], None]] | None = field(
         default=None, repr=False
     )
+    reasoning_prefill: PrefillSnapshot | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -3710,6 +3713,8 @@ class ConsoleChatController:
         self._library_search_tasks: dict[str, asyncio.Task] = {}
         self.run_terminal_rows: dict[str, set[str]] = {}  # row id -> run keys (TASK-40716)
         self._preparation_outcomes: dict[str, ConsolePreparationOutcome] = {}
+        self._reasoning_prefill_retry_contexts: dict[str, ConsoleTurnExecutionContext] = {}
+        self.store.on_message_subtree_deleted = self._retire_deleted_prefill_owners
         self._prepared_send_continuations: dict[str, _PreparedSendContinuation] = {}
         # TASK-34350: sends held at the compaction threshold (Ask), and the
         # held sends the user already answered (Compact and send / Send
@@ -6235,6 +6240,108 @@ class ConsoleChatController:
             detail=detail,
         )
 
+    def _reasoning_prefill_target(
+        self,
+        configuration: ConsoleTurnConfigurationSnapshot,
+        *,
+        resolution: Any | None = None,
+    ) -> PrefillTarget:
+        from .console_reasoning_prefill_controller import reasoning_prefill_target
+
+        return reasoning_prefill_target(self, configuration, resolution=resolution)
+
+    async def prepare_reasoning_prefill_admission(
+        self,
+        session_id: str,
+        configuration: ConsoleTurnConfigurationSnapshot,
+        *,
+        use_next: bool = True,
+    ) -> None:
+        """Refresh local readiness before synchronous native custody begins."""
+        from .console_reasoning_prefill_controller import (
+            prepare_reasoning_prefill_admission,
+        )
+
+        await prepare_reasoning_prefill_admission(
+            self,
+            session_id,
+            configuration,
+            use_next=use_next,
+        )
+
+    def capture_reasoning_prefill_request(
+        self, request: ConsoleTurnCustodyRequest, *, use_next: bool = True
+    ) -> ConsoleTurnCustodyRequest:
+        """Synchronously freeze qualified native input before accepting custody."""
+        from .console_reasoning_prefill_controller import (
+            capture_reasoning_prefill_request,
+        )
+
+        return capture_reasoning_prefill_request(self, request, use_next=use_next)
+
+    async def _refresh_native_continuation_identity(
+        self,
+        session_id: str,
+        resolution: Any,
+        *,
+        has_prefill: bool = False,
+    ) -> None:
+        """Refresh only sends with a native seed or saved native continuation."""
+        from .console_reasoning_prefill_controller import (
+            refresh_native_continuation_identity,
+        )
+
+        await refresh_native_continuation_identity(
+            self,
+            session_id,
+            resolution,
+            has_prefill=has_prefill,
+        )
+
+    def _revalidate_reasoning_prefill(
+        self,
+        configuration: ConsoleTurnConfigurationSnapshot,
+        target: PrefillTarget,
+        resolution: Any,
+    ) -> None:
+        from .console_reasoning_prefill_controller import revalidate_reasoning_prefill
+
+        revalidate_reasoning_prefill(self, configuration, target, resolution)
+
+    def _settle_reasoning_prefill_attempt(
+        self,
+        context: ConsoleTurnExecutionContext,
+        *,
+        terminal_status: Literal[
+            "complete", "stopped", "failed", "unknown", "released"
+        ],
+        provider_started: bool,
+    ) -> bool:
+        """Settle only the captured submission and attempt after its entire run."""
+        from .console_reasoning_prefill_controller import (
+            settle_reasoning_prefill_attempt,
+        )
+
+        return settle_reasoning_prefill_attempt(
+            self,
+            context,
+            terminal_status=terminal_status,
+            provider_started=provider_started,
+        )
+
+    def release_reasoning_prefill(self, session_id: str, submission_id: str) -> bool:
+        """Abandon only an undispatched or explicitly failed native owner."""
+        from .console_reasoning_prefill_controller import release_reasoning_prefill
+
+        return release_reasoning_prefill(self, session_id, submission_id)
+
+    def _retire_deleted_prefill_owners(
+        self, session_id: str, message_ids: tuple[str, ...]
+    ) -> None:
+        from .console_reasoning_prefill_controller import retire_deleted_prefill_owners
+
+        retire_deleted_prefill_owners(self, session_id, message_ids)
+
     async def queue_prompt(
         self,
         session_id: str,
@@ -6245,6 +6352,8 @@ class ConsoleChatController:
         _before_admission: Callable[[], None] | None = None,
     ) -> PromptQueueMutationResult:
         """Attempt atomic text-only admission behind queue-owned work."""
+
+        from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
 
         runtime = self._hooks_v2_runtime
         if runtime is not None and runtime.tools_check_is_pending():  # TASK-45330
@@ -6304,26 +6413,45 @@ class ConsoleChatController:
             one_shot_prefill, one_shot_prefill_revision = (
                 self.store.session_one_shot_prefill_snapshot(session_id)
             )
+            entry_id = self.prompt_queue_registry.allocate_entry_id()
+            if entry_id is None:
+                return self._invalid_queue_mutation(session_id, "Queue identity is unavailable.")
             request = ConsoleTurnCustodyRequest(
-                turn_id=str(uuid4()),
+                turn_id=entry_id,
                 session_id=session_id,
                 draft=clean_text,
                 configuration=configuration,
                 one_shot_prefill=one_shot_prefill,
                 one_shot_prefill_revision=one_shot_prefill_revision,
             )
+            try:
+                await self.prepare_reasoning_prefill_admission(session_id, configuration)
+                if _before_admission is not None:
+                    _before_admission()
+                if mixin_current is not None:
+                    mixin_current()
+                request = self.capture_reasoning_prefill_request(request)
+            except (PrefillUnsupportedError, PrefillValidationError) as exc:
+                return self._invalid_queue_mutation(session_id, str(exc))
             if mixin_current is not None:
                 mixin_current()
             from .console_configuration_preparation import seal_pending_queue_capture
 
             session = next(item for item in self.store.sessions() if item.id == session_id)
-            with seal_pending_queue_capture(self, session, configuration):
-                result = self.prompt_queue_coordinator.admit(
-                    session_id,
-                    text=clean_text,
-                    expected_revision=expected_revision,
-                    custody_request=request,
-                )
+            try:
+                with seal_pending_queue_capture(self, session, configuration):
+                    result = self.prompt_queue_coordinator.admit(
+                        session_id,
+                        text=clean_text,
+                        expected_revision=expected_revision,
+                        custody_request=request,
+                    )
+            except BaseException:
+                if self.prompt_queue_registry.custody_request(session_id, request.turn_id) is None:
+                    self.release_reasoning_prefill(session_id, request.turn_id)
+                raise
+            if not result.applied:
+                self.release_reasoning_prefill(session_id, request.turn_id)
             if result.applied:
                 self.prompt_mixin_service().publish_accepted_usage(
                     session_id, configuration.prompt_mixins,
@@ -6361,6 +6489,7 @@ class ConsoleChatController:
         one_shot_prefill, one_shot_prefill_revision = (
             self.store.session_one_shot_prefill_snapshot(session_id)
         )
+        existing_request = self.prompt_queue_registry.custody_request(session_id, entry_id)
         request = ConsoleTurnCustodyRequest(
             turn_id=str(uuid4()),
             session_id=session_id,
@@ -6369,6 +6498,22 @@ class ConsoleChatController:
             one_shot_prefill=one_shot_prefill,
             one_shot_prefill_revision=one_shot_prefill_revision,
         )
+        if existing_request is not None:
+            request = replace(
+                request,
+                turn_id=existing_request.turn_id,
+                reasoning_prefill=existing_request.reasoning_prefill,
+                reasoning_prefill_target=existing_request.reasoning_prefill_target,
+                configuration=existing_request.configuration
+                if existing_request.reasoning_prefill is not None
+                else configuration,
+                one_shot_prefill=existing_request.one_shot_prefill
+                if existing_request.reasoning_prefill is not None
+                else one_shot_prefill,
+                one_shot_prefill_revision=existing_request.one_shot_prefill_revision
+                if existing_request.reasoning_prefill is not None
+                else one_shot_prefill_revision,
+            )
         result = self.prompt_queue_registry.edit(
             session_id,
             entry_id=entry_id,
@@ -6411,6 +6556,7 @@ class ConsoleChatController:
             expected_revision=expected_revision,
         )
         if result.applied:
+            self.release_reasoning_prefill(session_id, entry_id)
             self.prompt_queue_coordinator.publish_registry_change(session_id)
         return result
 
@@ -6419,10 +6565,13 @@ class ConsoleChatController:
     ) -> PromptQueueMutationResult:
         """Clear waiting prompts and publish the queue activity revision."""
 
+        waiting = self.prompt_queue_registry.snapshot(session_id).entries
         result = self.prompt_queue_registry.clear_waiting(
             session_id, expected_revision=expected_revision
         )
         if result.applied:
+            for entry in waiting:
+                self.release_reasoning_prefill(session_id, entry.entry_id)
             self.prompt_queue_coordinator.publish_registry_change(session_id)
         return result
 
@@ -7154,9 +7303,17 @@ class ConsoleChatController:
             )
             return False
         assert turn_context is not None
-        from . import console_continuation_binding as binding
-
-        target = binding.continuation_restore_target_for_resolution(resolution)
+        if checkpoint.native_target is not None:
+            refresh_identity = getattr(self.provider_gateway, "refresh_native_continuation_identity", None)
+            if callable(refresh_identity):
+                await refresh_identity(resolution)
+                if not self._provider_continuation_recovery_target_is_current(
+                    session_id=session_id,
+                    message_id=message.id,
+                    expected_message_version=expected_message_version,
+                ):
+                    return False
+        target = self._provider_continuation_target_for_resolution(resolution)
         if target is None:
             self.store.set_provider_continuation_warning(
                 message.id,
@@ -7310,6 +7467,7 @@ class ConsoleChatController:
         if not getattr(resolution, "ready", False):
             return saved
         try:
+            await self._refresh_native_continuation_identity(session_id, resolution)
             sidecar, _target = self._provider_continuation_history_for_resolution(
                 session_id,
                 resolution,
@@ -7477,6 +7635,11 @@ class ConsoleChatController:
         selection = preparation.execution_context.configuration.provider_selection
         try:
             resolution = await self._resolve_for_send_bounded(selection)
+            await self._refresh_native_continuation_identity(
+                preparation.session_id,
+                resolution,
+                has_prefill=preparation.execution_context.reasoning_prefill is not None,
+            )
         except BaseException:
             return self._prepared_action_refusal(
                 preparation,
@@ -7713,10 +7876,9 @@ class ConsoleChatController:
             preparation.session_id,
             preparation.execution_context.configuration,
         )
-        promoted_context = ConsoleTurnExecutionContext(
-            configuration=preparation.execution_context.configuration,
+        promoted_context = replace(
+            preparation.execution_context,
             library_authority=promoted_authority,
-            resolved_destination=preparation.execution_context.resolved_destination,
         )
         promoted = self.store.publish_promoted_capture_preparation(
             preparation_id,
@@ -7842,6 +8004,11 @@ class ConsoleChatController:
         committed = preparation_id in self._durable_postcommit_continuations
         try:
             resolution = await self._resolve_for_send_bounded(selection)
+            await self._refresh_native_continuation_identity(
+                preparation.session_id,
+                resolution,
+                has_prefill=preparation.execution_context.reasoning_prefill is not None,
+            )
         except BaseException:
             if not committed:
                 self._pause_prepared_commit(
@@ -8532,6 +8699,12 @@ class ConsoleChatController:
             expected_states=expected_states,
         )
         if removed is not None:
+            native = preparation.execution_context.reasoning_prefill
+            if (
+                native is not None
+                and preparation.state is not ConsoleTurnPreparationState.SETTLED
+            ):
+                self.release_reasoning_prefill(preparation.session_id, native.submission_id)
             self._preparation_outcomes.pop(preparation_id, None)
             self._prepared_send_continuations.pop(preparation_id, None)
             self._trace_call_boundaries_by_preparation.pop(preparation_id, None)
@@ -9363,6 +9536,7 @@ class ConsoleChatController:
         preserve_composer: bool = False,
         configuration: ConsoleTurnConfigurationSnapshot | None = None,
         accepted_attachments: tuple[PendingAttachment, ...] | None = None,
+        reasoning_prefill_custody: ConsoleTurnCustodyRequest | None = None,
         captured_one_shot_prefill: str | None = None,
         captured_one_shot_prefill_revision: int | None = None,
         staged_evidence_launch: Any | None = None,
@@ -9376,6 +9550,8 @@ class ConsoleChatController:
         _hook_read: Any = None,
     ) -> ConsoleSubmitResult:
         """Observe the whole attempt, including refusals before trace setup."""
+        from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
+
         from .console_configuration_preparation import publish_cold_skill_trust
         from .console_send_diagnostics import send_diagnostic_scope
 
@@ -9392,56 +9568,123 @@ class ConsoleChatController:
             if runtime is not None
             else contextlib.nullcontext()
         )
-        async with scope, send_diagnostic_scope("controller_submit") as diagnostic:
-            if configuration is None and _resume_preparation_id is None:
-                await publish_cold_skill_trust(self.app)  # TASK-41507
-            result = await self._submit_draft_lifecycle(
-                draft,
-                session_id=session_id,
-                origin=origin,
-                queue_entry_id=queue_entry_id,
-                queue_authorization=queue_authorization,
-                wake_authorization=wake_authorization,
-                goal_authorization=goal_authorization,
-                chat_start_authorization=chat_start_authorization,
-                preserve_composer=preserve_composer,
-                configuration=configuration,
-                accepted_attachments=accepted_attachments,
-                captured_one_shot_prefill=captured_one_shot_prefill,
-                captured_one_shot_prefill_revision=captured_one_shot_prefill_revision,
-                staged_evidence_launch=staged_evidence_launch,
-                staged_evidence_capture=staged_evidence_capture,
-                staged_evidence_release=staged_evidence_release,
-                custody_acceptance_hook=custody_acceptance_hook,
-                _resume_preparation_id=_resume_preparation_id,
-                _resume_resolution=_resume_resolution,
-                _hook_read=_hook_read,
+        if (
+            (
+                reasoning_prefill_custody is None
+                or reasoning_prefill_custody.reasoning_prefill is None
             )
-            diagnostic.outcome = (
-                result.terminal_status.value
-                if result.terminal_status is not None
-                else "accepted"
-                if result.accepted
-                else "refused"
-            )
-            if result.terminal_status is ConsoleRunStatus.BLOCKED:
-                # TASK-33621.23: a blocked send always names its cause; a site
-                # with no code of its own (a refusal inside the turn) logs the
-                # generic one. Other outcomes log none.
-                blocker = result.blocker or ConsoleSubmitBlocker.TURN_REFUSED
-                diagnostic.outcome_category = blocker.value
-            if not result.accepted or result.terminal_status in {
-                ConsoleRunStatus.BLOCKED,
-                ConsoleRunStatus.FAILED,
-            }:
-                logger.warning(
-                    "Console submit requires attention | accepted={} status={} "
-                    "blocker={}",
-                    result.accepted,
-                    diagnostic.outcome,
-                    diagnostic.outcome_category or "-",
+            and _resume_preparation_id is None
+            and origin is ConsoleSubmissionOrigin.MANUAL
+        ):
+            owner_id = session_id or self.store.active_session_id
+            if owner_id is not None:
+                native_configuration = (
+                    configuration or self.resolve_turn_configuration_snapshot(owner_id)
                 )
-            return result
+                response_snapshot = (
+                    (captured_one_shot_prefill, captured_one_shot_prefill_revision)
+                    if configuration is not None
+                    else (None, None)
+                    if preserve_composer
+                    else self.store.session_one_shot_prefill_snapshot(owner_id)
+                )
+                try:
+                    await self.prepare_reasoning_prefill_admission(
+                        owner_id, native_configuration, use_next=not preserve_composer
+                    )
+                    reasoning_prefill_custody = self.capture_reasoning_prefill_request(
+                        ConsoleTurnCustodyRequest(
+                            turn_id=reasoning_prefill_custody.turn_id
+                            if reasoning_prefill_custody is not None else str(uuid4()),
+                            session_id=owner_id,
+                            draft=draft,
+                            configuration=native_configuration,
+                            one_shot_prefill=response_snapshot[0],
+                            one_shot_prefill_revision=response_snapshot[1],
+                        ),
+                        use_next=not preserve_composer,
+                    )
+                except (PrefillUnsupportedError, PrefillValidationError) as exc:
+                    return ConsoleSubmitResult(
+                        False, False, str(exc), session_id=owner_id
+                    )
+        if (
+            reasoning_prefill_custody is not None
+            and reasoning_prefill_custody.reasoning_prefill is not None
+        ):
+            configuration = reasoning_prefill_custody.configuration
+            captured_one_shot_prefill = reasoning_prefill_custody.one_shot_prefill
+            captured_one_shot_prefill_revision = (
+                reasoning_prefill_custody.one_shot_prefill_revision
+            )
+        try:
+            async with scope, send_diagnostic_scope("controller_submit") as diagnostic:
+                if configuration is None and _resume_preparation_id is None:
+                    await publish_cold_skill_trust(self.app)  # TASK-41507
+                result = await self._submit_draft_lifecycle(
+                    draft,
+                    session_id=session_id,
+                    origin=origin,
+                    queue_entry_id=queue_entry_id,
+                    queue_authorization=queue_authorization,
+                    wake_authorization=wake_authorization,
+                    goal_authorization=goal_authorization,
+                    chat_start_authorization=chat_start_authorization,
+                    preserve_composer=preserve_composer,
+                    configuration=configuration,
+                    accepted_attachments=accepted_attachments,
+                    reasoning_prefill_custody=reasoning_prefill_custody,
+                    captured_one_shot_prefill=captured_one_shot_prefill,
+                    captured_one_shot_prefill_revision=captured_one_shot_prefill_revision,
+                    staged_evidence_launch=staged_evidence_launch,
+                    staged_evidence_capture=staged_evidence_capture,
+                    staged_evidence_release=staged_evidence_release,
+                    custody_acceptance_hook=custody_acceptance_hook,
+                    _resume_preparation_id=_resume_preparation_id,
+                    _resume_resolution=_resume_resolution,
+                    _hook_read=_hook_read,
+                )
+                diagnostic.outcome = (
+                    result.terminal_status.value
+                    if result.terminal_status is not None
+                    else "accepted"
+                    if result.accepted
+                    else "refused"
+                )
+                if result.terminal_status is ConsoleRunStatus.BLOCKED:
+                    # TASK-33621.23: a blocked send always names its cause; a site
+                    # with no code of its own (a refusal inside the turn) logs the
+                    # generic one. Other outcomes log none.
+                    blocker = result.blocker or ConsoleSubmitBlocker.TURN_REFUSED
+                    diagnostic.outcome_category = blocker.value
+                if not result.accepted or result.terminal_status in {
+                    ConsoleRunStatus.BLOCKED,
+                    ConsoleRunStatus.FAILED,
+                }:
+                    logger.warning(
+                        "Console submit requires attention | accepted={} status={} "
+                        "blocker={}",
+                        result.accepted,
+                        diagnostic.outcome,
+                        diagnostic.outcome_category or "-",
+                    )
+                return result
+        finally:
+            if (
+                reasoning_prefill_custody is not None
+                and origin is ConsoleSubmissionOrigin.MANUAL
+            ):
+                owner_id = reasoning_prefill_custody.session_id
+                if (
+                    any(session.id == owner_id for session in self.store.sessions())
+                    and self.store.preparation_for_session(owner_id) is None
+                ):
+                    self.store.reasoning_prefill_state(owner_id).settle(
+                        reasoning_prefill_custody.turn_id,
+                        attempt_id=None,
+                        outcome="released",
+                        dispatched=False,
+                    )
 
     async def _submit_draft_lifecycle(
         self,
@@ -9457,6 +9700,7 @@ class ConsoleChatController:
         preserve_composer: bool = False,
         configuration: ConsoleTurnConfigurationSnapshot | None = None,
         accepted_attachments: tuple[PendingAttachment, ...] | None = None,
+        reasoning_prefill_custody: ConsoleTurnCustodyRequest | None = None,
         captured_one_shot_prefill: str | None = None,
         captured_one_shot_prefill_revision: int | None = None,
         staged_evidence_launch: Any | None = None,
@@ -9571,6 +9815,7 @@ class ConsoleChatController:
                 preserve_composer=preserve_composer,
                 configuration=configuration,
                 accepted_attachments=accepted_attachments,
+                reasoning_prefill_custody=reasoning_prefill_custody,
                 captured_one_shot_prefill=captured_one_shot_prefill,
                 captured_one_shot_prefill_revision=(captured_one_shot_prefill_revision),
                 staged_evidence_launch=staged_evidence_launch,
@@ -9597,6 +9842,7 @@ class ConsoleChatController:
                 preserve_composer=preserve_composer,
                 configuration=configuration,
                 accepted_attachments=accepted_attachments,
+                reasoning_prefill_custody=reasoning_prefill_custody,
                 captured_one_shot_prefill=captured_one_shot_prefill,
                 captured_one_shot_prefill_revision=(captured_one_shot_prefill_revision),
                 staged_evidence_launch=staged_evidence_launch,
@@ -9697,6 +9943,7 @@ class ConsoleChatController:
         preserve_composer: bool = False,
         configuration: ConsoleTurnConfigurationSnapshot | None = None,
         accepted_attachments: tuple[PendingAttachment, ...] | None = None,
+        reasoning_prefill_custody: ConsoleTurnCustodyRequest | None = None,
         captured_one_shot_prefill: str | None = None,
         captured_one_shot_prefill_revision: int | None = None,
         staged_evidence_launch: Any | None = None,
@@ -9735,6 +9982,7 @@ class ConsoleChatController:
                     preserve_composer=preserve_composer,
                     configuration=configuration,
                     accepted_attachments=accepted_attachments,
+                    reasoning_prefill_custody=reasoning_prefill_custody,
                     captured_one_shot_prefill=captured_one_shot_prefill,
                     captured_one_shot_prefill_revision=captured_one_shot_prefill_revision,
                     staged_evidence_launch=staged_evidence_launch,
@@ -9837,6 +10085,7 @@ class ConsoleChatController:
         preserve_composer: bool = False,
         configuration: ConsoleTurnConfigurationSnapshot | None = None,
         accepted_attachments: tuple[PendingAttachment, ...] | None = None,
+        reasoning_prefill_custody: ConsoleTurnCustodyRequest | None = None,
         captured_one_shot_prefill: str | None = None,
         captured_one_shot_prefill_revision: int | None = None,
         staged_evidence_launch: Any | None = None,
@@ -9898,6 +10147,8 @@ class ConsoleChatController:
             the time this runs (see ``_session_closed_result``); ``True``
             once the turn actually proceeds.
         """
+        from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
+
         from .console_automatic_submission import resolve_automatic_authorization
 
         coordinator, wake_authorization = resolve_automatic_authorization(
@@ -10380,6 +10631,36 @@ class ConsoleChatController:
             else self._has_explicit_staged_evidence(session.id)
         )
 
+        native_resolution = None
+        if (
+            reasoning_prefill_custody is not None
+            and reasoning_prefill_custody.reasoning_prefill is not None
+            and resumed_preparation is None
+        ):
+            native_resolution = await self._resolve_for_send_bounded(turn_selection)
+            if not getattr(native_resolution, "ready", False):
+                return ConsoleSubmitResult(
+                    False,
+                    False,
+                    self._blocked_visible_copy(
+                        getattr(native_resolution, "visible_copy", "")
+                    ),
+                    session_id=session.id,
+                )
+            try:
+                await self._refresh_native_continuation_identity(
+                    session.id, native_resolution, has_prefill=True
+                )
+                self._revalidate_reasoning_prefill(
+                    configuration,
+                    reasoning_prefill_custody.reasoning_prefill_target,
+                    native_resolution,
+                )
+            except (PrefillUnsupportedError, PrefillValidationError) as exc:
+                return ConsoleSubmitResult(
+                    False, False, str(exc), session_id=session.id
+                )
+
         # TASK-457(a): echo the USER message BEFORE resolving the provider, so a
         # slow/cold readiness probe no longer leaves the transcript blank while
         # the composer clears — the message reads as "sent", not lost. On a
@@ -10531,8 +10812,11 @@ class ConsoleChatController:
             resolution = (
                 _resume_resolution
                 if resumed_preparation is not None
+                else native_resolution if native_resolution is not None
                 else await self._resolve_for_send_bounded(turn_selection)
             )
+            # Capture-On freezes the same continuation rows the reply will use.
+            await self._refresh_native_continuation_identity(session.id, resolution)
             require_mixin_current()
         except BaseException as exc:
             # A readiness probe that raises or is cancelled AFTER the optimistic
@@ -10637,6 +10921,13 @@ class ConsoleChatController:
                     self._mark_transient_echo_blocked(echoed_user.id)
                     self.store.delete_message(echoed_user.id)
                 return self._block(session.id, "Provider destination is incomplete.")
+
+        if reasoning_prefill_custody is not None and resumed_preparation is None:
+            turn_context = replace(
+                turn_context,
+                reasoning_prefill=reasoning_prefill_custody.reasoning_prefill,
+                reasoning_prefill_target=reasoning_prefill_custody.reasoning_prefill_target,
+            )
 
         admission_policy: CapturePolicySnapshot | None = None
         if resumed_preparation is not None:
@@ -10869,6 +11160,7 @@ class ConsoleChatController:
                     preparation_id=preparation.preparation_id,
                     invocation_source=clean_draft,
                     reference_offsets=reference_offsets,
+                    reasoning_prefill=turn_context.reasoning_prefill,
                     preserve_composer=preserve_composer,
                     prompt_mixin_capture=_prompt_mixin_capture,
                     attachments=tuple(pendings),
@@ -11696,7 +11988,7 @@ class ConsoleChatController:
                         skill_bindings=skill_bindings,
                         mixins=turn_context.prompt_mixins.items,
                         prepared=prepared_continuation,
-                        prefilled=prefill is not None or prefill_from_one_shot,
+                        prefilled=prefill is not None or prefill_from_one_shot or turn_context.reasoning_prefill is not None,
                         hook_owner=hook_owner,
                     ),
                     runtime_active=True,
@@ -12572,6 +12864,9 @@ class ConsoleChatController:
             self.store.mark_message_failed(continuation.commit.assistant_message_id)
         except KeyError:
             pass
+        native = continuation.turn_context.reasoning_prefill
+        if native is not None:
+            self.release_reasoning_prefill(continuation.session_id, native.submission_id)
         terminal_copy = "Accepted turn failed before provider dispatch."
         self._set_run_state(
             ConsoleRunState(ConsoleRunStatus.FAILED, terminal_copy),
@@ -14340,6 +14635,26 @@ class ConsoleChatController:
                 False,
                 visible_copy,
             )
+        native_context = self._reasoning_prefill_retry_contexts.pop(
+            claimed.assistant_message_id, None
+        )
+        if native_context is None and claimed.preparation_id is not None:
+            prepared = self._preparation_by_id(claimed.preparation_id)
+            native_context = (
+                prepared.execution_context if prepared is not None else None
+            )
+        if native_context is not None and native_context.reasoning_prefill is not None:
+            state = self.store.reasoning_prefill_state(session_id)
+            submission_id = native_context.reasoning_prefill.submission_id
+            attempt_id = native_context.library_authority.attempt_id
+            if not state.discard_unknown(submission_id, attempt_id=attempt_id):
+                state.settle(
+                    submission_id,
+                    attempt_id=attempt_id,
+                    outcome="released",
+                    dispatched=False,
+                )
+                state.settle(submission_id, attempt_id=None, outcome="released", dispatched=False)
         result = ConsoleSubmitResult(
             True,
             False,
@@ -15269,6 +15584,11 @@ class ConsoleChatController:
         # Session-scoped grants die only after the close ticket is validated.
         self._chat_create_session_grants.pop(session_id, None)
         closed = self.store.close_session(session_id)
+        for message_id, context in tuple(
+            self._reasoning_prefill_retry_contexts.items()
+        ):
+            if context.session_id == session_id:
+                self._reasoning_prefill_retry_contexts.pop(message_id, None)
         self.prompt_queue_coordinator.remove_session(session_id)
         self._clear_project_instruction_delivery(session_id)
         new_active_id = self.store.active_session_id
@@ -18495,83 +18815,23 @@ class ConsoleChatController:
         )
 
     async def _retry_message_body(
-        self, message_id, resolution, turn_context, hook_rows, *, resend_cleanup: Callable[[], str | None] | None = None
+        self,
+        message_id,
+        resolution,
+        turn_context,
+        hook_rows,
+        *,
+        resend_cleanup: Callable[[], str | None] | None = None,
     ):
-        session_id = turn_context.session_id
-        self._set_run_state(
-            ConsoleRunState.retrying("Retrying failed response."), session_id=session_id
-        )
-        thinking_block = self._thinking_persistence_preflight(
-            session_id=session_id,
-            resolution=resolution,
-        )
-        if thinking_block is not None:
-            return thinking_block
-        from .console_retry_capture import freeze_retry_capture, stream_retry
+        from .console_reasoning_prefill_controller import retry_message_body
 
-        prefill = self._pinned_prefill_for_session(session_id)
-        capture, refusal = freeze_retry_capture(
-            self, session_id, message_id, prefill=prefill, hook_rows=hook_rows
-        )
-        if refusal:
-            return self._block(session_id, refusal)  # TASK-42555
-
-        provider_messages = self._provider_messages_for_session(
-            session_id,
-            before_message_id=message_id,
-            annotate_ids=True,
-            turn_context=turn_context,
-        )
-        mixin_anchor_id = self._ensure_user_continuation_instruction(
-            provider_messages, attempt_id=turn_context.library_authority.attempt_id
-        )
-        trace_source = saved_rows(provider_messages)
-        (
-            provider_messages,
-            refuse,
-            skill_notes,
-            skill_bindings,
-            skill_bundle_block,
-        ) = await self._apply_skill_substitution(provider_messages, turn_context)
-        if refuse is not None:
-            return self._block(session_id, refuse)
-        provider_messages = await self._apply_chat_dictionaries(
-            provider_messages, session_id, turn_context
-        )
-        provider_messages = await self._apply_world_info(
-            provider_messages, session_id, turn_context
-        )
-        provider_messages = [*provider_messages, *hook_rows]
-        from tldw_chatbook.Chat.console_compaction_gate import refuse_turn_action
-
-        if refusal := await refuse_turn_action(
-            self, session_id, resolution, provider_messages,
-            "resent" if resend_cleanup is not None else "retried",
-            turn_context=turn_context,
-            mixin_anchor_id=mixin_anchor_id,
-            capture_mode=capture[0],
-            prefill=prefill,
-            turn_skill_bindings=skill_bindings,
-            existing_reply_id=message_id,
-        ):
-            return refusal  # TASK-33621.4: no new attempt to fail
-        if resend_cleanup is not None and (refusal := resend_cleanup()):
-            return self._block(session_id, refusal)
-        return await stream_retry(
+        return await retry_message_body(
             self,
-            capture=capture,
-            trace_source_messages=trace_source,
-            notes=skill_notes,  # shown once it is sent, never an abort
-            route=ConsoleRequestRoute.RETRY,
-            mixin_anchor_id=mixin_anchor_id,
-            resolution=resolution,
-            provider_messages=provider_messages,
-            assistant_message_id=message_id,
-            prepare_retry=True,
-            prefill=prefill,
-            skill_bindings=skill_bindings,
-            skill_bundle_block=skill_bundle_block,
-            turn_context=turn_context,
+            message_id,
+            resolution,
+            turn_context,
+            hook_rows,
+            resend_cleanup=resend_cleanup,
         )
 
     @_maintenance_boundary("queue")
@@ -18868,6 +19128,8 @@ class ConsoleChatController:
             The submission result describing whether regeneration started and
             any user-facing rejection reason.
         """
+        from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
+
         active_session_id = self.store.active_session_id
         if active_session_id is None and queue_authorization is None:
             return ConsoleSubmitResult(False, False, "No active Console session.")
@@ -18938,6 +19200,7 @@ class ConsoleChatController:
         thinking_block = self._thinking_persistence_preflight(
             session_id=session_id,
             resolution=resolution,
+            reasoning_prefill=turn_context.reasoning_prefill,
         )
         if thinking_block is not None:
             return thinking_block
@@ -18990,6 +19253,34 @@ class ConsoleChatController:
         from tldw_chatbook.Chat.console_compaction_gate import refuse_turn_action
 
         prefill = self._pinned_prefill_for_session(session_id)
+        try:
+            await self.prepare_reasoning_prefill_admission(
+                session_id, turn_context.configuration, use_next=False
+            )
+            native_request = self.capture_reasoning_prefill_request(
+                ConsoleTurnCustodyRequest(
+                    turn_id=str(uuid4()),
+                    session_id=session_id,
+                    draft="",
+                    configuration=turn_context.configuration,
+                ),
+                use_next=False,
+            )
+            if native_request.reasoning_prefill is not None:
+                self._revalidate_reasoning_prefill(
+                    turn_context.configuration,
+                    native_request.reasoning_prefill_target,
+                    resolution,
+                )
+            turn_context = replace(
+                turn_context,
+                reasoning_prefill=native_request.reasoning_prefill,
+                reasoning_prefill_target=native_request.reasoning_prefill_target,
+            )
+        except (PrefillUnsupportedError, PrefillValidationError) as exc:
+            if "native_request" in locals():
+                self.release_reasoning_prefill(session_id, native_request.turn_id)
+            return ConsoleSubmitResult(False, False, str(exc), session_id=session_id)
         capture, trace_refusal = freeze_action_capture(
             self, session_id, resolution, prefill
         )
@@ -20258,6 +20549,29 @@ class ConsoleChatController:
             self, session_id
         )
 
+    def _native_agent_preview_request(
+        self,
+        *,
+        session_id: str,
+        resolution: ConsoleProviderResolution,
+        messages: list[dict[str, Any]],
+        turn_context: ConsoleTurnExecutionContext,
+        skill_bindings: tuple[str, ...] = (),
+        skill_bundle_block: str = "",
+    ) -> tuple[dict[str, Any], Any] | None:
+        """Use the shared planner, or decline inputs requiring live composition."""
+        from .console_context_snapshot import native_agent_preview_request
+
+        return native_agent_preview_request(
+            self,
+            session_id=session_id,
+            resolution=resolution,
+            messages=messages,
+            turn_context=turn_context,
+            skill_bindings=skill_bindings,
+            skill_bundle_block=skill_bundle_block,
+        )
+
     async def build_context_snapshot(
         self,
         draft: str,
@@ -20270,331 +20584,10 @@ class ConsoleChatController:
             None,
         ] | None = None,
     ) -> ConsoleContextSnapshot:
-        """Return a read-only snapshot of the current transcript and the assembled next-send payload.
+        """Preview the current transcript and next send without mutating the session."""
 
-        Skill rendering runs on disposable messages; live session state is untouched.
-
-        Args:
-            draft: The current composer draft text to include as a synthetic user turn.
-            attachments: Pending attachments to include with the synthetic user turn.
-            staged_sources: Staged workspace sources to include in the payload.
-
-        Returns:
-            A ``ConsoleContextSnapshot`` containing a deep-copied transcript and the
-            redacted next-send provider payload. If assembly fails, the payload may
-            contain an ``"error"`` key with a human-readable message.
-        """
-        session_id = session_id or self.store.active_session_id
-        if not session_id:
-            return ConsoleContextSnapshot(current_messages=[], next_send_payload={})
-
-        session = next(
-            (item for item in self.store.sessions() if item.id == session_id), None
-        )
-        preview_current = self.capture_personal_context_preview_guard(session_id)
-        profile_selections = []
-        turn_context = self.resolve_turn_execution_context(session_id)
-        provider_selection = turn_context.provider_selection
-        current_messages = list(self.store.messages_for_session(session_id))
-        staged_sources_list = [
-            {"source_id": s.source_id, "label": s.label, "type": s.source_type}
-            for s in (staged_sources or ())
-        ]
-
-        provider_messages: list[dict[str, Any]] = []
-
-        try:
-            service = self.prompt_mixin_service()
-            mixins = await service.capture(
-                session_id,
-                expected_revision=service.preferences(session_id).revision,
-            )
-            # Build the next-send payload as submit_draft would, but do not persist.
-            # task-548: annotate native ids so the boundary-summary compaction
-            # below can anchor by identity, exactly like the real dispatch path
-            # (the keys are stripped again before the snapshot is returned).
-            provider_messages = self._provider_messages_for_session(
-                session_id,
-                annotate_ids=True,
-                turn_context=turn_context,
-            )
-
-            # Append a synthetic user turn for the draft so the preview matches what would be sent.
-            attachment_tuple = tuple(attachments or ())
-            synthetic_turn_added = bool(draft.strip() or attachment_tuple)
-            if synthetic_turn_added:
-                synthetic_user = self._provider_message_payloads(
-                    [
-                        ConsoleChatMessage(
-                            role=ConsoleMessageRole.USER,
-                            content=draft,
-                            attachments=attachment_tuple,
-                        )
-                    ],
-                    skip_failed=True,
-                    session_id=session_id,
-                    turn_context=turn_context,
-                )
-                synthetic_anchor = "preview:" + session_id
-                synthetic_user[-1][NATIVE_MESSAGE_ID_KEY] = synthetic_anchor
-                provider_messages.extend(synthetic_user)
-
-            prefill, prefill_from_one_shot = self._resolve_submit_prefill(session_id)
-            dispatch_eligible = self._agent_dispatch_is_eligible(
-                session, prefill=prefill
-            )
-            skill_bindings: tuple[str, ...] = ()
-            skill_bundle_block = ""
-            if dispatch_eligible:
-                (
-                    provider_messages,
-                    skill_refusal,
-                    _skill_notes,
-                    skill_bindings,
-                    skill_bundle_block,
-                ) = await self._apply_skill_substitution(
-                    copy.deepcopy(provider_messages)
-                )
-                if skill_refusal is not None:
-                    dispatch_eligible = False
-            else:
-                # Historical turns have already been resolved at send time;
-                # annotate only a newly synthesized bypassed turn.
-                provider_messages = self._annotate_skill_commands(
-                    provider_messages, synthetic_turn_added=synthetic_turn_added
-                )
-
-            # Chat dictionaries are safe to apply (string replacements only).
-            provider_messages = await self._apply_chat_dictionaries(
-                provider_messages, session_id
-            )
-
-            if synthetic_turn_added:
-                from .console_prepared_request import compose_current_mixin_messages
-
-                provider_messages = compose_current_mixin_messages(
-                    provider_messages,
-                    mixins,
-                    user_message_id=synthetic_anchor,
-                    attempt_id=synthetic_anchor,
-                )
-
-            # Project the same typed effective memory used by dispatch. Memory
-            # stays separately app-owned until provider serialization.
-            _effective, projection = self._project_session_effective_memory(
-                session_id, provider_messages
-            )
-            leading_end = 0
-            while (
-                leading_end < len(projection.rows)
-                and projection.rows[leading_end].get("role")
-                == ConsoleMessageRole.SYSTEM.value
-            ):
-                leading_end += 1
-            provider_messages = [
-                *projection.rows[:leading_end],
-                *projection.memory,
-                *projection.rows[leading_end:],
-            ]
-
-            # task-401: mirror the send path's response prefill exactly --
-            # same resolution (one-shot wins over pinned) and same trailing
-            # assistant turn -- WITHOUT consuming the one-shot (this is a
-            # read-only preview). Placed after dictionaries to match
-            # `_stream_assistant_response`'s ordering (dictionaries never
-            # rewrite prefill text).
-            if prefill:
-                provider_messages = [
-                    *provider_messages,
-                    {
-                        "role": ConsoleMessageRole.ASSISTANT.value,
-                        "content": prefill,
-                    },
-                ]
-
-            # Preserve the exact provider projection for disposable agent
-            # admission.  Redaction and image placeholders are display-only:
-            # applying either before AgentService's token admission can change
-            # whether the project source fits compared with the live request.
-            exact_provider_messages = copy.deepcopy(
-                [
-                    {
-                        key: value
-                        for key, value in row.items()
-                        if key
-                        not in {
-                            "_tldw_mixin_attempt",
-                            NATIVE_MESSAGE_ID_KEY,
-                            PERSISTED_MESSAGE_ID_KEY,
-                            PERSISTED_CONVERSATION_ID_KEY,
-                        }
-                    }
-                    for row in provider_messages
-                ]
-            )
-
-            provider_messages = [
-                {
-                    key: value
-                    for key, value in row.items()
-                    if key
-                    not in {
-                        "_tldw_mixin_attempt",
-                        NATIVE_MESSAGE_ID_KEY,
-                        PERSISTED_MESSAGE_ID_KEY,
-                        PERSISTED_CONVERSATION_ID_KEY,
-                        MEMORY_OWNER_KEY,
-                    }
-                }
-                for row in provider_messages
-            ]
-
-            personal_context_snapshot = _empty_profile_context_snapshot()
-            if dispatch_eligible:
-                personal_context_snapshot = await self._build_personal_context_snapshot(
-                    session,
-                    exact_provider_messages,
-                    provider_selection=provider_selection,
-                    turn_configuration=turn_context,
-                    turn_skill_bindings=skill_bindings,
-                    turn_bundle_block=skill_bundle_block,
-                    **(
-                        {"profile_selection_sink": lambda *args: profile_selections.append(args)}
-                        if profile_selection_sink is not None
-                        else {}
-                    ),
-                )
-            if personal_context_snapshot.serialized_block:
-                provider_messages = copy.deepcopy(provider_messages)
-                if (
-                    provider_messages
-                    and provider_messages[0].get("role")
-                    == ConsoleMessageRole.SYSTEM.value
-                    and isinstance(provider_messages[0].get("content"), str)
-                ):
-                    provider_messages[0]["content"] = append_personal_context(
-                        provider_messages[0]["content"],
-                        personal_context_snapshot.serialized_block,
-                    )
-                else:
-                    provider_messages.insert(
-                        0,
-                        {
-                            "role": ConsoleMessageRole.SYSTEM.value,
-                            "content": personal_context_snapshot.serialized_block,
-                        },
-                    )
-
-            # Replace image data with placeholders for the preview, including historical images.
-            provider_messages = self._replace_image_data_with_placeholders(
-                provider_messages
-            )
-
-            # Gather native tool schemas and MCP note.
-            tools_info = self._build_tools_info_for_snapshot()
-
-            # Redact secrets before returning.
-            redacted_messages = self._redact_secrets(provider_messages)
-            # task-548: derive the duplicated `system` field from the payload's
-            # complete leading system block. App-owned memory is a separate
-            # leading system row, so selecting only row zero would make this
-            # preview disagree with the single-preamble dispatch artifact.
-            preview_system_end = 0
-            while (
-                preview_system_end < len(provider_messages)
-                and provider_messages[preview_system_end].get("role")
-                == ConsoleMessageRole.SYSTEM.value
-            ):
-                preview_system_end += 1
-            leading_system: list[dict[str, Any]] = (
-                provider_messages[:preview_system_end]
-                if preview_system_end
-                else self._leading_system_message(
-                    session_id=session_id, turn_context=turn_context
-                )
-            )
-            redacted_system = self._redact_secrets(leading_system)
-
-            # Deep-copy messages so the snapshot is independent of the store.
-            copied_messages = self._presented_message_snapshots(
-                session_id, current_messages
-            )
-
-            next_send_payload: dict[str, Any] = {
-                "model": (
-                    provider_selection.explicit_model
-                    or provider_selection.configured_model
-                ),
-                "messages": redacted_messages,
-                # `system` is intentionally duplicated from the leading system
-                # message in `messages` so the preview viewer can show the
-                # effective system prompt at a glance without scanning the
-                # message list.  It is the same redacted value.
-                "system": redacted_system,
-                "staged_sources": staged_sources_list,
-                "tools": tools_info,
-                "mix_ins": [
-                    {
-                        "name": item.name,
-                        "placement": item.definition.placement,
-                        "version": item.record_version,
-                    }
-                    for item in mixins.items
-                ],
-            }
-            if prefill:
-                # Text mirrors the redacted trailing assistant turn so the
-                # indicator can never leak what the messages list redacted.
-                next_send_payload["response_prefill"] = {
-                    "source": "one-shot" if prefill_from_one_shot else "pinned",
-                    "text": redacted_messages[-1]["content"]
-                    if redacted_messages
-                    else prefill,
-                    "agent_loop_bypassed": True,
-                }
-            preview = None
-            if dispatch_eligible:
-                preview = await self._build_project_instruction_preview_for_session(
-                    session_id,
-                    next_send_payload,
-                    exact_provider_messages,
-                    provider_selection=provider_selection,
-                    turn_skill_bindings=skill_bindings,
-                    turn_bundle_block=skill_bundle_block,
-                    personal_context_snapshot=personal_context_snapshot,
-                )
-            if preview is not None:
-                next_send_payload = preview.next_send_payload
-            if not preview_current():
-                return ConsoleContextSnapshot(current_messages=[], next_send_payload={})
-            for selection in profile_selections:
-                try:
-                    profile_selection_sink(*selection)
-                except Exception:  # noqa: BLE001, S110 - diagnostics cannot change the model block.
-                    pass
-            return ConsoleContextSnapshot(
-                current_messages=copied_messages,
-                next_send_payload=next_send_payload,
-                project_instruction_preview=preview,
-                personal_context_snapshot=personal_context_snapshot,
-            )
-        except Exception as exc:
-            if not preview_current():
-                return ConsoleContextSnapshot(current_messages=[], next_send_payload={})
-            from .console_prompt_mixins import (
-                MixinPreferenceConflictError,
-                MixinSnapshotUnavailableError,
-                MixinSourceChangedError,
-            )
-
-            expected_mixin_failure = isinstance(
-                exc,
-                (
-                    MixinPreferenceConflictError,
-                    MixinSnapshotUnavailableError,
-                    MixinSourceChangedError,
-                ),
-            )
+        # Keep preview failures on the controller's diagnostic surface.
+        def report_failure(session_id: str, expected_mixin_failure: bool) -> None:
             if expected_mixin_failure:
                 logger.info(
                     "Console mix-in preview unavailable; refresh or disable unavailable selections"
@@ -20609,53 +20602,18 @@ class ConsoleChatController:
                     attachments_count=len(tuple(attachments or ())),
                     staged_sources_count=len(tuple(staged_sources or ())),
                 )
-            # Preserve whatever was assembled before the failure so the viewer
-            # still sees the transcript-derived payload and effective system
-            # prompt rather than an empty placeholder. A failure inside the
-            # annotate->strip window leaves the private id-threading key on the
-            # assembled rows, so strip it here too (Qodo, PR #860).
-            degraded_messages = self._replace_image_data_with_placeholders(
-                self._redact_secrets(
-                    [
-                        {k: v for k, v in row.items() if k != NATIVE_MESSAGE_ID_KEY}
-                        for row in provider_messages
-                    ]
-                )
-            )
-            degraded_system = self._redact_secrets(
-                self._leading_system_message(
-                    session_id=session_id, turn_context=turn_context
-                )
-            )
-            return ConsoleContextSnapshot(
-                current_messages=self._presented_message_snapshots(
-                    session_id, current_messages
-                ),
-                next_send_payload={
-                    "model": (
-                        provider_selection.explicit_model
-                        or provider_selection.configured_model
-                    ),
-                    "messages": degraded_messages,
-                    "system": degraded_system,
-                    "staged_sources": staged_sources_list,
-                    "tools": {
-                        "native_schemas": [],
-                        "mcp_note": None,
-                        "preview_note": (
-                            "Mix-ins unavailable. Disable or remove unavailable selections, or refresh and retry Preview."
-                            if expected_mixin_failure
-                            else "Preview unavailable due to an internal error."
-                        ),
-                    },
-                    "error": (
-                        "Mix-ins unavailable; draft kept."
-                        if expected_mixin_failure
-                        else f"Failed to build context snapshot: {exc}"
-                    ),
-                },
-                personal_context_snapshot=_empty_profile_context_snapshot(),
-            )
+
+        from .console_context_snapshot import build_context_snapshot
+
+        return await build_context_snapshot(
+            self,
+            draft,
+            attachments,
+            staged_sources,
+            report_failure=report_failure,
+            session_id=session_id,
+            profile_selection_sink=profile_selection_sink,
+        )
 
     async def _personal_context_service(self) -> PersonalContextService | None:
         """Resolve the app-owned Personal Context service off the UI loop.
@@ -21234,8 +21192,12 @@ class ConsoleChatController:
         return bool(
             self._agent_runtime_enabled
             and self._agent_bridge is not None
-            and not prefill
             and session is not None
+            and (
+                not prefill
+                or self.store.reasoning_prefill_state(session.id).preview_snapshot()
+                is not None
+            )
             and session.assistant_kind != "character"
         )
 
@@ -23352,6 +23314,7 @@ class ConsoleChatController:
                 queue_entry_id=entry_id,
                 queue_authorization=authorization,
                 configuration=request.configuration,
+                reasoning_prefill_custody=request,
                 accepted_attachments=(),
                 staged_evidence_launch=request.staged_evidence_launch,
             )
@@ -24819,6 +24782,9 @@ class ConsoleChatController:
         uncommitted_user_message_id: str | None = None,
         ask_bypassed: bool = False,
         turn_skill_bindings: tuple[str, ...] = (),
+        reasoning_prefill: PrefillSnapshot | None = None,
+        response_prefill: str | None = None,
+        native_turn_context: ConsoleTurnExecutionContext | None = None,
     ) -> tuple[list[dict[str, Any]], ConsoleSubmitResult | None]:
         """Forward to the documented compaction preflight implementation."""
         return await self._compaction_preflight._apply_conversation_memory_preflight(
@@ -24838,6 +24804,19 @@ class ConsoleChatController:
             uncommitted_user_message_id=uncommitted_user_message_id,
             ask_bypassed=ask_bypassed,
             turn_skill_bindings=turn_skill_bindings,
+            **({
+                "reasoning_prefill": reasoning_prefill,
+                "response_prefill": response_prefill,
+                "native_agent_preview": (
+                    functools.partial(
+                        self._native_agent_preview_request,
+                        session_id=session_id,
+                        resolution=resolution,
+                        turn_context=native_turn_context,
+                    )
+                    if native_turn_context is not None else None
+                ),
+            } if reasoning_prefill is not None else {}),
         )
 
     @checked_generation
@@ -24877,72 +24856,42 @@ class ConsoleChatController:
         wake_authorization: AgentWakeAuthorization | None = None,
         chat_start_authorization: AgentChatStartAuthorization | None = None,
     ) -> ConsoleSubmitResult:
-        from tldw_chatbook.Agents.automatic_work_runtime import manual_work_scope
+        from .console_reasoning_prefill_controller import stream_assistant_response
 
-        from .console_pre_provider_stop import AcceptedStopAuthority
-
-        destination_authority = (
-            AcceptedStopAuthority(self, turn_context.session_id)
-            if isinstance(turn_context, ConsoleTurnExecutionContext)
-            else None
+        return await stream_assistant_response(
+            self,
+            resolution=resolution,
+            provider_messages=provider_messages,
+            assistant_message_id=assistant_message_id,
+            route=route,
+            prepare_retry=prepare_retry,
+            variant_mode=variant_mode,
+            prefill=prefill,
+            prefill_from_one_shot=prefill_from_one_shot,
+            one_shot_prefill_revision=one_shot_prefill_revision,
+            skill_bindings=skill_bindings,
+            skill_bundle_block=skill_bundle_block,
+            citation_repair_session=citation_repair_session,
+            turn_context=turn_context,
+            preparation_id=preparation_id,
+            stream_signals=stream_signals,
+            generation_token=generation_token,
+            before_provider_dispatch=before_provider_dispatch,
+            capture_mode_override=capture_mode_override,
+            trace_request=trace_request,
+            propagate_trace_call_persistence_errors=propagate_trace_call_persistence_errors,
+            trusted_profile_user_message_id=trusted_profile_user_message_id,
+            mixin_anchor_id=mixin_anchor_id,
+            mixin_attempt_id=mixin_attempt_id,
+            mixin_retry_of_attempt_id=mixin_retry_of_attempt_id,
+            mixin_replaces_attempt_id=mixin_replaces_attempt_id,
+            mixin_observation_revision=mixin_observation_revision,
+            work_origin=work_origin,
+            work_chain_id=work_chain_id,
+            compaction_ask_bypassed=compaction_ask_bypassed,
+            wake_authorization=wake_authorization,
+            chat_start_authorization=chat_start_authorization,
         )
-        scope = (
-            nullcontext()
-            if work_origin is WorkOrigin.AUTOMATIC
-            else manual_work_scope()
-        )
-        try:
-            with scope:
-                return await self._stream_assistant_response_inner(
-                    resolution=resolution,
-                    work_origin=work_origin,
-                    work_chain_id=work_chain_id,
-                    wake_authorization=wake_authorization,
-                    chat_start_authorization=chat_start_authorization,
-                    provider_messages=provider_messages,
-                    assistant_message_id=assistant_message_id,
-                    route=route,
-                    prepare_retry=prepare_retry,
-                    variant_mode=variant_mode,
-                    prefill=prefill,
-                    prefill_from_one_shot=prefill_from_one_shot,
-                    one_shot_prefill_revision=one_shot_prefill_revision,
-                    skill_bindings=skill_bindings,
-                    skill_bundle_block=skill_bundle_block,
-                    citation_repair_session=citation_repair_session,
-                    turn_context=turn_context,
-                    preparation_id=preparation_id,
-                    stream_signals=stream_signals,
-                    generation_token=generation_token,
-                    before_provider_dispatch=before_provider_dispatch,
-                    capture_mode_override=capture_mode_override,
-                    trace_request=trace_request,
-                    propagate_trace_call_persistence_errors=(
-                        propagate_trace_call_persistence_errors
-                    ),
-                    trusted_profile_user_message_id=trusted_profile_user_message_id,
-                    mixin_anchor_id=mixin_anchor_id,
-                    mixin_attempt_id=mixin_attempt_id,
-                    mixin_retry_of_attempt_id=mixin_retry_of_attempt_id,
-                    mixin_replaces_attempt_id=mixin_replaces_attempt_id,
-                    mixin_observation_revision=mixin_observation_revision,
-                    compaction_ask_bypassed=compaction_ask_bypassed,
-                )
-        finally:
-            if (
-                destination_authority is not None
-                and destination_authority.is_current(self)
-            ):
-                try:
-                    destination_authority.store.settle_session_library_destination(
-                        turn_context.session_id,
-                        expected_attempt_id=turn_context.library_authority.attempt_id,
-                        expected_message_id=assistant_message_id,
-                    )
-                except KeyError:
-                    pass
-            if citation_repair_session is not None:
-                citation_repair_session.clear_governed_state()
 
     async def _stream_assistant_response_inner(
         self,
@@ -24964,6 +24913,7 @@ class ConsoleChatController:
         stream_signals: ConsoleProviderStreamSignals | None = None,
         generation_token: int | None = None,
         before_provider_dispatch: Callable[[], Awaitable[None]] | None = None,
+        native_provider_dispatched: Callable[[], None] | None = None,
         capture_mode_override: ConsoleTraceCaptureMode | None = None,
         trace_request: PreparedConsoleRequest | None = None,
         propagate_trace_call_persistence_errors: bool = False,
@@ -24993,6 +24943,8 @@ class ConsoleChatController:
         from tldw_chatbook.Agents.automatic_work_runtime import current_automatic_work
 
         automatic = current_automatic_work()
+        if automatic is None or automatic.goal is None:
+            await self._refresh_native_continuation_identity(owner_id, resolution)
         try:
             continuation_sidecar, continuation_target = (
                 ((), None)
@@ -25210,7 +25162,7 @@ class ConsoleChatController:
                 agent_tools_enabled=(
                     self._agent_runtime_enabled
                     and self._agent_bridge is not None
-                    and not prefill
+                    and (not prefill or turn_context.reasoning_prefill is not None)
                     and not force_plain
                 ),
                 turn_skill_bindings=skill_bindings,
@@ -25220,6 +25172,11 @@ class ConsoleChatController:
                 thinking_policy=thinking_policy,
                 # TASK-34350: the user already answered this send's hold.
                 ask_bypassed=compaction_ask_bypassed,
+                **({
+                    "reasoning_prefill": turn_context.reasoning_prefill,
+                    "response_prefill": prefill,
+                    "native_turn_context": turn_context,
+                } if turn_context.reasoning_prefill is not None else {}),
             )
             if context_block is not None:
                 return context_block
@@ -25408,10 +25365,13 @@ class ConsoleChatController:
                     )
                 )
                 and self._agent_bridge is not None
-                and not prefill
+                and (not prefill or turn_context.reasoning_prefill is not None)
                 and not force_plain
             ):
                 return await self._run_agent_reply(
+                    response_prefill=prefill
+                    if turn_context.reasoning_prefill is not None
+                    else None,
                     resolution=resolution,
                     work_origin=work_origin,
                     work_chain_id=work_chain_id,
@@ -25433,6 +25393,7 @@ class ConsoleChatController:
                     preparation_id=preparation_id,
                     generation_token=generation_token,
                     before_provider_dispatch=before_provider_dispatch,
+                    native_provider_dispatched=native_provider_dispatched,
                     capture_mode_override=capture_mode_override,
                     trace_request=trace_request,
                     propagate_trace_call_persistence_errors=(
@@ -25448,7 +25409,18 @@ class ConsoleChatController:
                 raise AutomaticWorkRefused("native_goal_required")
             from .console_plugin_context import _native_provider_entries
 
+            if native_provider_dispatched is not None:
+                previous_callback = stream_signals.provider_dispatch_callback
+
+                def mark_native_dispatch() -> None:
+                    native_provider_dispatched()
+                    if previous_callback is not None:
+                        previous_callback()
+
+                stream_signals.provider_dispatch_callback = mark_native_dispatch
+
             return await self._run_direct_provider_reply(
+                reasoning_prefill=turn_context.reasoning_prefill,
                 resolution=resolution,
                 provider_messages=provider_messages,
                 assistant_message_id=assistant_message_id,
@@ -26120,6 +26092,7 @@ class ConsoleChatController:
         *,
         session_id: str,
         resolution: Any,
+        reasoning_prefill: PrefillSnapshot | None = None,
     ) -> ConsoleSubmitResult | None:
         """Reject an unsupported durable thinking stream without transcript writes."""
         try:
@@ -26129,7 +26102,9 @@ class ConsoleChatController:
                     self.store.persistence is not None
                     and not self.store.session_is_ephemeral(session_id)
                 ),
-                may_emit_thinking=bool(getattr(resolution, "may_emit_thinking", False)),
+                may_emit_thinking=reasoning_prefill is not None
+                or bool(getattr(resolution, "may_emit_thinking", False)),
+                required_version=2 if reasoning_prefill is not None else 1,
             )
         except ConsoleThinkingCompatibilityError as exc:
             visible_copy = str(exc)
@@ -26175,6 +26150,7 @@ class ConsoleChatController:
         capture_mode_override: ConsoleTraceCaptureMode | None = None,
         trace_request: PreparedConsoleRequest | None = None,
         plugin_context: Mapping[str, Any] | None = None,
+        reasoning_prefill: PrefillSnapshot | None = None,
     ) -> ConsoleSubmitResult:
         # Dev's citation-repair refactor extracted this streaming body out of
         # the wrapper (`_stream_assistant_response_inner`) into its own
@@ -26189,10 +26165,11 @@ class ConsoleChatController:
         except KeyError:
             return self._session_closed_result()
         one_shot_used = one_shot_prefill_revision if prefill_from_one_shot else None
-        provider_messages = self._provider_messages_with_prefill(
-            provider_messages,
-            prefill,
-        )
+        if reasoning_prefill is None:
+            provider_messages = self._provider_messages_with_prefill(
+                provider_messages,
+                prefill,
+            )
         dispatch_request: Any = provider_messages
         capture_mode = capture_mode_override or ConsoleTraceCaptureMode.CAPTURE_OFF
         if capture_mode_override is None and preparation_id is not None:
@@ -26215,9 +26192,11 @@ class ConsoleChatController:
                     provider_messages,
                     route=route,
                 )
+            native_options = {"reasoning_prefill": reasoning_prefill, "response_prefill": prefill} if reasoning_prefill is not None else {}
             dispatch_request = prepare_request(
                 resolution,
                 preparation_input,
+                **native_options,
                 route=route,
                 capture_mode=capture_mode,
                 ephemeral=self.store.session_is_ephemeral(owner_id),
@@ -26273,7 +26252,9 @@ class ConsoleChatController:
                 self.store.persistence is not None
                 and not self.store.session_is_ephemeral(owner_id)
             ),
-            may_emit_thinking=bool(getattr(resolution, "may_emit_thinking", False)),
+            may_emit_thinking=reasoning_prefill is not None
+            or bool(getattr(resolution, "may_emit_thinking", False)),
+            required_version=2 if reasoning_prefill is not None else 1,
         )
         from .console_pre_provider_stop import AcceptedStopAuthority
 
@@ -26471,6 +26452,10 @@ class ConsoleChatController:
             )
             if not deferred_boundary:
                 await enter_provider_dispatch()
+                if reasoning_prefill is not None:
+                    callback = stream_signals.provider_dispatch_callback
+                    if callback is not None:
+                        callback()
             gateway_options: dict[str, Any] = {
                 "capture_mode": capture_mode,
                 "ephemeral": self.store.session_is_ephemeral(owner_id),
@@ -26478,6 +26463,9 @@ class ConsoleChatController:
                     enter_provider_dispatch if deferred_boundary else None
                 ),
             }
+            if reasoning_prefill is not None:
+                gateway_options["reasoning_prefill"] = reasoning_prefill
+                gateway_options["response_prefill"] = prefill
             provider_stream = self.provider_gateway.stream_chat(
                 resolution,
                 dispatch_request,
@@ -27176,6 +27164,8 @@ class ConsoleChatController:
         preparation_id: str | None = None,
         generation_token: int | None = None,
         before_provider_dispatch: Callable[[], Awaitable[None]] | None = None,
+        native_provider_dispatched: Callable[[], None] | None = None,
+        response_prefill: str | None = None,
         capture_mode_override: ConsoleTraceCaptureMode | None = None,
         trace_request: PreparedConsoleRequest | None = None,
         propagate_trace_call_persistence_errors: bool = False,
@@ -27225,6 +27215,8 @@ class ConsoleChatController:
             preparation_id=preparation_id,
             generation_token=generation_token,
             before_provider_dispatch=before_provider_dispatch,
+            native_provider_dispatched=native_provider_dispatched,
+            response_prefill=response_prefill,
             capture_mode_override=capture_mode_override,
             trace_request=trace_request,
             propagate_trace_call_persistence_errors=propagate_trace_call_persistence_errors,
@@ -28192,9 +28184,7 @@ class ConsoleChatController:
             raise ContinuationConflictError(
                 "Active continuation requires explicit recovery."
             )
-        from . import console_continuation_binding as binding
-
-        target = binding.continuation_restore_target_for_resolution(resolution)
+        target = self._provider_continuation_target_for_resolution(resolution)
         if target is None:
             return (), None
         owner_ids = {
@@ -28206,6 +28196,18 @@ class ConsoleChatController:
             target,
         )
 
+    def _provider_continuation_target_for_resolution(
+        self, resolution: Any
+    ) -> ContinuationRestoreTarget | None:
+        from .console_continuation_binding import continuation_restore_target_for_resolution
+
+        target = continuation_restore_target_for_resolution(resolution)
+        if target is not None and target.provider == "llama_cpp":
+            project = getattr(self.provider_gateway, "continuation_restore_target", None)
+            if callable(project):
+                return project(resolution)
+        return target
+
     def _provider_continuation_resume_history_for_resolution(
         self,
         session_id: str,
@@ -28216,9 +28218,7 @@ class ConsoleChatController:
         tuple[ProviderContinuationSidecar, ...], ContinuationRestoreTarget | None
     ]:
         """Select policy-retained completed history before an active owner."""
-        from . import console_continuation_binding as binding
-
-        target = binding.continuation_restore_target_for_resolution(resolution)
+        target = self._provider_continuation_target_for_resolution(resolution)
         if target is None:
             return (), None
         # TASK-19170: preserved-thinking retention follows the versioned kimi
@@ -28227,7 +28227,7 @@ class ConsoleChatController:
         keep_all = target.provider == "moonshot" and (
             moonshot_model_returns_reasoning_content(target.model)
         )
-        keep_tool_history = target.provider == "deepseek"
+        keep_tool_history = target.provider in {"deepseek", "llama_cpp"}
         if not keep_all and not keep_tool_history:
             return (), None
 

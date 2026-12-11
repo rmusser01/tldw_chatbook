@@ -17,6 +17,7 @@ async def read_local_reasoning_metadata(
     *,
     headers: Mapping[str, str] | None,
     model: str | None = None,
+    observe_identity=None,
 ) -> tuple[str | None, bool]:
     """Read template text and the server's two required tool capability flags.
 
@@ -41,6 +42,7 @@ async def read_local_reasoning_metadata(
             headers=headers,
             params={"model": model, "autoload": "false"} if model is not None else None,
             timeout=1.0,
+            **({"follow_redirects": False} if observe_identity is not None else {}),
         ) as response:
             response.raise_for_status()
             data = bytearray()
@@ -52,6 +54,8 @@ async def read_local_reasoning_metadata(
     metadata = payload if isinstance(payload, dict) else {}
     raw_template = metadata.get("chat_template")
     template = raw_template if isinstance(raw_template, str) else None
+    if observe_identity is not None:
+        observe_identity(metadata.get("build_info"), template, metadata.get("model_path"))
     caps = metadata.get("chat_template_caps", {})
     tools = (
         isinstance(caps, Mapping)

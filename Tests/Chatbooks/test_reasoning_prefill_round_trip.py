@@ -1,0 +1,46 @@
+"""Lossless Chatbook pin exchange excludes readable archive surfaces."""
+
+import json
+import shutil
+import zipfile
+
+from Tests.Chatbooks.test_chatbook_thinking_round_trip import (
+    _create_export,
+    _import,
+    _source_graph,
+)
+from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+
+def test_chatbook_pin_round_trip(tmp_path, chachanotes_template_db):
+    paths, cid, _ = _source_graph(tmp_path, chachanotes_template_db)
+    source = CharactersRAGDB(paths["ChaChaNotes"], "pin-source")
+    pin = {"version": 1, "text": "  CHATBOOK-PIN-CANARY\n", "enabled": False}
+    source.update_conversation(
+        cid,
+        {"metadata": json.dumps({"reasoning_prefill": pin})},
+        expected_version=source.get_conversation_by_id(cid)["version"],
+    )
+    source.close_connection()
+    archive, result = _create_export(tmp_path, paths, cid)
+    assert result[0], result[1]
+    with zipfile.ZipFile(archive) as handle:
+        assert "CHATBOOK-PIN-CANARY" not in handle.read("README.md").decode()
+        assert "CHATBOOK-PIN-CANARY" not in handle.read("manifest.json").decode()
+    target_path = tmp_path / "target.db"
+    shutil.copyfile(chachanotes_template_db, target_path)
+    success, message, status = _import(archive, target_path, tmp_path)
+    assert success, message
+    assert status.failed_items == 0
+    target = CharactersRAGDB(target_path, "pin-target")
+    try:
+        row = (
+            target.get_connection()
+            .execute(
+                "SELECT metadata FROM conversations WHERE title LIKE '%Thinking graph%'"
+            )
+            .fetchone()
+        )
+        assert json.loads(row["metadata"])["reasoning_prefill"] == pin
+    finally:
+        target.close_connection()

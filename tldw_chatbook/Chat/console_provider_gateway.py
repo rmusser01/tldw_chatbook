@@ -31,8 +31,6 @@ import httpx
 from loguru import logger
 from rich.markup import escape as escape_markup  # noqa: F401 -- live recovery-copy dependency
 
-from tldw_chatbook.Metrics.metrics_logger import log_counter
-
 from tldw_chatbook.Provider_Contract import (
     ChatAPIError,
     project_provider_error,
@@ -60,7 +58,6 @@ from tldw_chatbook.Chat.console_project_instructions import (
 )
 from tldw_chatbook.Chat.console_library_destination import resolve_console_destination
 from tldw_chatbook.Chat.console_provider_endpoints import (
-    CONFIG_READING_LOCAL_EXECUTION_KEYS,
     URL_BASED_PROVIDER_KEYS,
     adapter_api_base_url,
     console_own_table_endpoint,
@@ -127,11 +124,7 @@ from tldw_chatbook.Chat.console_trace_errors import (  # ADR-097 boot ratchet
 from tldw_chatbook.Chat.local_reasoning import (
     ReasoningReplayPolicy,
     effective_replay_policy,
-    reasoning_mode_setting,
-    reasoning_override_key,
-    resolve_reasoning_policy,
     supports_local_reasoning,
-    reasoning_template_kwargs,
 )
 from tldw_chatbook.Chat.console_thinking_history import (
     ProviderThinkingSidecar,
@@ -145,7 +138,6 @@ from tldw_chatbook.Chat.console_history_budget import (
     provider_continuation_owner_groups as provider_continuation_owner_groups,
 )
 from tldw_chatbook.Provider_Contract.provider_continuation import (
-    project_provider_continuation,
     ContinuationRestoreTarget,
     ProviderContinuationCheckpoint,
     validate_continuation_restore as validate_continuation_restore,
@@ -153,7 +145,6 @@ from tldw_chatbook.Provider_Contract.provider_continuation import (
 from tldw_chatbook.Chat.console_provider_support import (
     CUSTOM_OPENAI_EXECUTION_KEYS,
     ConsoleProviderIdentity,
-    build_local_thinking_payload_fields,
     resolve_console_provider_identity,
 )
 from tldw_chatbook.Chat.console_session_settings import (
@@ -175,6 +166,7 @@ from tldw_chatbook.Provider_Contract.thinking_blocks import (
     MAX_THINKING_PROVENANCE_CHARS,
     MAX_THINKING_TEXT_BYTES,
     THINKING_ENVELOPE_VERSION,
+    SUPPORTED_THINKING_ENVELOPE_VERSIONS,
     ThinkingHistoryPolicy,
 )
 from tldw_chatbook.Chat.provider_catalog import provider_display_name
@@ -205,6 +197,8 @@ from tldw_chatbook.Utils.sensitive_llm_logging import (
 )
 from tldw_chatbook.Utils.tls_trust import build_httpx_async_client
 if TYPE_CHECKING:
+    from .reasoning_prefill import PrefillCapability, PrefillSnapshot, PrefillTarget
+    from tldw_chatbook.Provider_Contract.provider_continuation import ContinuationOwnerGroup
     from tldw_chatbook.Chat.response_rules.resources import RuleHelperLease
     from tldw_chatbook.Chat.console_context_window import (
         ContextWindowCache,
@@ -216,6 +210,7 @@ if TYPE_CHECKING:
     from tldw_chatbook.LLM_Calls.hosted_provider_engine import (  # noqa: F401 - name is referenced by the _FinishPolicy string alias
         HostedPresetFinishPolicy,
     )
+    from tldw_chatbook.Chat.console_turn_context import ConsoleTurnConfigurationSnapshot
     from tldw_chatbook.Chat.console_voice_trace_gateway import (
         ProvisionalTraceAttempt,
         ProvisionalTraceEnvelope,
@@ -649,6 +644,7 @@ class ProviderThinkingDelta:
     model: str
     protocol: str
     source_format: str
+    prefill_replay_eligible: bool = True
 
     def __init__(
         self,
@@ -657,6 +653,7 @@ class ProviderThinkingDelta:
         model: str,
         protocol: str,
         source_format: str,
+        prefill_replay_eligible: bool = True,
     ) -> None:
         # Initialize only content-free state before validation so a rejected
         # identity cannot survive through constructor traceback locals.
@@ -665,16 +662,19 @@ class ProviderThinkingDelta:
         object.__setattr__(self, "model", "")
         object.__setattr__(self, "protocol", "")
         object.__setattr__(self, "source_format", "")
+        object.__setattr__(self, "prefill_replay_eligible", False)
         valid = (
-            _is_valid_provider_thinking_text(text)
+            type(prefill_replay_eligible) is bool
+            and _is_valid_provider_thinking_text(text)
             and _is_valid_provider_thinking_identity(provider)
             and _is_valid_provider_thinking_identity(model)
             and _is_valid_provider_thinking_identity(protocol)
             and _is_valid_provider_thinking_identity(source_format)
         )
         if not valid:
-            del text, provider, model, protocol, source_format
+            del text, provider, model, protocol, source_format, prefill_replay_eligible
             raise ValueError("Invalid provider thinking event.")
+        object.__setattr__(self, "prefill_replay_eligible", prefill_replay_eligible)
         object.__setattr__(self, "text", text)
         object.__setattr__(self, "provider", provider)
         object.__setattr__(self, "model", model)
@@ -1182,6 +1182,9 @@ class ConsoleProviderCallSignals:
     # TASK-41636: the provider's whole reply arrived (the generic stream read
     # its terminal item), so a later stop cannot make its usage unknown.
     reply_received: bool = field(default=False, init=False, repr=False)
+    provider_dispatch_callback: Callable[[], None] | None = field(
+        default=None, repr=False, kw_only=True
+    )
 
     @property
     def synthetic_fallback_emitted(self) -> bool:
@@ -2085,7 +2088,7 @@ class ConsoleProviderResolution:
             self.thinking_round_trip_version is None
             if self.thinking_stream_disposition == "ignored"
             else type(self.thinking_round_trip_version) is int
-            and self.thinking_round_trip_version == THINKING_ENVELOPE_VERSION
+            and self.thinking_round_trip_version in SUPPORTED_THINKING_ENVELOPE_VERSIONS
         )
         if not valid_disposition or not valid_version:
             raise ValueError("Invalid provider thinking capability.")
@@ -2654,9 +2657,16 @@ _local_reasoning_sink: ContextVar[Callable[[Mapping[str, Any]], bool] | None] = 
 
 
 def _structured_local_thinking(
-    item: Mapping[str, Any], *, provider: str, model: str, protocol: str
+    item: Mapping[str, Any],
+    *,
+    provider: str,
+    model: str,
+    protocol: str,
+    native_deepseek: bool = False,
 ) -> ProviderThinkingDelta | None:
-    if not supports_local_reasoning(provider, model) or "kimi" in model.lower():
+    if not (native_deepseek and provider == "deepseek") and (
+        not supports_local_reasoning(provider, model) or "kimi" in model.lower()
+    ):
         return None
     choices = item.get("choices")
     if (
@@ -2797,7 +2807,7 @@ class _ToolCallAccumulator:
     def __init__(self) -> None:
         self._by_index: dict[int, dict] = {}
 
-    def feed_payload(self, payload: Any) -> None:
+    def feed_payload(self, payload: Any, *, native: bool = False) -> None:
         if not isinstance(payload, Mapping):
             return
         choices = payload.get("choices")
@@ -2806,6 +2816,17 @@ class _ToolCallAccumulator:
         first = choices[0]
         if not isinstance(first, Mapping):
             return
+        if native:
+            for key in ("message", "delta"):
+                row = first.get(key)
+                calls = row.get("tool_calls") if isinstance(row, Mapping) else None
+                if calls is not None and (
+                    not isinstance(calls, list)
+                    or any(not isinstance(call, Mapping) for call in calls)
+                ):
+                    raise ChatProviderError(
+                        "Native local tool response is invalid.", provider="llama_cpp"
+                    )
         message = first.get("message")
         if isinstance(message, Mapping):
             for i, raw in enumerate(message.get("tool_calls") or []):
@@ -2851,6 +2872,31 @@ class _ToolCallAccumulator:
         for key in _PRESERVED_FRAGMENT_EXTRAS:
             if key in fragment and fragment[key] is not None:
                 entry[key] = fragment[key]
+
+    def validated_native_calls(self) -> tuple[dict, ...]:
+        """Refuse incomplete native output instead of treating it as empty."""
+        calls = self.calls()
+        valid = len(calls) == len(self._by_index)
+        ids = set()
+        for call in calls:
+            valid = (
+                valid
+                and bool(call["id"])
+                and call["id"] not in ids
+                and call["type"] == "function"
+            )
+            ids.add(call["id"])
+            try:
+                arguments = json.loads(call["function"]["arguments"])
+            except (ValueError, TypeError):
+                valid = False
+            else:
+                valid = valid and isinstance(arguments, dict)
+        if not valid:
+            raise ChatProviderError(
+                "Native local tool response is invalid.", provider="llama_cpp"
+            )
+        return calls
 
     def calls(self) -> tuple[dict, ...]:
         # Numeric index order, not first-seen order: the provider's index
@@ -2954,6 +3000,7 @@ def _tee_tool_calls(response: Any, accumulator: _ToolCallAccumulator) -> Any:
 
 def build_llamacpp_chat_payload(
     *,
+    native_prefill_request: PreparedProviderRequest | None = None,
     model: str,
     messages: list[Mapping[str, Any]],
     stream: bool,
@@ -2969,92 +3016,26 @@ def build_llamacpp_chat_payload(
     thinking_budget_tokens: int | None = None,
     reasoning_replay: ReasoningReplayPolicy | None = None,
 ) -> dict[str, Any]:
-    """Build the OpenAI-compatible llama.cpp chat completion payload.
+    """Build the OpenAI-compatible llama.cpp chat completion payload."""
+    from . import console_gateway_payloads
 
-    Args:
-        model: Model identifier to send to llama.cpp.
-        messages: OpenAI-compatible chat messages.
-        stream: Whether llama.cpp should stream chunks.
-        temperature: Optional sampling temperature.
-        top_p: Optional nucleus sampling value.
-        min_p: Optional min-p sampling value.
-        top_k: Optional top-k sampling value.
-        max_tokens: Optional response token limit.
-        seed: Optional deterministic generation seed.
-        presence_penalty: Optional presence penalty value.
-        frequency_penalty: Optional frequency penalty value.
-        reasoning_effort: Optional thinking level forwarded as llama.cpp
-            ``chat_template_kwargs.reasoning_effort`` (``none`` additionally
-            sets ``enable_thinking`` false).
-        thinking_budget_tokens: Optional thinking token budget sent as the
-            top-level ``reasoning_budget_tokens`` field.
-
-    Returns:
-        Request payload for the llama.cpp chat completions endpoint.
-
-    A trailing ``assistant`` message in ``messages`` is a response prefill:
-    the Console's response-prefill send path (a one-shot ``/prefill`` or a
-    pinned prefill applied to submit/retry/regenerate) appends the pending
-    prefill text as the last message so llama.cpp continues generating from
-    it. This is distinct from "continue from here", which never sends a
-    trailing-assistant message -- it instead appends a synthetic user
-    instruction asking the model to continue its prior reply. llama.cpp
-    rejects prefilled requests when the chat template's thinking mode is
-    enabled (``Assistant response prefill is incompatible with
-    enable_thinking``), and forcing the response's opening text is
-    incoherent with a thinking-first template regardless. Prefilled
-    requests therefore disable thinking mode via ``chat_template_kwargs``,
-    which templates that lack the kwarg -- and older servers that drop
-    unknown fields -- simply ignore. When both a prefill and explicit
-    thinking controls are present the precedence is
-    ``prefill > none > effort``: the prefill's ``enable_thinking: False``
-    always wins over the requested effort level, and an effort of ``none``
-    itself disables thinking.
-    """
-    payload: dict[str, Any] = {
-        "model": model,
-        "messages": [
-            {
-                key: value
-                for key, value in message.items()
-                if key != EPHEMERAL_ORIGIN_KEY
-            }
-            for message in messages
-        ],
-        "stream": stream,
-    }
-    if temperature is not None:
-        payload["temperature"] = temperature
-    if top_p is not None:
-        payload["top_p"] = top_p
-    if min_p is not None:
-        payload["min_p"] = min_p
-    if top_k is not None:
-        payload["top_k"] = top_k
-    if max_tokens is not None:
-        payload["max_tokens"] = max_tokens
-    if seed is not None:
-        payload["seed"] = seed
-    if presence_penalty is not None:
-        payload["presence_penalty"] = presence_penalty
-    if frequency_penalty is not None:
-        payload["frequency_penalty"] = frequency_penalty
-    payload.update(
-        build_local_thinking_payload_fields(
-            "llama_cpp", reasoning_effort, thinking_budget_tokens
-        )
+    return console_gateway_payloads.build_llamacpp_chat_payload(
+        native_prefill_request=native_prefill_request,
+        model=model,
+        messages=messages,
+        stream=stream,
+        temperature=temperature,
+        top_p=top_p,
+        min_p=min_p,
+        top_k=top_k,
+        max_tokens=max_tokens,
+        seed=seed,
+        presence_penalty=presence_penalty,
+        frequency_penalty=frequency_penalty,
+        reasoning_effort=reasoning_effort,
+        thinking_budget_tokens=thinking_budget_tokens,
+        reasoning_replay=reasoning_replay,
     )
-    if messages and messages[-1].get("role") == "assistant":
-        template_kwargs = dict(payload.get("chat_template_kwargs") or {})
-        template_kwargs["enable_thinking"] = False
-        payload["chat_template_kwargs"] = template_kwargs
-    template_options = reasoning_template_kwargs("llama_cpp", reasoning_replay)
-    if template_options:
-        payload["chat_template_kwargs"] = {
-            **payload.get("chat_template_kwargs", {}),
-            **template_options,
-        }
-    return payload
 
 
 def _adapter_api_base_url(resolution: ConsoleProviderResolution) -> str | None:
@@ -3183,6 +3164,7 @@ class ConsoleProviderGateway:
         # refresh instead of racing an older probe against a newer one
         # (Qodo round).
         self._context_window_refreshes: set[asyncio.Task[None]] = set()
+        self._reasoning_metadata_lock = threading.Lock()
         self._reasoning_metadata_refreshes: dict[str, asyncio.Task[None]] = {}
         self._context_window_target_memo: dict[
             tuple[str, str, str], tuple[float, "ContextWindowTarget"]
@@ -3195,6 +3177,10 @@ class ConsoleProviderGateway:
         self._normalized_writes_enabled = normalized_writes_enabled or (lambda: True)
         self._trace_compatibility_metrics = trace_compatibility_metrics
         self._adapter_admission_issuer = object()
+        # Separate expiry is intentional: historical replay retains stale facts,
+        # but fresh native admission never inherits them or user overrides.
+        # Tuple holds expiry, server build, template hash, model-path identity hash.
+        self._native_metadata_cache: dict[str, tuple[float, str, str, str]] = {}
         self._reasoning_metadata_cache: dict[str, tuple[float, str | None, bool]] = {}
         self.reasoning_policies: dict[str, ReasoningReplayPolicy] = {}
         self._provisional_trace_registry = provisional_trace_registry
@@ -3429,6 +3415,11 @@ class ConsoleProviderGateway:
 
     def _note_provider_dispatch(self, signals: object) -> None:
         """Count one admitted provider call of a bound run (TASK-33621.6)."""
+        with contextlib.suppress(Exception):
+            if isinstance(signals, ConsoleProviderCallSignals) and (
+                callback := signals.provider_dispatch_callback
+            ) is not None:
+                callback()
         with contextlib.suppress(Exception):
             run = getattr(signals, "_aggregate", signals)
             if (callback := getattr(run, "provider_dispatch_callback", None)) is not None:
@@ -3823,14 +3814,116 @@ class ConsoleProviderGateway:
     def expand_provider_continuation(
         checkpoint: ProviderContinuationCheckpoint,
     ) -> list[dict[str, Any]]:
-        """Project validated recovery state after the host's explicit Resume gate."""
-        return project_provider_continuation(checkpoint)
+        """Project validated recovery state after the explicit Resume gate."""
+        from . import console_gateway_reasoning
+
+        return console_gateway_reasoning.expand_provider_continuation(checkpoint)
+
+    @staticmethod
+    def resolve_reasoning_prefill(target: PrefillTarget) -> PrefillCapability:
+        """Query exact qualification without probing or changing configuration."""
+        from tldw_chatbook.LLM_Calls.reasoning_prefill import resolve_native_prefill
+
+        return resolve_native_prefill(target)
+
+    def reasoning_prefill_target(
+        self,
+        configuration: ConsoleTurnConfigurationSnapshot,
+        *,
+        resolution: ConsoleProviderResolution | None = None,
+    ) -> PrefillTarget:
+        """Project exact qualification facts for the selected destination."""
+        from . import console_gateway_reasoning
+
+        return console_gateway_reasoning.reasoning_prefill_target(
+            self, configuration, resolution=resolution
+        )
+
+    def _local_prefill_target(
+        self,
+        resolution: ConsoleProviderResolution,
+        *,
+        tools_enabled: bool = False,
+        response_prefill: bool = False,
+    ) -> PrefillTarget:
+        from . import console_gateway_reasoning
+
+        return console_gateway_reasoning.local_prefill_target(
+            self,
+            resolution,
+            tools_enabled=tools_enabled,
+            response_prefill=response_prefill,
+        )
+
+    async def refresh_native_continuation_identity(
+        self, resolution: ConsoleProviderResolution
+    ) -> None:
+        """Renew expired metadata for the frozen destination."""
+        from . import console_gateway_reasoning
+
+        await console_gateway_reasoning.refresh_native_continuation_identity(self, resolution)
+
+    def continuation_restore_target(
+        self, resolution: ConsoleProviderResolution
+    ) -> ContinuationRestoreTarget:
+        """Resolve the current provider continuation identity."""
+        from . import console_gateway_reasoning
+
+        return console_gateway_reasoning.continuation_restore_target(self, resolution)
+
+    def _validate_local_native_owner(
+        self,
+        owner: PreparedProviderRequest | None,
+        *,
+        provider: str,
+        base_url: str,
+        model: str,
+        protocol: str,
+        reasoning_effort: str | None,
+    ) -> None:
+        from . import console_gateway_reasoning
+
+        console_gateway_reasoning.validate_local_native_owner(
+            self,
+            owner,
+            provider=provider,
+            base_url=base_url,
+            model=model,
+            protocol=protocol,
+            reasoning_effort=reasoning_effort,
+        )
+
+    @staticmethod
+    def _validate_local_continuations(
+        groups: Sequence[ContinuationOwnerGroup], current: PrefillTarget, base_url: str
+    ) -> None:
+        from . import console_gateway_reasoning
+
+        console_gateway_reasoning.validate_local_continuations(groups, current, base_url)
+
+    def _native_prefill_target(
+        self,
+        resolution: ConsoleProviderResolution,
+        *,
+        tools_enabled: bool = False,
+        response_prefill: bool = False,
+    ) -> PrefillTarget:
+        from . import console_gateway_reasoning
+
+        return console_gateway_reasoning.native_prefill_target(
+            self,
+            resolution,
+            tools_enabled=tools_enabled,
+            response_prefill=response_prefill,
+        )
 
     def prepare_chat_request(
         self,
         resolution: ConsoleProviderResolution,
         messages: list[Mapping[str, Any]] | PreparedConsoleRequest,
         *,
+        reasoning_prefill: PrefillSnapshot | None = None,
+        response_prefill: str | None = None,
         tools: list[Mapping[str, Any]] | None = None,
         context_window_override_tokens: int | None = None,
         apply_safety_window: bool = True,
@@ -3853,6 +3946,8 @@ class ConsoleProviderGateway:
             self,
             resolution,
             messages,
+            reasoning_prefill=reasoning_prefill,
+            response_prefill=response_prefill,
             tools=tools,
             context_window_override_tokens=context_window_override_tokens,
             apply_safety_window=apply_safety_window,
@@ -4257,123 +4352,35 @@ class ConsoleProviderGateway:
     async def _resolve_reasoning_history(
         self, resolution: ConsoleProviderResolution, app_config: Mapping[str, object]
     ) -> ConsoleProviderResolution:
-        """Read bounded optional template metadata; failure never blocks chat."""
-        if not supports_local_reasoning(resolution.provider, resolution.model or ""):
-            return resolution
-        console = app_config.get("console", {})
-        console = console if isinstance(console, Mapping) else {}
-        mode = reasoning_mode_setting(
-            console,
-            provider=resolution.provider,
-            endpoint=resolution.base_url,
-            model=resolution.model or "",
-        )
-        key = reasoning_override_key(
-            resolution.provider, resolution.base_url, resolution.model or ""
-        )
-        cached = self._reasoning_metadata_cache.get(key)
-        now = monotonic()
-        template, native_tools = cached[1:] if cached else (None, False)
-        if resolution.ready and (cached is None or now >= cached[0]):
-            # task-33081: template metadata is best-effort input to the
-            # reasoning policy -- a slow /props or /tokenizer_info must never
-            # block the send. Serve the last known facts (defaults on a cold
-            # cache, exactly what a failed fetch already produced) and
-            # refresh in the background; the next send picks up the facts.
-            self._schedule_reasoning_metadata_refresh(resolution, key)
-        overrides = console.get("reasoning_native_tool_overrides", {})
-        if isinstance(overrides, Mapping) and overrides.get(key) is True:
-            native_tools = True
-        policy = resolve_reasoning_policy(
-            mode, template=template, native_tools=native_tools
-        )
-        self.reasoning_policies[key] = policy
-        while len(self.reasoning_policies) > REASONING_METADATA_CACHE_SIZE:
-            self.reasoning_policies.pop(next(iter(self.reasoning_policies)))
-        return replace(
-            resolution,
-            reasoning_replay=policy,
-            local_structured_thinking="kimi" not in (resolution.model or "").lower(),
-            **(
-                {
-                    "thinking_stream_disposition": "displayable",
-                    "thinking_round_trip_version": THINKING_ENVELOPE_VERSION,
-                }
-                if policy.verified
-                and resolution.reasoning_effort != "none"
-                and "kimi" not in (resolution.model or "").lower()
-                else {}
-            ),
-        )
+        from . import console_gateway_reasoning
+
+        return await console_gateway_reasoning.resolve_reasoning_history(self, resolution, app_config)
 
     def _schedule_reasoning_metadata_refresh(
         self, resolution: ConsoleProviderResolution, key: str
-    ) -> None:
-        """Refresh /props or /tokenizer_info template facts off the send path."""
-        in_flight = self._reasoning_metadata_refreshes.get(key)
-        if in_flight is not None and not in_flight.done():
-            # An unfinished refresh for this exact target already holds the
-            # facts; a second concurrent probe could only finish out of
-            # order and clobber the newer result (Qodo round).
-            return
-        try:
-            task = asyncio.create_task(
-                self._refresh_reasoning_metadata(resolution, key)
-            )
-        except RuntimeError:  # no running loop -- the next call reschedules
-            return
-        self._reasoning_metadata_refreshes[key] = task
+    ) -> asyncio.Task[None]:
+        """Share one bounded metadata read per exact target across sends."""
+        with self._reasoning_metadata_lock:
+            in_flight = self._reasoning_metadata_refreshes.get(key)
+            if in_flight is not None and not in_flight.done():
+                return in_flight
+            task = asyncio.create_task(self._refresh_reasoning_metadata(resolution, key))
+            self._reasoning_metadata_refreshes[key] = task
 
-        def _release(finished: asyncio.Task[None]) -> None:
-            if self._reasoning_metadata_refreshes.get(key) is finished:
-                self._reasoning_metadata_refreshes.pop(key, None)
+        def release(finished: asyncio.Task[None]) -> None:
+            with self._reasoning_metadata_lock:
+                if self._reasoning_metadata_refreshes.get(key) is finished:
+                    self._reasoning_metadata_refreshes.pop(key, None)
 
-        task.add_done_callback(_release)
+        task.add_done_callback(release)
+        return task
 
     async def _refresh_reasoning_metadata(
         self, resolution: ConsoleProviderResolution, key: str
     ) -> None:
-        from .local_reasoning import _LOCAL_FAMILIES
-        from .local_reasoning_metadata import read_local_reasoning_metadata
+        from . import console_gateway_reasoning
 
-        family = _LOCAL_FAMILIES.get(resolution.provider.lower())
-        # Ollama exposes Go templates; until reviewed, use its server default.
-        route = {
-            "llama_cpp": "/props",
-            "vllm": "/tokenizer_info",
-            "strata": "/props",
-            "polystrata": "/props",
-        }.get(family)
-        if not route:
-            return
-        base = resolution.base_url.rstrip("/").removesuffix("/chat/completions")
-        base = base.removesuffix("/v1")
-        cached = self._reasoning_metadata_cache.get(key)
-        template, native_tools = cached[1:] if cached else (None, False)
-        try:
-            template, tools_supported = await read_local_reasoning_metadata(
-                self._active_http_client(),
-                base + route,
-                headers=self._authorization_headers(resolution.api_key),
-                model=resolution.model if family in {"strata", "polystrata"} else None,
-            )
-            native_tools = (
-                family in {"llama_cpp", "strata", "polystrata"} and tools_supported
-            )
-            ttl = REASONING_METADATA_TTL_SECONDS
-        except Exception:  # noqa: BLE001 -- background metadata must never raise
-            # Back off missing routes and keep the last successful facts.
-            # Preferences are reapplied per send, never cached with metadata.
-            ttl = REASONING_METADATA_RETRY_SECONDS
-        self._reasoning_metadata_cache[key] = (
-            monotonic() + ttl,
-            template,
-            native_tools,
-        )
-        while len(self._reasoning_metadata_cache) > REASONING_METADATA_CACHE_SIZE:
-            self._reasoning_metadata_cache.pop(
-                next(iter(self._reasoning_metadata_cache))
-            )
+        await console_gateway_reasoning.refresh_reasoning_metadata(self, resolution, key)
 
     async def resolve_for_send(
         self, selection: ConsoleProviderSelection, *,
@@ -4621,6 +4628,7 @@ class ConsoleProviderGateway:
                     provider=identity.execution_key,
                     readiness_key=identity.readiness_key,
                     execution_key=identity.execution_key,
+                    continuation_protocol="chat_completions",
                     selected_provider=(
                         selection.provider
                         if split_custom_endpoint_id(selection.provider)
@@ -4886,7 +4894,7 @@ class ConsoleProviderGateway:
         # check was skipped and checkpoints never round-tripped.
         continuation_protocol = (
             "chat_completions"
-            if identity.execution_key in {"moonshot", "zai"}
+            if identity.execution_key in {"moonshot", "zai", "llama_cpp"}
             else api_mode
             if identity.execution_key == "deepseek"
             else engine_record.continuation_protocol
@@ -5010,6 +5018,8 @@ class ConsoleProviderGateway:
     async def stream_llamacpp_chat(
         self,
         *,
+        reasoning_prefill: PrefillSnapshot | None = None,
+        native_prefill_request: PreparedProviderRequest | None = None,
         base_url: str,
         model: str,
         reasoning_replay: ReasoningReplayPolicy | None = None,
@@ -5072,6 +5082,21 @@ class ConsoleProviderGateway:
         Yields:
             Assistant-visible content chunks.
         """
+        from .reasoning_prefill import PrefillUnsupportedError
+
+        if reasoning_prefill is not None:
+            raise PrefillUnsupportedError(
+                "Native reasoning prefill transport is not qualified."
+            )
+
+        self._validate_local_native_owner(
+            native_prefill_request,
+            provider=provider,
+            base_url=base_url,
+            model=model,
+            protocol=protocol,
+            reasoning_effort=reasoning_effort,
+        )
         normalized_base_url = normalize_llamacpp_base_url(base_url)
         if endpoint_refusal("llama_cpp", normalized_base_url):
             raise ValueError("invalid llama.cpp base URL")
@@ -5091,6 +5116,7 @@ class ConsoleProviderGateway:
                 call_signals or ConsoleProviderStreamSignals().new_usage_call()
             )
         payload = build_llamacpp_chat_payload(
+            native_prefill_request=native_prefill_request,
             reasoning_replay=reasoning_replay,
             model=model,
             messages=messages,
@@ -5111,15 +5137,24 @@ class ConsoleProviderGateway:
             if thinking_stream_disposition == "displayable"
             else None
         )
+        tool_accumulator = _ToolCallAccumulator() if payload.get("tools") else None
         emitted_content = False
         received_content = False
-        stream_error: httpx.HTTPError | None = None
+        stream_error: Exception | None = None
         client = self._active_http_client()
         request_url = f"{normalized_base_url.rstrip('/')}/v1/chat/completions"
         headers = self._authorization_headers(api_key)
         if before_adapter is None:
             raise TraceCallPersistenceError()
         admission = await before_adapter()
+        self._validate_local_native_owner(
+            native_prefill_request,
+            provider=provider,
+            base_url=base_url,
+            model=model,
+            protocol=protocol,
+            reasoning_effort=reasoning_effort,
+        )
         try:
             with _automatic_generation(prepared, call_signals):
                 _check_automatic_dispatch()
@@ -5131,6 +5166,11 @@ class ConsoleProviderGateway:
                     json=payload,
                     headers=headers,
                     _console_trace_signals=_trace_signals,
+                    **(
+                        {"follow_redirects": False}
+                        if native_prefill_request is not None
+                        else {}
+                    ),
                 )
                 async with stream_context as response:
                     if getattr(response, "is_error", False) is True:
@@ -5144,6 +5184,29 @@ class ConsoleProviderGateway:
                         raise
                     self._note_provider_outcome(_trace_signals, None)
                     async for line in response.aiter_lines():
+                        decoded = _decode_stream_item(line)
+                        if (
+                            native_prefill_request is not None
+                            and isinstance(decoded, Mapping)
+                            and decoded.get("error") is not None
+                        ):
+                            raise ChatProviderError(
+                                "Native local provider request failed.",
+                                provider=provider,
+                            )
+                        if (
+                            native_prefill_request is not None
+                            and line.startswith("data:")
+                            and line[5:].strip() not in {"", "[DONE]"}
+                            and not isinstance(decoded, Mapping)
+                        ):
+                            raise ChatProviderError(
+                                "Native local response is invalid.", provider=provider
+                            )
+                        if tool_accumulator is not None:
+                            tool_accumulator.feed_payload(
+                                decoded, native=native_prefill_request is not None
+                            )
                         _check_automatic_dispatch()
                         if line.startswith("data:"):
                             # Parse independent of call_signals: the console
@@ -5198,11 +5261,16 @@ class ConsoleProviderGateway:
                                 emitted_content = True
                                 yield split.content
         except httpx.HTTPError as exc:
-            if emitted_content:
-                raise
-            if isinstance(exc, httpx.HTTPStatusError):
-                _raise_if_context_overflow(exc, provider=provider, api_key=api_key)
-            stream_error = exc
+            if native_prefill_request is not None:
+                stream_error = ChatProviderError(
+                    "Native local provider request failed.", provider=provider
+                )
+            else:
+                if emitted_content:
+                    raise
+                if isinstance(exc, httpx.HTTPStatusError):
+                    _raise_if_context_overflow(exc, provider=provider, api_key=api_key)
+                stream_error = exc
         finally:
             if call_signals is not None:
                 call_signals.close_usage_call()
@@ -5221,6 +5289,23 @@ class ConsoleProviderGateway:
                 yield terminal.content
             if terminal.status == "failed":
                 raise ProviderThinkingCaptureError("Provider thinking capture failed.")
+        # No response bytes does not establish no delivery. A seeded request
+        # with a failed transport must not automatically inject the seed again.
+        if native_prefill_request is not None and stream_error is not None:
+            raise stream_error
+        if (
+            stream_error is None
+            and tool_accumulator is not None
+            and native_prefill_request is not None
+        ):
+            tool_accumulator.validated_native_calls()
+        if (
+            stream_error is None
+            and tool_accumulator is not None
+            and tool_accumulator.calls()
+        ):
+            yield ProviderToolCalls(tool_accumulator.calls())
+            return
         if emitted_content:
             return
         if received_content:
@@ -5239,6 +5324,7 @@ class ConsoleProviderGateway:
         if on_fallback_transition is not None:
             await on_fallback_transition(stream_error is not None)
         fallback_payload = build_llamacpp_chat_payload(
+            native_prefill_request=native_prefill_request,
             reasoning_replay=reasoning_replay,
             model=model,
             messages=messages,
@@ -5263,6 +5349,7 @@ class ConsoleProviderGateway:
             fallback_endpoint, fallback_payload
         )
         fallback_result = await self.complete_llamacpp_chat(
+            native_prefill_request=native_prefill_request,
             local_structured_thinking=local_structured_thinking,
             reasoning_replay=reasoning_replay,
             base_url=normalized_base_url,
@@ -5333,6 +5420,8 @@ class ConsoleProviderGateway:
     async def complete_llamacpp_chat(
         self,
         *,
+        reasoning_prefill: PrefillSnapshot | None = None,
+        native_prefill_request: PreparedProviderRequest | None = None,
         base_url: str,
         model: str,
         reasoning_replay: ReasoningReplayPolicy | None = None,
@@ -5394,6 +5483,21 @@ class ConsoleProviderGateway:
         Returns:
             Assistant-visible completion text.
         """
+        from .reasoning_prefill import PrefillUnsupportedError
+
+        if reasoning_prefill is not None:
+            raise PrefillUnsupportedError(
+                "Native reasoning prefill transport is not qualified."
+            )
+
+        self._validate_local_native_owner(
+            native_prefill_request,
+            provider=provider,
+            base_url=base_url,
+            model=model,
+            protocol=protocol,
+            reasoning_effort=reasoning_effort,
+        )
         normalized_base_url = normalize_llamacpp_base_url(base_url)
         if endpoint_refusal("llama_cpp", normalized_base_url):
             raise ValueError("invalid llama.cpp base URL")
@@ -5414,6 +5518,7 @@ class ConsoleProviderGateway:
             )
         request_url = f"{normalized_base_url.rstrip('/')}/v1/chat/completions"
         payload = build_llamacpp_chat_payload(
+            native_prefill_request=native_prefill_request,
             reasoning_replay=reasoning_replay,
             model=model,
             messages=messages,
@@ -5442,6 +5547,14 @@ class ConsoleProviderGateway:
                     admission = await before_adapter()
                 if admission is None:
                     raise TraceCallPersistenceError()
+                self._validate_local_native_owner(
+                    native_prefill_request,
+                    provider=provider,
+                    base_url=base_url,
+                    model=model,
+                    protocol=protocol,
+                    reasoning_effort=reasoning_effort,
+                )
                 request_call = (
                     self._post_without_high_level_http_log if sensitive_request else client.post
                 )
@@ -5450,6 +5563,8 @@ class ConsoleProviderGateway:
                     if sensitive_request
                     else {"json": payload, "headers": headers}
                 )
+                if native_prefill_request is not None and not sensitive_request:
+                    request_kwargs["follow_redirects"] = False
                 if request_timeout is not None:
                     request_kwargs["timeout"] = request_timeout
                 if sensitive_request:
@@ -5477,6 +5592,16 @@ class ConsoleProviderGateway:
                     )
                     raise
                 self._note_provider_outcome(_trace_signals, None)
+                response.raise_for_status()
+                if native_prefill_request is not None:
+                    decoded = response.json()
+                    if (
+                        isinstance(decoded, Mapping)
+                        and decoded.get("error") is not None
+                    ):
+                        raise ChatProviderError(
+                            "Native local provider request failed.", provider=provider
+                        )
                 if call_signals is not None:
                     payload_response = response.json()
                     if isinstance(payload_response, Mapping):
@@ -5511,14 +5636,34 @@ class ConsoleProviderGateway:
                     if thinking_stream_disposition == "displayable"
                     else _LocalCompletionResult(items=(content,) if content else ())
                 )
+                if payload.get("tools"):
+                    accumulator = _ToolCallAccumulator()
+                    accumulator.feed_payload(
+                        response.json(), native=native_prefill_request is not None
+                    )
+                    if native_prefill_request is not None:
+                        accumulator.validated_native_calls()
+                    if accumulator.calls():
+                        result = _LocalCompletionResult(
+                            items=(
+                                *result.items,
+                                ProviderToolCalls(accumulator.calls()),
+                            )
+                        )
                 if include_thinking_events:
                     return result
                 if result.capture_failed:
                     return ""
                 return "".join(item for item in result.items if isinstance(item, str))
+        except (httpx.HTTPError, json.JSONDecodeError):
+            if native_prefill_request is None:
+                raise
         finally:
             if call_signals is not None:
                 call_signals.close_usage_call()
+        raise ChatProviderError(
+            "Native local provider request failed.", provider=provider
+        )
 
     @staticmethod
     @_provider_recovery.unqualified
@@ -5953,53 +6098,9 @@ class ConsoleProviderGateway:
         request: AuxiliaryCompletionRequest,
         resolution: ConsoleProviderResolution,
     ) -> dict[str, Any]:
-        """Build the isolated, tool-free kwargs for one auxiliary adapter."""
+        from . import console_gateway_payloads
 
-        payload = cast(list[dict[str, Any]], _thaw_auxiliary_value(request.messages))
-        system_parts: list[str] = []
-        while payload and payload[0].get("role") == "system":
-            content = cast(str, payload.pop(0).get("content"))
-            if content:
-                system_parts.append(content)
-        kwargs: dict[str, Any] = {
-            "api_endpoint": resolution.execution_key,
-            "api_base_url": _adapter_api_base_url(resolution),
-            "system_message": "\n\n".join(system_parts) or None,
-            "messages_payload": payload,
-            "api_key": resolution.api_key,
-            "model": resolution.model,
-            "streaming": False,
-            "temp": resolution.temperature,
-            "topp": resolution.top_p,
-            "maxp": resolution.top_p,
-            "topk": resolution.top_k,
-            "minp": resolution.min_p,
-            "max_tokens": request.max_output_tokens,
-            "seed": resolution.seed,
-            "presence_penalty": resolution.presence_penalty,
-            "frequency_penalty": resolution.frequency_penalty,
-            "reasoning_effort": resolution.reasoning_effort,
-            "reasoning_summary": resolution.reasoning_summary,
-            "verbosity": resolution.verbosity,
-            "thinking_effort": resolution.thinking_effort,
-            "thinking_budget_tokens": resolution.thinking_budget_tokens,
-            "response_format": (
-                _thaw_auxiliary_value(request.response_format)
-                if request.response_format is not None
-                else None
-            ),
-            "request_timeout": resolution.request_timeout,
-            "request_retries": resolution.request_retries,
-            "request_retry_delay": resolution.request_retry_delay,
-        }
-        if resolution.execution_key in {"qwencloud", "deepseek"}:
-            kwargs["api_mode"] = resolution.api_mode
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-        elif resolution.execution_key in (
-            _CUSTOM_CREDENTIAL_DECISION_PROVIDERS | {"strata", "polystrata"}
-        ):
-            kwargs["api_key_resolved"] = True
-        return {key: value for key, value in kwargs.items() if value is not None}
+        return console_gateway_payloads.auxiliary_chat_api_kwargs(request, resolution)
 
     async def stream_chat(
         self,
@@ -6010,6 +6111,8 @@ class ConsoleProviderGateway:
         tools: Sequence[Mapping[str, Any]] | None = None,
         signals: _ProviderStreamSignals | None = None,
         *,
+        reasoning_prefill: PrefillSnapshot | None = None,
+        response_prefill: str | None = None,
         route: ConsoleRequestRoute | None = None,
         route_actor_id: str | None = None,
         route_chain_id: str | None = None,
@@ -6039,6 +6142,9 @@ class ConsoleProviderGateway:
             passed and the provider returned native tool-calls -- a final
             ``ProviderToolCalls``.
         """
+
+        from .reasoning_prefill import PrefillUnsupportedError
+
         from tldw_chatbook.Chat.console_voice_trace_gateway import (
             ProvisionalTraceAttempt,
         )
@@ -6132,12 +6238,39 @@ class ConsoleProviderGateway:
                     resolution,
                     messages,
                     tools=tools,
+                    reasoning_prefill=reasoning_prefill,
+                    response_prefill=response_prefill,
                     route=route,
                     route_actor_id=route_actor_id,
                     route_chain_id=route_chain_id,
                     capture_mode=capture_mode,
                 )
             )
+            if (
+                reasoning_prefill is not None
+                and prepared.reasoning_prefill != reasoning_prefill
+            ):
+                raise PrefillUnsupportedError(
+                    "Native prefill does not match the prepared request."
+                )
+            from .console_gateway_reasoning import NativePrefillCallOutput
+
+            native_output = NativePrefillCallOutput(prepared, resolution)
+            local_protected_owner = (
+                prepared
+                if (
+                    prepared.reasoning_prefill is not None
+                    or any(
+                        group.checkpoint.schema_version == 4
+                        for group in prepared.continuation_groups
+                    )
+                )
+                else None
+            )
+            if native_output.enabled:
+                resolution = replace(resolution, local_structured_thinking=True)
+            if prepared.reasoning_prefill is not None:
+                self._chat_api_kwargs_from_prepared(resolution, prepared)
             if automatic is not None:
                 prepared = _cap_automatic_prepared(prepared, resolution.max_tokens)
             if isinstance(messages, PreparedProviderRequest) and tools is not None:
@@ -6272,7 +6405,7 @@ class ConsoleProviderGateway:
 
             if (
                 resolution.provider in {"llama_cpp", "local_llamacpp"}
-                and not prepared.tools
+                and (not prepared.tools or local_protected_owner is not None)
             ):
                 wire_messages = [thaw_json(item) for item in prepared.messages]
 
@@ -6358,6 +6491,7 @@ class ConsoleProviderGateway:
                 verified_bundle: ProviderRequestShadowBundle | None = None
                 if capture_mode is ConsoleTraceCaptureMode.CAPTURE_ON:
                     verified_wire = build_llamacpp_chat_payload(
+                        native_prefill_request=(local_protected_owner),
                         reasoning_replay=resolution.reasoning_replay,
                         model=resolution.model,
                         messages=wire_messages,
@@ -6418,6 +6552,7 @@ class ConsoleProviderGateway:
                     try:
                         budget = CaptureBudget()
                         wire = verified_wire or build_llamacpp_chat_payload(
+                            native_prefill_request=(local_protected_owner),
                             reasoning_replay=resolution.reasoning_replay,
                             model=resolution.model,
                             messages=wire_messages,
@@ -6475,6 +6610,7 @@ class ConsoleProviderGateway:
                     # close_exchange(status="error") before it re-raises.
                     try:
                         completion_result = await self.complete_llamacpp_chat(
+                            native_prefill_request=(local_protected_owner),
                             local_structured_thinking=resolution.local_structured_thinking,
                             reasoning_replay=resolution.reasoning_replay,
                             base_url=resolution.base_url,
@@ -6497,8 +6633,13 @@ class ConsoleProviderGateway:
                                 resolution.thinking_stream_disposition
                             ),
                             include_thinking_events=True,
-                            _automatic_prepared=prepared if automatic is not None else None,
-                            _automatic_signals=call_signals if automatic is not None else None,
+                            _automatic_prepared=prepared
+                            if automatic is not None
+                            else None,
+                            _automatic_signals=call_signals
+                            if automatic is not None
+                            or local_protected_owner is not None
+                            else None,
                             before_adapter=commit_llama_dispatch,
                             _trace_signals=call_signals,
                         )
@@ -6510,6 +6651,9 @@ class ConsoleProviderGateway:
                         _unpack_local_completion_result(completion_result)
                     )
                     for item in completion_items:
+                        item = native_output.feed(item)
+                        if item is None:
+                            continue
                         if call_signals is not None and isinstance(item, str):
                             call_signals.record_exchange_content(item)
                         observe_response(item)
@@ -6520,6 +6664,9 @@ class ConsoleProviderGateway:
                         raise ProviderThinkingCaptureError(
                             "Provider thinking capture failed."
                         )
+                    final_native = native_output.finish()
+                    if final_native is not None:
+                        yield final_native
                     completed = True
                     return
 
@@ -6640,6 +6787,7 @@ class ConsoleProviderGateway:
 
                 try:
                     async for chunk in self.stream_llamacpp_chat(
+                        native_prefill_request=(local_protected_owner),
                         local_structured_thinking=resolution.local_structured_thinking,
                         reasoning_replay=resolution.reasoning_replay,
                         base_url=resolution.base_url,
@@ -6657,7 +6805,9 @@ class ConsoleProviderGateway:
                         thinking_budget_tokens=resolution.thinking_budget_tokens,
                         api_key=resolution.api_key,
                         _automatic_prepared=prepared if automatic is not None else None,
-                        _automatic_signals=call_signals if automatic is not None else None,
+                        _automatic_signals=call_signals
+                        if automatic is not None or local_protected_owner is not None
+                        else None,
                         provider=resolution.execution_key or resolution.provider,
                         protocol=_thinking_protocol(resolution),
                         thinking_stream_disposition=(
@@ -6680,6 +6830,9 @@ class ConsoleProviderGateway:
                         before_adapter=commit_llama_dispatch,
                         _trace_signals=call_signals,
                     ):
+                        chunk = native_output.feed(chunk)
+                        if chunk is None:
+                            continue
                         synthetic = (
                             call_signals.take_synthetic_pending()
                             if call_signals is not None
@@ -6704,6 +6857,9 @@ class ConsoleProviderGateway:
                     if call_signals is not None:
                         call_signals.close_exchange(status="error")
                     raise
+                final_native = native_output.finish()
+                if final_native is not None:
+                    yield final_native
                 completed = True
                 return
             if resolution.execution_key:
@@ -6725,9 +6881,12 @@ class ConsoleProviderGateway:
                             stream_fallback=retries_refused_stream(effective_resolution),
                             fallback_retry=resuming_stream_fallback,
                         ):
-                            observe_response(emission.item, synthetic=emission.synthetic)
+                            item = native_output.feed(emission.item)
+                            if item is None:
+                                continue
+                            observe_response(item, synthetic=emission.synthetic)
                             observe_emission(emission.synthetic)
-                            yield emission.item
+                            yield item
                     except _StreamFallbackRequired:
                         # The retry runs after this handler, so its own
                         # failure is not chained to the internal signal.
@@ -6758,9 +6917,16 @@ class ConsoleProviderGateway:
                             dispatch_purpose=dispatch_purpose,
                             fallback_retry=True,
                         ):
-                            observe_response(emission.item, synthetic=emission.synthetic)
+                            item = native_output.feed(emission.item)
+                            if item is None:
+                                continue
+                            observe_response(item, synthetic=emission.synthetic)
                             observe_emission(emission.synthetic)
-                            yield emission.item
+                            yield item
+                final_native = native_output.finish()
+                if final_native is not None:
+                    yield final_native
+
                 completed = True
                 return
         except Exception as exc:
@@ -6982,6 +7148,12 @@ class ConsoleProviderGateway:
                 provider=resolution.execution_key or resolution.provider,
                 model=resolution.model or "",
                 protocol=_thinking_protocol(resolution),
+                native_deepseek=request.reasoning_prefill is not None
+                or any(
+                    group.checkpoint.provider == "deepseek"
+                    and group.checkpoint.state == "active"
+                    for group in request.continuation_groups
+                ),
             )
             if event is None:
                 return False
@@ -6992,6 +7164,7 @@ class ConsoleProviderGateway:
         def consume_provider() -> None:
             try:
                 kwargs = self._chat_api_kwargs_from_prepared(resolution, request)
+                native_owner = kwargs.pop("native_prefill_request", None)
                 kwargs = self._trace_surface_kwargs(trace_call_boundary, kwargs)
                 provenance = request.provenance
                 fallback_shadow: dict[str, Any] = {}
@@ -7122,6 +7295,8 @@ class ConsoleProviderGateway:
                     return
                 try:
                     _check_automatic_dispatch()
+                    if native_owner is not None:
+                        kwargs["native_prefill_request"] = native_owner
                     response = self._enter_provider_adapter(
                         admission,
                         self._chat_api_call,
@@ -7711,6 +7886,7 @@ class ConsoleProviderGateway:
     ) -> dict[str, Any]:
         """Use the service-issued surface objects at the final verifier seam."""
 
+        kwargs.pop("native_prefill_request", None)
         surface_boundary = getattr(trace_call_boundary, "surface_boundary", None)
         issued_values = getattr(
             surface_boundary,
@@ -7844,120 +8020,19 @@ class ConsoleProviderGateway:
         except Exception:
             raise TraceCallPersistenceError() from None
 
-    @staticmethod
     def _chat_api_kwargs_from_prepared(
-        resolution: ConsoleProviderResolution,
-        request: PreparedProviderRequest,
+        self,
+        resolution: ConsoleProviderResolution | PreparedProviderRequest,
+        request: PreparedProviderRequest | None = None,
     ) -> dict[str, Any]:
-        """Build adapter kwargs without re-serializing the prepared payload."""
+        from .console_gateway_payloads import chat_api_kwargs_from_prepared
 
-        kwargs = {
-            "api_endpoint": resolution.execution_key,
-            "system_message": request.system_message,
-            "messages_payload": [thaw_json(item) for item in request.messages_payload],
-            "api_key": resolution.api_key,
-            "model": resolution.model,
-            "streaming": resolution.streaming,
-            "temp": resolution.temperature,
-            "topp": resolution.top_p,
-            "maxp": resolution.top_p,
-            "topk": resolution.top_k,
-            "minp": resolution.min_p,
-            "max_tokens": resolution.max_tokens,
-            "seed": resolution.seed,
-            "presence_penalty": resolution.presence_penalty,
-            "frequency_penalty": resolution.frequency_penalty,
-            "reasoning_effort": resolution.reasoning_effort,
-            "reasoning_summary": resolution.reasoning_summary,
-            "verbosity": resolution.verbosity,
-            "thinking_effort": resolution.thinking_effort,
-            "thinking_budget_tokens": resolution.thinking_budget_tokens,
-            "tools": thaw_json(request.tools) if request.tools else None,
-            "response_format": (
-                thaw_json(request.response_format)
-                if request.response_format is not None
-                else None
-            ),
-            "prompt_caching": resolution.prompt_caching,
-        }
-        if request.semantic.clean_history_message_index is not None:
-            if (
-                resolution.execution_key == "anthropic"
-                and request.cache_boundary is not None
-            ):
-                kwargs["console_cache_boundary"] = request.cache_boundary
-            else:
-                log_counter(
-                    "console_clean_history_cache_unavailable",
-                    labels={"reason": "adapter_capability_or_mapping"},
-                )
-        local = supports_local_reasoning(
-            resolution.execution_key or resolution.provider, resolution.model or ""
+        # Ordinary callers can still use the original class-level projection.
+        if isinstance(self, ConsoleProviderResolution):
+            return chat_api_kwargs_from_prepared(self, cast(PreparedProviderRequest, resolution))
+        return chat_api_kwargs_from_prepared(
+            cast(ConsoleProviderResolution, resolution), request, gateway_instance=self
         )
-        template_options = reasoning_template_kwargs(
-            resolution.execution_key or resolution.provider, resolution.reasoning_replay
-        )
-        if template_options:
-            kwargs["chat_template_kwargs"] = template_options
-        if local:
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-            kwargs["api_key_resolved"] = True
-        elif resolution.execution_key in {"qwencloud", "deepseek"}:
-            kwargs["api_mode"] = resolution.api_mode
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-        elif resolution.execution_key in (
-            _ENGINE_EXECUTION_KEYS - CUSTOM_OPENAI_EXECUTION_KEYS
-        ):
-            # Engine-driven presets outside the custom family (ADR-179, Qodo
-            # finding 2): pin the resolved endpoint so the engine's
-            # record/settings defaults never shadow a session-selected or
-            # alias-configured URL. The custom family keeps its own branch
-            # below (it also pins the gateway credential decision).
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-        elif resolution.execution_key in {"moonshot", "zai"}:
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-            kwargs["request_timeout"] = resolution.request_timeout
-            kwargs["request_retries"] = resolution.request_retries
-            kwargs["request_retry_delay"] = resolution.request_retry_delay
-            if request.continuation_groups:
-                kwargs["provider_continuations"] = [
-                    group.checkpoint for group in request.continuation_groups
-                ]
-        elif resolution.execution_key in {
-            "anthropic",
-            "mistral",
-            "mistralai",
-            "vllm",
-            "local_vllm",
-        } | CUSTOM_OPENAI_EXECUTION_KEYS | CONFIG_READING_LOCAL_EXECUTION_KEYS:
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-            if resolution.execution_key in _CUSTOM_CREDENTIAL_DECISION_PROVIDERS:
-                kwargs["api_key_resolved"] = True
-        elif (
-            resolution.execution_key == "openai" and request.response_format is not None
-        ):
-            # Evaluator-only structured-output requests pin the endpoint that
-            # was resolved and capability-checked. Ordinary Console sends have
-            # no response_format and retain their existing adapter behavior.
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-        elif _meaningful_adapter_base_url(resolution) is not None:
-            # TASK-2117: the remaining first-party cloud adapters get the
-            # resolved endpoint pinned whenever it carries a configured or
-            # session-selected URL (unconditional forwarding would shadow the
-            # adapters' own fallbacks in the default case -- see helper).
-            kwargs["api_base_url"] = _meaningful_adapter_base_url(resolution)
-        if (
-            resolution.execution_key in _ENGINE_EXECUTION_KEYS
-            and request.continuation_groups
-        ):
-            # Engine-driven presets (ADR-179, Qodo finding 3): continuation
-            # checkpoints ride to the handler for every engine key (the
-            # custom-hosted branch above cannot carry them on its own), so a
-            # restored round-trip reaches the engine's continuation seam.
-            kwargs["provider_continuations"] = [
-                group.checkpoint for group in request.continuation_groups
-            ]
-        return {key: value for key, value in kwargs.items() if value is not None}
 
     @staticmethod
     def _chat_api_kwargs(
@@ -7965,86 +8040,9 @@ class ConsoleProviderGateway:
         messages: list[Mapping[str, Any]],
         tools: list | None = None,
     ) -> dict[str, Any]:
-        # Extract the contiguous LEADING system rows into chat_api_call's
-        # `system_message` parameter (PR #1112 Qodo finding 3): Anthropic and
-        # Gemini adapters accept system content only via their dedicated
-        # parameter and do not honor `role="system"` rows in the message
-        # array, so a payload-only system prompt (and the task-1531 folded
-        # greeting riding it) would never reach those providers. The
-        # OpenAI-compatible adapters prepend `system_message` as a system row
-        # themselves when the payload has none, so the extraction is
-        # provider-neutral. Mid-array system rows never occur on this path
-        # (`_provider_message_payloads` emits user/assistant only).
-        #
-        # The join deliberately normalizes: each row is `.strip()`ed and the
-        # rows are joined with "\n\n". The result is therefore NOT byte-verbatim
-        # with respect to the source rows -- but it IS a pure function of them,
-        # so the same rows always produce the same bytes. That determinism is
-        # what Anthropic prefix caching needs (a stable system block across
-        # consecutive turns); see the cache-stability test in
-        # Tests/Chat/test_console_provider_gateway.py.
-        payload = list(messages)
-        system_parts: list[str] = []
-        while payload and payload[0].get("role") == "system":
-            content = str(payload[0].get("content") or "").strip()
-            if content:
-                system_parts.append(content)
-            payload = payload[1:]
-        kwargs = {
-            "api_endpoint": resolution.execution_key,
-            "system_message": "\n\n".join(system_parts) or None,
-            "messages_payload": payload,
-            "api_key": resolution.api_key,
-            "model": resolution.model,
-            "streaming": resolution.streaming,
-            "temp": resolution.temperature,
-            "topp": resolution.top_p,
-            "maxp": resolution.top_p,
-            "topk": resolution.top_k,
-            "minp": resolution.min_p,
-            "max_tokens": resolution.max_tokens,
-            "seed": resolution.seed,
-            "presence_penalty": resolution.presence_penalty,
-            "frequency_penalty": resolution.frequency_penalty,
-            "reasoning_effort": resolution.reasoning_effort,
-            "reasoning_summary": resolution.reasoning_summary,
-            "verbosity": resolution.verbosity,
-            "thinking_effort": resolution.thinking_effort,
-            "thinking_budget_tokens": resolution.thinking_budget_tokens,
-            "tools": tools,
-            # None for every non-Anthropic resolution, so the strip below
-            # removes the key entirely and other providers' kwargs are byte
-            # for byte what they were before prompt caching existed.
-            "prompt_caching": resolution.prompt_caching,
-        }
-        if resolution.execution_key in {"qwencloud", "deepseek"}:
-            kwargs["api_mode"] = resolution.api_mode
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-        elif resolution.execution_key in (
-            _ENGINE_EXECUTION_KEYS - CUSTOM_OPENAI_EXECUTION_KEYS
-        ):
-            # Engine-driven presets outside the custom family (ADR-179,
-            # Qodo finding 2): pin the resolved endpoint on the plain-message
-            # path too; the custom family keeps its branch below.
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-        elif resolution.execution_key in {
-            "anthropic",
-            "mistral",
-            "mistralai",
-        } | CUSTOM_OPENAI_EXECUTION_KEYS | CONFIG_READING_LOCAL_EXECUTION_KEYS:
-            # These adapters otherwise consult process-global config after
-            # Console has resolved a provider-scoped endpoint and credential.
-            # Pinning the resolved base keeps that pair intact, including the
-            # custom aliases and distinct mistral config owners.
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-            if resolution.execution_key in _CUSTOM_CREDENTIAL_DECISION_PROVIDERS:
-                kwargs["api_key_resolved"] = True
-        elif _meaningful_adapter_base_url(resolution) is not None:
-            # TASK-2117: mirror the prepared-path conditional pin here so the
-            # three kwargs builders agree for these providers (the auxiliary
-            # path already pins unconditionally).
-            kwargs["api_base_url"] = _meaningful_adapter_base_url(resolution)
-        return {key: value for key, value in kwargs.items() if value is not None}
+        from . import console_gateway_payloads
+
+        return console_gateway_payloads.chat_api_kwargs(resolution, messages, tools)
 
     @staticmethod
     def _raise_for_sse_error(line: str) -> None:

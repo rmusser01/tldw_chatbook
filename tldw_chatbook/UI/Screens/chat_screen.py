@@ -300,6 +300,7 @@ from ...Chat.console_command_grammar import (
     PREFILL_COMMAND_HANDLER_ID,
     GOAL_COMMAND_HANDLER_ID,
     WORKFLOW_COMMAND_HANDLER_ID,
+    REASONING_PREFILL_COMMAND_NAME,
     RESEARCH_COMMAND_HANDLER_ID,
     HELP_COMMAND_HANDLER_ID,
     CONSOLE_ACTION_COMMAND_HANDLER_ID,
@@ -11095,7 +11096,7 @@ class ChatScreen(BaseAppScreen):
             return state.safe_input_ceiling_tokens, state.response_max_tokens
 
         from ..Console_Modules.inspector_data import build_mixin_snapshot_loader
-
+        from ..Console_Modules.reasoning_prefill import inspector_bindings
         inspector = ConsoleConversationInspector(
             mixin_snapshot_loader=build_mixin_snapshot_loader(
                 controller, captured_session_id, target_is_current
@@ -11110,7 +11111,7 @@ class ChatScreen(BaseAppScreen):
             totals=totals,
             turns=turns,
             exchanges_loader=exchanges_loader,
-            snapshot_factory=snapshot_factory,
+            **inspector_bindings(self, snapshot_factory),
             token_estimate=token_estimate,
             estimate_factory=estimate_factory,
             payload_estimate=payload_estimate,
@@ -13466,6 +13467,10 @@ class ChatScreen(BaseAppScreen):
             else "local session, not persisted yet"
         )
         prefill_rows: list[ConsoleDisplayRow] = []
+        if store.has_reasoning_prefill_state(active_session.id):
+            from ..Console_Modules.reasoning_prefill import inspector_rows
+
+            prefill_rows.extend(inspector_rows(self, active_session.id))
         one_shot = active_session.one_shot_prefill
         if one_shot:
             prefill_rows.append(
@@ -18627,6 +18632,7 @@ class ChatScreen(BaseAppScreen):
                 self._console_command_fewer_permission_prompts
             ),
             PREFILL_COMMAND_HANDLER_ID: self._console_command_prefill,
+            REASONING_PREFILL_COMMAND_NAME: self._prompts.open_reasoning_prefill,
             GENERATE_IMAGE_COMMAND_HANDLER_ID: self._console_command_generate_image,
             GENERATE_VIDEO_COMMAND_HANDLER_ID: self._console_command_generate_video,
             STREAM_VIDEO_COMMAND_HANDLER_ID: self._console_command_stream_video,

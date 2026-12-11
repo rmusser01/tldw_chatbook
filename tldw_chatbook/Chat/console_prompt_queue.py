@@ -676,12 +676,36 @@ class ConsolePromptQueueRegistry:
         # ``reserve`` and ``resume`` calls.  No await or widget mutation can occur
         # between those event-loop-thread-confined transitions.
 
+    def allocate_entry_id(self) -> str | None:
+        """Allocate the existing queue identity before atomic custody admission."""
+        self._assert_owner_thread()
+        entry_id = self._id_factory()
+        return (
+            entry_id
+            if isinstance(entry_id, str)
+            and entry_id
+            and entry_id not in self._active_entry_ids
+            else None
+        )
+
+    def custody_request(
+        self, session_id: str, entry_id: str
+    ) -> ConsoleTurnCustodyRequest | None:
+        """Read one waiting entry's private custody without exposing it in UI snapshots."""
+        self._assert_owner_thread()
+        state = self._states.get(session_id)
+        if state is not None:
+            for prompt in state.waiting:
+                if prompt.entry_id == entry_id:
+                    return prompt.custody_request
+        return None
+
     def _new_prompt(
         self,
         text: str,
         custody_request: ConsoleTurnCustodyRequest | None = None,
     ) -> QueuedPrompt | None:
-        entry_id = self._id_factory()
+        entry_id = custody_request.turn_id if custody_request is not None else self._id_factory()
         if (
             not isinstance(entry_id, str)
             or not entry_id

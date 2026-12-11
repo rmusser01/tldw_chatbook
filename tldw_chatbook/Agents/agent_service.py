@@ -695,15 +695,22 @@ def count_model_messages(
     *,
     reasoning_replay: ReasoningReplayPolicy | None = None,
     tokenizer_model: str | None = None,
+    continuation_groups: tuple[ContinuationOwnerGroup, ...] = (),
 ) -> int:
     """Count the same canonical projection sent, keeping exact model eligibility."""
     from tldw_chatbook.Chat.local_reasoning import project_reasoning_history
 
-    if reasoning_replay is not None or any(
-        "_tldw_call_thinking" in row for row in messages
+    if (
+        continuation_groups
+        or reasoning_replay is not None
+        or any("_tldw_call_thinking" in row for row in messages)
     ):
         messages = project_reasoning_history(
-            messages, provider=provider, model=model, policy=reasoning_replay
+            messages,
+            provider=provider,
+            model=model,
+            policy=reasoning_replay,
+            continuation_groups=continuation_groups,
         )
         return count_console_messages_tokens(messages, tokenizer_model or model)
     try:
@@ -2599,9 +2606,8 @@ class AgentService:
             Callable[[str, str, str, ToolResult], object] | None
         ) = None,
         on_run_terminal: Callable[[str], object] | None = None,
-        child_model_scope: (
-            Callable[[], "contextlib.AbstractContextManager"] | None
-        ) = None,
+        child_model_scope: Callable[[], "contextlib.AbstractContextManager"]
+        | None = None,
         on_child_settled: Callable[[str | None, str], None] | None = None,
         managed_child_required: bool = False,
         managed_child_resume: Callable[[RetainedTranscript], object] | None = None,
@@ -6953,6 +6959,7 @@ class AgentService:
             has_tool_record_projection=lambda call: (
                 self.registry.has_tool_record_projection(call.name)
             ),
+            continuation_owner_key=continuation_owner_key,
             continuation_context=ContinuationEventContext(
                 owner_message_id=continuation_owner_message_id,
                 run_id=run_id,

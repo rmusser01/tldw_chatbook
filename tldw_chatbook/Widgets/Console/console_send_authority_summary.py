@@ -140,6 +140,9 @@ def project_console_send_authority(
         scope_parts.append("One-shot prefill")
     elif rows.get("Prefill (pinned)") is not None:
         scope_parts.append("Pinned prefill")
+    native_prefill = rows.get("Reasoning prefill")
+    if native_prefill is not None:
+        scope_parts.append(str(native_prefill.value))
     if state.scope_item_count == 0:
         scope_parts.append("No sources")
     elif state.scope_item_count is not None:
@@ -161,8 +164,10 @@ def project_console_send_authority(
         run = "Recovery required"
     elif state.pending_approval_count > 0:
         run = "Waiting for approval"
-    elif (provider is not None and provider.status == "blocked") or (
-        source is not None and source.status == "blocked"
+    elif (
+        (native_prefill is not None and native_prefill.status == "blocked")
+        or (provider is not None and provider.status == "blocked")
+        or (source is not None and source.status == "blocked")
     ):
         run = "Blocked"
     elif state.run_active:

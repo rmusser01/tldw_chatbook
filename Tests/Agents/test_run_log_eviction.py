@@ -1579,3 +1579,72 @@ def test_agent_service_continuation_eviction_never_drops_task_row(
     final_payload = chat.calls[-1]["messages_payload"]
     assert not any(row.get("content") == "old answer" for row in final_payload)
     assert any("MARK3_" in str(row.get("content", "")) for row in final_payload)
+
+
+@pytest.mark.parametrize(
+    "owner_key", ["_native_message_id", "_tldw_continuation_owner"]
+)
+def test_service_gateway_eviction_counts_candidates_and_hands_off_retained_owners(
+    db, tmp_path, monkeypatch, owner_key
+):
+    from tldw_chatbook.Agents import agent_service
+    from tldw_chatbook.Chat.console_prepared_request import (
+        CONTINUATION_OWNER_KEY,
+        build_console_request,
+    )
+
+    monkeypatch.setenv(_EVICT_ENV_VAR, "true")
+    monkeypatch.setenv(_MIN_RECENT_ROUNDS_ENV_VAR, "1")
+    monkeypatch.setattr(run_log_module, "resolve_log_root", lambda: tmp_path)
+    group = _completed_continuation_group("a1")
+    seen = []
+
+    def bounded(rows, **kwargs):
+        counter = kwargs["count_fn"]
+        full = counter(rows, "deepseek-v4-flash")
+        subset = [row for row in rows if row.get(owner_key) != "a1"]
+        reduced = counter(subset, "deepseek-v4-flash")
+        assert full > reduced
+        seen.append(True)
+        return subset
+
+    def chat_call(**kwargs):
+        rows = [dict(row) for row in kwargs["messages_payload"]]
+        groups = kwargs.get("continuation_groups", ())
+        for row in rows:
+            if owner_key in row:
+                row[CONTINUATION_OWNER_KEY] = row.pop(owner_key)
+        build_console_request(rows, continuation_groups=groups)
+        assert groups == ()
+        return {
+            "choices": [{"message": {"content": "done."}}],
+            "usage": {"total_tokens": 1},
+        }
+
+    monkeypatch.setattr(agent_service, "bound_history_for_send", bounded)
+    service = AgentService(
+        db=db,
+        registry=_make_registry(0),
+        chat_call=chat_call,
+        prepare_provider_continuation_request=True,
+        child_continuation_owner_key=owner_key,
+    )
+    _, outcome = service.run_turn(
+        conversation_id="c",
+        messages=[
+            {"role": "user", "content": "old"},
+            {"role": "assistant", "content": "old answer", owner_key: "a1"},
+            {"role": "user", "content": "current"},
+        ],
+        config=dataclasses.replace(
+            _run_config(native_tools=False), model="deepseek-v4-flash"
+        ),
+        api_endpoint="deepseek",
+        continuation_sidecar=(ProviderContinuationSidecar("a1", group.checkpoint),),
+        continuation_target=ContinuationRestoreTarget(
+            "deepseek", "deepseek-v4-flash", "responses", "https://api.deepseek.com/v1"
+        ),
+        continuation_owner_key=owner_key,
+    )
+    assert seen
+    assert outcome.final_text == "done."

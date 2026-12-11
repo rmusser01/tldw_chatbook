@@ -46,6 +46,8 @@ FEWER_PERMISSION_PROMPTS_COMMAND_NAME = "fewer-permission-prompts"
 FEWER_PERMISSION_PROMPTS_COMMAND_ARGUMENT_HINT = ""
 FEWER_PERMISSION_PROMPTS_COMMAND_HANDLER_ID = "fewer-permission-prompts"
 
+REASONING_PREFILL_COMMAND_NAME = "reasoning-prefill"
+
 PREFILL_COMMAND_NAME = "prefill"
 PREFILL_COMMAND_ARGUMENT_HINT = "[pin|clear] [text]"
 PREFILL_COMMAND_HANDLER_ID = "prefill"
@@ -289,6 +291,13 @@ def default_console_registry() -> ConsoleCommandRegistry:
             name=FEWER_PERMISSION_PROMPTS_COMMAND_NAME,
             argument_hint=FEWER_PERMISSION_PROMPTS_COMMAND_ARGUMENT_HINT,
             handler_id=FEWER_PERMISSION_PROMPTS_COMMAND_HANDLER_ID,
+        )
+    )
+    registry.register(
+        ConsoleCommand(
+            name=REASONING_PREFILL_COMMAND_NAME,
+            argument_hint="",
+            handler_id=REASONING_PREFILL_COMMAND_NAME,
         )
     )
     registry.register(

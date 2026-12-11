@@ -1597,7 +1597,7 @@ Screen-level keys only — global keys live in the [guide index](index.md).
 
 While Console is the active screen, the command palette (**Ctrl+P**) also
 gains "Console: …" entries for these same actions. Slash commands
-(`/prompt`, `/system`, `/skills`, `/prefill`, `/generate-image`, `/steer`,
+(`/prompt`, `/system`, `/skills`, `/prefill`, `/reasoning-prefill`, `/generate-image`, `/steer`,
 `/redirect`, `/stop`, `/emergency-stop`, `/rewind`, `/compact`) are covered on the child pages, chiefly [Context & RAG](console/context-and-rag.md) and [Branching & rewind](console/branching-and-rewind.md).
 
 **A slash command stays with its chat.** Commands run in the background, so
@@ -1621,6 +1621,11 @@ what you had typed when you sent it: anything you type after pressing Enter
 stays.
 
 **Learning a response rule.** After a completed answer, `/omfg <what was wrong>` drafts and tests a structured check for this Chat, then attempts to repair the answer while retaining completed work. `/rules` opens its manager; Workspace and current-profile promotion are explicit. See [Response rules](../../backlog/docs/console-response-rules.md) for testing, limits and local recovery behavior.
+
+**Native reasoning input.** Context → **Reasoning prefill** and `/reasoning-prefill`
+open the same editor for Next send and Pinned values. See [native reasoning
+prefill](console/chat-basics.md#native-reasoning-prefill) for lifetimes, recovery,
+privacy, and compatibility.
 
 **Steering a running turn.** `/steer <guidance>` delivers text into the
 *currently running* agent turn — it is read before the next model call, after

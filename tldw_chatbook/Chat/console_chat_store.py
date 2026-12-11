@@ -33,6 +33,11 @@ from uuid import uuid4
 
 from loguru import logger
 
+if TYPE_CHECKING:
+    from .reasoning_prefill import PrefillValue
+    from .reasoning_prefill_persistence import PrefillPinPersistence, PrefillPinSave
+    from .reasoning_prefill_state import ReasoningPrefillState
+
 from tldw_chatbook.Chat.console_prompt_mixins import (
     MixinAttemptWrite,
     MixinForkAttempt,
@@ -280,7 +285,6 @@ from tldw_chatbook.Provider_Contract.provider_continuation import (
     ProviderContinuationCheckpoint,
     dump_provider_continuation_json,
     read_provider_continuation_json,
-    validate_continuation_restore,
 )
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
 from tldw_chatbook.Chat.rag_scope import RagScope, SessionScopeHolder, serialize_scope
@@ -579,15 +583,34 @@ def require_thinking_persistence_support(
     *,
     persistent: bool,
     may_emit_thinking: bool,
+    required_version: int = 1,
 ) -> None:
-    """Fail before send when a durable backend cannot round-trip thinking V1."""
+    """Fail before mutation or send when a backend cannot retain required thinking."""
     if not persistent or not may_emit_thinking:
         return
     version_reader = getattr(persistence, "thinking_round_trip_version", None)
     version = version_reader() if callable(version_reader) else None
-    if type(version) is not int or version != 1:
+    if type(version) is not int or version not in (1, 2) or version < required_version:
         raise ConsoleThinkingCompatibilityError(
-            "This persistent backend cannot preserve model thinking version 1. "
+            f"This persistent backend cannot preserve model thinking version {required_version}. "
+            "Upgrade it before sending."
+        )
+
+
+def require_continuation_persistence_support(
+    persistence: ConsoleChatPersistence | None,
+    *,
+    persistent: bool,
+    required_version: int = 4,
+) -> None:
+    """Refuse required local replay before a backend can lose its semantics."""
+    if not persistent or required_version == 1:
+        return
+    reader = getattr(persistence, "continuation_round_trip_version", None)
+    version = reader() if callable(reader) else None
+    if type(version) is not int or version < required_version:
+        raise RuntimeError(
+            "This persistent backend cannot preserve the required provider continuation version. "
             "Upgrade it before sending."
         )
 
@@ -781,6 +804,7 @@ class ConsoleDurableTurnCommit:
     roleplay_identity_revision: int = 0
     tool_overrides: ConsoleSessionToolOverrides | None = None
     tool_overrides_durable_revision: int = 0
+    reasoning_prefill_revision: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -1970,6 +1994,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         self._progress_message_store: MessageStore | None = None
         self._sessions: dict[str, ConsoleChatSession] = {}
         self._conversation_title_transitions: set[str] = set()
+        self._reasoning_prefill_states: dict[str, ReasoningPrefillState] = {}
+        self._reasoning_prefill_persistence: dict[str, PrefillPinPersistence] = {}
         self._ephemeral_promotion_lock = threading.RLock()
         self._ephemeral_promotion_reservations: dict[
             str, _ConsoleEphemeralPromotionReservation
@@ -2259,6 +2285,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             int, Callable[[tuple[str, str]], None]
         ] = {}
         self._next_message_completed_subscriber_id = 1
+        self.on_message_subtree_deleted: (
+            Callable[[str, tuple[str, ...]], None] | None
+        ) = None
         self._speech_preference_epochs: dict[str, int] = {}
         # Final-review fix wave (Finding 2): conversation ids whose persisted
         # ``console_agent_handoff`` metadata key is still owed a clear. The
@@ -3319,6 +3348,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     session._progress_owner_id = sibling._progress_owner_id
             session.generation_durable_snapshot = generation_durable_snapshot
             session.generation_metadata_status = generation_metadata_status
+            self.hydrate_reasoning_prefill_pin(session.id)
             self.hydrate_session_capture_policy(session.id)
             recovery = self._hydrate_dispatch_recovery(
                 session.id,
@@ -4428,84 +4458,17 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         remote_active: bool = False,
         prepared_rows: object = _HYDRATION_NOT_PREPARED,
     ) -> list[ConsoleChatMessage]:
-        """Tolerantly attach private checkpoints without exposing their data."""
-        if prepared_rows is not _HYDRATION_NOT_PREPARED:
-            if prepared_rows is None:
-                self._quarantine_continuation_hydration(session_id, conversation_id)
-                return nodes
-            rows = prepared_rows
-        else:
-            database = (
-                getattr(self.persistence, "db", None) if self.persistence else None
-            )
-            getter = getattr(database, "get_messages_for_conversation", None)
-            if not callable(getter):
-                self._quarantine_continuation_hydration(session_id, conversation_id)
-                return nodes
-            try:
-                rows = getter(conversation_id, limit=100_000)
-            except Exception:
-                logger.warning("Console continuation restore was unavailable.")
-                self._quarantine_continuation_hydration(session_id, conversation_id)
-                return nodes
-        by_persisted_id = {
-            node.persisted_message_id: node
-            for node in nodes
-            if node.persisted_message_id is not None
-        }
-        for row in rows:
-            persisted_id = str(row.get("id") or "")
-            safe = read_provider_continuation_json(
-                row.get("provider_continuation_json")
-            )
-            thinking = read_thinking_blocks_json(row.get("thinking_blocks_json"))
-            node = by_persisted_id.get(persisted_id)
-            if node is None and (
-                safe.checkpoint is not None
-                or safe.warning
-                or thinking.envelope is not None
-                or thinking.warning
-            ):
-                node = ConsoleChatMessage(
-                    id=persisted_id,
-                    role=ConsoleMessageRole.ASSISTANT,
-                    content=str(row.get("content") or ""),
-                    persisted_message_id=persisted_id,
-                    parent_message_id=(
-                        str(row["parent_message_id"])
-                        if row.get("parent_message_id") is not None
-                        else None
-                    ),
-                )
-                nodes.append(node)
-                by_persisted_id[persisted_id] = node
-            if node is None:
-                continue
-            if thinking.envelope is not None:
-                node.id = persisted_id
-            node.provider_continuation = safe.checkpoint
-            node.provider_continuation_warning = safe.warning
-            node.provider_continuation_remote = bool(
-                safe.checkpoint is not None and remote_active
-            )
-            version = row.get("version")
-            node.provider_continuation_message_version = (
-                version if type(version) is int else None
-            )
-            node.assistant_generation_state = row.get("assistant_generation_state")
-            node.provider_continuation_actions_enabled = False
-            node.thinking = thinking.envelope
-            node.opaque_thinking_json = thinking.opaque_json
-            node.thinking_warning = thinking.warning
-            node.thinking_actions_enabled = (
-                thinking.generation_actions_enabled and thinking.warning is None
-            )
-        from tldw_chatbook.Chat.console_conversation_hydration import (
-            _refresh_console_message_parents,
-        )
+        from .console_reasoning_store import _hydrate_provider_continuations_from_persistence
 
-        _refresh_console_message_parents(nodes, rows)
-        return nodes
+        return _hydrate_provider_continuations_from_persistence(
+            self,
+            session_id,
+            conversation_id,
+            nodes,
+            remote_active=remote_active,
+            prepared_rows=prepared_rows,
+            hydration_not_prepared=_HYDRATION_NOT_PREPARED,
+        )
 
     def _quarantine_continuation_hydration(
         self,
@@ -4573,6 +4536,18 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             return
         original = message.provider_continuation
         original_json = dump_provider_continuation_json(original)
+        try:
+            require_continuation_persistence_support(
+                self.persistence,
+                persistent=True,
+                required_version=original.schema_version,
+            )
+        except RuntimeError:
+            message.provider_continuation_actions_enabled = False
+            message.provider_continuation_warning = (
+                "This backend cannot preserve the required provider continuation version."
+            )
+            return
         try:
             for _attempt in range(2):
                 observed = snapshot_reader(
@@ -4654,6 +4629,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         """Project exact current unbridged Chat intents during normal restore."""
         if self.sync_v2_server_profile_id is None or self.sync_v2_chat_producer is None:
             return
+        self._reconcile_reasoning_prefill_intents(session_id, conversation_id)
         from tldw_chatbook.Sync_Interop.chat_sync_source import chat_sync_source_for
         source = chat_sync_source_for(getattr(self.persistence, "db", None))
         if source is None:
@@ -5458,6 +5434,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         )
         self._advance_console_settings_session_incarnation(session_id)
         self._sessions.pop(session_id, None)
+        self._reasoning_prefill_states.pop(session_id, None)
+        self._reasoning_prefill_persistence.pop(session_id, None)
         self._cleanup_console_settings_lifecycle_if_idle(session_id)
         with self._preparation_lock:
             preparation = self._preparations_by_session.get(session_id)
@@ -6605,6 +6583,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
     ) -> ConsoleDurableTurnCommit:
         """Commit one durable turn without publishing any live owner state."""
 
+        from .console_reasoning_store import staged_reasoning_prefill_metadata
+
         if not isinstance(acceptance, ConsoleDurableTurnAcceptance):
             raise TypeError("acceptance must be ConsoleDurableTurnAcceptance")
         from .console_native_commit import _native_commit_binding
@@ -6757,6 +6737,13 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                         allow_nan=False,
                         sort_keys=True,
                     )
+                pin_revision = 0
+                if first_persist:
+                    pin_metadata, pin_revision = staged_reasoning_prefill_metadata(
+                        self, session, initial_metadata
+                    )
+                    if pin_metadata is not None:
+                        initial_metadata = pin_metadata
                 if initial_metadata is not None:
                     conversation_kwargs["metadata"] = initial_metadata
                 context_policy_revision = session.context_policy_revision
@@ -6933,6 +6920,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                 roleplay_identity_revision=roleplay_identity_revision,
                 tool_overrides=tool_overrides,
                 tool_overrides_durable_revision=1 if tool_overrides is not None else 0,
+                reasoning_prefill_revision=pin_revision,
             )
             with self._preparation_lock:
                 if (
@@ -7314,6 +7302,10 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         """Publish committed identity, policy, and first-send settings bases."""
 
         self.publish_committed_identity(session_id, commit.identity)
+        if commit.first_persist:
+            self._confirm_initial_reasoning_prefill_pin(
+                session_id, commit.reasoning_prefill_revision
+            )
         with self._preparation_lock:
             reservation = self._first_identity_reservations.get(session_id)
             if reservation is not None and reservation[1] == commit.identity:
@@ -10859,6 +10851,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     )
                 previous._progress_owner_id = None
             self._sessions.clear()
+            self._reasoning_prefill_states.clear()
+            self._reasoning_prefill_persistence.clear()
         self._messages_by_session.clear()
         self._message_session_index.clear()
         self._pending_persistence_message_ids.clear()
@@ -10946,6 +10940,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                     restored_session._progress_owner_id = sibling._progress_owner_id
                 self._sessions[session.id] = restored_session
             self._seed_console_settings_owned_bases(restored_session)
+            self.hydrate_reasoning_prefill_pin(restored_session.id)
             if self.library_policy_coordinator is not None:
                 self.library_policy_coordinator.register_holder(
                     session.id,
@@ -17466,6 +17461,23 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             self._persist_new_message_or_defer(session_id=session_id, message=message)
             return self._snapshot(message)
 
+    def prepare_provider_continuation_resume(
+        self,
+        message_id: str,
+        *,
+        expected_message_version: int,
+        generation_token: int | None,
+    ) -> ConsoleChatMessage:
+        """Reopen the exact active owner for a replacement live answer buffer."""
+        from .console_reasoning_store import prepare_provider_continuation_resume
+
+        return prepare_provider_continuation_resume(
+            self,
+            message_id,
+            expected_message_version=expected_message_version,
+            generation_token=generation_token,
+        )
+
     def prepare_message_retry(
         self,
         message_id: str,
@@ -17698,6 +17710,21 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         current = current or self._generation_variant(message)
         self._validate_generation_variant(message, current)
         self._validate_generation_variant(message, variant)
+        for selected in (current, variant):
+            if selected.provider_continuation is not None:
+                require_continuation_persistence_support(
+                    self.persistence,
+                    persistent=self.persistence is not None,
+                    required_version=selected.provider_continuation.schema_version,
+                )
+            raw = dump_thinking_blocks_json(selected.thinking)
+            if raw is not None and json.loads(raw)["version"] == 2:
+                require_thinking_persistence_support(
+                    self.persistence,
+                    persistent=self.persistence is not None,
+                    may_emit_thinking=True,
+                    required_version=2,
+                )
         producer = self.sync_v2_chat_producer
         reconcile = getattr(producer, "reconcile_chat_message_intent", None)
         sync_configured = self.sync_v2_server_profile_id is not None
@@ -18149,31 +18176,11 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         *,
         validated: bool = False,
     ) -> ConsoleChatMessage:
-        message = self._message_or_raise(message_id)
-        if message.role is not ConsoleMessageRole.ASSISTANT:
-            raise ValueError("Only assistant messages can own thinking.")
-        if not message.thinking_actions_enabled:
-            raise ConsoleThinkingCompatibilityError(
-                "This conversation contains a newer thinking format; "
-                "upgrade before regenerating it."
-            )
-        if not validated:
-            # The dumper is the shared strict boundary; no provider-delta
-            # plumbing belongs in this foundation seam. task-33081: callers
-            # streaming envelopes straight from a live ThinkingCapture may
-            # pass validated=True -- the capture enforces the same limits
-            # incrementally per delta, and a full canonical round-trip of
-            # the growing envelope here made reasoning streams quadratic.
-            dump_thinking_blocks_json(envelope)
-        message.thinking = envelope
-        message.opaque_thinking_json = None
-        message.thinking_warning = None
-        # TASK-34958 review: live thinking envelopes mutate the rendered
-        # transcript without any content chunk -- without this bump the
-        # screen's tick gate would hold reasoning text at the ~3s forced
-        # pass cadence during thinking-only phases.
-        self._bump_display_revision_for_message(message.id)
-        return self._snapshot(message)
+        from .console_reasoning_store import replace_message_thinking
+
+        return replace_message_thinking(
+            self, message_id, envelope, validated=validated
+        )
 
     def settle_message_thinking(
         self,
@@ -18892,6 +18899,8 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         excluded_transient_message_id: str | None = None,
     ) -> str:
         """Stage the promotable transcript and publish after commit only."""
+        from .console_reasoning_store import staged_reasoning_prefill_metadata
+
         from .console_prompt_mixin_service import (
             MixinAttemptContribution,
             MixinHistoryContribution,
@@ -19066,7 +19075,10 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             and session.ephemeral_endpoint_policy is not None
             else session.settings
         )
-        metadata: dict[str, object] = {}
+        pin_metadata, pin_revision = staged_reasoning_prefill_metadata(
+            self, session, {}, promotion=True
+        )
+        metadata: dict[str, object] = json.loads(pin_metadata) if pin_metadata else {}
         if persisted_settings is not None:
             serialized_settings = asdict(persisted_settings)
             if session.ephemeral_endpoint_policy is not None:
@@ -19248,6 +19260,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             except Exception:
                 logger.exception("on_scope_flushed callback failed after promotion.")
         self._flush_context_policy_on_first_persist(session)
+        self._confirm_initial_reasoning_prefill_pin(session_id, pin_revision)
         return identity.conversation_id
 
     @_fork_session_transition
@@ -19352,6 +19365,142 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
                         type(exc).__name__,
                     )
         return session, persisted
+
+    def _confirm_initial_reasoning_prefill_pin(
+        self, session_id: str, revision: int
+    ) -> None:
+        from .console_reasoning_store import _confirm_initial_reasoning_prefill_pin
+
+        return _confirm_initial_reasoning_prefill_pin(self, session_id, revision)
+
+    def has_reasoning_prefill_state(self, session_id: str) -> bool:
+        return session_id in self._reasoning_prefill_states
+
+    def reasoning_prefill_state(self, session_id: str) -> ReasoningPrefillState:
+        """Return the sole memory-only slot/reservation owner for a live chat."""
+        from .reasoning_prefill_state import ReasoningPrefillState
+
+        self._session_or_raise(session_id)
+        return self._reasoning_prefill_states.setdefault(
+            session_id, ReasoningPrefillState()
+        )
+
+    def reasoning_prefill_pin_status(self, session_id: str) -> PrefillPinPersistence:
+        """Return content-free persistence status separately from authored slots."""
+        from .reasoning_prefill_persistence import PrefillPinPersistence
+
+        self._session_or_raise(session_id)
+        return self._reasoning_prefill_persistence.setdefault(
+            session_id, PrefillPinPersistence()
+        )
+
+    def supports_reasoning_prefill_pin(self, session_id: str) -> bool:
+        from .reasoning_prefill_persistence import supports_prefill_backend
+
+        session = self._session_or_raise(session_id)
+        return session.ephemeral or supports_prefill_backend(
+            self.persistence, session.runtime_backend
+        )
+
+    def hydrate_reasoning_prefill_pin(self, session_id: str) -> PrefillPinPersistence:
+        """Load the durable pin into the live session."""
+        from .console_reasoning_store import hydrate_reasoning_prefill_pin
+
+        return hydrate_reasoning_prefill_pin(self, session_id)
+
+    async def refresh_reasoning_prefill_for_admission(
+        self, session_id: str, *, creator: object, reads: set
+    ) -> None:
+        """Read the durable pin before selecting input for a new submission."""
+        from .console_reasoning_store import refresh_reasoning_prefill_for_admission
+
+        return await refresh_reasoning_prefill_for_admission(
+            self,
+            session_id,
+            creator=creator,
+            reads=reads,
+        )
+
+    async def refresh_reasoning_prefill_pin(
+        self,
+        session_id: str,
+        *,
+        expected_revision: int,
+        origin_current: Callable[[], bool],
+    ) -> PrefillPinPersistence:
+        """Reload a durable baseline with the current editor's permission."""
+        from .console_reasoning_store import refresh_reasoning_prefill_pin
+
+        return await refresh_reasoning_prefill_pin(
+            self,
+            session_id,
+            expected_revision=expected_revision,
+            origin_current=origin_current,
+        )
+
+    def prepare_reasoning_prefill_pin_save(
+        self,
+        session_id: str,
+        value: PrefillValue | None,
+        *,
+        expected_version: int | None = None,
+        expected_revision: int | None = None,
+        reset: bool = False,
+    ) -> PrefillPinSave:
+        """Stage the draft and capture the save owner on the Console thread."""
+        from .console_reasoning_store import prepare_reasoning_prefill_pin_save
+
+        return prepare_reasoning_prefill_pin_save(
+            self,
+            session_id,
+            value,
+            expected_version=expected_version,
+            expected_revision=expected_revision,
+            reset=reset,
+        )
+
+    @staticmethod
+    def _write_reasoning_prefill_save(request: PrefillPinSave) -> int | None:
+        """Run only durable persistence on a worker; no live state access."""
+        if request.conversation_id is None:
+            return None
+        if request.reset:
+            return request.persistence_owner.reset_reasoning_prefill(
+                request.conversation_id, expected_version=request.expected_version
+            )
+        return request.persistence_owner.write_reasoning_prefill(
+            request.conversation_id,
+            request.value,
+            expected_version=request.expected_version,
+        )
+
+    def complete_reasoning_prefill_pin_save(
+        self, request: PrefillPinSave, version: int | None, *, failed: bool = False
+    ) -> PrefillPinPersistence:
+        """Publish a completion only to the matching owner and pin revision."""
+        from .console_reasoning_store import complete_reasoning_prefill_pin_save
+
+        return complete_reasoning_prefill_pin_save(
+            self,
+            request,
+            version,
+            failed=failed,
+        )
+
+    async def save_reasoning_prefill_pin(
+        self, session_id: str, value: PrefillValue | None, **kwargs: Any
+    ) -> PrefillPinPersistence:
+        """Coordinate a durable pin write without blocking the Console loop."""
+        from .console_reasoning_store import save_reasoning_prefill_pin
+
+        return await save_reasoning_prefill_pin(self, session_id, value, **kwargs)
+
+    def _reconcile_reasoning_prefill_intents(
+        self, session_id: str, conversation_id: str
+    ) -> None:
+        from .console_reasoning_store import _reconcile_reasoning_prefill_intents
+
+        return _reconcile_reasoning_prefill_intents(self, session_id, conversation_id)
 
     @_fork_session_transition
     def set_session_pinned_prefill(
@@ -20099,6 +20248,14 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             ]
         if message.role is ConsoleMessageRole.ASSISTANT:
             generation = self._generation_variant(message)
+            raw_thinking = dump_thinking_blocks_json(generation.thinking)
+            if raw_thinking is not None and json.loads(raw_thinking)["version"] == 2:
+                require_thinking_persistence_support(
+                    self.persistence,
+                    persistent=True,
+                    may_emit_thinking=True,
+                    required_version=2,
+                )
             generation_fields = (
                 "thinking_blocks_json",
                 "provider_continuation_json",
@@ -20944,123 +21101,25 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         message_version: int,
         payload_hash: str,
     ) -> ContinuationDurabilityResult:
-        """Require exact local intent durability and configured portable projection."""
-        from tldw_chatbook.Sync_Interop.chat_sync_source import (
-            chat_sync_source_for,
-            is_chat_sync_source_over,
-        )
-        source = chat_sync_source_for(getattr(self.persistence, "db", None))
-        if source is None:
-            return ContinuationDurabilityResult(
-                False,
-                "Local continuation storage is unavailable; save the message and retry.",
-            )
-        source_record = source.read_committed_chat_sync_intent(
+        """Verify exact local durability and configured portable projection."""
+        from .console_reasoning_store import ensure_provider_continuation_durable
+
+        return ensure_provider_continuation_durable(
+            self,
             message_id=message_id,
             message_version=message_version,
             payload_hash=payload_hash,
         )
-        if source_record is None:
-            return ContinuationDurabilityResult(
-                False,
-                "Local continuation intent is stale or unavailable; save and retry.",
-            )
-        if self.sync_v2_server_profile_id is None:
-            return ContinuationDurabilityResult(True, "local_intent_durable")
-
-        producer = self.sync_v2_chat_producer
-        if producer is None:
-            return ContinuationDurabilityResult(
-                False,
-                "Portable sync projection is unavailable; restore sync configuration.",
-            )
-        repository = getattr(producer, "state_repository", None)
-        if repository is None or getattr(repository, "is_durable", False) is not True:
-            return ContinuationDurabilityResult(
-                False,
-                "Portable sync needs a file-backed state repository; configure one and retry.",
-            )
-        if not is_chat_sync_source_over(getattr(producer, "source", None), source.db):
-            return ContinuationDurabilityResult(
-                False,
-                "Portable sync source does not match local continuation storage.",
-            )
-        reconcile = getattr(producer, "reconcile_chat_message_intent", None)
-        if not callable(reconcile):
-            return ContinuationDurabilityResult(
-                False,
-                "Portable sync projection is unavailable; restore sync configuration.",
-            )
-        try:
-            projection = reconcile(
-                server_profile_id=self.sync_v2_server_profile_id,
-                authenticated_principal_id=self.sync_v2_authenticated_principal_id,
-                workspace_scope=self.sync_v2_workspace_scope,
-                message_id=message_id,
-                message_version=message_version,
-                payload_hash=payload_hash,
-            )
-            profile = repository.get_sync_v2_profile_state(
-                server_profile_id=self.sync_v2_server_profile_id,
-                authenticated_principal_id=self.sync_v2_authenticated_principal_id,
-                workspace_scope=self.sync_v2_workspace_scope,
-            )
-            dataset_id = profile.get("dataset_id") if profile else None
-            persisted_receipt = (
-                repository.get_sync_v2_source_projection_receipt(
-                    server_profile_id=self.sync_v2_server_profile_id,
-                    authenticated_principal_id=self.sync_v2_authenticated_principal_id,
-                    workspace_scope=self.sync_v2_workspace_scope,
-                    dataset_id=dataset_id,
-                    domain="chat",
-                    source_entity_id=message_id,
-                    source_version=message_version,
-                    source_payload_hash=payload_hash,
-                )
-                if dataset_id
-                else None
-            )
-        except Exception:
-            return ContinuationDurabilityResult(
-                False,
-                "Portable sync projection failed; restore local sync state and retry.",
-            )
-        projected_receipt = (
-            projection.get("receipt") if isinstance(projection, Mapping) else None
-        )
-        if (
-            not isinstance(projection, Mapping)
-            or projection.get("status") != "enqueued"
-            or not isinstance(projected_receipt, Mapping)
-            or persisted_receipt is None
-            or projected_receipt.get("client_envelope_id")
-            != persisted_receipt.get("client_envelope_id")
-            or persisted_receipt.get("source_entity_id") != message_id
-            or persisted_receipt.get("source_version") != message_version
-            or persisted_receipt.get("source_payload_hash") != payload_hash
-        ):
-            return ContinuationDurabilityResult(
-                False,
-                "Portable sync receipt is missing or inconsistent; reconcile and retry.",
-            )
-        return ContinuationDurabilityResult(True, "portable_projection_durable")
 
     def validate_live_native_trace_owner(
         self, cursor, *, message_id, generation_token, checkpoint, message_version
     ) -> None:
-        """Recheck acknowledged current ownership in the trace writer transaction."""
-        with self._generation_owner_scope(message_id):
-            self._require_generation_attempt_locked(message_id, generation_token)
-            from .console_continuation_binding import require_live_native_owner
+        from .console_reasoning_store import validate_live_native_trace_owner
 
-            require_live_native_owner(
-                cursor,
-                self._message_or_raise(message_id),
-                checkpoint=checkpoint,
-                message_version=message_version,
-                current=generation_token is not None
-                and self._message_is_on_active_path(message_id),
-            )
+        validate_live_native_trace_owner(
+            self, cursor, message_id=message_id, generation_token=generation_token,
+            checkpoint=checkpoint, message_version=message_version,
+        )
 
     def _presealed_continuation_finalizer(
         self,
@@ -21068,31 +21127,14 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         continuation_target: ContinuationRestoreTarget | None,
         checkpoint_finalizer: Callable[..., ProviderContinuationCheckpoint],
     ) -> Callable[..., ProviderContinuationCheckpoint]:
-        """Seal a managed checkpoint before its owner's generation scope.
+        from .console_reasoning_store import _presealed_continuation_finalizer
 
-        The finalizer blocks on the plugin worker loop, and Stop on the owner
-        loop waits for that scope (TASK-37653 review). The seal is a pure
-        signature over its four arguments, so the locked write gets it back
-        only for identical arguments; an owner that moved meanwhile refuses.
-        Managed owners are pre-persisted (durable acceptance keeps native id ==
-        persisted id), so a changed message id is a racing writer, not a Stop.
-        """
-        sealed: list[tuple[tuple[Any, ...], ProviderContinuationCheckpoint]] = []
-
-        def seal(*inputs: Any) -> ProviderContinuationCheckpoint:
-            sealed.append((inputs, checkpoint_finalizer(*inputs)))
-            return sealed[-1][1]
-
-        self._continuation_write_value(event, continuation_target, seal)
-
-        def presealed(*inputs: Any) -> ProviderContinuationCheckpoint:
-            if not sealed or sealed[0][0] != inputs:
-                raise RuntimeError(
-                    "Continuation owner changed while sealing; reload and retry."
-                )
-            return sealed[0][1]
-
-        return presealed
+        return _presealed_continuation_finalizer(
+            self,
+            event,
+            continuation_target,
+            checkpoint_finalizer,
+        )
 
     def _continuation_write_value(
         self,
@@ -21100,56 +21142,14 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         continuation_target: ContinuationRestoreTarget | None,
         checkpoint_finalizer: Callable[..., ProviderContinuationCheckpoint] | None,
     ) -> tuple[ConsoleChatMessage, ProviderContinuationCheckpoint, str] | None:
-        """Validate a durable continuation event and resolve its sealed value.
+        from .console_reasoning_store import _continuation_write_value
 
-        Returns ``None`` for an ephemeral run, which retains nothing.
-        """
-        context = event.context
-        if context.durability == "ephemeral":
-            return None
-        if context.agent_kind != "primary" or not context.owner_message_id:
-            raise RuntimeError("Durable continuation needs a distinct assistant owner.")
-        message = self._message_or_raise(context.owner_message_id)
-        self._reject_quarantined_generation_mutation(message)
-        if message.role is not ConsoleMessageRole.ASSISTANT:
-            raise RuntimeError("Durable continuation owner is unavailable.")
-        persistence = self.persistence
-        database = getattr(persistence, "db", None) if persistence is not None else None
-        if database is None:
-            raise RuntimeError(
-                "Provider continuation could not be saved; retry or discard the interrupted run."
-            )
-
-        from .console_continuation_binding import (
-            continuation_event_value,
-            validate_durable_continuation_binding,
-        )
-
-        checkpoint, content = continuation_event_value(message, event)
-        session_id = self._message_session_index.get(message.id)
-        if session_id is None:
-            raise RuntimeError("Durable continuation owner is unavailable.")
-        validate_durable_continuation_binding(
-            message,
-            checkpoint,
+        return _continuation_write_value(
+            self,
+            event,
             continuation_target,
-            self.dispatch_recovery_for_session(session_id),
-            has_finalizer=checkpoint_finalizer is not None,
+            checkpoint_finalizer,
         )
-        if checkpoint_finalizer is not None:
-            conversation_id = self.persist_session_if_needed(session_id)
-            if not conversation_id:
-                raise RuntimeError("Durable managed continuation owner is unavailable.")
-            checkpoint = checkpoint_finalizer(
-                checkpoint,
-                conversation_id,
-                message.persisted_message_id or message.id,
-                context.run_id,
-            )
-            validate_continuation_restore(checkpoint, continuation_target)
-            if checkpoint.managed_resume is None:
-                raise RuntimeError("Managed continuation seal is unavailable.")
-        return message, checkpoint, content
 
     @_continuation_event_owner_scope
     def persist_provider_continuation_event(

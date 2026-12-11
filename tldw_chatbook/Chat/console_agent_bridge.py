@@ -10,6 +10,7 @@ asyncio.to_thread). No widget mutation.
 
 from __future__ import annotations
 
+
 import asyncio
 import contextlib
 import functools
@@ -58,6 +59,9 @@ from tldw_chatbook.Agents.activation import guarded as agent_execution_guard
 from tldw_chatbook.Agents.activation import (
     async_worker_guard as agent_async_worker_guard,  # noqa: F401 - lazy request helper compatibility seam
 )
+
+if TYPE_CHECKING:
+    from tldw_chatbook.Chat.reasoning_prefill import PrefillSnapshot
 
 from tldw_chatbook.Agents.agent_models import (
     WorkOrigin,
@@ -3011,8 +3015,10 @@ class _StreamingProviderResponse(dict[str, Any]):
         value: Mapping[str, Any],
         metadata: ProviderTurnMetadata | None,
         thinking_envelope: ThinkingEnvelope | None = None,
+        prepared_input_tokens: int | None = None,
     ) -> None:
         super().__init__(value)
+        self.prepared_input_tokens = prepared_input_tokens
         self.thinking_envelope = thinking_envelope
         self._provider_continuation = (
             metadata.provider_continuation if metadata is not None else None
@@ -3721,6 +3727,9 @@ class _StreamingModelAdapter:
         live_usage_sink: Callable[[AgentLiveUsageEvent], None] | None = None,
         fallback_providers: tuple[str, ...] = (),
         preset_fallback_state: Callable[[str], dict | None] | None = None,
+        native_provider_dispatched: Callable[[], None] | None = None,
+        reasoning_prefill: PrefillSnapshot | None = None,
+        response_prefill: str | None = None,
     ):
         self._store = store
         # The run's configured provider fallback list (TASK-42525), and a
@@ -3737,6 +3746,10 @@ class _StreamingModelAdapter:
         self._primary_stream_abort: Callable[[], bool] = lambda: False
         self._loop = loop
         self._native_tools = native_tools
+        self._reasoning_prefill = reasoning_prefill
+        self._response_prefill = response_prefill
+        self._native_primary_dispatched = False
+        self._native_provider_dispatched = native_provider_dispatched
         self._provider_stream_signals = provider_stream_signals
         # Its run's Retry start, kept: a later press re-arms the shared signals.
         self._before_provider_dispatch = getattr(
@@ -3898,11 +3911,30 @@ class _StreamingModelAdapter:
             lifeline.shutdown()
             raise
         previous = getattr(self._thread_loop, "loop", None)
+        missing_native_value = object()
+        native_previous = {
+            key: getattr(self._thread_loop, key, missing_native_value)
+            for key in (
+                "request_count",
+                "route_actor_id",
+                "route_chain_id",
+            )
+        }
+        if self._reasoning_prefill is not None:
+            self._thread_loop.request_count = 0
+            self._thread_loop.route_actor_id = None
+            self._thread_loop.route_chain_id = None
         self._thread_loop.loop = lifeline.loop
         try:
             yield
         finally:
             self._thread_loop.loop = previous
+            if self._reasoning_prefill is not None:
+                for key, value in native_previous.items():
+                    if value is missing_native_value:
+                        delattr(self._thread_loop, key)
+                    else:
+                        setattr(self._thread_loop, key, value)
             lifeline.shutdown()
 
     @contextlib.contextmanager
@@ -6231,10 +6263,11 @@ class ConsoleAgentBridge:
     def build_project_instruction_preview_request(
         self,
         *,
-        candidate: StartupInstructionCandidate,
+        candidate: StartupInstructionCandidate | None,
         session_id: str,
         resolution: Any,
         fallback_model: str,
+        native_tools_enabled: bool | None = None,
         session_system_prompt: str,
         agent_messages: list[dict],
         mcp_provider: Any | None = None,
@@ -6256,134 +6289,39 @@ class ConsoleAgentBridge:
         profile_context_service: Any | None = None,
         profile_provider: Any | None = None,
         personal_context_snapshot: ProfileContextSnapshot | None = None,
-    ) -> tuple[dict[str, Any], InstructionSnapshot] | None:
-        """Build a disposable exact first request without a run or consent."""
-        context: Mapping[str, Any] = skills_context or {}
-        if self._skills_service is not None and skills_context is None:
-            context = asyncio.run(self._skills_service.get_context(mode="local"))
-        workspace_id = None
-        ephemeral = False
-        if self._store is not None:
-            try:
-                workspace_id = self._store.session_workspace_id(session_id)
-            except KeyError:
-                pass
-            try:
-                ephemeral = self._store.session_is_ephemeral(session_id)
-            except KeyError:
-                pass
-        native_tools = (
-            True
-            if self._native_tools_enabled is None
-            else bool(self._native_tools_enabled())
-        )
-        script_tool_enabled = False
-        if self._skills_service is not None and request_skill_script_enabled:
-            from tldw_chatbook.Skills_Interop.skill_script_runner import (
-                sandbox_supported,
-            )
+    ) -> tuple[dict[str, Any], InstructionSnapshot | None] | None:
+        """Build a disposable first request with the current bridge authority."""
+        from .console_agent_preview_request import _build_project_instruction_preview_request
 
-            script_tool_enabled = sandbox_supported()
-        run_budget = console_run_budget()
-        runtime_definitions, fleet_max_live = _console_first_request_runtime_context(
-            self._db, run_budget
-        )
-        light_surface = self.light_surface_for(
-            turn_skill_bindings, session_id=session_id
-        )
-        plan = build_console_first_request_plan(
-            shared_registry=self._registry,
-            shared_allowed_tools=self._allowed_tools,
-            context=context,
-            skills_present=self._skills_service is not None,
+        return _build_project_instruction_preview_request(
+            self,
+            candidate=candidate,
+            session_id=session_id,
+            resolution=resolution,
+            fallback_model=fallback_model,
+            native_tools_enabled=native_tools_enabled,
+            session_system_prompt=session_system_prompt,
+            agent_messages=agent_messages,
             mcp_provider=mcp_provider,
             builtin_gate=builtin_gate,
             local_provider=local_provider,
             virtual_cli_provider=virtual_cli_provider,
             raw_shell_provider=raw_shell_provider,
-            library_provider=None,
-            library_authority=None,
-            profile_provider=profile_provider,
-            workspace_id=workspace_id,
-            ephemeral=ephemeral,
-            diff_sink=None,
             scratch_root=scratch_root,
             scratch_lease=scratch_lease,
-            resolution=resolution,
-            fallback_model=fallback_model,
-            session_system_prompt=session_system_prompt,
-            native_tools=native_tools,
             turn_skill_bindings=turn_skill_bindings,
             turn_bundle_block=turn_bundle_block,
-            install_skill_enabled=bool(
-                self._skills_service is not None and request_skill_install_enabled
-            ),
-            run_skill_script_enabled=script_tool_enabled,
+            skills_context=skills_context,
             fork_chat_enabled=fork_chat_enabled,
             new_chat_enabled=new_chat_enabled,
+            request_skill_install_enabled=request_skill_install_enabled,
+            request_skill_script_enabled=request_skill_script_enabled,
             worktree_merge_enabled=worktree_merge_enabled,
-            agent_messages=agent_messages,
-            agent_definitions=runtime_definitions,
-            fleet_max_live=fleet_max_live,
-            run_budget=run_budget,
             persona_policy_rules=persona_policy_rules,
             profile_context_service=profile_context_service,
+            profile_provider=profile_provider,
             personal_context_snapshot=personal_context_snapshot,
-            progress_inbox_exists=self._send_binds_progress_inbox(session_id, ephemeral),
-            light_surface=light_surface,
-            session_disabled_tools=self.session_disabled_tools(session_id),
         )
-        if plan.run_log.requested:
-            # A disposable preview cannot bind a real run-log writer, so it
-            # cannot know whether live first-request history/log tools are
-            # admissible. The controller turns this content-free sentinel
-            # into an explicit unavailable preview rather than guessing.
-            return None
-
-        def no_provider_call(**_kwargs):
-            raise RuntimeError("preview must not call the provider")
-
-        service = AgentService(
-            self._db,
-            plan.registry,
-            chat_call=no_provider_call,
-            run_log_request_plan=plan.run_log,
-        )
-        from tldw_chatbook.Agents.fleet_message_tools import (
-            offer_progress_reader,
-            takes_late_progress,
-        )
-
-        config, runtime_schemas = plan.config, list(plan.schemas.runtime_schemas)
-        if (
-            _run_opens_fleet(plan.schemas, light_surface)
-            and takes_late_progress(
-                runtime_schemas,
-                plan.schemas.active_schemas,
-                plan.schemas.schema_input_budget_tokens,
-            )
-            and agent_models_constants.READ_AGENT_MESSAGES_TOOL_NAME
-            not in config.disabled_runtime_tools
-        ):
-            # As the run itself: a temporary chat's inbox opens after it plans.
-            config = offer_progress_reader(config, runtime_schemas)
-        request, snapshot = service.build_project_instruction_request(
-            candidate=candidate,
-            config=config,
-            api_endpoint=plan.api_endpoint,
-            runtime_schemas=runtime_schemas,
-            messages=list(plan.messages),
-            active_schemas=plan.schemas.active_schemas,
-            input_budget_tokens=plan.schemas.schema_input_budget_tokens,
-            log_active=False,
-        )
-        payload: dict[str, Any] = {
-            "model": plan.config.model,
-            "messages": [dict(message) for message in request.messages],
-        }
-        if request.tools:
-            payload["tools"] = [dict(tool) for tool in request.tools]
-        return payload, snapshot
 
     def build_personal_context_preview_snapshot(
         self,
@@ -6635,6 +6573,9 @@ class ConsoleAgentBridge:
         parent_budget_deadline: float | None = None,
         on_primary_budget_settled: Callable[[RunBudget | bool], None] | None = None,
         session_disabled_tools: Collection[str] = (),
+        native_provider_dispatched: Callable[[], None] | None = None,
+        reasoning_prefill: PrefillSnapshot | None = None,
+        response_prefill: str | None = None,
     ) -> tuple[str, RunOutcome]:
         with self._prepare_native_reply(
             conversation_id=conversation_id,
@@ -6719,6 +6660,9 @@ class ConsoleAgentBridge:
             code_review_provider=code_review_provider,
             on_tool_surface_selected=on_tool_surface_selected,
             session_disabled_tools=session_disabled_tools,
+            native_provider_dispatched=native_provider_dispatched,
+            reasoning_prefill=reasoning_prefill,
+            response_prefill=response_prefill,
         ) as prepared:
             result = prepared.run_primary()
         return result
@@ -6838,6 +6782,9 @@ class ConsoleAgentBridge:
         on_tool_surface_selected: Callable[[int], None] | None = None,
         session_disabled_tools: Collection[str] = (),
         _workflow_preparation: Any | None = None,
+        native_provider_dispatched: Callable[[], None] | None = None,
+        reasoning_prefill: PrefillSnapshot | None = None,
+        response_prefill: str | None = None,
     ):
         from . import console_agent_preparation
 
@@ -6926,6 +6873,9 @@ class ConsoleAgentBridge:
             on_tool_surface_selected=on_tool_surface_selected,
             session_disabled_tools=session_disabled_tools,
             _workflow_preparation=_workflow_preparation,
+            native_provider_dispatched=native_provider_dispatched,
+            reasoning_prefill=reasoning_prefill,
+            response_prefill=response_prefill,
         ) as prepared:
             yield prepared
 
