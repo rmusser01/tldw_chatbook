@@ -944,7 +944,12 @@ machine's own default profile.
   what it replaces, with the keychain values that data uses. **Review
   restore** lists each credential that copy cannot keep, by name, under its
   cause, and shows "Availability: unavailable
-  (rollback_credential_review_required)". Replace runs in recovery mode,
+  (rollback_credential_review_required)". To find them, Review reads private
+  copies of the files that hold credentials, and the plan area shows
+  "Checking which credentials the safety copy can keep…" while it does. The
+  first Review can take a while on a large chat database (later Reviews of
+  the same plan reuse the result), and editing the form stops it. Replace
+  runs in recovery mode,
   which never opens a secure system keychain, so keychain-held credentials
   are listed under "No secure system keychain is available here…
   (credential_keychain_unavailable)": the safety copy cannot keep them, but
