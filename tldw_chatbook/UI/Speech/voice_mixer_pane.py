@@ -386,12 +386,13 @@ class VoiceMixerPane(Vertical):
             self._recipe_error(str(exc))
             return
         store = load_mix_store()
-        existing = None if as_new else next((m for m in store.mixes if m.id == draft.mix_id), None)
+        # Only an active mix is updated in place. One another app instance has
+        # deleted meanwhile is saved as a new mix, so the work is kept and listed.
+        existing = None if as_new else next((m for m in store.active() if m.id == draft.mix_id), None)
         if existing is not None:
             mix = replace(existing, name=draft.name, terms=draft.terms, speed=draft.speed)
         else:
-            mix_id = draft.mix_id if draft.mix_id and not as_new else new_mix_id()
-            mix = SavedMix(mix_id, draft.name, draft.terms, draft.speed)
+            mix = SavedMix(new_mix_id(), draft.name, draft.terms, draft.speed)
         try:
             store = upsert_mix(store, mix)
         except KokoroMixError as exc:  # terms were valid, so it is the name
@@ -563,17 +564,20 @@ class VoiceMixerPane(Vertical):
     @on(Button.Pressed, "#voice-mixer-mine-edit")
     async def _mine_edit(self, event: Button.Pressed) -> None:
         event.stop()
+        if self._selected_mine() is not None:
+            await self._replace_draft(self._edit)
+
+    async def _edit(self) -> None:
+        """Load the selected mix as the file has it now, after any discard prompt."""
+        self._reload_store()
         mix = self._selected_mine()
-        if mix is None:
+        if mix is None:  # deleted meanwhile: the list no longer offers it
             return
         try:
             draft = model.draft_from_recipe(mix.recipe, speed=mix.speed, name=mix.name, mix_id=mix.id)
         except KokoroMixError as exc:
             self._status(str(exc))
             return
-        await self._replace_draft(lambda: self._edit(draft))
-
-    async def _edit(self, draft: model.MixerDraft) -> None:
         self._status("")
         await self._load(draft)
 
