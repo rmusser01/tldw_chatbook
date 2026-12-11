@@ -1756,10 +1756,24 @@ def build_summary_rows(
         Ordered tuple of SummaryRow for the Summary step to render.
     """
     prefill = read_wizard_prefill(app_config)
-    # TASK-34100.20 AC#4: the one predicate. It counts the wizard's one-click
-    # "Use this server" save (F2) through setup provenance, never a template
-    # endpoint, and with or without a default model (Model skipped).
-    provider_ok = has_usable_chat_provider(app_config, environ)
+    # TASK-21149 (UAT S-3): name the provider — "✓ Provider" confirmed
+    # nothing; "✓ Provider — OpenAI" confirms the one fact the user chose.
+    chat_defaults = app_config.get("chat_defaults")
+    provider_name = ""
+    if isinstance(chat_defaults, Mapping):
+        raw_name = chat_defaults.get("provider")
+        if isinstance(raw_name, str):
+            provider_name = raw_name.strip()
+    # TASK-34100.20 AC#4: the one predicate, asked about the provider these
+    # rows name (review r2, g08-r2-01): another provider's key or saved server
+    # never ticks a keyless default, whose Start chatting would open Console
+    # with no usable model (task-2724). It counts the wizard's one-click "Use
+    # this server" save (F2) through setup provenance, never a template
+    # endpoint; after a Model skip the model-skip overlay names the saved
+    # connection instead (first_run_model_skip.rows_after_skip).
+    provider_ok = has_usable_chat_provider(
+        app_config, environ, provider=provider_name
+    )
     from tldw_chatbook.Agents.plain_chat_tool_surface import (
         summarize_tool_surface,
         tool_surface_detail,
@@ -1927,14 +1941,6 @@ def build_summary_rows(
             "configured but not installed — revisit Lab ▸ Models",
         )
 
-    # TASK-21149 (UAT S-3): name the provider — "✓ Provider" confirmed
-    # nothing; "✓ Provider — OpenAI" confirms the one fact the user chose.
-    chat_defaults = app_config.get("chat_defaults")
-    provider_name = ""
-    if isinstance(chat_defaults, Mapping):
-        raw_name = chat_defaults.get("provider")
-        if isinstance(raw_name, str):
-            provider_name = raw_name.strip()
     return (
         SummaryRow(
             "Provider",

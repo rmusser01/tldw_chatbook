@@ -33,6 +33,9 @@ from tldw_chatbook.provider_registry import (
     PROVIDERS_REQUIRING_API_KEY_KEYS,
 )
 from tldw_chatbook.UI.Wizards.first_run_setup_state import (
+    ROW_ATTENTION,
+    ROW_CONFIGURED,
+    ROW_DEFAULT,
     build_summary_rows,
     env_keys_that_silenced_first_run,
     setup_recovery_action,
@@ -86,9 +89,13 @@ def _llama_save(config: dict, *, endpoint: str, model: str) -> dict:
     return _apply(config, mutation)
 
 
-def _provider_row(config: Mapping, environ: Mapping[str, str]):
+def _rows(config: Mapping, environ: Mapping[str, str]) -> dict:
     rows = build_summary_rows(config, environ, rag_deps_installed=False)
-    return {row.label: row for row in rows}["Provider"]
+    return {row.label: row for row in rows}
+
+
+def _provider_row(config: Mapping, environ: Mapping[str, str]):
+    return _rows(config, environ)["Provider"]
 
 
 # --- AC#8: the three cases that keep today's answer ---------------------------
@@ -124,25 +131,50 @@ class TestCasesThatKeepTodaysAnswer:
     def test_use_this_server_then_skip_model_still_reads_ticked(self):
         """c394a7c584: a Model skip saves the connection and no [chat_defaults].
 
-        The kept answer is the one on screen: dev's Summary already reads
-        "✓ Provider — llama.cpp (connection saved)" here, through the
-        model-skip overlay (``first_run_model_skip``), which rewrites the row
-        in the run that skipped. The raw row under it read ✗ on dev (the skip
-        leaves chat_defaults at the template's OpenAI); the one predicate
-        ticks it too, so a later run without the overlay agrees (delta 4).
+        The kept answer is the one on screen, painted by the model-skip
+        overlay (``first_run_model_skip.rows_after_skip``) in the run that
+        skipped: "✓ Provider — llama.cpp (connection saved)". The raw rows
+        under it ask about chat_defaults' provider, the template's keyless
+        OpenAI, and read ✗ and – exactly as on dev (review r2, g08-r2-01).
         """
+        from tldw_chatbook.UI.Wizards.first_run_model_skip import rows_after_skip
+        from tldw_chatbook.UI.Wizards.first_run_setup_state import (
+            build_first_run_summary_actions,
+        )
+
         config = _llama_save(_template(), endpoint=TEMPLATE_LLAMA_URL, model="")
         config["first_run"] = {"setup_started": True}
 
         assert config["chat_defaults"]["provider"] == "OpenAI"  # untouched
         assert config["provider_setup"]["confirmed"] == {"llama_cpp": True}
-        assert _usable(config, {}) is True
-        row = _provider_row(config, {})
-        assert row.ok is True
-        # Known limitation (review g08-r1-02), not a choice: the raw detail
-        # still names chat_defaults' provider, as dev's row did for a key; the
-        # row's owner decides the wording (TASK-34100.20 notes, delta 4).
-        assert row.detail == "OpenAI"
+        assert _usable(config, {}) is True  # the boot offer's answer
+        raw = _rows(config, {})
+        assert (raw["Provider"].state, raw["Provider"].detail) == (
+            ROW_ATTENTION,
+            "no credentials or saved endpoint",
+        )
+        assert (raw["Default model"].state, raw["Default model"].detail) == (
+            ROW_DEFAULT,
+            "not selected",
+        )
+        assert build_first_run_summary_actions(
+            provider_configured=raw["Provider"].ok,
+            model_configured=raw["Default model"].ok,
+        )[0] == "review_provider"
+
+        painted, named = rows_after_skip(
+            tuple(raw.values()),
+            "llama_cpp",
+            {label: row.state for label, row in raw.items()},
+            config,
+        )
+        shown = {row.label: row for row in painted}
+        assert (shown["Provider"].state, shown["Provider"].detail) == (
+            ROW_CONFIGURED,
+            "llama.cpp (connection saved)",
+        )
+        assert shown["Default model"].state == ROW_ATTENTION
+        assert named == "llama_cpp"
 
 
 # --- template values never count ---------------------------------------------
@@ -265,21 +297,71 @@ class TestBehaviourDeltas:
 
         assert should_offer_wizard(config, {"OPENAI_API_KEY": "sk-g08-env"}) is True
 
-    def test_another_providers_saved_server_ticks_the_summary_row(self):
-        """The row now asks the one predicate: any usable provider.
+    def test_another_providers_saved_server_never_ticks_the_defaults_row(self):
+        """Review r2 (g08-r2-01): the rows ask about chat_defaults' provider.
 
-        Its detail still names chat_defaults' provider (dev did the same when
-        another provider held the key). Review g08-r1-02 found that it can now
-        name a provider that cannot chat; the row's owner settles the wording
-        (TASK-34100.20 notes, delta 4), so this pins today's text.
+        A saved llama.cpp server makes llama.cpp usable, not the keyless
+        Anthropic default the rows are labelled with, so the Provider row is
+        ✗ and Default model –, never "✓ Provider — anthropic".
         """
         config = _llama_save(_template(), endpoint=USER_LLAMA_URL, model="")
         config["first_run"] = {"setup_started": True}
-        config["chat_defaults"] = {"provider": "anthropic", "model": ""}
+        config["chat_defaults"] = {"provider": "anthropic", "model": "claude-x"}
 
-        row = _provider_row(config, {})
-        assert row.ok is True
-        assert row.detail == "anthropic"
+        assert _usable(config, {}) is True  # the boot offer's answer
+        rows = _rows(config, {})
+        assert (rows["Provider"].state, rows["Provider"].detail) == (
+            ROW_ATTENTION,
+            "no credentials or saved endpoint",
+        )
+        assert rows["Default model"].ok is False
+
+    def test_another_providers_key_never_ticks_the_defaults_row(self):
+        """A stored Anthropic key beside the template's keyless OpenAI default.
+
+        Dev's row ticked here ("✓ Provider — OpenAI", and "✓ Default model —
+        gpt-5.6-terra" with Start chatting), the same mismatch with a key;
+        the default's provider decides now.
+        """
+        config = _template()
+        config["first_run"] = {"setup_started": True}
+        config["api_settings"]["anthropic"]["api_key"] = "sk-ant-g08-stored"
+
+        rows = _rows(config, {})
+        assert rows["Provider"].ok is False
+        assert (rows["Default model"].state, rows["Default model"].detail) == (
+            ROW_DEFAULT,
+            "not selected",
+        )
+
+    def test_the_defaults_own_provider_ticks_both_rows(self):
+        config = _template()
+        config["first_run"] = {"setup_started": True}
+        config["api_settings"]["openai"]["api_key"] = "sk-g08-stored"
+
+        rows = _rows(config, {})
+        assert (rows["Provider"].state, rows["Provider"].detail) == (
+            ROW_CONFIGURED,
+            "OpenAI",
+        )
+        assert (rows["Default model"].state, rows["Default model"].detail) == (
+            ROW_CONFIGURED,
+            "gpt-5.6-terra",
+        )
+
+    def test_the_predicate_asked_about_one_provider_reads_only_its_table(self):
+        from tldw_chatbook.Setup.entry import has_usable_chat_provider
+
+        config = _llama_save(_template(), endpoint=USER_LLAMA_URL, model="")
+        environ = {"ANTHROPIC_API_KEY": "sk-ant-g08-env"}
+
+        assert has_usable_chat_provider(config, environ) is True
+        # chat_defaults spells providers either way ("OpenAI", "llama_cpp").
+        assert has_usable_chat_provider(config, environ, provider="llama_cpp") is True
+        assert has_usable_chat_provider(config, environ, provider="Anthropic") is True
+        assert has_usable_chat_provider(config, environ, provider="OpenAI") is False
+        assert has_usable_chat_provider(config, environ, provider="") is False
+        assert has_usable_chat_provider(config, environ, provider="nonesuch") is False
 
     @pytest.mark.parametrize(
         "edit",
