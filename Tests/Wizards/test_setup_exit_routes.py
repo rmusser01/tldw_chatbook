@@ -52,17 +52,28 @@ def _receiver(**overrides) -> SimpleNamespace:
     return receiver
 
 
-def _continue(receiver: SimpleNamespace, result: dict) -> list[str]:
-    """Run the executor and return the warnings it logged."""
+def _continue_records(receiver: SimpleNamespace, result: dict) -> list[tuple[str, str]]:
+    """Run the executor; return ``(level, message)`` for each record it logged
+    at warning or above, so a test pins the level as well as the text."""
     from tldw_chatbook.app import TldwCli
 
-    warnings: list[str] = []
-    sink = logger.add(warnings.append, level="WARNING", format="{message}")
+    records: list[tuple[str, str]] = []
+    sink = logger.add(
+        lambda message: records.append(
+            (message.record["level"].name, message.record["message"])
+        ),
+        level="WARNING",
+    )
     try:
         TldwCli._continue_first_run_wizard_result(receiver, result)
     finally:
         logger.remove(sink)
-    return [str(message).strip() for message in warnings]
+    return records
+
+
+def _continue(receiver: SimpleNamespace, result: dict) -> list[str]:
+    """Run the executor and return the messages it logged at warning or above."""
+    return [message for _level, message in _continue_records(receiver, result)]
 
 
 def _run_completed(receiver: SimpleNamespace, result: dict) -> NavigateToScreen:
@@ -168,9 +179,18 @@ def test_a_manual_settings_exit_opens_that_category(category):
 
 
 def test_no_route_after_completing_only_refreshes_the_catalog():
-    from tldw_chatbook.Setup.exit_routes import ExitCatalogRefresh, admit_exit_route
+    from tldw_chatbook.Setup.exit_routes import (
+        ExitCatalogRefresh,
+        ExitRefused,
+        admit_exit_route,
+    )
 
     assert admit_exit_route(None, completed=True, context=None) == ExitCatalogRefresh()
+    # Dev parity (review g08-r1-06): "no route" admits no context at all, not
+    # even the empty dict the tab routes accept.
+    assert admit_exit_route(None, completed=True, context={}) == ExitRefused(
+        "unexpected_context"
+    )
 
     receiver = _receiver()
     assert _continue(receiver, {"completed": True, "exit_route": None}) == []
@@ -269,6 +289,15 @@ def test_a_cancelled_wizard_still_lands_on_the_console():
             "None",
             "unexpected_context",
         ),
+        # Review g08-r1-06: dev required exit_context to be absent for "no
+        # route" (not merely empty, as the tab routes allow), so an empty dict
+        # neither refreshes the catalog nor passes silently.
+        (
+            {"completed": True, "exit_route": None, "exit_context": {}},
+            "NoneType",
+            "None",
+            "unexpected_context",
+        ),
     ],
 )
 def test_a_refused_route_logs_its_type_id_and_reason_but_not_its_context(
@@ -276,13 +305,18 @@ def test_a_refused_route_logs_its_type_id_and_reason_but_not_its_context(
 ):
     receiver = _receiver()
 
-    logged = _continue(receiver, result)
+    logged = _continue_records(receiver, result)
 
+    # Exactly one record, at warning: not dropped to info, not raised to error
+    # (review g08-r1 F2 pins the level, not only the text).
     assert logged == [
-        "First-run setup exit refused "
-        f"(route_type={route_type}, route={route_text}, reason={reason})"
+        (
+            "WARNING",
+            "First-run setup exit refused "
+            f"(route_type={route_type}, route={route_text}, reason={reason})",
+        )
     ]
-    assert _CONTEXT_CANARY not in "".join(logged)
+    assert _CONTEXT_CANARY not in "".join(message for _level, message in logged)
     receiver.post_message.assert_not_called()
     receiver.run_worker.assert_not_called()
     receiver._schedule_startup_model_catalog_refresh.assert_not_called()
