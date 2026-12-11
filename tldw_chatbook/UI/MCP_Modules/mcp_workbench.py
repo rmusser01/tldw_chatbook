@@ -977,12 +977,11 @@ class MCPWorkbench(Container):
     def compose(self) -> ComposeResult:
         from tldw_chatbook.MCP.console_snapshot import console_mcp_unavailable_reason
 
-        # task-35151: rail + canvas ride inside #mcp-hub-row so the grid's
-        # children are [row, inspector]. Wide screens see the same triad as
-        # before (the row carries the rail+canvas fr sum, so every pane's
-        # share of the grid is unchanged); `.mcp-stacked` flips the grid to
-        # `layout: vertical` below the compact minimums, turning the same DOM
-        # into ADR-148's stacked triad -- inspector band under the row.
+        # task-35151: #mcp-hub-row holds the rail and canvas so the outer grid
+        # has two children: that row and the inspector. The row carries their
+        # combined fr share on wide screens. Below the compact minimums,
+        # `.mcp-stacked` uses a vertical layout for ADR-148's stacked triad,
+        # with the inspector below the row.
         with Horizontal(id="mcp-hub-grid", classes="destination-workbench"):
             with Horizontal(id="mcp-hub-row"):
                 yield MCPRail(
