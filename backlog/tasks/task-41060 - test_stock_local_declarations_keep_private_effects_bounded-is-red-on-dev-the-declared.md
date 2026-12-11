@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-11-15 02:03
-updated_date: '2026-12-10 23:20'
+updated_date: '2026-12-11 00:40'
 labels:
 - follow-up
 - architecture-review-2026-10-25
@@ -64,12 +64,15 @@ Commits:
 **Changes (AC#2), all in `Tests/Chat/test_console_ssh_custody.py`.** No assertion was dropped.
 - **Node 2** (`test_caller_snapshot_cannot_prove_mcp_footprint_is_bounded[True-ssh_console0]`): the test now expects the refusal. Changing a pending capture's detached `mcp_definition_complete` raises "Original MCP capture source is unavailable; send again." (11d71e5db5), and no tree or model payload follows. ADR-285 says a changed detached field needs "fresh capture/refusal"; refusal is the stronger form of the test's own claim.
 - **Node 3** (`test_changed_original_provider_callback_refuses_after_enqueue[handler]`): the copy is now pinned per param. `handler` expects "ordinary local handler source changed"; the other three keep "original SSH". The safety assertions are unchanged: `not invoked`, no SSH call, and `tool_workers == 0`.
-- **Nodes 1 and 4** (`test_stock_local_declarations_keep_private_effects_bounded[ssh_console0-False-False]`, `test_original_local_virtual_source_and_roots_are_in_initial_maximum[False-ssh_console0]`): their bounded params now call a new `use_bound_stock_mcp(h)`.
+- **Nodes 1 and 4** (`test_stock_local_declarations_keep_private_effects_bounded[ssh_console0-False-False]`, `test_original_local_virtual_source_and_roots_are_in_initial_maximum[False-ssh_console0]`): their bounded params now call a new `use_bound_stock_mcp(h, request)`.
   - It replaces the rig's MCP store and permission store with stores in the selected profile's data folder, so they bind to backup custody, and with the real `_default_manifest_provider`.
   - It denies every built-in MCP tool and re-grants the fixture's session grants.
   - It asserts, unpatched, `standard_console_sources(service)` and `_mcp_metadata_is_closed(service)`. The second binds to the real `MCP/server.py` manifest identity.
   - Node 1 also asserts that the captured `mcp_definition_maximum` is empty.
   - These two params remain the only proof in the ssh rig that a turn can be admitted with a bounded footprint.
+  - Its stores sit in the bootstrap profile that every test in the process shares, and conftest restores only that profile's `config.toml`. In round 2 the helper left `mcp_permissions.json`, with 33 denies, behind (review round 2, I2). It now saves both store files first and restores them with `request.addfinalizer`, unlinking any that were absent, as the `hook_file` fixture does.
+    - Victims, one process (`-p no:xdist`): both bounded nodes, then `Tests/UI/test_console_mcp_catalog_anchor.py` and `Tests/UI/test_console_send_without_mcp_store.py`. The round-2 rig (537bc6b28d) gave 8 failed, 36 passed; the fixed helper gave 44 passed.
+    - Profile dump (every file under `TLDW_TEST_CONFIG_ROOT`) before and after both bounded nodes: on the round-2 rig `mcp_permissions.json` appears; with the fix nothing does but the empty `config.toml.lock` and `hook_permissions.json.lock`. Those two also appear around an opaque param that never calls the helper, so they come from the existing `hook_file` and config rig, not this change.
 
 **Negative controls**, on head with `-n 0`:
 - Helper without the built-in deny: both bounded params fail (`ValueError: composition mode requires an unresolved MCP maximum`).

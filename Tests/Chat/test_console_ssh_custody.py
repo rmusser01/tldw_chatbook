@@ -238,7 +238,7 @@ async def ssh_console(mcp_case, hook_file, monkeypatch, tmp_path, request):
         assert_control_peers_ended(tmp_path)
 
 
-def use_bound_stock_mcp(h):
+def use_bound_stock_mcp(h, request):
     """Serve the app's own MCP sources, with every built-in MCP tool denied.
 
     `mcp_case` serves a custom manifest (`manifest_provider=dict`) from an
@@ -248,6 +248,10 @@ def use_bound_stock_mcp(h):
     selected profile's data folder, so they bind to backup custody, and the
     manifest is the real one. Denying its built-in tools empties the turn's
     MCP maximum without patching either check.
+
+    The folder is the bootstrap profile every test in this process shares, and
+    conftest restores only its `config.toml`. Both stores are put back as they
+    were, absent included, or their denies fail later MCP tests (fu-BL2 I2).
     """
     from tldw_chatbook import config
     from tldw_chatbook.MCP import console_snapshot
@@ -260,6 +264,19 @@ def use_bound_stock_mcp(h):
     from tldw_chatbook.MCP.permission_store import MCPPermissionStore
 
     data = config.get_user_data_dir()
+    saved = {
+        path: path.read_bytes() if path.exists() else None
+        for path in (data / "local_mcp_store.json", data / "mcp_permissions.json")
+    }
+
+    def restore():
+        for path, body in saved.items():
+            if body is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(body)
+
+    request.addfinalizer(restore)
     service = h.case.service
     service.local_service = LocalMCPControlService(
         store=LocalMCPStore(data / "local_mcp_store.json"),
@@ -294,6 +311,7 @@ async def test_stock_local_declarations_keep_private_effects_bounded(
     opaque,
     custom_factory,
     monkeypatch,
+    request,
 ):
     from dataclasses import replace
 
@@ -301,7 +319,7 @@ async def test_stock_local_declarations_keep_private_effects_bounded(
 
     h = ssh_console
     if not opaque:
-        use_bound_stock_mcp(h)
+        use_bound_stock_mcp(h, request)
     binding = h.rig.registry.list_runtime_bindings(h.rig.session.workspace_id)[0]
     h.rig.registry.remove_runtime_binding(binding.binding_id)
     h.case.service.set_tool_state("local:fixture", "fixture", "deny", tool=h.case.tool)
@@ -366,7 +384,7 @@ async def test_stock_local_declarations_keep_private_effects_bounded(
 )
 @pytest.mark.parametrize("custom_factory", [False, True])
 async def test_original_local_virtual_source_and_roots_are_in_initial_maximum(
-    ssh_console, monkeypatch, custom_factory
+    ssh_console, monkeypatch, custom_factory, request
 ):
     from dataclasses import replace
 
@@ -375,7 +393,7 @@ async def test_original_local_virtual_source_and_roots_are_in_initial_maximum(
 
     h, seen, constructions = ssh_console, [], []
     if not custom_factory:
-        use_bound_stock_mcp(h)
+        use_bound_stock_mcp(h, request)
     remote = h.rig.registry.list_runtime_bindings(h.rig.session.workspace_id)[0]
     h.rig.registry.remove_runtime_binding(remote.binding_id)
     local = h.root / "virtual-workspace"
