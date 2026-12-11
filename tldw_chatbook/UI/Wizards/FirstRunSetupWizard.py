@@ -3055,6 +3055,7 @@ class FirstRunSetupWizard(WizardScreen):
         self.rerun = rerun
         self.resume_draft = resume_draft
         self.provider_dismiss_warning_seconds = provider_dismiss_warning_seconds
+        frame_tier.preload_frame_sheet(self)  # TASK-34100.12: no app-wide restyle
 
     def compose(self) -> ComposeResult:
         frame_tier.apply_frame_tier(self, self.app.size.height)  # TASK-34100.12

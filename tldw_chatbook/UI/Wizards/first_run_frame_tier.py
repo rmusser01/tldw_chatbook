@@ -53,6 +53,34 @@ TALL_TIER_CLASS = "setup-frame-tall"
 FrameTier = Literal["short", "regular", "tall"]
 
 
+def preload_frame_sheet(screen: Screen) -> None:
+    """Parse the tier sheet before the wizard is pushed, restyling nothing.
+
+    ``push_screen`` would read it through ``App._load_screen_css``, which
+    then restyles every node of every screen -- seconds on a rerun from
+    Settings with a long Console transcript mounted (the Delete receipt's
+    TASK-33628.5.1 measurement). Every rule in the sheet names the wizard's
+    own types or ``setup-frame-*`` classes, so no mounted node can match it;
+    the wizard's nodes take the rules as they mount.
+
+    Args:
+        screen: The wizard, while it is constructed. Built outside a running
+            app (no stylesheet yet), or with a sheet that cannot be read
+            here, it leaves the load to ``push_screen``.
+    """
+    try:
+        stylesheet = screen.app.stylesheet
+    except Exception:  # noqa: BLE001 - no running app: push_screen loads it
+        return
+    if stylesheet.has_source(FRAME_SHEET, ""):
+        return
+    try:
+        stylesheet.read(FRAME_SHEET)
+        stylesheet.reparse()
+    except Exception:  # noqa: BLE001 - push_screen reports it as it always did
+        stylesheet.source.pop((FRAME_SHEET, ""), None)
+
+
 def frame_tier(rows: int) -> FrameTier:
     """Name the height tier for a terminal ``rows`` tall.
 
