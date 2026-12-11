@@ -128,18 +128,9 @@ ConsolePromptQueueRegion.-visible {
     display: block;
 }
 
-
-
-
-
-
-
-
-
 ConsolePromptQueueRegion.-narrow #console-prompt-queue-preview {
     display: none;
 }
-
 
 ConsolePromptQueueRegion.-narrow #console-prompt-queue-summary {
     width: 1fr;
@@ -1030,14 +1021,6 @@ TrajectoryScreen {
     background: $background;
 }
 
-
-
-
-
-
-
-
-
 TrajectoryScreen.trace-detail-full #trajectory-search,
 TrajectoryScreen.trace-detail-full #trajectory-timeline,
 TrajectoryScreen.trace-detail-full #trajectory-table {
@@ -1054,7 +1037,6 @@ TrajectoryScreen.trace-detail-full #trajectory-inspector {
 /* ===== WIDGET: TraceFilterBar (UI/Widgets/trace_filter_bar.py) ===== */
 
 TraceFilterBar { width: 1fr; height: 3; }
-
 
 TraceFilterBar #trace-filter-wide > Select { width: 1fr; min-width: 0; height: 3; margin: 0; }
 
@@ -1523,38 +1505,6 @@ ConsoleReactionPickerModal {
     align: center middle;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 ConsoleReactionPickerModal.-narrow #console-reaction-picker-modal {
     width: 100%;
     height: 100%;
@@ -1793,9 +1743,6 @@ WorkspaceArchiveReceiptModal { align: center middle; }
 PortraitRadio { height: auto; width: 100%; min-width: 0; }
 PortraitRadio Static.portrait-radio-line { height: 1; width: 100%; text-wrap: nowrap; text-overflow: ellipsis; }
 
-
-
-
 PortraitRadio.voice-compact #console-character-voice-meter { display: none; }
 
 /* ===== WIDGET: LibraryEmergencyReturn (Widgets/Library/library_emergency_return.py) ===== */
@@ -1824,7 +1771,6 @@ LibraryNoteFolderTargetDialog > Vertical {
 }
 
 /* ===== WIDGET: LibraryNoteImportCanvas (Widgets/Library/library_note_import_canvas.py) ===== */
-
 
 
 LibraryNoteImportCanvas {
@@ -1871,8 +1817,6 @@ LibraryNoteImportCanvas .note-import-error {
     color: $text-error;
     text-style: bold;
 }
-
-
 
 LibraryNoteImportCanvas #notes-import-review-options {
     height: auto;
@@ -2066,13 +2010,6 @@ BuddyCharacterReviewDialog #buddy-status { height: auto; max-height: 4; }
 
 BuddyConversationModal { align: center middle; }
 
-
-
-
-
-
-
-
 BuddyConversationModal.compact #buddy-reply { height: 3; }
 BuddyConversationModal.compact #buddy-conversation-title { height: 1; }
 
@@ -2229,7 +2166,6 @@ PersonaProfileEditorWidget .ds-toolbar Button {
     margin-right: 1;
 }
 
-
 PersonaProfileEditorWidget .is-invalid {
     border: round red;
 }
@@ -2353,7 +2289,6 @@ PersonasCharacterEditorWidget #personas-char-editor-advanced-toggle {
     border: none;
 }
 
-
 PersonasCharacterEditorWidget #personas-char-editor-generate-toolbar {
     height: auto;
     width: 100%;
@@ -2417,13 +2352,11 @@ PersonasCharacterEditorWidget #personas-char-editor-avatar-generate {
     border: none;
 }
 
-
 PersonasCharacterEditorWidget #personas-char-editor-avatar-thumb {
     height: 10;
     max-width: 24;
     max-height: 10;
 }
-
 
 PersonasCharacterEditorWidget .personas-char-editor-expr-set-row {
     height: auto;
@@ -2431,7 +2364,6 @@ PersonasCharacterEditorWidget .personas-char-editor-expr-set-row {
     overflow-x: auto;
     scrollbar-size-horizontal: 0;
 }
-
 
 PersonasCharacterEditorWidget #personas-char-editor-expr-header {
     width: auto;
@@ -2451,13 +2383,11 @@ PersonasCharacterEditorWidget #personas-char-editor-style-pick {
     border: none;
 }
 
-
 PersonasCharacterEditorWidget #personas-char-editor-style-readout {
     width: auto;
     min-width: 0;
     margin-left: 2;
 }
-
 
 PersonasCharacterEditorWidget .personas-char-editor-expression-slot {
     height: auto;
@@ -2491,7 +2421,6 @@ PersonasCharacterEditorWidget .personas-char-editor-expr-generate {
     border: none;
 }
 
-
 PersonasCharacterEditorWidget .personas-char-editor-expr-thumb {
     height: 10;
     max-width: 24;
@@ -2522,7 +2451,6 @@ PersonasCharacterEditorWidget .ds-toolbar Button {
     border: none;
     margin-right: 1;
 }
-
 
 PersonasCharacterEditorWidget .is-invalid {
     border: round red;
@@ -2764,7 +2692,6 @@ PersonasInspectorPane #personas-export-include-tts {
     width: 100%;
     height: auto;
 }
-
 
 PersonasInspectorPane #personas-export-include-tts:disabled {
     opacity: 100%;
@@ -3412,8 +3339,6 @@ WorkspaceChangeReviewPanel {
 /* ===== WIDGET: BugReportDialog (Widgets/bug_report_dialog.py) ===== */
 
 BugReportDialog { align: center middle; }
-
-
 
 BugReportDialog .form-textarea { height: 5; }
 

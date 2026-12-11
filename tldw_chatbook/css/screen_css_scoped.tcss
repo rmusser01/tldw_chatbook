@@ -69,7 +69,6 @@ ConsoleExchangeExportDialog #exchange-export-status.-error { color: $error; }
 /* ===== WIDGET: ConsolePromptComparisonModal (Widgets/Console/console_prompt_comparison_modal.py) ===== */
 
 
-
 ConsolePromptComparisonModal #console-prompt-comparison-modal {
     width: 90%;
     max-width: 100;
@@ -182,7 +181,6 @@ TraceExportDialog #trace-export-status.-error {
 /* ===== WIDGET: NoteSelectionDialog (Widgets/Note_Widgets/note_selection_dialog.py) ===== */
 
 
-
 NoteSelectionDialog #note-selection-container {
     width: 80;
     height: 50;
@@ -261,7 +259,6 @@ NoteSelectionDialog .button-row Button {
 }
 
 /* ===== WIDGET: ConversationSelectionDialog (Widgets/conversation_selection_dialog.py) ===== */
-
 
 
 ConversationSelectionDialog #conversation-selection-container {
@@ -347,7 +344,6 @@ ConversationSelectionDialog .button-row Button {
 /* ===== WIDGET: EmojiPickerScreen (Widgets/emoji_picker.py) ===== */
 
 
-
 EmojiPickerScreen #dialog {
     width: 80%;
     max-width: 120;
@@ -423,9 +419,6 @@ EmojiPickerScreen .dialog-title {
 /* ===== WIDGET: FileExtractionDialog (Widgets/file_extraction_dialog.py) ===== */
 
 
-
-
-
 FileExtractionDialog .dialog-title {
     text-align: center;
     text-style: bold;
@@ -463,7 +456,6 @@ FileExtractionDialog #filename-input {
 }
 
 /* ===== WIDGET: VoiceBlendDialog (Widgets/voice_blend_dialog.py) ===== */
-
 
 
 VoiceBlendDialog #voice-blend-container {

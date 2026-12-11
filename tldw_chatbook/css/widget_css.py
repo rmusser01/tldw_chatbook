@@ -994,6 +994,10 @@ _TRAILING_SPACE_OR_STRING = re.compile(
     r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[ \t]+(?=\n|$)""",
     re.DOTALL,
 )
+_BLANK_LINE_RUN_OR_STRING = re.compile(
+    r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\n{3,}""",
+    re.DOTALL,
+)
 
 
 def without_source_comments(css: str) -> str:
@@ -1001,22 +1005,29 @@ def without_source_comments(css: str) -> str:
 
     Textual skips comments without inserting whitespace, so ``Button/*x*/.on``
     must remain a compound selector. Existing surrounding whitespace stays
-    intact. Quoted text is protected in both the comment and trailing-space
-    passes, including strings containing comment markers or trailing spaces.
+    intact, except that every run of two or more blank lines collapses to
+    one blank line (TASK-45801: 1,264 B of boot-parsed newlines; runs the
+    builder adds at its own joins, outside this function, remain). Quoted text is protected in every pass, including strings
+    containing comment markers, trailing spaces or newlines.
     Module provenance banners are added separately by the builder.
 
     Args:
         css: Source stylesheet text, including comments and quoted values.
 
     Returns:
-        Stylesheet text without source comments or unquoted trailing spaces.
+        Stylesheet text without source comments, unquoted trailing spaces or
+        runs of more than one blank line.
     """
     without_comments = _SOURCE_COMMENT_OR_STRING.sub(
         lambda match: "" if match.group().startswith("/*") else match.group(), css
     )
-    return _TRAILING_SPACE_OR_STRING.sub(
+    without_trailing = _TRAILING_SPACE_OR_STRING.sub(
         lambda match: match.group() if match.group()[0] in "\"'" else "",
         without_comments,
+    )
+    return _BLANK_LINE_RUN_OR_STRING.sub(
+        lambda match: match.group() if match.group()[0] in "\"'" else "\n\n",
+        without_trailing,
     )
 
 

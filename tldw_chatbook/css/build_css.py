@@ -490,6 +490,13 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
     # moved selector set are IDENTICAL to the pre-carve agentic split's
     # library owner (asserted during the carve); lazily loaded by
     # LibraryScreen's CSS_PATH.
+    # TASK-45801 / ADR-097: Input's placeholder, selection and cursor
+    # component classes are claimed exactly (as the Roleplay split claims
+    # `input--placeholder`), so the LIB-03 input rules #4023 wrote for this
+    # sheet leave boot as their source comment says. No other rule in these
+    # modules names them, and each such selector is anchored by a library
+    # id or the LibraryScreen type, which
+    # Tests/UI/test_css_generated_comments.py keeps true.
     ScreenOwnedSplit(
         modules=(
             "features/_library.tcss",
@@ -498,7 +505,14 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
             "features/_library_artifacts.tcss",
         ),
         sheets={"library": "screen_agentic_library.tcss"},
-        prefixes={"library": ("library",)},
+        prefixes={
+            "library": (
+                "library",
+                "input--placeholder",
+                "input--selection",
+                "input--cursor",
+            )
+        },
         pinned=frozenset(),
     ),
     # ADR-161 task 10: the settings vocabulary's split source. The

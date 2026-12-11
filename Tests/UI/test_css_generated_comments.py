@@ -1,6 +1,7 @@
 """Generated bundles omit source prose without changing the CSS token stream."""
 
 from pathlib import Path
+import re
 
 import pytest
 from textual.css.parse import parse_selectors
@@ -134,3 +135,69 @@ def test_real_bundled_block_comment_removal_preserves_tokens(block):
         assert normalized_tokens(
             widget_css.without_source_comments(stream)
         ) == normalized_tokens(stream)
+
+
+def test_removed_comments_leave_at_most_one_blank_line():
+    """TASK-45801: every run of two or more blank lines collapses to one.
+
+    The collapse saved 1,264 B of the 2026-12-10 boot sheets, all parsed
+    before first paint (151 B of runs the builder adds at its own joins
+    remain). Quoted text keeps its own newlines.
+    """
+    source = """/* Banner rationale. */
+
+A { width: 1; }
+/* Rationale line one. */
+/* Rationale line two. */
+
+B {
+    /* Body rationale. */
+
+    height: 1;
+}
+"""
+    result = build_css._without_source_comments(source)
+    assert "\n\n\n" not in result
+    assert result == "\n\nA { width: 1; }\n\nB {\n\n    height: 1;\n}\n"
+    assert normalized_tokens(result) == normalized_tokens(source)
+    quoted = 'C { border-title: "x\\\n\n\n\ny"; }'
+    assert build_css._without_source_comments(quoted) == quoted
+
+
+def test_library_split_component_claims_stay_library_anchored():
+    """TASK-45801: the library split claims Input's component classes exactly.
+
+    A claimed component class names no screen, so a rule on it moves to the
+    lazily loaded Library sheet safely only while the same selector also
+    names a library id/class or the ``LibraryScreen`` type. A bare
+    ``Input > .input--placeholder`` there would restyle no other screen until
+    Library is first opened.
+    """
+    claims = {"input--placeholder", "input--selection", "input--cursor"}
+    split = build_css._SPLITS_BY_MODULE["features/_library.tcss"]
+    assert claims <= set(split.prefixes["library"])
+
+    def anchored(member: str) -> bool:
+        tokens = re.findall(r"[#.]([A-Za-z0-9_-]+)", member)
+        return re.search(r"\bLibraryScreen\b", member) is not None or any(
+            token == "library" or token.startswith("library-") for token in tokens
+        )
+
+    sheet = Path(build_css.__file__).parent / "screen_agentic_library.tcss"
+    text = re.sub(r"/\*.*?\*/", "", sheet.read_text(encoding="utf-8"), flags=re.S)
+    claimed = [
+        " ".join(member.split())
+        for selector in re.findall(r"([^{}]+)\{", text)
+        for member in selector.split(",")
+        if any(
+            token == claim or token.startswith(claim + "-")
+            for token in re.findall(r"[#.]([A-Za-z0-9_-]+)", member)
+            for claim in claims
+        )
+    ]
+    assert len(claimed) >= 5, claimed
+    assert [member for member in claimed if not anchored(member)] == []
+    # The guard itself is not vacuous:
+    assert not anchored("Input > .input--placeholder")
+    assert anchored("#library-shell-grid Input > .input--placeholder")
+    assert anchored("LibraryScreen Input:focus > .input--cursor")

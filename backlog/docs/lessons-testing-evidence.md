@@ -27541,3 +27541,19 @@ are separate pieces of evidence.
 **What to do.** Any test that pins contention on the config lock, or a read refused by a native pause, must drop the config caches first with `config._invalidate_config_caches()`, as a real write does (`_write_raw_cli_config_unlocked`). Otherwise the read is served warm: it takes no lock and meets no pause.
 
 Make the setup prove it reached the guarded path. For example, wait on an event set inside `_config_file_lock`, or assert that the pause refused the read. A test that only asserts the outcome passes or fails without ever exercising the path.
+
+## A "this rule lives in the lazy sheet" comment is not evidence it left boot
+
+**TASK-45801, 2026-12-10.** #4023 added three Library Input rules whose source
+comment said they belonged to the lazily loaded Library sheet. build_css's
+ScreenOwnedSplit moves a block only when every id/class token in it matches an
+owner prefix, and `.input--placeholder` / `.input--selection` /
+`.input--cursor` matched none, so all three stayed in the boot bundle (459 B).
+Together with #4017's Console CSS that put dev 1,334 B over the boot CSS
+ratchet. Both PRs' own "UI latency guardrails" job failed on that ratchet and
+both merged, so the breach surfaced only in the nightly. When a rule is meant
+to be screen-owned, grep the generated `tldw_cli_modular.tcss` for its
+selector after `build_css.py`; claim a shared token in the split exactly (the
+Roleplay split's `input--placeholder` is the precedent) and keep every such
+selector anchored to the screen, as `Tests/UI/test_css_generated_comments.py`
+now checks for the Library split.
