@@ -3817,6 +3817,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         self, request: FolderAccessRequest
     ) -> FolderAccessDecision | None:
         """Wait for one foreground Console review on the owning run's worker."""
+        from tldw_chatbook.Agents.execution_capacity import current_tool_operation
         from tldw_chatbook.Chat.console_external_file_access import (
             FolderAccessReview,
             _FolderReviewState,
@@ -3841,15 +3842,29 @@ class InterruptRoundHost(InitialHookReviewMixin):
             or not access._open_review(pin)
         ):
             return None
+        operation = current_tool_operation()
+        if operation is not None:
+            turn_cancel = cancel_event
+
+            class FolderRoundCancellation:
+                def is_set(self) -> bool:
+                    return turn_cancel.is_set() or operation.stopping
+
+            cancel_event = FolderRoundCancellation()
+
+        grant = access.grant if pin is None else None
+        approved = grant.directories if grant is not None else ()
         review = _FolderReviewState(
             request,
             FolderAccessReview(
                 request_id=self.read_global_uuid4()().hex,
                 attempt_id=access.attempt_id,
-                workspace_name=access.workspace_name,
+                workspace_name=(
+                    access.workspace_name if pin is None else pin.workspace.name
+                ),
                 destination=access.route.display,
                 reason=display_value(request.reason[:1000]),
-                approved_paths=access.approved_paths if pin is None else (),
+                approved_paths=tuple(chain.canonical_root for chain in approved),
                 operation="search" if pin is None else "pin",
                 paths=() if pin is None else (pin.proposed_path,),
                 change_review_enabled=pin is not None
@@ -3859,6 +3874,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
             directories=(pin.directory,)
             if pin is not None and pin.directory is not None
             else (),
+            approved_directories=approved,
         )
         request_id = review.review.request_id
         state = {
@@ -3971,10 +3987,12 @@ class InterruptRoundHost(InitialHookReviewMixin):
             before = review.review
             if before.operation == "pin":
                 return None
-            previous = {chain.canonical_root: chain for chain in review.directories}
+            previous = {str(chain.canonical_root): chain for chain in review.directories}
+            approved = review.approved_directories
             if expected_revision is not None and expected_revision != before.revision:
                 return None
         from tldw_chatbook.Chat.console_external_file_access import (
+            _new_directories,
             display_value,
             review_directory,
         )
@@ -3982,20 +4000,20 @@ class InterruptRoundHost(InitialHookReviewMixin):
             WorkspaceRegistryServiceError,
         )
 
-        directories = {}
+        directories = []
         errors = []
-        for path in dict.fromkeys(paths):
+        for spelling, path in {str(path): path for path in paths}.items():
             try:
                 chain = review_directory(path)
             except (OSError, RuntimeError, ValueError, WorkspaceRegistryServiceError):
                 errors.append(display_value(path))
                 continue
-            original = previous.get(path)
+            original = previous.get(spelling)
             if original is not None and chain != original:
                 errors.append(display_value(path))
                 continue
-            if chain.canonical_root not in before.approved_paths:
-                directories[chain.canonical_root] = chain
+            directories.append(chain)
+        additions = _new_directories(approved, tuple(directories))
         error = (
             f"Choose an available folder. Check {', '.join(errors)}" if errors else ""
         )
@@ -4007,7 +4025,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
                 or review.review is not before
             ):
                 return None
-            return review.update(tuple(directories.values()), error)
+            return review.update(additions, error)
 
     def resolve_folder_access(
         self, decision: FolderAccessDecision, *, presentation_token: object
@@ -4222,6 +4240,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
         round_cancel_event = self.read_controller__bind_round_cancel_signal()(
             session_id
         )
+        from tldw_chatbook.Agents.execution_capacity import current_ordinary_tree
         from tldw_chatbook.Agents.mcp_tool_provider import (
             current_mcp_invocation_policies,
         )
@@ -4244,6 +4263,9 @@ class InterruptRoundHost(InitialHookReviewMixin):
             round_cancel_event = HookRoundCancellation()
         visit_cancel_event = self.read_controller__bind_visit_cancel_signal()()
         owning_run_id = self.read_global_current_run_id()()
+        tree = current_ordinary_tree()
+        # Later tool arguments can contain text from a scoped file result.
+        # Suppress the independent summarizer even if the card is remounted.
         round_state: dict[str, Any] = {
             "event": event,
             "decisions": decisions,
@@ -4253,7 +4275,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
             "calls": tuple(pending),
             "revoked": False,
             "summary": None,
-            "summary_fired": False,
+            "summary_fired": getattr(tree, "external_file_route", None) is not None,
             "cancel_event": round_cancel_event,
             "visit_event": visit_cancel_event,
         }

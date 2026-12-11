@@ -88,3 +88,24 @@ def test_pin_checks_reviewed_consent_and_stop_before_the_write(tmp_path):
         assert registry.list_folder_bindings(workspace.workspace_id) == ()
     finally:
         registry.db.close()
+
+
+def test_pin_refuses_renamed_workspace_after_reviewed_name_is_reused(tmp_path):
+    registry = LocalWorkspaceRegistryService(WorkspaceDB(tmp_path / "workspace.sqlite"))
+    workspace = registry.create_workspace(workspace_id="reviewed", name="Reviewed")
+    path = tmp_path / "folder"
+    path.mkdir()
+    chain = capture_directory_chain(path)
+    try:
+        renamed = registry.rename_workspace(workspace.workspace_id, "Renamed")
+        other = registry.create_workspace(workspace_id="other", name=workspace.name)
+        assert renamed.archive_revision == workspace.archive_revision
+        with pytest.raises(
+            WorkspaceRegistryServiceError, match="workspace name changed"
+        ):
+            registry.pin_reviewed_folder(workspace, chain)
+        assert registry.list_folder_bindings(workspace.workspace_id) == ()
+        assert registry.list_folder_bindings(other.workspace_id) == ()
+        assert registry.pin_reviewed_folder(renamed, chain).inserted
+    finally:
+        registry.db.close()

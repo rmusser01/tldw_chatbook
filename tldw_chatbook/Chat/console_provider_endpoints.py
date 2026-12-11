@@ -237,6 +237,22 @@ def effective_provider_discovery_endpoint(
     return urlunparse((parsed.scheme, parsed.netloc, "/v1", "", "", ""))
 
 
+def huggingface_router_chat_url(endpoint: object) -> str | None:
+    """Resolve the official router URL used by the Hugging Face chat adapter."""
+    if not isinstance(endpoint, str) or not (candidate := endpoint.strip()):
+        return None
+    if "://" not in candidate:
+        candidate = f"https://{candidate}"
+    from tldw_chatbook.Utils.input_validation import validate_url
+
+    if not validate_url(candidate):
+        return None
+    parsed = urlparse(candidate)
+    if (parsed.hostname or "").lower() != "router.huggingface.co":
+        return None
+    return f"{parsed.scheme}://{parsed.netloc}/v1/chat/completions"
+
+
 def builtin_provider_endpoint(
     provider_key: str,
     provider_settings: Mapping[str, object] | None = None,

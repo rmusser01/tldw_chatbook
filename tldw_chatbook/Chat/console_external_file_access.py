@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import unicodedata
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import TYPE_CHECKING, Callable, Literal
 
 if TYPE_CHECKING:
@@ -40,14 +40,47 @@ class ProviderRoute:
         return f"{adapter}\n{self.endpoint}" if self.endpoint else adapter
 
 
-def display_value(value: str | Path) -> str:
-    """Keep control characters in reviewed paths and labels visible as escapes."""
-    return "".join(
+_ESCAPED_CATEGORIES = {"Cc", "Cf", "Cs", "Zl", "Zp"}
+
+
+def display_value(value: str | PurePath) -> str:
+    """Show control characters and literal backslashes as distinct escapes."""
+    text = str(value)
+    windows_path = isinstance(value, PureWindowsPath)
+    if windows_path and not any(
+        unicodedata.category(character) in _ESCAPED_CATEGORIES for character in text
+    ):
+        return text
+    escaped = "".join(
         ascii(character)[1:-1]
-        if unicodedata.category(character) in {"Cc", "Cf", "Cs", "Zl", "Zp"}
+        if character == "\\" or unicodedata.category(character) in _ESCAPED_CATEGORIES
         else character
-        for character in str(value)
+        for character in text
     )
+    # Quotes distinguish an escaped Windows path from ordinary native paths.
+    return f'"{escaped}"' if windows_path else escaped
+
+
+def _directory_key(directory: DirectoryChain) -> tuple[int, int] | str:
+    identity = directory.identities[0]
+    if identity.inode == 0:
+        return str(directory.canonical_root)
+    return identity.device, identity.inode
+
+
+def _new_directories(
+    previous: tuple[DirectoryChain, ...], candidates: tuple[DirectoryChain, ...]
+) -> tuple[DirectoryChain, ...]:
+    known = {_directory_key(chain) for chain in previous}
+    known_paths = {str(chain.canonical_root) for chain in previous}
+    additions = []
+    for chain in candidates:
+        identity, path = _directory_key(chain), str(chain.canonical_root)
+        if identity not in known and path not in known_paths:
+            known.add(identity)
+            known_paths.add(path)
+            additions.append(chain)
+    return tuple(additions)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,12 +131,27 @@ class ExternalFolderAccess:
     _search_denied: bool = field(default=False, init=False)
     _pending: bool = field(default=False, init=False)
     _skipped_pins: set[Path] = field(default_factory=set, init=False, repr=False)
+    _skipped_pin_identities: set[tuple[int, int] | str] = field(
+        default_factory=set, init=False, repr=False
+    )
     _lock: threading.Lock = field(
         default_factory=threading.Lock, init=False, repr=False
     )
 
     def is_current(self) -> bool:
         return self.current() and self.current_route() == self.route
+
+    def rebind_route(
+        self, route: ProviderRoute, current_route: Callable[[], ProviderRoute | None]
+    ) -> bool:
+        """Retire the previous grant while retaining turn-wide Deny and Skip."""
+        with self._lock:
+            if self._pending:
+                return False
+            self.route = route
+            self.current_route = current_route
+            self._grant = None
+            return True
 
     @property
     def grant(self) -> ExternalFolderGrant | None:
@@ -122,17 +170,22 @@ class ExternalFolderAccess:
         with self._lock:
             return not self._search_denied and not self._pending and self.is_current()
 
-    def can_propose_pin(self, target: Path) -> bool:
+    def can_propose_pin(
+        self, target: Path, *, directory: DirectoryChain | None = None
+    ) -> bool:
         """After a denied expansion, proposals can stay within existing grants."""
         with self._lock:
-            return self._can_propose_pin_locked(target)
+            return self._can_propose_pin_locked(target, directory)
 
-    def _can_propose_pin_locked(self, target: Path) -> bool:
-        if (
-            ".." in target.parts
-            or target in self._skipped_pins
-            or not self.is_current()
-        ):
+    def _can_propose_pin_locked(
+        self, target: Path, directory: DirectoryChain | None
+    ) -> bool:
+        skipped = (
+            target in self._skipped_pins
+            if directory is None
+            else _directory_key(directory) in self._skipped_pin_identities
+        )
+        if ".." in target.parts or skipped or not self.is_current():
             return False
         if not self._search_denied:
             return True
@@ -147,7 +200,9 @@ class ExternalFolderAccess:
                 return False
             if pin is None and self._search_denied:
                 return False
-            if pin is not None and not self._can_propose_pin_locked(pin.proposed_path):
+            if pin is not None and not self._can_propose_pin_locked(
+                pin.proposed_path, pin.directory
+            ):
                 return False
             self._pending = True
             return True
@@ -165,16 +220,16 @@ class ExternalFolderAccess:
                 return None
             if pin is not None:
                 if decision.action == "skip":
-                    self._skipped_pins.add(pin.proposed_path)
+                    if pin.directory is None:
+                        self._skipped_pins.add(pin.proposed_path)
+                    else:
+                        self._skipped_pin_identities.add(_directory_key(pin.directory))
                 return decision
             if decision.action == "deny":
                 self._search_denied = True
                 return decision
             previous = self._grant.directories if self._grant else ()
-            known = {chain.canonical_root for chain in previous}
-            additions = tuple(
-                chain for chain in directories if chain.canonical_root not in known
-            )
+            additions = _new_directories(previous, directories)
             if not additions:
                 return None
             previous_exclusions = self._grant.exclusions if self._grant else frozenset()
@@ -209,6 +264,7 @@ class _FolderReviewState:
     request: FolderAccessRequest
     review: FolderAccessReview
     directories: tuple[DirectoryChain, ...] = ()
+    approved_directories: tuple[DirectoryChain, ...] = ()
     token: object | None = None
     decision: FolderAccessDecision | None = None
     exclusions: frozenset[Path] = frozenset()

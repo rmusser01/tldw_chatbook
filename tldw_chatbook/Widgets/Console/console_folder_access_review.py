@@ -30,6 +30,8 @@ class _ReviewSummary(VerticalScroll, can_focus=True):
 
 
 _Action = Literal["allow_search", "deny", "pin", "skip"]
+# Both compact presets take 11 cells each and the Remove select takes 18.
+_INLINE_PRESETS_MIN_WIDTH = 40
 
 
 class _FolderDecisionButton(Button):
@@ -80,7 +82,10 @@ class ConsoleFolderAccessReview(Vertical):
             yield Button("Add", compact=True, id="folder-access-add")
             yield Button("Browse…", compact=True, id="folder-access-browse")
         with Horizontal(
-            classes="folder-access-controls approval-row-controls folder-selection-controls"
+            classes=(
+                "folder-access-controls approval-row-controls folder-selection-controls "
+                "folder-access-presets"
+            )
         ):
             yield Button("Documents", compact=True, id="folder-access-documents")
             yield Button("Downloads", compact=True, id="folder-access-downloads")
@@ -104,6 +109,10 @@ class ConsoleFolderAccessReview(Vertical):
 
     def on_mount(self) -> None:
         self._show_request()
+
+    def on_resize(self) -> None:
+        width = self.content_size.width
+        self.set_class(0 < width < _INLINE_PRESETS_MIN_WIDTH, "folder-access-stacked")
 
     def on_unmount(self) -> None:
         self._release()

@@ -254,9 +254,8 @@ REPORT_TO_SUPERVISOR_TOOL_NAME = "report_to_supervisor"
 READ_AGENT_MESSAGES_TOOL_NAME = "read_agent_messages"
 LIST_PEER_AGENTS_TOOL_NAME = "list_peer_agents"
 SEND_TO_PEER_TOOL_NAME = "send_to_peer"
-SCOPED_FOLDER_TOOL_NAMES = frozenset(
-    {"search_external_files", "read_external_match", "propose_workspace_folder"}
-)
+SCOPED_FOLDER_READ_TOOL_NAMES = frozenset({"search_external_files", "read_external_match"})
+SCOPED_FOLDER_TOOL_NAMES = SCOPED_FOLDER_READ_TOOL_NAMES | {"propose_workspace_folder"}
 MESSAGE_TOOL_NAMES = frozenset(
     {
         REPORT_TO_SUPERVISOR_TOOL_NAME,

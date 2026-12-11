@@ -16,10 +16,11 @@ from uuid import uuid4
 from tldw_chatbook.Tools.project_index_scan_worker import (
     UnsafeCapture,
     _allowed,
+    _capture_candidate_text,
     _directory,
     _safe_stat,
-    capture_candidate,
     file_revision,
+    literal_posix_relative_path,
 )
 from tldw_chatbook.Tools.workspace_root_pin import (
     WorkspaceRootPinError,
@@ -36,13 +37,16 @@ from tldw_chatbook.Utils.sensitive_paths import (
     SensitiveExclusion,
     sensitive_exclusions_under,
 )
-from tldw_chatbook.Workspaces.project_index.models import MAX_FILE_BYTES, relative_path
+from tldw_chatbook.Workspaces.project_index.models import MAX_FILE_BYTES
 
 _MAX_QUERY_CHARS = 1024
 _MAX_EXCERPT_BYTES = 1024
 _MAX_SCAN_SECONDS = 20.0
 _CLEANUP_SECONDS = 4
 _READ_LINE_LIMIT = 200
+EXTERNAL_WORK_LIMITS = frozenset(
+    {"byte_limit", "entry_limit", "match_limit", "output_limit", "time_limit"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,8 +87,7 @@ class ExternalFileMatch:
     excerpt: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
-        if relative_path(self.relative_path) != self.relative_path:
-            raise ValueError("invalid matched path")
+        literal_posix_relative_path(self.relative_path)
         if len(self.revision) != 6 or any(
             type(value) is not int for value in self.revision
         ):
@@ -238,7 +241,12 @@ def _run_local(request: _LocalScanRequest) -> ExternalScanResult:
     executor = WorkspaceToolExecutor(root)
     if executor.local_authority_chain != request.chain:
         raise WorkspaceToolExecutionError("root_pin_failed")
-    raw = executor._execute_local_request(request, external_read=True)
+    raw = executor._execute_local_request(
+        request,
+        external_tool=(
+            "search_external_files" if request.match is None else "read_external_match"
+        ),
+    )
     try:
         response = json.loads(raw)
         response["matches"] = tuple(
@@ -288,6 +296,8 @@ class _ScanWork:
 
     def _limit(self) -> str | None:
         budget = self.request.budget
+        if self.partial in EXTERNAL_WORK_LIMITS:
+            return self.partial
         if time.monotonic() >= self.deadline:
             return "time_limit"
         if self.entries >= budget.entries:
@@ -296,8 +306,6 @@ class _ScanWork:
             return "match_limit"
         if self.returned >= budget.output_bytes:
             return "output_limit"
-        if self.partial in {"byte_limit", "output_limit"}:
-            return self.partial
         return None
 
     def scan(self) -> ExternalScanResult:
@@ -305,7 +313,7 @@ class _ScanWork:
         while pending:
             directory = pending.popleft()
             if limit := self._limit():
-                self.partial = self.partial or limit
+                self.partial = limit
                 break
             pending_count = len(pending)
             matches_before = len(self.matches)
@@ -325,12 +333,12 @@ class _ScanWork:
     def _visit(self, directory: str, pending: deque[str]) -> None:
         exclusions = self.request.exclusions
         with (
-            _directory(directory, exclusions) as (base, _),
+            _directory(directory, exclusions, literal_posix=True) as (base, _),
             os.scandir(base) as children,
         ):
             while True:
                 if limit := self._limit():
-                    self.partial = self.partial or limit
+                    self.partial = limit
                     pending.clear()
                     return
                 item = next(children, None)
@@ -368,12 +376,13 @@ class _ScanWork:
         if metadata.st_size > request.budget.input_bytes - self.inspected:
             self.partial = "byte_limit"
             return
-        capture = capture_candidate(
+        capture = _capture_candidate_text(
             path,
             request.exclusions,
             max_bytes=request.budget.input_bytes - self.inspected,
             expected_revision=revision,
             on_bytes=self._charge,
+            literal_posix=True,
         )
         if capture is None:
             self.partial = self.partial or "unsupported_content"
@@ -419,12 +428,13 @@ class _ScanWork:
             self.partial = "byte_limit"
         else:
             try:
-                capture = capture_candidate(
+                capture = _capture_candidate_text(
                     match.relative_path,
                     request.exclusions,
                     max_bytes=request.budget.input_bytes,
                     expected_revision=match.revision,
                     on_bytes=self._charge,
+                    literal_posix=True,
                 )
             except (OSError, UnsafeCapture, ValueError):
                 self.partial = "search_again"

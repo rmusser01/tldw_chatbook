@@ -6,6 +6,7 @@ from time import monotonic
 import pytest
 
 from tldw_chatbook.Tools.external_file_scan import (
+    ExternalFileMatch,
     ExternalReadBudget,
     external_file_worker_available,
     read_external_file,
@@ -35,6 +36,74 @@ def test_zero_hit_scan_stops_at_the_work_limit(tmp_path):
     assert result.entries_visited == 3
     assert result.bytes_inspected == 3 * len("nothing to match")
     assert result.matches == ()
+
+
+@pytest.mark.parametrize(
+    ("limits", "reason"),
+    [
+        ({"entries": 2}, "entry_limit"),
+        ({"matches": 1}, "match_limit"),
+        ({"output_bytes": len("more/fixture.txtneedle")}, "output_limit"),
+    ],
+)
+def test_search_reports_its_stopping_limit_after_an_unsupported_file(
+    tmp_path, limits, reason
+):
+    root = tmp_path / "fixtures"
+    more = root / "more"
+    more.mkdir(parents=True)
+    (root / "binary.bin").write_bytes(b"\x00binary")
+    (more / "fixture.txt").write_text("needle")
+
+    result = scan_external_files(
+        capture_directory_chain(root),
+        query="needle",
+        mode="text",
+        budget=ExternalReadBudget(**limits),
+    )
+
+    assert result.partial_reason == reason
+
+
+@pytest.mark.parametrize(
+    "relative_path",
+    [
+        "fixture:2026.txt",
+        "~fixture.txt",
+        r"archive\fixture.txt",
+        r"~archive\2026:12/nested-fixture.txt",
+    ],
+)
+def test_literal_posix_path_survives_search_and_followup_read(tmp_path, relative_path):
+    candidate = tmp_path / relative_path
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    candidate.write_text("supplier renewal\nfollow-up\n", encoding="utf-8")
+    root = capture_directory_chain(tmp_path)
+
+    for mode, query in (("name", candidate.name), ("text", "supplier renewal")):
+        result = scan_external_files(root, query=query, mode=mode)
+        assert result.partial_reason is None
+        (match,) = result.matches
+        assert match.relative_path == relative_path
+        read = read_external_file(root, match, start_line=2, line_count=1)
+        assert read.text == "follow-up"
+        assert read.partial_reason is None
+
+
+@pytest.mark.parametrize(
+    "relative_path",
+    [
+        "/fixture",
+        "../fixture",
+        "other/../fixture",
+        "./fixture",
+        "other//fixture",
+        "a\0b",
+    ],
+)
+def test_matched_paths_require_literal_relative_components(relative_path):
+    with pytest.raises(ValueError):
+        ExternalFileMatch(relative_path, (0,) * 6)
 
 
 def test_excluded_entries_are_filtered_before_discovery(tmp_path):
@@ -110,8 +179,8 @@ def test_descriptor_exit_refusal_discards_only_that_directory(tmp_path, monkeypa
     open_directory = worker._directory
 
     @contextmanager
-    def verify_directory(path, exclusions):
-        with open_directory(path, exclusions) as descriptor:
+    def verify_directory(path, exclusions, **kwargs):
+        with open_directory(path, exclusions, **kwargs) as descriptor:
             yield descriptor
         if path == displaced.name:
             raise worker.UnsafeCapture("fixture_exit_refusal")

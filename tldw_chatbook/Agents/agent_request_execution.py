@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 #: Every tool-admission refusal (capacity or automatic budget) starts with this.
 TOOL_ADMISSION_REFUSED = "tool call refused: "
 
-#: A custody-bearing (SSH/Raw CLI) call with no timeout still runs on a daemon
+#: A custody-bearing call with no timeout still runs on a daemon
 #: tool worker under this unfireable deadline, never on the run thread.
 _CUSTODY_DEADLINE_SECONDS = 100 * 365 * 24 * 3600.0
 
@@ -610,6 +610,7 @@ def make_invoke_tool(
     """
     from tldw_chatbook.Agents import agent_service as runtime
 
+    from .agent_models import SCOPED_FOLDER_READ_TOOL_NAMES
     from .execution_capacity import (
         CapacityRefused,
         CleanupUnprovenRefused,
@@ -661,6 +662,8 @@ def make_invoke_tool(
             from ..Tools.raw_cli_executor import capture_model_raw_cli
 
             raw_cli_call = capture_model_raw_cli(self.registry, call.name)
+        scoped_read = call.name in SCOPED_FOLDER_READ_TOOL_NAMES
+        needs_worker_custody = bool(ssh_call or raw_cli_call or scoped_read)
 
         def _invoke() -> ToolResult:
             from .automatic_work_runtime import current_automatic_work
@@ -743,13 +746,14 @@ def make_invoke_tool(
                     outcome=runtime.TOOL_OUTCOME_CANCELLED,
                     dispatch_state="not_started",
                 )
-            if ssh_call or raw_cli_call:
-                # SSH/Raw CLI custody is held only on a daemon tool worker (TASK-40716).
+            if needs_worker_custody:
+                # Native cleanup custody can only be held on a daemon tool worker.
+                kind = "local file worker" if scoped_read else "SSH or Raw CLI"
                 return runtime.ToolResult(
                     ok=False,
                     error=(
-                        f"tool call not started: {call.name} (it needs SSH or Raw "
-                        "CLI custody, which a must-finish tool call cannot hold)"
+                        f"tool call not started: {call.name} (it needs {kind} custody, "
+                        "which a must-finish tool call cannot hold)"
                     ),
                     dispatch_state="not_started",
                 )
@@ -803,7 +807,7 @@ def make_invoke_tool(
         timeout = self.registry.timeout_for(call.name) or (
             config.budget.max_tool_call_seconds
         )
-        if not (timeout and timeout > 0) and (ssh_call or raw_cli_call):
+        if not (timeout and timeout > 0) and needs_worker_custody:
             timeout = _CUSTODY_DEADLINE_SECONDS  # never the run thread (TASK-40716)
         if timeout and timeout > 0:
             # TASK-25913: the loop only checks max_wall_seconds between
@@ -832,7 +836,7 @@ def make_invoke_tool(
             # task-31386: a per-call abandon request rides the same
             # poll as the run-wide Stop, but only inside this wrapper --
             # `should_cancel` itself stays False, so the loop continues.
-            runtime._mark_tool_call_inflight(
+            abandon_event = runtime._mark_tool_call_inflight(
                 run_id, call.call_id or call.name, call.name
             )
             try:
@@ -841,7 +845,7 @@ def make_invoke_tool(
                     timeout,
                     call.name,
                     lambda: (
-                        should_cancel() or runtime.tool_call_abandon_requested(run_id)
+                        should_cancel() or abandon_event.is_set()
                     ),
                     # ADR-314: pause the per-call clock while a human
                     # decision is pending for THIS run, so an approval/
@@ -852,6 +856,7 @@ def make_invoke_tool(
                     owner=owner,
                     raw_cli_call=raw_cli_call,
                     ssh_call=ssh_call,
+                    abandon_event=abandon_event if scoped_read else None,
                 )
             finally:
                 runtime._clear_tool_call_inflight(run_id)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 import hashlib
 import json
 import os
@@ -56,6 +56,19 @@ ARCHIVE_SUFFIXES = frozenset(
 
 class UnsafeCapture(ValueError):
     """The candidate changed or cannot be safely accessed."""
+
+
+def literal_posix_relative_path(value: str, *, root: bool = False) -> str:
+    """Validate a native POSIX relative name without interpreting its spelling."""
+    if root and value == "":
+        return ""
+    if (
+        not isinstance(value, str)
+        or "\x00" in value
+        or any(part in {"", ".", ".."} for part in value.split("/"))
+    ):
+        raise ValueError("invalid_relative_path")
+    return value
 
 
 def _safe_stat(value, *, directory=False):
@@ -138,9 +151,10 @@ def _windows_open(path, *, directory):
 
 
 @contextmanager
-def _directory(path, exclusions):
+def _directory(path, exclusions, *, literal_posix: bool = False):
     """Retain each ancestor; POSIX child opens are relative to retained fds."""
-    path = relative_path(path, root=True)
+    validator = literal_posix_relative_path if literal_posix else relative_path
+    path = validator(path, root=True)
     if not _allowed(path, exclusions, directory=True):
         raise UnsafeCapture("excluded_directory")
     descriptors = []
@@ -217,6 +231,44 @@ def capture_candidate(
         Immutable capture, or None for an ineligible/unsafe file.
     """
     path = relative_path(path)
+    captured = _capture_candidate_text(
+        path,
+        exclusions,
+        max_bytes=max_bytes,
+        expected_revision=expected_revision,
+        on_bytes=on_bytes,
+    )
+    if captured is None:
+        return None
+    return FileCapture(
+        path,
+        _identity(captured.metadata),
+        captured.metadata.st_mtime_ns,
+        captured.metadata.st_size,
+        captured.content_sha256,
+        captured.text,
+    )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _CandidateText:
+    metadata: os.stat_result
+    content_sha256: str
+    text: str
+
+
+def _capture_candidate_text(
+    path: str,
+    exclusions: tuple[SensitiveExclusion, ...],
+    *,
+    max_bytes: int,
+    expected_revision: tuple[int, ...] | None = None,
+    on_bytes: Callable[[int], None] | None = None,
+    literal_posix: bool = False,
+) -> _CandidateText | None:
+    """Read bounded text for the index or a literal external POSIX path."""
+    if literal_posix:
+        path = literal_posix_relative_path(path)
     if not _allowed(path, exclusions, directory=False):
         return None
     candidate = Path(path)
@@ -224,6 +276,7 @@ def capture_candidate(
         with _directory(
             candidate.parent.as_posix() if candidate.parent != Path(".") else "",
             exclusions,
+            literal_posix=literal_posix,
         ) as (base, parent_fd):
             kwargs = {} if os.name == "nt" else {"dir_fd": parent_fd}
             target = base / candidate.name if os.name == "nt" else candidate.name
@@ -275,16 +328,7 @@ def capture_candidate(
             ):
                 return None
             text = raw.decode("utf-8", errors="strict")
-            digest = hashlib.sha256(raw).hexdigest()
-            del raw
-            return FileCapture(
-                path,
-                _identity(before),
-                before.st_mtime_ns,
-                before.st_size,
-                digest,
-                text,
-            )
+            return _CandidateText(before, hashlib.sha256(raw).hexdigest(), text)
     except UnicodeDecodeError:
         return None
 

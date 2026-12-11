@@ -16,6 +16,7 @@ from tldw_chatbook.Agents.execution_capacity import (
     cleanup_unproven_result,
     current_execution_owner,
     current_ordinary_tree,
+    current_tool_operation,
 )
 from tldw_chatbook.Agents.run_context import current_run_actor
 from tldw_chatbook.Agents.tool_catalog import ToolResult
@@ -29,6 +30,7 @@ from tldw_chatbook.Chat.console_external_file_access import (
 )
 from tldw_chatbook.Tools.external_file_scan import (
     DEFAULT_EXTERNAL_READ_BUDGET,
+    EXTERNAL_WORK_LIMITS,
     ExternalReadBudget,
     read_external_file,
     scan_external_files,
@@ -56,7 +58,12 @@ class ScopedProviderRoute:
     def __init__(self) -> None:
         self.current: ProviderRoute | None = None
         self.evidence_route: ProviderRoute | None = None
+        self._revision = 0
         self._lock = threading.Lock()
+
+    def primary_destination(self) -> tuple[ProviderRoute | None, int]:
+        with self._lock:
+            return self.current, self._revision
 
     def before_send(self, resolution, *, primary: bool) -> None:
         from tldw_chatbook.provider_registry import RECORDS_BY_KEY
@@ -64,6 +71,10 @@ class ScopedProviderRoute:
         provider = resolution.execution_key or resolution.provider
         record = RECORDS_BY_KEY.get(provider)
         endpoint = resolution.base_url or (record.default_base_url if record else None)
+        if provider == "huggingface":
+            from tldw_chatbook.Chat.console_provider_endpoints import huggingface_router_chat_url
+
+            endpoint = huggingface_router_chat_url(endpoint) or endpoint
         try:
             route = ProviderRoute.capture(provider, resolution.model, endpoint)
         except ValueError:
@@ -73,8 +84,9 @@ class ScopedProviderRoute:
                 raise ExternalDeliveryRefused(
                     "External file evidence was withheld because the model destination changed."
                 )
-            if primary:
+            if primary and route != self.current:
                 self.current = route
+                self._revision += 1
 
     def mark_evidence(self, route: ProviderRoute | None = None) -> None:
         with self._lock:
@@ -120,8 +132,10 @@ class ConsoleExternalFiles:
         self.visit_event = controller._bind_visit_cancel_signal()
 
     def current(self) -> bool:
+        operation = current_tool_operation()
         if (
-            self.cancel_event is None
+            (operation is not None and operation.stopping)
+            or self.cancel_event is None
             or self.cancel_event.is_set()
             or self.visit_event.is_set()
             or self.tree.sealed
@@ -256,8 +270,11 @@ class ConsoleExternalFiles:
         for directory in directories:
             if self._reviewed_root_is_current(directory):
                 try:
+                    target = directory.canonical_root
+                    if match is not None:
+                        target = target / match.relative_path
                     scope_by_directory[directory] = WorktreeScope(
-                        directory.canonical_root, True, directory
+                        target, search, directory
                     )
                     continue
                 except ValueError:
@@ -272,8 +289,11 @@ class ConsoleExternalFiles:
             for directory in scope_by_directory:
                 if not self.current() or self.access.grant is not grant:
                     return ToolResult.blocked("External folder access expired.")
-                if self.budget.seconds <= 0 or (search and self.budget.entries <= 0):
-                    partial = "turn_work_limit"
+                if self.budget.seconds <= 0:
+                    partial = "time_limit"
+                    break
+                if search and self.budget.entries <= 0:
+                    partial = "entry_limit"
                     break
                 if not self._reviewed_root_is_current(directory):
                     if search:
@@ -308,7 +328,11 @@ class ConsoleExternalFiles:
                         self.tree.owner.mark_cleanup_unproven()
                         return cleanup_unproven_result(name)
                     if search:
-                        partial = partial or "unavailable_folders"
+                        partial = (
+                            "time_limit"
+                            if error.code == "worker_timed_out"
+                            else partial or "unavailable_folders"
+                        )
                         break
                     return ToolResult.blocked(
                         "The reviewed folder changed or the local file worker could not finish."
@@ -329,9 +353,13 @@ class ConsoleExternalFiles:
                     return ToolResult.blocked(refusal)
                 if not self.current() or self.access.grant is not grant:
                     return ToolResult.blocked("External folder access expired.")
-                partial = partial or result.partial_reason
+                stopped = result.partial_reason in EXTERNAL_WORK_LIMITS
+                if stopped or partial is None:
+                    partial = result.partial_reason
                 if search:
                     observed.append((directory, floor, result.matches))
+                    if stopped:
+                        break
                 else:
                     if not self._reviewed_root_is_current(directory):
                         return ToolResult.blocked(
@@ -401,10 +429,15 @@ class ConsoleExternalFiles:
         workspace = self.registry.get_workspace(self.tree.workspace)
         if workspace is None or workspace.archived:
             return None
+        route, revision = self.route.primary_destination()
+        if route is None:
+            return None
+
+        def reviewed_route() -> ProviderRoute | None:
+            current, live_revision = self.route.primary_destination()
+            return current if live_revision == revision else None
+
         if self.access is None:
-            route = self.route.current
-            if route is None:
-                return None
             self.access = ExternalFolderAccess(
                 self.tree.session.id,
                 workspace.workspace_id,
@@ -412,9 +445,14 @@ class ConsoleExternalFiles:
                 self.tree.owner.execution_id,
                 route,
                 current=self.current,
-                current_route=lambda: self.route.current,
+                current_route=reviewed_route,
                 exclusions=self._exclusions,
             )
+        elif self.access.current_route() != route:
+            if not self.access.rebind_route(route, reviewed_route):
+                return None
+            self.matches.clear()
+            self.folders.clear()
         return workspace
 
     def _propose_pin(self, provider, args: dict) -> ToolResult:
@@ -457,7 +495,7 @@ class ConsoleExternalFiles:
         except (ValueError, OSError, RuntimeError, WorkspaceRegistryServiceError):
             directory = None
         if directory is not None and not access.can_propose_pin(
-            directory.canonical_root
+            directory.canonical_root, directory=directory
         ):
             return refused
         proposal = FolderPinProposal(
@@ -483,7 +521,9 @@ class ConsoleExternalFiles:
                 reviewed_consent=consent,
                 admit=lambda: (
                     self.current()
-                    and access.can_propose_pin(directory.canonical_root)
+                    and access.can_propose_pin(
+                        directory.canonical_root, directory=directory
+                    )
                     and not self._policy(
                         provider, PROPOSE_WORKSPACE_FOLDER, False, check_workspace=False
                     )
@@ -587,7 +627,10 @@ class ConsoleExternalFiles:
             hubs = [provider.hub_tool_for(name)]
             if reads_content:
                 hubs.append(provider.external_read_policy_tool())
+            disabled = self.tree.session.tool_overrides.disabled_tools
             for hub in hubs:
+                if f"local:{hub.name}" in disabled:
+                    return f"{hub.name} is Off for this chat."
                 persona = self.persona_verdict(hub.name)
                 if not persona.advertised:
                     return (

@@ -3028,6 +3028,13 @@ class LocalWorkspaceRegistryService:
                     raise WorkspacePinStale("The workspace is archived.")
                 if (
                     reviewed_workspace is not None
+                    and workspace.name != reviewed_workspace.name
+                ):
+                    raise WorkspacePinStale(
+                        "The workspace name changed. Review the folder again."
+                    )
+                if (
+                    reviewed_workspace is not None
                     and workspace.archive_revision != reviewed_workspace.archive_revision
                 ):
                     raise WorkspacePinStale("The workspace archive state changed. Review the folder again.")

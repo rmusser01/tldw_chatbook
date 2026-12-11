@@ -1,5 +1,6 @@
 """Mount the native decision surface and use the keyboard to review exact scope."""
 
+import os
 import threading
 from pathlib import Path
 
@@ -133,7 +134,7 @@ async def test_pin_card_shows_workspace_and_snapshot_scope_at_80_by_24(
     from tldw_chatbook.Workspaces.models import WorkspaceRecord
 
     case = external_approval
-    workspace = WorkspaceRecord(case.session.workspace_id, "Reading workspace")
+    workspace = WorkspaceRecord(case.session.workspace_id, "Renamed workspace")
     consent = ChangeReviewConsent(ChangeReviewState.ENABLED, "reviewed-revision")
     pin = FolderPinProposal(
         workspace, case.first, capture_directory_chain(case.first), consent
@@ -152,7 +153,7 @@ async def test_pin_card_shows_workspace_and_snapshot_scope_at_80_by_24(
             )
             body = str(app.query_one("#folder-access-details", Static).render())
             assert str(case.first) in body
-            assert "Reading workspace" in body
+            assert "Future turns in Renamed workspace" in body
             assert "Read-only" in body and "Future turns" in body
             assert "local snapshot" in body and "Change Review" in body
             button = app.query_one("#folder-access-allow", Button)
@@ -202,3 +203,73 @@ async def test_queued_gesture_cannot_approve_an_edited_selection(external_approv
             await pilot.pause()
             assert not task.done()
             assert scope.approved_paths == ()
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows filenames disallow these characters"
+)
+async def test_review_distinguishes_newline_from_literal_backslash_in_paths(
+    external_approval,
+):
+    case = external_approval
+    newline = case.first / "notes\narchive"
+    backslash = case.first / r"notes\narchive"
+    newline.mkdir()
+    backslash.mkdir()
+    app = _ReviewApp(case)
+    bind_app(case.controller, app)
+    async with app.run_test(size=(80, 24)):
+        cancelled = threading.Event()
+        scope = access_for(case, "review-escaped-paths", cancelled)
+        async with request_review(case, scope, cancelled):
+            await until(
+                lambda: app.focused and app.focused.id == "folder-access-summary"
+            )
+            card = app.query_one("#console-folder-access-card")
+            await card.picker_callback()(newline)
+            await card.picker_callback()(backslash)
+            body = str(app.query_one("#folder-access-details", Static).render())
+            assert f"{case.first}/notes\\narchive" in body.splitlines()
+            assert f"{case.first}/notes\\\\narchive" in body.splitlines()
+
+
+async def test_browse_is_clickable_with_inspect_open_at_80_by_24(external_approval):
+    from Tests.UI.app_factory import _build_test_app, attach_chachanotes_db
+    from Tests.UI.pump_probe import console_attach_ended
+    from Tests.UI.test_console_approval_compact_layout import ProductionConsoleHarness
+    from Tests.UI.test_console_mcp_approval import _wait_for_production_console_ready
+    from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
+    from tldw_chatbook.Third_Party.textual_fspicker import SelectDirectory
+
+    app = _build_test_app()
+    attach_chachanotes_db(app)
+    _configure_native_ready_console(app)
+    host = ProductionConsoleHarness(app)
+    case = external_approval
+    async with host.run_test(size=(80, 24)) as pilot:
+        console = await _wait_for_production_console_ready(host, pilot)
+        await console_attach_ended(console)
+        console._set_console_rail_preference(left_open=False, right_open=True)
+        case.controller = console._ensure_console_chat_controller()
+        case.host = case.controller._interrupt_host
+        case.session = case.controller.store.ensure_session()
+        cancelled = threading.Event()
+        scope = access_for(case, "inspect-narrow-review", cancelled)
+        async with request_review(case, scope, cancelled):
+            await until(
+                lambda: host.focused and host.focused.id == "folder-access-summary"
+            )
+            await pilot.pause()
+            assert console.query_one("#console-right-rail").region.width > 0
+            card = console.query_one("#console-folder-access-card")
+            assert card.content_region.width > 0
+            browse = card.query_one("#folder-access-browse", Button)
+            hit, _ = console.get_widget_at(*browse.region.center)
+            assert hit is browse, (card.content_region, browse.region, hit)
+            for control in card.query("Button, Input, Select"):
+                region, clip = control.region, console.find_widget(control).clip
+                assert card.content_region.contains_region(
+                    region
+                ) and clip.contains_region(region), (control.id, region, clip)
+            assert await pilot.click(browse)
+            assert isinstance(host.screen, SelectDirectory)
