@@ -367,8 +367,9 @@ Setup fits the terminal it runs in:
   address, "Check again" and a status line such as "Nothing is answering")
   runs one row past the bottom there, or two or three rows at 100 columns.
   On a shorter terminal the end of a provider's section can sit below the
-  fold: at 60 rows the bottom of Azure's or BytePlus's Authentication box
-  does, with the key field itself in view.
+  fold: at 200x60 the last two or three rows of most cloud providers'
+  Authentication box do (OpenAI's, Anthropic's and a few others fit whole),
+  with the key field itself always in view.
 
 Moving the keyboard to a control scrolls the step only as far as needed to
 show it, together with the help and status lines directly under it (the
