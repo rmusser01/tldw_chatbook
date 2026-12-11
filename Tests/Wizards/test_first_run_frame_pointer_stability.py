@@ -61,7 +61,9 @@ SOURCES = (
     "save-status",
     "returned-notice",
     "key-refusal",
-    "late-discovery",
+    # Found servers arriving late leave the list's top where it was; the rows
+    # inside it move down (TASK-34100.12.7, tested below).
+    "late-discovery-list-top",
 )
 #: The gap between the two clicks of a double-click (the reviewer's probe).
 DOUBLE_CLICK_GAP = 0.15
@@ -147,7 +149,7 @@ class _Source:
     def install(self) -> None:
         found = DiscoveredLocalServer("llama_cpp", "http://127.0.0.1:9099", ("qwen",))
         gate = self.gate
-        late = self.name == "late-discovery"
+        late = self.name == "late-discovery-list-top"
 
         async def scan(_config, **_kwargs):
             if late:
@@ -197,7 +199,7 @@ class _Source:
             await pilot.pause()
             await pilot.press("ctrl+n")
             await wait_until(pilot, lambda: "rejected this key" in pinned_error(wizard))
-        elif self.name == "late-discovery":
+        elif self.name == "late-discovery-list-top":
             self.gate.set()
             choices = provider_list(step)
             await wait_until(
@@ -820,3 +822,70 @@ async def test_the_found_engine_banner_never_paints_the_list_out_of_place(size, 
                 f"{where}: the list painted on rows {painted}, its row is {resting}"
             )
             painted.clear()
+
+
+# -- TASK-34100.12.7: found-server rows arrive between two clicks ------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "TASK-34100.12.7: found servers are listed in a group at the top of the "
+        "provider list, so rows below move down inside the list when a scan "
+        "answers between the two clicks of a double-click"
+    ),
+)
+@pytest.mark.parametrize(
+    "size", ((220, 100), (200, 60)), ids=lambda size: f"{size[0]}x{size[1]}"
+)
+async def test_found_servers_arriving_mid_double_click_leave_the_row_clicked(
+    size, monkeypatch
+):
+    """TASK-34100.12.7 (re-review 4, item 4): RED until that task lands.
+
+    Local discovery answers on its own -- when Provider shows, every 15 s
+    while it stays, on Check again and on Find local servers -- and found
+    servers are listed in a group at the top of the list. A scan that
+    answers between the two clicks of a double-click moves every provider
+    row below that group down, so the second click lands on another
+    provider. The list itself does not move (the matrix's
+    ``late-discovery-list-top`` case); the rows inside it do. Dev does the
+    same. Remove the xfail mark when the task lands.
+    """
+    found = DiscoveredLocalServer("llama_cpp", "http://127.0.0.1:9099", ("qwen",))
+    gate = threading.Event()  # the scan runs on a worker's own event loop
+
+    async def held_scan(_config, **_kwargs):
+        await asyncio.to_thread(gate.wait, 10)
+        return (found,)
+
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", held_scan)
+    wizard = _opened_on(wizard_state.STEP_PROVIDER)
+    app = WizardHost(wizard)
+    async with app.run_test(size=size) as pilot:
+        await wait_for_step(pilot, wizard, wizard_state.STEP_PROVIDER)
+        await _settle(pilot, rounds=15)
+        _container, step = current_step(wizard)
+        choices = provider_list(step)
+        target = _middle_provider(
+            step, choices, avoid=("provider-llama_cpp", "provider-custom")
+        )
+        x = choices.content_region.x + 4
+        first = _row_y(choices, target)
+        await pilot.click(offset=(x, first))
+        gate.set()
+        await wait_until(
+            pilot,
+            lambda: any(
+                str(choices.get_option_at_index(index).id) == "found-0"
+                for index in range(choices.option_count)
+            ),
+        )
+        await pilot.click(offset=(x, first))
+        await _settle(pilot)
+        assert step.selected_provider_key == target.removeprefix("provider-"), (
+            f"{size[0]}x{size[1]}: a scan answered between the clicks; "
+            f"{target}'s row moved {first} -> {_row_y(choices, target)} and the "
+            f"double-click picked {step.selected_provider_key!r}"
+        )
