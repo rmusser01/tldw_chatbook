@@ -937,7 +937,9 @@ async def test_build_console_cost_state_includes_a_survivors_post_turn_spend():
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-status-text")
 
-        baseline = context_spend_for_test(console)._build_console_cost_state()
+        await _settle_successful_full(console, pilot)
+        await _sync_console_control_bar_now(console)
+        baseline = context_spend_for_test(console)._last_console_cost_state
         assert baseline is not None
         assert "Sub-agents:" not in baseline.tooltip
 
@@ -945,7 +947,8 @@ async def test_build_console_cost_state_includes_a_survivors_post_turn_spend():
         assert controller is not None
         controller.unattributed_fleet_tokens = lambda session_id: 1300
 
-        state = context_spend_for_test(console)._build_console_cost_state()
+        await _sync_console_control_bar_now(console)
+        state = context_spend_for_test(console)._last_console_cost_state
         assert state is not None
         assert "Sub-agents: 1.3k tok (not priced)" in state.tooltip
 
