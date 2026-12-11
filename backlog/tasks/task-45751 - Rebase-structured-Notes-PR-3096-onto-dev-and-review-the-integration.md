@@ -12,7 +12,7 @@ labels:
 priority: high
 references:
 - https://github.com/rmusser01/tldw_chatbook/pull/3096
-updated_date: 2026-12-11 19:39
+updated_date: 2026-12-11 19:48
 ---
 
 ## Description
@@ -23,10 +23,10 @@ Integrate the already reviewed local structured-document checks and reversible f
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The PR branch is rebased onto the recorded current dev base, resolves its conflicts and retains the intended structured-Notes changes without deleting unrelated upstream behavior or documentation.
-- [ ] #2 Targeted verification of affected real storage, source and language preservation, recovery, native editor and import/export paths qualifies the integrated source; conflict resolutions do not weaken authority, exact-source or undo safeguards.
+- [x] #1 The PR branch is rebased onto the recorded current dev base, resolves its conflicts and retains the intended structured-Notes changes without deleting unrelated upstream behavior or documentation.
+- [x] #2 Targeted verification of affected real storage, source and language preservation, recovery, native editor and import/export paths qualifies the integrated source; conflict resolutions do not weaken authority, exact-source or undo safeguards.
 - [ ] #3 Schema and migration allocations are compatible with current dev and scoped lint, formatting, type and security checks introduce no unexplained findings; real upgrade/bootstrap controls cover migration conflicts.
-- [ ] #4 An independent requesting-code-review review of the rebased PR range is recorded; Critical and Important findings are fixed or explicitly reconciled with technical evidence before publication.
+- [x] #4 An independent requesting-code-review review of the rebased PR range is recorded; Critical and Important findings are fixed or explicitly reconciled with technical evidence before publication.
 - [ ] #5 The existing PR is updated with the reviewed rebased head using an exact expected-head force-with-lease, retains dev as its base and documents actual checks and remaining qualification limits without enabling merge or claiming unverified physical coverage.
 <!-- AC:END -->
 
@@ -88,6 +88,13 @@ Foundation review Important I3 and I4 remain open at0a40. Source investigations 
 2026-12-11 review corrections I3/I4. Private draft writes use the runtime's tracked native offload so backup and shutdown wait for the actual worker after repeated cancellation. The session records the committed version and saved revision before retiring the recovery record. Retry cleans up a committed revision without writing it again and saves newer edits from the committed version. The four focused controls reproduced both failures in run 060. Run 063 passed all 69 targeted session and runtime cases upon correction. Intermediate run 061 reported six separate export fixture failures, pending in the UI stage. Scoped Ruff and Bandit found inherited issues only. Independent correction review and final integration checks remain open.
 2026-12-11 native/UI checkpoint preparation on pinned dd2ef076. Approved Database and Folder source editors, explicit format/check/diagnostic actions, exact-source downloads and portable exports, source-import toggle, quick-note representation fence, app-owned lazy worker and shutdown wiring are ported through current owners. Complete incumbent editor/runtime bodies moved to focused lazy helpers rather than raising size ceilings. The TextArea-specific controller moves from Document_Editing/editor_controller.py to Widgets/document_editor_controller.py to honor the current layer map; engine models/scheduler/worker remain unchanged. Source maps are retained under c-integration and the port ledger records final owners. ADR required: no new ADR; direct implementation of ADR194 and current ownership/layer/token contracts.
 Native receipt 068 passed74 with one language-selector test synchronization failure; exact selector069 passed after waiting for the existing tree settlement without product/wait-limit changes. Four actual Textual renders at120x40/60x20 were inspected. Export tests now use the existing off-loop worker harness (all six passed within068). 065 is diagnostic only because Root independently used its basetemp; no aggregate qualification claim. Source gate071 passed103 and failed four ownership gates. Explicit typed app attributes and moving the native controller corrected UI/private/nonliteral/layer gates;073 passed16 with Widgets lookup still failing, addressed by the same explicit host attribute fallback for074. Scoped changed-production RuffF passes. CSS source rebuild064 and token/component/bundle guards071 passed; generated CSS will be rebuilt again after the single pinned current-dev integration. Size ceilings are only tightened downward, never raised. Backup/diagnostic artifacts and final owner ledger are Root-owned. QA, historical fixture consumers, import/quick-note/quit regressions, size/startup and remaining static checks still pending; full ACs remain open. Windows, physical IME/TTY and screen-reader qualification remain unclaimed.
+2026-12-11 integration on pinned dev 4d58c6e4b7 uses Chatbook V5 for Notes and ChaChaNotes schema 93. The feature keeps native Canvas V3/V4 and the current Library, Session Git, backup, and Notes recovery owners. The branch preserves the unpublished historical feature 81 database before logical migration.
+
+Receipt 075 covers 25 actual historical fixture consumers. Receipts 076 and 078 passed the previous Console timeout and 29 import/session controls. Native run 077 passed 53 cases and exposed two diagnostic teardown failures. Receipt 079 reproduces the partial removal issue. Receipt 080 cleared both native cases, and receipt 081 passed the corrected isolated regression. Receipt 084 passed 15 migration, archive, registration, and materialization controls. Its sole failure is the same 1043/1042 startup census reported by unmodified pinned dev, with console_tool_costs the only excess resident. Receipts 085, 087, and 088 cover 23 incumbent File Notes, Git, and switching checks plus the actual Edit/Manage and narrow Back/Files lease transitions and their four neighbors. The first narrow rerun in 087 timed out before opening. Receipt 088 passed with the same deadline. Receipt 089 confirms that the existing work-mode body and 313 unrelated workspace methods remain equivalent.
+
+Eight derived checks passed, including CSS reproduction, diagnostic inventory, backup ownership, and four size pins. The full changed-file Ruff F comparison reports one pre-existing unused test import, reproduced at pinned dev. Scoped Ruff F passes on the corrective files. Physical platform, Windows, and full-sweep qualification remain open. Durable server-readable Notes Sync remains in TASK-45750. See ADR-194 and the pinned source dispositions in Docs/superpowers/reviews/2026-12-10-structured-notes-port-ledger.json.
+
+Independent pinned review of 0688f7d98f found the hidden File Notes lease. The review of dbabe43f27 accepts its correction after both real transitions reproduce and pass in the recorded runs. Source review remains qualified for draft publication.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 
