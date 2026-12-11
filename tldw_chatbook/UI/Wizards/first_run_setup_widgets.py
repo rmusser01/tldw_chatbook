@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Mapping, Optional  # noqa: UP035
+from typing import TYPE_CHECKING, Any, Optional  # noqa: UP035
 
 from loguru import logger
 from rich.text import Text
@@ -20,7 +20,9 @@ from ...Library.library_shell_state import (
     LIBRARY_GLYPH_RADIO_SELECTED,
     LIBRARY_GLYPH_RADIO_UNSELECTED,
 )
-from . import first_run_setup_state as wizard_state
+from ...Setup.exit_routes import (  # re-exported: old import path
+    REQUIRED_STEP_MANUAL_SETTINGS_CATEGORIES as REQUIRED_STEP_MANUAL_SETTINGS_CATEGORIES,
+)
 from . import first_run_step_guard as step_guard
 from .BaseWizard import WizardStep
 
@@ -143,19 +145,6 @@ class SetupRadioSet(RadioSet):
 
 
 _SETUP_STEP_FAILURE_REASONS = frozenset({"compose_failed", "render_failed"})
-
-
-REQUIRED_STEP_MANUAL_SETTINGS_CATEGORIES: Mapping[str, str] = {
-    wizard_state.STEP_WELCOME: "diagnostics",
-    wizard_state.STEP_PROVIDER: "providers-models",
-    wizard_state.STEP_MODEL: "providers-models",
-    wizard_state.STEP_VOICE: "speech-tts",
-    wizard_state.STEP_SPEECH: "speech-tts",
-    wizard_state.STEP_TOOLS: "advanced-config",
-    wizard_state.STEP_APPEARANCE: "appearance",
-    wizard_state.STEP_PROTECT: "privacy-security",
-    wizard_state.STEP_SUMMARY: "diagnostics",
-}
 
 
 def manual_settings_context_for_required_step(
