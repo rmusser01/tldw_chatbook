@@ -524,7 +524,8 @@ _BUDGETS: dict[str, int] = {
     # rebased onto dev 2fc70869d4 -- dev measures 29239, this branch adds 4:
     # 29243, exact. It fits inside dev's row (29246), which is kept: never
     # lower dev's row.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29246,
+    # 2026-12-11: re-measured after rebasing onto dev 647f3e6484 (owner rule: exact, or dev's row + this branch's growth where dev exceeds it): 29246 -> 29245.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29245,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
