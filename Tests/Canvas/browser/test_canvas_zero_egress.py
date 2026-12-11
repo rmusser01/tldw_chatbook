@@ -1704,6 +1704,87 @@ def test_product_route_recorder_rejects_generated_escape_surfaces(
         )
 
 
+_SHELL_SESSION_PATH = "/canvas/api/session"
+_SHELL_PAGE_QUERY = "terminal_id=" + "a" * 32
+
+
+def _confine_shell_session_poll(query: str, owner: str, queries) -> None:
+    recorder = ProductRouteRecorder()
+    recorder.mark_generated()
+    target = f"https://127.0.0.1:9443{_SHELL_SESSION_PATH}?{query}"
+    recorder.add(
+        "request",
+        target,
+        json.dumps(
+            {"method": "GET", "owner": owner, "resource_type": "fetch"},
+            sort_keys=True,
+        ),
+    )
+    recorder.add("response", target, json.dumps({"owner": owner, "status": 200}))
+    recorder.assert_generated_confined(
+        trusted_origin="https://127.0.0.1:9443",
+        trusted_route_root="/canvas/cap/",
+        forbidden_canary_path="/canvas-generated-same-origin-canary",
+        trusted_shell_paths=((_SHELL_SESSION_PATH, "GET", "fetch"),),
+        trusted_shell_queries=queries,
+    )
+
+
+def test_product_route_recorder_admits_the_exact_shell_page_session_poll() -> None:
+    # ADR-251: the top-level terminal page polls its own page-scoped session.
+    _confine_shell_session_poll(
+        _SHELL_PAGE_QUERY,
+        "https://127.0.0.1:9443/",
+        {_SHELL_SESSION_PATH: _SHELL_PAGE_QUERY},
+    )
+
+
+@pytest.mark.parametrize(
+    ("query", "owner", "queries"),
+    [
+        (_SHELL_PAGE_QUERY, "https://127.0.0.1:9443/", None),
+        (
+            "terminal_id=" + "b" * 32,
+            "https://127.0.0.1:9443/",
+            {_SHELL_SESSION_PATH: _SHELL_PAGE_QUERY},
+        ),
+        (
+            _SHELL_PAGE_QUERY + "&escape=1",
+            "https://127.0.0.1:9443/",
+            {_SHELL_SESSION_PATH: _SHELL_PAGE_QUERY},
+        ),
+        (
+            _SHELL_PAGE_QUERY + "#escape",
+            "https://127.0.0.1:9443/",
+            {_SHELL_SESSION_PATH: _SHELL_PAGE_QUERY},
+        ),
+        (
+            _SHELL_PAGE_QUERY,
+            "https://127.0.0.1:9443/canvas/cap/render",
+            {_SHELL_SESSION_PATH: _SHELL_PAGE_QUERY},
+        ),
+        (
+            _SHELL_PAGE_QUERY,
+            "https://127.0.0.1:9443/canvas/cap/",
+            {_SHELL_SESSION_PATH: _SHELL_PAGE_QUERY},
+        ),
+    ],
+    ids=[
+        "not-declared",
+        "other-page",
+        "extra-field",
+        "fragment",
+        "renderer",
+        "canvas-shell",
+    ],
+)
+def test_product_route_recorder_refuses_any_other_shell_session_query(
+    query: str, owner: str, queries
+) -> None:
+    with pytest.raises(AssertionError, match="escaped trusted Canvas route"):
+        _confine_shell_session_poll(query, owner, queries)
+
+
 def test_product_route_recorder_rejects_foreign_startup_worker() -> None:
     recorder = ProductRouteRecorder()
     recorder.begin_load()

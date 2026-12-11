@@ -947,7 +947,14 @@ async def test_actual_chatbook_console_finalizes_canvas_create_and_update(
             ) == "canvas_create,staged"
             await assert_persisted_complete("CHATBOOK_CANVAS_UPDATED")
             if interleaving:
-                await page.request.get(f"{stack.origin}/canvas/api/session")
+                # ADR-251: the session poll is scoped to this page's terminal;
+                # without its id it reads the login's unbound scope instead.
+                page_id = await page.locator("#terminal").get_attribute(
+                    "data-terminal-id"
+                )
+                await page.request.get(
+                    f"{stack.origin}/canvas/api/session?terminal_id={page_id}"
+                )
                 release_read.set()
                 for _ in range(100):
                     if raced_read_code is not None:
@@ -1931,11 +1938,18 @@ async def test_canonical_adversarial_corpus_stays_in_served_product_route(
                 )
                 assert shell_src is not None
                 route_path = urlsplit(shell_src).path
+                page_id = await page.locator("#terminal").get_attribute(
+                    "data-terminal-id"
+                )
                 recorder.assert_generated_confined(
                     trusted_origin=stack.origin,
                     trusted_route_root=route_path,
                     forbidden_canary_path=canary_path,
                     trusted_shell_paths=(("/canvas/api/session", "GET", "fetch"),),
+                    # ADR-251: the shell polls its own terminal page's scope.
+                    trusted_shell_queries={
+                        "/canvas/api/session": f"terminal_id={page_id}"
+                    },
                     trusted_static_paths=(
                         "/static/chatbook-canvas/canvas_renderer.js",
                         "/static/chatbook-canvas/canvas_runtime_worker.js",
@@ -2436,6 +2450,8 @@ async def test_mounted_production_authority_renders_and_settles_submit(
                 trusted_route_root=urlsplit(shell_url).path,
                 forbidden_canary_path="/canvas-forbidden-canary",
                 trusted_shell_paths=(("/canvas/api/session", "GET", "fetch"),),
+                # ADR-251: the shell polls its own terminal page's scope.
+                trusted_shell_queries={"/canvas/api/session": f"terminal_id={page_id}"},
                 trusted_static_paths=(
                     f"/static/chatbook-canvas/canvas_renderer{suffix}.js",
                     f"/static/chatbook-canvas/canvas_runtime_worker{suffix}.js",
@@ -3014,11 +3030,15 @@ async def test_served_shell_assets_are_declared_for_wheel_and_source_archive() -
     root = Path(__file__).resolve().parents[3]
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     package_data = project["tool"]["setuptools"]["package-data"]
-    assert set(package_data["tldw_chatbook.Web_Server"]) == {
-        "static/served_shell.html",
-        "static/served_shell.css",
-        "static/served_shell.js",
-    }
+    # Exactly the files the server serves (serve's own tables), so a newly
+    # served asset cannot be left out of the wheel again (devices.js,
+    # qrcodegen.js, passkeys.js and mobile/* were, 623a6db10d..7cbd13f275).
+    served = {"static/served_shell.html"}
+    served.update(f"static/{item[1]}" for item in serve._SERVED_SHELL_ASSETS.values())
+    served.update(
+        f"static/mobile/{item[1]}" for item in serve._MOBILE_STATIC_ASSETS.values()
+    )
+    assert set(package_data["tldw_chatbook.Web_Server"]) == served
     manifest = (root / "MANIFEST.in").read_text(encoding="utf-8")
     assert "recursive-include tldw_chatbook/Web_Server/static *" in manifest
 
