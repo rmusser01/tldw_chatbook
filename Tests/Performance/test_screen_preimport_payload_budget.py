@@ -206,7 +206,17 @@ MAX_PASS_ADDED_MODULES = 559
 #: check reads Roleplay's own focus, the unsaved report reads the shared visual
 #: identity (Save and continue's shown-Save read is -4). No new pre-imported
 #: module. A LOC-only re-pin at the measurement; ADR-097 ledger.
-MAX_PASS_ADDED_LOC = 427_855
+#: 427,855 -> 427,891 (2026-12-11, TASK-33910.60/.62, the Roleplay B3 Resume
+#: chat and footer follow-ups, stacked on the focus and guard follow-ups):
+#: 2026-12-11, owner: expand limits, never contort code; owner decision
+#: 2026-11-05 "Re-pin per PR (Rec.)". Paired arms: base a2803f352f 559 modules
+#: / 427,855 LOC -> head 559 / 427,891, +36, all
+#: `personas_conversations_controller`, a module the Roleplay (`ccp`) route
+#: already pre-imports (62,030 -> 62,066): Resume chat moves focus to the
+#: transcript before it disables itself, and both edges of the opening phase
+#: re-project the footer. No new pre-imported module. A LOC-only re-pin at the
+#: measurement; ADR-097 ledger.
+MAX_PASS_ADDED_LOC = 427_891
 #: Historical B2b source pin only (TASK-33910.4): 425,347 -> 440,410;
 #: integration retains current dev 426,512 above. The old measurement at
 #: B2b's Task 5 (425,410) plus ADR-097's standard 15,000-line slack, modules
