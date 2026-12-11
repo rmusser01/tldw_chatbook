@@ -1700,6 +1700,29 @@ MINIMUM_FILES = 3338
 # onto dev b11544bd2a, 2026-12-17 after rebasing onto dev 6b971b68b5, and
 # again 2026-12-17 after rebasing onto dev 54d02af728).
 MINIMUM_FILES = 3339
+# onto dev b11544bd2a, 2026-12-17 after rebasing onto dev 6b971b68b5, again
+# 2026-12-17 after rebasing onto dev 54d02af728, once more 2026-12-17
+# after rebasing onto dev b5f8f43cd6, 2026-12-18 after rebasing onto dev
+# 91a1f6379e, again 2026-12-18 after rebasing onto dev 463bc5c2d0, and
+# 2026-12-19 after rebasing onto dev b030ecf5cb, and again 2026-12-19 after
+# rebasing onto dev c687f071d1, and 2026-12-20 after rebasing onto dev
+# 242c0515a8).
+MINIMUM_FILES = 3340
+# 2026-11-26, TASK-33910.5 (Roleplay frame B3, RC-9): test_roleplay_guide_keys.py
+# enters at the tail as a whole file. The floor is the measured entry count
+# (re-counted 2026-12-10, 2026-12-11 after rebasing onto dev 647f3e6484,
+# 2026-12-13 after rebasing onto dev 5f89b829c1, 2026-12-14 after rebasing
+# onto dev b11544bd2a, 2026-12-17 after rebasing onto dev 6b971b68b5, again
+# 2026-12-17 after rebasing onto dev 54d02af728, once more 2026-12-17
+# after rebasing onto dev b5f8f43cd6, 2026-12-18 after rebasing onto dev
+# 91a1f6379e, again 2026-12-18 after rebasing onto dev 463bc5c2d0, and
+# 2026-12-19 after rebasing onto dev b030ecf5cb, and again 2026-12-19 after
+# rebasing onto dev c687f071d1, and 2026-12-20 after rebasing onto dev
+# 242c0515a8).
+MINIMUM_FILES = 3340
+
+
+
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
