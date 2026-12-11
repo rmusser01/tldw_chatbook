@@ -745,28 +745,8 @@ def _selection(source, route, template, user_template, selected_read):
 
 def _related_member_acquirer():
     """Use only the original acquisition callback for installed member batches."""
-    binding = storage._RAW_MEMBER_ACQUIRE_BINDING
-    acquire, code, defining, defaults, keywords, items = binding
-    if (
-        storage.acquire_storage is not acquire
-        or acquire.__code__ is not code
-        or acquire.__globals__ is not defining
-        or defining is not vars(storage)
-        or acquire.__defaults__ is not defaults
-        or acquire.__kwdefaults__ is not keywords
-        or (
-            keywords is not None
-            and (
-                len(keywords) != len(items)
-                or any(
-                    key not in keywords or keywords[key] is not value
-                    for key, value in items
-                )
-            )
-        )
-    ):
-        return None
-    return acquire
+    acquire = storage._RAW_MEMBER_ACQUIRE
+    return acquire if storage.acquire_storage is acquire else None
 
 
 def _pin_parent(state, anchor):

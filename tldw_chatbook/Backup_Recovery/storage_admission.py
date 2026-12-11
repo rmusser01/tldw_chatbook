@@ -2110,16 +2110,10 @@ def acquire_storage(
         attempt.close()
 
 
-# Direct callable inputs for the installed raw-member batch only. These are
-# source bindings, never permission or retained native admission evidence.
-_RAW_MEMBER_ACQUIRE_BINDING = (
-    acquire_storage,
-    acquire_storage.__code__,
-    acquire_storage.__globals__,
-    acquire_storage.__defaults__,
-    acquire_storage.__kwdefaults__,
-    tuple((acquire_storage.__kwdefaults__ or {}).items()),
-)
+# The installed raw-member batch uses only this registered original; a
+# replaced module binding keeps the per-member route (ADR-356 rule 4: decided
+# from the current binding, never from code or defaults).
+_RAW_MEMBER_ACQUIRE = acquire_storage
 
 
 def _acquire_storage(
