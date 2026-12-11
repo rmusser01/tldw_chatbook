@@ -20,19 +20,13 @@ This document summarizes the fixes and improvements made to the TTS Playground i
   - Added support for language parameter from `request.extra_params`
   - Language code now properly overrides auto-detection
 
-### 2. Voice Blend Integration ✅
+### 2. Voice Blend Integration (superseded)
 
-**Problem**: Voice blends were saved but not appearing in the TTS Playground dropdown.
-
-**Solution**:
-- Updated `_update_voice_options` method in `STTS_Window.py`
-- Added logic to load blends from `~/.config/tldw_cli/kokoro_voice_blends.json`
-- Blends appear with "blend:" prefix and 🎭 emoji
-- Added separator line between standard voices and blends
-- Implemented in all three locations:
-  - TTS Playground
-  - TTS Settings (default voice selection)
-  - AudioBook Generation (narrator voice selection)
+The Voice Blends integration described here was replaced by the Kokoro Voice
+Mixer (2026-12-10). Mixes are listed in every Kokoro voice picker as
+`<Name> · starter` and `<Name> · mix`. See
+`Docs/superpowers/specs/2026-12-10-kokoro-voice-mixer-design.md` and the
+"Speech: Kokoro voice mixer" section of `Docs/User_Guide/lab.md`.
 
 ### 3. File Picker Integration ✅
 
@@ -133,12 +127,10 @@ Note: FFmpeg is required as a system dependency for pydub to work with multiple 
 
 1. **Unit Tests**:
    - Test dynamic settings override in backends
-   - Test voice blend loading and parsing
    - Test audio processing functions with various formats
 
 2. **Integration Tests**:
    - Test full TTS generation with custom settings
-   - Test import/export of voice blends
    - Test audiobook generation with chapters
 
 3. **Manual Testing**:
@@ -167,7 +159,6 @@ Note: FFmpeg is required as a system dependency for pydub to work with multiple 
 
 The TTS Playground is now approximately 85% functional. All critical user-facing features work correctly:
 - Dynamic settings are applied
-- Voice blends are integrated
 - File operations use proper dialogs
 - Audio processing has proper implementations
 
@@ -222,19 +213,13 @@ This document summarizes the fixes and enhancements made to the TTS (Text-to-Spe
 
 #### Kokoro Backend
 - Added support for language parameter from `extra_params`
-- Fixed voice blend integration
 - Language selection now properly propagates to backend
 
-### 4. Voice Blend Integration
-**Files Modified:** `/tldw_chatbook/UI/STTS_Window.py`, `/tldw_chatbook/Widgets/voice_blend_dialog.py`
+### 4. Voice Blend Integration (superseded)
 
-- Implemented voice blend loading from JSON file
-- Added voice blends to all dropdown locations:
-  - TTS Playground
-  - TTS Settings
-  - AudioBook Generation
-- Voice blends display with "blend:" prefix and 🎭 emoji
-- Created `VoiceBlendDialog` for creating/editing blends
+`VoiceBlendDialog` and the `blend:` dropdown entries were removed when the
+Kokoro Voice Mixer replaced them (2026-12-10); see
+`Docs/superpowers/specs/2026-12-10-kokoro-voice-mixer-design.md`.
 
 ### 5. File Operation Improvements
 **Files Modified:** `/tldw_chatbook/UI/STTS_Window.py`
@@ -308,12 +293,15 @@ This document summarizes the fixes and enhancements made to the TTS (Text-to-Spe
 5. Use playback controls to play/pause/stop
 6. Export audio to desired location
 
-### Voice Blends (Kokoro)
-1. Click "Manage Voice Blends" in settings
-2. Create new blend or edit existing
-3. Add multiple voices with weights
-4. Weights are automatically normalized
-5. Save blend for use in any TTS generation
+### Kokoro Voice Mixer
+1. Open Lab ▸ Speech ▸ 🎛️ Voice Mixer (or "Mix a voice" in the playground
+   while Kokoro is the provider)
+2. Add up to five stock voices and set their weights, paste a recipe such as
+   `af_nicole+af_aoede(0.2)`, or duplicate a starter mix
+3. Press "▶ Preview" to hear the sample line with the mix
+4. Name the mix and press "Save"; it appears in every Kokoro voice picker as
+   `<Name> · mix`
+5. Press "Use" to speak with it in the TTS Playground
 
 ### AudioBook Generation
 1. Import content from:
@@ -329,7 +317,7 @@ This document summarizes the fixes and enhancements made to the TTS (Text-to-Spe
 
 ### Settings Storage
 - Main config: `~/.config/tldw_cli/config.toml`
-- Voice blends: `~/.config/tldw_cli/kokoro_voice_blends.json`
+- Kokoro voice mixes: `kokoro_voice_blends.json`, next to the profile's `config.toml`
 
 ### Environment Variables
 - `ELEVENLABS_API_KEY`: ElevenLabs API key
@@ -387,10 +375,10 @@ This document summarizes the fixes and enhancements made to the TTS (Text-to-Spe
    - Check network connectivity
    - Ensure sufficient API credits
 
-3. **Voice blends not appearing**
-   - Check JSON file exists and is valid
-   - Verify file permissions
-   - Restart app after creating blends
+3. **A Kokoro mix fails to speak**
+   - The error names the mix or recipe; Kokoro never substitutes another voice
+   - If the mixer says the mixes file can't be read, fix or move
+     `kokoro_voice_blends.json` (the mixer refuses to overwrite it)
 
 ### Debug Mode
 Enable debug logging by setting log level in config:
@@ -405,14 +393,14 @@ level = "DEBUG"
 - [ ] Generate audio with each provider
 - [ ] Test pause/resume on each platform
 - [ ] Export audio in different formats
-- [ ] Create and use voice blends
+- [ ] Create, preview and use a Kokoro voice mix
 - [ ] Import content from all sources
 - [ ] Generate audiobook with chapters
 
 ### Automated Tests
 Located in `/Tests/TTS/` and `/Tests/UI/`:
 - `test_audio_player.py`: Audio playback functionality
-- `test_voice_blend_dialog.py`: Voice blend UI
+- `test_voice_mixer_pane.py`, `test_voice_mixer_model.py`: Kokoro Voice Mixer UI
 - Integration tests for TTS backends
 
 ## Dependencies

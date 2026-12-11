@@ -148,3 +148,125 @@ cloning, independent of the audio.cpp runtime.
   transcript*, so clone voices are managed as profiles in the Voice
   Cloning window (which asks for the transcript). A bare reference upload
   in the playground cannot clone.
+
+## Speech: Kokoro voice mixer
+
+The Voice Mixer makes a new Kokoro voice by blending up to five stock Kokoro
+voices. Kokoro blends the voices' styles and speaks in one voice, not a
+chorus. It runs on the local Kokoro provider (ONNX or PyTorch) and needs no
+internet connection.
+
+**Opening it.** In Lab ▸ **Speech**, use any of these:
+
+- the **🎛️ Voice Mixer** row in the sidebar, under *Additional features*
+  below Voice Cloning;
+- **Studio TTS Preferences** ▸ *Voice tools* ▸ **Voice Mixer**;
+- **Mix a voice** in the TTS Playground, under the text box. It appears only
+  while Kokoro is the provider.
+
+**Building a mix.**
+
+- **+ Add voice** adds a voice row. Any of Kokoro's 54 stock voices can be
+  used, each once, up to five per mix. A mix cannot contain another mix.
+- **−** and **+** set a voice's weight from 0.05 to 1.00 in steps of 0.05;
+  with the weight bar focused, **←** and **→** do the same. **Share** shows
+  each voice's part of the mix; the shares always add up to 100%.
+- **★** marks the base voice. It is the first voice in the mix and sets the
+  language the text is read in. Press **☆** on another row to make that voice
+  the base. Removing the base voice (**✕**) makes the next voice the base.
+- **Speed** runs from 0.60 to 1.30 in steps of 0.05 (0.90 to start). A saved
+  mix keeps its speed, but only the mixer uses it; other screens use their own
+  speed setting.
+- **Surprise me** makes a random mix of two or three voices in the base
+  voice's language (English when the mixer is empty).
+- **▶ Preview** speaks the **Sample** line with the current mix and speed,
+  without saving it first, and plays it while you stay in the mixer. Only one
+  preview runs at a time. When Kokoro isn't ready, Preview is disabled and the
+  reason is shown below it.
+
+**Recipes.** The **Recipe** field shows the current mix as text, and pasting
+a recipe into it loads that mix. A recipe is one to five voice IDs joined by
+`+`. A voice can be followed by a weight in brackets; a voice without one has
+weight 1. For example:
+
+- `af_nicole+af_aoede(0.2)`: Nicole with a little Aoede (the Grace starter).
+- `af_bella(2)+af_sky(1)`: twice as much Bella as Sky.
+
+Only the ratio between weights matters, so `af_bella(2)+af_sky(1)` and
+`af_bella+af_sky(0.5)` are the same voice; the mixer shows the first as the
+second when it loads it. A recipe that can't be used shows an error naming
+the problem: an unknown voice, a voice listed twice, a weight that is not a
+positive number, or more than five voices.
+
+Recipes use the same syntax as the Kokoro voice mixer in tldw_server, so a
+recipe copied from one works in the other. The server knows only Kokoro's
+English voices (IDs starting `af_`, `am_`, `bf_` or `bm_`), so only recipes
+made of those work in both.
+
+**Mixes as voices.** Every Kokoro voice list shows the stock voices, then the
+starters (`Grace · starter`) and then your saved mixes (`Narrator · mix`).
+That covers the TTS Playground, the AudioBook/Podcast narrator and
+per-character voices, and Settings ▸ Speech & TTS ▸ default voice. A mix you
+save appears in those lists straight away. **Use**, next to *Starter mixes*
+or *My mixes*, switches the TTS Playground to Kokoro with that mix selected
+and opens the playground.
+
+Each mix has a voice ID: `mix:starter-grace` for a starter, and `mix:`
+followed by 12 hexadecimal characters (such as `mix:9504000a4e57`) for a saved
+mix. A `mix:` ID or a recipe can also be typed wherever a custom voice ID is
+accepted, such as Studio TTS Preferences' exact voice ID; they work only with
+Kokoro. A saved mix's ID belongs to this Chatbook profile, so copy the recipe
+to use the mix in tldw_server. A mix ID or recipe that can't be found or read
+is an error that names it; Kokoro never speaks a different voice in its place.
+
+**Starter mixes.** Seven ready-made mixes ship with Chatbook. They use the
+same recipes as tldw_server's starters:
+
+| Starter | Recipe | Speed |
+|---|---|---|
+| Grace | `af_nicole+af_aoede(0.2)` | 0.90 |
+| Kate | `af_nicole+af_aoede` | 0.85 |
+| Emily | `bf_lily+af_nicole(0.3)` | 0.85 |
+| James | `bm_lewis+am_onyx(0.2)+af_aoede(0.2)` | 0.85 |
+| Matthew | `am_michael+af_aoede(0.5)` | 0.85 |
+| Ben | `am_echo` | 0.85 |
+| Santa | `am_santa` | 0.90 |
+
+Starters can't be changed. Choosing one fills in its sample line; **Use**
+speaks with it, and **Duplicate** saves an editable copy called "Grace copy"
+("Grace copy (2)" if that name is taken). The idea, the recipe format and the
+starter mixes come from
+[soundglade/kokoro-voice-mixer](https://github.com/soundglade/kokoro-voice-mixer)
+(MIT licence).
+
+**Saving, editing and deleting.** Name the mix (1–80 characters, different
+from your other mixes, ignoring case) and press **Save**. **Save as new**
+saves a copy and leaves the original as it was; to rename a mix, change its
+name and press **Save**. *My mixes* lists your saved mixes: **Edit** loads
+one into the mixer, **Use** speaks with it and **Delete** removes it. Delete
+asks first:
+
+> Screens already using this mix keep using it, but it leaves the voice
+> lists. Some screens may switch to another voice the next time they open.
+
+A deleted mix keeps speaking wherever it is already stored as a voice, such
+as the Settings default voice. The TTS Playground and the AudioBook voice
+list pick another voice the next time they build their lists. Unsaved changes
+are dropped when you leave the mixer; **Edit** or **Duplicate** with unsaved
+changes asks before discarding them.
+
+Mixes are stored in `kokoro_voice_blends.json`, next to the profile's
+`config.toml`, and backups include that file. If the file can't be read, the
+mixer says so, lists only the starters and refuses to save until the file is
+fixed or moved, so it is never overwritten.
+
+**Voice blends from earlier versions.** The mixer replaces the old Voice
+Blends view and its import/export; copy recipes instead. Blends saved there
+were converted to mixes automatically, with the same voices and weights, the
+blend's name and speed 1.00. Blends whose voices aren't valid are skipped and
+logged. The file is rewritten in the new format the first time you save in
+the mixer, and the old entries are kept in it unchanged. A voice stored as
+`blend:<name>` still speaks with the converted mix, and the TTS Playground
+and the AudioBook voice list show it as that mix. One exception: a
+Settings ▸ Speech & TTS default voice stored as `blend:<name>` shows there as
+"blend:<name> (custom)", and still speaks with the converted mix.
