@@ -5193,9 +5193,13 @@ def test_install_rejects_source_paths_blocked_by_central_validation(
     tmp_path: Path,
 ) -> None:
     service = service_module.ModelArtifactService(tmp_path / "store")
-    source = tmp_path / "source;unsafe"
-    source.mkdir()
-    (source / "model.onnx").write_bytes(b"model")
+    # 94b6cf0713 (TASK-38227) made shell metacharacters such as ";" legal in
+    # names the central policy admits; a traversal spelling of a real
+    # directory is still refused.
+    (tmp_path / "source").mkdir()
+    (tmp_path / "source" / "model.onnx").write_bytes(b"model")
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    source = tmp_path / "a" / "b" / ".." / ".." / "source"
     item = descriptor(files=(artifact_file(b"model"),))
 
     with pytest.raises(service_module.ArtifactPathError):
@@ -5784,7 +5788,15 @@ def test_inventory_is_deterministic_visible_strict_and_hash_free(
     linked = service.artifacts_path / "symlinked"
     symlink_or_skip(linked, final, target_is_directory=True)
 
-    def reject_hashing(*_args: object, **_kwargs: object) -> object:
+    real_sha256 = hashlib.sha256
+
+    def reject_hashing(*args: object, **kwargs: object) -> object:
+        # Since b5251e9a6e every service call holds storage admission, which
+        # names its native locks with sha256 of a namespace string, not of a
+        # payload; only that caller may hash.
+        caller = sys._getframe(1).f_globals.get("__name__", "")
+        if caller == "tldw_chatbook.Backup_Recovery.admission":
+            return real_sha256(*args, **kwargs)
         raise AssertionError("inventory must not hash payloads")
 
     real_import = builtins.__import__
