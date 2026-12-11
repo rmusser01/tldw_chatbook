@@ -1438,6 +1438,48 @@ def _help_rows(help_state) -> list[tuple[str, str]]:
 
 @pytest.mark.parametrize("state", _SWEEP_STATES, ids=lambda state: ",".join(state))
 @pytest.mark.parametrize("control", list(CLASSIFIED))
+def test_f1_lists_nothing_beyond_the_footer_and_no_key_twice(control, state):
+    """I4 the other way round (spec 4.9 "truthful"): F1's Now holds only the
+    footer's own chips, the keys the footer leaves to F1 (``del`` on the
+    plain list) and rung 10's ``esc``; no key shows twice in F1; and each
+    find row F1 lists is armed by ``key_armed``, check_action's question,
+    not only by the flag F1 itself reads."""
+    _, widget_id, where, role = CLASSIFIED[control]
+    focus = fs.FocusFacts(widget_id, WHERE[where], role, "Edit")
+    ctx = fs.focus_context(focus, fs.KeyLayout())
+    key_state = fs.KeyState(**state)
+    help_state = fs.help_state(ctx, focus, key_state)
+    groups = dict(help_state.groups)
+    now = next((rows for head, rows in groups.items() if head.startswith("Now (")), ())
+    find = groups.get("Find and move", ())
+    assert len(now) + len(find) == len(_help_rows(help_state))  # two groups only
+    footer = fs.footer_context(ctx, focus, key_state).actions
+    f1_only = {
+        pair
+        for row in fs.KEY_TABLE
+        if row.group == "now" and not row.footer
+        if fs.key_armed(row.key, ctx, key_state)
+        for pair in row.help
+    }
+    rung = fs.escape_rung(ctx, focus, key_state)
+    rung_ten = rung is not None and rung.number == 10
+    allowed = {(a.key, a.label) for a in footer if a.key} | f1_only
+    allowed |= {("esc", fs.KIND_STRIP_RUNG_HELP)} if rung_ten else set()
+    assert [row for row in now if row not in allowed] == []
+    keys = [key for key, _ in _help_rows(help_state)]
+    assert len(keys) == len(set(keys)), keys
+    find_rows = {
+        pair: row
+        for row in fs.KEY_TABLE
+        if row.group == "find"
+        for pair in (row.help or ((row.chip, row.label),))
+    }
+    for pair in find:
+        assert pair in find_rows and fs.key_armed(find_rows[pair].key, ctx, key_state)
+
+
+@pytest.mark.parametrize("state", _SWEEP_STATES, ids=lambda state: ",".join(state))
+@pytest.mark.parametrize("control", list(CLASSIFIED))
 def test_f1_includes_the_footer_and_lists_only_armed_keys(control, state):
     """I4 (spec 4.9 "truthful"): "Now" holds every key chip the footer shows
     here (the ones its width drops too) besides the find keys, which "Find
