@@ -1578,9 +1578,11 @@ async def test_moving_the_tree_scope_moves_what_artifacts_is_about():
         # thread-pool dispatch can outlast a short fixed wait even though it
         # always finishes eventually.
         deadline = time.monotonic() + 10.0
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         while time.monotonic() < deadline:
-            if pane.query_one("#artifacts-table", DataTable).row_count == 0:
+            # The pane recomposes on the reload, so the table can be briefly
+            # absent; that is "not yet", not a failure (TASK-45545).
+            tables = screen.query("#watchlists-artifacts-pane #artifacts-table")
+            if tables and tables.first(DataTable).row_count == 0:
                 break
             await pilot.pause(0.05)
 
@@ -2240,7 +2242,17 @@ async def test_choosing_off_clears_the_stored_cadence():
         assert select.value == 604_800, "the seeded weekly cadence must load first"
 
         select.value = None  # "Off"
-        await pilot.pause()
+
+        # The change reaches the screen a message hop later and its write runs
+        # off the loop, so settle on the stored value itself (TASK-45545).
+        def cadence_cleared() -> bool:
+            stored = db.conn.execute(
+                "SELECT briefing_cadence_seconds FROM watchlists WHERE id = ?",
+                (watchlist_id,),
+            ).fetchone()
+            return stored["briefing_cadence_seconds"] is None
+
+        await _until(pilot, cadence_cleared, "the Off cadence to be stored")
         await _settle_workers(host)
         await pilot.pause()
 
@@ -2702,7 +2714,7 @@ async def test_casting_with_presets_but_no_default_refuses_with_actionable_copy(
         assert cast_button.disabled is False, "a preset exists, so Cast stays enabled"
 
         cast_button.press()
-        await pilot.pause()
+        await _until(pilot, lambda: app.notify.called, "the Cast refusal toast")
 
         assert app.notify.called, "a refusal must be visible, not silent"
         args, kwargs = app.notify.call_args
@@ -2778,7 +2790,7 @@ async def test_casting_refuses_before_dispatch_when_the_default_preset_is_dangli
         assert cast_button.disabled is False, "presets is non-empty; Cast stays enabled"
 
         cast_button.press()
-        await pilot.pause()
+        await _until(pilot, lambda: app.notify.called, "the Cast refusal toast")
 
         assert app.notify.called, "a refusal must be visible, not silent"
         args, kwargs = app.notify.call_args
@@ -4651,7 +4663,7 @@ async def test_play_calls_the_player_with_the_rows_path_and_stop_stops_it(
         assert not players[1].stops
         pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
         pane.query_one("#artifacts-stop-button", Button).press()
-        await pilot.pause()
+        await _until(pilot, lambda: players[1].stops, "Stop to reach the player")
 
         assert players[1].stops == [players[1].token]
 
@@ -4731,13 +4743,16 @@ async def test_stop_resolves_held_row_after_refused_replay(
         assert original.stops == ([original.token] if blocked else [])
         if other_row:
             pane.query_one("#artifacts-stop-button", Button).press()
-            await pilot.pause()
+            await _until(pilot, lambda: original.stops, "Stop to reach the player")
             assert original.stops == [original.token]
             await _select_briefing_and_script(screen, pilot, host, *first)
         original.can_stop = True
+        expected = [original.token] * (2 if blocked else 1)
         pane.query_one("#artifacts-stop-button", Button).press()
-        await pilot.pause()
-        assert original.stops == [original.token] * (2 if blocked else 1)
+        await _until(
+            pilot, lambda: len(original.stops) >= len(expected), "Stop to reach the player"
+        )
+        assert original.stops == expected
 
 
 @pytest.mark.bootstrap_profile
@@ -5093,9 +5108,12 @@ async def test_export_button_is_disabled_without_a_complete_selection():
 
         pane.select_briefing_by_id(str(complete_id))
         await _settle_workers(host)
-        await pilot.pause()
-        pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-        assert pane.query_one("#artifacts-export-button", Button).disabled is False
+
+        def export_enabled() -> bool:
+            buttons = screen.query("#watchlists-artifacts-pane #artifacts-export-button")
+            return bool(buttons) and buttons.first(Button).disabled is False
+
+        await _until(pilot, export_enabled, "Export to enable for a complete briefing")
 
 
 @pytest.mark.asyncio

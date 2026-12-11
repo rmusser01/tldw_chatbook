@@ -749,8 +749,21 @@ async def test_failed_switch_to_local_retries_the_normal_load_path() -> None:
         app.notify.assert_not_called()
 
         screen.query_one("#watchlists-switch-local", Button).press()
+        # The press starts the reload a message hop later, so a bare
+        # wait_for_complete() can run before it exists (TASK-45545).
+        assert await _wait_until(
+            pilot,
+            lambda: controller.list_reader_items_page.await_count == 2,
+            ticks=250,
+            delay=0.02,
+        )
         await host.workers.wait_for_complete()
-        await pilot.pause()
+        assert await _wait_until(
+            pilot,
+            lambda: not screen.query("#watchlists-read-local-only"),
+            ticks=250,
+            delay=0.02,
+        )
 
         assert controller.list_reader_items_page.await_count == 2
         assert not screen.query("#watchlists-read-local-only")
@@ -3786,8 +3799,13 @@ async def test_renaming_a_watchlist_updates_the_rail():
         screen.post_message(
             TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=watchlist["id"]))
         )
-        await pilot.pause()
-        await pilot.pause()
+        # On Read the move commits with its snapshot load (TASK-45545).
+        assert await _wait_until(
+            pilot,
+            lambda: screen.tree_scope.watchlist_id == watchlist["id"],
+            ticks=250,
+            delay=0.02,
+        )
 
         rename_button = screen.query_one("#wl-tree-rename", Button)
         assert not rename_button.disabled
