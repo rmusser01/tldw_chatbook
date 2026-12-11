@@ -1978,7 +1978,7 @@ def _project_record(
     result: ToolResult | None = None,
 ) -> ToolRecordProjection:
     """Project one non-model tool consumer without ever formatting raw data."""
-    if call.name in {"search_external_files", "read_external_match"} and audience != "display":
+    if call.name in {"search_external_files", "read_external_match", "propose_workspace_folder"} and audience != "display":
         label = "External folder operation completed" if result and result.ok else "External folder operation did not complete"
         return ToolRecordProjection(arguments={}, content=label, error=label, ok=result.ok if result else None)
     if call.name in MESSAGE_TOOL_NAMES and audience not in {
@@ -3952,7 +3952,7 @@ def _settle_call(
     else:
         record_status = "refused"
     full_content = content
-    scoped = call.name in {"search_external_files", "read_external_match"}
+    scoped = call.name in {"search_external_files", "read_external_match", "propose_workspace_folder"}
     hook_args = {} if scoped else call.args
     hook_content = log_result_content if scoped else full_content
     if state.continuation_checkpoint is not None:

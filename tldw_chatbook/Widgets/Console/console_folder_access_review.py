@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Literal, Self
 
 from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.message import Message
 from textual.widgets import Button, Input, Select, Static
 
 from tldw_chatbook.Chat.console_external_file_access import (
@@ -22,6 +24,26 @@ from tldw_chatbook.Chat.console_external_file_access import (
 
 class _ReviewSummary(VerticalScroll, can_focus=True):
     """Focusable neutral review surface with native keyboard scrolling."""
+
+
+_Action = Literal["allow_search", "deny", "pin", "skip"]
+
+
+class _FolderDecisionButton(Button):
+    """Capture the rendered choice before Textual queues its message."""
+
+    choice: tuple[FolderAccessReview, object, _Action] | None = None
+
+    class Chosen(Message):
+        def __init__(self, choice: tuple[FolderAccessReview, object, _Action]) -> None:
+            super().__init__()
+            self.choice = choice
+
+    def press(self) -> Self:
+        if self.choice is not None and not self.disabled and self.display:
+            self._start_active_affect()
+            self.post_message(self.Chosen(self.choice))
+        return self
 
 
 class ConsoleFolderAccessReview(Vertical):
@@ -41,13 +63,13 @@ class ConsoleFolderAccessReview(Vertical):
         yield Static("Search folders outside this workspace", id="folder-access-title")
         with _ReviewSummary(id="folder-access-summary"):
             yield Static("", markup=False, id="folder-access-details")
-        with Horizontal(classes="folder-access-controls"):
+        with Horizontal(classes="folder-access-controls folder-selection-controls"):
             yield Input(
                 placeholder="Folder path", compact=True, id="folder-access-path"
             )
             yield Button("Add", compact=True, id="folder-access-add")
             yield Button("Browse…", compact=True, id="folder-access-browse")
-        with Horizontal(classes="folder-access-controls"):
+        with Horizontal(classes="folder-access-controls folder-selection-controls"):
             yield Button("Documents", compact=True, id="folder-access-documents")
             yield Button("Downloads", compact=True, id="folder-access-downloads")
             yield Select(
@@ -58,14 +80,14 @@ class ConsoleFolderAccessReview(Vertical):
                 id="folder-access-remove",
             )
         with Horizontal(classes="folder-access-controls"):
-            yield Button(
+            yield _FolderDecisionButton(
                 "Allow search and read",
                 variant="warning",
                 compact=True,
                 disabled=True,
                 id="folder-access-allow",
             )
-            yield Button("Deny", compact=True, id="folder-access-deny")
+            yield _FolderDecisionButton("Deny", compact=True, id="folder-access-deny")
 
     def on_mount(self) -> None:
         self._show_request()
@@ -113,27 +135,58 @@ class ConsoleFolderAccessReview(Vertical):
             "\n".join(display_value(path) for path in review.paths)
             or "Choose folders to review."
         )
+        pin = review.operation == "pin"
+        if pin:
+            lines = [
+                f"Future turns in {display_value(review.workspace_name)}",
+                "Read-only access to this folder and its subfolders",
+                selected,
+            ]
+            if review.change_review_enabled:
+                lines.append(
+                    "Change Review can start preparing a local snapshot when this folder is pinned."
+                )
+        else:
+            lines = self._search_lines(review, selected)
+        if review.reason:
+            lines.append(f"Request\n{review.reason}")
+        if review.error:
+            lines.insert(0, review.error)
+        self.query_one("#folder-access-details", Static).update(Text("\n".join(lines)))
+        self.query_one("#folder-access-title", Static).update(
+            "Pin a workspace folder" if pin else "Search folders outside this workspace"
+        )
+        for controls in self.query(".folder-selection-controls"):
+            controls.display = not pin
+        removal = self.query_one("#folder-access-remove", Select)
+        if not pin:
+            removal.set_options(
+                (Text(display_value(path)), path) for path in review.paths
+            )
+            removal.disabled = not review.paths
+        approve = self.query_one("#folder-access-allow", _FolderDecisionButton)
+        approve.label = "Pin folder" if pin else "Allow search and read"
+        approve.disabled = not review.paths or (pin and bool(review.error))
+        refuse = self.query_one("#folder-access-deny", _FolderDecisionButton)
+        refuse.label = "Skip" if pin else "Deny"
+        if self._token is not None:
+            approve.choice = (review, self._token, "pin" if pin else "allow_search")
+            refuse.choice = (review, self._token, "skip" if pin else "deny")
+
+    @staticmethod
+    def _search_lines(review: FolderAccessReview, selected: str) -> list[str]:
         if review.approved_paths:
             existing = "\n".join(display_value(path) for path in review.approved_paths)
             folders = f"Add folders\n{selected}\nAlready approved\n{existing}"
         else:
             folders = f"Folders\n{selected}"
-        lines = [
+        return [
             f"This turn in {display_value(review.workspace_name)}",
             folders,
             "Search names and contents in these folders and their subfolders. "
             "Matches and excerpts go to the model and may be included in later chat history.",
             f"Destination\n{review.destination}",
         ]
-        if review.reason:
-            lines.append(f"Request\n{review.reason}")
-        if review.error:
-            lines.insert(0, review.error)
-        self.query_one("#folder-access-details", Static).update(Text("\n".join(lines)))
-        removal = self.query_one("#folder-access-remove", Select)
-        removal.set_options((Text(display_value(path)), path) for path in review.paths)
-        removal.disabled = not review.paths
-        self.query_one("#folder-access-allow", Button).disabled = not review.paths
 
     async def _stage(
         self, review: FolderAccessReview, token: object, paths: tuple[Path, ...]
@@ -208,12 +261,17 @@ class ConsoleFolderAccessReview(Vertical):
                 "Documents" if button == "folder-access-documents" else "Downloads"
             )
             await self._stage(review, token, (*review.paths, Path.home() / location))
-        elif button == "folder-access-allow":
-            await self._answer(review, token, "allow_search")
-        elif button == "folder-access-deny":
-            await self._answer(review, token, "deny")
 
-    async def _answer(self, review: FolderAccessReview, token: object, action) -> None:
+    @on(_FolderDecisionButton.Chosen)
+    async def _chosen(self, event: _FolderDecisionButton.Chosen) -> None:
+        event.stop()
+        review, token, action = event.choice
+        if self._review is review and self._token is token:
+            await self._answer(review, token, action)
+
+    async def _answer(
+        self, review: FolderAccessReview, token: object, action: _Action
+    ) -> None:
         decision = FolderAccessDecision(
             review.request_id, review.attempt_id, review.revision, action
         )
@@ -227,8 +285,10 @@ class ConsoleFolderAccessReview(Vertical):
                 app.notify(
                     f"Search and read allowed this turn in {paths}", markup=False
                 )
-            else:
+            elif action == "deny":
                 app.notify("External folder request denied")
+            elif action == "skip":
+                app.notify("Folder pin skipped")
             return
         updated = self._host.folder_access_review(review.request_id, token)
         if updated is not None and self.is_mounted and self._token is token:

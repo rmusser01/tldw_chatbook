@@ -31,10 +31,12 @@ Let a user in a named Console workspace give the assistant temporary access to s
 
 Execute tasks 1–3 in the [implementation plan](../../Docs/superpowers/plans/2026-12-10-console-external-folder-access.md), starting with the failing live Console read-claim test. [ADR-382](../decisions/382-console-approved-external-folder-access.md) defines the additional finite read coverage and reviewed authority.
 
-## Milestone evidence
+## Implementation Notes
 
 The live Console test initially reproduced a busy refusal for a parent folder containing the turn's own writable project. After finite read admission was added, the claim gate passed all 84 tests. The tests cover another writer, unrelated work, and retention until physical return after Stop.
 
 The typed folder review, existing approval journeys, and design-token checks passed all 29 tests. The mounted card was exercised at 80 × 24 and 120 × 36.
 
 The scoped worker and originating Console turn passed 127 targeted tests. The macOS native worker handled bounded zero-hit search and verified match reads, the live read policy took effect before release, and the provider dispatch test withheld evidence when the endpoint path changed. The worker requires descriptor-relative iteration and no-follow opens.
+
+The mounted card binds each queued gesture to the selection displayed at press time. A regression test first reproduced approval of a newer selection from an older gesture, then verified that the older gesture leaves the newer selection pending.

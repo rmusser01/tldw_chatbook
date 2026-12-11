@@ -62,14 +62,16 @@ def access_for(case, attempt_id, cancelled, current_route=None):
 
 
 @asynccontextmanager
-async def request_review(case, scope, cancelled):
+async def request_review(case, scope, cancelled, *, pin=None):
     session_id = case.session.id
     case.controller._active_cancel_events[session_id] = cancelled
 
     def wait_for_user():
         with use_run_id(scope.attempt_id):
             return case.host.request_folder_access(
-                FolderAccessRequest(scope, "Find the supplier's notes")
+                FolderAccessRequest(
+                    scope, "Find the supplier's notes", **({"pin": pin} if pin else {})
+                )
             )
 
     task = asyncio.create_task(asyncio.to_thread(wait_for_user))
@@ -199,3 +201,52 @@ async def test_review_rechecks_selected_directory_identity_and_route(external_ap
         assert scope.approved_paths == ()
         cancelled.set()
         assert await task is None
+
+
+async def test_denied_expansion_and_skipped_pin_keep_only_the_original_search(
+    external_approval,
+):
+    from tldw_chatbook.Chat.console_external_file_access import FolderPinProposal
+    from tldw_chatbook.Utils.filesystem_identity import capture_directory_chain
+    from tldw_chatbook.Workspaces.change_review_consent import (
+        ChangeReviewConsent,
+        ChangeReviewState,
+    )
+    from tldw_chatbook.Workspaces.models import WorkspaceRecord
+
+    case = external_approval
+    cancelled = threading.Event()
+    scope = access_for(case, "denied-then-pin", cancelled)
+    host = case.host
+    async with request_review(case, scope, cancelled) as (request_id, task):
+        token, review = host.claim_folder_access_presentation(request_id)
+        review = host.stage_folder_selection(
+            request_id, token, (case.first,), expected_revision=review.revision
+        )
+        assert host.resolve_folder_access(_decision(review), presentation_token=token)
+        assert (await task).action == "allow_search"
+    async with request_review(case, scope, cancelled) as (request_id, task):
+        token, review = host.claim_folder_access_presentation(request_id)
+        assert host.resolve_folder_access(
+            _decision(review, "deny"), presentation_token=token
+        )
+        assert (await task).action == "deny"
+    assert not scope.can_propose_pin(case.second)
+    workspace = WorkspaceRecord(case.session.workspace_id, "Reading workspace")
+    pin = FolderPinProposal(
+        workspace,
+        case.first,
+        capture_directory_chain(case.first),
+        ChangeReviewConsent(ChangeReviewState.DISABLED, "fixture"),
+    )
+    async with request_review(case, scope, cancelled, pin=pin) as (request_id, task):
+        token, review = host.claim_folder_access_presentation(request_id)
+        assert not host.resolve_folder_access(
+            _decision(review), presentation_token=token
+        )
+        assert host.resolve_folder_access(
+            _decision(review, "skip"), presentation_token=token
+        )
+        assert (await task).action == "skip"
+    assert not scope.can_propose_pin(case.first)
+    assert scope.approved_paths == (case.first,)

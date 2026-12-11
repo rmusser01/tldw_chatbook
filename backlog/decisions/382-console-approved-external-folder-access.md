@@ -1,6 +1,6 @@
 # ADR-382 Console-approved external folder access
 
-Proposed · December 10, 2026
+Accepted · December 10, 2026
 
 ## Context
 

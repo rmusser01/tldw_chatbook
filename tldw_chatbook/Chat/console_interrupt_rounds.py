@@ -2241,7 +2241,11 @@ class InterruptRoundHost(InitialHookReviewMixin, FolderAccessReviewMixin):
             else payload.get("run_id") or state.get("run_id")
         )
         if kind == "approval" and payload.get("folder_access"):
-            calls = [{"name": "search_external_files", "args_summary": {}}]
+            name = (
+                "propose_workspace_folder" if payload.get("folder_operation") == "pin"
+                else "search_external_files"
+            )
+            calls = [{"name": name, "args_summary": {}}]
         elif kind == "approval":
             calls = [
                 {

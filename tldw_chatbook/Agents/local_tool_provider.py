@@ -3769,6 +3769,7 @@ _NATIVE_WORKTREE_EFFECTS = _ORDINARY_NATIVE_EFFECTS = MappingProxyType(
         "git_branches": "read",
         "search_external_files": "none",
         "read_external_match": "none",
+        "propose_workspace_folder": "none",
         "web_fetch": "none",
         "web_search": "none",
         "web_crawl": "none",
@@ -3801,11 +3802,41 @@ _NATIVE_WORKTREE_EFFECTS = _ORDINARY_NATIVE_EFFECTS = MappingProxyType(
 
 def _external_file_specs(access: Any, provider: LocalToolProvider) -> tuple[LocalToolSpec, ...]:
     from tldw_chatbook.Chat.console_external_file_search import (
+        PROPOSE_WORKSPACE_FOLDER,
         READ_EXTERNAL_MATCH,
         SEARCH_EXTERNAL_FILES,
     )
+    from tldw_chatbook.Tools.external_file_scan import external_file_worker_available
+
+    pin = LocalToolSpec(
+        name=PROPOSE_WORKSPACE_FOLDER,
+        description=(
+            "Propose a read-only folder binding for future turns in this workspace. "
+            "The user reviews the exact folder and separately chooses whether to pin it."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "reason": {"type": "string", "maxLength": 1024},
+                "path": {"type": "string", "description": "Absolute local folder path."},
+                "folder_id": {"type": "string", "description": "Folder reference from search in this turn."},
+                "match_id": {"type": "string", "description": "Pin the containing folder of this match."},
+            },
+            "required": ["reason"],
+            "additionalProperties": False,
+        },
+        handler=lambda args: access.invoke(provider, PROPOSE_WORKSPACE_FOLDER, args),
+        exposure=LocalToolExposure.CONSOLE_ONLY,
+        approval_effects=(LocalApprovalEffect.MUTATES_LOCAL,),
+        execution_policy=ToolExecutionPolicy.DEFINITIVE_AFTER_START,
+        operation="workspace.pin_folder",
+        worktree_effect="none",
+    )
+    if not external_file_worker_available():
+        return (pin,)
 
     return (
+        pin,
         LocalToolSpec(
             name=SEARCH_EXTERNAL_FILES,
             description=(

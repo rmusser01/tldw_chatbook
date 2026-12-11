@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping, Sequence
 import base64
 from contextlib import closing, contextmanager, nullcontext
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import hashlib
 import inspect
@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, ContextManager, Protocol
 from uuid import NAMESPACE_URL, RFC_4122, UUID, uuid4, uuid5
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Utils.filesystem_identity import DirectoryChain
     from .project_index.models import IndexAuthorityReader, IndexAuthorityFence
 
 
@@ -257,6 +258,18 @@ class WorkspaceRegistryServiceError(Exception):
     """Base exception for workspace registry failures."""
 
 
+class WorkspacePinStale(WorkspaceRegistryServiceError):
+    """A reviewed workspace folder proposal no longer matches its source."""
+
+
+@dataclass(frozen=True, slots=True)
+class WorkspaceFolderPin:
+    """Committed folder or exact existing binding and its actual access."""
+
+    binding: WorkspaceRuntimeBinding
+    inserted: bool
+
+
 class WorkspaceArchiveConflict(WorkspaceRegistryServiceError):
     """The captured workspace archive episode or name no longer matches."""
 
@@ -327,6 +340,17 @@ def _validate_folder_path_rules(path: str | Path) -> Path:
     return resolved
 
 
+def _same_local_folder(left: Path, right: Path) -> bool:
+    if left == right:
+        return True
+    if fold_path_part(left.as_posix()) != fold_path_part(right.as_posix()):
+        return False
+    try:
+        return left.samefile(right)
+    except OSError:
+        return False
+
+
 def _validate_folder_overlap(
     resolved: Path,
     existing_locators: Sequence[str],
@@ -339,15 +363,15 @@ def _validate_folder_overlap(
     """
     for locator in existing_locators:
         existing_path = Path(locator)
-        if resolved == existing_path:
+        if _same_local_folder(resolved, existing_path):
             raise WorkspaceRegistryServiceError(
                 f"{resolved} is already bound to this workspace."
             )
-        if existing_path in resolved.parents:
+        if any(_same_local_folder(parent, existing_path) for parent in resolved.parents):
             raise WorkspaceRegistryServiceError(
                 f"{resolved} is inside the already-bound folder {existing_path}."
             )
-        if resolved in existing_path.parents:
+        if any(_same_local_folder(parent, resolved) for parent in existing_path.parents):
             raise WorkspaceRegistryServiceError(
                 f"The already-bound folder {existing_path} is inside "
                 f"{resolved}; remove it first."
@@ -2882,44 +2906,9 @@ class LocalWorkspaceRegistryService:
             created_at=binding.created_at,
             updated_at=self._now_factory(),
         )
-        metadata_json = _metadata_to_json(safe_binding.metadata)
         try:
             with self.db.transaction() as conn:
-                conn.execute(
-                    """
-                    INSERT INTO workspace_runtime_bindings (
-                        binding_id,
-                        workspace_id,
-                        binding_kind,
-                        label,
-                        locator,
-                        status,
-                        metadata_json,
-                        created_at,
-                        updated_at
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(binding_id) DO UPDATE SET
-                        workspace_id = excluded.workspace_id,
-                        binding_kind = excluded.binding_kind,
-                        label = excluded.label,
-                        locator = excluded.locator,
-                        status = excluded.status,
-                        metadata_json = excluded.metadata_json,
-                        updated_at = excluded.updated_at
-                    """,
-                    (
-                        safe_binding.binding_id,
-                        safe_binding.workspace_id,
-                        safe_binding.binding_kind.value,
-                        safe_binding.label,
-                        safe_binding.locator,
-                        safe_binding.status.value,
-                        metadata_json,
-                        safe_binding.created_at,
-                        safe_binding.updated_at,
-                    ),
-                )
+                self._write_runtime_binding(conn, safe_binding)
         except sqlite3.Error as exc:
             raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from exc
         self._bump_mutation_generation()
@@ -2928,6 +2917,45 @@ class LocalWorkspaceRegistryService:
         if stored is None:
             raise WorkspaceRegistryServiceError("Runtime binding save failed.")
         return stored
+
+    @staticmethod
+    def _write_runtime_binding(conn: sqlite3.Connection, safe_binding: WorkspaceRuntimeBinding) -> None:
+        metadata_json = _metadata_to_json(safe_binding.metadata)
+        conn.execute(
+            """
+            INSERT INTO workspace_runtime_bindings (
+                binding_id,
+                workspace_id,
+                binding_kind,
+                label,
+                locator,
+                status,
+                metadata_json,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(binding_id) DO UPDATE SET
+                workspace_id = excluded.workspace_id,
+                binding_kind = excluded.binding_kind,
+                label = excluded.label,
+                locator = excluded.locator,
+                status = excluded.status,
+                metadata_json = excluded.metadata_json,
+                updated_at = excluded.updated_at
+            """,
+            (
+                safe_binding.binding_id,
+                safe_binding.workspace_id,
+                safe_binding.binding_kind.value,
+                safe_binding.label,
+                safe_binding.locator,
+                safe_binding.status.value,
+                metadata_json,
+                safe_binding.created_at,
+                safe_binding.updated_at,
+            ),
+        )
 
     def add_folder_binding(
         self,
@@ -2942,35 +2970,124 @@ class LocalWorkspaceRegistryService:
         filesystem root, the home directory itself, non-directories,
         duplicate/nested roots within the same workspace, and any root
         that is or contains a path ``Utils.sensitive_paths`` protects
-        (TASK-857). Default-workspace and unknown-workspace rejection is
-        delegated to ``save_runtime_binding``.
+        (TASK-857). Workspace lifecycle and overlap are checked
+        in the same transaction as the save.
         """
         resolved = _validate_folder_path_rules(path)
-        _validate_folder_overlap(
-            resolved,
-            [b.locator for b in self.list_folder_bindings(workspace_id)],
+        return self._add_local_folder(
+            workspace_id, resolved, allow_write=allow_write
+        ).binding
+
+    def pin_reviewed_folder(
+        self,
+        workspace: WorkspaceRecord,
+        directory: DirectoryChain,
+        *,
+        reviewed_consent: ChangeReviewConsent | None = None,
+        admit: Callable[[], bool] | None = None,
+    ) -> WorkspaceFolderPin:
+        """Commit a read-only pin after exact proposal and workspace revalidation."""
+        return self._add_local_folder(
+            workspace.workspace_id,
+            directory.canonical_root,
+            allow_write=False,
+            reviewed_workspace=workspace,
+            reviewed_directory=directory,
+            reviewed_consent=reviewed_consent,
+            admit=admit,
         )
-        binding = WorkspaceRuntimeBinding(
-            workspace_id=workspace_id,
-            binding_id=f"folder-{uuid4().hex[:12]}",
-            binding_kind=RuntimeBindingKind.LOCAL_FILESYSTEM,
-            label=resolved.name or str(resolved),
-            locator=str(resolved),
-            status=RuntimeBindingStatus.READY,
-            metadata={"access": "rw" if allow_write else "ro"},
+
+    def _add_local_folder(
+        self,
+        workspace_id: str,
+        resolved: Path,
+        *,
+        allow_write: bool,
+        reviewed_workspace: WorkspaceRecord | None = None,
+        reviewed_directory: DirectoryChain | None = None,
+        reviewed_consent: ChangeReviewConsent | None = None,
+        admit: Callable[[], bool] | None = None,
+    ) -> WorkspaceFolderPin:
+        from tldw_chatbook.Utils.filesystem_identity import (
+            DirectoryIdentityError,
+            capture_directory_chain,
         )
-        binding_result = self.save_runtime_binding(binding)
+
+        workspace_id = _normalize_required_text(workspace_id, "workspace_id")
+        if workspace_id == DEFAULT_WORKSPACE_ID:
+            raise WorkspaceRegistryServiceError("Default workspace does not allow runtime bindings.")
+        try:
+            with operation_owned_connection(self.db), self.db.transaction(immediate=True) as conn:
+                workspace_row = conn.execute(
+                    "SELECT * FROM workspace_records WHERE workspace_id = ?", (workspace_id,)
+                ).fetchone()
+                if workspace_row is None:
+                    raise WorkspaceNotFound(workspace_id)
+                workspace = _workspace_from_row(workspace_row)
+                if workspace.archived:
+                    raise WorkspacePinStale("The workspace is archived.")
+                if (
+                    reviewed_workspace is not None
+                    and workspace.archive_revision != reviewed_workspace.archive_revision
+                ):
+                    raise WorkspacePinStale("The workspace archive state changed. Review the folder again.")
+                if (
+                    reviewed_consent is not None
+                    and self._read_change_review_consent(conn, workspace_id) != reviewed_consent
+                ):
+                    raise WorkspacePinStale("Change Review settings changed. Review the folder again.")
+                if reviewed_directory is not None:
+                    try:
+                        actual = capture_directory_chain(_validate_folder_path_rules(resolved))
+                    except (DirectoryIdentityError, WorkspaceRegistryServiceError, OSError, ValueError):
+                        raise WorkspacePinStale("The reviewed folder is unavailable. Review it again.") from None
+                    if actual != reviewed_directory:
+                        raise WorkspacePinStale("The folder identity changed. Review it again.")
+                rows = conn.execute(
+                    """
+                    SELECT * FROM workspace_runtime_bindings
+                    WHERE workspace_id = ? AND binding_kind = ?
+                    """,
+                    (workspace_id, RuntimeBindingKind.LOCAL_FILESYSTEM.value),
+                ).fetchall()
+                existing = [_runtime_binding_from_row(row) for row in rows]
+                duplicate = None
+                if reviewed_directory is not None:
+                    duplicate = next(
+                        (binding for binding in existing if _same_local_folder(Path(binding.locator), resolved)),
+                        None,
+                    )
+                if duplicate is None:
+                    _validate_folder_overlap(resolved, [binding.locator for binding in existing])
+                if admit is not None and not admit():
+                    raise WorkspacePinStale("The Console turn ended before the folder could be saved.")
+                if duplicate is not None:
+                    return WorkspaceFolderPin(duplicate, inserted=False)
+                now = self._now_factory()
+                binding = WorkspaceRuntimeBinding(
+                    workspace_id=workspace_id,
+                    binding_id=f"folder-{uuid4().hex[:12]}",
+                    binding_kind=RuntimeBindingKind.LOCAL_FILESYSTEM,
+                    label=resolved.name or str(resolved),
+                    locator=str(resolved),
+                    status=RuntimeBindingStatus.READY,
+                    metadata={"access": "rw" if allow_write else "ro"},
+                    created_at=now,
+                    updated_at=now,
+                )
+                self._write_runtime_binding(conn, binding)
+        except sqlite3.Error as error:
+            raise WorkspaceRegistryServiceError(_STORAGE_FAILURE_MESSAGE) from error
+        self._bump_mutation_generation()
+        self._notify_project_index_change(binding.binding_id)
         try:
             if self._change_review_binding_owner is not None:
-                self._change_review_binding_owner.binding_added(
-                    workspace_id,
-                    binding_result,
-                )
+                self._change_review_binding_owner.binding_added(workspace_id, binding)
         except Exception:  # noqa: BLE001 -- persistence must never fail on observer
             logger.opt(exception=True).debug(
                 "change_review: binding observer failed after registration"
             )
-        return binding_result
+        return WorkspaceFolderPin(binding, inserted=True)
 
     def add_ssh_binding(
         self,
@@ -3421,16 +3538,22 @@ class LocalWorkspaceRegistryService:
         safe_workspace_id = _normalize_required_text(workspace_id, "workspace_id")
         try:
             with self.db.connection() as conn:
-                row = conn.execute(
-                    """
-                    SELECT enabled, updated_at FROM workspace_change_review
-                    WHERE workspace_id = ?
-                    """,
-                    (safe_workspace_id,),
-                ).fetchone()
+                return self._read_change_review_consent(conn, safe_workspace_id)
         except sqlite3.Error:
             logger.debug("change_review: workspace consent read unavailable")
             return ChangeReviewConsent(ChangeReviewState.UNAVAILABLE)
+
+    @staticmethod
+    def _read_change_review_consent(
+        conn: sqlite3.Connection, workspace_id: str
+    ) -> ChangeReviewConsent:
+        row = conn.execute(
+            """
+            SELECT enabled, updated_at FROM workspace_change_review
+            WHERE workspace_id = ?
+            """,
+            (workspace_id,),
+        ).fetchone()
         if row is None:
             return ChangeReviewConsent(
                 ChangeReviewState.DISABLED,

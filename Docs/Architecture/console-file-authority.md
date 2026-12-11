@@ -1,6 +1,6 @@
 # Console file authority and project instructions
 
-This document describes what files a Console agent run may touch: the private per-chat scratch space, Named Workspaces with explicit folder bindings, the admitted-roots contract, the AGENTS.md / AGENTS.override.md project-instruction system with its activation ledger, and workspace assistant defaults (personas + permission profiles). Governed by ADR-317 and ADR-325.
+This document describes what files a Console agent run may touch: the private per-chat scratch space, Named Workspaces with explicit folder bindings, the admitted-roots contract, the AGENTS.md / AGENTS.override.md project-instruction system with its activation ledger, and workspace assistant defaults (personas + permission profiles). Governed by ADR-317, ADR-325, and ADR-382.
 
 ## Authoritative files
 
@@ -148,6 +148,34 @@ The fixed narrowing order: config gates → ephemeral restrictions → ADR-317 b
 3. `workspace_context_note` renders each admitted folder's tool `root_alias` and JSON-escapes workspace names against prompt injection. It does not render paths relative to the launch directory or disclose absolute host paths.
 4. The ledger's owner mapping must be the registry's cached mapping — a parallel lookup could disagree with dispatch about who owns a tool.
 5. Persona `require_confirmation` floors can only narrow; a persona can never lift a permission-store ask or deny.
+
+## Console-approved external folders
+
+The foreground primary assistant in a named workspace can request one-turn
+search and read authority through `search_external_files`. The ordinary
+Console approval queue carries a typed scope review. Directory identities stay
+with the review owner and a presentation token binds its exact selection and
+revision. `read_external_match` takes an attempt-owned reference issued by a
+search. The selected roots, verified file revisions, provider route, work
+allowance, and exclusion floor stay in memory for the originating attempt.
+
+Each physical worker call runs under `OrdinaryTurn.external_read_scope`. The
+worktree arbiter treats the same turn's captured claim as compatible, fences
+other writers, and retains unproven cleanup coverage. The local one-shot
+worker pins the root, verifies regular-file opens, and truncates work at its
+entry, byte, time, and result limits. The search path requires POSIX
+descriptor-relative traversal and no-follow opens. Console checks the live
+read policy and intersecting workspace exclusions at dispatch and release.
+The streaming adapter checks the actual provider, model and base path before
+delivering scoped evidence. Hooks and tool diagnostics receive status metadata.
+
+`propose_workspace_folder` uses a separate typed **Pin folder** decision.
+`LocalWorkspaceRegistryService` uses the same immediate write transaction for
+Settings adds and reviewed Console pins. It checks workspace lifecycle, the
+reviewed identity and Change Review revision, and overlapping binding paths
+before storing a read-only pin. Registry, index and Change Review notifications
+follow commit. The submitting turn retains its captured roots and later turns
+can capture the saved binding normally. [ADR-382](../../backlog/decisions/382-console-approved-external-folder-access.md)
 
 ## Optional folder keyword indexes
 

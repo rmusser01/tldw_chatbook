@@ -118,3 +118,87 @@ async def test_late_picker_callback_cannot_change_replacement_request(
             await late_picker(case.first)
             assert app.query_one("#folder-access-allow", Button).disabled
             assert retry.approved_paths == ()
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 36)])
+async def test_pin_card_shows_workspace_and_snapshot_scope_at_80_by_24(
+    external_approval, size
+):
+    from tldw_chatbook.Chat.console_external_file_access import FolderPinProposal
+    from tldw_chatbook.Utils.filesystem_identity import capture_directory_chain
+    from tldw_chatbook.Workspaces.change_review_consent import (
+        ChangeReviewConsent,
+        ChangeReviewState,
+    )
+    from tldw_chatbook.Workspaces.models import WorkspaceRecord
+
+    case = external_approval
+    workspace = WorkspaceRecord(case.session.workspace_id, "Reading workspace")
+    consent = ChangeReviewConsent(ChangeReviewState.ENABLED, "reviewed-revision")
+    pin = FolderPinProposal(
+        workspace, case.first, capture_directory_chain(case.first), consent
+    )
+    cancelled = threading.Event()
+    scope = access_for(case, "keyboard-pin", cancelled)
+    app = _ReviewApp(case)
+    bind_app(case.controller, app)
+    async with app.run_test(size=size) as pilot:
+        async with request_review(case, scope, cancelled, pin=pin) as (
+            _request_id,
+            task,
+        ):
+            await until(
+                lambda: app.focused and app.focused.id == "folder-access-summary"
+            )
+            body = str(app.query_one("#folder-access-details", Static).render())
+            assert str(case.first) in body
+            assert "Reading workspace" in body
+            assert "Read-only" in body and "Future turns" in body
+            assert "local snapshot" in body and "Change Review" in body
+            button = app.query_one("#folder-access-allow", Button)
+            assert str(button.label) == "Pin folder"
+            assert str(app.query_one("#folder-access-deny", Button).label) == "Skip"
+            assert button.region.bottom <= size[1]
+            await pilot.press("tab")
+            assert app.focused is button
+            await pilot.press("enter")
+            assert (await task).action == "pin"
+            assert scope.approved_paths == ()
+
+
+async def test_queued_gesture_cannot_approve_an_edited_selection(external_approval):
+    case = external_approval
+    app = _ReviewApp(case)
+    bind_app(case.controller, app)
+    async with app.run_test(size=(80, 24)) as pilot:
+        cancelled = threading.Event()
+        scope = access_for(case, "queued-choice", cancelled)
+        async with request_review(case, scope, cancelled) as (_request_id, task):
+            await until(
+                lambda: app.focused and app.focused.id == "folder-access-summary"
+            )
+            field = app.query_one("#folder-access-path", Input)
+            await pilot.press("tab")
+            field.value = str(case.first)
+            await pilot.press("enter")
+            button = app.query_one("#folder-access-allow", Button)
+            await until(lambda: not button.disabled)
+            sent = []
+            with pytest.MonkeyPatch.context() as changes:
+                changes.setattr(
+                    button, "post_message", lambda message: sent.append(message) or True
+                )
+                button.press()
+            assert sent
+            field.value = str(case.second)
+            await pilot.press("enter")
+            await until(
+                lambda: (
+                    str(case.second)
+                    in str(app.query_one("#folder-access-details", Static).render())
+                )
+            )
+            button.post_message(sent[-1])
+            await pilot.pause()
+            assert not task.done()
+            assert scope.approved_paths == ()

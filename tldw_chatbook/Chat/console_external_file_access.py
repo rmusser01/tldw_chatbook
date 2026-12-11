@@ -11,6 +11,8 @@ from uuid import uuid4
 
 if TYPE_CHECKING:
     from tldw_chatbook.Utils.filesystem_identity import DirectoryChain
+    from tldw_chatbook.Workspaces.change_review_consent import ChangeReviewConsent
+    from tldw_chatbook.Workspaces.models import WorkspaceRecord
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +70,8 @@ class FolderAccessReview:
     paths: tuple[Path, ...] = ()
     approved_paths: tuple[Path, ...] = ()
     error: str = ""
+    operation: Literal["search", "pin"] = "search"
+    change_review_enabled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +98,7 @@ class ExternalFolderAccess:
     _grant: ExternalFolderGrant | None = field(default=None, init=False, repr=False)
     _search_denied: bool = field(default=False, init=False)
     _pending: bool = field(default=False, init=False)
+    _skipped_pins: set[Path] = field(default_factory=set, init=False, repr=False)
     _lock: threading.Lock = field(
         default_factory=threading.Lock, init=False, repr=False
     )
@@ -118,23 +123,51 @@ class ExternalFolderAccess:
         with self._lock:
             return not self._search_denied and not self._pending and self.is_current()
 
-    def _open_search_review(self) -> bool:
+    def can_propose_pin(self, target: Path) -> bool:
+        """After a denied expansion, proposals can stay within existing grants."""
         with self._lock:
-            if self._search_denied or self._pending or not self.is_current():
+            return self._can_propose_pin_locked(target)
+
+    def _can_propose_pin_locked(self, target: Path) -> bool:
+        if (
+            ".." in target.parts
+            or target in self._skipped_pins
+            or not self.is_current()
+        ):
+            return False
+        if not self._search_denied:
+            return True
+        return self._grant is not None and any(
+            target.is_relative_to(chain.canonical_root)
+            for chain in self._grant.directories
+        )
+
+    def _open_review(self, pin: FolderPinProposal | None) -> bool:
+        with self._lock:
+            if self._pending or not self.is_current():
+                return False
+            if pin is None and self._search_denied:
+                return False
+            if pin is not None and not self._can_propose_pin_locked(pin.proposed_path):
                 return False
             self._pending = True
             return True
 
-    def _close_search_review(
+    def _close_review(
         self,
         decision: FolderAccessDecision | None,
         directories: tuple[DirectoryChain, ...],
         exclusions: frozenset[Path],
+        pin: FolderPinProposal | None,
     ) -> FolderAccessDecision | None:
         with self._lock:
             self._pending = False
             if decision is None or not self.is_current():
                 return None
+            if pin is not None:
+                if decision.action == "skip":
+                    self._skipped_pins.add(pin.proposed_path)
+                return decision
             if decision.action == "deny":
                 self._search_denied = True
                 return decision
@@ -157,9 +190,19 @@ class ExternalFolderAccess:
 
 
 @dataclass(frozen=True, slots=True)
+class FolderPinProposal:
+    workspace: WorkspaceRecord
+    proposed_path: Path
+    directory: DirectoryChain | None = field(repr=False)
+    change_review: ChangeReviewConsent
+    error: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class FolderAccessRequest:
     access: ExternalFolderAccess
     reason: str
+    pin: FolderPinProposal | None = None
 
 
 @dataclass(slots=True)
@@ -204,7 +247,9 @@ class FolderAccessReviewMixin:
         self, request: FolderAccessRequest
     ) -> FolderAccessDecision | None:
         """Wait for one foreground Console review on the owning run's worker."""
-        access = request.access
+        from tldw_chatbook.Workspaces.change_review_consent import ChangeReviewState
+
+        access, pin = request.access, request.pin
         app = self.read_controller_app()
         run_id = self.read_global_current_run_id()()
         cancel_event = self.read_controller__bind_round_cancel_signal()(
@@ -217,7 +262,8 @@ class FolderAccessReviewMixin:
             or not access.workspace_id
             or cancel_event is None
             or cancel_event.is_set()
-            or not access._open_search_review()
+            or (pin is not None and pin.workspace.workspace_id != access.workspace_id)
+            or not access._open_review(pin)
         ):
             return None
         review = _FolderReviewState(
@@ -228,8 +274,16 @@ class FolderAccessReviewMixin:
                 workspace_name=access.workspace_name,
                 destination=access.route.display,
                 reason=display_value(request.reason[:1000]),
-                approved_paths=access.approved_paths,
+                approved_paths=access.approved_paths if pin is None else (),
+                operation="search" if pin is None else "pin",
+                paths=() if pin is None else (pin.proposed_path,),
+                change_review_enabled=pin is not None
+                and pin.change_review.state is ChangeReviewState.ENABLED,
+                error=pin.error if pin is not None else "",
             ),
+            directories=(pin.directory,)
+            if pin is not None and pin.directory is not None
+            else (),
         )
         request_id = review.review.request_id
         state = {
@@ -250,6 +304,7 @@ class FolderAccessReviewMixin:
                     "session_id": access.session_id,
                     "run_id": run_id,
                     "folder_access": True,
+                    "folder_operation": review.review.operation,
                     "timeout_seconds": self.read_controller__resolve_mcp_approval_timeout_seconds()(),
                 },
                 state,
@@ -262,8 +317,8 @@ class FolderAccessReviewMixin:
             if outcome == "decided" and not self._folder_round_cancelled(state):
                 decision = review.decision
         finally:
-            accepted = access._close_search_review(
-                decision, review.directories, review.exclusions
+            accepted = access._close_review(
+                decision, review.directories, review.exclusions, pin
             )
         return accepted
 
@@ -339,6 +394,8 @@ class FolderAccessReviewMixin:
             if review is None or review.token is not presentation_token:
                 return None
             before = review.review
+            if before.operation == "pin":
+                return None
             previous = {chain.canonical_root: chain for chain in review.directories}
             if expected_revision is not None and expected_revision != before.revision:
                 return None
@@ -377,27 +434,28 @@ class FolderAccessReviewMixin:
         self, decision: FolderAccessDecision, *, presentation_token: object
     ) -> bool:
         """Settle an exact typed selection after checking its current identities."""
-        if not isinstance(decision, FolderAccessDecision) or decision.action not in {
-            "allow_search",
-            "deny",
-        }:
+        if not isinstance(decision, FolderAccessDecision):
             return False
         request_id = decision.request_id
         with self.lock:
             review = self._answerable_folder_review_locked(decision, presentation_token)
             if review is None:
                 return False
+            pin = review.request.pin
+            allowed = {"pin", "skip"} if pin is not None else {"allow_search", "deny"}
+            if decision.action not in allowed:
+                return False
             directories = review.directories
-            if decision.action == "allow_search" and not directories:
+            if decision.action in {"allow_search", "pin"} and not directories:
                 return False
         invalid = ()
         exclusions = frozenset()
-        if decision.action == "allow_search":
+        if decision.action in {"allow_search", "pin"}:
             invalid = tuple(
                 chain for chain in directories if not _same_directory(chain)
             )
             capture_exclusions = review.request.access.exclusions
-            if capture_exclusions is not None:
+            if pin is None and capture_exclusions is not None:
                 try:
                     exclusions = capture_exclusions()
                 except Exception:
@@ -410,10 +468,18 @@ class FolderAccessReviewMixin:
                 paths = ", ".join(
                     display_value(chain.canonical_root) for chain in invalid
                 )
-                review.update(
-                    tuple(chain for chain in directories if chain not in invalid),
-                    f"Folder changed or became unavailable. Choose it again. {paths}",
-                )
+                if pin is None:
+                    review.update(
+                        tuple(chain for chain in directories if chain not in invalid),
+                        f"Folder changed or became unavailable. Choose it again. {paths}",
+                    )
+                else:
+                    review.directories = ()
+                    review.review = replace(
+                        review.review,
+                        revision=review.review.revision + 1,
+                        error="The folder changed or became unavailable. Request a new proposal.",
+                    )
                 return False
             state = self.registries["approval"][request_id]
             review.decision = decision

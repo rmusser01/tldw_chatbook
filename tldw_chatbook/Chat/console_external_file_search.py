@@ -19,23 +19,26 @@ from tldw_chatbook.Agents.tool_catalog import ToolResult
 from tldw_chatbook.Chat.console_external_file_access import (
     ExternalFolderAccess,
     FolderAccessRequest,
+    FolderPinProposal,
     ProviderRoute,
+    display_value,
+    review_directory,
 )
 from tldw_chatbook.Tools.external_file_scan import (
     DEFAULT_EXTERNAL_READ_BUDGET,
     ExternalReadBudget,
-    external_file_worker_available,
     read_external_file,
     scan_external_files,
 )
 from tldw_chatbook.Tools.workspace_tool_executor import WorkspaceToolExecutionError
+from tldw_chatbook.Utils.path_validation import fold_path_part
 from tldw_chatbook.Utils.sensitive_paths import SensitiveExclusion
 from tldw_chatbook.Workspaces.models import DEFAULT_WORKSPACE_ID, RuntimeBindingKind
 from tldw_chatbook.Workspaces.worktree_activity import WorktreeScope
 
 SEARCH_EXTERNAL_FILES = "search_external_files"
 READ_EXTERNAL_MATCH = "read_external_match"
-EXTERNAL_FILE_TOOLS = frozenset({SEARCH_EXTERNAL_FILES, READ_EXTERNAL_MATCH})
+PROPOSE_WORKSPACE_FOLDER = "propose_workspace_folder"
 
 
 class ExternalDeliveryRefused(RuntimeError):
@@ -142,6 +145,8 @@ class ConsoleExternalFiles:
                 "This turn already has a folder request in progress."
             )
         try:
+            if name == PROPOSE_WORKSPACE_FOLDER:
+                return self._propose_pin(provider, args)
             return self._invoke(provider, name, args)
         except CapacityRefused as error:
             from tldw_chatbook.Chat.console_ordinary_tree import activity_refusal_copy
@@ -176,22 +181,9 @@ class ConsoleExternalFiles:
                 return ToolResult.blocked(
                     "Enter a literal query and choose name or text search."
                 )
-            if self.access is None:
-                approved_route = self.route.current
-                workspace = self.registry.get_workspace(self.tree.workspace)
-                if approved_route is None or workspace is None or workspace.archived:
-                    return ToolResult.blocked(
-                        "The owning workspace or model destination is unavailable."
-                    )
-                self.access = ExternalFolderAccess(
-                    self.tree.session.id,
-                    workspace.workspace_id,
-                    workspace.name,
-                    self.tree.owner.execution_id,
-                    approved_route,
-                    current=self.current,
-                    current_route=lambda: self.route.current,
-                    exclusions=self._exclusions,
+            if self._prepare_access() is None:
+                return ToolResult.blocked(
+                    "The owning workspace or model destination is unavailable."
                 )
             if self.access.grant is None or expand:
                 if not self.access.can_request_search:
@@ -324,18 +316,158 @@ class ConsoleExternalFiles:
                 ),
             )
 
+    def _prepare_access(self):
+        workspace = self.registry.get_workspace(self.tree.workspace)
+        if workspace is None or workspace.archived:
+            return None
+        if self.access is None:
+            route = self.route.current
+            if route is None:
+                return None
+            self.access = ExternalFolderAccess(
+                self.tree.session.id,
+                workspace.workspace_id,
+                workspace.name,
+                self.tree.owner.execution_id,
+                route,
+                current=self.current,
+                current_route=lambda: self.route.current,
+                exclusions=self._exclusions,
+            )
+        return workspace
+
+    def _propose_pin(self, provider, args: dict) -> ToolResult:
+        from tldw_chatbook.Workspaces.change_review_consent import ChangeReviewState
+        from tldw_chatbook.Workspaces.registry_service import (
+            WorkspaceRegistryServiceError,
+        )
+
+        if refusal := self._policy(provider, PROPOSE_WORKSPACE_FOLDER, False):
+            return ToolResult.blocked(refusal)
+        reason = args.get("reason")
+        targets = [
+            (key, args[key]) for key in ("path", "folder_id", "match_id") if key in args
+        ]
+        if (
+            not isinstance(reason, str)
+            or not reason.strip()
+            or len(reason) > 1024
+            or len(targets) != 1
+            or set(args) - {"reason", "path", "folder_id", "match_id"}
+        ):
+            return ToolResult.blocked("Give a reason and exactly one folder target.")
+        key, reference = targets[0]
+        if not isinstance(reference, str) or not reference or len(reference) > 4096:
+            return ToolResult.blocked(
+                "Give an absolute folder path or an active search reference."
+            )
+        workspace = self._prepare_access()
+        if workspace is None:
+            return ToolResult.blocked("The owning workspace is unavailable.")
+        access = self.access
+        path = self._pin_target(key, reference)
+        refused = ToolResult.blocked("The folder proposal could not be approved.")
+        if path is None or not path.is_absolute() or not access.can_propose_pin(path):
+            return refused
+        consent = self.registry.read_change_review_consent(workspace.workspace_id)
+        if consent.state is ChangeReviewState.UNAVAILABLE:
+            return ToolResult.blocked(
+                "Workspace Change Review settings are unavailable."
+            )
+        try:
+            directory = review_directory(path)
+        except (ValueError, OSError, RuntimeError, WorkspaceRegistryServiceError):
+            directory = None
+        if directory is not None and not access.can_propose_pin(
+            directory.canonical_root
+        ):
+            return refused
+        proposal = FolderPinProposal(
+            workspace,
+            directory.canonical_root if directory else path,
+            directory,
+            consent,
+            ""
+            if directory
+            else "This folder is unavailable or protected. Ask for another folder.",
+        )
+        decision = self.tree.controller._interrupt_host.request_folder_access(
+            FolderAccessRequest(access, reason, pin=proposal)
+        )
+        if decision is None or decision.action != "pin" or directory is None:
+            return refused
+        if refusal := self._policy(provider, PROPOSE_WORKSPACE_FOLDER, False):
+            return ToolResult.blocked(refusal)
+        try:
+            result = self.registry.pin_reviewed_folder(
+                workspace,
+                directory,
+                reviewed_consent=consent,
+                admit=lambda: (
+                    self.current() and access.can_propose_pin(directory.canonical_root)
+                ),
+            )
+        except WorkspaceRegistryServiceError as error:
+            self._notify_pin(display_value(str(error)))
+            return ToolResult.blocked(
+                "The approved folder could not be saved. See Console for details."
+            )
+        writable = result.binding.metadata.get("access") == "rw"
+        mode = "read/write" if writable else "read-only"
+        detail = "Folder pinned" if result.inserted else "Folder already pinned"
+        self._notify_pin(
+            f"{detail} in {display_value(workspace.name)} ({mode}). Manage it in Settings → Workspaces."
+        )
+        return ToolResult(
+            ok=True,
+            content=f"{detail} ({mode}) for future turns in this workspace.",
+        )
+
+    def _pin_target(self, key: str, reference: str) -> Path | None:
+        if key == "path":
+            return Path(reference)
+        grant = self.access.grant
+        if grant is None:
+            return None
+        if key == "folder_id":
+            return next(
+                (
+                    folder.canonical_root
+                    for folder, (ref, _label) in self.folders.items()
+                    if ref == reference and folder in grant.directories
+                ),
+                None,
+            )
+        observed = self.matches.get(reference)
+        if observed is None:
+            return None
+        folder, match = observed
+        if folder not in grant.directories:
+            return None
+        return (folder.canonical_root / match.relative_path).parent
+
+    def _notify_pin(self, message: str) -> None:
+        app = self.tree.app
+        notify = getattr(app, "notify", None)
+        if callable(notify):
+            try:
+                app.call_from_thread(notify, message, markup=False)
+            except (RuntimeError, TypeError):
+                pass  # The durable binding is still the authoritative outcome.
+
     @staticmethod
     def _root_exclusions(
         directory, exclusions: frozenset[Path]
     ) -> tuple[SensitiveExclusion, ...]:
-        root = directory.canonical_root
-        relative = {
-            SensitiveExclusion("subtree", path.relative_to(root).as_posix())
-            if path.is_relative_to(root)
-            else SensitiveExclusion("subtree", ".")
-            for path in exclusions
-            if path.is_relative_to(root) or root.is_relative_to(path)
-        }
+        root_parts = tuple(map(fold_path_part, directory.canonical_root.parts))
+        relative = set()
+        for path in exclusions:
+            parts = tuple(map(fold_path_part, path.parts))
+            if parts[: len(root_parts)] == root_parts:
+                remaining = Path(*path.parts[len(root_parts) :]).as_posix()
+                relative.add(SensitiveExclusion("subtree", remaining))
+            elif root_parts[: len(parts)] == parts:
+                relative.add(SensitiveExclusion("subtree", "."))
         return tuple(sorted(relative))
 
     def _model_matches(self, directory, found) -> list[dict]:
@@ -376,10 +508,10 @@ class ConsoleExternalFiles:
                     return f"{hub.name} is Off under the current tool policy."
                 if state.state not in {"ask", "allow"}:
                     return "External folder permission could not be read."
-                if (
-                    hub.server_key,
-                    hub.name,
-                ) in ALWAYS_ASK_TOOLS or self.requires_call_approval(hub.name):
+                if name != PROPOSE_WORKSPACE_FOLDER and (
+                    (hub.server_key, hub.name) in ALWAYS_ASK_TOOLS
+                    or self.requires_call_approval(hub.name)
+                ):
                     return f"{hub.name} requires individual approval for each call."
         except Exception:
             return "External folder permission could not be read."
@@ -398,15 +530,17 @@ def compose_external_files(
     tree, service, requires_call_approval
 ) -> ConsoleExternalFiles | None:
     """Advertise only from a foreground primary local workspace turn."""
+    from tldw_chatbook.Chat.console_chat_models import CONSOLE_GLOBAL_WORKSPACE_ID
+
     if (
         tree is None
         or tree.origin != WorkOrigin.MANUAL
         or tree.light_surface
-        or tree.workspace in {None, "", DEFAULT_WORKSPACE_ID}
+        or tree.workspace
+        in {None, "", DEFAULT_WORKSPACE_ID, CONSOLE_GLOBAL_WORKSPACE_ID}
         or getattr(tree.session, "runtime_backend", "local") != "local"
         or getattr(tree.app, "served_relay_publisher", None) is not None
         or not _enabled()
-        or not external_file_worker_available()
     ):
         return None
     registry = getattr(tree.app, "workspace_registry_service", None)

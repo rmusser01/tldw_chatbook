@@ -351,8 +351,8 @@ can leave unreferenced temporary residue that later Chatbook processes never
 discover or attach.
 
 A named Workspace may add explicit folder bindings to its Chat's private
-scratch authority. Folders are optional: a Workspace without one still works
-with scratch only. Built-in file tools can use private scratch plus the
+scratch authority. Ordinary file tools use scratch when the Workspace has no
+saved folders. Built-in file tools can use private scratch plus the
 Workspace's live bound folders. Local `fs_*` and Git tools use private scratch
 unless project instructions explicitly select one binding; that selected
 binding then remains their single working root and keeps its read-only or
@@ -383,6 +383,28 @@ its permission store, and its databases. A tool asking for one of those is
 answered with "protected path", even when the root you chose contains it — so
 a session rooted at your home directory cannot read `~/.ssh/id_rsa` or rewrite
 the file that records which tools you approved.
+
+#### Search other folders for this turn
+
+In a named workspace with **Full agent tools**, ask the assistant to find a
+file by name or contents. The workspace can start with no saved folders.
+When Console asks where to search, add the folders you want to share using
+the path field, **Browse…**, or a shortcut. Use Tab to move through the card
+and the arrow keys to scroll through the full paths and model destination.
+
+Choose **Allow search and read** to cover those folders and their subfolders
+for this turn. The assistant can refine its search and read matching files
+within that selection. A new folder needs its own review. If you deny an
+expansion, the folders you already approved remain available for the turn.
+Stopping the turn ends access. Excerpts and relative file paths can go to the
+reviewed model and may become part of your chat history. The search can report
+partial coverage when it reaches a work limit or encounters unavailable files.
+
+The assistant can also propose **Pin folder**. This separate review names
+the folder and workspace and gives read-only access for future turns.
+If the workspace has enabled Change Review, Console explains that saving the
+pin can start preparing a local snapshot. Choose **Skip** to continue without
+saving it. Manage saved pins in **Settings → Workspaces**.
 
 #### Exclusions
 

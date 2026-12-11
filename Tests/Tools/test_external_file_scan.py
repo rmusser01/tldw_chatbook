@@ -77,3 +77,16 @@ def test_name_search_includes_binary_names_without_returning_bytes(tmp_path):
     read = read_external_file(root, result.matches[0], start_line=1, line_count=3)
     assert read.partial_reason == "unsupported_content"
     assert read.text == ""
+
+
+def test_workspace_exclusions_use_the_same_case_and_unicode_rules_as_file_tools():
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Chat.console_external_file_search import ConsoleExternalFiles
+
+    directory = SimpleNamespace(canonical_root=Path("/Work/FÓLDER"))
+    paths = frozenset({Path("/work/fo\u0301lder/Hidden/Notes")})
+    assert ConsoleExternalFiles._root_exclusions(directory, paths) == (
+        SensitiveExclusion("subtree", "Hidden/Notes"),
+    )
