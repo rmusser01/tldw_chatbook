@@ -83,36 +83,26 @@ ProviderUse = Literal["stored", "environment", "endpoint"]
 
 
 def _keyless_endpoint_is_the_users(
-    app_config: Mapping[str, object],
-    table_name: str,
-    provider_key: str,
-    *,
-    legacy_provenance: bool = False,
+    app_config: Mapping[str, object], table_name: str, provider_key: str
 ) -> bool:
     """Whether a keyless provider's endpoint is the user's, not the template's.
 
-    Reuses the two decisions dev already makes, so no second template rule
-    exists: setup provenance, and the template-sample marker, which counts
-    only while the table still holds the sample's values (owner ruling
-    2026-11-05, "Values decide").
+    The any-provider question's keyless rule (the boot offer and the env-key
+    notice). Reuses the two decisions dev already makes, so no second
+    template rule exists: setup provenance, and the template-sample marker,
+    which counts only while the table still holds the sample's values (owner
+    ruling 2026-11-05, "Values decide").
 
-    Provenance is the explicit ``[provider_setup] confirmed.<key>`` record
-    every provider save writes (setup, Settings, Console's Get started card).
-    ``provider_setup_is_explicitly_configured`` falls back to a
-    value-vs-template comparison when the table is absent, and the two
-    questions treat that fallback differently on purpose:
-
-    - Any provider (the boot offer, ``legacy_provenance=False``): only the
-      record counts. An older template's own example address (llama.cpp's
-      ``http://localhost:8080/completion``, which no migration rewrites)
-      differs from today's template and would otherwise skip the offer
-      (review r2, g08-r2-02); such a profile is offered setup once, as dev
-      offered it. The offer is conservative.
-    - One named provider (the Summary rows, ``legacy_provenance=True``): with
-      no ``[provider_setup]`` table, the legacy fallback applies to that
-      provider only, so a keyless default the user set up before the record
-      existed reads ✓ as on dev and as Console readiness reads it (code
-      review, item 1). The Summary mirrors readiness.
+    Provenance counts only as the explicit ``[provider_setup]
+    confirmed.<key>`` record every provider save writes (setup, Settings,
+    Console's Get started card). ``provider_setup_is_explicitly_configured``
+    falls back to a value-vs-template comparison when the table is absent;
+    that fallback is not consulted here, because an older template's own
+    example address (llama.cpp's ``http://localhost:8080/completion``, which
+    no migration rewrites) differs from today's template and would skip the
+    offer (review r2, g08-r2-02). Such a profile is offered setup once, as
+    dev offered it: the offer is conservative. The Summary's one-provider
+    question does not use this rule (see ``has_usable_chat_provider``).
     """
     from tldw_chatbook.Chat.console_session_settings import (
         provider_holds_template_sample_values,
@@ -122,10 +112,8 @@ def _keyless_endpoint_is_the_users(
         provider_setup_is_explicitly_configured,
     )
 
-    if not legacy_provenance and not isinstance(
-        app_config.get("provider_setup"), Mapping
-    ):
-        return False  # no provenance record: the offer never reads the fallback
+    if not isinstance(app_config.get("provider_setup"), Mapping):
+        return False  # no provenance record: never the legacy fallback
     try:
         if not provider_setup_is_explicitly_configured(app_config, table_name):
             return False
@@ -142,12 +130,8 @@ def _chat_provider_use(
     table_name: object,
     settings: object,
     environ: Mapping[str, str],
-    *,
-    legacy_provenance: bool = False,
 ) -> tuple[ProviderUse, str | None] | None:
     """How one ``[api_settings.*]`` table makes its provider usable, if it does.
-
-    ``legacy_provenance``: see ``_keyless_endpoint_is_the_users``.
 
     Returns:
         ``(use, env_var)``, where ``env_var`` names the exported variable for
@@ -171,7 +155,7 @@ def _chat_provider_use(
             return "environment", env_var
         return "stored", None
     if provider_key in KEYLESS_PROVIDER_KEYS and _keyless_endpoint_is_the_users(
-        app_config, table_name, provider_key, legacy_provenance=legacy_provenance
+        app_config, table_name, provider_key
     ):
         return "endpoint", None
     return None
@@ -184,11 +168,13 @@ def _chat_provider_uses(
 ) -> list[tuple[ProviderUse, str | None]]:
     """The per-table answers: how each usable table makes its provider usable.
 
-    With ``provider``, only the first ``[api_settings.*]`` table whose
-    ``provider_config_key`` equals that provider's is read, and its key is
-    resolved with ``resolve_provider_credential``. That matches Console
-    readiness (``get_provider_readiness``) for most providers and is looser
-    for six (code review, item 4; TASK-34100.20.3):
+    With ``provider`` (a keyed provider: ``has_usable_chat_provider`` asks
+    readiness itself about a keyless one), only the first
+    ``[api_settings.*]`` table whose ``provider_config_key`` equals that
+    provider's is read, and its key is resolved with
+    ``resolve_provider_credential``. That matches Console readiness
+    (``get_provider_readiness``) for most keyed providers and is looser for
+    six (code review, item 4; TASK-34100.20.3):
 
     - moonshot and zai: readiness requires the exact canonical table, treats
       a duplicate normalised spelling as invalid, and re-resolves the key
@@ -215,18 +201,36 @@ def _chat_provider_uses(
             if wanted and isinstance(name, str) and provider_config_key(name) == wanted
         ][:1]
     uses = (
-        _chat_provider_use(
-            app_config,
-            name,
-            settings,
-            environ,
-            # One named provider (the Summary) reads legacy provenance for
-            # that provider; any provider (the offer) does not.
-            legacy_provenance=provider is not None,
-        )
+        _chat_provider_use(app_config, name, settings, environ)
         for name, settings in tables
     )
     return [use for use in uses if use is not None]
+
+
+def _keyless_provider_is_ready(
+    app_config: Mapping[str, object], provider: str, environ: Mapping[str, str]
+) -> bool | None:
+    """Console readiness's own verdict for a keyless provider, else None.
+
+    Calls ``get_provider_readiness``, the function Console asks, so the
+    Summary and Console cannot drift. "Keyless" is readiness's own test
+    (``provider_config_key(provider)`` in ``KEYLESS_PROVIDER_KEYS``, its
+    ``_requires_api_key``), checked first so a keyed provider never reaches
+    readiness here: Anthropic's subscription check reads a credential file,
+    and this module does no I/O. For a keyless provider readiness reads only
+    the config and the environment: ready unless its stored key is still
+    encrypted or its settings are invalid, whatever the endpoint or the
+    provenance record says.
+    """
+    from tldw_chatbook.Chat.provider_readiness import (
+        get_provider_readiness,
+        provider_config_key,
+    )
+    from tldw_chatbook.provider_registry import KEYLESS_PROVIDER_KEYS
+
+    if provider_config_key(provider) not in KEYLESS_PROVIDER_KEYS:
+        return None
+    return get_provider_readiness(provider, app_config, environ=environ).ready is True
 
 
 def has_usable_chat_provider(
@@ -243,33 +247,34 @@ def has_usable_chat_provider(
     ``[chat_defaults]``' provider only (``provider=``), because those rows
     name that provider and Start chatting opens Console on it: a saved
     llama.cpp server must never tick the template's keyless OpenAI default
-    (task-2724/TASK-1504, review r2 g08-r2-01). A provider is usable when
-    either:
+    (task-2724/TASK-1504, review r2 g08-r2-01).
 
-    - its credential resolves through the runtime's own resolver
+    The two questions decide keyless providers differently on purpose:
+
+    - Any provider (the offer is conservative): a provider counts when its
+      credential resolves through the runtime's own resolver
       (``provider_readiness.resolve_provider_credential``: it honours
       ``credential_source`` and the provider's default variable name, and
-      refuses placeholders and ``enc:`` ciphertext); or
-    - it is keyless and its endpoint is the user's: setup provenance says the
-      user saved it, and it is not a template sample still holding the
-      sample's values.
+      refuses placeholders and ``enc:`` ciphertext), or when it is keyless
+      and its endpoint is the user's: the explicit ``[provider_setup]
+      confirmed.<key>`` record says the user saved it, and it is not a
+      template sample still holding the sample's values. Template values
+      never count here. Every profile carries the template's
+      ``[api_settings.*]`` tables, with about a dozen local endpoints and a
+      placeholder Google key; counting those made a fresh install look
+      configured, so the wizard was never offered (UAT incident behind the
+      old ``any_provider_configured``), and an old template's address never
+      skips the offer.
+    - One provider (the Summary mirrors readiness): a keyless provider's
+      answer is Console readiness's own verdict for it
+      (``_keyless_provider_is_ready`` calls ``get_provider_readiness``), with
+      no provenance or template rule of its own, so the Summary equals what
+      Console will say (code review, items 1 and 1b). A keyed provider's
+      answer is its credential, resolved as above; that is looser than
+      readiness for six providers, which ``_chat_provider_uses`` lists.
 
-    Provenance differs between the two questions on purpose. Asked about
-    any provider, only the explicit ``[provider_setup] confirmed.<key>``
-    record counts, so the offer stays conservative (an old template's
-    address never skips it). Asked about one provider, a profile with no
-    ``[provider_setup]`` table also reads that provider's legacy
-    value-vs-template provenance, so the Summary agrees with Console
-    readiness on a keyless default set up before the record existed (code
-    review, item 1). The per-provider answer is still looser than readiness
-    for six providers; ``_chat_provider_uses`` lists them.
-
-    Template values never count. Every profile carries the template's
-    ``[api_settings.*]`` tables, with about a dozen local endpoints and a
-    placeholder Google key; counting those made a fresh install look
-    configured, so the wizard was never offered (UAT incident behind the old
-    ``any_provider_configured``). Walks the NESTED ``api_settings`` dict; do
-    not use ``config.get_detected_api_providers()``, which matches
+    Walks the NESTED ``api_settings`` dict; do not use
+    ``config.get_detected_api_providers()``, which matches
     ``"api_settings.<p>"`` as a top-level key and always returns [].
 
     Args:
@@ -281,6 +286,10 @@ def has_usable_chat_provider(
     Returns:
         True when any provider (or the named one) is usable.
     """
+    if isinstance(provider, str):
+        ready = _keyless_provider_is_ready(app_config, provider, environ)
+        if ready is not None:
+            return ready
     return bool(_chat_provider_uses(app_config, environ, provider))
 
 
