@@ -1016,8 +1016,8 @@ def test_watchlists_run_nightly_only_and_once_per_file():
 
     Tests/Watchlists runs whole on the same trigger as library-shell-dev (the
     nightly dispatch under tiered CI), never on a pull request and never in
-    the required aggregate. The files another step already runs are
-    ignored here, so no file runs twice a night.
+    the required aggregate. The files another step of this workflow already
+    runs are ignored here, so within it each file has one lane.
     """
     import shlex
 
@@ -1038,16 +1038,19 @@ def test_watchlists_run_nightly_only_and_once_per_file():
         arg.split("=", 1)[1] for arg in argv if arg.startswith("--deselect=")
     }
     elsewhere = {
-        path.rstrip("/")
+        token
         for name, other in jobs.items()
         if name != "watchlists-dev"
         for step in other.get("steps", [])
-        for path in shlex.split(
+        for raw in shlex.split(
             str(step.get("run", "")).replace("\\\n", " "), comments=True
         )
-        if path.startswith("Tests/Watchlists")
+        for token in [raw.removeprefix("./").rstrip("/")]
+        if token == "Tests" or token.startswith("Tests/Watchlists")
     }
-    assert "Tests/Watchlists" not in elsewhere, "the directory runs here only"
+    assert not {"Tests", "Tests/Watchlists"} & elsewhere, (
+        "the directory runs whole here only"
+    )
     # A file laned elsewhere is ignored here; a single node needs --deselect.
     assert ignored == {path for path in elsewhere if "::" not in path}
     assert deselected == {path for path in elsewhere if "::" in path}

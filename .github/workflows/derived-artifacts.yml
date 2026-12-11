@@ -3492,7 +3492,10 @@ jobs:
     # nine). It runs whole here, like library-shell-dev: on the nightly
     # dispatch while tiered CI is on (each push to dev otherwise), on no pull
     # request, and never in the aggregate's needs. The two files the riders
-    # step already runs are ignored, so each file has one lane.
+    # step already runs are ignored, so each file has one lane in this
+    # workflow. (nightly-deep.yml's serial `pytest ./Tests/` also checks out
+    # dev, but by its own comment it is killed at its 240-minute ceiling with
+    # partial results: a canary, not a lane.)
     # Locally the directory took 3.3-7.2 min at -n 6 (1,056 tests, load
     # 15-46). Four hosted workers will be slower; the step's 25 min leaves
     # room. Re-read the first nightly runs before tightening it.
