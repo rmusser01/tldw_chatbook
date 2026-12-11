@@ -8,6 +8,7 @@ escaping of untrusted text -- is a plain function of plain values.
 from __future__ import annotations
 
 import ast
+import functools
 import itertools
 from pathlib import Path
 from types import SimpleNamespace
@@ -473,12 +474,16 @@ LEAVING_CLASSES = {
 TTS_WIDGET = "Widgets/Persona_Widgets/personas_character_tts_widget.py"
 
 
-def _widget_names(path: Path) -> tuple[set[str], set[str], set[str]]:
+@functools.cache
+def _widget_names(
+    path: Path,
+) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
     """What a module names the widgets it builds, read from its AST: the ids
     (``id=``, ``button_id=``, ``kwargs.setdefault("id", ...)``), the literal
     heads of ids built from an f-string (``f"personas-mode-{mode}"``) and
     the ``classes=`` tokens. A has_class() check or a query selector is not
-    a name the widget carries, so it never counts."""
+    a name the widget carries, so it never counts. Cached: the screen
+    module is parsed once, not once per leaving id it builds."""
     ids: set[str] = set()
     heads: set[str] = set()
     classes: set[str] = set()
@@ -505,7 +510,7 @@ def _widget_names(path: Path) -> tuple[set[str], set[str], set[str]]:
             head = value.values[0]
             if isinstance(head, ast.Constant) and head.value:
                 heads.add(head.value)
-    return ids, heads, classes
+    return frozenset(ids), frozenset(heads), frozenset(classes)
 
 
 def test_leaves_screen_ids_names_every_control_that_leaves():
