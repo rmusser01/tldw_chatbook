@@ -493,7 +493,9 @@ from ...Widgets.Library import (
     LibraryIngestQueuePanel,
 )
 from ...Widgets.Library.library_ingest_canvas import (
+    LibraryIngestPreflightSummary,
     build_type_group_title,
+    ingest_summary_lines,
 )
 from .canvas_sync import _sync_library_canvas
 from .library_ingest_state import LibraryIngestState
@@ -743,6 +745,9 @@ class LibraryIngestController:
     #: Import set while the screen's footer pipeline asks for it.
     _footer_state_hint: Any = None
 
+    #: A rail re-read held back while an Import batch runs (structural fix).
+    _library_ingest_snapshot_owed: bool = False
+
     @property
     def _library_footer_shortcuts(self) -> Any:
         """The screen's whole footer pipeline (TASK-34000.33 L-30b live fix).
@@ -986,75 +991,41 @@ class LibraryIngestController:
         Returns:
             Whatever the screen's repaint returns; ``None`` when skipped.
         """
-        # TASK-34000.33 (L-30b live fix r3): while a whole-canvas rebuild is
-        # in flight the regions this patches are gone, and the screen's
-        # fallback started ANOTHER rebuild that captured the half-built
-        # canvas's scroll and focus -- the user's scroll was lost. A change
-        # the rebuild composed too early to see is repainted once it lands
-        # (review round 4, N-1).
-        if self._library_ingest_canvas_rebuilding():
-            self._owe_library_ingest_repaint()
-            return None
-        self._library_ingest_repaint_owed = False
         result = self._update_library_ingest_dynamic_regions_fn(*args, **kwargs)
         self._resync_library_ingest_footer()
         return result
 
-    #: A repaint skipped while a rebuild was in flight (TASK-34000.33 N-1).
-    _library_ingest_repaint_owed: bool = False
+    def _paint_library_ingest_tick(self) -> None:
+        """Paint one registry tick, in place (TASK-34000.33 structural fix).
 
-    def _owe_library_ingest_repaint(self) -> None:
-        """Queue one repaint for after the rebuild in flight has landed.
-
-        The rebuild paints the state of the moment it composes; a change
-        landing after that, while the new canvas mounts, would otherwise
-        wait for the next registry change -- and a batch's last one has
-        none. One payer is queued however many ticks were skipped.
+        Owner ruling 2026-12-10: a progress tick updates only the queue rows
+        in place. It never rebuilds the canvas (no screen fallback), never
+        runs the entry reconcile, and writes neither focus nor scroll. Each
+        canvas takes the new state -- one still composing builds its queue
+        from it -- and its queue panel reconciles its rows by job id. The
+        controls the registry decides outside the queue (Retry this batch,
+        the Start gate) update in place; the pre-flight summary is form
+        state and repaints only if its lines changed. The footer
+        re-registers only when its set of actions changed.
         """
-        if self._library_ingest_repaint_owed:
-            return
-        self._library_ingest_repaint_owed = True
-        self.call_after_refresh(self._pay_library_ingest_repaint)
-
-    def _pay_library_ingest_repaint(self, _waits: int = 0) -> None:
-        """Repaint in place, footer included, once no rebuild is in flight.
-
-        The structural branch and the whole-screen fallback are barred, so
-        paying never starts the second rebuild the skip prevents. A repaint
-        that ran meanwhile has already paid. Bounded like the restore.
-        """
-        if not self._library_ingest_repaint_owed:
-            return
-        if self._library_ingest_canvas_rebuilding() and _waits < 50:
-            self.call_after_refresh(self._pay_library_ingest_repaint, _waits + 1)
-            return
-        self._library_ingest_repaint_owed = False
-        self._update_library_ingest_dynamic_regions_fn(
-            allow_structural_recompose=False, allow_screen_fallback=False
-        )
-        self._resync_library_ingest_footer()
-
-    def _library_ingest_canvas_rebuilding(self) -> bool:
-        """Whether a whole-canvas rebuild is in flight (TASK-34000.33 r3).
-
-        The screen's recompose is scheduled but not started, the old canvas
-        is being torn down, Import is showing with no canvas at all (the old
-        one is gone, the new one not mounted yet), or the new one is not
-        mounted yet. A screen built with ``object.__new__`` (unit harnesses)
-        has no DOM and is never rebuilding.
-        """
-        if getattr(self._screen, "_recompose_required", False):
-            return True
-        try:
-            canvas = next(iter(self.query(LibraryIngestCanvas)), None)
-        except AttributeError:
-            return False
-        if canvas is None:
-            return (
-                getattr(self._screen, "_library_selected_row_id", None)
-                == LIBRARY_ROW_INGEST_MEDIA
-            )
-        return canvas._pruning or not canvas.is_mounted
+        state = self._build_library_ingest_state()
+        for canvas in self.query(LibraryIngestCanvas):
+            previous = canvas.state
+            canvas.state = state
+            for queue in canvas.query(LibraryIngestQueuePanel):
+                queue.state = state
+                queue.refresh(recompose=True)
+            if ingest_summary_lines(previous) != ingest_summary_lines(state):
+                for summary in canvas.query(LibraryIngestPreflightSummary):
+                    summary.state = state
+                    summary.refresh(recompose=True)
+            for retry_last in canvas.query("#library-ingest-retry-last"):
+                retry_last.display = state.show_retry_last
+                label = library_ingest_retry_label(state.retry_confirm_armed)
+                if str(retry_last.label) != str(label):
+                    retry_last.label = label
+        self._update_library_ingest_gate(state)
+        self._resync_library_ingest_footer(state)
 
     @property
     def _update_library_ingest_gate(self) -> Any:
@@ -1319,7 +1290,7 @@ class LibraryIngestController:
             if self._library_screen_suspended:
                 self._library_ingest_suspended_activity = True
             else:
-                self._update_library_ingest_dynamic_regions()
+                self._paint_library_ingest_tick()
         registry = self._library_ingest_registry()
         counts_fn = getattr(registry, "counts", None)
         counts = counts_fn() if callable(counts_fn) else {}
@@ -1416,7 +1387,26 @@ class LibraryIngestController:
             # multi-source DB work per completed job); resume's own
             # unconditional `_refresh_local_source_snapshot()` covers it.
             if grew and not self._library_screen_suspended:
-                self._refresh_local_source_snapshot()
+                # TASK-34000.33 (structural tick fix): while an Import batch
+                # runs, the rail's count waits for the batch to settle -- the
+                # snapshot re-read starts the entry reconcile, which takes
+                # focus off the Import form and back (live: every ~0.65 s,
+                # scrolling the canvas to the path field and dropping Tab to
+                # the rail).
+                if (
+                    self._library_selected_row_id == LIBRARY_ROW_INGEST_MEDIA
+                    and active_count > 0
+                ):
+                    self._library_ingest_snapshot_owed = True
+                else:
+                    self._library_ingest_snapshot_owed = False
+                    self._refresh_local_source_snapshot()
+        if self._library_ingest_snapshot_owed and not self._library_screen_suspended and (
+            active_count == 0
+            or self._library_selected_row_id != LIBRARY_ROW_INGEST_MEDIA
+        ):
+            self._library_ingest_snapshot_owed = False
+            self._refresh_local_source_snapshot()
         attention = self._library_landing_attention_action()
         if attention != self._library_landing_attention_signature:
             self._library_landing_attention_signature = attention
@@ -1533,7 +1523,7 @@ class LibraryIngestController:
         if ingest_progress_action_signature(before) != ingest_progress_action_signature(
             after
         ):
-            self._update_library_ingest_dynamic_regions()
+            self._paint_library_ingest_tick()
             return
         try:
             progress_widget = self.query_one(
@@ -1554,7 +1544,6 @@ class LibraryIngestController:
         scroll_y: float | None,
         stale_path_input: Input | None = None,
         stale_path_value: str | None = None,
-        _waits: int = 0,
     ) -> None:
         """Re-apply focus/cursor/scroll captured before a job-tick recompose.
 
@@ -1578,22 +1567,7 @@ class LibraryIngestController:
             scroll_y: The canvas's scroll offset before the recompose.
             stale_path_input: The pre-recompose path ``Input`` object.
             stale_path_value: That widget's value at capture time.
-            _waits: How many refreshes this restore has already waited for
-                the rebuild; past a bound it restores what it can.
         """
-        if self._library_ingest_canvas_rebuilding() and _waits < 50:
-            # TASK-34000.33 (L-30b live fix r3): the rebuild has not landed
-            # yet; restoring now would focus the old field, which then goes.
-            self.call_after_refresh(
-                self._restore_library_ingest_canvas_context,
-                focused_id,
-                cursor,
-                scroll_y,
-                stale_path_input,
-                stale_path_value,
-                _waits + 1,
-            )
-            return
         if scroll_y is not None:
             try:
                 canvas = self.query_one(LibraryIngestCanvas)
