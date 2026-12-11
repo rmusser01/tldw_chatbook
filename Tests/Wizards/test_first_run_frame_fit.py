@@ -1128,6 +1128,37 @@ async def test_tall_tier_double_click_picks_the_provider_clicked(size, provider)
 
 
 @pytest.mark.asyncio
+async def test_provider_top_at_100_rows_leaves_room_for_the_tallest_section():
+    """Re-review item 3: arriving at Provider no longer jumps to the top row.
+
+    At 220x100 the panel went from row 24 on Welcome to row 0 on Provider,
+    with about 19 empty rows below it. Provider's top now comes from the
+    terminal's height alone: as low as it can sit while still leaving room
+    for dev's list plus the tallest section (a local server's), so a pick
+    never moves it and the whole step still fits.
+    """
+    async with _opened(wizard_state.TRACK_QUICK, (220, 100)) as (pilot, wizard):
+        container = wizard.query_one(SetupWizardContainer)
+        welcome_top = container.region.y
+        await _show(pilot, wizard, wizard_state.STEP_PROVIDER)
+        _container, step = current_step(wizard)
+        provider_top = container.region.y
+        assert 0 < provider_top <= welcome_top, (
+            f"Provider's panel starts on row {provider_top} (Welcome's on {welcome_top})"
+        )
+        for provider in ("llama_cpp", "openai", "azure"):
+            await pick_provider(pilot, step, provider)
+            await _settle(pilot, rounds=10)
+            assert container.region.y == provider_top, (
+                f"picking {provider} moved the panel from row {provider_top} "
+                f"to {container.region.y}"
+            )
+            assert step.max_scroll_y == 0, (
+                f"with {provider} picked the step scrolls by {step.max_scroll_y}"
+            )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("size", ((200, 60), (260, 70)), ids=("200x60", "260x70"))
 async def test_tall_tier_model_list_stays_put_while_models_load(size):
     """Code review item 1: the panel no longer re-centres as content grows.
