@@ -51,6 +51,7 @@ from tldw_chatbook.TTS.adapter_types import TTSOperationError
 from tldw_chatbook.TTS.audio_schemas import OpenAISpeechRequest
 from tldw_chatbook.TTS.audio_service import get_audio_service
 from tldw_chatbook.TTS.base_backends import LocalTTSBackend
+from tldw_chatbook.TTS.kokoro_voice_mix import KOKORO_VOICE_LANGUAGES  # noqa: F401 (re-exported)
 from tldw_chatbook.TTS.text_processing import TextChunker, TextNormalizer
 from tldw_chatbook.TTS.voice_blend_paths import (
     default_kokoro_backend_blend_directory,
@@ -108,18 +109,7 @@ KOKORO_ONNX_VOICES_SHA256: str | None = None
 # (28.8 MB). Raw PCM does not require a complete-file buffer.
 KOKORO_MAX_ENCODED_AUDIO_SAMPLES = 24000 * 300
 
-# All generation paths infer the same language from official voice prefixes.
-KOKORO_VOICE_LANGUAGES = {
-    "a": "en-us",
-    "b": "en-gb",
-    "j": "ja",
-    "z": "zh",
-    "e": "es",
-    "f": "fr",
-    "h": "hi",
-    "i": "it",
-    "p": "pt-br",
-}
+# KOKORO_VOICE_LANGUAGES lives in kokoro_voice_mix (re-exported here).
 
 
 def _check_audio_sample_limit(total_samples: int, max_samples: int | None) -> None:
