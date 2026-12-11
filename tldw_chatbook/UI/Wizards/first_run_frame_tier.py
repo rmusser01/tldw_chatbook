@@ -349,6 +349,23 @@ def reveal_after_refresh(widget: Widget) -> None:
 _REVEAL_TOKENS: WeakKeyDictionary[Screen, int] = WeakKeyDictionary()
 
 
+def run_after_next_layout(
+    screen: Screen, subscriber: Widget, callback: Callable[[], None]
+) -> None:
+    """Call ``callback`` once, after ``screen``'s next layout pass.
+
+    The provider step's key-field reveal waits on this (re-review 5, item
+    1). A later call for the same ``subscriber`` replaces an earlier one
+    still waiting (:func:`_after_next_layout`).
+
+    Args:
+        screen: The screen whose layout is awaited.
+        subscriber: Who waits; its latest call is the one that runs.
+        callback: What to run once the layout has landed.
+    """
+    _after_next_layout(screen, subscriber, callback)
+
+
 def _after_next_layout(screen: Screen, widget: Widget, callback: Callable[[], None]) -> None:
     """Call ``callback`` once, after ``screen``'s next layout refresh.
 
@@ -989,8 +1006,9 @@ def place_provider_panel_for(line: Widget, *, shown: bool) -> None:
     (re-review 3, item 1; re-review 4, item 2). The fit that moved it ran
     after the next paint, so for one frame the list painted two rows lower
     (re-review 4, item 3). The provider step calls this right after it
-    changes the banner's ``hidden`` class; CSS applies that class only on
-    the next refresh, so ``shown`` says what it will be.
+    changes the banner's ``hidden`` class. Textual applies that class's
+    styles at once, so ``shown`` only restates what ``display`` already
+    says; it keeps the placement independent of that detail.
 
     Args:
         line: The line above Provider's list that was shown or hidden.
