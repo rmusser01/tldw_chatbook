@@ -428,3 +428,12 @@ reveal and implements the recovery privacy/lifetime boundary from [ADR-059](../.
   assertion/refusal reasons match the clean comparison. The whole-file repair
   belongs to [TASK-34000.30.15](../../../backlog/tasks/task-34000.30.15%20-%20test_library_notes_files_sync_journey.py-has-37-CI-shaped-reds-behind-RecoveryRequired.md).
   No repository-wide or hosted suite ran; no PR was opened or merged.
+
+### Pull request preparation
+
+Rebased onto `a97a8d5a5b`. The light lane would run the whole legacy
+sync-journey file if changed. Run the two import journeys (four cases) in the
+focused import-flow suite as well, with their private-profile setup and real
+SQLite write and receipt assertions. The legacy file stays identical to `dev`
+pending its separately tracked cleanup. The unchanged CI selector chooses the
+focused file and canvas tests without pulling in that legacy file.

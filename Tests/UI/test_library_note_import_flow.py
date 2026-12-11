@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import threading
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -20,6 +21,7 @@ from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_library_shell import (
     LIBRARY_TEST_SIZE,
     LibraryHarness,
+    LibraryProductionCSSHarness,
     _active_library_screen,
     _seed_conversations,
     _two_conversations,
@@ -85,6 +87,249 @@ async def _open_import_once(screen, pilot, selected_path: Path | None) -> list[o
         else "#library-notes-import-back",
     )
     return dialogs
+
+
+def _painted_text(app) -> str:
+    return "\n".join(strip.text for strip in app.screen._compositor.render_strips())
+
+
+def _painted_widget_text(app, widget) -> str:
+    """Check the widget's actual painted copy without assuming line breaks."""
+    strips = app.screen._compositor.render_strips()
+    region = widget.region
+    return " ".join(
+        " ".join(
+            strips[y].crop(region.x, region.right).text
+            for y in range(region.y, min(region.bottom, len(strips)))
+        ).split()
+    )
+
+
+def _assert_inside(outer, inner) -> None:
+    assert outer.region.contains_region(inner.region), (
+        f"{inner.id} {inner.region} escaped {outer.id} {outer.region}"
+    )
+
+
+@pytest.mark.parametrize("size", ((120, 36), (60, 20)))
+async def test_database_notes_import_once_journey_is_painted_focused_and_retained(
+    size: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Drive the one production chooser and verify its compact physical path."""
+    app = _build_test_app()
+    _seed_conversations(app, [], notes=_two_notes())
+    app.notes_sync_runtime_owner = SimpleNamespace(
+        snapshot=lambda: NotesSyncRuntimeSnapshot("active", "sync_now")
+    )
+    host = LibraryProductionCSSHarness(app)
+
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one("#library-row-browse-notes", Button).press()
+        await _wait_for_selector(screen, pilot, "#library-notes-add-from-files")
+        notes_canvas = screen.query_one("#library-notes-canvas")
+        notes_work = screen.query_one("#library-note-work-pane")
+        authority = screen.query_one("#library-notes-authority", Static)
+        painted = _painted_text(host)
+        purpose = str(
+            screen.query_one("#library-notes-database-purpose", Static).renderable
+        )
+        source_strip = screen.query_one("#library-notes-source-strip")
+        assert "Library notes | Folder files" in _painted_widget_text(
+            host, source_strip
+        )
+        assert screen.query_one("#library-notes-source-database").has_class("-selected")
+        assert not screen.query_one("#library-notes-source-files").has_class(
+            "-selected"
+        )
+        # Below 64 columns the source strip owns the noun, leaving room for
+        # the complete status and next action (task-32360).
+        status = "Ready · Next: Create a note or add from files."
+        expected_authority = status if size[0] < 64 else f"Library notes · {status}"
+        assert str(authority.renderable) == expected_authority
+        assert _painted_widget_text(host, authority) == expected_authority
+        assert "Library's own database" in purpose
+        assert "use Sync to mirror" not in purpose
+        assert "switch to Folder files" in purpose
+        assert "choose Add from files" in purpose
+        assert "Library notes" in painted
+        assert "Add from files" in painted
+
+        begin_selection = Mock(
+            wraps=screen._library_note_import_controller.begin_selection
+        )
+        monkeypatch.setattr(
+            screen._library_note_import_controller,
+            "begin_selection",
+            begin_selection,
+        )
+        dialogs: list[object] = []
+        screen.app.push_screen = lambda dialog, callback=None: dialogs.append(dialog)
+        add_from_files = screen.query_one("#library-notes-add-from-files", Button)
+        add_from_files.focus()
+        await pilot.pause()
+        add_from_files.press()
+        import_once = await _wait_for_selector(screen, pilot, "#notes-add-import-once")
+        chooser = screen.query_one("#library-note-work-pane")
+        await pilot.pause()
+
+        assert screen.query_one("#library-notes-canvas") is notes_canvas
+        assert chooser is notes_work
+        assert screen.focused is import_once
+        painted = _painted_text(host)
+        assert "Import once" in painted
+        assert "Keep a folder synced" in painted
+        _assert_inside(chooser, import_once)
+        _assert_inside(chooser, screen.query_one("#notes-sync-back", Button))
+
+        import_once.press()
+        await pilot.pause()
+        assert begin_selection.call_count == 1
+        assert len(dialogs) == 1
+
+
+@private_profile_test
+@pytest.mark.parametrize("size", ((120, 36), (60, 20)))
+async def test_import_once_checks_cancels_then_persists_a_reviewed_receipt(
+    size: tuple[int, int],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> None:
+    """Review/cancel, import to SQLite, and reopen the receipt at both sizes."""
+    notes_path = tmp_path / "notes.sqlite"
+    receipt_path = tmp_path / "import-receipts.sqlite"
+    source = tmp_path / "review-me.md"
+    source.write_text("# Review me\n\nBody", encoding="utf-8")
+    database = CharactersRAGDB(notes_path, client_id="task-19012-import")
+    folders = LocalNoteFolderRepository(database)
+    interop = NotesInteropService(
+        base_db_directory=tmp_path,
+        api_client_id="task-19012-import",
+        global_db_to_use=database,
+    )
+    scope_service = NotesScopeService(
+        local_notes_service=interop,
+        server_service=None,
+        folder_repository=folders,
+    )
+    monkeypatch.setattr(
+        library_note_import_wiring,
+        "get_notes_sync_state_db_path",
+        lambda: receipt_path,
+    )
+    app = _build_test_app()
+    _seed_conversations(app, _two_conversations(), notes=[])
+    app.chachanotes_db = database
+    app.notes_scope_service = scope_service
+    host = LibraryProductionCSSHarness(app)
+
+    try:
+        async with host.run_test(size=size) as pilot:
+            screen = _active_library_screen(host)
+            await _wait_for_library_shell(screen, pilot)
+            screen.query_one("#library-row-browse-notes", Button).press()
+            await _open_import_once(screen, pilot, source)
+            screen.query_one("#note-import-destination").value = "Inbox"
+            await pilot.pause()
+            screen.query_one("#note-import-check", Button).press()
+            await _wait_for_selector(screen, pilot, "#note-import-import")
+            assert database.count_notes() == 0
+            assert folders.get_folder_by_path(("Inbox",)) is None
+
+            controller = screen._library_note_import_controller
+            original_factory = controller._executor_factory
+            started = asyncio.Event()
+            release = threading.Event()
+            loop = asyncio.get_running_loop()
+            observed_cancel = None
+
+            class _GatedCancelledExecutor:
+                def execute(
+                    self, approved, *, cancel_event, progress_callback, on_admitted
+                ) -> ImportExecutionReceipt:
+                    nonlocal observed_cancel
+                    del progress_callback, on_admitted
+                    observed_cancel = cancel_event
+                    loop.call_soon_threadsafe(started.set)
+                    assert release.wait(5)
+                    return ImportExecutionReceipt(
+                        approval_id=approved.approval_id,
+                        state=ImportSessionState.CANCELLED,
+                        total=1,
+                        completed=0,
+                        imported=0,
+                        updated=0,
+                        skipped=0,
+                        failed=0,
+                        retryable=0,
+                    )
+
+            controller._executor_factory = lambda *_args: _GatedCancelledExecutor()
+            screen.query_one("#note-import-import", Button).press()
+            try:
+                await asyncio.wait_for(started.wait(), timeout=5)
+                cancel = await _wait_for_selector(screen, pilot, "#note-import-cancel")
+                cancel.press()
+                await pilot.pause()
+                assert observed_cancel is not None and observed_cancel.is_set()
+                assert controller.snapshot.cancel_requested is True
+            finally:
+                release.set()
+            await _wait_for_selector(screen, pilot, "#note-import-receipt")
+            assert controller.snapshot.receipt.state is ImportSessionState.CANCELLED
+            assert database.count_notes() == 0
+
+            controller._executor_factory = original_factory
+            screen.query_one("#library-notes-import-back", Button).press()
+            await _wait_for_selector(screen, pilot, "#library-notes-add-from-files")
+            await _open_import_once(screen, pilot, source)
+            screen.query_one("#note-import-destination").value = "Inbox"
+            await pilot.pause()
+            screen.query_one("#note-import-check", Button).press()
+            await _wait_for_selector(screen, pilot, "#note-import-import")
+            assert database.count_notes() == 0
+            screen.query_one("#note-import-import", Button).press()
+            await _wait_for_selector(screen, pilot, "#note-import-receipt")
+            await _wait_for_condition(
+                pilot,
+                lambda: database.count_notes() == 1,
+                message="reviewed import did not persist its one note",
+            )
+
+            receipt = controller.snapshot.receipt
+            assert receipt.state is ImportSessionState.COMPLETED
+            assert receipt.imported == 1
+            assert folders.get_folder_by_path(("Inbox",)) is not None
+            assert receipt_path.exists()
+
+            receipt_widget = screen.query_one("#note-import-receipt")
+            assert _painted_widget_text(host, receipt_widget) == "1 note created"
+            back = screen.query_one("#library-notes-import-back", Button)
+            back.focus()
+            await pilot.pause()
+            assert screen.focused is back
+            assert str(back.label) in _painted_widget_text(host, back)
+            await pilot.press("enter")
+            reopen = await _wait_for_selector(
+                screen, pilot, "#library-notes-import-receipt"
+            )
+            reopen.focus()
+            await pilot.pause()
+            assert screen.focused is reopen
+            assert str(reopen.label) in _painted_widget_text(host, reopen)
+            await pilot.press("enter")
+            receipt_widget = await _wait_for_selector(
+                screen, pilot, "#note-import-receipt"
+            )
+            assert _painted_widget_text(host, receipt_widget) == "1 note created"
+            assert controller.snapshot.receipt is receipt
+            assert controller.snapshot.latest_receipt is receipt
+            assert database.count_notes() == 1
+    finally:
+        interop.close_all_user_connections()
+        database.close_connection()
 
 
 @private_profile_test
