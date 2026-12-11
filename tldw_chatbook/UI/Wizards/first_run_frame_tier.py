@@ -520,6 +520,7 @@ class SetupStepViewport(Container):
             top = max(0, (available - TALL_PANEL_CAP_ROWS) // 2)
         if top != self._top:
             self._top = top
+            # ds-runtime: the panel's top row follows the terminal's measured height.
             container.styles.margin = (top, 0, 0, 0)
 
     def on_resize(self, event: Resize) -> None:
