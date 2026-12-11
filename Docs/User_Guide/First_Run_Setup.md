@@ -809,9 +809,16 @@ still-encrypted key saved under the provider it is built on (for example
 llama.cpp in Providers & Models) does not block it. While a local server's
 key is still encrypted, chatbook also stops asking that server for its
 context size. OpenAI and ElevenLabs text-to-speech, remote Whisper transcription,
-image generation (SwarmUI included) and the tldw server connection never send
-a still-encrypted value either: they use the next place a key can come from
-(an environment variable, the keychain, another saved field) or send none.
+image generation (SwarmUI included), the tldw server connection, web search
+(every search engine and the Settings **Test search**), project semantic
+embeddings and agent-run webhooks never send a still-encrypted value either:
+they use the next place a key can come from (an environment variable, the
+keychain, another saved field) or send none. A search engine with no other key
+refuses with its own "provide a valid API key" message, and a webhook whose
+`[webhooks] secret` is still encrypted is not delivered (the log says the
+secret is still encrypted). Settings ▸ Web Search and Settings ▸ Speech & TTS
+say "Saved API key is still encrypted" for such a key, never "Saved in local
+config": re-enter or clear it there.
 
 ## Setting up another machine
 
