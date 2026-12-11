@@ -828,9 +828,11 @@ class LifecycleMixin:
         await retire_app_sqlite_handles(self)
 
     async def _shutdown(self) -> None:
-        """Settle app-owned durable work before Textual closes screens."""
-        # Match App.exit's mount-admission fence, including direct run_test teardown.
+        """Fence mount admission and settle durable work before Textual closes screens."""
+        from .app_startup import _release_console_tool_cost_loads
+
         self._exit = True
+        _release_console_tool_cost_loads(self)
         begin_audio_shutdown(self)
         # Bound pre-unmount drains with the existing process-owned watchdog.
         arm_exit_watchdog(reason="app shutdown")

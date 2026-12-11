@@ -36,6 +36,12 @@ def _active_footer_status(
         return self._db_size_status_widget
 
 
+def _release_console_tool_cost_loads(app: Any) -> None:
+    """Release the startup hold so Console can submit or retire each load."""
+    for submit in vars(app).pop("_deferred_console_tool_cost_loads", ()):
+        submit()
+
+
 def _schedule_deferred_startup_work(
     self: Any,
     *,
@@ -49,20 +55,14 @@ def _schedule_deferred_startup_work(
 ) -> Any:
     """Start nonessential services after the first interactive UI frame."""
 
+    _release_console_tool_cost_loads(self)
+
     # TASK-22215: the boot-time thread fleet starts here, under the
-    # explicit order/concurrency policy in `Utils/boot_worker_policy.py`,
-    # rather than all at once (and rather than partly from `on_mount`,
-    # ahead of first paint, which is where the two FTS backfills used to
-    # start).
+    # explicit order/concurrency policy in `Utils/boot_worker_policy.py`.
+    # Both FTS backfills formerly started from `on_mount` before first paint.
     self._start_staggered_boot_workers()
-    self.set_timer(
-        db_size_delay,
-        self._schedule_footer_status_updates,
-    )
-    self.set_timer(
-        audio_delay,
-        self._start_deferred_audio_service_initialization,
-    )
+    self.set_timer(db_size_delay, self._schedule_footer_status_updates)
+    self.set_timer(audio_delay, self._start_deferred_audio_service_initialization)
     self.set_timer(
         collections_delay,
         self._deferred_wire_collections_capture_services,

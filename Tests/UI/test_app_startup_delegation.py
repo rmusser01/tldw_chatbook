@@ -41,8 +41,11 @@ def test_startup_wiring_preserves_live_delays_and_callback_order(monkeypatch):
             app_module, "DEFERRED_SCREEN_PREIMPORT_DELAY_SECONDS", delay
         )
         calls.clear()
+        app._deferred_console_tool_cost_loads = [lambda: calls.append("tool costs")]
         app_module.TldwCli._schedule_deferred_startup_work(app)
+        assert not hasattr(app, "_deferred_console_tool_cost_loads")
         assert calls == [
+            "tool costs",
             "workers",
             (
                 app_module.DEFERRED_DB_SIZE_UPDATE_DELAY_SECONDS,
