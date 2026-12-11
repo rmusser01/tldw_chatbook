@@ -12497,7 +12497,8 @@ async def _mounted_setup_container(pilot, wizard) -> SetupWizardContainer:
     Mount handlers return, and ``_post_mount_hook`` runs inside them: the
     steps have composed, and ``active_ids`` has been re-derived from their
     compose failures (before the hook it still holds ``__init__``'s
-    projection).
+    projection). ``_until`` returns silently at its bound, so the assert
+    stops a present-but-unmounted container from reaching the caller.
     """
     await _until(
         pilot,
@@ -12505,7 +12506,9 @@ async def _mounted_setup_container(pilot, wizard) -> SetupWizardContainer:
             container.is_mounted for container in wizard.query(SetupWizardContainer)
         ),
     )
-    return wizard.query_one(SetupWizardContainer)
+    container = wizard.query_one(SetupWizardContainer)
+    assert container.is_mounted, "wizard container never mounted"
+    return container
 
 
 @pytest.mark.asyncio
