@@ -2099,8 +2099,8 @@ def isolate_test_environment(monkeypatch, tmp_path, request):
             "test_fleet_stop_semantics.py",  # 9 -> 0 of 9
             "test_gate_run_scoping.py",  # 1 -> 0 of 5
             "test_library_name_reservation.py",  # 2 -> [1] of 12
-                "test_project_instruction_path_targets.py",  # 37 -> 0 of 39
-        "test_run_skill_script_runtime_tool.py",  # 3 -> 0 of 10
+            "test_project_instruction_path_targets.py",  # 37 -> 0 of 39
+            "test_run_skill_script_runtime_tool.py",  # 3 -> 0 of 10
             "test_run_webhooks.py",  # 8 -> 0 of 40
             "test_search_run_log_runtime_tool.py",  # 4 -> 0 of 45
             "test_tool_protocol.py",  # 1 -> 0 of 13
