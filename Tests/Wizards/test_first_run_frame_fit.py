@@ -278,14 +278,22 @@ async def test_short_tier_summary_shows_eight_lines_attention_first_and_all_exit
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", ((80, 24), (120, 40)), ids=("80x24", "120x40"))
-async def test_summary_lines_put_attention_first_at_every_size(size):
-    """AC#1: ✗ then ! then today's order; the order never depends on size."""
+async def test_summary_lines_put_attention_first_at_every_size(size, monkeypatch):
+    """AC#1: ✗ then ! then today's order; the order never depends on size.
+
+    A step that failed to compose adds its ✗ line at the END of the build
+    (TASK-1266), behind every – line; it must still be listed first.
+    """
+    monkeypatch.setattr(
+        SetupWizardContainer, "compose_failed_steps", lambda self: ["Search"]
+    )
     async with _opened(wizard_state.TRACK_FULL, size) as (pilot, wizard):
         await _show(pilot, wizard, wizard_state.STEP_SUMMARY)
         _container, step = current_step(wizard)
         rows = step.query_one("#setup-summary-rows", Static)
         await wait_until(pilot, lambda: bool(str(rows.render()).strip()))
         lines = [line for line in str(rows.render()).splitlines() if line.startswith(_GLYPHS)]
+        assert any(line.startswith("✗ Search — step couldn't be shown") for line in lines)
         rank = {"✗": 0, "!": 1}
         ranks = [rank.get(line[:1], 2) for line in lines]
         assert ranks == sorted(ranks), lines
