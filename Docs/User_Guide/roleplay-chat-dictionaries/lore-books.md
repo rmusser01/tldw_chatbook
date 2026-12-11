@@ -14,7 +14,8 @@ is too big for one card, or when several conversations share a world.
 
 Press **Ctrl+4** to open Roleplay & Chat Dictionaries, then click the **Lore**
 chip in the mode strip (or press **l** — the mode keys on this screen are the
-single letters **c / p / d / l**, active when focus is outside a text box).
+single letters **c / p / d / l**, active from a list, a kind chip or a pane
+handle; a text box types the letter and a button ignores it).
 The line above the rail
 confirms it: "Lore — world facts injected on keywords." With no books saved
 yet, the rail reads "No lore books yet - use New or Import to add one."
@@ -192,8 +193,9 @@ character card that ships with a lorebook attaches one automatically
 | Ctrl+Enter | Run the injection preview (when the preview pane has focus) |
 
 **Ctrl+S does not save here.** It only reaches the character and persona
-editors; in Lore mode it does nothing, so use **Save settings** on the
-Settings tab and **Add** / **Update** on the Entries tab. Global navigation
+editors; in Lore mode it saves nothing and says "ctrl+s: nothing to save
+here", so use **Save settings** on the Settings tab and **Add** / **Update**
+on the Entries tab. Global navigation
 keys live in the [guide index](../index.md); the mode letters are covered on
 [Roleplay & Chat Dictionaries](../roleplay-chat-dictionaries.md).
 
