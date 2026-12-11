@@ -331,7 +331,13 @@ _BUDGETS: dict[str, int] = {
     # Import footer's resync goes through the screen's own footer pipeline
     # (`_library_footer_shortcuts`), so a focused path field never advertises
     # "/ search" or "r retry", which it types: 3336 -> 3360 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3360,
+    # 2026-12-10, TASK-34000.33 L-30b live fix r3 (same owner decision): a
+    # whole-canvas rebuild hands the path field's focus back without
+    # scrolling to it, its restore waits for the rebuilt canvas, and a tick
+    # during the rebuild -- including the moment between the old canvas's
+    # removal and the new one's mount -- no longer starts a second one:
+    # 3360 -> 3415 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3415,
     # Re-pinned to the measured value 2026-09-19 by the core-review ratchet
     # re-baseline (TASK-32809.1), which SUPERSEDES the prior Library-wave
     # stance of holding this row at 371. That stance was correct FOR A

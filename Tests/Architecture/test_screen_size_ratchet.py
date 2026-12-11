@@ -1799,10 +1799,15 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: 2026-12-03, TASK-34000.33 L-33c (owner decision: expand limits, don't
     #: contort code): the ingest state build hands the registry's
     #: model-download line to the queue: +1 line, methods unchanged.
+    #: 2026-12-10, TASK-34000.33 L-30b live fix r3 (owner decision: expand
+    #: limits, don't contort code): the context-preserving rebuild resets the
+    #: canvas to the top for a focused path field only while that field is in
+    #: view (live r3: it threw away the scroll of a user who had scrolled down
+    #: to "Cancel remaining"): +5 lines, methods unchanged.
     #: Rebased onto dev 439c790c03 (dev's row 33648/1318,
-    #: file 33648 lines / 1318 methods): 33650 lines, 1318
+    #: file 33648 lines / 1318 methods): 33655 lines, 1318
     #: methods (measured).
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33650, 1318),
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33655, 1318),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

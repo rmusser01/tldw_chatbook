@@ -540,6 +540,32 @@ class _BatchHeaderRow(Horizontal):
         #: The run's first job id: what a rebuild matches this row on.
         self.row_key = group.job_ids[0]
 
+    @property
+    def _focus_sort_key(self) -> tuple[int, int]:
+        """Keep this kept row ahead of its own rows in Tab order (r3).
+
+        Textual sorts siblings by laid-out position. The rows under this one
+        are rebuilt on every registry tick and have no layout until the next
+        refresh (``Region()``: a key near ``(0, 0)``), so this kept row, laid
+        out further down, sorted after all of them, and Tab from the path
+        field visited every row's "Open in Library" before "Cancel
+        remaining". While its rows are unarranged it takes their smallest
+        key; Python's stable sort then keeps the queue's DOM order, which is
+        its visual order.
+        """
+        own = super()._focus_sort_key
+        parent = self.parent
+        if parent is None:
+            return own
+        siblings = list(parent.children)
+        keys = [own]
+        for sibling in siblings[siblings.index(self) + 1 :]:
+            if isinstance(sibling, _BatchHeaderRow):
+                break
+            if not sibling.virtual_region.area:
+                keys.append(sibling._focus_sort_key)
+        return min(keys)
+
     async def adopt(self, fresh: "_BatchHeaderRow") -> bool:
         """Take ``fresh``'s text and button in place.
 
@@ -1406,6 +1432,11 @@ class LibraryIngestCanvas(PostRecomposeCallback, VerticalScroll):
     #: TASK-34000.33 (L-30b live fix): the focused control and its content row
     #: when focus was last revealed (``_reveal_focused_control_if_moved``).
     _revealed_focus: tuple[Widget, int] | None = None
+    #: TASK-34000.33 (L-30b live fix r3): the control a rebuild is handing
+    #: focus back to, and -- until focus moves elsewhere -- the control whose
+    #: restored focus no reveal may scroll to (``restore_focus_keeping_scroll``).
+    _restoring_focus_of: Widget | None = None
+    _focus_parked: Widget | None = None
 
     # (task-3314) The two-press Start confirm rides the gate line; while
     # armed it carries the warning treatment. Theme tokens only (the same
@@ -1667,6 +1698,8 @@ class LibraryIngestCanvas(PostRecomposeCallback, VerticalScroll):
         focused = self.screen.focused
         if focused is not None and self in focused.ancestors:
             self._revealed_focus = (focused, self._content_y(focused))
+            if focused is self._focus_parked:
+                return  # handed back by a rebuild: the restored scroll stands
             # A reveal is a no-op while focus is visible, even if an older
             # animation is about to move it under the docks. Stop that motion
             # at its current position before measuring the current target.
@@ -1701,9 +1734,34 @@ class LibraryIngestCanvas(PostRecomposeCallback, VerticalScroll):
         focused = self.screen.focused
         if focused is None or self not in focused.ancestors:
             return
-        if self._revealed_focus == (focused, self._content_y(focused)):
+        current = (focused, self._content_y(focused))
+        if self._revealed_focus is None:
+            # A rebuilt canvas has no baseline yet: nothing has moved.
+            self._revealed_focus = current
+            return
+        if self._revealed_focus == current:
             return
         self._reveal_focused_control()
+
+    def restore_focus_keeping_scroll(self, widget: Widget) -> None:
+        """Give ``widget`` focus back after a rebuild without scrolling to it.
+
+        TASK-34000.33 (L-30b live fix r3). ``focus(scroll_visible=False)``
+        alone is not enough: ``on_descendant_focus`` reveals every newly
+        focused control, and the new canvas's first ``on_resize`` reveals it
+        again, so each rebuild after a submit pulled the canvas back up to
+        the path field the user had scrolled away from. The control stays
+        parked -- no reveal scrolls to it -- until focus moves elsewhere.
+        """
+        self._restoring_focus_of = widget
+        self._focus_parked = widget
+        widget.focus(scroll_visible=False)
+
+    def _remember_focus_row(self) -> None:
+        """Record the focused control's content row without scrolling."""
+        focused = self.screen.focused if self.is_attached else None
+        if focused is not None and self in focused.ancestors:
+            self._revealed_focus = (focused, self._content_y(focused))
 
     def _compose_type_group(
         self,
@@ -2314,6 +2372,12 @@ class LibraryIngestCanvas(PostRecomposeCallback, VerticalScroll):
     def on_descendant_focus(self, event: DescendantFocus) -> None:
         """Reveal keyboard targets above the docked commit bar and fold hint."""
         if event.widget.has_focus:
+            if event.widget is self._restoring_focus_of:
+                # A rebuild handing focus back keeps the scroll it restored.
+                self._restoring_focus_of = None
+                self.call_after_refresh(self._remember_focus_row)
+                return
+            self._focus_parked = None
             # Textual's containment check ignores docks. A control under
             # either dock can otherwise bypass automatic focus scrolling.
             self.scroll_to_widget(event.widget, animate=False, immediate=True)

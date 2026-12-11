@@ -19799,7 +19799,12 @@ class LibraryScreen(BaseAppScreen):
             scroll_y = canvas.scroll_offset.y
         except (NoMatches, QueryError):
             pass
-        if focused_id == "library-ingest-path":
+        # TASK-34000.33 (L-30b live fix r3): back to the top only while the
+        # path field is in view -- after Enter focus stays there while the
+        # user scrolls down to the queue, and that scroll is theirs to keep.
+        if focused_id == "library-ingest-path" and (
+            scroll_y is None or canvas.region.contains_region(focused.region)
+        ):
             scroll_y = 0
         # (task-3311, second half) ``refresh(recompose=True)`` is DEFERRED:
         # the path Input below stays mounted, focused, and typeable until

@@ -335,6 +335,12 @@ async def test_the_receipt_counts_a_transcription_row_cancel_and_a_server_cancel
 # the field swallows as text.
 
 LABEL = "Cancel remaining ("
+#: The ticked batches' size and pace. 60 files at 0.1 s a step outlast a
+#: slow (loaded) UI loop -- at 0.05 s a starved host ran the whole batch out
+#: before the click was handled -- while each tick's queue rebuild stays
+#: cheap enough for the loop to keep up (120 rows timed out Textual's wait).
+_TICKED_FILES = 60
+_TICK_SECONDS = 0.1
 
 
 class _BatchTicker:
@@ -438,11 +444,11 @@ async def test_a_click_on_cancel_remaining_lands_while_the_batch_ticks(
         await _wait_for_library_shell(screen, pilot)
         await _wait_for_selector(screen, pilot, "#library-ingest-path")
         registry = app.library_ingest_jobs
-        for n in range(60):
+        for n in range(_TICKED_FILES):
             registry.submit(source_path=f"/data/bulk60/bulk-{n:02d}.md", batch_id=BATCH)
         canvas = screen.query_one("LibraryIngestCanvas")
         await _scroll_until_painted(pilot, host, canvas, LABEL)
-        with _BatchTicker(host, registry) as ticker:
+        with _BatchTicker(host, registry, period=_TICK_SECONDS) as ticker:
             await _wait_for_condition(
                 pilot, lambda: ticker.transitions >= 6, timeout=10.0,
                 message="the batch never started ticking",
@@ -455,7 +461,7 @@ async def test_a_click_on_cancel_remaining_lands_while_the_batch_ticks(
             before = ticker.transitions
             await _terminal_click(host, pilot, where)
             await _wait_for_condition(
-                pilot, lambda: registry.counts()["cancelled"] > 0, timeout=3.0,
+                pilot, lambda: registry.counts()["cancelled"] > 0, timeout=10.0,
                 message=lambda: (
                     "the first click on Cancel remaining did not cancel the batch "
                     f"({ticker.transitions - before} transitions landed meanwhile)"
@@ -470,39 +476,100 @@ async def test_a_click_on_cancel_remaining_lands_while_the_batch_ticks(
         assert _receipts(toasts)[-1].endswith(f"· {counts['cancelled']} cancelled")
 
 
-async def test_at_100x30_the_scrolled_queue_holds_and_the_click_lands(
+async def _submitted_folder_at(tmp_path, monkeypatch, size):
+    """Open Import, then submit a folder of files the way a user does.
+
+    The path is typed into the path field, Enter checks it ("import 60
+    files"), and a second Enter imports it -- so focus is still in the path
+    field afterwards, as it is live. The submit seam queues the folder's
+    files in the real registry as one local batch.
+    """
+    folder = tmp_path / "bulk60"
+    folder.mkdir()
+    for n in range(_TICKED_FILES):
+        (folder / f"bulk-{n:02d}.md").write_text(f"# Note {n}\n\nBody {n}.\n", encoding="utf-8")
+    app, host, toasts = await _seeded_screen(tmp_path, monkeypatch)
+    registry = app.library_ingest_jobs
+
+    def submit(**kwargs):
+        for path in sorted(folder.iterdir()):
+            registry.submit(source_path=str(path), batch_id=BATCH)
+        return "job-34000"
+
+    app.submit_library_ingest_job = submit
+    return folder, app, host, toasts
+
+
+async def _import_the_folder(screen, pilot, folder) -> None:
+    await _type_path(screen, pilot, str(folder))
+    await pilot.press("enter")
+    await _wait_for_condition(
+        pilot,
+        lambda: getattr(screen._ingest_state.form.preflight, "source_is_folder", False),
+        timeout=10.0,
+        message="the folder was never checked",
+    )
+    await pilot.pause(0.3)
+    await pilot.press("enter")
+    await _wait_for_selector(screen, pilot, BUTTON)
+
+
+async def test_at_100x30_the_scrolled_queue_holds_with_focus_left_in_the_path_field(
     tmp_path, monkeypatch
 ):
-    """AC#5 at 100x30, with the path field focused as on entry. RED on
-    21b61fc1c3: a tick that changes the queue's height scrolls the canvas back
-    to the focused path field, so the button leaves the screen; and the cancel
-    itself sent focus (and the canvas) back up to the path field."""
-    app, host, toasts = await _seeded_screen(tmp_path, monkeypatch)
+    """AC#5 at 100x30, live r3: the folder is submitted with Enter, so focus
+    stays in the path field. The user scrolls down to "Cancel remaining"; for
+    3 s of ticks the canvas must hold, and one click must cancel.
+
+    The submit is followed by a rebuild of the whole canvas (a structural
+    update: the form's type groups go), which puts focus back on the new path
+    field. That rebuild lands about 1 s after Enter here and, under live load,
+    seconds later -- after the user has scrolled. It is replayed here, while
+    the batch ticks, at the moment the user is scrolled away. RED on
+    1c0e82ac18: restoring focus scrolled the canvas back up to the path field
+    (3 of 4 live attempts lost the button within a second)."""
+    folder, app, host, toasts = await _submitted_folder_at(tmp_path, monkeypatch, (100, 30))
     async with host.run_test(size=(100, 30)) as pilot:
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
-        path = await _wait_for_selector(screen, pilot, "#library-ingest-path")
-        screen.set_focus(path)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        await _import_the_folder(screen, pilot, folder)
+        assert getattr(screen.focused, "id", None) == "library-ingest-path"
         registry = app.library_ingest_jobs
-        for n in range(60):
-            registry.submit(source_path=f"/data/bulk60/bulk-{n:02d}.md", batch_id=BATCH)
         canvas = screen.query_one("LibraryIngestCanvas")
-        await _scroll_until_painted(pilot, host, canvas, LABEL)
+        await pilot.pause(1.5)  # the submit's own rebuild lands first
+        # As the live driver does: wheel down until the button is on screen.
+        for _ in range(60):
+            if _painted_label_at(host, LABEL) and canvas.scroll_y > 0:
+                break
+            host.post_message(
+                events.MouseScrollDown(None, 59, 19, 0, 0, 0, False, False, False, screen_x=59, screen_y=19)
+            )
+            await pilot.pause(0.1)
         assert _painted_label_at(host, LABEL), "Cancel remaining never scrolled into view"
+        assert getattr(screen.focused, "id", None) == "library-ingest-path"
         held = canvas.scroll_y
-        with _BatchTicker(host, registry) as ticker:
-            await _wait_for_condition(
-                pilot, lambda: ticker.transitions >= 6, timeout=10.0,
-                message="the batch never started ticking",
+        with _BatchTicker(host, registry, period=_TICK_SECONDS) as ticker:
+            screen._refresh_library_ingest_canvas_preserving_context()
+            seen: list[float] = []
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                await pilot.pause(0.1)
+                # The rebuild replaces the canvas: read the live one.
+                seen.extend(c.scroll_y for c in screen.query("LibraryIngestCanvas"))
+            assert ticker.transitions >= 6, "the batch did not tick"
+            assert getattr(screen.focused, "id", None) == "library-ingest-path"
+            moved = [y for y in seen if y != held]
+            assert not moved, (
+                f"with focus in the path field the canvas left {held} during ticks: "
+                f"{sorted(set(seen))}"
             )
-            assert canvas.scroll_y == held, (
-                f"a queue tick moved the canvas from {held} to {canvas.scroll_y}"
-            )
+            canvas = screen.query_one("LibraryIngestCanvas")
             where = _painted_label_at(host, LABEL)
             assert where is not None, "Cancel remaining left the screen while ticking"
             await _terminal_click(host, pilot, where)
             await _wait_for_condition(
-                pilot, lambda: registry.counts()["cancelled"] > 0, timeout=3.0,
+                pilot, lambda: registry.counts()["cancelled"] > 0, timeout=10.0,
                 message="the first click on Cancel remaining did not cancel the batch",
             )
             # Focus leaves the vanished button for the next control under the
@@ -520,8 +587,132 @@ async def test_at_100x30_the_scrolled_queue_holds_and_the_click_lands(
             assert canvas.scroll_y >= held, (
                 f"the cancel scrolled the canvas back up from {held} to {canvas.scroll_y}"
             )
+
+
+async def test_a_tick_between_the_old_canvas_going_and_the_new_one_mounting_starts_no_second_rebuild(
+    tmp_path, monkeypatch
+):
+    """A whole-canvas rebuild removes the old canvas, then mounts the new one;
+    a tick landing in between finds no canvas at all. It must not start a
+    second rebuild: that one captures focus while the path field is gone --
+    it has fallen to the rail -- and hands it to the rail ("library-rail-
+    collapse") after the first rebuild put it back in the path field. Seen
+    CI-shaped in 2 of 6 runs with a 120-file batch, whose submit fires a tick
+    per file. RED on the r3 head before the fix: the gap read as "not
+    rebuilding" (the screen's recompose had cleared its flag, and there was
+    no canvas left to be pruning)."""
+    from tldw_chatbook.Widgets.Library.library_ingest_canvas import (
+        LibraryIngestCanvas,
+    )
+
+    _folder, _app, host, _toasts = await _submitted_folder_at(tmp_path, monkeypatch, (100, 30))
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        screen.query_one("#library-ingest-path").focus()
+        await pilot.pause(0.2)
+        rebuilds: list[str | None] = []
+        rebuild = type(screen)._refresh_library_ingest_canvas_preserving_context
+
+        def counted_rebuild(self):
+            rebuilds.append(getattr(self.app.focused, "id", None))
+            return rebuild(self)
+
+        monkeypatch.setattr(
+            type(screen), "_refresh_library_ingest_canvas_preserving_context", counted_rebuild
+        )
+        gaps: list[int] = []
+        mount_all = screen.mount_all
+
+        def tick_in_the_gap(*args, **kwargs):
+            if not gaps and not screen.query(LibraryIngestCanvas):
+                gaps.append(1)
+                screen._ingest_controller._update_library_ingest_dynamic_regions()
+            return mount_all(*args, **kwargs)
+
+        monkeypatch.setattr(screen, "mount_all", tick_in_the_gap)
+        screen._refresh_library_ingest_canvas_preserving_context()
+        await _wait_for_condition(
+            pilot, lambda: bool(gaps) and bool(screen.query(LibraryIngestCanvas)),
+            timeout=10.0, message="the rebuild never ran",
+        )
+        await pilot.pause(0.5)
+        assert rebuilds == ["library-ingest-path"], (
+            f"a tick between the canvases started another rebuild: {rebuilds}"
+        )
+        assert getattr(screen.focused, "id", None) == "library-ingest-path"
+
+
+async def test_at_100x30_tab_from_the_path_field_reaches_cancel_remaining_and_enter_cancels(
+    tmp_path, monkeypatch
+):
+    """The keyboard route under ticks (live r3 left it untested): after the
+    Enter that imported the folder, Tab walks from the path field to "Cancel
+    remaining" while the batch runs, and Enter on it cancels.
+
+    Textual orders Tab by laid-out position, and each tick rebuilds the rows
+    under the kept header row; until the next layout they have none, which
+    sorted them -- and their "Open in Library" buttons -- ahead of "Cancel
+    remaining". ``pilot.press`` waits for a laid-out screen, so the focus
+    chain is also read right after every queue rebuild, where a real
+    keypress can land. RED on 8552819620: there, the button came after the
+    rows."""
+    from tldw_chatbook.Widgets.Library.library_ingest_canvas import (
+        LibraryIngestQueuePanel,
+    )
+
+    chains: list[list[str | None]] = []
+    rebuild = LibraryIngestQueuePanel.recompose
+
+    async def rebuild_then_read_the_chain(panel):
+        await rebuild(panel)
+        chains.append([getattr(w, "id", None) for w in panel.screen.focus_chain])
+
+    monkeypatch.setattr(LibraryIngestQueuePanel, "recompose", rebuild_then_read_the_chain)
+    folder, app, host, toasts = await _submitted_folder_at(tmp_path, monkeypatch, (100, 30))
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        await _import_the_folder(screen, pilot, folder)
+        registry = app.library_ingest_jobs
+        # Slower than a real file's parse, so the batch outlasts the walk.
+        with _BatchTicker(host, registry, period=0.15) as ticker:
             await _wait_for_condition(
-                pilot, lambda: _receipts(toasts), timeout=15.0, message="no settle receipt",
+                pilot, lambda: ticker.transitions >= 3, timeout=10.0,
+                message="the batch never started ticking",
+            )
+            assert getattr(screen.focused, "id", None) == "library-ingest-path"
+            walked: list[str | None] = []
+            for _ in range(20):
+                if getattr(screen.focused, "id", None) == BUTTON[1:]:
+                    break
+                walked.append(getattr(screen.focused, "id", None))
+                await pilot.press("tab")
+            # The form's own controls first, then the batch's header action --
+            # never a row's "Open in Library" ahead of it.
+            assert getattr(screen.focused, "id", None) == BUTTON[1:], (
+                f"Tab never reached Cancel remaining: {walked}"
+            )
+            assert not [w for w in walked if w and "library-ingest-open-" in w], walked
+            behind_rows = [
+                chain
+                for chain in chains
+                if BUTTON[1:] in chain
+                and any(
+                    (cid or "").startswith("library-ingest-open-")
+                    for cid in chain[: chain.index(BUTTON[1:])]
+                )
+            ]
+            assert chains and not behind_rows, (
+                f"{len(behind_rows)} of {len(chains)} rebuilds put Cancel remaining "
+                "behind the rows' Open in Library in Tab order"
+            )
+            await pilot.press("enter")
+            await _wait_for_condition(
+                pilot, lambda: registry.counts()["cancelled"] > 0, timeout=10.0,
+                message="Enter on Cancel remaining did not cancel the batch",
             )
 
 

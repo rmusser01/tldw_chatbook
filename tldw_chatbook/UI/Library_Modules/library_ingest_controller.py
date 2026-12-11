@@ -984,11 +984,40 @@ class LibraryIngestController:
             **kwargs: Forwarded unchanged.
 
         Returns:
-            Whatever the screen's repaint returns.
+            Whatever the screen's repaint returns; ``None`` when skipped.
         """
+        # TASK-34000.33 (L-30b live fix r3): while a whole-canvas rebuild is
+        # in flight the regions this patches are gone, and the screen's
+        # fallback started ANOTHER rebuild that captured the half-built
+        # canvas's scroll and focus -- the user's scroll was lost. The
+        # rebuild in flight composes the newest state anyway.
+        if self._library_ingest_canvas_rebuilding():
+            return None
         result = self._update_library_ingest_dynamic_regions_fn(*args, **kwargs)
         self._resync_library_ingest_footer()
         return result
+
+    def _library_ingest_canvas_rebuilding(self) -> bool:
+        """Whether a whole-canvas rebuild is in flight (TASK-34000.33 r3).
+
+        The screen's recompose is scheduled but not started, the old canvas
+        is being torn down, Import is showing with no canvas at all (the old
+        one is gone, the new one not mounted yet), or the new one is not
+        mounted yet. A screen built with ``object.__new__`` (unit harnesses)
+        has no DOM and is never rebuilding.
+        """
+        if getattr(self._screen, "_recompose_required", False):
+            return True
+        try:
+            canvas = next(iter(self.query(LibraryIngestCanvas)), None)
+        except AttributeError:
+            return False
+        if canvas is None:
+            return (
+                getattr(self._screen, "_library_selected_row_id", None)
+                == LIBRARY_ROW_INGEST_MEDIA
+            )
+        return canvas._pruning or not canvas.is_mounted
 
     @property
     def _update_library_ingest_gate(self) -> Any:
@@ -1488,6 +1517,7 @@ class LibraryIngestController:
         scroll_y: float | None,
         stale_path_input: Input | None = None,
         stale_path_value: str | None = None,
+        _waits: int = 0,
     ) -> None:
         """Re-apply focus/cursor/scroll captured before a job-tick recompose.
 
@@ -1511,7 +1541,22 @@ class LibraryIngestController:
             scroll_y: The canvas's scroll offset before the recompose.
             stale_path_input: The pre-recompose path ``Input`` object.
             stale_path_value: That widget's value at capture time.
+            _waits: How many refreshes this restore has already waited for
+                the rebuild; past a bound it restores what it can.
         """
+        if self._library_ingest_canvas_rebuilding() and _waits < 50:
+            # TASK-34000.33 (L-30b live fix r3): the rebuild has not landed
+            # yet; restoring now would focus the old field, which then goes.
+            self.call_after_refresh(
+                self._restore_library_ingest_canvas_context,
+                focused_id,
+                cursor,
+                scroll_y,
+                stale_path_input,
+                stale_path_value,
+                _waits + 1,
+            )
+            return
         if scroll_y is not None:
             try:
                 canvas = self.query_one(LibraryIngestCanvas)
@@ -1541,7 +1586,17 @@ class LibraryIngestController:
             widget = self.query_one(f"#{focused_id}")
         except (NoMatches, QueryError):
             return
-        widget.focus(scroll_visible=False)
+        try:
+            canvas = self.query_one(LibraryIngestCanvas)
+        except (NoMatches, QueryError):
+            canvas = None
+        if focused_id == "library-ingest-path" and canvas is not None:
+            # TASK-34000.33 (L-30b live fix r3): the screen restored either
+            # the top (the field was in view) or the user's own scroll (they
+            # had scrolled down to the queue); the canvas must not reveal it.
+            canvas.restore_focus_keeping_scroll(widget)
+        else:
+            widget.focus(scroll_visible=False)
         if cursor is not None and isinstance(widget, Input):
             widget.cursor_position = min(cursor, len(widget.value))
 
