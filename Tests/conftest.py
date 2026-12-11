@@ -2118,8 +2118,8 @@ def isolate_test_environment(monkeypatch, tmp_path, request):
             # TASK-45911, later sweep chunks, same signature and probe; none
             # writes config (test_canvas_settings' writer node now uses
             # select_config_source instead):
-            "test_canvas_live_repair.py",  # 1 -> [1] of 1
-            "test_canvas_served_flow.py",  # 28 -> [12] of 61
+            "test_canvas_live_repair.py",  # 1 -> 0 of 1 (TASK-45917)
+            "test_canvas_served_flow.py",  # 28 -> 0 of 61 (TASK-45917)
             "test_hidden_run_scope.py",  # 5 -> 0 of 5
             "test_integration_diagnostic_privacy.py",  # 2 -> 0 of 4
             "test_startup_deferral.py",  # 15 -> 0 of 23

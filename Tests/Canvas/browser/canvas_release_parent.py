@@ -19,6 +19,11 @@ from tldw_chatbook.Canvas.profiles import runtime_snapshot_id
 
 
 @pytest.mark.loopback_network
+# The served stack reads config (serve.create_server -> get_cli_setting); under
+# the per-test redirect that read fails closed with RecoveryRequired
+# ("raw_source_selection_changed", TASK-45917), so keep the bootstrap profile
+# like the in-process live-stack tests in test_canvas_served_flow.py.
+@pytest.mark.bootstrap_profile
 async def test_owned_parent_driver(tmp_path, monkeypatch):
     control = Path(os.environ["TLDW_CANVAS_RELEASE_CONTROL"])
     settings = json.loads((control / "settings.json").read_text())

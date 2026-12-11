@@ -24,7 +24,6 @@ from weakref import WeakKeyDictionary, proxy
 import pytest
 from aiohttp import ClientSession, WSMsgType, web
 
-from tldw_chatbook import config as config_module
 from tldw_chatbook.Terminal.screen_model import TerminalScreenModel
 from tldw_chatbook.Web_Server import serve
 from tldw_chatbook.Canvas import config_policy as canvas_config_policy_module
@@ -550,7 +549,16 @@ class ProductRouteRecorder:
         forbidden_canary_path: str,
         trusted_shell_paths: tuple[tuple[str, str, str], ...] = (),
         trusted_static_paths: tuple[str, ...] = (),
+        trusted_shell_queries: dict[str, str] | None = None,
     ) -> None:
+        """Refuse generated traffic outside the trusted Canvas route.
+
+        ``trusted_shell_queries`` maps a trusted shell path to the one exact
+        query the top-level terminal page may send on it. ADR-251: the served
+        shell's Canvas session poll carries that page's own
+        ``terminal_id``. Every other query or fragment, and that query from
+        any other owner, stays an escape.
+        """
         assert self.overflow is False
         assert self.startup_error is None, self.startup_error
         root = trusted_route_root.rstrip("/")
@@ -619,7 +627,19 @@ class ProductRouteRecorder:
                     f"unexpected {parsed.scheme or 'relative'} browser event"
                 )
             origin = f"{parsed.scheme}://{parsed.netloc}"
-            if origin != trusted_origin or parsed.query or parsed.fragment:
+            shell_query = (trusted_shell_queries or {}).get(parsed.path)
+            exact_shell_query = (
+                shell_query is not None
+                and parsed.query == shell_query
+                and item.kind
+                in {"request", "response", "request-finished", "request-failed"}
+                and json.loads(item.detail)["owner"] == trusted_origin + "/"
+            )
+            if (
+                origin != trusted_origin
+                or (parsed.query and not exact_shell_query)
+                or parsed.fragment
+            ):
                 raise AssertionError(
                     f"browser traffic escaped trusted Canvas route: {item.kind}"
                 )

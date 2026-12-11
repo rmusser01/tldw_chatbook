@@ -105,6 +105,9 @@ FULL_NAMES = {"conftest.py", "pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg"
 SCHEMA_DIRS = {"migrations"}
 # Data read by the guard and budget suites (allowlists, snapshots).
 GUARD_DATA_PREFIXES = ("Tests/Architecture/", "Tests/Performance/")
+# Browser suites import playwright and drive Chromium; the light job installs
+# neither, so every such file it ran failed collection (2026-12-11, PR #4093).
+BROWSER_TEST_PREFIXES = ("Tests/Canvas/browser/",)
 # Files no PR lane runs whole: too slow for the light job's cap, or carrying
 # deselected known failures (scripts/library_shell_push_deselect.txt).
 HEAVY_TEST_FILES = {
@@ -226,6 +229,8 @@ def _full_reason(status: str, path: str) -> str | None:
         return f"Schema input: {path}"
     if path.startswith(GUARD_DATA_PREFIXES) and not path.endswith(".py"):
         return f"Guard or budget data: {path}"
+    if path.startswith(BROWSER_TEST_PREFIXES):
+        return f"Browser test file the light job cannot run: {path}"
     if path in HEAVY_TEST_FILES:
         return f"Test file no PR lane runs whole: {path}"
     if status not in {"A", "M", "D"}:

@@ -20,6 +20,8 @@ from Tests.UI.test_console_native_chat_flow import _configure_native_ready_conso
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
+from tldw_chatbook import config as config_module
+from tldw_chatbook.Agents.plain_chat_tool_surface import FULL_AGENT_TOOLS_GATE_KEY
 from tldw_chatbook.Canvas.compiler import compile_canvas_document
 from tldw_chatbook.Canvas.gateway import (
     BridgeConfirmationRequest,
@@ -549,6 +551,12 @@ async def test_native_console_create_publication_automatically_opens_browser(
     database = CharactersRAGDB(tmp_path / "native-create.sqlite", "native-create")
     app.chachanotes_db = database
     _configure_native_ready_console(app, model="gpt-4o")
+    # Plain chat's light surface offers no Canvas tools until the user turns
+    # on Full agent tools (TASK-34100.5.3, #3295). The bootstrap profile's
+    # config is restored after the test (TASK-36478).
+    assert config_module.save_setting_to_cli_config(
+        "tools", FULL_AGENT_TOOLS_GATE_KEY, True
+    )
     provider = _ScriptedCanvasGateway()
     app.console_provider_gateway_factory = lambda: provider
     opened_urls = []
