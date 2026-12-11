@@ -1212,14 +1212,16 @@ def test_full_agent_tools_in_discovery_mode_dispatches_find_and_load(tmp_path):
 
 
 def test_full_agent_tools_with_a_direct_plan_refuses_unoffered_find_tools(tmp_path):
-    """Current behaviour, pending owner question 1 (g11 brief, option A).
+    """Current behaviour, pending the owner (TASK-34100.5.3.3.4).
 
     With Full agent tools on and every tool fitting directly, the plan does
     not offer find_tools/load_tools (TASK-45541), so since 704454a45e a call
     to them is refused exactly as on the light surface; before it, the call
-    dispatched. TASK-45541 kept the refusal on purpose. If the owner picks
-    option B (the full surface dispatches unoffered find/load again), this
-    pin is meant to flip with that change, not silently.
+    dispatched. TASK-45541 kept the refusal on purpose. Option A (keep it) is
+    recommended, pending the owner; TASK-34100.5.3.3's Implementation Notes
+    give the reasoning. If the owner picks option B (the full surface
+    dispatches unoffered find/load again), this pin is meant to flip with
+    that change, not silently.
     """
     assert save_setting_to_cli_config("tools", "full_agent_tools_enabled", True)
     bridge, gateway, session, assistant_id = _production_bridge(
