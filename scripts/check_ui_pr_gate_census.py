@@ -1596,25 +1596,12 @@ MINIMUM_FILES = 3134
 # reason widths ~55 s at load 22-50). Re-counted after rebasing onto dev
 # 2fc70869d4; the floor is the measured entry count.
 MINIMUM_FILES = 3148
-# 2026-11-28, TASK-34100.7 review r2 (g01): appends 24 node ids at the tail, the
-# Model skip, Summary and re-pick tests moved from Tests/Wizards so they gate the
-# PR. Counted on dev 267318a175. The floor is the measured entry count.
-MINIMUM_FILES = 3172
-# 2026-12-03, TASK-34100.7 code review (g01): +13 node ids at the tail. Four are
-# the fixes' new mounted pins (items 1-4); nine are the credential-only
-# persistence tests moved from Tests/Chat (item 6), which no PR lane ran. The
-MINIMUM_FILES = 3185
-# 2026-12-03, TASK-34100.7 re-review item 2 (g01): +1 node id, the resumed
-# sign-in Summary pin. The floor is the measured entry count.
-MINIMUM_FILES = 3186
 # 2026-11-28..12-03, TASK-34100.7 (g01): the Model skip, Summary and re-pick pins
 # (moved from Tests/Wizards), the code-review fixes' mounted pins, the credential-only
 # persistence tests (moved from Tests/Chat) and the resumed sign-in Summary pin, all by
-# node id at the tail. Re-counted after rebasing onto dev 2fc70869d4; the floor is
-# the measured entry count.
-# PR. Counted on dev 267318a175; re-counted after rebasing onto dev f566302143.
-# The floor is the measured entry count.
+# node id at the tail. Re-counted after rebasing onto dev ad87944714 (g04 merged); the
 # floor is the measured entry count.
+MINIMUM_FILES = 3186
 
 
 def read_census(path: Path) -> list[str]:
