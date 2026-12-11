@@ -1146,23 +1146,27 @@ async def test_lore_book_from_characters_goes_through_the_guard(
         )
         for answer in ("#cancel-button", "#confirm-button"):
             await start_new(pilot, "lore")
+            # Laid out, not just present: a click before the guard's first
+            # layout aims at an empty region and misses (lessons-textual,
+            # TASK-33910.65).
             await wait_until(
                 pilot,
-                lambda: (
+                lambda answer=answer: (
                     isinstance(pilot.app.screen, UnsavedChangesDialog)
-                    and bool(pilot.app.screen.query(answer))
+                    and laid_out(pilot.app.screen, answer)
                 ),
                 what="the unsaved guard",
             )
+            assert await pilot.click(answer)
             if answer == "#cancel-button":
-                # Stay: no book, still Characters, the draft as typed.
-                await pilot.click(answer)
+                # Stay: no book, still Characters, the draft as typed. The
+                # guard goes first: each check also holds while it is up.
+                await wait_until(pilot, lambda: pilot.app.screen is screen, what="Stay")
                 await settle(pilot)
                 assert screen.state.active_mode == "characters"
                 assert manager.list_world_books(True) == []
                 assert name.value == "Draft Hero"
                 continue
-            await pilot.click(answer)
             await wait_until(
                 pilot,
                 lambda: (
