@@ -4488,3 +4488,8 @@ Tests/UI/test_settings_rag_keyword_fallback_copy.py
 Tests/UI/test_scoped_collapsible_select_rules.py
 Tests/UI/test_console_denial_reasons.py
 Tests/UI/test_console_approval_first_open_render.py
+# TASK-45830: two Console files that drifted red on no lane, re-pinned to the
+# moved drain owner (064d5cb014) and to the durable send fixture (0ff05dba6b).
+# Whole files; serial 132 s and 114 s, hybrid stream 89-141 s and 70-90 s.
+Tests/UI/test_console_tab_publication_read_barrier.py
+Tests/UI/test_console_stop_feedback.py

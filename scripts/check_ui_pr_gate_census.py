@@ -1607,6 +1607,9 @@ MINIMUM_FILES = 3187
 # TASK-45820: lane the three approval files that drifted red off every lane.
 # Re-counted after rebasing onto dev de1e1eca1b (TASK-34100.35's 3187 + these 3).
 MINIMUM_FILES = 3190
+# TASK-45830: lane the two re-pinned Console files that drifted red off every
+# lane, after TASK-45820's entries; re-counted on dev 4d35801ee9 (3190 + 2).
+MINIMUM_FILES = 3192
 
 
 def read_census(path: Path) -> list[str]:
