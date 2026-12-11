@@ -9,7 +9,35 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from Tests import real_profile_guard as _real_profile_guard
+# TASK-45912: a run started by `git bisect run`, a git hook or a `!` alias
+# inherits git's repository variables. On 2026-12-11 a test's `git init <tmp>`
+# honoured the inherited GIT_DIR over its path and wrote `core.bare = true` into
+# the developer's shared .git/config. Drop the variables git itself clears for a
+# new repository (`git rev-parse --local-env-vars`, plus GIT_NAMESPACE), so every
+# test's git command finds the test's own repository. xdist workers inherit the
+# scrubbed environment and import this file again.
+for _git_variable in (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_INTERNAL_SUPER_PREFIX",
+    "GIT_NAMESPACE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
+):
+    os.environ.pop(_git_variable, None)
+
+from Tests import real_profile_guard as _real_profile_guard  # noqa: E402
 
 # TASK-33665: refuse writes to the real tldw profile before anything else runs.
 # Environment redirection below is the first line; this guard is the backstop.
