@@ -596,25 +596,27 @@ def test_only_the_cards_pair_choices_open_switch_model(
 
 
 @pytest.mark.parametrize(
-    "defaults, operability, working",
+    "defaults, accepts_new_chats, working",
     [
-        ({"provider": "llama_cpp", "model": "model-a"}, "ready_to_send", True),
-        ({"provider": "llama_cpp", "model": "model-a"}, "not_ready", False),
-        ({"provider": "llama_cpp", "model": ""}, "ready_to_send", False),
-        ({"provider": "", "model": "model-a"}, "ready_to_send", False),
-        ({}, "ready_to_send", False),
+        ({"provider": "llama_cpp", "model": "model-a"}, True, True),
+        ({"provider": "llama_cpp", "model": "model-a"}, False, False),
+        ({"provider": "llama_cpp", "model": ""}, True, False),
+        ({"provider": "", "model": "model-a"}, True, False),
+        ({}, True, False),
     ],
 )
 def test_a_working_new_chat_default_needs_a_ready_provider_and_model(
-    defaults, operability, working
+    defaults, accepts_new_chats, working
 ) -> None:
     """AC#5 (R14): "no working new-chat default" means no saved provider, no
-    saved model, or a saved pair that is not ready to send."""
+    saved model, or a saved pair new chats cannot start on. TASK-34100.5
+    review r2: judged as ``accepts_new_chats``, which also takes a 'no reply'
+    pair (Tests/UI/test_console_no_reply_new_chat_default.py)."""
     asked: list[tuple[str, str]] = []
 
     def readiness(provider, model):
         asked.append((provider, model))
-        return SimpleNamespace(operability=operability)
+        return SimpleNamespace(accepts_new_chats=accepts_new_chats)
 
     screen = SimpleNamespace(
         _persisted_chat_defaults=lambda: defaults,

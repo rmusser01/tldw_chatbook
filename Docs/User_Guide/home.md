@@ -94,7 +94,7 @@ card) is the first match in a fixed priority order:
 
 | Priority | Suggestion | Goes to |
 |---|---|---|
-| 1 | "Set up Console model" — Console needs a working model before live AI tasks. Or, when the Model word reads "Not ready" (the default connection's last connection check failed), "Reconnect Console model" — Console's model failed its last connection check. | Settings (fires whenever Model is not Ready: no usable credential+model resolves, or the last check failed — readiness is honest, task-2764) |
+| 1 | "Set up Console model" — Console needs a working model before live AI tasks. Or, when the Model word reads "Not ready" (the default connection's last connection check failed), "Reconnect Console model" — Console's model failed its last connection check. | Settings (fires whenever Model is not Ready: no usable credential+model resolves, or the last check failed — readiness is honest, task-2764; not for a model whose last first reply never started, which still sends) |
 | 2 | "Review pending approvals" — Agent work is waiting for a decision. | Console |
 | 3 | "Review failed schedules" — Scheduled work needs recovery. | Schedules |
 | 4 | "Review failed work" — Failed work needs recovery. | the failed item's screen |
@@ -127,7 +127,11 @@ the default connection's last connection check could not reach the server
 or had its key rejected (or a local server answered it with any other error
 status, a redirect, or an unreadable model list; a 403 or 404 only means the
 model list is unavailable and leaves Model at Ready), wherever it ran
-(Settings, Chat settings, Switch model or setup). "ACP:"
+(Settings, Chat settings, Switch model or setup). It also reads "Not ready"
+when the default model's last first reply never started (Console says "Not
+ready · no reply"); Console still sends to that model, so Home still offers
+**Start a conversation** rather than a setup or a reconnect, and a reply
+clears it. "ACP:"
 comes from the ACP runtime manager. The former "RAG:"/"MCP:" segments —
 hard-coded constants nothing ever updated — were removed rather than shown
 as lies (task-2761).

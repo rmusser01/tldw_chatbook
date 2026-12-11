@@ -576,19 +576,22 @@ async def open_model_switcher(screen: ChatScreen, query: str = "") -> None:
 def has_working_new_chat_default(screen: ChatScreen) -> bool:
     """Whether new chats already start on a pair that can send.
 
+    TASK-34100.5 review r2: judged as the default's own saves judge it
+    (``accepts_new_chats``), so a 'no reply' default -- slow, not missing --
+    still works, and a card's pick does not replace it.
+
     Args:
         screen: The Console screen whose saved defaults are read.
 
     Returns:
         False when ``chat_defaults`` names no provider or no model, or when
-        that pair is not ready to send.
+        new chats cannot start on that pair.
     """
     defaults = screen._persisted_chat_defaults()
     provider = str(defaults.get("provider") or "").strip()
     model = str(defaults.get("model") or "").strip()
     return bool(provider and model) and (
-        screen._console_default_readiness(provider, model).operability
-        == "ready_to_send"
+        screen._console_default_readiness(provider, model).accepts_new_chats
     )
 
 
@@ -763,7 +766,7 @@ def _open_switcher(
         if sets_default:
             # As Ctrl+N: a pair that cannot send never becomes the default.
             verdict = readiness(chosen.provider, chosen.model)
-            if not verdict.native_send_supported:
+            if not verdict.accepts_new_chats:
                 raise ValueError(f"Unavailable: {verdict.detail}")
             if not adopt:
                 # Whichever action commits the pick, as the scope line says.

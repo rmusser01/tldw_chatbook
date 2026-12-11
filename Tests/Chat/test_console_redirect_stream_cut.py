@@ -25,10 +25,17 @@ from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 pytestmark = pytest.mark.bootstrap_profile
 
 
-def _adapter_harness(abort, chunks=("Looking at ", "the JSON parser", ", the rest")):
+def _adapter_harness(
+    abort,
+    chunks=("Looking at ", "the JSON parser", ", the rest"),
+    provider_call=None,
+):
     emitted = []
 
     def chat_api_call(**kwargs):
+        if provider_call is not None:
+            return provider_call(**kwargs)
+
         def stream():
             for chunk in chunks:
                 emitted.append(chunk)
@@ -141,3 +148,80 @@ def test_an_uncut_primary_stream_gets_no_separator():
 
     row = store.get_message(message_id).content
     assert not row.endswith("\n\n"), f"spurious separator on a normal turn: {row!r}"
+
+
+# --- TASK-34100.3.2 review round r1 (G06-CR1-01): a redirect and the grace ------
+#
+# When the first-token window runs out, the read stays open for a short grace
+# window, for a refusal already on its way. A redirect must never wait that
+# out: it was raised while the provider was silent, and dev ended the read at
+# the window. Only the primary's stream has a redirect; a child keeps its grace.
+# Review round r2 (G06V6-VR2-N1): the primary's stall is marked ``redirected``,
+# so its copy says the correction did not run; a child's never is.
+
+_WINDOW = 1.0
+_GRACE = 8.0
+
+
+def _silent_harness(abort, release: threading.Event):
+    def chat_api_call(**kwargs):
+        def stream():
+            # A provider that accepted the request and sends nothing until
+            # the test ends (the abandoned read is TASK-30015's).
+            release.wait(60)
+            yield {"choices": [{"delta": {"content": "too late"}}]}
+
+        return stream()
+
+    adapter, _store, _message_id, loop, _emitted = _adapter_harness(
+        abort, provider_call=chat_api_call
+    )
+    return adapter, loop
+
+
+@pytest.mark.parametrize(
+    ("system_prompt", "ends_at_the_window"),
+    [
+        ("you are the primary console agent", True),
+        (SUBAGENT_SYSTEM_PROMPT + "\nchild", False),
+    ],
+    ids=["primary", "subagent"],
+)
+def test_a_redirect_during_a_silent_first_token_wait_skips_the_grace_window(
+    monkeypatch, system_prompt, ends_at_the_window
+):
+    import time
+
+    import tldw_chatbook.Chat.stream_stall_watchdog as watchdog
+    from tldw_chatbook.Chat.stream_stall_watchdog import StreamStallError
+
+    monkeypatch.setenv("TLDW_STREAM_STALL_TIMEOUT_SECONDS", str(_WINDOW))
+    monkeypatch.setenv("TLDW_FIRST_TOKEN_TIMEOUT_SECONDS", str(_WINDOW))
+    monkeypatch.setattr(
+        watchdog, "FIRST_TOKEN_OUTCOME_GRACE_SECONDS", _GRACE, raising=False
+    )
+    monkeypatch.setattr(watchdog, "_SESSION_TRACKERS", {})
+    release = threading.Event()
+    # The redirect is raised while the provider is still silent.
+    adapter, loop = _silent_harness(lambda: True, release)
+    started = time.monotonic()
+    try:
+        with pytest.raises(StreamStallError) as caught:
+            adapter.chat_call(
+                messages_payload=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": "analyze"},
+                ]
+            )
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+        _shutdown(loop)
+
+    assert caught.value.first_token is True
+    # Review round r2: the primary's stall says a redirect ended the wait.
+    assert caught.value.redirected is ends_at_the_window
+    if ends_at_the_window:
+        assert elapsed < _WINDOW + 3.0, elapsed
+    else:
+        assert elapsed >= _WINDOW + _GRACE, elapsed

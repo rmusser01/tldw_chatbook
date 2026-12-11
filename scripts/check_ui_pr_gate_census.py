@@ -1623,6 +1623,12 @@ MINIMUM_FILES = 3207
 # Speech re-run pins join the tail (six files, from directories no PR lane runs).
 # Re-counted after rebasing onto dev 2bb0e6277d; the floor is the measured entry count.
 MINIMUM_FILES = 3213
+# TASK-34100.5 review r2 (2026-12-10): register the 'no reply' new-chat default file.
+MINIMUM_FILES = 3214
+# TASK-34100.5 review r2 (2026-12-10): register the Home 'no reply' readiness file.
+MINIMUM_FILES = 3215
+# TASK-34100.5 code review item 3 (2026-12-10): register the 'no reply' recovery-action file.
+MINIMUM_FILES = 3216
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 

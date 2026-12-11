@@ -528,7 +528,9 @@ def chat_call_impl(
         entry = self._before_provider_dispatch
         if entry is not None:
             stream_kwargs["before_provider_dispatch"] = entry
+        from tldw_chatbook.Chat.provider_failures import is_definite_provider_refusal
         from tldw_chatbook.Chat.stream_stall_watchdog import (
+            FIRST_TOKEN_OUTCOME_GRACE_SECONDS,
             first_token_timeout_seconds,
             watch_content_stalls,
         )
@@ -550,6 +552,19 @@ def chat_call_impl(
             # longer than the gap between tokens.
             first_item_timeout_seconds=first_token_timeout_seconds(
                 effective_resolution.provider, stall_timeout=stall_timeout
+            ),
+            # TASK-34100.3.2: a refusal already on its way when that window
+            # runs out (a handler that retried a 429 itself) still ends the
+            # turn as an in-window one would: same copy, retries and trace.
+            first_item_grace_seconds=FIRST_TOKEN_OUTCOME_GRACE_SECONDS,
+            # Review round r1: only a refusal the provider sent; a transport
+            # failure in the grace (a read timeout at about the window) is
+            # no answer and stays the first-token stall.
+            first_item_grace_outcome=is_definite_provider_refusal,
+            # A redirect never waits the grace out; inside the window it
+            # still waits for the next chunk (TASK-28227). Primary only.
+            end_grace_when=(
+                None if is_subagent else (lambda: self._primary_stream_abort())
             ),
             # TASK-33666: the cuts below are only reached when a chunk
             # arrives. A provider that accepted the request and sends
@@ -752,12 +767,27 @@ def chat_call_impl(
         raise TimeoutError(
             f"provider turn did not complete within {bridge._CHAT_CALL_TIMEOUT_SECONDS}s"
         ) from None
-    except StreamStallError:
+    except StreamStallError as stall:
         # AC#3: a content stall is reported distinctly from a network error
         # and from a user cancel. AC#4: repeated stalls against the same
         # provider in a session surface a warning instead of silent retries.
         provider_label = self._resolution.provider
         repeated = bridge.record_session_stall(_stall_session_id, provider_label)
+        if stall.first_token:
+            # TASK-34100.5 AC#5: this is where "no definite answer after the
+            # grace window" is final (a late refusal raised its own error
+            # instead), so readiness stops saying Ready for this call's model.
+            from tldw_chatbook.Chat.console_session_settings import (
+                CONSOLE_SEND_OUTCOMES,
+            )
+
+            try:
+                CONSOLE_SEND_OUTCOMES.record_no_reply(
+                    getattr(effective_resolution, "provider", None),
+                    getattr(effective_resolution, "model", None),
+                )
+            except Exception:  # noqa: BLE001 - bookkeeping never masks the stall
+                bridge.logger.debug("console_send_outcome_record_failed")
         # A stall is terminal for the turn (StreamStallError is non-transient,
         # so the run loop does not retry it). The threshold branch just marks
         # a provider that keeps stalling across turns in this session (AC#4).

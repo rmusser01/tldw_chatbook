@@ -318,7 +318,8 @@ def build_console_setup_card_state(
     if has_messages or first_send_completed:
         return ConsoleSetupCardState(mode="quiet", body_copy=CONSOLE_QUIET_EMPTY_COPY)
 
-    # TASK-34100.2 review round 2 (R2-2): a past send's 401 or 404 never
+    # TASK-34100.2 review round 2 (R2-2): a past send's 401 or 404 (or, since
+    # TASK-34100.5 AC#5, a first reply that never started) never
     # refuses the next send (``console_send_gate_setup_copy``), so it must never cover
     # the composer either. The one line says why the last send failed; the
     # header and the empty chat's recovery action name the fix. Pass 2: a

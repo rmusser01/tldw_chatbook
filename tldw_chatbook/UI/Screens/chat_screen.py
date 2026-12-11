@@ -13828,9 +13828,9 @@ class ChatScreen(BaseAppScreen):
             if settings_readiness is None
             else settings_readiness
         )
-        if (
+        if (  # TASK-34100.5 re-review: 'no reply' (send_again) is no setup gap
             readiness.operability == "ready_to_send"
-            or readiness.recovery_action == "wait_for_active_run"
+            or readiness.recovery_action in {"wait_for_active_run", "send_again"}
         ):
             return ""
         return build_console_readiness_presentation(readiness).detail
@@ -19909,7 +19909,7 @@ class ChatScreen(BaseAppScreen):
             from ..Console_Modules.connection_probe import retry_console_connection
 
             return await retry_console_connection(self)
-        if target in {"console", "hidden"} and getattr(self, "is_mounted", False):
+        if target in {"console", "hidden", "none"} and getattr(self, "is_mounted", False):
             from ..Console_Modules.model_switcher import open_card_recovery_switcher
 
             if open_card_recovery_switcher(self):  # The card's Choose provider/model.
