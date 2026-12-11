@@ -472,6 +472,10 @@ class SetupStepViewport(Container):
     _fitted: tuple[int, int | None, int | None] | None = None
     #: The panel's pinned top margin (rows); None while the stylesheet's holds.
     _top: int | None = None
+    #: Provider's panel ceiling (rows) while Provider shows; None otherwise.
+    _ceiling: int | None = None
+    #: The frame rows last measured around the step (the usual 14 until then).
+    _frame_rows = 14
 
     def on_mount(self) -> None:
         container = self.parent
@@ -507,14 +511,23 @@ class SetupStepViewport(Container):
         return screen.size.height - bottom
 
     def _place_panel(self, step: Widget | None) -> None:
-        """Pin the panel's top for ``step`` from the terminal's height alone."""
+        """Pin the panel's top for ``step`` from the terminal's height alone.
+
+        On Provider it also hands the step its whole ceiling at once -- every
+        row from the pinned top down to the hints row, less the frame (re-
+        review item 1). Waiting for :meth:`_fit` let a pick's key-field reveal
+        scroll the step inside the 50-row budget first (Arcee asked for 5
+        rows and got 2), and that scroll moved the list between the two
+        clicks of a double-click and stayed after the panel grew.
+        """
         container = self.parent
         if not isinstance(container, Widget) or not self.screen.has_class(
             TALL_TIER_CLASS
         ):
             return
         available = self._available_rows()
-        if _shown_provider_list(step) is not None:
+        provider = _shown_provider_list(step) is not None
+        if provider:
             top = 0  # Provider's panel may grow to the full height (ruling A)
         else:
             top = max(0, (available - TALL_PANEL_CAP_ROWS) // 2)
@@ -522,6 +535,13 @@ class SetupStepViewport(Container):
             self._top = top
             # ds-runtime: the panel's top row follows the terminal's measured height.
             container.styles.margin = (top, 0, 0, 0)
+        ceiling = available - top if provider else None
+        if ceiling != self._ceiling:
+            self._ceiling = ceiling
+            # ds-runtime: Provider's ceiling follows the terminal's measured height.
+            container.styles.max_height = ceiling
+        if provider and step is not None and ceiling is not None:
+            step.styles.max_height = max(1, ceiling - self._frame_rows)
 
     def on_resize(self, event: Resize) -> None:
         del event
@@ -598,6 +618,7 @@ class SetupStepViewport(Container):
             return
         self._fitted = None
         self._top = None
+        self._ceiling = None
         container = self.parent
         if isinstance(container, Widget):
             container.styles.max_height = None
@@ -628,6 +649,7 @@ class SetupStepViewport(Container):
             - self.outer_size.height
         )
         budget = max(1, min(TALL_PANEL_CAP_ROWS, available) - frame)
+        self._frame_rows = frame
         shown = next((child for child in self.children if child.display), None)
         self._place_panel(shown)
         choices = _shown_provider_list(shown)
@@ -639,17 +661,16 @@ class SetupStepViewport(Container):
             padding = shown.gutter.height + shown.scrollbar_size_horizontal
             other = shown.virtual_size.height - choices.outer_size.height
             rows = max(dev_rows, budget - padding - other)
-            own = min(available - frame, max(budget, padding + other + rows))
+            # The whole ceiling, as _place_panel set it before any pick: the
+            # panel still hugs the content, so it passes the cap only by what
+            # dev's list and the picked section need.
+            own = max(budget, available - (self._top or 0) - frame)
         fitted = (budget, own, rows)
         if fitted == self._fitted:
             return
         self._fitted = fitted
         for step in self.children:
             step.styles.max_height = own if step is shown and own else budget
-        # Past the cap only on Provider, and only for dev's list height.
-        container.styles.max_height = (
-            frame + own if own is not None and own > budget else None
-        )
         if choices is not None:
             choices.styles.max_height = rows
 

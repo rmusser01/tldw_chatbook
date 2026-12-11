@@ -1032,17 +1032,45 @@ def _option_row_y(choices: OptionList, option_id: str) -> int:
     return choices.content_region.y + choices._index_to_line[index] - int(choices.scroll_y)
 
 
+#: The first fourteen rows of the provider list: the Popular four, then the
+#: Cloud group's first ten -- keyed providers with an Authentication box,
+#: and Azure, Qianfan and BytePlus with fields of their own.
+DOUBLE_CLICK_PROVIDERS = (
+    "openai",
+    "anthropic",
+    "ollama",
+    "llama_cpp",
+    "arcee",
+    "azure",
+    "qianfan",
+    "baseten",
+    "byteplus",
+    "cerebras",
+    "cloudflare",
+    "cohere",
+    "commandcode",
+    "databricks",
+)
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("provider", ("llama_cpp", "ollama"))
+@pytest.mark.parametrize("provider", DOUBLE_CLICK_PROVIDERS)
 @pytest.mark.parametrize("size", ((200, 60), (260, 70)), ids=("200x60", "260x70"))
 async def test_tall_tier_double_click_picks_the_provider_clicked(size, provider):
-    """Code review item 1: nothing moves within a step under the pointer.
+    """Code review item 1 and re-review item 1: nothing moves under the pointer.
 
     Ruling B as first built left an auto-height panel in a centred screen,
     so a pick that grew the step re-centred the whole panel between the two
     clicks of a double-click: at 200x60 a double-click on llama.cpp picked
     Baidu Qianfan and one on Ollama picked Azure OpenAI (dev stayed put).
-    The panel's top is pinned now and the step grows only downward.
+    The pinned top fixed that, but a keyed provider still misfired: its key
+    field's reveal scrolled the step while Provider still had the 50-row
+    cap's step budget, and the scroll stayed after the panel grew (9 of 14
+    at 200x60, BytePlus at 260x70). Provider now has its full ceiling from
+    the start. The clicks are 0.15 s apart, as a person's are. At 200x55
+    and 200x50 a keyed provider's double-click misfires on dev too, and
+    still does here (9 of these 14 at each): the picked section's key field
+    starts below the fold there, so revealing it has to scroll the step.
     """
     async with _opened(
         wizard_state.TRACK_QUICK, size, wizard_state.STEP_PROVIDER
@@ -1053,7 +1081,7 @@ async def test_tall_tier_double_click_picks_the_provider_clicked(size, provider)
         y = _option_row_y(choices, f"provider-{provider}")
         list_y = choices.region.y
         await pilot.click(offset=(x, y))
-        await pilot.pause(0.05)
+        await pilot.pause(0.15)
         await pilot.click(offset=(x, y))
         await _settle(pilot, rounds=10)
         where = f"{size[0]}x{size[1]} double-click on {provider}"
