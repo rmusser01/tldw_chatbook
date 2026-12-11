@@ -216,7 +216,18 @@ MAX_PASS_ADDED_MODULES = 559
 #: transcript before it disables itself, and both edges of the opening phase
 #: re-project the footer. No new pre-imported module. A LOC-only re-pin at the
 #: measurement; ADR-097 ledger.
-MAX_PASS_ADDED_LOC = 427_891
+#: 427,891 -> 427,919 (2026-12-11, TASK-33910.56, the Roleplay B3 delete and
+#: read-only toast follow-up, stacked on the Resume chat and footer
+#: follow-ups): 2026-12-11, owner: expand limits, never contort code; owner
+#: decision 2026-11-05 "Re-pin per PR (Rec.)". Paired arms: base 5ca10ec8b7
+#: 559 modules / 427,891 LOC -> head 559 / 427,919, +28, in modules the
+#: Roleplay (`ccp`) route already pre-imports (62,066 -> 62,094):
+#: `roleplay_list_window_state` +36 (deleted_toast, the delete toast in the
+#: delete modal's nouns), `roleplay_frame_state` +2 (its re-export) and
+#: `personas_screen` -10 (the toasts come from deleted_toast; del, n and the
+#: marks bar's Delete... warn read-only before the unsaved guard). No new
+#: pre-imported module. A LOC-only re-pin at the measurement; ADR-097 ledger.
+MAX_PASS_ADDED_LOC = 427_919
 #: Historical B2b source pin only (TASK-33910.4): 425,347 -> 440,410;
 #: integration retains current dev 426,512 above. The old measurement at
 #: B2b's Task 5 (425,410) plus ADR-097's standard 15,000-line slack, modules
