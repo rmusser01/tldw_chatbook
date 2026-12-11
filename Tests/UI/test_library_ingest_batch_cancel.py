@@ -644,6 +644,86 @@ async def test_a_tick_between_the_old_canvas_going_and_the_new_one_mounting_star
         assert getattr(screen.focused, "id", None) == "library-ingest-path"
 
 
+def _queue_row_texts(screen) -> list[str]:
+    return [str(row.render()) for row in screen.query(".library-ingest-row")]
+
+
+async def test_a_change_that_lands_while_the_rebuilt_canvas_mounts_is_still_painted(
+    tmp_path, monkeypatch
+):
+    """Review round 4, N-1: a tick that lands while a rebuilt canvas is
+    mounting is skipped (no second rebuild), but its change must still be
+    painted once the canvas has landed -- in place, footer included. Here a
+    file's last transitions (writing, done) land while the rebuilt queue
+    panel composes; nothing follows them. RED on e6e2ac6e92: 2 s later the
+    queue still read "parsing · alpha.md". The footer is read as the set the
+    resync registers (at 100 columns the bar itself drops "r retry")."""
+    from tldw_chatbook.Widgets.Library.library_ingest_canvas import (
+        LibraryIngestCanvas,
+        LibraryIngestQueuePanel,
+    )
+
+    app, host, _toasts = await _seeded_screen(tmp_path, monkeypatch)
+    registry = app.library_ingest_jobs
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _wait_for_selector(screen, pilot, "#library-ingest-path")
+        screen._ingest_state.last_submission = LibraryIngestLastSubmission(
+            source="/data/inbox/alpha.md", title="Alpha"
+        )
+        screen.set_focus(None)
+        job_id = registry.submit(source_path="/data/inbox/alpha.md").job_id
+        registry.mark_parsing(job_id)
+        await _wait_for_condition(
+            pilot, lambda: any("parsing · alpha.md" in t for t in _queue_row_texts(screen)),
+            timeout=10.0, message=lambda: f"never painted parsing: {_queue_row_texts(screen)}",
+        )
+
+        def registered() -> tuple:
+            return tuple(screen._footer_shortcut_registration[1])
+
+        assert ("r", "retry") not in registered(), registered()
+        rebuilds: list[int] = []
+        rebuild = type(screen)._refresh_library_ingest_canvas_preserving_context
+
+        def counted_rebuild(self):
+            rebuilds.append(1)
+            return rebuild(self)
+
+        monkeypatch.setattr(
+            type(screen), "_refresh_library_ingest_canvas_preserving_context", counted_rebuild
+        )
+        old_panel = screen.query_one(LibraryIngestQueuePanel)
+        landed: list[bool] = []
+        compose_panel = LibraryIngestQueuePanel.compose
+
+        def finish_while_mounting(panel):
+            if not landed and panel is not old_panel:
+                # The rebuilt canvas is in the DOM, not yet mounted.
+                landed.append(not screen.query_one(LibraryIngestCanvas).is_mounted)
+                registry.mark_writing(job_id)
+                registry.mark_done(job_id, media_id=1)
+            yield from compose_panel(panel)
+
+        monkeypatch.setattr(LibraryIngestQueuePanel, "compose", finish_while_mounting)
+        screen._refresh_library_ingest_canvas_preserving_context()
+        await _wait_for_condition(
+            pilot, lambda: bool(landed), timeout=10.0, message="the rebuild never composed",
+        )
+        assert landed == [True], "the change must land before the rebuilt canvas mounts"
+        assert registry.get_job(job_id).state is IngestJobState.DONE
+        await pilot.pause(2.0)
+        texts = _queue_row_texts(screen)
+        assert any(t.startswith("✓ done · alpha.md") for t in texts), (
+            f"the rebuilt queue never painted the finished file: {texts}"
+        )
+        assert ("r", "retry") in registered(), (
+            f"the footer was never resynced: {registered()}"
+        )
+        assert rebuilds == [1], f"the skipped tick started another rebuild: {rebuilds}"
+
+
 async def test_at_100x30_tab_from_the_path_field_reaches_cancel_remaining_and_enter_cancels(
     tmp_path, monkeypatch
 ):
