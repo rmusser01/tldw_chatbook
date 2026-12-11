@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-11T06:55:40Z'
-updated_date: '2026-12-11T07:21:20Z'
+updated_date: '2026-12-11T19:39:20Z'
 labels:
   - workflows
 dependencies: []
@@ -45,4 +45,6 @@ and [plan](../../Docs/superpowers/plans/2026-12-10-workflow-server-exchange.md).
 
 <!-- SECTION:NOTES:BEGIN -->
 Added Fetch from server and Publish to server in Workflows. The exchange uses the active authenticated server client, runtime policy and expected-user header. Import reuses WorkflowAuthoring and preserves local drafts and immutable revisions. Publication rejects lossy fields and inline credentials, reviews server defaults, and requires HTTP 201 plus matching readback. A generic backend duplicate response remains uncertain on the client and is documented in the user guide. ADR-138 records the boundary. Verification: 39 exchange, mounted and runtime policy cases, 204 authoring/document cases, 36 policy/design-token/CSS checks (23 overlapping policy cases), and 5 pinned server endpoint cases. Review fixes were retested. Scoped lint and formatting passed with existing client lint/format and policy test format diagnostics attributed to the base.
+
+Follow-up on 2026-12-11: replayed the original patch unchanged on Chatbook dev 4d58c6e4b7. All 39 targeted exchange, mounted and runtime-policy checks passed. tldw_server TASK-16190 restores the existing duplicate response on PostgreSQL. Chatbook retains uncertain-outcome handling for older servers and generic failures.
 <!-- SECTION:NOTES:END -->

@@ -192,7 +192,8 @@ show the exact outgoing definition with its server defaults, and recheck
 the reviewed server context and policy before transmission. Server name/version
 collisions are conflicts. Check the server's expected-user header and require an
 HTTP 201 receipt. Verify creation with a detail read by the returned row ID.
-The server can return an unclassified error for a database backend duplicate.
+The server's duplicate response applies to SQLite and PostgreSQL after
+tldw_server TASK-16190. Older server builds can return an unclassified error.
 If creation or readback is uncertain, inspect the server library before
 attempting another publish. The client makes one create request per
 confirmation. The screen keeps the result visible by deferring navigation
