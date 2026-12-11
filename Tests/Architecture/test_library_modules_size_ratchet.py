@@ -344,7 +344,10 @@ _BUDGETS: dict[str, int] = {
     # a progress tick updates only the queue rows in place): a tick has its
     # own in-place paint; the r3 rebuild guard, the owed repaint and the
     # restore's wait are gone: 3452 -> 3426 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3426,
+    # 2026-12-11, TASK-34000.33 review round 5 M3 (same owner decision): the
+    # held-back rail re-read is paid by one method, also on leaving Import:
+    # 3426 -> 3436 (measured).
+    "tldw_chatbook/UI/Library_Modules/library_ingest_controller.py": 3436,
     # Re-pinned to the measured value 2026-09-19 by the core-review ratchet
     # re-baseline (TASK-32809.1), which SUPERSEDES the prior Library-wave
     # stance of holding this row at 371. That stance was correct FOR A

@@ -201,12 +201,17 @@ async def test_queue_transition_handles_removed_control_and_newer_focus(
         await _wait_for_selector(
             screen, pilot, f"#library-ingest-details-{active.job_id}"
         )
+        # TASK-34000.33 review round 5, M1: a removed control hands focus to
+        # the next control below where it was -- here the row's own first
+        # action now -- never back up to the path field.
         await _focus(
             screen,
             host,
             pilot,
-            "#library-ingest-title" if move_to_draft else "#library-ingest-path",
-            "Unsaved next import" if move_to_draft else "notes.txt",
+            "#library-ingest-title"
+            if move_to_draft
+            else f"#library-ingest-details-{active.job_id}",
+            "Unsaved next import" if move_to_draft else "Show details",
         )
         assert not screen.query(cancel)
         assert title.value == "Unsaved next import"
