@@ -422,6 +422,7 @@ async def test_sources_pane_filters_render_the_same_rows():
     app = _SourcesHarness()
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(SourcesPane)
+        # Each name cell carries the unchecked selection marker (3c1b55f3ca).
         pane.sources = [
             _source(1, name="AI News RSS", tags=["tech", "ai"]),
             _source(
@@ -440,35 +441,35 @@ async def test_sources_pane_filters_render_the_same_rows():
         pane.search_query = "ai"
         await pilot.pause()
         assert _table_column(pane.query_one("#sources-table", DataTable)) == [
-            "AI News RSS"
+            "[ ] AI News RSS"
         ]
 
         pane.search_query = ""
         pane.source_type_filter = "atom"
         await pilot.pause()
         assert _table_column(pane.query_one("#sources-table", DataTable)) == [
-            "Tech Atom Feed"
+            "[ ] Tech Atom Feed"
         ]
 
         pane.source_type_filter = "all"
         pane.status_filter = "error"
         await pilot.pause()
         assert _table_column(pane.query_one("#sources-table", DataTable)) == [
-            "Tech Atom Feed"
+            "[ ] Tech Atom Feed"
         ]
 
         pane.status_filter = "all"
         pane.active_filter = "inactive"
         await pilot.pause()
         assert _table_column(pane.query_one("#sources-table", DataTable)) == [
-            "Tech Atom Feed"
+            "[ ] Tech Atom Feed"
         ]
 
         pane.active_filter = "all"
         pane.tags_filter = "video"
         await pilot.pause()
         assert _table_column(pane.query_one("#sources-table", DataTable)) == [
-            "Playlist Watch"
+            "[ ] Playlist Watch"
         ]
 
 
