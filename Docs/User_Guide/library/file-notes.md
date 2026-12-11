@@ -26,9 +26,9 @@ then use the source strip at the top of the canvas: it reads
 **Library notes** | **Folder files**. Click **Folder files** — while the
 workspace loads you'll briefly see "Opening File Notes…". Focus lands in the
 **Files** search box. When the Files pane is closed, as it is on an
-80-column terminal, or no folder is linked yet, focus lands on the folder
-line's **Change…** / **Choose folder…** instead. A later return to Notes from
-the rail lands the same way. At wide sizes,
+80-column terminal, focus lands on the folder line's **Change…** instead;
+with no folder linked yet, it lands on the empty state's **Choose folder…**.
+A later return to Notes from the rail lands the same way. At wide sizes,
 Library navigation and the Folder files tree have separate slim collapse
 grips. Each pane remembers its own choice; collapsing the tree does not also
 collapse Library navigation or the Library notes list. On compact
@@ -37,7 +37,13 @@ its controls remain on-screen; **Escape** or **Library notes** returns to the
 Library notes view. Escape climbs one step at a time: from inside the file
 editor it first returns to the **Files** tree (the footer reads `esc files`),
 and the next press leaves Folder files for Library notes (`esc notes`). Either
-switch first saves any unsaved edits on the side you're leaving.
+switch first saves any unsaved edits on the side you're leaving. Back in
+Library notes, the list shows any change a Notes action finished while you
+were in Folder files, and focus returns to the note row you left. When that
+change needs the list to reload, it reloads from the top: the first 20 notes
+of the top level and of each open folder. A row you left further down, and
+the list's scroll position, are not restored then. An export that is still
+writing keeps showing "Export…" in Info until it finishes.
 
 The first editable file opened during a wide Notes work session closes Library
 navigation automatically once to make room. That temporary close does not
@@ -61,19 +67,22 @@ Using compact **‹ Files** does not reset it.
   instead.
 - **Library navigation** (left of the workspace) — the same Library rail as
   the rest of the screen, so you can leave for Media, Prompts or Skills
-  without going back through Notes first. The rail is there before a folder
-  is linked too — the file list and the editor are what wait for a folder,
-  not the rail — but its collapse grip arrives with the folder, so before
-  linking the rail is simply always open. Once linked, the grip collapses
-  it. On compact terminals (under about 120 columns) the rail is collapsed
-  whether or not a folder is linked, so the empty state takes the full
-  canvas width there.
-- **Folder link row** (top) — before setup the status reads "Choose a notes
-  folder." with buttons **Details** and **Choose folder…**, and the line
-  under it explains the mode: "Folder files edits Markdown files in a folder
-  on disk, in place. Nothing is copied into the Library." When a notes
-  folder is already configured, a **Use \<folder\>** button offers that
-  folder directly. Once linked, the status becomes "Linked · Local folder:
+  without going back through Notes first. Before a folder is linked, the rail
+  sits where it sits on every other Library route — on the canvas's first row
+  — with its collapse grip beside it, and opens down to about 80 columns
+  (120x36 included). Below about 80 columns it starts collapsed to its grip,
+  and at 60 columns there is no rail or grip: the empty state takes the whole
+  width. Once a folder is linked, the folder row appears above the body, so
+  the rail starts two rows lower; the file list and the editor then share the
+  width with it, so under about 120 columns it starts collapsed to its grip.
+- **Folder link row** (top) — before setup this row is hidden, and the work
+  area shows one centred empty state instead: "No folder linked", the sentence
+  "Folder files edits Markdown files in a folder on disk, in place. Nothing is
+  copied into the Library.", and **Choose folder…** (focused when you arrive).
+  When a notes folder is already configured, **Use \<folder\>** sits beside
+  it. If a folder change ends without linking one, its reason shows in the
+  empty state. While a folder change runs, the row reappears with its wait
+  controls. Once linked, the status becomes "Linked · Local folder:
   \<folder\>" (or "Checking · Local folder: …" / "Offline · Local folder: …"
   when the folder can't be verified, or "Warning · Local folder: …" when its
   recovery copy needs attention) and the button relabels to
@@ -352,8 +361,8 @@ titled "Trust repository for session changes?" appears:
 list as soon as the first status arrives, so the panel's own line is true
 from where it leaves you: **Up/Down** moves between rows, **Tab** steps into
 that row's actions, **Enter** runs the focused one. The actions render
-directly under the rows — **Stage** / **Unstage**, then bulk actions, then
-**Commit staged (N)** — rather than at the floor of the pane.
+directly under the rows — **Stage** / **Unstage** and **View diff**, then bulk
+actions, then **Commit staged (N)** — rather than at the floor of the pane.
 
 **Rows.** Each file edited this session gets a row whose second line states
 where it stands:
@@ -374,6 +383,20 @@ dropped: an ignored row reads "BLOCKED · fix ignore, then Refresh", a conflict
 row "BLOCKED · Conflict: use Git; Refresh", and a Git unavailable row
 "BLOCKED · Restore Git first; Refresh".
 
+**Seeing what changed.** **View diff** opens a read-only diff of the
+selected row: its staged changes, its unstaged changes, or both, each under
+its own heading. A file Git does not track yet is shown whole, as added
+lines; a file in a Git conflict shows Git's unmerged diff. A row in a nested
+repository, or one Chatbook cannot map safely, says "Diff unavailable —
+\<reason\>" where the button would be. Long diffs are shortened at the same
+limit as the sync comparison, and the heading says so. Control characters in
+a file or its name are shown as visible escapes such as `\x1b`, never sent to
+the terminal. Git runs with external diff tools, textconv, the pager and
+colour switched off, never rewrites the index, and receives the file's name
+as a literal path, so no name can change the command. Showing unstaged
+changes still runs the repository's clean filters, as **Refresh** does.
+Escape or **Close** returns to **View diff**.
+
 With no session edits the panel says "No current-session Git changes."
 
 **Staging and committing.** Use **Stage** / **Unstage** on a row, or
@@ -389,8 +412,10 @@ plus the hook and signing policy. **Recovery** explains when to edit, cancel,
 or use **Check again** without retrying an uncertain commit. **Technical
 details** is collapsed by default and holds filesystem-identity audit evidence;
 **Show included notes (N)** remains a separate disclosure for every file going
-in. Finish with **Confirm commit**, or step back with **Edit message** /
-**Cancel commit**.
+in. **Show staged diff**, beside it and collapsed by default, discloses the
+staged diff of exactly those notes, so you can read what will be recorded
+before **Confirm commit**. Finish with **Confirm commit**, or step back with
+**Edit message** / **Cancel commit**.
 
 The commit review states the exact scope — for example, "2 session notes will
 be committed; unrelated changes untouched", or "1 session note will be

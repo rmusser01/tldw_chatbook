@@ -72,6 +72,10 @@ from tldw_chatbook.Widgets.enhanced_file_picker import (
     EnhancedFileOpen,
     EnhancedFileSave,
 )
+from tldw_chatbook.Notes.file_notes_git_diff import SessionGitDiff
+from tldw_chatbook.Widgets.Library.library_file_notes_git_diff_dialog import (
+    SessionGitDiffDialog,
+)
 from tldw_chatbook.Widgets.Library.library_file_notes_git_panel import (
     PushDestinationAuthorizationDialog,
     PushEndpointDetailsDialog,
@@ -278,6 +282,14 @@ def _contract_conflict_compare_dialog() -> FileNotesConflictCompareDialog:
         ConflictSide.from_text("Disk", "disk"),
     )
     return FileNotesConflictCompareDialog("note.md", comparison)
+
+
+def _contract_session_git_diff_dialog() -> SessionGitDiffDialog:
+    # TASK-34000.30 N-36: one row's read-only diff.
+    return SessionGitDiffDialog(
+        "note.md",
+        (SessionGitDiff(False, "ready", text="-old\n+new\n"),),
+    )
 
 
 def _contract_notes_recovery_dialog() -> NotesRecoveryDialog:
@@ -526,6 +538,18 @@ LIBRARY_MODAL_CONTRACTS = (
         _contract_conflict_compare_dialog,
         "#file-notes-conflict-dialog",
         "#file-notes-conflict-close",
+        _assert_none,
+        type(None),
+        None,
+        None,
+        _FOCUS_POSTCONDITION,
+        None,
+    ),
+    LibraryModalContract(
+        SessionGitDiffDialog,
+        _contract_session_git_diff_dialog,
+        "#file-notes-git-diff-dialog",
+        "#file-notes-git-diff-close",
         _assert_none,
         type(None),
         None,
@@ -939,6 +963,12 @@ LIBRARY_MODAL_LAUNCH_EDGES = (
         FileNotesConflictCompareDialog,
     ),
     _edge(
+        _FILE_NOTES_WORKSPACE_FILE,
+        "LibraryFileNotesWorkspace",
+        "_show_session_git_diff",
+        SessionGitDiffDialog,
+    ),
+    _edge(
         _FILE_NOTES_GIT_FILE,
         "PushDestinationAuthorizationDialog",
         "_details_pressed",
@@ -1111,6 +1141,14 @@ FILE_NOTES_MODAL_CONTRACTS = (
         _contract_conflict_compare_dialog,
         "#file-notes-conflict-dialog",
         "#file-notes-conflict-close",
+        None,
+    ),
+    _FileNotesModalContract(
+        "session-git-diff",
+        SessionGitDiffDialog,
+        _contract_session_git_diff_dialog,
+        "#file-notes-git-diff-dialog",
+        "#file-notes-git-diff-close",
         None,
     ),
     _FileNotesModalContract(
@@ -1756,8 +1794,9 @@ def test_library_modal_contract_table_covers_every_discovered_concrete_type() ->
     edge_types = {edge.concrete_type for edge in LIBRARY_MODAL_LAUNCH_EDGES}
 
     # 24 -> 25 (TASK-34000.29 N-14, 2026-10-26; rebased 2026-11-06 onto
-    # TASK-38985's 24): LibraryNoteKeywordDialog.
-    assert len(contract_types) == len(set(contract_types)) == 25
+    # TASK-38985's 24): LibraryNoteKeywordDialog. 25 -> 26 (TASK-34000.30
+    # N-36, 2026-12-03): SessionGitDiffDialog.
+    assert len(contract_types) == len(set(contract_types)) == 26
     assert edge_types == set(contract_types)
     assert set(ENHANCED_PICKER_COMPATIBILITY_TYPES).isdisjoint(contract_types)
     assert {SessionGitTrustDialog}.issubset(contract_types)
@@ -1818,8 +1857,8 @@ def test_library_modal_inventory_matches_declared_edges_bidirectionally() -> Non
     # 38 -> 40 (TASK-34000.29 N-14, 2026-10-26; rebased 2026-11-06 onto
     # TASK-38985's 38): bulk Move and bulk keyword. 40 -> 41 (2026-11-06):
     # Delete forever's confirm (TASK-34000.29 part 8b), which the walk now
-    # reaches.
-    assert len(discovered) == len(declared) == 41
+    # reaches. 41 -> 42 (TASK-34000.30 N-36, 2026-12-03): View diff.
+    assert len(discovered) == len(declared) == 42
 
 
 @pytest.mark.parametrize(

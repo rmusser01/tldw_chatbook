@@ -557,6 +557,15 @@ class ImportExecutionReceipt:
                 ),
             )
 
+    @property
+    def first_note_id(self) -> str:
+        """The first note this execution wrote, in import order, or "".
+
+        TASK-34000.30 (N-27): what "View N imported notes" reveals. The ids
+        stay private in repr and in the diagnostic; only this one is read.
+        """
+        return self._note_ids[0] if self._note_ids else ""
+
     def to_diagnostic(self) -> ImportExecutionDiagnostic:
         """Return a count-only projection safe for logs and serialization."""
         return ImportExecutionDiagnostic(

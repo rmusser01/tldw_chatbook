@@ -11,7 +11,7 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 from threading import Event, Lock, RLock
 from time import monotonic
-from typing import Any, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 from uuid import uuid4
 
 from loguru import logger
@@ -22,7 +22,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
-from textual.events import Resize
+from textual.events import Hide, Resize
 from textual.screen import ModalScreen
 from textual.timer import Timer
 from textual.widget import Widget
@@ -117,7 +117,8 @@ from tldw_chatbook.Utils.adaptive_reader_state import (
     resolve_adaptive_reader_layout,
 )
 from tldw_chatbook.Utils.Utils import elide_path_middle
-from tldw_chatbook.Utils.input_validation import validate_text_input
+from tldw_chatbook.Utils.input_validation import escape_markup, validate_text_input
+from tldw_chatbook.Utils.library_rail_width import LIBRARY_EMERGENCY_WIDTH
 from tldw_chatbook.Utils.path_validation import (
     validate_existing_absolute_directory,
 )
@@ -151,8 +152,18 @@ from tldw_chatbook.Widgets.Library.library_file_notes_events import (
     FileNotesSaveStateChanged,
 )
 
+if TYPE_CHECKING:
+    # TASK-34000.30 (N-36): imported where used, never at boot (ADR-097).
+    from tldw_chatbook.Notes.file_notes_git_diff import SessionGitDiff
+
 FileNotesPathTask = Literal["none", "new", "move", "save_copy"]
 FileNotesWorkMode = Literal["edit", "manage"]
+
+#: TASK-34000.30 (N-36): Review commit's staged diff could not be read.
+_REVIEW_DIFF_UNAVAILABLE = (
+    "The staged diff isn't available right now. "
+    "Cancel commit, Refresh, then review again."
+)
 
 
 def resolve_file_note_status_channels(
@@ -412,6 +423,15 @@ class _FolderRowStatus(Static):
         if not self.has_class("-empty-root"):
             self._refit()
 
+    def on_hide(self, event: Hide) -> None:
+        """Forget the width: the row is hidden before a folder is linked.
+
+        TASK-34000.30 (N-37): a fit deferred while the row was hidden saw no
+        width and did nothing, and the row shows again at the width it had,
+        which ``on_resize`` would otherwise skip as already fitted.
+        """
+        self._seen_width = -1
+
 
 class FileNotesEditorTextArea(TextArea):
     """The Folder files editor, with document-end and document-start keys.
@@ -627,6 +647,14 @@ class _SessionGitService(Protocol):
         binding: SessionBinding,
         group_ids: Collection[int],
     ) -> asyncio.Task[GitActionResult]: ...
+
+    def start_diff(
+        self,
+        binding: SessionBinding,
+        group_ids: Collection[int],
+        *,
+        staged: bool,
+    ) -> asyncio.Task[SessionGitDiff]: ...
 
     def start_commit_review(
         self,
@@ -1207,10 +1235,49 @@ class LibraryFileNotesWorkspace(Vertical):
     }
 
     /* task-32173: before a folder is linked the body holds the Library
-       rail and nothing else, so it must not claim eight rows back from
-       the empty state's own copy on a short terminal. */
+       rail and the centred empty state (TASK-34000.30, N-37), so it must not
+       claim eight rows back from the folder row a folder change shows on a
+       short terminal. */
     #file-notes-body.-no-root {
         min-height: 0;
+    }
+
+    /* TASK-34000.30 (N-37): the one unlinked empty state, centred in the
+       work column (the whole width where the rail is closed). */
+    #file-notes-unlinked-empty {
+        height: 1fr;
+        width: 100%;
+        align: center middle;
+    }
+
+    #file-notes-unlinked-empty > Static {
+        width: 100%;
+        height: auto;
+        text-align: center;
+    }
+
+    #file-notes-unlinked-title {
+        text-style: bold;
+        margin-bottom: 1;
+    }
+
+    #file-notes-unlinked-reason {
+        color: $warning;
+        margin-top: 1;
+    }
+
+    #file-notes-unlinked-actions {
+        width: 100%;
+        height: auto;
+        align: center middle;
+        margin-top: 1;
+    }
+
+    #file-notes-empty-choose,
+    #file-notes-empty-use-sync-folder {
+        width: auto;
+        min-width: 0;
+        margin: 0 1;
     }
 
     #library-file-notes-reader-shell,
@@ -1628,6 +1695,9 @@ class LibraryFileNotesWorkspace(Vertical):
         self._git_status_task_binding: SessionBinding | None = None
         self._git_status_failure = ""
         self._git_action_running = ""
+        #: Counts admitted Stage/Unstage actions: a View diff read that a
+        #: later action could have raced is dropped (TASK-34000.30 N-36, M2).
+        self._git_index_serial = 0
         self._active = False
         self._refresh_lock = asyncio.Lock()
         self._save_lock = asyncio.Lock()
@@ -1656,6 +1726,10 @@ class LibraryFileNotesWorkspace(Vertical):
         self._root_change_extension: float | None = None
         self._root_change_extension_used = False
         self._root_action_reason = ""
+        # TASK-34000.30 (N-37) review I-1: a folder change started before a
+        # link disabled the focused empty-state Choose folder…, so focus fell
+        # to nothing; the change's way out, then that button, take it back.
+        self._unlinked_focus_owed = False
 
         self._entries: dict[str, FileNoteEntry] = {}
         # TASK-34938: pre-folded entry paths for the replica-less search
@@ -2048,7 +2122,40 @@ class LibraryFileNotesWorkspace(Vertical):
             path_task,
             id="file-notes-editor-pane",
         )
-        return Vertical(editor_pane, id="file-notes-work")
+        # TASK-34000.30 (N-37, owner approval 2026-12-03, scope A): before a
+        # folder is linked the work column holds one centred empty state in
+        # place of the editor, beside the Library rail.
+        editor_pane.display = self._root is not None
+        self._unlinked_choose = Button(
+            "Choose folder…",
+            id="file-notes-empty-choose",
+            classes="console-action-primary",
+            compact=True,
+        )
+        use_configured = Button(
+            "Use folder", id="file-notes-empty-use-sync-folder", compact=True
+        )
+        use_configured.display = False
+        reason = Static("", id="file-notes-unlinked-reason", markup=False)
+        reason.display = False
+        unlinked = Vertical(
+            Static("No folder linked", id="file-notes-unlinked-title", markup=False),
+            Static(
+                FOLDER_FILES_EMPTY_COPY,
+                id="file-notes-unlinked-copy",
+                classes="destination-purpose",
+                markup=False,
+            ),
+            reason,
+            Horizontal(
+                self._unlinked_choose,
+                use_configured,
+                id="file-notes-unlinked-actions",
+            ),
+            id="file-notes-unlinked-empty",
+        )
+        unlinked.display = self._root is None
+        return Vertical(editor_pane, unlinked, id="file-notes-work")
 
     def configure_reader_shell(
         self,
@@ -2120,6 +2227,74 @@ class LibraryFileNotesWorkspace(Vertical):
             # paint the file panes back into the empty state.
             self._sync_body_panes()
         self._schedule_editor_action_layout()
+
+    def _request_layout_for_link_change(self) -> None:
+        """Ask the screen to re-resolve the shared shell when the link changes.
+
+        TASK-34000.30 (N-37, ruling R3): the unlinked layout budgets no file
+        list, so once a folder is linked -- picked, or adopted from config
+        at activation -- nothing else re-resolves it and the list would stay
+        shut. The controller drops the unlinked layout as hysteresis
+        (``_library_file_notes_layout_previous``).
+        """
+        if self._reader_shell_external:
+            self.post_message(AdaptiveReaderShellResized())
+
+    def _land_unlinked_focus(self) -> None:
+        """Keep a keyboard user's focus on a control they can see pre-link.
+
+        TASK-34000.30 (N-37) review I-1: before a folder is linked the rows
+        above the body hide once a folder change ends, and hiding the focused
+        Cancel or Choose another let Textual reset focus onto a sibling whose
+        own display was on -- inside the hidden row. And the change disables
+        the focused empty-state Choose folder…, which dropped focus to
+        nothing for the whole wait. Focus in the hidden rows moves to the
+        empty state's Choose folder…; focus the change dropped goes to its
+        way out while it waits, then back to Choose folder…. A control the
+        user moved to elsewhere is never taken. Marked as the app's move,
+        so Library records no user focus intent.
+        """
+        if not self._active or not self.is_mounted or self._root is not None:
+            return
+        screen = self.screen
+        focused = screen.focused
+        in_rows = focused is not None and any(
+            row is focused or row in focused.ancestors
+            for row in self.query("#file-notes-authority, #file-notes-root-row")
+        )
+        if self._structural_wait is None:
+            if not (in_rows or (focused is None and self._unlinked_focus_owed)):
+                return
+            candidates: tuple[Widget, ...] = (self._unlinked_choose,)
+        else:
+            if focused is not None or not self._unlinked_focus_owed:
+                return
+            candidates = tuple(
+                self.query(
+                    "#library-structural-wait-cancel, "
+                    "#file-notes-root-keep-waiting, "
+                    "#file-notes-root-choose-another"
+                )
+            )
+        target = next(
+            (
+                candidate
+                for candidate in candidates
+                if candidate.focusable
+                and all(
+                    node.display
+                    for node in candidate.ancestors_with_self
+                    if isinstance(node, Widget)
+                )
+            ),
+            None,
+        )
+        if target is None:
+            return
+        self._unlinked_focus_owed = False
+        if hasattr(screen, "_library_notes_programmatic_focus_target"):
+            screen._library_notes_programmatic_focus_target = target
+        screen.set_focus(target, scroll_visible=False)
 
     def _navigator_hides_work(self, layout: AdaptiveReaderEffectiveLayout) -> bool:
         """Whether the narrow navigator's work pane would be a sliver."""
@@ -2650,17 +2825,8 @@ class LibraryFileNotesWorkspace(Vertical):
                 optional = Button(label, id=button_id, compact=True)
                 optional.display = False
                 yield optional
-        # task-32136: what this mode of Notes IS, on its own wrapping line
-        # -- the folder row is a single nowrap line that leaves the status
-        # 46 cells at 120 columns, far too narrow to carry a sentence.
-        purpose = Static(
-            FOLDER_FILES_EMPTY_COPY,
-            id="file-notes-empty-purpose",
-            classes="destination-purpose",
-            markup=False,
-        )
-        purpose.display = self._root is None
-        yield purpose
+        # task-32136's purpose line moved into the unlinked empty state
+        # (``#file-notes-unlinked-copy``, TASK-34000.30 N-37).
         with Horizontal(id="file-notes-body"):
             yield self._ensure_standalone_reader_shell()
 
@@ -3004,6 +3170,8 @@ class LibraryFileNotesWorkspace(Vertical):
         )
         previous_service = self._service
         was_initialized = self._initialized
+        # Read before the worker: ``_build_runtime`` adopts the root itself.
+        was_linked = self._root is not None
         root, replica, service, warning = await asyncio.to_thread(
             self._build_runtime,
             generation,
@@ -3018,6 +3186,10 @@ class LibraryFileNotesWorkspace(Vertical):
         self._runtime_warning = warning
         self._update_root_surface()
         self._update_controls()
+        if (root is not None) != was_linked:
+            # The configured folder is adopted here, after the screen's first
+            # resolve already ran unlinked -- a link like any other.
+            self._request_layout_for_link_change()
         if service is None:
             self._initialized = True
             self._update_root_surface()
@@ -3246,6 +3418,8 @@ class LibraryFileNotesWorkspace(Vertical):
                 reservation.commit(publish)
             if previous_root != self._root:
                 self.post_message(FileNotesRootChanged(root).set_sender(self))
+                if previous_root is None:
+                    self._request_layout_for_link_change()
             if cancellation is not None:
                 raise cancellation
             return True
@@ -3419,7 +3593,11 @@ class LibraryFileNotesWorkspace(Vertical):
             button = self.query_one(selector, Button)
         except NoMatches:
             return
-        if label is not None and str(button.label) != label:
+        # Compared as painted: an escaped label (``Use \[b]vault``) never
+        # equals its own rendering, and would relabel on every call.
+        if label is not None and str(button.label) != str(
+            button.validate_label(label)
+        ):
             button.label = label
             # A label write repaints without re-layout (lessons-textual,
             # TASK-34000.22): "Change…" kept "Choose folder…"'s 18 cells.
@@ -3485,10 +3663,11 @@ class LibraryFileNotesWorkspace(Vertical):
         adaptive layout never resolved at all and the rail could not open
         even at 235 columns.
 
-        Compact terminals are unchanged because the resolver already closes
-        the rail below the Library's compact breakpoint: at 60 and at 100
-        columns it reports ``library_open=False``, so the unlinked body
-        holds nothing to paint.
+        TASK-34000.30 (N-37, owner approval 2026-12-03, scope A): before a
+        folder is linked the work column shows the one centred empty state
+        in place of the editor, and the rail's grip shows wherever a rail
+        can be seated, so the rail collapses and reopens as on every other
+        Library route. Below that width the empty state takes the canvas.
         """
         linked = self._root is not None
         shell = self._reader_shell
@@ -3496,16 +3675,28 @@ class LibraryFileNotesWorkspace(Vertical):
             # ``library`` is deliberately absent: the resolver owns it.
             shell.items.display = linked and shell.effective_layout.items_open
             shell.items_grip.display = linked
-            shell.library_grip.display = linked
-            hides_work = self._navigator_hides_work(shell.effective_layout)
-            shell.work.display = linked and not hides_work
+            # TASK-34000.30 (N-37): the rail's grip belongs to every width
+            # that can seat a rail; below that the block takes the width.
+            shell.library_grip.display = (
+                linked or self.size.width >= LIBRARY_EMERGENCY_WIDTH
+            )
+            hides_work = linked and self._navigator_hides_work(shell.effective_layout)
+            shell.work.display = not hides_work
             self._navigator_manage.display = linked and hides_work
+        for selector, shown in (
+            ("#file-notes-editor-pane", linked),
+            ("#file-notes-unlinked-empty", not linked),
+        ):
+            try:
+                self.query_one(selector).display = shown
+            except NoMatches:
+                pass
         try:
             body = self.query_one("#file-notes-body")
         except NoMatches:
             return
-        # An empty body must not claim its ``min-height`` back from the
-        # empty state's own copy on a short terminal.
+        # An unlinked body must not claim its ``min-height`` back from the
+        # folder row a folder change shows on a short terminal.
         body.set_class(not linked, "-no-root")
 
     def _update_root_surface(self, *, offline: bool | None = None) -> None:
@@ -3525,6 +3716,46 @@ class LibraryFileNotesWorkspace(Vertical):
         choose.disabled = (
             self._root_transitioning or self._path_transitioning or mutation_active
         )
+        # TASK-34000.30 (N-37): pre-link, the empty state's Choose folder…
+        # follows the row's own gate, and the rows above the body are hidden
+        # -- except during a folder change, whose wait controls live there.
+        focused = self.screen.focused
+        if (
+            self._root is None
+            and (choose.disabled or self._structural_wait is not None)
+            and focused is not None
+            and any(
+                empty in focused.ancestors_with_self
+                for empty in self.query("#file-notes-unlinked-empty")
+            )
+        ):
+            # Review I-1 / N-1: a change started from the empty state takes
+            # both its buttons away (Choose folder… disabled, Use <folder>
+            # hidden), so whichever held focus drops it to nothing.
+            self._unlinked_focus_owed = True
+        self._unlinked_choose.disabled = choose.disabled
+        unlinked = self._root is None and self._structural_wait is None
+        if unlinked:
+            # Review I-1: off the rows BEFORE they hide. Hiding a focused
+            # control let Textual pick a sibling whose own display was on,
+            # inside the hidden row.
+            self._land_unlinked_focus()
+        elif self._root is not None:
+            self._unlinked_focus_owed = False
+        for selector in ("#file-notes-authority", "#file-notes-root-row"):
+            try:
+                self.query_one(selector).display = not unlinked
+            except NoMatches:
+                pass
+        # Review Focus 5: so the reason a folder change ended shows in the
+        # empty state, until the next attempt clears it (as on the row).
+        try:
+            unlinked_reason = self.query_one("#file-notes-unlinked-reason", Static)
+        except NoMatches:
+            pass
+        else:
+            self._update_static_content(unlinked_reason, self._root_action_reason)
+            unlinked_reason.display = bool(self._root_action_reason)
         wait = self._structural_wait
         try:
             structural_cancel = self.query_one(
@@ -3548,10 +3779,22 @@ class LibraryFileNotesWorkspace(Vertical):
         )
         self._show_root_row_button("#file-notes-root-choose-another", slow)
         sync_folder = None if self._root is not None else self._configured_sync_folder()
+        # TASK-34000.30 (N-37, ruling R3): a Button label parses Rich markup,
+        # and the folder name is the user's (CLAUDE.md, TASK-1513).
+        use_label = (
+            None
+            if sync_folder is None
+            else f"Use {escape_markup(_folder_label(sync_folder))}"
+        )
+        # The row's own Use never shows now: the row is hidden whenever a
+        # folder could be offered, and the empty state's Use is the offer.
+        # Review I-1: no control in a hidden row keeps its own display on,
+        # or Textual's focus reset can land on it.
+        self._show_root_row_button("#file-notes-use-sync-folder", False)
         self._show_root_row_button(
-            "#file-notes-use-sync-folder",
+            "#file-notes-empty-use-sync-folder",
             wait is None and sync_folder is not None,
-            label=None if sync_folder is None else f"Use {_folder_label(sync_folder)}",
+            label=use_label,
         )
         self._show_root_row_button(
             "#file-notes-recovery-review",
@@ -3559,12 +3802,6 @@ class LibraryFileNotesWorkspace(Vertical):
             and self._root is not None
             and ACTIVATION_WARNING in self._runtime_warning,
         )
-        try:
-            self.query_one("#file-notes-empty-purpose", Static).display = (
-                self._root is None
-            )
-        except NoMatches:
-            pass
         self._root_status_parts = None
         if wait is not None:
             # task-32055: the wait owns this slot while it runs -- the line
@@ -3596,6 +3833,8 @@ class LibraryFileNotesWorkspace(Vertical):
             choose.display = False
             self._render_status_channels()
             self.call_after_refresh(self._fit_root_status)
+            # Review I-1: the way out takes the focus the change dropped.
+            self._land_unlinked_focus()
             return
         if self._root is None:
             reason = self._root_action_reason
@@ -3611,12 +3850,15 @@ class LibraryFileNotesWorkspace(Vertical):
             status.set_class(False, "-warning")
             status.set_class(False, "-offline")
             details.display = False
+            # Hidden with its row (review I-1: never a focus-reset landing);
+            # the empty state's Choose folder… is the control here.
             self._show_root_row_button(
-                "#file-notes-choose-root", True, label="Choose folder…"
+                "#file-notes-choose-root", False, label="Choose folder…"
             )
             self._render_status_channels()
             if reason:
                 self.call_after_refresh(self._fit_root_status)
+            self.call_after_refresh(self._land_unlinked_focus)
             return
         status.set_class(False, "-empty-root")
         is_offline = self._root_offline if offline is None else offline
@@ -5449,6 +5691,9 @@ class LibraryFileNotesWorkspace(Vertical):
             and self._commit_review_projection is not None
         ):
             self._git_panel_widget.render_commit_review(self._commit_review_projection)
+            # TASK-34000.30 (N-36, ruling R4): the re-render resets the staged
+            # diff to "Loading…"; load it again for this review.
+            self._start_commit_review_diff(binding, self._commit_review_projection)
             return True
         if (
             self._commit_view_phase == "result"
@@ -7571,6 +7816,7 @@ class LibraryFileNotesWorkspace(Vertical):
                 self._poll_timer.resume()
 
     @on(Button.Pressed, "#file-notes-choose-root")
+    @on(Button.Pressed, "#file-notes-empty-choose")
     async def _choose_root(self, event: Button.Pressed) -> None:
         event.stop()
         await self._open_root_picker()
@@ -7607,6 +7853,7 @@ class LibraryFileNotesWorkspace(Vertical):
         )
 
     @on(Button.Pressed, "#file-notes-use-sync-folder")
+    @on(Button.Pressed, "#file-notes-empty-use-sync-folder")
     def _use_configured_sync_folder(self, event: Button.Pressed) -> None:
         """Link the folder ``[notes] sync_directory`` already names."""
         event.stop()
@@ -8447,6 +8694,7 @@ class LibraryFileNotesWorkspace(Vertical):
             self._commit_review_projection = projection
             self._commit_view_phase = "review"
             self._git_panel_widget.render_commit_review(projection)
+            self._start_commit_review_diff(key.binding, projection)
             self._set_action_status("Commit review ready.")
             return
         self._commit_review_handle = None
@@ -8825,6 +9073,186 @@ class LibraryFileNotesWorkspace(Vertical):
         event.stop()
         await self._start_git_action("unstage", event.group_ids, bulk=event.bulk)
 
+    @on(LibraryFileNotesGitPanel.DiffRequested)
+    def _session_git_view_diff(
+        self,
+        event: LibraryFileNotesGitPanel.DiffRequested,
+    ) -> None:
+        """Load the selected row's read-only diff (TASK-34000.30 N-36).
+
+        One exclusive worker: another View diff supersedes it, and Textual
+        cancels it when the workspace unmounts. Git and the escaping run off
+        the event loop in the service; the worker only awaits them.
+        """
+        event.stop()
+        binding = self._session_binding
+        service = self._session_git_service()
+        if (
+            binding is None
+            or service is None
+            or self._navigator_mode != "git"
+            # Review M6: a press queued behind an admitted Stage/Unstage (two
+            # presses in one frame) would read the index mid-update.
+            or self._session_owner.mutation_active(binding)
+        ):
+            return
+        # Review M1: say so at once, beside the button; the label is the
+        # row's display copy (controls already visible escapes) on a
+        # markup-free line.
+        self._git_panel_widget.set_action_status(f"Loading diff for {event.label}…")
+        self.run_worker(
+            self._show_session_git_diff(
+                service,
+                binding,
+                event,
+                self._git_index_serial,
+            ),
+            name="file-notes-git-diff",
+            group="file-notes-git-diff",
+            exclusive=True,
+        )
+
+    async def _read_session_git_diffs(
+        self,
+        service: _SessionGitService,
+        binding: SessionBinding,
+        group_ids: tuple[int, ...],
+        sides: tuple[bool, ...],
+        failure: str,
+    ) -> tuple[SessionGitDiff, ...]:
+        """Read each side; a refused or failed read becomes ``failure`` copy.
+
+        Shielded as Stage is: a superseded view drops the result, and the
+        service's bounded Git child finishes and is reaped as usual instead
+        of being orphaned mid-read.
+        """
+        from tldw_chatbook.Notes.file_notes_git_diff import SessionGitDiff
+
+        diffs = []
+        for staged in sides:
+            try:
+                diffs.append(
+                    await asyncio.shield(
+                        service.start_diff(binding, group_ids, staged=staged)
+                    )
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - admission refusal; the view says so
+                diffs.append(SessionGitDiff(staged, "unavailable", message=failure))
+        return tuple(diffs)
+
+    async def _show_session_git_diff(
+        self,
+        service: _SessionGitService,
+        binding: SessionBinding,
+        request: LibraryFileNotesGitPanel.DiffRequested,
+        index_serial: int,
+    ) -> None:
+        """Open the read diff, or drop it; either way the "Loading" line goes.
+
+        A superseded worker is cancelled inside the read and restores
+        nothing: the newer press owns the line now.
+        """
+        from tldw_chatbook.Widgets.Library.library_file_notes_git_diff_dialog import (
+            SessionGitDiffDialog,
+        )
+
+        group_id = request.group_id
+        diffs = await self._read_session_git_diffs(
+            service,
+            binding,
+            (group_id,),
+            request.sides,
+            "Git is busy or unavailable. Close, Refresh, then View diff again.",
+        )
+        if not self._session_git_diff_still_wanted(binding, group_id):
+            self._sync_git_last_action()
+            return
+        current_state = next(
+            (row.state for row in self._git_panel_widget.rows if row.group_id == group_id),
+            None,
+        )
+        # Review M2: the row's sides changed, or a Stage/Unstage could have
+        # changed the index under a status not yet re-read: never paint it.
+        if current_state != request.state or index_serial != self._git_index_serial:
+            self._git_panel_widget.set_action_status(
+                "Diff changed — press View diff again."
+            )
+            return
+        self._sync_git_last_action()
+        self.app.push_screen(SessionGitDiffDialog(request.label, diffs))
+
+    def _session_git_diff_still_wanted(
+        self,
+        binding: SessionBinding,
+        group_id: int,
+    ) -> bool:
+        """Open a row's diff only where the user still is: same row, same list."""
+        panel = self._git_panel_widget
+        return (
+            self._active
+            and self.is_mounted
+            and self.screen is self.app.screen
+            and binding == self._session_binding
+            and self._navigator_mode == "git"
+            and panel.commit_phase == "list"
+            and panel.push_phase == "list"
+            and panel.selected_group_id == group_id
+            and all(
+                node.display
+                for node in panel.ancestors_with_self
+                if isinstance(node, Widget)
+            )
+        )
+
+    def _start_commit_review_diff(
+        self,
+        binding: SessionBinding,
+        projection: CommitPanelReviewProjection,
+    ) -> None:
+        """Load the staged diff of exactly the reviewed notes (N-36)."""
+        service = self._session_git_service()
+        group_ids = tuple(note.group_id for note in projection.included_notes)
+        if service is None or not group_ids or not self.is_mounted:
+            # Review M3: never leave "Loading the staged diff…" behind. (An
+            # unmounted panel ignores this; its remount loads again.)
+            self._git_panel_widget.render_commit_review_diff(_REVIEW_DIFF_UNAVAILABLE)
+            return
+        self.run_worker(
+            self._load_commit_review_diff(service, binding, group_ids, projection),
+            name="file-notes-git-review-diff",
+            group="file-notes-git-review-diff",
+            exclusive=True,
+        )
+
+    async def _load_commit_review_diff(
+        self,
+        service: _SessionGitService,
+        binding: SessionBinding,
+        group_ids: tuple[int, ...],
+        projection: CommitPanelReviewProjection,
+    ) -> None:
+        from tldw_chatbook.Widgets.Library.library_file_notes_git_diff_dialog import (
+            session_git_diff_text,
+        )
+
+        diffs = await self._read_session_git_diffs(
+            service,
+            binding,
+            group_ids,
+            (True,),
+            _REVIEW_DIFF_UNAVAILABLE,
+        )
+        if (
+            self.is_mounted
+            and self._commit_view_phase == "review"
+            and self._commit_review_projection is projection
+        ):
+            self._git_panel_widget.render_commit_review_diff(
+                session_git_diff_text(diffs)
+            )
+
     async def _start_git_action(
         self,
         action: Literal["stage", "unstage"],
@@ -8900,6 +9328,7 @@ class LibraryFileNotesWorkspace(Vertical):
                 complete=True,
             )
             return
+        self._git_index_serial += 1
         action_key_after_admission = self._capture_git_action_key(binding)
         if action_key_after_admission != action_key:
             action_key = None

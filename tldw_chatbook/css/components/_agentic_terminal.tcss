@@ -2077,7 +2077,8 @@ ConsoleAgentProgressModal { align: center middle; background: $background 60%; }
  * ScreenOwnedSplit claims the -wide-viewport token: the hook review in
  * features/_settings.tcss, and (TASK-38719) the File Notes history dialog
  * in features/_notes.tcss and the workflow run dialogs in
- * features/_workflows.tcss.
+ * features/_workflows.tcss. TASK-34000.30 N-36: the Session Git diff
+ * dialog's (cap 170) sits beside its rules in features/_notes.tcss too.
  * ============================================================ */
 
 /* --- cap 170 -- base width >= 100 columns --- */

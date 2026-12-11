@@ -4493,3 +4493,80 @@ Tests/UI/test_console_approval_first_open_render.py
 # Whole files; serial 132 s and 114 s, hybrid stream 89-141 s and 70-90 s.
 Tests/UI/test_console_tab_publication_read_barrier.py
 Tests/UI/test_console_stop_feedback.py
+# TASK-34000.30 follow-up (c) (2026-12-03): the Notes wave-4 layout and
+# wave-list files. 8 of their tests were red on dev because no lane ran
+# either file: 7 from #3743 (a layout fake without ``focused``) and 1
+# wave-list Pilot test without its bootstrap_profile marker
+# (RecoveryRequired raw_source_selection_changed).
+Tests/UI/test_library_notes_w4_layout.py
+Tests/UI/test_library_notes_wave_list.py
+# TASK-34000.30 follow-up (c) (2026-12-03): the Notes wave-3 layout file.
+# Its 7 app-booting tests (the ``_notes_host()`` callers) were red on dev
+# without the bootstrap_profile marker (RecoveryRequired
+# raw_source_selection_changed) because no lane ran the file.
+Tests/UI/test_library_notes_w3_layout.py
+# TASK-34000.30 follow-up (a) (2026-12-03): an export that finishes while
+# Folder files owns the canvas records no focus write into the hidden,
+# retained Database pane (the origin return used to focus Info's Export
+# Markdown there).
+Tests/UI/test_library_note_export_responsiveness.py::test_an_export_finishing_under_folder_files_never_focuses_the_hidden_database_pane
+# TASK-34000.30 follow-up (b) (2026-12-03): a tree reload owed while Folder
+# files owns the canvas is kept and paid once on the return to Library notes;
+# it shows the note added meanwhile and focuses the user's note row again.
+# A return in the middle of an export still shows Info's "Export…" with the
+# sibling transfers disabled (Task 2 review, Minor 2).
+Tests/UI/test_library_notes_folder_files_owed_reload.py
+Tests/UI/test_library_note_export_responsiveness.py::test_returning_to_database_mid_export_still_shows_the_export_running
+# TASK-34000.30 follow-up (b) review Minor 1 (2026-12-03): leaving the note
+# for the list while an export still writes, then visiting Folder files and
+# coming back, puts focus back on the user's note row (the running token's
+# state is not re-applied in the list, where its apply replayed the filter).
+Tests/UI/test_library_note_export_responsiveness.py::test_returning_to_the_list_mid_export_keeps_the_users_note_row
+# TASK-34000.30 N-19 (2026-12-03): Manage sync folders ▸ Receipts says
+# "Couldn't read sync history for N folder(s)." with a working Retry when a
+# folder's history could not be read, says "Reading sync history…" before the
+# first read, never composes "No writes yet." unless every history was read,
+# reads every sync folder (not the visible page) and re-reads when a row
+# changes or the runtime settles while the list is open.
+Tests/UI/test_library_notes_sync_receipts_honest.py
+# TASK-34000.30 N-35 (2026-12-03): the sync comparison paints both times as
+# local "YYYY-MM-DD HH:MM" with the newer side marked (no raw ns or ISO text),
+# a Resolution history row paints a local minute, and the receipt after a
+# setup activation drops "it starts after this root is activated" and opens
+# Resolution history.
+Tests/UI/test_library_notes_sync_comparison_copy.py
+# TASK-34000.30 N-27 (2026-12-03): "View N imported notes" opens the import's
+# destination folder (and every ancestor) with the receipt's first imported
+# note focused and in view at 160x45, 120x36 and 60x24, after a real Import
+# once of a ten-file folder too; a first note that no longer exists keeps the
+# first-row landing (TASK-41504), and a user who moves before the reveal
+# finishes keeps their focus.
+Tests/UI/test_library_notes_view_imported_reveals_destination.py
+# TASK-34000.30 N-36 (2026-12-03): Session Git's View diff asks for each side
+# the selected row has (a conflict row its worktree side), a row Git cannot
+# diff says "Diff unavailable — <reason>" in its place, focus leaves a hidden
+# View diff; a '-'-named unstaged note and a staged note read from real git,
+# read-only, with ESC shown as an escape; Review commit discloses the real
+# staged diff before Confirm commit; a diff that lands after the user moved
+# on opens nothing, a second View diff supersedes the first, and a remounted
+# review reloads its staged diff.
+Tests/UI/test_library_file_notes_git_diff.py
+# TASK-34000.30 N-37 (2026-12-03; owner approval 2026-12-03, scope A): with no
+# folder linked, Folder files puts the Library rail (or its grip) exactly where
+# the same boot's Database Notes puts it at 80x24-235x52 (open at 120x36), no
+# rail or grip at 60x24, and one centred "No folder linked" empty state with
+# Choose folder… focused on arrival and the folder rows hidden; a cancelled
+# folder change's reason shows in the empty state; Use <folder> escapes its
+# folder name; linking (picked, or adopted from config at activation) opens
+# the file list, and the first linked resolve drops the unlinked hysteresis.
+Tests/UI/test_library_folder_files_unlinked_layout.py
+# TASK-34000.30 final review M1 (2026-12-10): the three Folder files files
+# this PR edited ran in no PR lane and the light job's cap cut them. Whole
+# files, each green 3/3 serially in the CI shape: the pre-link rail and the
+# compact empty state with the folder row's wait geometry (riders); the
+# folder picker's keyboard doors from the empty state through a link to an
+# edited file (w5_picker_keyboard, under bootstrap_profile); the empty
+# state's copy and the Use <folder> shown / hidden / relative pins (wave).
+Tests/UI/test_library_notes_riders_r_file_notes.py
+Tests/UI/test_library_notes_w5_picker_keyboard.py
+Tests/UI/test_library_notes_wave_file_notes.py

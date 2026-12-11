@@ -5198,6 +5198,7 @@ class LibraryScreen(BaseAppScreen):
             "notes-sync-folder-choose": "lasting-folder-choose",
             "notes-sync-check": "lasting-check",
             "notes-sync-roots-back": "lasting-roots-back",
+            "notes-sync-receipts-retry": "lasting-receipts-retry",  # TASK-34000.30
             "note-import-add-source": "import-add-source",
             "note-import-destination": "import-destination",
             "note-import-check": "import-check",
@@ -9219,6 +9220,11 @@ class LibraryScreen(BaseAppScreen):
                 )
             return
         self._library_notes_sync_controller.refresh_roots()
+        # TASK-34000.30 (N-19, AC#2): a runtime that settles while Manage sync
+        # folders is open re-reads Receipts there.
+        notes_sync_attention.schedule_manage_sync_folders_receipts(
+            getattr(self, "_notes_controller", None)
+        )
         if (
             self.is_mounted
             and self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
@@ -21603,6 +21609,12 @@ class LibraryScreen(BaseAppScreen):
                 schedule(
                     self._restore_library_notes_browse_return_receipt, receipt, guard
                 )
+            # TASK-34000.30 (follow-up b): re-apply a running transfer's state
+            # and pay a tree reload owed while Folder files had the canvas,
+            # queued behind the receipt's restore above.
+            self._notes_controller._settle_library_database_notes_return(
+                self.call_later if retained_switch else self.call_after_refresh
+            )
         finally:
             if callable(release_source):
                 release_source()
@@ -22932,6 +22944,7 @@ class LibraryScreen(BaseAppScreen):
             controller._trash_focus_role = ""
             # TASK-34000.29 8b (parked R4-1): and the offset it withheld.
             controller._trash_landing_settling = ""
+            controller._import_reveal_note_id = ""  # TASK-34000.30 N-27 (I-1)
         if self._notes_state.pending_focus_identity is not None:
             self._notes_state.pending_focus_identity = None
             self._notes_state.pending_focus_waits_for_snapshot = False
@@ -26895,6 +26908,12 @@ class LibraryScreen(BaseAppScreen):
         self, event: LibraryNotesSyncRootsCanvas.PageRequested
     ) -> None:
         return self._notes_controller.handle_library_notes_lasting_root_page(event)
+
+    @on(LibraryNotesSyncRootsCanvas.ReceiptsRetryRequested)
+    def handle_library_notes_sync_receipts_retry(
+        self, event: LibraryNotesSyncRootsCanvas.ReceiptsRetryRequested
+    ) -> None:
+        return self._notes_controller.handle_library_notes_sync_receipts_retry(event)
 
     @on(LibraryNotesSyncRootsCanvas.RootActionRequested)
     async def handle_library_notes_lasting_root_action(

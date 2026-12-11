@@ -409,6 +409,10 @@ MODAL_OWNED_SPLIT_SHEETS: dict[str, tuple[str, str]] = {
         "tldw_chatbook.Widgets.Library.library_file_notes_workspace",
         "FileNotesHistoryDialog",
     ),
+    "screen_modal_file_notes_git_diff.tcss": (
+        "tldw_chatbook.Widgets.Library.library_file_notes_git_diff_dialog",
+        "SessionGitDiffDialog",
+    ),
 }
 
 #: Tokens that PREFIX-match an owner but are composed by widgets on OTHER
@@ -663,10 +667,23 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
     # rule naming it must ride the bundle.
     # TASK-38719: `-wide-viewport` is claimed too, so the dialog's wide-tier
     # rule loads with the rest of its sheet.
+    # TASK-34000.30 N-36: the Session Git diff dialog is this module's second
+    # modal owner, so its rules (wide tier included) leave the boot bundle
+    # for its own sheet. Both owners claim `-wide-viewport`; a token several
+    # owners claim is shared (see `_unit_owner`). Owner audit 2026-12-10,
+    # repo-relative paths: the `file-notes-git-diff*` ids are composed only
+    # in Widgets/Library/library_file_notes_git_diff_dialog.py
+    # (SessionGitDiffDialog); no other source names the prefix.
     ScreenOwnedSplit(
         modules=("features/_notes.tcss",),
-        sheets={"file_notes_history": "screen_modal_file_notes_history.tcss"},
-        prefixes={"file_notes_history": ("file-notes-history", "-wide-viewport")},
+        sheets={
+            "file_notes_history": "screen_modal_file_notes_history.tcss",
+            "file_notes_git_diff": "screen_modal_file_notes_git_diff.tcss",
+        },
+        prefixes={
+            "file_notes_history": ("file-notes-history", "-wide-viewport"),
+            "file_notes_git_diff": ("file-notes-git-diff", "-wide-viewport"),
+        },
         pinned=frozenset({"file-notes-history"}),
     ),
     ScreenOwnedSplit(
@@ -762,16 +779,22 @@ def _unit_owner(unit: str, split: ScreenOwnedSplit) -> str | None:
     for token in _SELECTOR_TOKEN_RE.findall(selector):
         if token in split.pinned:
             return None
-        for owner, prefixes in split.prefixes.items():
+        claimants = {
+            owner
+            for owner, prefixes in split.prefixes.items()
             if any(
                 token == prefix or token.startswith(prefix + "-") for prefix in prefixes
-            ):
-                owners.add(owner)
-                break
-        else:
+            )
+        }
+        if not claimants:
             # A token belonging to no owner (e.g. `.ds-panel`) pins the
             # block to the bundle: it may match widgets on any screen.
             return None
+        # TASK-34000.30 N-36: a token several owners claim (two modals'
+        # `-wide-viewport`) is shared and decides nothing; the block's other
+        # tokens name its owner. With one owner per split this is a no-op.
+        if len(claimants) == 1:
+            owners |= claimants
     if len(owners) == 1:
         return owners.pop()
     return None

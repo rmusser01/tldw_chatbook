@@ -22,7 +22,7 @@ from collections.abc import (
 from dataclasses import dataclass, field, replace
 from functools import wraps
 from pathlib import Path
-from typing import Any, Generic, Literal, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, Literal, Protocol, TypeVar
 
 from tldw_chatbook.Notes.file_notes_git_commit import (
     session_note_count,
@@ -109,6 +109,10 @@ from tldw_chatbook.Notes.file_notes_session_owner import (
     _PushReviewCapture,
     coalesce_session_changes,
 )
+
+if TYPE_CHECKING:
+    # Lazy at runtime (ADR-097): ``_run_diff`` imports it when a diff runs.
+    from tldw_chatbook.Notes.file_notes_git_diff import SessionGitDiff
 
 PorcelainKind = Literal[
     "ordinary",
@@ -5436,6 +5440,62 @@ class FileNotesGitService:
         cycle.add_done_callback(self._action_cycle_completed)
         return waiter
 
+    def start_diff(
+        self,
+        binding: SessionBinding,
+        group_ids: Collection[int],
+        *,
+        staged: bool,
+    ) -> asyncio.Task[SessionGitDiff]:
+        """Synchronously admit one read-only diff of exact session groups.
+
+        TASK-34000.30 (N-36). A read like status: it needs a trusted current
+        binding and takes no mutation lease; paths come from the session
+        owner's own groups, never from the caller.
+
+        Args:
+            binding: The root binding the caller's rows belong to.
+            group_ids: Session group ids whose endpoints are diffed.
+            staged: ``True`` diffs the index against HEAD (``--cached``);
+                ``False`` diffs the worktree against the index, and shows a
+                file Git does not track yet from its bytes on disk.
+
+        Returns:
+            A task that resolves to one bounded ``SessionGitDiff``.
+
+        Raises:
+            GitStatusAdmissionError: maintenance paused, shut down, stale
+                binding or untrusted.
+        """
+        self._maintenance_check_admission(status=True)
+        if self._sealed:
+            raise GitStatusAdmissionError(
+                "shutdown",
+                "File Notes Git service is shut down",
+            )
+        # As ``start_status`` does: settle a commit rebinding the owner has
+        # published before reading this binding's trust.
+        self._observe_commit_rebinding()
+        if binding != self._owner.current_binding():
+            raise GitStatusAdmissionError(
+                "stale_binding",
+                "File Notes root binding is stale",
+            )
+        repository = self._owner.snapshot(binding).trusted_repository
+        if repository is None:
+            raise GitStatusAdmissionError(
+                "untrusted",
+                "Repository trust is required before a diff",
+            )
+        return self._create_task(  # type: ignore[return-value]
+            self._run_diff(
+                binding,
+                tuple(dict.fromkeys(group_ids)),
+                repository,
+                staged=staged,
+            )
+        )
+
     def start_commit_review(
         self,
         binding: SessionBinding,
@@ -9241,16 +9301,31 @@ class FileNotesGitService:
         self,
         repository: RepositoryIdentity,
         argv: Sequence[GitArg],
+        *,
+        stdout_limit: int | None = None,
+        stderr_limit: int | None = None,
+        extra_environment: Mapping[str, str] | None = None,
     ) -> GitCommandResult:
+        # TASK-34000.30 (pre-flight R2): limits are forwarded only when set;
+        # the suite's fake runners take no ``stdout_limit``/``stderr_limit``.
+        limits = {
+            name: limit
+            for name, limit in (
+                ("stdout_limit", stdout_limit),
+                ("stderr_limit", stderr_limit),
+            )
+            if limit is not None
+        }
+        environment = build_git_environment(self._environment, for_status=True)
+        if extra_environment:
+            environment.update(extra_environment)
         try:
             result = await self._runner.run(
                 argv,
                 cwd=repository.worktree_root,
-                environment=build_git_environment(
-                    self._environment,
-                    for_status=True,
-                ),
+                environment=environment,
                 timeout=self._status_timeout,
+                **limits,
             )
         except OSError as error:
             return GitCommandResult(
@@ -9266,6 +9341,181 @@ class FileNotesGitService:
             ):
                 self._owner.clear_ownership(binding)
         return result
+
+    async def _run_diff(
+        self,
+        binding: SessionBinding,
+        group_ids: tuple[int, ...],
+        repository: RepositoryIdentity,
+        *,
+        staged: bool,
+    ) -> SessionGitDiff:
+        """Run one bounded read-only diff (TASK-34000.30 N-36).
+
+        Maintenance can close admission between ``start_diff`` and the
+        task's first step; the read then ends ``unavailable`` instead of
+        raising out of the task, as the repository probe already does.
+        """
+        from tldw_chatbook.Notes.file_notes_git_diff import SessionGitDiff
+
+        try:
+            return await self._read_session_diff(
+                binding,
+                group_ids,
+                repository,
+                staged=staged,
+            )
+        except RuntimeError as error:
+            if type(error) is not RuntimeError or error.args != (
+                "file_notes_maintenance_paused",
+            ):
+                raise
+            return SessionGitDiff(
+                staged,
+                "unavailable",
+                message="Folder files maintenance is running. Try again when it ends.",
+            )
+
+    @_maintenance_query
+    async def _read_session_diff(
+        self,
+        binding: SessionBinding,
+        group_ids: tuple[int, ...],
+        repository: RepositoryIdentity,
+        *,
+        staged: bool,
+    ) -> SessionGitDiff:
+        """Map exact session groups, then diff them with Git and from disk.
+
+        One maintenance operation spans every Git child, so maintenance
+        drains wait for the whole read rather than slipping in between.
+        """
+        from tldw_chatbook.Notes.file_notes_git_diff import (
+            DIFF_ENVIRONMENT,
+            DIFF_STDOUT_LIMIT_BYTES,
+            SessionGitDiff,
+            bounded_session_diff,
+            build_diff_argv,
+            build_tracked_paths_argv,
+            listed_by_git,
+            untracked_file_diff,
+        )
+
+        # Checked first: revalidation without Git would clear trust and blame
+        # the repository (review M6).
+        git = self._git_executable
+        if git is None:
+            return SessionGitDiff(
+                staged,
+                "unavailable",
+                message="Git is not installed. Install it, then refresh.",
+            )
+        if self._owner.snapshot(
+            binding
+        ).trusted_repository != repository or not await self.revalidate_repository(
+            binding, repository
+        ):
+            return SessionGitDiff(
+                staged,
+                "unavailable",
+                message="The repository changed. Trust it again, then try again.",
+            )
+        root = self._safe_root(binding)
+        if root is None:
+            return SessionGitDiff(
+                staged,
+                "unavailable",
+                message="The Folder files folder is no longer safe to read.",
+            )
+        groups = {
+            group.group_id: group
+            for group in coalesce_session_changes(self._owner.snapshot(binding).changes)
+        }
+        paths: list[str] = []
+        for group_id in group_ids:
+            group = groups.get(group_id)
+            if group is None:
+                return SessionGitDiff(
+                    staged,
+                    "unavailable",
+                    message="This change is no longer in the session. Refresh.",
+                )
+            mapped, invalid = self._map_group(root, repository, group)
+            if mapped is None:
+                reason = invalid.disabled_reason if invalid is not None else None
+                return SessionGitDiff(
+                    staged, "unavailable", message=reason or "This path can't be shown."
+                )
+            paths.extend(mapped.endpoints)
+        repository_paths = tuple(dict.fromkeys(os.fsencode(path) for path in paths))
+        if not repository_paths:
+            return SessionGitDiff(staged, "empty")
+        # Both streams are capped; no lazy fetch and no transport (I-2).
+        result = await self._run_status_command(
+            repository,
+            build_diff_argv(git, repository_paths, staged=staged),
+            stdout_limit=DIFF_STDOUT_LIMIT_BYTES,
+            stderr_limit=DEFAULT_GIT_STDERR_LIMIT_BYTES,
+            extra_environment=DIFF_ENVIRONMENT,
+        )
+        # Any non-zero exit is an error, overflowed or not (review M1): past
+        # the cap the runner drains and drops the rest, so a healthy child
+        # still exits 0, and ``git diff`` exits 0 with changes. A child
+        # stopped at the timeout printed only part of the diff: also an error.
+        if result.timed_out or result.termination_uncertain or result.returncode != 0:
+            return SessionGitDiff(
+                staged,
+                "error",
+                message="Git could not produce this diff. Refresh, then try again.",
+            )
+        chunks: list[bytes | str] = [result.stdout]
+        # The runner folds a stderr overflow into the same flag; only stdout
+        # filling its cap means the diff itself was cut (review M4).
+        overflow = _stdout_overflowed(result, DIFF_STDOUT_LIMIT_BYTES)
+        if not staged:
+            tracked = await self._run_status_command(
+                repository,
+                build_tracked_paths_argv(git, repository_paths),
+                stdout_limit=DIFF_STDOUT_LIMIT_BYTES,
+                stderr_limit=DEFAULT_GIT_STDERR_LIMIT_BYTES,
+                extra_environment=DIFF_ENVIRONMENT,
+            )
+            if (
+                tracked.returncode != 0
+                or tracked.timed_out
+                or tracked.termination_uncertain
+                or _stdout_overflowed(tracked, DIFF_STDOUT_LIMIT_BYTES)
+            ):
+                return SessionGitDiff(
+                    staged,
+                    "error",
+                    message="Git could not list this change. Refresh, then try again.",
+                )
+            listed = set(filter(None, tracked.stdout.split(b"\0")))
+            worktree = Path(repository.worktree_root)
+            # New files are read from disk only until the whole diff reaches
+            # Git's own cap, so many new files stay bounded too.
+            retained = len(result.stdout)
+            for raw_path in repository_paths:
+                if listed_by_git(raw_path, listed):
+                    continue
+                if retained >= DIFF_STDOUT_LIMIT_BYTES:
+                    overflow = True
+                    break
+                chunk = await asyncio.to_thread(
+                    untracked_file_diff, worktree, os.fsdecode(raw_path)
+                )
+                chunks.append(chunk)
+                retained += len(chunk)
+        # Off the event loop: escaping and bounding a worst-case diff measured
+        # 118 ms (TASK-34000.30 N-36 UI), long enough to freeze the app.
+        text, shortened = await asyncio.to_thread(bounded_session_diff, chunks)
+        return SessionGitDiff(
+            staged,
+            "ready" if text.strip() else "empty",
+            text=text,
+            shortened=shortened or overflow,
+        )
 
     def _map_group(
         self,
@@ -10610,6 +10860,12 @@ def _map_session_endpoint(
             return None, "Non-regular endpoints are unsupported"
 
     return candidate.relative_to(worktree_root).as_posix(), None
+
+
+def _stdout_overflowed(result: GitCommandResult, limit: int) -> bool:
+    """Whether stdout itself hit ``limit`` (the runner fills it to the cap),
+    as opposed to a stderr overflow folded into the same flag."""
+    return result.output_overflow and len(result.stdout) >= limit
 
 
 def _command_succeeded(result: GitCommandResult) -> bool:

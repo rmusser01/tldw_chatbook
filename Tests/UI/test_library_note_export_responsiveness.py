@@ -30,6 +30,7 @@ from Tests.UI.test_library_shell import (
     _active_library_screen,
     _build_test_app,
     _open_note_editor,
+    _press_note_back,
     _seed_conversations,
     _two_conversations,
     _two_notes,
@@ -415,6 +416,438 @@ async def test_note_export_accepted_write_preserves_changed_result_owner(
             if entered.is_set():
                 await asyncio.to_thread(finished.wait)
             await _wait_for_note_exports(host)
+
+
+@private_profile_test
+async def test_an_export_finishing_under_folder_files_never_focuses_the_hidden_database_pane(
+    tmp_path, monkeypatch, request
+):
+    """TASK-34000.30 follow-up (a): Info > Export Markdown, switch to Folder
+    files (its source button stays shown and focusable with Info open), let
+    the write finish -- no focus write lands in the hidden Database pane.
+
+    ``_show_library_file_notes`` evacuates focus to nothing before Folder
+    files restores its own; an export finishing in that window took the
+    origin return. The real window is a race, so this guard creates it on
+    purpose (``set_focus(None)``, exactly what the evacuation leaves) and
+    records every focus write (TASK-41601): the Files restore can replace a
+    wrong landing a moment later, so the end state proves nothing. The
+    cause itself is pinned by the unit test in
+    ``test_library_note_editor_feedback_is_honest.py``.
+    RED on dev: one recorded write to Info's ``#library-note-context-export-md``.
+    """
+    from tldw_chatbook.Notes.file_notes_replica import FileNotesReplica
+    from tldw_chatbook.Third_Party.textual_fspicker import FileSave
+    from tldw_chatbook.Third_Party.textual_fspicker.file_dialog import FileNameInput
+    from tldw_chatbook.Widgets.Library.library_file_notes_workspace import (
+        LibraryFileNotesWorkspace,
+    )
+
+    origin_id = "library-note-context-export-md"
+
+    app, host = _note_host(monkeypatch)
+    destination = tmp_path / "under-folder-files.md"
+    entered, release, finished = (
+        threading.Event(),
+        threading.Event(),
+        threading.Event(),
+    )
+    real_write = library_file_export.write_export_text
+
+    def held_write(*args, **kwargs):
+        entered.set()
+        try:
+            release.wait()
+            return real_write(*args, **kwargs)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(library_file_export, "write_export_text", held_write)
+    replica = FileNotesReplica(":memory:")
+    workspace = LibraryFileNotesWorkspace(root=None, replica=replica)
+    try:
+        async with host.run_test(size=(160, 45)) as pilot:
+            try:
+                screen = await _ready_note(host, pilot)
+                screen._notes_state.file_notes_workspace_factory = lambda: workspace
+                # Info's Export Markdown is the one a user can reach: the
+                # editor's ``#library-note-export-md`` sits in the hidden
+                # wide-utilities row, and ``Button.press()`` never focuses,
+                # so the origin would read the body. A real click does both.
+                screen.query_one("#library-note-context", Button).press()
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen._notes_controller._library_notes_active_region()
+                    == "context"
+                    and screen.query_one(f"#{origin_id}", Button).region.area > 0,
+                    message="Info never painted its Export Markdown",
+                )
+                await pilot.pause()
+                await pilot.click(f"#{origin_id}")
+                await _wait_for_condition(
+                    pilot,
+                    lambda: isinstance(host.screen, FileSave)
+                    and isinstance(host.screen.focused, FileNameInput),
+                    message="Info's Export Markdown did not open the picker",
+                )
+                dialog = host.screen
+                filename = dialog.query_one(FileNameInput)
+                await _save_to(host, dialog, filename, pilot, destination)
+                await _wait_for_condition(
+                    pilot, entered.is_set, message="accepted writer never started"
+                )
+                operation = screen._notes_controller._library_notes_operation
+                assert operation.running
+                assert (operation.origin_control, operation.region) == (
+                    origin_id,
+                    "context",
+                )
+
+                screen.query_one("#library-notes-source-files", Button).press()
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen._file_notes_active()
+                    and workspace.is_mounted
+                    and screen.focused is not None,
+                    message="Folder files never took the canvas and its focus",
+                )
+                await pilot.pause()
+                # The window ``_evacuate_library_notes_authority_focus`` opens.
+                screen.set_focus(None)
+                writes: list = []
+                real_set_focus = screen.set_focus
+
+                def recording_set_focus(widget, *args, **kwargs):
+                    writes.append(widget)
+                    return real_set_focus(widget, *args, **kwargs)
+
+                monkeypatch.setattr(screen, "set_focus", recording_set_focus)
+                release.set()
+                await asyncio.to_thread(finished.wait)
+                await _wait_for_note_exports(host)
+                await pilot.pause()
+
+                database_shell = screen.query_one(".library-notes-route")
+                hidden = [
+                    widget
+                    for widget in writes
+                    if widget is not None
+                    and database_shell in widget.ancestors_with_self
+                ]
+                assert hidden == [], (
+                    f"focus was written into the hidden Database pane: {hidden!r}"
+                )
+                assert screen._notes_controller._library_notes_operation is None
+                assert destination.read_bytes() == EXPECTED_MARKDOWN
+            finally:
+                release.set()
+                if entered.is_set():
+                    await asyncio.to_thread(finished.wait)
+                await _wait_for_note_exports(host)
+    finally:
+        await workspace.shutdown()
+        replica.close()
+
+
+@private_profile_test
+async def test_returning_to_database_mid_export_still_shows_the_export_running(
+    tmp_path, monkeypatch, request
+):
+    """TASK-34000.30 follow-up (b), Task 2 review Minor 2: Info > Export
+    Markdown, switch to Folder files, come back before the write finishes --
+    Info still says "Export…" and keeps the sibling transfers disabled.
+
+    While Folder files owns the canvas no Notes status region is active
+    (follow-up a), so an editor re-sync that lands there -- a background one
+    such as the note's sync location or a held folder's attention
+    (``library_notes_sync_attention.py``) -- paints the hidden pane with no
+    running transfer. The real arrival is a race, so this test runs that
+    re-sync on purpose (``_apply_library_note_presentation_state``) and
+    checks the precondition. RED on dev: the retained return re-applied no
+    operation state, so Info read "" with Copy, Export .txt and Use in
+    Console enabled until the write finished.
+    """
+    from textual.widgets import Static
+
+    from tldw_chatbook.Notes.file_notes_replica import FileNotesReplica
+    from tldw_chatbook.Third_Party.textual_fspicker import FileSave
+    from tldw_chatbook.Third_Party.textual_fspicker.file_dialog import FileNameInput
+    from tldw_chatbook.Widgets.Library.library_file_notes_workspace import (
+        LibraryFileNotesWorkspace,
+    )
+
+    origin_id = "library-note-context-export-md"
+    siblings = (
+        "library-note-context-export-txt",
+        "library-note-context-copy",
+        "library-note-context-use-in-console",
+    )
+
+    def info_transfer(screen) -> tuple[str, dict[str, bool]]:
+        status = screen.query_one("#library-note-context-transfer-status", Static)
+        return str(status.renderable), {
+            sibling: screen.query_one(f"#{sibling}", Button).disabled
+            for sibling in siblings
+        }
+
+    running = ("Export…", dict.fromkeys(siblings, True))
+    app, host = _note_host(monkeypatch)
+    destination = tmp_path / "round-trip.md"
+    entered, release, finished = (
+        threading.Event(),
+        threading.Event(),
+        threading.Event(),
+    )
+    real_write = library_file_export.write_export_text
+
+    def held_write(*args, **kwargs):
+        entered.set()
+        try:
+            release.wait()
+            return real_write(*args, **kwargs)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(library_file_export, "write_export_text", held_write)
+    replica = FileNotesReplica(":memory:")
+    workspace = LibraryFileNotesWorkspace(root=None, replica=replica)
+    try:
+        async with host.run_test(size=(160, 45)) as pilot:
+            try:
+                screen = await _ready_note(host, pilot)
+                screen._notes_state.file_notes_workspace_factory = lambda: workspace
+                screen.query_one("#library-note-context", Button).press()
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen._notes_controller._library_notes_active_region()
+                    == "context"
+                    and screen.query_one(f"#{origin_id}", Button).region.area > 0,
+                    message="Info never painted its Export Markdown",
+                )
+                await pilot.pause()
+                await pilot.click(f"#{origin_id}")
+                await _wait_for_condition(
+                    pilot,
+                    lambda: isinstance(host.screen, FileSave)
+                    and isinstance(host.screen.focused, FileNameInput),
+                    message="Info's Export Markdown did not open the picker",
+                )
+                dialog = host.screen
+                filename = dialog.query_one(FileNameInput)
+                await _save_to(host, dialog, filename, pilot, destination)
+                await _wait_for_condition(
+                    pilot, entered.is_set, message="accepted writer never started"
+                )
+                await _wait_for_condition(
+                    pilot,
+                    lambda: info_transfer(screen) == running,
+                    message=lambda: f"Info never showed the export: {info_transfer(screen)!r}",
+                )
+
+                screen.query_one("#library-notes-source-files", Button).press()
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen._file_notes_active() and workspace.is_mounted,
+                    message="Folder files never took the canvas",
+                )
+                await pilot.pause()
+                # An editor re-sync landing while Folder files owns the canvas.
+                screen._notes_controller._apply_library_note_presentation_state()
+                assert info_transfer(screen) == ("", dict.fromkeys(siblings, False)), (
+                    "precondition: the re-sync under Folder files paints no transfer"
+                )
+
+                screen.query_one("#library-notes-source-database", Button).press()
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen._notes_state.source == "database"
+                    and screen.query_one(".library-notes-route").display,
+                    message="Library notes never took the canvas back",
+                )
+                await pilot.pause()
+                assert not finished.is_set(), "the write finished before the check"
+                assert info_transfer(screen) == running, (
+                    "back on Library notes mid-export, Info lost the running "
+                    f"export: {info_transfer(screen)!r}"
+                )
+
+                release.set()
+                await asyncio.to_thread(finished.wait)
+                await _wait_for_note_exports(host)
+                await _wait_for_condition(
+                    pilot,
+                    lambda: info_transfer(screen)
+                    == ("Export complete.", dict.fromkeys(siblings, False)),
+                    message=lambda: f"the finish never painted: {info_transfer(screen)!r}",
+                )
+                assert destination.read_bytes() == EXPECTED_MARKDOWN
+            finally:
+                release.set()
+                if entered.is_set():
+                    await asyncio.to_thread(finished.wait)
+                await _wait_for_note_exports(host)
+    finally:
+        await workspace.shutdown()
+        replica.close()
+
+
+@private_profile_test
+async def test_returning_to_the_list_mid_export_keeps_the_users_note_row(
+    tmp_path, monkeypatch, request
+):
+    """TASK-34000.30 follow-up (b), Task 3 review Minor 1: Info > Export
+    Markdown, leave the note for the list while the write runs, walk to a
+    note row, switch to Folder files and back -- the browse receipt puts
+    focus back on that row.
+
+    The running token keeps its claim on the list (its region is still
+    Info's), so the return must not re-apply its state there: in the list
+    that apply is a Notes canvas sync, which captured focus while it was on
+    nothing and replayed the filter ahead of the receipt, voiding it. RED
+    before the fix: focus ended on ``#library-notes-filter``.
+    """
+    from tldw_chatbook.Notes.file_notes_replica import FileNotesReplica
+    from tldw_chatbook.Third_Party.textual_fspicker import FileSave
+    from tldw_chatbook.Third_Party.textual_fspicker.file_dialog import FileNameInput
+    from tldw_chatbook.Widgets.Library.library_file_notes_workspace import (
+        LibraryFileNotesWorkspace,
+    )
+
+    origin_id = "library-note-context-export-md"
+
+    def note_row(screen, note_id: str):
+        return next(
+            (
+                row
+                for row in screen.query(".library-notes-row")
+                if getattr(row, "note_id", None) == note_id
+            ),
+            None,
+        )
+
+    app, host = _note_host(monkeypatch)
+    destination = tmp_path / "left-for-the-list.md"
+    entered, release, finished = (
+        threading.Event(),
+        threading.Event(),
+        threading.Event(),
+    )
+    real_write = library_file_export.write_export_text
+
+    def held_write(*args, **kwargs):
+        entered.set()
+        try:
+            release.wait()
+            return real_write(*args, **kwargs)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(library_file_export, "write_export_text", held_write)
+    replica = FileNotesReplica(":memory:")
+    workspace = LibraryFileNotesWorkspace(root=None, replica=replica)
+    try:
+        async with host.run_test(size=(160, 45)) as pilot:
+            try:
+                screen = await _ready_note(host, pilot)
+                screen._notes_state.file_notes_workspace_factory = lambda: workspace
+                screen.query_one("#library-note-context", Button).press()
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen._notes_controller._library_notes_active_region()
+                    == "context"
+                    and screen.query_one(f"#{origin_id}", Button).region.area > 0,
+                    message="Info never painted its Export Markdown",
+                )
+                await pilot.pause()
+                await pilot.click(f"#{origin_id}")
+                await _wait_for_condition(
+                    pilot,
+                    lambda: isinstance(host.screen, FileSave)
+                    and isinstance(host.screen.focused, FileNameInput),
+                    message="Info's Export Markdown did not open the picker",
+                )
+                dialog = host.screen
+                filename = dialog.query_one(FileNameInput)
+                await _save_to(host, dialog, filename, pilot, destination)
+                await _wait_for_condition(
+                    pilot, entered.is_set, message="accepted writer never started"
+                )
+
+                # Leave the note for the list while the write still runs:
+                # Info's Back, then the editor's.
+                screen.query_one("#library-note-context-back", Button).press()
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen._notes_controller._library_notes_active_region()
+                    == "editor",
+                    message="Info's Back never returned to the editor",
+                )
+                await pilot.pause()
+                _press_note_back(screen)
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen._notes_state.view == "list"
+                    and note_row(screen, "n-2") is not None,
+                    message="the editor never returned to the list",
+                )
+                operation = screen._notes_controller._library_notes_operation
+                assert operation is not None and operation.running
+                assert operation.region == "context"
+                # Back lands on the note just left; the user walks on to the
+                # second note row by keyboard.
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen.focused is not None
+                    and screen.focused is note_row(screen, "n-1"),
+                    message=lambda: f"Back never landed on n-1: {screen.focused!r}",
+                )
+                for _ in range(4):
+                    if screen.focused is note_row(screen, "n-2"):
+                        break
+                    previous = screen.focused
+                    await pilot.press("down")
+                    await _wait_for_condition(
+                        pilot,
+                        lambda previous=previous: screen.focused is not previous,
+                        message=lambda: f"Down did not move focus: {screen.focused!r}",
+                    )
+                assert screen.focused is note_row(screen, "n-2"), screen.focused
+
+                assert await pilot.click("#library-notes-source-files")
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen._file_notes_active() and workspace.is_mounted,
+                    message="Folder files never took the canvas",
+                )
+                await pilot.pause()
+                assert await pilot.click("#library-notes-source-database")
+                await _wait_for_condition(
+                    pilot,
+                    lambda: screen._notes_state.source == "database"
+                    and screen.focused is not None
+                    and screen.focused is note_row(screen, "n-2"),
+                    message=lambda: (
+                        "the return lost the user's note row: "
+                        f"{screen.focused!r}"
+                    ),
+                )
+                # Settled: still there one beat later, the write still running.
+                await pilot.pause(0.1)
+                assert screen.focused is note_row(screen, "n-2"), screen.focused
+                assert not finished.is_set(), "the write finished before the check"
+
+                release.set()
+                await asyncio.to_thread(finished.wait)
+                await _wait_for_note_exports(host)
+                assert destination.read_bytes() == EXPECTED_MARKDOWN
+            finally:
+                release.set()
+                if entered.is_set():
+                    await asyncio.to_thread(finished.wait)
+                await _wait_for_note_exports(host)
+    finally:
+        await workspace.shutdown()
+        replica.close()
 
 
 @private_profile_test

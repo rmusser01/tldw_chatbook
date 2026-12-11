@@ -567,6 +567,7 @@ from ...Notes.note_folder_models import NoteFolderChildPage
 from ...Notes.note_folder_repository import LocalNoteFolderRepository
 from ...Third_Party.textual_fspicker import FileSave, SelectDirectory
 from ...Utils.adaptive_reader_state import (
+    AdaptiveReaderEffectiveLayout,
     AdaptiveReaderLayoutPreferences,
     PaneName,
     resolve_adaptive_reader_layout,
@@ -765,6 +766,16 @@ class LibraryNotesController:
     #: (``_release_library_notes_mutation``); any full reload clears it.
     _tree_reload_owed: bool = False
 
+    #: TASK-34000.30 (N-37): whether the last Folder files layout was resolved
+    #: with no folder linked. The first linked resolve after it drops the
+    #: unlinked layout as hysteresis (``_library_file_notes_layout_previous``).
+    _file_notes_layout_was_unlinked: bool = False
+
+    #: TASK-34000.30 final review I-1: the user focus-intent generation at the
+    #: last unlinked Folder files resolve. Equal at the first linked resolve,
+    #: no click or key has moved focus since the arrival landed it.
+    _file_notes_unlinked_focus_generation: int = -1
+
     #: TASK-34000.29 (N-29, ruling T8-d): a Trash page read a Previous/Next
     #: press asked for while a Restore held the interlock -- the pressed
     #: control's role, run once by the release. Queued, never dropped: the
@@ -804,6 +815,14 @@ class LibraryNotesController:
     #: Review R0, m-8: a Delete forever confirm is up. A second ``x`` or
     #: click while it is never stacks another; its answer clears this.
     _trash_purge_confirm_open: bool = False
+    #: TASK-34000.30 N-27 (review I-1): the imported note "View N imported
+    #: notes" owes focus to once its reveal settles. From the arrival until
+    #: that focus lands, a newer arrival, or real input (``LibraryScreen.
+    #: _withdraw_library_notes_pending_focus_handoffs`` clears it from every
+    #: real-input site, as it does ``_trash_focus_role``). Not the first-row
+    #: landing's arm: its 2 s settle timer disarms that too, and a reveal that
+    #: outlived the window left the note unfocused with no key pressed.
+    _import_reveal_note_id: str = ""
 
     def __init__(
         self,
@@ -1724,6 +1743,12 @@ class LibraryNotesController:
         self,
     ) -> Literal["navigator", "editor", "context", ""]:
         """Return the currently visible Notes operation-status region."""
+        if self._file_notes_active():
+            # TASK-34000.30 (follow-up a): Folder files keeps the Database
+            # shell mounted and hidden with its view untouched (#3743), so no
+            # Notes status region is on screen -- a transfer finishing here
+            # must neither paint nor return focus into the hidden pane.
+            return ""
         if (
             self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
             and self._library_notes_view == "editor"
@@ -1785,18 +1810,57 @@ class LibraryNotesController:
         LibraryNotesController._run_owed_library_notes_trash_reload(self)
         LibraryNotesController._clear_library_notes_trash_busy(self)
     def _run_owed_library_notes_tree_reload(self) -> None:
-        """Run the full tree reload a held-back visit refresh still owes."""
+        """Run the full tree reload a held-back visit refresh still owes.
+
+        TASK-34000.30 (follow-up b): the debt is kept, never dropped, while
+        the reload cannot run here -- Folder files owns the canvas, another
+        rail row is selected or the screen is not mounted. Returning to
+        Library notes pays it (``LibraryScreen._return_to_library_database_
+        notes``); any full reload clears it.
+        """
         if not getattr(self, "_tree_reload_owed", False):
             return
         if self._library_notes_mutation_fenced():
             return
-        self._tree_reload_owed = False
-        if (
+        if not (
             self.is_mounted
             and self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
             and self._notes_state.source == LIBRARY_NOTES_SOURCE_DATABASE
         ):
-            self._request_library_notes_tree_initial_load()
+            return
+        self._tree_reload_owed = False
+        self._request_library_notes_tree_initial_load()
+    def _settle_library_database_notes_return(
+        self, schedule: Callable[..., Any]
+    ) -> None:
+        """Bring the Database pane current on the way back from Folder files.
+
+        Task 2's review (Minor 2): while Folder files is shown no Notes status
+        region is active, so an editor re-sync there paints the hidden pane
+        without a running transfer's "Export…" and with its sibling buttons
+        enabled -- the operation state is applied again now that its region
+        is back. TASK-34000.30 (follow-up b): a tree reload owed while Folder
+        files had the canvas is paid too, queued with ``schedule`` -- the one
+        the caller restores its browse receipt with -- so it runs after that
+        restore. Run first, its canvas sync captured focus while it was still
+        on nothing, replayed the navigator's fallback (the filter), and that
+        landing voided the receipt's restore guard: the user's note row was
+        lost (measured, 160x45).
+
+        Task 3 review Minor 1: only a token whose region is back on screen is
+        re-applied. A running export's token keeps its claim after the user
+        leaves the note for the list, and there the apply is a Notes canvas
+        sync that captured focus while it was on nothing and replayed the
+        filter ahead of the receipt, voiding it (measured).
+
+        Args:
+            schedule: ``call_later`` after a retained switch, else
+                ``call_after_refresh`` -- the receipt's own scheduler.
+        """
+        if self._library_notes_operation_for_active_region() is not None:
+            self._apply_library_notes_operation_state()
+        if getattr(self, "_tree_reload_owed", False):
+            schedule(self._run_owed_library_notes_tree_reload)
     def _run_owed_library_notes_trash_reload(self) -> None:
         """Run the Trash page read a press made under the interlock (T8-d)."""
         role = getattr(self, "_trash_reload_owed", "")
@@ -2093,11 +2157,14 @@ class LibraryNotesController:
         if target is None:
             if authority == "files":
                 # TASK-41601: the Files search box when its pane is open,
-                # else Choose folder… (Change… once linked). With no folder
-                # linked the pane is hidden but may not be yet.
+                # else Change… on the folder row. TASK-34000.30 (N-37):
+                # before a folder is linked, the empty state's Choose
+                # folder…; the folder row's control last.
                 workspace = self._library_file_notes_workspace
                 linked = workspace is not None and workspace.root is not None
-                selectors = ("#file-notes-search",) if linked else ()
+                selectors = (
+                    ("#file-notes-search",) if linked else ("#file-notes-empty-choose",)
+                )
                 selectors += ("#file-notes-choose-root",)
             else:
                 selectors = (
@@ -2252,6 +2319,7 @@ class LibraryNotesController:
             "lasting-folder-choose": "#notes-sync-folder-choose",
             "lasting-check": "#notes-sync-check",
             "lasting-roots-back": "#notes-sync-roots-back",
+            "lasting-receipts-retry": "#notes-sync-receipts-retry",  # TASK-34000.30
             "import-body": "#note-import-body",
             "import-add-source": "#note-import-add-source",
             "import-destination": "#note-import-destination",
@@ -3045,6 +3113,21 @@ class LibraryNotesController:
             NotesWorkSessionEvent.EDITABLE_ITEM_OPENED,
             reader_width=reader_width,
         )
+    def _library_file_notes_layout_previous(
+        self,
+        previous: AdaptiveReaderEffectiveLayout | None,
+        *,
+        unlinked: bool,
+    ) -> AdaptiveReaderEffectiveLayout | None:
+        """The layout to use as hysteresis for this resolve, or None.
+
+        TASK-34000.30 (N-37): an unlinked layout budgets no file list, so as
+        the previous layout it would keep the list shut near a breakpoint on
+        the first linked resolve. That resolve is a fresh visit instead.
+        """
+        crossed_to_linked = self._file_notes_layout_was_unlinked and not unlinked
+        self._file_notes_layout_was_unlinked = unlinked
+        return None if crossed_to_linked else previous
     def _sync_library_file_notes_reader_layout_from_shell(
         self,
         priority: Literal["library", "items"] | None = None,
@@ -3076,7 +3159,16 @@ class LibraryNotesController:
             and previous.items_width == 0
         ):
             previous = None
-        if priority is None and automatic_priority:
+        unlinked = workspace.root is None
+        crossed_to_linked = self._file_notes_layout_was_unlinked and not unlinked
+        if unlinked:
+            self._file_notes_unlinked_focus_generation = (
+                self._library_notes_focus_intent_generation
+            )
+        previous = self._library_file_notes_layout_previous(
+            previous, unlinked=unlinked
+        )
+        if priority is None and automatic_priority and not unlinked:
             if workspace.narrow and workspace._narrow_view == "navigator":
                 priority = "items"
             elif previous is not None and previous.priority_pane == "items":
@@ -3084,7 +3176,12 @@ class LibraryNotesController:
         preferences = self._library_notes_work_first_preferences(
             self._library_file_notes_reader_preferences
         )
-        if workspace.narrow and workspace._narrow_view == "editor":
+        if unlinked:
+            # TASK-34000.30 (N-37): no file list or editor before a folder is
+            # linked, so the rail is budgeted against the empty state alone
+            # (open at 120x36). Not persisted.
+            preferences = dataclasses.replace(preferences, items_open=False)
+        elif workspace.narrow and workspace._narrow_view == "editor":
             preferences = dataclasses.replace(preferences, items_open=False)
         layout = resolve_adaptive_reader_layout(
             width,
@@ -3095,6 +3192,42 @@ class LibraryNotesController:
         )
         workspace.sync_reader_layout(layout, manual_reopen=manual_reopen)
         self._library_file_notes_reader_layout = layout
+        if crossed_to_linked:
+            self.call_after_refresh(
+                self._reland_library_file_notes_arrival_focus,
+                self._file_notes_unlinked_focus_generation,
+            )
+    def _reland_library_file_notes_arrival_focus(self, generation: int) -> None:
+        """Land Folder files' arrival target once a link has opened its panes.
+
+        TASK-34000.30 final review I-1: a folder adopted from config (or
+        picked) after the arrival's focus restore links under the empty state
+        that restore focused. Hiding it reset focus to nothing; or the
+        restore, run while the file list was still shut, settled for
+        Change…. The first linked resolve lands the arrival target again --
+        the Files search box when its pane is open, else Change… -- but only
+        when focus is on nothing, on a hidden control, or still on the
+        Change… the arrival chose with no user focus move since.
+
+        Args:
+            generation: The focus-intent generation at the last unlinked
+                resolve.
+        """
+        if self._library_notes_source != LIBRARY_NOTES_SOURCE_FILES:
+            return
+        workspace = self._library_file_notes_workspace
+        if workspace is None or workspace.root is None or not workspace.is_mounted:
+            return
+        focused = self.focused
+        if focused is not None and all(
+            node.display for node in focused.ancestors_with_self
+            if isinstance(node, Widget)
+        ):
+            untouched = generation == self._library_notes_focus_intent_generation
+            if not (untouched and focused.id == "file-notes-choose-root"):
+                return
+        self._library_notes_authority_focus["files"] = None
+        self._restore_library_notes_authority_focus("files")
     def _mirror_library_notes_reader_preference(
         self,
         key: Literal["library_open", "items_open"],
@@ -6776,6 +6909,13 @@ class LibraryNotesController:
         event.stop()
         page = self._library_notes_sync_controller.snapshot.root_page + event.delta
         self._library_notes_sync_controller.set_root_page(page)
+    @on(LibraryNotesSyncRootsCanvas.ReceiptsRetryRequested)
+    def handle_library_notes_sync_receipts_retry(
+        self, event: LibraryNotesSyncRootsCanvas.ReceiptsRetryRequested
+    ) -> None:
+        """Re-read every sync folder's write history (TASK-34000.30 N-19)."""
+        event.stop()
+        notes_sync_attention.schedule_manage_sync_folders_receipts(self)
     @on(LibraryNotesSyncRootsCanvas.RootActionRequested)
     async def handle_library_notes_lasting_root_action(
         self, event: LibraryNotesSyncRootsCanvas.RootActionRequested
@@ -6870,6 +7010,10 @@ class LibraryNotesController:
             "notes",
             then=lambda: self._focus_library_note_control("#notes-sync-roots-back"),
         )
+        # TASK-34000.30 fix round 1: the list reads Receipts on every arrival
+        # (``return_to_roots`` marked them unread) -- here after a review,
+        # which may just have written files and notes.
+        notes_sync_attention.schedule_manage_sync_folders_receipts(self)
     def _library_notes_lasting_snapshot_for_canvas(
         self,
     ) -> LibraryNotesLastingSyncSnapshot | None:
@@ -7067,14 +7211,101 @@ class LibraryNotesController:
         (``_refresh_after_settlement``), so the rows are fresh by the time
         this runs.
 
-        ponytail: it lands on the Notes list, not scrolled to the
-        destination folder -- revealing one folder needs a tree-reveal seam
-        the list does not have yet. Filed as the ceiling on task-32622.
         Focus lands where Import once's Escape does (TASK-41504, TASK-41128).
+
+        TASK-34000.30 (N-27): when the receipt names the notes it wrote, the
+        first one (import order) is then revealed -- its folder path opened,
+        its folder's notes loaded -- and focused in view, unless the user's
+        own input comes first. With no ids, or a note that cannot be found,
+        that landing stands.
         """
         event.stop()
         self._library_notes_view = "list"
-        _sync_library_canvas(self, "notes", then=self._land_on_library_notes_page)
+        self._import_reveal_note_id = ""
+        snapshot = self._library_note_import_controller.snapshot
+        receipt = snapshot.receipt or snapshot.latest_receipt
+        note_id = receipt.first_note_id if receipt is not None else ""
+        if not note_id:
+            _sync_library_canvas(self, "notes", then=self._land_on_library_notes_page)
+            return
+
+        def arrive() -> None:
+            # After the list has recomposed: the landing arms first, so it
+            # owns focus through the reveal's own repaints.
+            self._land_on_library_notes_page()
+            self._import_reveal_note_id = note_id
+            self.run_worker(
+                self._reveal_imported_note(note_id),
+                exclusive=True,
+                group="library_notes_locator",
+            )
+
+        _sync_library_canvas(self, "notes", then=arrive)
+
+    async def _reveal_imported_note(self, note_id: str) -> None:
+        """Reveal one imported note and move the arrival's focus onto it.
+
+        TASK-34000.30 (N-27). The locator only reveals and selects
+        (``focus=False``). One that takes focus is superseded by any focus
+        event, and the reveal's own repaints make several -- Textual's reset
+        onto a pane grip, the filter's re-focus -- so it gave up mid-walk
+        (measured: a destination two folders deep stayed shut, focus left
+        in the filter). Focus moves to the note only while the arrival's
+        hand-off (``_import_reveal_note_id``) stands, which only real input
+        withdraws: a slow reveal still lands, however long its walk took
+        (review I-1). A note the locator cannot find leaves the first-row
+        landing in place (TASK-41504).
+
+        The landing is the locator's own focus tail (review M-1): the
+        presence-guarded tree sync, fenced on the owners the locator checked
+        -- and on the hand-off, read when the recompose runs, which is also
+        when the first-row landing is disarmed. Disarmed earlier, it left a
+        refresh in which nothing withheld that sync's restore from input.
+
+        Args:
+            note_id: The receipt's first imported note.
+        """
+        located = await self._locate_library_notes_tree_target(
+            note_id=note_id, focus=False
+        )
+        if not (located and self.is_mounted and self._import_reveal_note_id == note_id):
+            if self._import_reveal_note_id == note_id:
+                self._import_reveal_note_id = ""
+            return
+        state = self._notes_state
+        owners = (
+            state.navigation_generation,
+            state.tree_topology_epoch,
+            state.tree_lifecycle_generation,
+        )
+        identity = LibraryNotesFocusIdentity(
+            stage="notes",
+            region="navigator",
+            note_id=note_id,
+            semantic_role=f"note-placement:{state.tree_selected_placement_id}",
+        )
+
+        def current() -> bool:
+            state = self._notes_state
+            return self._import_reveal_note_id == note_id and owners == (
+                state.navigation_generation,
+                state.tree_topology_epoch,
+                state.tree_lifecycle_generation,
+            )
+
+        def land() -> bool:
+            if not current():
+                return False
+            self._import_reveal_note_id = ""
+            # Otherwise it re-takes the first row on every repaint left in
+            # its window.
+            if getattr(self._screen, "_library_pending_list_entry_focus", False):
+                self._screen._disarm_library_list_entry_focus()
+            return self._restore_library_notes_focus_identity(identity)
+
+        self._screen._sync_library_notes_tree_canvas_if_present(
+            then=land, notes_focus_identity=identity, deferred_guard=current
+        )
     @on(LibraryNoteImportCanvas.RetryRequested)
     def handle_library_note_import_retry(
         self, event: LibraryNoteImportCanvas.RetryRequested

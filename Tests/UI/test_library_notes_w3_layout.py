@@ -49,6 +49,10 @@ Some prose.
 """
 
 
+# TASK-34000.30 follow-up (c): this boots the real app, whose config reads
+# go through participant admission. Under the per-test sandbox that failed
+# closed (RecoveryRequired raw_source_selection_changed), so every test
+# that calls it is marked ``bootstrap_profile``.
 def _notes_host(body: str = CALLOUT_NOTE_BODY) -> LibraryHarness:
     app = _build_test_app()
     _seed_conversations(
@@ -102,6 +106,7 @@ async def _show_preview(screen, pilot):
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_the_wide_preview_fills_the_work_pane_at_the_critique_width():
     """235x52: no 20-row cap, the compact layout's `1fr` shape both ways.
 
@@ -129,6 +134,7 @@ async def test_the_wide_preview_fills_the_work_pane_at_the_critique_width():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_activating_preview_focuses_its_scroll_owner():
     """The footer's `pgup/pgdn scroll` promise is true without a click.
 
@@ -237,6 +243,7 @@ def test_a_nested_callout_and_an_acronym_type_survive_the_rewrite():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_the_preview_body_renders_the_callout_not_its_marker():
     """The rewrite reaches the mounted Markdown, on compose and on sync."""
     host = _notes_host()
@@ -256,6 +263,7 @@ async def test_the_preview_body_renders_the_callout_not_its_marker():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_the_status_line_stops_promising_autosave_while_preview_shows():
     """Preview is read-only, so "changes save automatically" is not true."""
     host = _notes_host()
@@ -282,6 +290,7 @@ async def test_the_status_line_stops_promising_autosave_while_preview_shows():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_the_return_cue_stays_off_the_strip_in_wide_database_notes():
     """`library_browse_route_swap` can never display it in this state.
 
@@ -489,6 +498,7 @@ async def test_the_compact_select_strip_paints_every_action_inside_the_pane():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_the_compact_select_strip_counts_the_row_the_reader_just_checked():
     """task-32261 AC#2, review finding F1: the SURVIVING counter must move.
 
@@ -567,6 +577,7 @@ async def test_the_notes_select_strip_uses_the_library_glyph_legend():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_the_notes_pane_grips_carry_an_accessible_name():
     """task-32261 AC#4: on the Notes route, not only Conversations."""
     from tldw_chatbook.Widgets.Library.library_adaptive_reader_shell import (

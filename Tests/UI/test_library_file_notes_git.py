@@ -1743,8 +1743,19 @@ async def test_commit_footer_keeps_disclosure_edit_cancel_confirm_order_and_geom
         await pilot.pause()
         assert not technical.collapsed
         assert technical_title.has_focus
+        # TASK-34000.30 (N-36): "Show staged diff" sits beside "Show included
+        # notes (N)", so it is the stop between that disclosure and Technical
+        # details, both ways.
+        staged_diff = panel.query_one(
+            "#file-notes-git-commit-review-diff-toggle",
+            Button,
+        )
+        await pilot.press("shift+tab")
+        assert staged_diff.has_focus
         await pilot.press("shift+tab")
         assert disclosure.has_focus
+        await pilot.press("tab")
+        assert staged_diff.has_focus
         await pilot.press("tab")
         assert technical_title.has_focus
         await pilot.press("enter")

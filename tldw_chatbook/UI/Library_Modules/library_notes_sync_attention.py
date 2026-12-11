@@ -332,6 +332,55 @@ async def refresh_library_notes_sync_attention(
         _sync_library_canvas(host, "notes")
 
 
+async def _reread_manage_sync_folders_receipts(controller: Any) -> None:
+    """Run one background Receipts re-read; a failure is logged, never raised.
+
+    TASK-34000.30 fix round 1 (Critical 1): Textual exits the app when a
+    worker raises, and a re-read is a courtesy -- the list keeps what it last
+    showed (with Retry when that was a failure) rather than closing Chatbook.
+    """
+
+    try:
+        await controller.refresh_receipts()
+    except Exception as error:  # noqa: BLE001 - bounded, metadata only
+        logger.warning(
+            "Manage sync folders receipts re-read failed; error_type={}",
+            type(error).__name__,
+        )
+
+
+def schedule_manage_sync_folders_receipts(host: Any) -> bool:
+    """Re-read Receipts in a worker while Manage sync folders is showing.
+
+    TASK-34000.30 (N-19, AC#2): Receipts were read once, when the list
+    opened, so a folder whose history became readable while the list stayed
+    open kept its failure (or its silence) until the list was opened again.
+
+    Args:
+        host: The Notes controller; it carries the view and the worker seam.
+
+    Returns:
+        Whether a re-read was scheduled.
+    """
+
+    controller = getattr(host, "_library_notes_sync_controller", None)
+    if (
+        controller is None
+        or getattr(host, "_library_notes_view", "") != "lasting_roots"
+    ):
+        return False
+    # A callable, not a coroutine object -- the rule
+    # ``schedule_library_notes_sync_attention`` below already states: an
+    # exclusive worker superseded before it starts would otherwise leave a
+    # coroutine that is never awaited. Textual unwraps the ``partial``.
+    host.run_worker(
+        partial(_reread_manage_sync_folders_receipts, controller),
+        exclusive=True,
+        group="library_notes_sync_receipts",
+    )
+    return True
+
+
 def refresh_manage_sync_folders_rows(host: Any) -> bool:
     """Re-project the Manage sync folders rows if that view is showing.
 
@@ -361,6 +410,10 @@ def refresh_manage_sync_folders_rows(host: Any) -> bool:
     if controller.snapshot.roots == before:
         return False
     controller.refresh_roots()
+    # TASK-34000.30 (N-19, AC#2): a row that changed may be a folder whose
+    # history is now readable. Receipts never change the rows, so this
+    # re-read's own publication finds them unchanged and stops here.
+    schedule_manage_sync_folders_receipts(host)
     return True
 
 
@@ -542,5 +595,6 @@ __all__ = [
     "refresh_manage_sync_folders_rows",
     "release_library_notes_sync_attention_listener",
     "schedule_library_notes_sync_attention",
+    "schedule_manage_sync_folders_receipts",
     "signal_library_note_lasting_sync",
 ]

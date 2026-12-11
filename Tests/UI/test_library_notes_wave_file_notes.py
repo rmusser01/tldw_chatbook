@@ -90,12 +90,17 @@ async def test_empty_folder_files_explains_itself_and_offers_the_sync_folder(
     replica = FileNotesReplica(":memory:")
     workspace = LibraryFileNotesWorkspace(root=None, replica=replica)
     async with _production_workspace_context(workspace, size=WIDE) as pilot:
-        assert _static_text(workspace, "#file-notes-empty-purpose") == (
+        # TASK-34000.30 (N-37): pre-link, the purpose line and the offer
+        # live in the one centred empty state.
+        assert _static_text(workspace, "#file-notes-unlinked-copy") == (
             FOLDER_FILES_EMPTY_COPY
         )
-        assert workspace.query_one("#file-notes-empty-purpose").display
+        assert workspace.query_one("#file-notes-unlinked-copy").display
+        assert workspace.query_one("#file-notes-unlinked-empty").display
 
-        use_configured = workspace.query_one("#file-notes-use-sync-folder", Button)
+        use_configured = workspace.query_one(
+            "#file-notes-empty-use-sync-folder", Button
+        )
         assert use_configured.display
         assert str(use_configured.label) == "Use synced-notes"
 
@@ -124,8 +129,10 @@ async def test_empty_folder_files_explains_itself_and_offers_the_sync_folder(
             lambda: workspace.root == configured.resolve(),
             "the configured sync folder was never linked",
         )
-        assert not workspace.query_one("#file-notes-empty-purpose").display
-        assert not workspace.query_one("#file-notes-use-sync-folder", Button).display
+        assert not workspace.query_one("#file-notes-unlinked-empty").display
+        assert not workspace.query_one(
+            "#file-notes-empty-use-sync-folder", Button
+        ).display
     await workspace.shutdown()
     replica.close()
 
@@ -155,7 +162,9 @@ async def test_a_relative_configured_sync_folder_is_not_offered(
     async with _production_workspace_context(workspace, size=WIDE) as pilot:
         await pilot.pause()
         assert workspace._configured_sync_folder() is None
-        assert not workspace.query_one("#file-notes-use-sync-folder", Button).display
+        assert not workspace.query_one(
+            "#file-notes-empty-use-sync-folder", Button
+        ).display
     await workspace.shutdown()
     replica.close()
 
@@ -178,8 +187,10 @@ async def test_no_configured_sync_folder_offers_no_button(
     async with _production_workspace_context(workspace, size=WIDE) as pilot:
         await pilot.pause()
         assert workspace._configured_sync_folder() is None
-        assert not workspace.query_one("#file-notes-use-sync-folder", Button).display
-        assert workspace.query_one("#file-notes-empty-purpose").display
+        assert not workspace.query_one(
+            "#file-notes-empty-use-sync-folder", Button
+        ).display
+        assert workspace.query_one("#file-notes-unlinked-copy").display
     await workspace.shutdown()
     replica.close()
 

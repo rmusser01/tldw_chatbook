@@ -165,40 +165,67 @@ class _SyncController:
         self._rows = iter(rows)
         self.snapshot = SimpleNamespace(roots=next(self._rows))
         self.calls: list[bool] = []
+        self.receipt_reads = 0
 
     def refresh_roots(self, *, publish: bool = True) -> None:
         self.calls.append(publish)
         if not publish:
             self.snapshot = SimpleNamespace(roots=next(self._rows, self.snapshot.roots))
 
+    async def refresh_receipts(self) -> None:
+        self.receipt_reads += 1
 
-def test_manage_sync_folders_rows_follow_a_publication_and_publish_only_a_change() -> (
+
+@pytest.mark.asyncio
+async def test_manage_sync_folders_rows_follow_a_publication_and_publish_only_a_change() -> (
     None
 ):
     """The rows re-project through the same listener seam; a no-change refresh
-    publishes nothing, so the publication's own attention refresh cannot loop."""
+    publishes nothing, so the publication's own attention refresh cannot loop.
 
+    TASK-34000.30 (N-19, AC#2): a change also re-reads Receipts, as a worker
+    given a callable (never a coroutine object); no change schedules nothing.
+    """
+    import asyncio
+
+    scheduled: list[tuple[object, dict]] = []
     changed = _SyncController([("row-old",), ("row-new",)])
     host = SimpleNamespace(
-        _library_notes_view="lasting_roots", _library_notes_sync_controller=changed
+        _library_notes_view="lasting_roots",
+        _library_notes_sync_controller=changed,
+        run_worker=lambda work, **kwargs: scheduled.append((work, kwargs)),
     )
     assert attention.refresh_manage_sync_folders_rows(host) is True
     assert changed.calls == [False, True]
+    assert [kwargs for _, kwargs in scheduled] == [
+        {"exclusive": True, "group": "library_notes_sync_receipts"}
+    ]
+    assert callable(scheduled[0][0]) and not asyncio.iscoroutine(scheduled[0][0])
+    await scheduled[0][0]()
+    assert changed.receipt_reads == 1
 
+    unchanged_scheduled: list[tuple[object, dict]] = []
     unchanged = _SyncController([("row-same",), ("row-same",)])
     host = SimpleNamespace(
-        _library_notes_view="lasting_roots", _library_notes_sync_controller=unchanged
+        _library_notes_view="lasting_roots",
+        _library_notes_sync_controller=unchanged,
+        run_worker=lambda work, **kwargs: unchanged_scheduled.append((work, kwargs)),
     )
     assert attention.refresh_manage_sync_folders_rows(host) is False
     assert unchanged.calls == [False]
+    assert unchanged_scheduled == []
 
     # Not on Manage sync folders: nothing is re-projected.
+    elsewhere_scheduled: list[tuple[object, dict]] = []
     elsewhere = _SyncController([("row-old",), ("row-new",)])
     host = SimpleNamespace(
-        _library_notes_view="list", _library_notes_sync_controller=elsewhere
+        _library_notes_view="list",
+        _library_notes_sync_controller=elsewhere,
+        run_worker=lambda work, **kwargs: elsewhere_scheduled.append((work, kwargs)),
     )
     assert attention.refresh_manage_sync_folders_rows(host) is False
     assert elsewhere.calls == []
+    assert elsewhere_scheduled == []
     assert attention.refresh_manage_sync_folders_rows(SimpleNamespace()) is False
 
 

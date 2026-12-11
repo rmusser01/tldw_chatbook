@@ -1500,7 +1500,18 @@ _BUDGETS: dict[str, int] = {
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
     # directory, which shutil.which searches first on Windows.
-    "tldw_chatbook/Notes/file_notes_git_service.py": 11404,
+    # 2026-12-03, TASK-34000.30 N-36 (owner decision: expand limits, don't
+    # contort code; rebased onto dev 9fc2b5ae5b): the read-only Session Git
+    # diff admission and runner (start_diff, _run_diff, _read_session_diff,
+    # the stdout_limit seam on _run_status_command): 11404 -> 11622 (measured).
+    # 2026-12-03, TASK-34000.30 N-36 security review fix round 1 (owner
+    # decision: expand limits, don't contort code): stderr cap and extra
+    # environment on _run_status_command, any non-zero exit an error, stdout
+    # vs stderr overflow, Git-missing check: 11622 -> 11658 (measured).
+    # 2026-12-03, TASK-34000.30 N-36 (UI) (owner decision: expand limits,
+    # don't contort code): escaping and bounding the diff run off the event
+    # loop: 11658 -> 11660 (measured).
+    "tldw_chatbook/Notes/file_notes_git_service.py": 11660,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-36944.2, 2026-11-03: +6 for the public `setting` Console reads.
     # TASK-36950.3/.4, 2026-11-13: _run_one's fleet and run-log tool closures
@@ -1584,7 +1595,25 @@ _BUDGETS: dict[str, int] = {
     # own +40; same owner decision: expand limits, don't contort code).
     # 2026-11-30, TASK-41049 (same waiver; rebased onto dev 6b2d71de7a): 9913 ->
     # 9925 (+12). The workspace answers the backup check from its live editor.
-    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 9925,
+    # 2026-12-03, TASK-34000.30 N-36 (UI) (owner decision: expand limits,
+    # don't contort code): View diff, its dialog seam and the staged-diff
+    # disclosure: 9925 -> 10086 (measured). Review fix round 1 (same
+    # decision): View diff says it is loading and drops a read the index
+    # moved under; the review disclosure never sticks on Loading: 10086 ->
+    # 10124 (measured).
+    # 2026-12-03, TASK-34000.30 N-37 (owner approval 2026-12-03, scope A;
+    # owner decision: expand limits, don't contort code): the unlinked Folder
+    # files empty state and rail budget -- the centred empty state, the rows
+    # it hides, the re-resolve on link and the folder row's refit after a
+    # hide: 10124 -> 10261 (measured).
+    # 2026-12-10, TASK-34000.30 N-37 review fix round 1 (same owner decision):
+    # focus never lands in the hidden folder row before a link -- the wait's
+    # way out, then the empty state's Choose folder…, take it (review I-1):
+    # 10261 -> 10335 (measured).
+    # 2026-12-10, TASK-34000.30 final review (same owner decision): Use
+    # <folder> hands focus back like Choose folder… (N-1), and View diff
+    # refuses while a Stage/Unstage is admitted (M6): 10335 -> 10354 (measured).
+    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 10354,
     # 2026-11-02: +3 shared store-error import (TASK-36949.5).
     # TASK-38714 re-review, 2026-11-05: 9429 -> 9436 (+7). A failed
     # connection build closes the connection it opened instead of leaking it.
@@ -2222,7 +2251,12 @@ _BUDGETS: dict[str, int] = {
     # One-row Session Git buttons truncate instead of wrapping at width 0.
     # TASK-38755, 2026-11-05 (same waiver): 4265 -> 4278 (+13). Fixed-region
     # lines refit on their own Resize when a child scrollbar narrows them.
-    "tldw_chatbook/Widgets/Library/library_file_notes_git_panel.py": 4278,
+    # 2026-12-03, TASK-34000.30 N-36 (UI) (owner decision: expand limits,
+    # don't contort code): View diff, its dialog seam and the staged-diff
+    # disclosure: 4278 -> 4424 (measured). Review fix round 1 (same
+    # decision): View diff waits while the index updates and names the row
+    # state it was asked for: 4424 -> 4434 (measured).
+    "tldw_chatbook/Widgets/Library/library_file_notes_git_panel.py": 4434,
     # 2026-11-29, TASK-41049 review r1 (owner rule 2026-10-04: raise by the
     # change's own lines): the inspector answers for its Advanced payload: +8.
     "tldw_chatbook/UI/MCP_Modules/mcp_inspector.py": 4182,

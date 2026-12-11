@@ -103,6 +103,10 @@ GUARD_DATA_PREFIXES = ("Tests/Architecture/", "Tests/Performance/")
 HEAVY_TEST_FILES = {
     "Tests/UI/test_library_shell.py",
     "Tests/Backup_Recovery/test_response_rules_restore.py",
+    # 2026-12-11, TASK-34000.30: 211 tests took 19:14 run whole in the
+    # dev-light job (PR #4073) and pushed it past its 40-minute timeout. The
+    # UI Fast Lane already runs its census node ids; nightly runs it whole.
+    "Tests/UI/test_library_file_notes_workspace.py",
 }
 # A changed module (or data file) with more runnable dependents than this is
 # sampled: only dependents a PR lane runs, breadth first, and at most this many

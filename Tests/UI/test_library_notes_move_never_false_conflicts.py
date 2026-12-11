@@ -931,14 +931,15 @@ async def test_a_notes_canvas_sync_still_restores_a_grip_the_user_did_not_choose
     ("journey", "linked", "size", "expected"),
     [
         pytest.param(
-            "switch", False, LIBRARY_TEST_SIZE, "file-notes-choose-root",
+            # TASK-34000.30 (N-37): unlinked, the empty state's Choose folder….
+            "switch", False, LIBRARY_TEST_SIZE, "file-notes-empty-choose",
             id="switch-no-folder",
         ),
         pytest.param(
             "switch", True, LIBRARY_TEST_SIZE, "file-notes-search", id="switch-linked"
         ),
         pytest.param(
-            "rail-entry", False, LIBRARY_TEST_SIZE, "file-notes-choose-root",
+            "rail-entry", False, LIBRARY_TEST_SIZE, "file-notes-empty-choose",
             id="rail-entry-no-folder",
         ),
         pytest.param(

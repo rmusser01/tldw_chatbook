@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import fields, replace
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -977,3 +978,184 @@ def test_a_refused_file_that_is_not_a_candidate_is_a_skip_not_an_activation_bloc
     assert review.activation_blockers == ()
     assert review.can_activate is True
     assert review.skip_count == 1
+
+
+# --- TASK-34000.30 (N-35) -------------------------------------------------
+
+_PLUS_TWO = timezone(timedelta(hours=2))
+
+
+def _comparison(note_updated_at, file_modified_ns) -> ConflictComparison:
+    return ConflictComparison(
+        binding_id="bind-1",
+        note_title="Note",
+        relative_path="note.md",
+        note_version=2,
+        note_updated_at=note_updated_at,
+        file_modified_ns=file_modified_ns,
+        note_character_count=74,
+        note_line_count=8,
+        file_character_count=75,
+        file_line_count=8,
+        diff="",
+        input_elided=False,
+        output_elided=False,
+    )
+
+
+def test_comparison_times_read_as_local_minutes_and_name_the_newer_side() -> None:
+    """AC#4: one local "YYYY-MM-DD HH:MM" form both sides, the newer marked.
+
+    The review's own pair: 1791012703718513183 ns is
+    2026-10-03T07:31:43.718513Z, five seconds after the note's 07:31:38.164
+    UTC. Both read 09:31 at +02:00, and the FILE is still named newer --
+    the case a minute-only comparison would get wrong.
+    """
+    note, file = lasting_state.comparison_time_lines(
+        _comparison("2026-10-03T07:31:38.164000+00:00", 1791012703718513183),
+        tz=_PLUS_TWO,
+    )
+    assert note == "updated 2026-10-03 09:31"
+    assert file == "modified 2026-10-03 09:31 (newer)"
+
+
+def test_comparison_times_cover_a_tie_and_an_unknown_note_time() -> None:
+    """AC#4: a tie names neither side newer; an unknown time marks nothing."""
+    same = datetime(2026, 10, 3, 7, 31, 38, 164000, tzinfo=UTC)
+    ns = int(same.timestamp()) * 1_000_000_000 + 164_000_000
+    assert lasting_state.comparison_time_lines(
+        _comparison(same.isoformat(), ns), tz=_PLUS_TWO
+    ) == ("updated 2026-10-03 09:31 (same time)", "modified 2026-10-03 09:31 (same time)")
+    assert lasting_state.comparison_time_lines(
+        _comparison(None, ns), tz=_PLUS_TWO
+    ) == ("update time unknown", "modified 2026-10-03 09:31")
+
+
+@pytest.mark.parametrize(
+    "stored",
+    ["2026-10-03T07:31:38", "2026-10-03T07:31:38Z", "2026-10-03 07:31:38+00:00"],
+    ids=["naive-is-utc", "zulu", "space-separator"],
+)
+def test_a_stored_note_time_in_any_shape_never_reaches_the_screen_raw(
+    stored,
+) -> None:
+    """Review Focus 1: every shape ``ConflictComparison`` admits reads as the
+    same local minute (a file time of 1 ns makes the note the newer side)."""
+    note, _file = lasting_state.comparison_time_lines(
+        _comparison(stored, 1), tz=_PLUS_TWO
+    )
+    assert note == "updated 2026-10-03 09:31 (newer)"
+    assert "T07" not in note and stored not in note
+
+
+def test_an_unparseable_or_missing_time_parses_as_unknown() -> None:
+    """Review Focus 1: ``ConflictComparison`` refuses junk, but a history row
+    or a future caller may not -- the parser never hands raw text back."""
+    assert lasting_state.parse_sync_timestamp("not a time") is None
+    assert lasting_state.parse_sync_timestamp("") is None
+    assert lasting_state.parse_sync_timestamp(None) is None
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("weird"),
+        OSError(),
+        KeyError("x"),
+        type("NoteMissing", (RuntimeError,), {"reason_code": "note_missing"})(
+            "note_missing"
+        ),
+    ],
+    ids=["runtime", "os", "key", "uncopied-reason"],
+)
+def test_an_unrecognised_failure_never_names_its_exception_class(error) -> None:
+    """AC#5: a plain sentence and a next action naming an on-screen control;
+    the class stays in the log. RED on dev: "Check failed — RuntimeError."."""
+    from loguru import logger
+
+    messages: list[str] = []
+    sink = logger.add(lambda m: messages.append(m.record["message"]), level="WARNING")
+    try:
+        root_line = lasting_state.check_failure_line(error, root_id="root-1")
+        setup_line = lasting_state.check_failure_line(error)
+        failure, next_action = lasting_state.check_failure_row(
+            error, root_id="root-1", verb="Recovery"
+        )
+    finally:
+        logger.remove(sink)
+    name = type(error).__name__
+    for text in (root_line, setup_line, failure):
+        assert name not in text, text
+        assert "Error" not in text, text
+    assert root_line.endswith("Press Check again to retry.")
+    assert setup_line.endswith("then press Check changes.")
+    assert failure == "Recovery failed — the cause wasn't recognized"
+    assert next_action == "sync_now"
+    assert any(f"error_type={name}" in message for message in messages)
+
+
+_MINUS_EIGHT = timezone(timedelta(hours=-8))
+#: 253402300800 s is 10000-01-01T00:00:00Z -- a file time btrfs and tmpfs can
+#: store, and one ``datetime`` cannot represent.
+_YEAR_10000_NS = 253402300800 * 1_000_000_000
+
+
+@pytest.mark.parametrize(
+    ("note_updated_at", "file_modified_ns", "tz", "expected"),
+    [
+        (
+            "0001-01-01T00:00:00Z",
+            1791012703718513183,
+            _MINUS_EIGHT,
+            ("updated 0001-01-01", "modified 2026-10-02 23:31 (newer)"),
+        ),
+        (
+            "9999-12-31T23:30:00+00:00",
+            1791012703718513183,
+            _PLUS_TWO,
+            ("updated 9999-12-31 (newer)", "modified 2026-10-03 09:31"),
+        ),
+        (
+            "2026-10-03T07:31:38.164000+00:00",
+            _YEAR_10000_NS,
+            _PLUS_TWO,
+            ("updated 2026-10-03 09:31", "modification time unknown"),
+        ),
+    ],
+    ids=["year-1-note", "year-9999-note", "year-10000-file"],
+)
+def test_an_out_of_range_time_falls_back_instead_of_raising(
+    note_updated_at, file_modified_ns, tz, expected
+) -> None:
+    """Task 5 review Minor 1: ``ConflictComparison`` admits any ISO text and
+    any non-negative ns, so View comparison composed these and raised
+    ``OverflowError``. A side the local zone cannot hold reads date-only; a
+    file time ``datetime`` cannot hold reads unknown."""
+    assert (
+        lasting_state.comparison_time_lines(
+            _comparison(note_updated_at, file_modified_ns), tz=tz
+        )
+        == expected
+    )
+
+
+def test_the_minute_label_never_raises_for_a_moment_the_zone_cannot_hold() -> None:
+    """Task 5 review Minor 1: the history row's formatter too."""
+    assert (
+        lasting_state.local_minute_label(datetime(1, 1, 1, tzinfo=UTC), tz=_MINUS_EIGHT)
+        == "0001-01-01"
+    )
+    assert (
+        lasting_state.local_minute_label(
+            datetime(9999, 12, 31, 23, 30, tzinfo=UTC), tz=_PLUS_TWO
+        )
+        == "9999-12-31"
+    )
+
+
+def test_the_activated_review_flag_must_be_a_boolean() -> None:
+    """Task 5 review Minor 5: ``activated`` is checked like the other flags."""
+    with pytest.raises(TypeError, match="flags"):
+        lasting_state.LastingSyncReview(activated=1)
+    assert lasting_state.LastingSyncReview(activated=True).history_reachable is True
+    assert lasting_state.LastingSyncReview(source="setup").history_reachable is False

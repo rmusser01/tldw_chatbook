@@ -12,6 +12,7 @@ from loguru import logger
 from tldw_chatbook.Notes.note_import_discovery import folder_is_obsidian_vault
 
 from tldw_chatbook.Library.library_notes_lasting_sync_state import (
+    ITEM_LABEL_MAX_CHARS,
     LASTING_SYNC_HISTORY_PAGE_SIZE,
     LastingSyncApplyBlocker,
     LastingSyncHistory,
@@ -62,6 +63,7 @@ from tldw_chatbook.Notes.notes_sync_models import (
     NotesSyncDirection,
     NotesSyncOperationState,
 )
+from tldw_chatbook.Utils.Utils import elide_path_middle
 
 
 def _carries_obsidian_marker(folder: str) -> bool:
@@ -313,6 +315,26 @@ _CHOICES_BY_LABEL = {
 }
 
 
+def _project_write_receipt(receipt: RuntimeWriteReceipt) -> LastingSyncWriteReceipt:
+    """One runtime write as a Receipts row, its labels shortened to fit.
+
+    TASK-34000.30 fix round 1 (Critical 1): a synced file's relative path may
+    run to 4096 characters, a row label to ``ITEM_LABEL_MAX_CHARS``. The path
+    keeps its start and its file name around a middle ellipsis; the title
+    (already bounded by the runtime) keeps its start.
+    """
+
+    title = receipt.note_title
+    if len(title) > ITEM_LABEL_MAX_CHARS:
+        title = f"{title[: ITEM_LABEL_MAX_CHARS - 1]}…"
+    return LastingSyncWriteReceipt(
+        datetime.fromtimestamp(receipt.completed_at / 1e9).strftime("%Y-%m-%d %H:%M"),
+        _RECEIPT_EFFECTS.get(receipt.kind, "Synced"),
+        elide_path_middle(receipt.relative_path, ITEM_LABEL_MAX_CHARS),
+        title,
+    )
+
+
 class LibraryNotesSyncController:
     """Own chooser/review tasks while storage and Textual remain late-bound."""
 
@@ -348,6 +370,9 @@ class LibraryNotesSyncController:
         self._expanded_binding_id: str | None = None
         self._projection_root_id: str | None = None
         self._receipt_generation = 0
+        #: TASK-34000.30 fix round 1 (Minor 2): the open path's Receipts read
+        #: and a background re-read can overlap; only the newest one publishes.
+        self._write_receipts_generation = 0
         self._history_generation = 0
         self._history_request_page = 1
         self._history_origin: tuple[str, str, str] | None = None
@@ -453,6 +478,7 @@ class LibraryNotesSyncController:
                 stale=current.stale if stale is None else stale,
                 activation=current.activation if activation is None else activation,
                 source=current.source,
+                activated=current.activated,
             ),
         )
 
@@ -467,6 +493,7 @@ class LibraryNotesSyncController:
         labels: dict[str, RuntimeConflictLabel] | None = None,
         selections: tuple[ConflictSelection, ...] | None = None,
         binding_labels: dict[str, RuntimeBindingLabel] | None = None,
+        activated: bool = False,
     ) -> LastingSyncReview:
         projected_labels = self._review_labels if labels is None else labels
         review = build_reconciliation_review(
@@ -487,6 +514,9 @@ class LibraryNotesSyncController:
         return replace(
             review,
             source=source,
+            # TASK-34000.30 (N-35, Task 5 review Minor 2): a re-projection
+            # keeps an activated review's history reachable.
+            activated=activated,
             rows=tuple(
                 replace(
                     row,
@@ -930,7 +960,12 @@ class LibraryNotesSyncController:
         )
 
     def _record_root_failure(
-        self, root_id: str, error: BaseException, *, verb: str
+        self,
+        root_id: str,
+        error: BaseException,
+        *,
+        verb: str,
+        recheck_label: str = "Check changes",
     ) -> str:
         """Name one refused root action on its row, and return the status line.
 
@@ -938,12 +973,21 @@ class LibraryNotesSyncController:
         this controller used to set a generic line, leave the row at its last
         projection and log nothing. ``check_failure_row`` is the one site
         that logs the refusal (metadata only) and names it.
+
+        ``recheck_label`` names the re-check control on the screen the line
+        renders on (TASK-34000.30 N-35, AC#5): the row's own **Check changes**
+        on the roots list, the stale review's **Check again** after Apply.
         """
 
         failure, next_action = check_failure_row(error, root_id=root_id, verb=verb)
         self._root_failures[root_id] = (failure, next_action)
         self.refresh_roots(publish=False)
-        return f"{failure}. Next: {_ACTION_LABELS.get(next_action, 'Check changes')}."
+        label = (
+            recheck_label
+            if next_action == "sync_now"
+            else _ACTION_LABELS.get(next_action, recheck_label)
+        )
+        return f"{failure}. Next: {label}."
 
     def _clear_root_failure(self, root_id: str) -> bool:
         """Drop a root's refusal overlay once an action on it succeeds."""
@@ -976,42 +1020,50 @@ class LibraryNotesSyncController:
         )
 
     async def refresh_receipts(self) -> None:
-        """Project the newest completed writes across the visible roots.
+        """Project the newest completed writes across every sync folder.
 
         task-32534 AC#3: lasting sync writes to disk and into notes on its
         own schedule; before this the only trace was the file itself.
+        TASK-34000.30 (N-19): every root, not the visible page, and a root
+        whose history cannot be read is counted -- never shown as "no
+        writes" (``write_receipts_unreadable``).
         """
 
+        self._write_receipts_generation += 1
+        generation = self._write_receipts_generation
         collected: list[tuple[int, LastingSyncWriteReceipt]] = []
-        for row in self._state.roots:
+        unreadable = 0
+        for row in self._all_roots:
             try:
                 receipts = await self._runtime.write_receipts(row.root_id)
+                # Fix round 1 (Critical 1): projecting is part of reading. A
+                # receipt that cannot be shown used to raise past this guard,
+                # leaving the list on "Reading sync history…" (or exiting the
+                # app from a worker); now its folder counts as unreadable.
+                projected = [
+                    (receipt.completed_at, _project_write_receipt(receipt))
+                    for receipt in receipts
+                ]
             except Exception as error:  # noqa: BLE001 - bounded, metadata only
                 # Fix round 1: one root that cannot answer used to abort the
                 # loop and blank every other root's receipts.
+                unreadable += 1
                 logger.warning(
                     "notes sync receipts unavailable for one root; error_type={}",
                     type(error).__name__,
                 )
                 continue
-            for receipt in receipts:
-                collected.append(
-                    (
-                        receipt.completed_at,
-                        LastingSyncWriteReceipt(
-                            datetime.fromtimestamp(
-                                receipt.completed_at / 1e9
-                            ).strftime("%Y-%m-%d %H:%M"),
-                            _RECEIPT_EFFECTS.get(receipt.kind, "Synced"),
-                            receipt.relative_path,
-                            receipt.note_title,
-                        ),
-                    )
-                )
+            collected.extend(projected)
+        if generation != self._write_receipts_generation:
+            # A newer read started while this one ran; its answer is the one
+            # to show (fix round 1, Minor 2).
+            return
         collected.sort(key=lambda entry: entry[0], reverse=True)
         self._state = replace(
             self._state,
             write_receipts=tuple(receipt for _, receipt in collected[:20]),
+            write_receipts_unreadable=unreadable,
+            write_receipts_read=True,
         )
         self._publish()
 
@@ -1031,7 +1083,13 @@ class LibraryNotesSyncController:
         self._publish()
 
     def return_to_roots(self) -> None:
-        """Leave a persisted-root review and restore the bounded root list."""
+        """Leave a persisted-root review and restore the bounded root list.
+
+        TASK-34000.30 fix round 1 (Minor 3): every arrival at the list reads
+        Receipts again (both callers start that read), so until it answers
+        nothing from the last read says "No writes yet" or "Couldn't read";
+        the rows that were read stay.
+        """
 
         self._begin_unbound_lifecycle()
         self.refresh_roots(publish=False)
@@ -1039,6 +1097,8 @@ class LibraryNotesSyncController:
             self._state,
             phase="roots",
             status_line="Sync folders refreshed.",
+            write_receipts_read=False,
+            write_receipts_unreadable=0,
         )
         self._publish()
 
@@ -1084,6 +1144,8 @@ class LibraryNotesSyncController:
             root_page=self._state.root_page,
             root_page_count=self._state.root_page_count,
             write_receipts=self._state.write_receipts,
+            write_receipts_unreadable=self._state.write_receipts_unreadable,
+            write_receipts_read=self._state.write_receipts_read,
         )
         self._publish()
         return True
@@ -1462,7 +1524,11 @@ class LibraryNotesSyncController:
             self._forget_root_selections(root_id)
             self._clear_comparison()
             self._project_review(stale=True)
-            status_line = self._record_root_failure(root_id, error, verb="Apply")
+            # TASK-34000.30 (N-35, AC#5): the stale review's control is Check
+            # again; Check changes lives on the roots list and setup form.
+            status_line = self._record_root_failure(
+                root_id, error, verb="Apply", recheck_label="Check again"
+            )
             self._state = replace(
                 self._state,
                 phase="review",
@@ -2424,6 +2490,13 @@ class LibraryNotesSyncController:
                     f"{applied_count} applied · listed under Receipts"
                     if accepted
                     else ""
+                ),
+                # TASK-34000.30 (N-35, AC#6): the activated root's history is
+                # reachable from its receipt; ``source`` stays as reviewed.
+                review=(
+                    replace(self._state.review, activated=True)
+                    if accepted
+                    else self._state.review
                 ),
             )
             self.refresh_roots()

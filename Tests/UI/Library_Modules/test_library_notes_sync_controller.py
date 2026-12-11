@@ -975,12 +975,15 @@ async def test_control_failure_publishes_explicit_bounded_recovery_action() -> N
 
     assert controller.snapshot.phase == "roots"
     # task-32545 AC#3: was "Review root status" -- an instruction to read a
-    # row that had not changed. The line now names the category and the next
-    # action, and the row carries the same failure (task-32534 AC#1).
+    # row that had not changed. The line now says it plainly and names the
+    # next action, and the row carries the same failure (task-32534 AC#1).
+    # TASK-34000.30 (N-35, AC#5): no exception class name on either.
     assert controller.snapshot.status_line == (
-        "Action failed — RuntimeError. Next: Check changes."
+        "Action failed — the cause wasn't recognized. Next: Check changes."
     )
-    assert controller.snapshot.roots[0].failure == "Action failed — RuntimeError"
+    assert controller.snapshot.roots[0].failure == (
+        "Action failed — the cause wasn't recognized"
+    )
     # Fix round 1: the overlay owns the LABEL, never the status -- rewriting
     # `status` re-enabled controls the canvas blocks by status.
     assert controller.snapshot.roots[0].status == "up_to_date"
@@ -3365,7 +3368,10 @@ async def test_refused_check_setup_names_its_reason_and_logs_it(
 
     status_line = controller.snapshot.status_line
     assert expected in status_line
-    assert status_line != "Check failed. Review the folder and settings, then try again."
+    # A known reason never reads as (or alongside) the unrecognised-cause
+    # fallback. Was a `!=` against the pre-TASK-34000.30 fallback text, which
+    # nothing produces any more (Task 5 review Minor 4).
+    assert "doesn't recognize" not in status_line
     assert controller.snapshot.phase == "configure"
     joined = "\n".join(messages)
     assert reason in joined

@@ -1610,6 +1610,13 @@ MINIMUM_FILES = 3190
 # TASK-45830: lane the two re-pinned Console files that drifted red off every
 # lane, after TASK-45820's entries; re-counted on dev 4d35801ee9 (3190 + 2).
 MINIMUM_FILES = 3192
+# 2026-12-10, TASK-34000.30 (Notes sync and Folder files; rebase onto
+# 2bb0e6277d): this PR's census rows -- the Notes wave-3/wave-4 layout and
+# wave-list files, the export and owed-reload Folder files guards, Receipts,
+# comparison copy, View imported notes, the Session Git diff, the unlinked
+# Folder files layout and the PR-edited Folder files files. The floor is the
+# measured entry count.
+MINIMUM_FILES = 3207
 
 
 def read_census(path: Path) -> list[str]:

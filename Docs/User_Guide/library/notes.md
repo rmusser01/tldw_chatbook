@@ -805,8 +805,11 @@ silently settled by a global winner policy. Server setup is visibly disabled
 with **Unavailable — server sync-folder capability not installed**.
 
 For an eligible conflict where the same bound note and file both changed,
-choose **View comparison** to inspect their current text and metadata, then
-stage exactly one choice:
+choose **View comparison** to inspect their current text and metadata. The
+comparison shows when each side last changed in the same local form — "Note
+v2, updated 2026-10-03 09:31 (newer)" beside "File modified 2026-10-03 07:31"
+— and marks the newer side, or says "(same time)". Then stage exactly one
+choice:
 
 - **Keep file** updates the bound Library note from that file.
 - **Keep note** replaces that file with the bound Library note.
@@ -840,7 +843,9 @@ changed, failed, interrupted, or unsupported resolution remains visible with
 its safe next action instead of guessing or writing through the failure.
 Before a new root is activated, its review shows "Resolution history
 unavailable — it starts after this root is activated" on the line above the
-action bar.
+action bar. Once that root is activated, its receipt opens **Resolution
+history** directly and the line is gone. History rows show their time in the
+same local "YYYY-MM-DD HH:MM" form.
 
 Deletion, identity, move, representation, duplicate-authority, managed-folder,
 pause, capability, and activation attention remain blocked; this conflict
@@ -867,7 +872,12 @@ the app cannot run says so on the row itself: the row flips to "⚠ Needs
 attention · Check failed — <reason> · Next: <action>" and offers that action's
 control — Check changes on a paused root reads "Check failed — folder is
 paused · Next: Resume" and puts **Resume** first. The reason is never the
-exception text; where the cause cannot be named, the row states its category.
+exception text; where the cause cannot be named, the row says "the cause
+wasn't recognized" and offers **Check changes**. A **Review**, **Review
+migration** or **Check again** whose check fails that way opens the review with
+"Check failed for a reason Chatbook doesn't recognize. Press Check again to
+retry.", and an **Apply reviewed** that fails that way leaves the review stale
+with "Apply failed — the cause wasn't recognized. Next: Check again."
 A failure changes only what the row SAYS, never what it is: a disconnected or
 externally-held folder keeps its Check disabled with its own reason, and never
 grows a Pause it should not have. The next action you run on that root clears
@@ -896,10 +906,20 @@ read when the app starts and when a folder is set up: rename a sync-managed
 folder in the Notes tree and its row keeps the old title until the next start.
 
 **Receipts**, under the root list, is where the writes lasting sync performs
-on its own show up: the newest 20 across every listed root, newest first, as
+on its own show up: the newest 20 across every sync folder, newest first, as
 "when · what happened · file · note" — "2026-09-14 07:34 · Wrote note to file ·
 People/Sam.md · Sam" for a note you edited in Chatbook, "Updated note from
 file" for a file you edited on disk (task-32534).
+Receipts are read from every connected folder, not only the page of folders
+on screen, each time you open the list. When a folder's history cannot be
+read — for example in the moments after launch, before sync is ready — the
+section says "Couldn't read sync history for N folder(s)." with a **Retry**
+button instead of claiming nothing was written, and lists any writes it did
+read from the other folders below that line. "No writes yet." means every
+folder's history was read and none had a write. A path too long for the row
+is shortened in the middle, keeping its file name. The list reads again on
+its own when you come back to it from a review, when a folder becomes active
+while it is open, and whenever you press **Retry**.
 
 Saving a note in Chatbook is enough to produce that "Wrote note to file" row:
 a note inside an active root that you save in the editor is written to its
@@ -1231,9 +1251,11 @@ reason. The links figure counts every `[[link]]` that found a note the same
 batch created, across all of them, which is why it can be larger than the
 number of notes that carry one. When the batch imported notes containing
 Obsidian embeds, the receipt says so too ("3 embedded files left as text").
-The receipt's own action then takes you to the Notes list holding what it
-created, with the count on its label, and leaves focus where leaving Import
-once does: on the first note row. A file the app skipped for you — an unchanged repeat, an empty or
+The receipt's own action, **View N imported notes**, takes you to the Notes
+list with the import's destination folder opened and its first imported
+note focused and in view. If that note can no longer be found, focus lands
+where leaving Import once does: on the first note row. A key or click of
+yours before the note opens keeps focus where you put it. A file the app skipped for you — an unchanged repeat, an empty or
 unsupported source — keeps its own reason there; only a row you set to Skip
 yourself reads "Skipped by you." A partial receipt states what finished. Retryable failures show
 **Retry N failures**; a cancelled batch with unfinished items shows **Retry

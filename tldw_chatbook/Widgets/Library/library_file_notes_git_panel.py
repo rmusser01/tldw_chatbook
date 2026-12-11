@@ -420,6 +420,25 @@ def _group_path_for_display(row: SessionGitRow) -> str:
     return f"{source} -> {_repository_path_for_display(destination)}"
 
 
+#: TASK-34000.30 (N-36): which sides of a row "View diff" reads -- staged
+#: (True) then unstaged (False). A conflict row offers its worktree side:
+#: Git shows the unmerged diff (pre-flight ruling R4, 2026-12-03).
+_DIFF_SIDES_BY_ROW_STATE: dict[str, tuple[bool, ...]] = {
+    "unstaged": (False,),
+    "owned": (True,),
+    "external_staged": (True,),
+    "owned_newer_edits": (True, False),
+    "owned_topology_changed": (True, False),
+    "external_partial": (True, False),
+    "conflict": (False,),
+}
+#: Rows Git cannot be asked to diff safely: a one-line reason takes View
+#: diff's place (ruling R4). Other rows without a diff (clean, ignored,
+#: unsafe_closure, ambiguous_lineage, unavailable, error) already state
+#: their blocker on the row's own line and show neither.
+_DIFF_UNAVAILABLE_ROW_STATES = frozenset({"nested_repository", "unsupported"})
+
+
 def _push_destination_summary(destination: PushDestinationProjection) -> str:
     """Format only the sanitized projection without reconstructing a URL."""
     host = f"[{destination.host}]" if ":" in destination.host else destination.host
@@ -690,6 +709,7 @@ class LibraryFileNotesGitPanel(Vertical):
     #file-notes-git-empty,
     #file-notes-git-status,
     #file-notes-git-selected-note,
+    #file-notes-git-view-diff-reason,
     #file-notes-git-action-status {
         height: auto;
         min-height: 1;
@@ -698,6 +718,7 @@ class LibraryFileNotesGitPanel(Vertical):
     #file-notes-git-repository,
     #file-notes-git-status,
     #file-notes-git-selected-note,
+    #file-notes-git-view-diff-reason,
     #file-notes-git-action-status {
         max-height: 2;
         overflow: hidden hidden;
@@ -717,12 +738,14 @@ class LibraryFileNotesGitPanel(Vertical):
     #file-notes-git-empty,
     #file-notes-git-status,
     #file-notes-git-selected-note,
+    #file-notes-git-view-diff-reason,
     #file-notes-git-action-status {
         color: $text-muted;
     }
 
     #file-notes-git-action-status,
-    #file-notes-git-selected-note {
+    #file-notes-git-selected-note,
+    #file-notes-git-view-diff-reason {
         display: none;
     }
 
@@ -1069,6 +1092,18 @@ class LibraryFileNotesGitPanel(Vertical):
         display: none;
     }
 
+    #file-notes-git-commit-review-diff-toggle {
+        display: none;
+    }
+
+    #file-notes-git-commit-review-diff {
+        display: none;
+        height: 14;
+        min-height: 4;
+        border: round $surface-lighten-1;
+        background: $surface-darken-1;
+    }
+
     #file-notes-git-commit-footer {
         layout: grid;
         grid-size: 3 1;
@@ -1132,6 +1167,20 @@ class LibraryFileNotesGitPanel(Vertical):
         ) -> None:
             self.group_ids = group_ids
             self.bulk = bulk
+            super().__init__()
+
+    class DiffRequested(Message):
+        """Request a read-only diff of one session group (TASK-34000.30 N-36)."""
+
+        def __init__(
+            self, group_id: int, sides: tuple[bool, ...], label: str, state: str
+        ) -> None:
+            self.group_id = group_id
+            self.sides = sides
+            self.label = label
+            #: The row state the sides were chosen for; a read that lands
+            #: after it changed is dropped (review M2).
+            self.state = state
             super().__init__()
 
     class CommitStagedRequested(Message):
@@ -1229,6 +1278,7 @@ class LibraryFileNotesGitPanel(Vertical):
         self._commit_result: CommitResultProjection | None = None
         self._commit_notes: tuple[CommitReviewNoteProjection, ...] = ()
         self._commit_included_expanded = False
+        self._commit_diff_expanded = False
         self._commit_note_render_generation = 0
         self._commit_list_focus_pending = False
         #: Set by the FIRST ready status, consumed once the rows mount
@@ -1324,6 +1374,14 @@ class LibraryFileNotesGitPanel(Vertical):
                     id="file-notes-git-unstage-selected",
                     compact=True,
                 )
+                yield Button(
+                    "View diff",
+                    id="file-notes-git-view-diff-selected",
+                    compact=True,
+                )
+            # TASK-34000.30 (N-36, ruling R4): its own row, so it never
+            # competes with the buttons for width.
+            yield _FixedRegionLine("", id="file-notes-git-view-diff-reason")
             yield Button(
                 "Show bulk actions",
                 id="file-notes-git-bulk-toggle",
@@ -1516,6 +1574,18 @@ class LibraryFileNotesGitPanel(Vertical):
                         id="file-notes-git-commit-included-selected",
                         classes="file-notes-git-commit-copy",
                         markup=False,
+                    )
+                    yield Button(
+                        "Show staged diff",
+                        id="file-notes-git-commit-review-diff-toggle",
+                        compact=True,
+                    )
+                    yield TextArea(
+                        "Loading the staged diff…",
+                        id="file-notes-git-commit-review-diff",
+                        read_only=True,
+                        soft_wrap=False,
+                        tab_behavior="focus",
                     )
                     yield Static(
                         "",
@@ -2432,9 +2502,18 @@ class LibraryFileNotesGitPanel(Vertical):
         self._commit_review = projection
         self._commit_notes = projection.included_notes
         self._commit_included_expanded = False
+        self._commit_diff_expanded = False
         if self._going_away():
             self._commit_phase = "review"
             return
+        # TASK-34000.30 (N-36): the workspace loads this review's staged diff
+        # and fills the collapsed disclosure (``render_commit_review_diff``).
+        self.query_one("#file-notes-git-commit-review-diff", TextArea).load_text(
+            "Loading the staged diff…"
+        )
+        self.query_one(
+            "#file-notes-git-commit-review-diff-toggle", Button
+        ).label = "Show staged diff"
         review = projection.review
         repository = projection.repository
         branch = _branch_for_display(review.branch)
@@ -2735,6 +2814,13 @@ class LibraryFileNotesGitPanel(Vertical):
         disclosure.display = phase == "review"
         included.display = phase == "review" and self._commit_included_expanded
         selected.display = included.display and bool(self._commit_notes)
+        diff_toggle = self.query_one(
+            "#file-notes-git-commit-review-diff-toggle",
+            Button,
+        )
+        diff_view = self.query_one("#file-notes-git-commit-review-diff", TextArea)
+        diff_toggle.display = phase == "review"
+        diff_view.display = phase == "review" and self._commit_diff_expanded
 
         visible_footer: tuple[str, ...]
         if phase == "form":
@@ -3325,6 +3411,11 @@ class LibraryFileNotesGitPanel(Vertical):
             "#file-notes-git-unstage-selected",
             Button,
         )
+        view_diff = self.query_one("#file-notes-git-view-diff-selected", Button)
+        view_diff_reason = self.query_one(
+            "#file-notes-git-view-diff-reason",
+            _FixedRegionLine,
+        )
         selected_actions = self.query_one("#file-notes-git-selected-actions")
         bulk_toggle = self.query_one("#file-notes-git-bulk-toggle", Button)
         bulk_actions = self.query_one("#file-notes-git-bulk-actions")
@@ -3370,7 +3461,34 @@ class LibraryFileNotesGitPanel(Vertical):
         unstage_selected.display = show_unstage
         unstage_selected.label = "Unstage"
         unstage_selected.disabled = not can_mutate
-        selected_actions.display = show_stage or show_unstage
+        # TASK-34000.30 (N-36): any row with a staged or unstaged change can
+        # be read as a diff, once its rows are current and no Stage/Unstage
+        # is changing the index under it (review M2).
+        show_diff = (
+            self._trusted
+            and selected is not None
+            and selected.state in _DIFF_SIDES_BY_ROW_STATE
+        )
+        view_diff.display = show_diff
+        view_diff.disabled = (
+            not self._status_ready or self._replacing_rows or self._mutating
+        )
+        selected_actions.display = show_stage or show_unstage or show_diff
+        # Ruling R4: a row Git cannot diff says why where View diff would be.
+        diff_blocked = (
+            self._trusted
+            and selected is not None
+            and selected.state in _DIFF_UNAVAILABLE_ROW_STATES
+        )
+        view_diff_reason.show_copy(
+            "Diff unavailable — "
+            f"{selected.disabled_reason or 'Git cannot show this path safely'}"
+            if diff_blocked and selected is not None
+            else "",
+            complete=False,
+            fallback_width=self.content_region.width,
+        )
+        view_diff_reason.display = diff_blocked
         stage_count = sum(row.stage_eligible for row in self._rows)
         unstage_count = sum(row.unstage_eligible for row in self._rows)
         stage_all.label = f"Stage all ({stage_count})"
@@ -3381,6 +3499,7 @@ class LibraryFileNotesGitPanel(Vertical):
                 not (show_stage or show_unstage)
                 and focused in {stage_selected, unstage_selected}
             )
+            or (not show_diff and focused is view_diff)
             or (
                 not bulk_available
                 and (focused is bulk_toggle or focused in {stage_all, unstage_all})
@@ -3645,6 +3764,18 @@ class LibraryFileNotesGitPanel(Vertical):
         row = self._selected_row()
         if row is not None and row.unstage_eligible:
             self.post_message(self.UnstageRequested((row.group_id,)))
+
+    @on(Button.Pressed, "#file-notes-git-view-diff-selected")
+    def _view_diff_selected_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        row = self._selected_row()
+        sides = _DIFF_SIDES_BY_ROW_STATE.get(row.state, ()) if row is not None else ()
+        if row is not None and sides:
+            self.post_message(
+                self.DiffRequested(
+                    row.group_id, sides, _group_path_for_display(row), row.state
+                )
+            )
 
     @on(Button.Pressed, "#file-notes-git-stage-all")
     def _stage_all_pressed(self, event: Button.Pressed) -> None:
@@ -3915,6 +4046,31 @@ class LibraryFileNotesGitPanel(Vertical):
         if self._commit_included_expanded and list_view.index is None:
             list_view.index = 0
         self._update_commit_included_selection()
+
+    @on(Button.Pressed, "#file-notes-git-commit-review-diff-toggle")
+    def _commit_review_diff_toggled(self, event: Button.Pressed) -> None:
+        event.stop()
+        if self._commit_phase != "review":
+            return
+        self._commit_diff_expanded = not self._commit_diff_expanded
+        event.button.label = (
+            "Hide staged diff" if self._commit_diff_expanded else "Show staged diff"
+        )
+        self.query_one(
+            "#file-notes-git-commit-review-diff", TextArea
+        ).display = self._commit_diff_expanded
+        # The review grew or shrank; the scroll's ceiling follows it.
+        self.call_after_refresh(self._sync_commit_body_height)
+
+    def render_commit_review_diff(self, text: str) -> None:
+        """Show the reviewed commit's staged diff (TASK-34000.30 N-36).
+
+        ``text`` is already terminal-safe (``session_git_diff_display``); the
+        read-only ``TextArea`` paints it as plain text, never as markup.
+        """
+        if self._going_away() or self._commit_phase != "review":
+            return
+        self.query_one("#file-notes-git-commit-review-diff", TextArea).load_text(text)
 
     @staticmethod
     def _eligible_group_ids(rows: Iterable[SessionGitRow]) -> tuple[int, ...]:

@@ -37,6 +37,9 @@ class LibraryNotesSyncRootsCanvas(Vertical):
     class BackRequested(Message):
         pass
 
+    class ReceiptsRetryRequested(Message):
+        """TASK-34000.30 (N-19): re-read every sync folder's write history."""
+
     def __init__(
         self, snapshot: LibraryNotesLastingSyncSnapshot, **kwargs: Any
     ) -> None:
@@ -119,9 +122,42 @@ class LibraryNotesSyncRootsCanvas(Vertical):
                 classes="destination-section",
                 markup=False,
             )
-            if not self.snapshot.write_receipts:
+            # TASK-34000.30 (N-19): a history that could not be read is said
+            # to be unreadable, with a way to read it again; "No writes yet"
+            # is the case where every folder's history WAS read, and before
+            # the first read the section says it is reading.
+            unreadable = self.snapshot.write_receipts_unreadable
+            if unreadable:
                 yield Static(
-                    "No writes yet. Sync writes are listed here when you open this list.",
+                    f"Couldn't read sync history for {unreadable} "
+                    f"{'folder' if unreadable == 1 else 'folders'}.",
+                    id="notes-sync-receipts-unreadable",
+                    classes="library-disabled-reason",
+                    markup=False,
+                )
+                yield Button(
+                    "Retry",
+                    id="notes-sync-receipts-retry",
+                    classes="library-canvas-action",
+                    compact=True,
+                )
+            elif (
+                not self.snapshot.write_receipts
+                and not self.snapshot.write_receipts_read
+            ):
+                yield Static(
+                    "Reading sync history…",
+                    id="notes-sync-receipts-reading",
+                    classes="destination-purpose",
+                    markup=False,
+                )
+            elif not self.snapshot.write_receipts:
+                yield Static(
+                    # Fix round 1 (Minor 4): no "when you open this list" --
+                    # Receipts are also re-read on Retry, a row change and a
+                    # settled runtime.
+                    "No writes yet. When sync writes a file or a note, it is "
+                    "listed here.",
                     id="notes-sync-receipts-empty",
                     classes="destination-purpose",
                     markup=False,
@@ -267,6 +303,9 @@ class LibraryNotesSyncRootsCanvas(Vertical):
             return
         if button_id == "notes-sync-roots-page-next":
             self.post_message(self.PageRequested(1))
+            return
+        if button_id == "notes-sync-receipts-retry":
+            self.post_message(self.ReceiptsRetryRequested())
             return
         prefix = "notes-sync-root-"
         if not button_id.startswith(prefix):
