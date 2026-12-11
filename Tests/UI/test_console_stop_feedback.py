@@ -13,9 +13,13 @@ stopped-by-user transcript record.
 import pytest
 from textual.widgets import Button
 
-from Tests.UI.test_console_native_chat_flow import _select_llamacpp_console
+from Tests.private_profile import private_profile_test
+from Tests.UI.test_console_native_chat_flow import (
+    _build_console_send_test_app,
+    _select_llamacpp_console,
+)
 from Tests.UI.test_console_regenerate_feedback import GatedGateway
-from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
+from Tests.UI.test_destination_shells import _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
     _visible_text,
@@ -39,12 +43,23 @@ async def _start_held_stream(console, pilot, gateway):
             if m.role is ConsoleMessageRole.ASSISTANT
         ):
             break
+    else:
+        # Without a stream there is nothing for Stop to stop (TASK-35661).
+        rows = [
+            (m.role.value, m.content[:120])
+            for m in store.messages_for_session(store.active_session_id)
+        ]
+        raise AssertionError(f"the held stream never started: {rows}")
     return store
 
 
 @pytest.mark.asyncio
-async def test_stop_renders_stopped_state_even_when_direct_sync_coalesces():
-    app = _build_test_app()
+@private_profile_test
+async def test_stop_renders_stopped_state_even_when_direct_sync_coalesces(request):
+    # The shell app's Send stopped streaming at a26cdafd80 ("Provider
+    # destination is incomplete."); since 0ff05dba6b (#2088) a turn with no
+    # ChaChaNotes database is refused first. The send fixture has both.
+    app = _build_console_send_test_app()
     app.chat_api_provider_value = "llama_cpp"
     app.chat_api_model_value = "test-model"
     gateway = GatedGateway()
@@ -82,8 +97,9 @@ async def test_stop_renders_stopped_state_even_when_direct_sync_coalesces():
 
 
 @pytest.mark.asyncio
-async def test_stop_click_acknowledges_synchronously_and_records_stop_row():
-    app = _build_test_app()
+@private_profile_test
+async def test_stop_click_acknowledges_synchronously_and_records_stop_row(request):
+    app = _build_console_send_test_app()
     app.chat_api_provider_value = "llama_cpp"
     app.chat_api_model_value = "test-model"
     gateway = GatedGateway()

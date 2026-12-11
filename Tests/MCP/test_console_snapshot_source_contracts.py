@@ -339,11 +339,19 @@ async def test_source_dependency_retarget_during_native_body_is_refused(
                     UnifiedMCPControlPlaneService, name, property(original.fget)
                 )
             probe.release.set()
-            captured = await pending
+            # 077e5bfa09 (PR #3050) re-checks the stock MCP source after the
+            # native capture (capture_console_turn_configuration_owned and the
+            # controller's require_current): a source retargeted mid-capture is
+            # an owner change, so the whole capture is refused, not returned
+            # without MCP.
+            with pytest.raises(
+                catalog_controls.bootstrap.RecoveryRequired,
+                match="console_snapshot_owner_changed",
+            ):
+                await pending
             assert (
                 not observed
             ), "changed source callback ran before the ownership fence"
-            assert not captured.mcp_definition_maximum
             assert all(
                 lease not in storage_admission._live_leases for lease in probe.leases
             )

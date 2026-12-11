@@ -155,9 +155,16 @@ async def test_actual_duplicate_accept_before_task_start_moves_no_loser_inputs()
         assert not entered.is_set()
         assert tuple(runtime._turn_custody) == (first_id,)
         assert runtime._app._conversation_send_inflight == {"original-conversation": 1}
-        assert store.pending_attachments(session.id) == [later]
-        assert store.pending_attachments(session.id)[0] is later
-        assert runtime._turn_custody[first_id].inputs.attachments == (first,)
+        # 11d71e5db5 (TASK-39147): accept retains the winner's attachment ids
+        # and its task's physical admission moves them, so before that task
+        # starts neither the winner nor the refused loser has moved an input.
+        pending = store.pending_attachments(session.id)
+        assert pending == [first, later]
+        assert pending[0] is first and pending[1] is later
+        winner = runtime._turn_custody[first_id]
+        assert winner.request.attachment_ids == (first.attachment_id,)
+        assert winner.inputs.attachments == ()
+        assert not winner.inputs.attachments_transferred
     finally:
         release.set()
         await _retire(runtime)
@@ -222,9 +229,14 @@ async def test_cancel_before_first_task_step_releases_original_claim_and_keeps_e
     assert not runtime.has_custodied_turns(session.id)
     entry = runtime.recoveries_for_session(session.id)[0]
     assert entry.turn_id == turn_id and entry.draft == request.draft
-    assert entry.attachments == (first,) and entry.attachments[0] is first
-    assert store.pending_attachments(session.id) == [later]
-    assert store.pending_attachments(session.id)[0] is later
+    # 11d71e5db5 (TASK-39147): the attachment moves at the task's physical
+    # admission, which a cancel before the first step never reaches, so it
+    # stays in the tray (the same object, in order) and the entry holds none
+    # (as test_console_runtime_lifetime's pre-start cancel pins, 3f738ebfb3).
+    assert entry.attachments == ()
+    pending = store.pending_attachments(session.id)
+    assert pending == [first, later]
+    assert pending[0] is first and pending[1] is later
 
 
 @pytest.mark.asyncio
@@ -611,7 +623,11 @@ async def test_already_recorded_recovery_cannot_restore_into_a_successor_session
     turn_id = runtime.accept_turn(request)
     await _cancel_custody(runtime)
     entry = runtime.recoveries_for_session(session.id)[0]
-    assert entry.turn_id == turn_id and entry.attachments[0] is attachment
+    # 11d71e5db5 (TASK-39147): cancelled before its physical admission, the
+    # turn leaves its attachment in the original tray and records none.
+    assert entry.turn_id == turn_id and entry.draft == request.draft
+    assert entry.attachments == ()
+    assert store.pending_attachments(session.id)[0] is attachment
     if replacement == "different-store":
         successor_store = ConsoleChatStore()
         successor_store.create_session(session_id=session.id, ephemeral=True)
