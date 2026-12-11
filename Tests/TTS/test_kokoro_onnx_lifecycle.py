@@ -11,6 +11,7 @@ import pytest
 from tldw_chatbook.TTS.adapter_types import TTSOperationError
 from tldw_chatbook.TTS.audio_schemas import OpenAISpeechRequest
 from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
+from tldw_chatbook.TTS.kokoro_voice_mix import KOKORO_MIX_VOICES
 
 
 def voice_style(_voice):
@@ -49,6 +50,8 @@ class ExecutorStream:
 
 def make_backend(tmp_path, runtime):
     backend = KokoroTTSBackend({"KOKORO_USE_ONNX": True})
+    if runtime is not None:
+        runtime.voices = KOKORO_MIX_VOICES  # the installed voice file's names
     backend.kokoro_instance = runtime
     backend.model_loaded = True
     return backend
