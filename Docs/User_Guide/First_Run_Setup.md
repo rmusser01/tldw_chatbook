@@ -303,6 +303,37 @@ profile, then exit and launch Chatbook again.
 - **Tab** moves from a step's content to **Next** first; the footer runs
   progress · Back · Next · Skip/Exit, left to right.
 
+## Terminal size
+
+Setup fits the terminal it runs in:
+
+- **Shorter than 30 rows** (the stock 80×24 macOS Terminal, for example), the
+  frame shrinks so each step keeps about 20 of 24 rows. There is no outer
+  border. The title and the step tracker share one row at the top: the
+  tracker shows a mark per step (✓ done, ! needs attention, – skipped or
+  nothing to do, the number for steps still ahead) and names only the step
+  you are on, as in `✓ ! 3 Model 4 5 6`. The Back, Next and Exit buttons
+  take one row, and the focused one is drawn bold and underlined. On the
+  Summary the five exits take two rows, so most of the read-back lines stay
+  in view.
+- **At every size**, the bottom row shows the step's keys (Welcome's
+  "Esc skip setup", the other steps' "Esc exit setup", the Summary's own
+  hints). Below 100 columns or 30 rows a "Small terminal" note shares that
+  row; the note is cut short with "…" first, so the keys are always shown
+  whole.
+- **50 rows or taller**, the setup panel stops growing at 50 rows and sits
+  in the middle of the screen, so Next stays close to the step's content.
+  The provider and model lists show up to 20 rows.
+
+Moving the keyboard to a control scrolls the step only as far as needed to
+show it, so the step's heading stays in view where it fits; Welcome opens
+with its heading and the track choice both visible at 80×24. When the
+terminal is resized, or an error line appears above the buttons, the step
+scrolls the field you are typing in back into view.
+
+The Summary lists anything that needs attention first (✗ lines, then !
+lines), at every size, then the rest in their usual order.
+
 ## Welcome
 
 Welcome says what chatbook is ("With a model running on this computer, your
@@ -601,10 +632,9 @@ picks up at Voice next time.
 
 When Voice does save, the step reports the result itself and refuses to move
 on if the save failed, so setup never raises a pop-up notification over a
-later step's buttons. On terminals smaller than about 100×30 the wizard shows
-a one-line nudge — everything still works, steps just scroll. Where one row is
-too narrow for every service name (80 columns, for example), the Voice
-service choice wraps to two rows so no name is cut off.
+later step's buttons. Where one row is too narrow for every service name (80
+columns, for example), the Voice service choice wraps to two rows so no name
+is cut off.
 
 The **Protect keys** step reads your config file each time it opens and
 says what it holds:
