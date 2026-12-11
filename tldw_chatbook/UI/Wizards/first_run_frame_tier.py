@@ -24,6 +24,8 @@ by ``FirstRunSetupWizard.py``; ``BaseWizard.py`` stays untouched.
 
 from __future__ import annotations
 
+import math
+from fractions import Fraction
 from pathlib import Path
 from typing import Iterable, Literal
 
@@ -46,6 +48,9 @@ TALL_TIER_FROM_ROWS = 50
 #: ``_wizards.tcss`` holds the same number for the frame before the panel
 #: is first fitted to its step.
 TALL_PANEL_CAP_ROWS = 50
+#: Dev's provider-list cap (``$ds-setup-provider-list-max-height: 40vh``): the
+#: tall tier's provider list is never shorter (review r2, coordinator ruling A).
+PROVIDER_LIST_SHARE = Fraction(2, 5)
 #: From 30 rows up to (not including) this many, the regular tier's Summary
 #: is compact too: one-row exits without spacing rows (review r2 R2-4,
 #: coordinator ruling C). 120x40 keeps its spaced exits.
@@ -289,18 +294,30 @@ class SetupStepViewport(Container):
     leaves the step -- the cap less the frame around it, which changes (a
     pinned error line, Welcome's footer) -- so :meth:`_fit` sets each step's
     ``max-height`` to that budget; the stylesheet's 36 rows hold until then.
+
+    The provider list is the one exception to the cap (review r2, coordinator
+    ruling A). It takes the step's leftover rows but is never shorter than
+    dev's ``40vh``, and a 50-row panel cannot hold dev's list and a picked
+    provider's own section (the Authentication box, a local server's address
+    and "Check again" rows, Azure's fields) together. So on Provider the
+    panel grows past 50 rows, up to the terminal, by exactly what dev's list
+    needs; where even the terminal is too short, the list keeps dev's height
+    and the step scrolls, as on dev.
     """
 
     _fit_pending = False
-    #: The step budget (rows) last set; None while the stylesheet's holds.
-    _budget: int | None = None
+    #: What :meth:`_fit` last set: the step budget, Provider's own budget and
+    #: list rows (None off Provider). None while the stylesheet's rules hold.
+    _fitted: tuple[int, int | None, int | None] | None = None
 
     def on_mount(self) -> None:
         container = self.parent
         if isinstance(container, Widget):
             # The panel's content height moves when the frame around the step
             # changes (an error line, Welcome's footer) or another step shows.
-            self.watch(container, "virtual_size", self._on_panel_layout, init=False)
+            self.watch(container, "virtual_size", self._on_layout, init=False)
+        for step in self.children:
+            self._watch_step(step)
         self.schedule_fit()
 
     def on_resize(self, event: Resize) -> None:
@@ -310,7 +327,14 @@ class SetupStepViewport(Container):
             reveal_after_refresh(focused)
         self.schedule_fit()
 
-    def _on_panel_layout(self, old: object, new: object) -> None:
+    def _watch_step(self, step: Widget) -> None:
+        """Refit when the step's content changes (Provider's section)."""
+        watched: set[int] = self.__dict__.setdefault("_watched_steps", set())
+        if id(step) not in watched:
+            watched.add(id(step))
+            self.watch(step, "virtual_size", self._on_layout, init=False)
+
+    def _on_layout(self, old: object, new: object) -> None:
         del old, new
         self.schedule_fit()
 
@@ -322,12 +346,17 @@ class SetupStepViewport(Container):
         self.call_after_refresh(self._fit)
 
     def release_panel(self) -> None:
-        """Hand the steps' height back to the stylesheet (left the tall tier)."""
-        if self._budget is None:
+        """Hand the frame's heights back to the stylesheet (left the tall tier)."""
+        if self._fitted is None:
             return
-        self._budget = None
+        self._fitted = None
+        container = self.parent
+        if isinstance(container, Widget):
+            container.styles.max_height = None
         for step in self.children:
             step.styles.max_height = None
+        for choices in self.query(ProviderChoiceList).results(ProviderChoiceList):
+            choices.styles.max_height = None
 
     def _fit(self) -> None:
         self._fit_pending = False
@@ -345,7 +374,7 @@ class SetupStepViewport(Container):
             for row in screen.query(SetupFrameBottomRow).results(SetupFrameBottomRow)
             if row.display
         )
-        limit = min(TALL_PANEL_CAP_ROWS, screen.size.height - bottom)
+        available = screen.size.height - bottom
         # The rows the panel spends around the step: border, title, tracker,
         # an error or busy line, the nav, Welcome's footer. The panel's
         # virtual height is its whole content even while the cap clips it.
@@ -354,9 +383,37 @@ class SetupStepViewport(Container):
             + container.virtual_size.height
             - self.outer_size.height
         )
-        budget = max(1, limit - frame)
-        if budget == self._budget:
+        budget = max(1, min(TALL_PANEL_CAP_ROWS, available) - frame)
+        shown = next((child for child in self.children if child.display), None)
+        choices = _shown_provider_list(shown)
+        own: int | None = None
+        rows: int | None = None
+        if shown is not None and choices is not None:
+            self._watch_step(shown)  # a step remounted after a failed compose
+            dev_rows = math.ceil(screen.size.height * PROVIDER_LIST_SHARE)
+            padding = shown.gutter.height + shown.scrollbar_size_horizontal
+            other = shown.virtual_size.height - choices.outer_size.height
+            rows = max(dev_rows, budget - padding - other)
+            own = min(available - frame, max(budget, padding + other + rows))
+        fitted = (budget, own, rows)
+        if fitted == self._fitted:
             return
-        self._budget = budget
+        self._fitted = fitted
         for step in self.children:
-            step.styles.max_height = budget
+            step.styles.max_height = own if step is shown and own else budget
+        # Past the cap only on Provider, and only for dev's list height.
+        container.styles.max_height = (
+            frame + own if own is not None and own > budget else None
+        )
+        if choices is not None:
+            choices.styles.max_height = rows
+
+
+def _shown_provider_list(step: Widget | None) -> ProviderChoiceList | None:
+    """The provider list on ``step``, while it is shown; else None."""
+    if step is None:
+        return None
+    for choices in step.query(ProviderChoiceList).results(ProviderChoiceList):
+        if choices.display:
+            return choices
+    return None

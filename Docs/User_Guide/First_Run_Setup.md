@@ -325,9 +325,14 @@ Setup fits the terminal it runs in:
   up to 50 rows, and sits in the middle of the screen, so Next is right
   under each step's content (at most two empty rows above it) and moves as
   you go from a short step to a long one. A step longer than the panel
-  scrolls inside it. The provider and model lists show up to 18 rows, which still
-  fits a whole Provider step (with its Authentication box) or Model step in
-  the panel.
+  scrolls inside it. The model list shows up to 18 rows. The provider list
+  is never shorter than at smaller sizes (two-fifths of the terminal's
+  height) and takes any room the panel has left over; on Provider the panel
+  grows past 50 rows by what that list needs. From about 70 rows the whole
+  Provider step fits without scrolling, whichever provider you pick: the
+  list, then the Authentication box, a local server's address and "Check
+  again" rows, or Azure's fields. On a shorter terminal the list keeps its
+  size and the step scrolls.
 
 Moving the keyboard to a control scrolls the step only as far as needed to
 show it, so the step's heading stays in view where it fits; Welcome opens
