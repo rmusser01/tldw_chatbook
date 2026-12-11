@@ -3,6 +3,12 @@
 Mechanical traps in the task board and the plumbing around it. Cheap to avoid once
 known, expensive to rediscover. Every entry states the incident that produced it.
 
+## Moving one markup-census site: edit the TSV by hand, never `--write` (TASK-34100.20, 2026-12-11)
+
+**Incident.** TASK-34100.20 moved `SetupWizardProvider` out of `app_command_providers.py`, so its one `notify_interp` row in `scripts/markup_interpolation_census.tsv` had to follow it to `tldw_chatbook/UI/setup_command_provider`. `scripts/check_markup_interpolation.py` failed on the "new" site and suggested `--write`. On dev 967ed291ad that rewrote about a hundred lines the change never touched: it dropped the file's 2026-10-10 header comment, deleted about 70 rows for code since deleted or fixed (`Tools_Settings_Window`, `chat_message_enhanced`, `speech_playback_mixin` ...), lowered four counts and re-sorted the `mcp_profile_actions` rows. The checker fails only on growth, so dev carries those stale rows without going red, and a regeneration ships them all in an unrelated PR.
+
+**What to do.** When a pinned site only moves, delete its old row and add the identical row under the new module path, beside its sorted neighbours, then run the checker without `--write`. Leave a full regeneration to a change whose job is the census.
+
 ## Check "this lane never touched it" before taking one side of a merge whole (TASK-33621.34, 2026-11-23)
 
 **Incident.** 35b8300999 merged origin/dev into PR #2594's branch (fix/approval-wave-b-card) on 2026-09-11. Its message says "console_message_actions.py: this lane never touched it (ours == merge base), dev's version taken". The premise was false. 47a613e375 (TASK-32279), on that same branch the day before, had added the "Sent to the model" label for refused tool markers in that file. Taking dev's copy reverted all three of its hunks, and the PR merged without them. The pin `test_refused_tool_marker_says_the_body_went_to_the_model` was red on dev for about ten weeks, because no PR lane ran its file. A verifier found it by hand.
