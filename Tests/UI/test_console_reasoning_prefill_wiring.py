@@ -7,6 +7,7 @@ from Tests.UI.test_chat_screen_context_modal import ChatScreenHarness
 from Tests.UI.test_chat_screen_context_modal import (
     app_instance as _app_instance_fixture,
 )
+from Tests.UI.test_console_goal_command import wait_until
 
 from tldw_chatbook.Widgets.Console.console_reasoning_prefill_modal import (
     ConsoleReasoningPrefillModal,
@@ -122,7 +123,6 @@ async def test_context_disposable_exact_body_never_enters_snapshot_or_export(
         await pilot.pause()
         inspector = app.screen
         assert isinstance(inspector, ConsoleConversationInspector)
-        from textual.widgets import TabbedContent
 
         await pilot.pause()
         await inspector._load_snapshot()
@@ -314,8 +314,9 @@ async def test_costs_only_never_acquires_seed_and_leaving_explicit_view_clears_i
         )
         outer = inspector.query_one("#console-inspector-tabs", TabbedContent)
         outer.active = TAB_NEXT_SEND
-        await pilot.pause()
-        assert inspector._reasoning_prefill_body == "COSTS-PRIVATE-CANARY"
+        await wait_until(
+            pilot, lambda: inspector._reasoning_prefill_body == "COSTS-PRIVATE-CANARY"
+        )
         await pilot.click(outer.get_tab(TAB_COSTS))
         await pilot.pause()
         assert outer.active == TAB_COSTS
@@ -486,7 +487,7 @@ async def test_wrapper_never_captures_costs_body_and_discards_late_completion(
 async def test_return_from_editor_rebuilds_explicit_native_preview(
     app_instance, change
 ):
-    from textual.widgets import Checkbox, TabbedContent
+    from textual.widgets import Checkbox
 
     from tldw_chatbook.Chat.reasoning_prefill import PrefillValue
 
@@ -500,9 +501,9 @@ async def test_return_from_editor_rebuilds_explicit_native_preview(
         screen.action_view_chat_context()
         await pilot.pause()
         inspector = app.screen
-        await pilot.pause()
-        assert inspector._reasoning_prefill_body == "OLD-PRIVATE-A"
-        from Tests.UI.test_console_goal_command import wait_until
+        await wait_until(
+            pilot, lambda: inspector._reasoning_prefill_body == "OLD-PRIVATE-A"
+        )
 
         inspector.query_one("#console-reasoning-prefill-edit", Button).press()
         await wait_until(
@@ -553,7 +554,6 @@ async def test_delayed_preview_completion_cannot_repopulate_suspended_inspector(
 ):
     import asyncio
 
-    from textual.widgets import TabbedContent
 
     from tldw_chatbook.Chat.reasoning_prefill import PrefillValue
 
@@ -568,7 +568,9 @@ async def test_delayed_preview_completion_cannot_repopulate_suspended_inspector(
         screen.action_view_chat_context()
         await pilot.pause()
         inspector = app.screen
-        await pilot.pause()
+        await wait_until(
+            pilot, lambda: inspector._snapshot_ready and not inspector.next_send_loading
+        )
         original = inspector._snapshot_factory
         started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
