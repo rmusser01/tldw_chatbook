@@ -2076,6 +2076,45 @@ def isolate_test_environment(monkeypatch, tmp_path, request):
             # repinned busy-copy assertion now runs locally. It never
             # re-selects a config.
             "test_model_browser_state.py",
+            # TASK-45911: unlaned files red since #2642 (24094f23d5,
+            # 2026-09-16) with RecoveryRequired("raw_source_selection_changed"),
+            # mostly swallowed into a run status ('error' == 'done'), a
+            # refused tool or unused FleetChat turns; a raise-site probe
+            # tied every red node to it. None writes or re-selects config
+            # (the two bulk-reader live-entry nodes now use
+            # select_config_source; six path-target nodes pin the sandbox
+            # root). Red nodes alone on dev 2bb0e6277d, before -> after;
+            # [n] = a different-cause red left:
+            "test_agent_budget_cache_aware.py",  # 2 -> 0 of 11
+            "test_agent_runtime_preparation.py",  # 1 -> 0 of 8
+            "test_agent_service_on_step.py",  # 5 -> 0 of 5
+            "test_agent_service_review_state_scope.py",  # 7 -> 0 of 8
+            "test_agent_step_incremental_persistence.py",  # 8 -> 0 of 34
+            "test_agents_internal_prompts.py",  # 1 -> 0 of 7
+            "test_ask_user_tool.py",  # 9 -> 0 of 13
+            "test_bulk_reader_evaluation.py",  # 15 -> 0 of 28
+            "test_bulk_reader_preset.py",  # 1 -> 0 of 1
+            "test_fleet_pruned_identity.py",  # 9 -> 0 of 11
+            "test_fleet_send_to_agent.py",  # 15 -> 0 of 17
+            "test_fleet_stop_semantics.py",  # 9 -> 0 of 9
+            "test_gate_run_scoping.py",  # 1 -> 0 of 5
+            "test_library_name_reservation.py",  # 2 -> [1] of 12
+                "test_project_instruction_path_targets.py",  # 37 -> 0 of 39
+        "test_run_skill_script_runtime_tool.py",  # 3 -> 0 of 10
+            "test_run_webhooks.py",  # 8 -> 0 of 40
+            "test_search_run_log_runtime_tool.py",  # 4 -> 0 of 45
+            "test_tool_protocol.py",  # 1 -> 0 of 13
+            "test_trace_agent_lineage.py",  # 7 -> 0 of 7
+            "test_web_search_failure_run.py",  # 1 -> 0 of 1
+            "test_workspace_context_note_prompt.py",  # 1 -> 0 of 3
+            "test_submit_library_ingest_job.py",  # 34 -> [2] of 153
+            "test_unhandled_exception_event.py",  # 3 -> 0 of 3
+            "test_audio_integration.py",  # 1 -> 0 of 10
+            "test_diarizer_local.py",  # 6 -> 0 of 76
+            "test_dictation_buffer_duration_persistence.py",  # 2 -> 0 of 2
+            "test_dictation_capture_release.py",  # 2 -> 0 of 4
+            "test_auth_account_scope_service.py",  # 2 -> 0 of 23
+            "test_server_auth_account_service.py",  # 2 -> 0 of 8
         }
     )
     test_data_dir = (

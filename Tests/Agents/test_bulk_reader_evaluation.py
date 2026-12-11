@@ -864,7 +864,7 @@ def test_live_entry_point_preserves_configured_model_prices(
 ):
     import toml
 
-    from tldw_chatbook import config as app_config
+    from Tests.Backup_Recovery.config_test_support import select_config_source
 
     evaluator = _load_evaluator()
     data_dir = tmp_path / "pricing-data"
@@ -890,7 +890,9 @@ def test_live_entry_point_preserves_configured_model_prices(
         },
     }
     config_path.write_text(toml.dumps(raw_config), encoding="utf-8")
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    app_config = select_config_source(monkeypatch, config_path)
     monkeypatch.setenv("BULK_READER_TEST_ZAI_KEY", "synthetic-evaluation-key")
     if config_shape == "raw":
         monkeypatch.setattr(app_config, "load_settings", lambda **_: raw_config)
