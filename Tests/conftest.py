@@ -2318,7 +2318,10 @@ def _release_profile_startups(profile_dir: Path) -> None:
         held = [
             (key, lease)
             for key, lease in storage._startups.items()
-            if key[0] == os.getpid() and Path(key[1]).is_relative_to(profile_dir)
+            # profile_dir's own class: a test faking os.name == 'nt' is still
+            # patched here, and Path() would build an uninstantiable WindowsPath.
+            if key[0] == os.getpid()
+            and type(profile_dir)(key[1]).is_relative_to(profile_dir)
         ]
         for key, _ in held:
             del storage._startups[key]

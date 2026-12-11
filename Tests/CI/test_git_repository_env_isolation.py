@@ -81,6 +81,12 @@ def test_a_session_with_inherited_git_variables_leaves_their_repository_alone(
         env.pop(name, None)
     for name in [n for n in env if n.startswith("PYTEST_")]:
         env.pop(name)
+    # A fresh env= drops the conftest's pins: give the child the null keyring
+    # and a private HOME, after the pops (Tests/test_keyring_isolation.py G1).
+    home = tmp_path / "home"
+    home.mkdir()
+    env["HOME"] = str(home)
+    env["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
     mode = ["-p", "no:xdist"] if workers is None else ["-n", workers]
     finished = subprocess.run(
         [

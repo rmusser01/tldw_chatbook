@@ -565,6 +565,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Model_Artifacts/service.py | ModelArtifactService._verify_payload | open | 1 | unsupported | models |
 | tldw_chatbook/Model_Artifacts/service.py | ModelArtifactService.import_local_gguf | open | 2 | unsupported | models |
 | tldw_chatbook/Model_Artifacts/service.py | ModelArtifactService.import_local_gguf | write | 1 | unsupported | models |
+| tldw_chatbook/Notes/file_notes_git_diff.py | _open_beneath | open | 4 | generic_boundary | external-git-source-or-disposable-private-proof |
 | tldw_chatbook/Notes/file_notes_git_network.py | _LayoutBuilder.directory | mkdir | 1 | generic_boundary | external-git-source-or-disposable-private-proof |
 | tldw_chatbook/Notes/file_notes_git_network.py | _LayoutBuilder.file | open | 1 | generic_boundary | external-git-source-or-disposable-private-proof |
 | tldw_chatbook/Notes/file_notes_git_network.py | _LayoutBuilder.file | write | 1 | generic_boundary | external-git-source-or-disposable-private-proof |
