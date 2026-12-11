@@ -1059,6 +1059,8 @@ async def test_automatic_entry_worker_composes_screen_once_and_routes_in_place(
                 f"{_compositor_text(active_screen)!r}"
             ),
         )
+        if case.name == "prompts":
+            assert "Open Prompt Studio" in _compositor_text(active_screen)
 
         final_owner = active_screen._library_entry_canvas_owner()
         assert _active_library_screen(host) is first_screen
