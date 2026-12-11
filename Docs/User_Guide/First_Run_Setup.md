@@ -955,9 +955,11 @@ machine's own default profile.
   **Review restore** again. A cause with several rows has **Check all N
   listed under this cause**, which ticks them all; a fresh profile lists
   about twenty under the keychain cause. If the list changes between two
-  reviews, ticks for credentials still listed are kept, Review says
-  "rollback_credential_review_changed", and choosing **Review restore**
-  again settles it once any newly listed row is ticked. If Review says
+  reviews, ticks for credentials still listed are kept. When new rows
+  appear, Review shows `rollback_credential_review_required` until you tick
+  them and choose **Review restore** again. When rows only dropped out,
+  Review shows `rollback_credential_review_changed`, and choosing **Review
+  restore** again settles it. If Review says
   credentials could not be checked before replacement (a damaged
   config.toml, for example), the safety copy checks them when you confirm and
   can still stop at `recovery_required`: **Abort untouched replacement**
