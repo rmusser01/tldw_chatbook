@@ -2311,26 +2311,8 @@ class LibraryFileNotesWorkspace(Vertical):
             target.update(content)
 
     def _sync_work_mode(self) -> None:
-        """Toggle retained Edit and Manage presentations without remounting."""
-        if not self._active or not self.is_mounted:
-            return
-        edit = self.query_one("#file-notes-edit-region")
-        manage = self.query_one("#file-notes-manage-region")
-        edit.display = self._work_mode == "edit"
-        manage.display = self._work_mode == "manage"
-        edit_button = self.query_one("#file-notes-edit", Button)
-        manage_button = self.query_one("#file-notes-manage", Button)
-        edit_button.set_class(self._work_mode == "edit", "is-active")
-        manage_button.set_class(self._work_mode == "manage", "is-active")
-        for button in (edit_button, manage_button):
-            # The app-wide active-state rule adds a physical border. These
-            # compact mode chips are deliberately one row tall, so keep the
-            # semantic class while preventing a selected chip from growing
-            # to two rows and clipping its label.
-            button.add_class("border-none")
-        self._fit_path_surfaces()
-        self._sync_editor_action_visibility()
-        self._sync_navigator_mode()
+        from .file_notes_document_editor import sync_work_mode
+        sync_work_mode(self)
 
     def _sync_path_task_surface(self, *, focus_target: bool = False) -> None:
         """Project the one named path task into the retained target row."""
@@ -3511,6 +3493,8 @@ class LibraryFileNotesWorkspace(Vertical):
         # An unlinked body must not claim its ``min-height`` back from the
         # folder row a folder change shows on a short terminal.
         body.set_class(not linked, "-no-root")
+        if self._active and self.is_mounted:
+            self.synchronize_document_editor()
 
     def _update_root_surface(self, *, offline: bool | None = None) -> None:
         if not self._active or not self.is_mounted or not self.children:
@@ -6121,7 +6105,6 @@ class LibraryFileNotesWorkspace(Vertical):
     def _update_controls(self) -> None:
         if not self._active or not self.is_mounted:
             return
-        self.synchronize_document_editor()
         self._update_static_content(
             self.query_one("#file-notes-path-label", Static),
             self._path_field_label_copy(),
@@ -6312,6 +6295,7 @@ class LibraryFileNotesWorkspace(Vertical):
         )
         self._sync_editor_read_only()
         self._sync_editor_visibility()
+        self.synchronize_document_editor()
         self._git_panel_widget.set_mutating(mutation_active)
 
     def _sync_editor_visibility(self) -> None:

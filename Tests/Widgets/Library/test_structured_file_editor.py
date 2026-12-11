@@ -382,3 +382,102 @@ async def test_jsonl_hidden_bom_is_diagnostic_and_cannot_be_formatted(tmp_path):
         assert path.read_bytes() == raw
     await workspace.shutdown()
     await host.document_worker.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "surface,size",
+    [("manage", (120, 40)), ("navigator", (50, 20))],
+)
+async def test_native_hidden_file_editor_retires_and_resumes_one_worker(
+    tmp_path, monkeypatch, surface, size
+):
+    from textual.widgets import Button, Tree
+    from tldw_chatbook.Document_Editing.worker import DocumentWorker
+
+    path = tmp_path / "draft.json"
+    original = b'{"a":1}'
+    path.write_bytes(original)
+    workspace = LibraryFileNotesWorkspace(
+        root=tmp_path, replica=None, poll_interval=60, autosave_delay=60
+    )
+    host = _CssTrueWorkspaceHarness(workspace)
+    worker = host.document_worker = DocumentWorker()
+    acquisitions, checks = [], []
+    acquire, check = worker.acquire, worker.check
+
+    async def observed_acquire(callback):
+        acquisitions.append(callback)
+        return await acquire(callback)
+
+    async def observed_check(request):
+        checks.append(request)
+        return await check(request)
+
+    monkeypatch.setattr(worker, "acquire", observed_acquire)
+    monkeypatch.setattr(worker, "check", observed_check)
+    try:
+        async with host.run_test(size=size) as pilot:
+            await _wait_until(pilot, lambda: workspace.initialized, "Initialize")
+            assert await workspace.open_path(path.name)
+            await _wait_until(
+                pilot,
+                lambda: (
+                    workspace._document_editor is not None
+                    and workspace._document_editor.result is not None
+                ),
+                "Initial real check",
+            )
+            old = workspace._document_editor
+            editor = workspace._editor_widget
+            hide = workspace.query_one(
+                "#file-notes-manage" if surface == "manage" else "#file-notes-back",
+                Button,
+            )
+            hide.focus()
+            await pilot.press("enter")
+            hidden = (
+                workspace.query_one("#file-notes-edit-region")
+                if surface == "manage"
+                else workspace._reader_shell.work
+            )
+            assert not hidden.display
+            assert workspace._document_snapshot() is None
+            assert old.retired and old.request is None
+            assert workspace._document_editor is None
+            admitted, dispatched = len(acquisitions), len(checks)
+            workspace.synchronize_document_editor()
+            old.check()
+            assert not await old.format()
+            await pilot.pause()
+            assert (len(acquisitions), len(checks)) == (admitted, dispatched)
+            assert editor.text.encode() == path.read_bytes() == original
+            if surface == "manage":
+                workspace.query_one("#file-notes-edit", Button).focus()
+            else:
+                tree = workspace.query_one("#file-notes-tree", Tree)
+                tree.move_cursor(
+                    next(
+                        node
+                        for node in tree.root.children
+                        if "draft.json" in str(node.label)
+                    )
+                )
+                tree.focus()
+            await pilot.press("enter")
+            await _wait_until(
+                pilot,
+                lambda: (
+                    workspace._document_editor is not None
+                    and workspace._document_editor is not old
+                    and workspace._document_editor.result is not None
+                ),
+                "Visible editor reacquires one real check lane",
+            )
+            assert workspace._editor_widget is editor
+            assert workspace._document_snapshot() is not None
+            assert len(acquisitions) == admitted + 1
+            assert editor.text.encode() == path.read_bytes() == original
+    finally:
+        await workspace.shutdown()
+        await worker.close()

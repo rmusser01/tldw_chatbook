@@ -1739,7 +1739,7 @@
       ],
       "notes": "Keep the original assertion at the current owner or replace the obsolete fixture boundary with the current equivalent.",
       "pinned_port_sha256": {
-        "Tests/Widgets/Library/test_structured_file_editor.py": "0b8f7d0c87fde108b4fc67c2f55074aec2353aa2222a5a29ad36fa2409476277"
+        "Tests/Widgets/Library/test_structured_file_editor.py": "19e8c15be54e7bd39707df1229d9a55dd4455187b63cef45750bebcf2ddbf6a1"
       }
     },
     {
@@ -2277,7 +2277,7 @@
         "backlog/tasks/task-45751 - Rebase-structured-Notes-PR-3096-onto-dev-and-review-the-integration.md": "51543869137224aa9363c2cc96e920611f41993eae4937760a96121488a11f18"
       },
       "pinned_port_sha256": {
-        "backlog/tasks/task-45751 - Rebase-structured-Notes-PR-3096-onto-dev-and-review-the-integration.md": "27744ed53e68a95602f556a8e574975f3aee4ee63836f2ddf8e886cf13972b5d"
+        "backlog/tasks/task-45751 - Rebase-structured-Notes-PR-3096-onto-dev-and-review-the-integration.md": "b6f1df979d703c38ba1e3730661cc84ad4e4e4ea81047e9d7a2598a7ab39a8fa"
       }
     },
     {
@@ -5061,10 +5061,10 @@
         "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py",
         "tldw_chatbook/Widgets/Library/file_notes_document_editor.py"
       ],
-      "notes": "Current save-state message and feature conflict revocation coexist. Current retained work-view body and approved source editor methods move through method-local imports. Textual documented on_document_diagnostics_action convention replaces only the decorator dependency so diagnostics stay off the module boot import path; original _document_action remains callable. Current three-row disclosure now names all accepted extensions. No pin or gate change.",
+      "notes": "Current save-state message and feature conflict revocation coexist. Current retained work-view body and approved source editor methods move through method-local imports. Textual documented on_document_diagnostics_action convention replaces only the decorator dependency so diagnostics stay off the module boot import path; original _document_action remains callable. Current three-row disclosure now names all accepted extensions. No pin or gate change. Actual Edit/Manage and narrow Files transitions retire and recreate only the visible editor's lease.",
       "pinned_port_sha256": {
-        "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": "a4ed9fa7ee08c9f00de3f305e37fb660b74dc0a6c88bdf5423221b274724d2e9",
-        "tldw_chatbook/Widgets/Library/file_notes_document_editor.py": "1574167d011693e7a92ddb00e8234f0bb0cca684cf7fa9989852d6e259e60550"
+        "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": "993704008f3bb291c79a7a9ddd45a7b0f5aa019f6e7d39abecfc964264a16733",
+        "tldw_chatbook/Widgets/Library/file_notes_document_editor.py": "229801e927393ee5c2ee1f5f3d2dba0a712dab33b5249aa419bea1cbf38e1289"
       }
     },
     {

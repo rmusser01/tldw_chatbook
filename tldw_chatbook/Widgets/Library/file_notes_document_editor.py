@@ -262,7 +262,8 @@ def document_snapshot(self) -> DocumentRequest | None:
         not self._active
         or not self.is_attached
         or any(
-            not node.display or not node.visible for node in self.ancestors_with_self
+            not node.display or not node.visible
+            for node in self._editor_widget.ancestors_with_self
         )
         or not self._editor_widget.is_attached
         or suspended
@@ -364,3 +365,27 @@ async def document_action(self, event: DocumentDiagnostics.Action) -> None:
         await controller.format()
     elif event.action == "navigate":
         controller.navigate(event.value)
+
+
+def sync_work_mode(self) -> None:
+    """Toggle retained Edit and Manage presentations without remounting."""
+    if not self._active or not self.is_mounted:
+        return
+    edit = self.query_one("#file-notes-edit-region")
+    manage = self.query_one("#file-notes-manage-region")
+    edit.display = self._work_mode == "edit"
+    manage.display = self._work_mode == "manage"
+    edit_button = self.query_one("#file-notes-edit", Button)
+    manage_button = self.query_one("#file-notes-manage", Button)
+    edit_button.set_class(self._work_mode == "edit", "is-active")
+    manage_button.set_class(self._work_mode == "manage", "is-active")
+    for button in (edit_button, manage_button):
+        # The app-wide active-state rule adds a physical border. These
+        # compact mode chips are deliberately one row tall, so keep the
+        # semantic class while preventing a selected chip from growing
+        # to two rows and clipping its label.
+        button.add_class("border-none")
+    self._fit_path_surfaces()
+    self._sync_editor_action_visibility()
+    self._sync_navigator_mode()
+    self.synchronize_document_editor()
