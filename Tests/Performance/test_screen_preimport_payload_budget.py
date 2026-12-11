@@ -227,7 +227,18 @@ MAX_PASS_ADDED_MODULES = 559
 #: `personas_screen` -10 (the toasts come from deleted_toast; del, n and the
 #: marks bar's Delete... warn read-only before the unsaved guard). No new
 #: pre-imported module. A LOC-only re-pin at the measurement; ADR-097 ledger.
-MAX_PASS_ADDED_LOC = 427_919
+#: 427,919 -> 427,976 (2026-12-11, TASK-33910.53/.58, the Roleplay B3 Escape
+#: and focus-fence follow-ups, stacked on the delete and read-only toast
+#: follow-up): 2026-12-11, owner: expand limits, never contort code; owner
+#: decision 2026-11-05 "Re-pin per PR (Rec.)". Paired arms: base 14c0cc544a
+#: 559 modules / 427,919 LOC -> head 559 / 427,976, +57, in modules the
+#: Roleplay (`ccp`) route already pre-imports (62,094 -> 62,151):
+#: `personas_screen` +38 (Escape from a text field is a priority binding, +23;
+#: the get_focusable_widget_at override counts a press for the focus fence
+#: before its click moves focus, +15) and `roleplay_frame_state` +19
+#: (escape_from_field, the priority Escape's text-field gate). No new
+#: pre-imported module. A LOC-only re-pin at the measurement; ADR-097 ledger.
+MAX_PASS_ADDED_LOC = 427_976
 #: Historical B2b source pin only (TASK-33910.4): 425,347 -> 440,410;
 #: integration retains current dev 426,512 above. The old measurement at
 #: B2b's Task 5 (425,410) plus ADR-097's standard 15,000-line slack, modules
