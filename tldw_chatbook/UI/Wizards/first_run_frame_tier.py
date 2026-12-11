@@ -9,9 +9,11 @@ set from Python on mount and on every resize (the tracker's ``-compact`` and
   the nav and the Summary exits take one row each, and the outer border goes,
   so a step keeps about 19 of 24 rows at 80x24 (review finding a11y-01).
 * ``setup-frame-tall`` from :data:`TALL_TIER_FROM_ROWS` rows. The panel
-  sizes to the shown step up to :data:`TALL_PANEL_CAP_ROWS` rows and stays
-  centred, so the nav sits right under the content (a11y-04; review r2,
-  coordinator ruling B), and the choice lists grow.
+  sizes to the shown step up to :data:`TALL_PANEL_CAP_ROWS` rows from a top
+  pinned per step (where a full 50-row panel would sit centred; lower on
+  Provider), so the nav sits right under the content and nothing moves
+  within a step (a11y-04; review r2 ruling B, refined by code review item
+  1), and the choice lists grow.
 
 The rules live in ``css/features/_wizards.tcss`` under the ``setup-frame-*``
 prefix, which ``build_css.py`` splits into the sheet
@@ -43,7 +45,8 @@ from tldw_chatbook.UI.Wizards.first_run_provider_list import ProviderChoiceList
 
 #: A terminal shorter than this many rows gets the short layout.
 SHORT_TIER_BELOW_ROWS = 30
-#: A terminal at least this many rows tall gets the capped, centred panel.
+#: A terminal at least this many rows tall gets the capped panel, pinned at
+#: a top row that depends on the terminal's height alone.
 TALL_TIER_FROM_ROWS = 50
 #: The tall tier's panel cap, outer rows. The tall-tier rule in
 #: ``_wizards.tcss`` holds the same number for the frame before the panel
@@ -474,8 +477,9 @@ class SetupStepViewport(Container):
     llama.cpp at 200x60 picked Baidu Qianfan. The screen aligns to the top
     in the tall tier and :meth:`_place_panel` pins the panel's top per step,
     from the terminal's height alone: ``(available - 50) // 2``, where a
-    full 50-row panel sits centred, and 0 on Provider, whose panel may grow
-    to the terminal's full height. A step then grows only downward.
+    full 50-row panel would sit centred, and :func:`provider_top` on
+    Provider, whose panel may grow past the cap (re-review item 3). A step
+    then grows only downward.
     """
 
     _fit_pending = False
