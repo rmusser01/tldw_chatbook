@@ -4590,17 +4590,17 @@ Tests/UI/test_console_no_reply_new_chat_default.py
 Tests/UI/test_home_no_reply_readiness.py
 # TASK-34100.5 code review item 3 (2026-12-10): 'no reply' offers no model switch as its fix.
 Tests/UI/test_console_no_reply_recovery_action.py
-# Kokoro voice mixer (spec 2026-12-10, task 6): starter and saved mixes in every
+# TASK-45821 (Kokoro voice mixer, task 6): starter and saved mixes in every
 # live Kokoro picker, stored blend: selections kept as their mix, and typed
 # mix voices Kokoro-only. 25 tests (four private-profile), 27 s serially at
 # load ~31.
 Tests/UI/test_kokoro_mix_pickers.py
-# Kokoro voice mixer (spec 2026-12-10, task 7): the Voice Mixer view (rows,
+# TASK-45821 (Kokoro voice mixer, task 7): the Voice Mixer view (rows,
 # recipe, save/duplicate/delete, preview, stale-row and discard guards) and its
 # draft model. 129 tests, none private-profile, 18 s serially at load ~17.
 Tests/UI/test_voice_mixer_model.py
 Tests/UI/test_voice_mixer_pane.py
-# Kokoro voice mixer (spec 2026-12-10, task 8): the Speech rail row, the Voice
+# TASK-45821 (Kokoro voice mixer, task 8): the Speech rail row, the Voice
 # tools button and the playground's Kokoro-only "Mix a voice" link open the
 # mixer with no Back, and its Use selects the mix in a Kokoro playground.
 # 5 tests, all private-profile, about 5 s each (25 s total) under xdist.
