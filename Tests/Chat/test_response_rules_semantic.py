@@ -344,3 +344,25 @@ async def test_input_overflow_releases_unused_capacity_without_judging():
     result = await assess(judge, inputs("x" * 70000), lease=lease)
     assert result.outcome == "couldnt_verify" and judge.requests == []
     assert pool.unsettled_count == 0
+
+
+@pytest.mark.asyncio
+async def test_the_largest_judge_request_fits_its_token_reservation():
+    """TASK-42910: a run's finite token balance must hold MAX_JUDGE_CALL_TOKENS
+    before a judge call starts. That bound must cover the largest request the
+    evaluator sends: its bytes bound its input tokens (a token covers at least
+    one byte), plus the output cap, with room left for the chat template."""
+    from tldw_chatbook.Chat.response_rules.models import (
+        MAX_HELPER_OUTPUT_TOKENS,
+        MAX_JUDGE_CALL_TOKENS,
+        MAX_JUDGE_INPUT_BYTES,
+    )
+
+    judge = ScriptedJudge(lambda wire: {"checks": [entry(wire)]})
+    assert (await assess(judge)).outcome == "pass"
+    (request,) = judge.requests
+    instruction, body = (m["content"].encode("utf-8") for m in request.messages)
+    assert len(body) <= MAX_JUDGE_INPUT_BYTES  # larger bodies are never sent
+    assert request.max_output_tokens == MAX_HELPER_OUTPUT_TOKENS
+    largest = len(instruction) + MAX_JUDGE_INPUT_BYTES + request.max_output_tokens
+    assert largest + 1024 <= MAX_JUDGE_CALL_TOKENS  # 1 KiB left for framing

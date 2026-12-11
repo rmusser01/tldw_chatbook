@@ -16,6 +16,7 @@ from .models import (
     MAX_EFFECTIVE_RULES,
     MAX_HELPER_OUTPUT_TOKENS,
     MAX_HELPER_SECONDS,
+    MAX_JUDGE_INPUT_BYTES,
     RuleAssessment,
     RuleCheck,
     RuleInput,
@@ -32,7 +33,6 @@ if TYPE_CHECKING:
 
     from .resources import RuleHelperLease
 
-MAX_JUDGE_INPUT_BYTES = 64 * 1024
 MAX_JUDGE_RESULT_BYTES = 64 * 1024
 
 
@@ -80,6 +80,9 @@ def _unique_keys(pairs):
 #: TASK-33620.1.1: the unverified reason of a semantic rule left unjudged
 #: because the emergency stop holds every automatic model call.
 EMERGENCY_STOP_UNVERIFIED_REASON = "emergency_stop"
+#: TASK-42910: the unverified reason of a semantic rule left unjudged because
+#: the run's own limits leave no room for one judge call.
+RUN_LIMIT_UNVERIFIED_REASON = "run_limit"
 
 
 def _unverified(rule: RuleRevision, reason: str) -> RuleCheck:
@@ -115,8 +118,9 @@ class ResponseRuleEvaluator:
         """Assess the whole pinned set; missing evidence never supplies success.
 
         ``judge_held`` names why no judge call may run (the emergency stop,
-        TASK-33620.1.1): deterministic rules are still checked, and every
-        semantic rule is recorded unverified with that reason.
+        TASK-33620.1.1; no room left in the run's limits, TASK-42910):
+        deterministic rules are still checked, and every semantic rule is
+        recorded unverified with that reason.
         """
         if len(rules) > MAX_EFFECTIVE_RULES or len({r.rule_id for r in rules}) != len(
             rules
