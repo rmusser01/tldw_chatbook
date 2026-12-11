@@ -249,7 +249,6 @@ class LifecycleMixin:
     async def on_shutdown_request(self) -> None:  # Use the imported ShutdownRequest
         logging.info("--- App Shutdown Requested ---")
 
-        # Set shutdown flag to prevent new operations
         self._shutting_down = True
         begin_audio_shutdown(self)
         import_owner = vars(self).get("_library_note_import_controller")
@@ -261,7 +260,6 @@ class LifecycleMixin:
         # fresh thread worker behind the cancel sweep.
         self._close_boot_worker_gate("shutdown request")
 
-        # Cancel all active workers first
         await self._cancel_and_settle_workers("shutdown request")
 
         if self._rich_log_handler:
