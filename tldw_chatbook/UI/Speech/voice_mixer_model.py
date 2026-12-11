@@ -95,17 +95,24 @@ def make_base(draft: MixerDraft, index: int) -> MixerDraft:
     return replace(draft, terms=(draft.terms[index], *rest))
 
 
+def _step(value: float, steps: int, step: float, low: float, high: float) -> float:
+    """Snap ``value`` to the ``step`` grid, move ``steps`` along it, clamp.
+
+    Loaded values can sit off the grid (``a(3)+b(1)`` gives 0.333...); snapping
+    first keeps every stepped value on it.
+    """
+    return round(min(max((round(value / step) + steps) * step, low), high), 2)
+
+
 def step_weight(draft: MixerDraft, index: int, steps: int) -> MixerDraft:
     term = draft.terms[index]
-    weight = round(min(max(term.weight + steps * WEIGHT_STEP, WEIGHT_MIN), WEIGHT_MAX), 2)
     terms = list(draft.terms)
-    terms[index] = MixTerm(term.voice_id, weight)
+    terms[index] = MixTerm(term.voice_id, _step(term.weight, steps, WEIGHT_STEP, WEIGHT_MIN, WEIGHT_MAX))
     return replace(draft, terms=tuple(terms))
 
 
 def step_speed(draft: MixerDraft, steps: int) -> MixerDraft:
-    speed = round(min(max(draft.speed + steps * SPEED_STEP, SPEED_MIN), SPEED_MAX), 2)
-    return replace(draft, speed=speed)
+    return replace(draft, speed=_step(draft.speed, steps, SPEED_STEP, SPEED_MIN, SPEED_MAX))
 
 
 def language_group(voice_id: str) -> str:

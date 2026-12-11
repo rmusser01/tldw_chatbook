@@ -4595,3 +4595,8 @@ Tests/UI/test_console_no_reply_recovery_action.py
 # mix voices Kokoro-only. 25 tests (four private-profile), 27 s serially at
 # load ~31.
 Tests/UI/test_kokoro_mix_pickers.py
+# Kokoro voice mixer (spec 2026-12-10, task 7): the Voice Mixer view (rows,
+# recipe, save/duplicate/delete, preview, stale-row and discard guards) and its
+# draft model. 129 tests, none private-profile, 18 s serially at load ~17.
+Tests/UI/test_voice_mixer_model.py
+Tests/UI/test_voice_mixer_pane.py

@@ -487,3 +487,165 @@ async def test_use_posts_message(store_file, service) -> None:
         await pilot.pause()
         await _press(pilot, app, "#voice-mixer-starter-use")
         assert app.used == [mix.voice_id, "mix:starter-grace"]
+
+
+@pytest.mark.asyncio
+async def test_stale_row_events_from_a_rebuilt_row_change_nothing(store_file, service) -> None:
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        await _set(pilot, app, "#voice-mixer-recipe", "af_nicole+af_aoede(0.2)+bm_lewis(0.5)")
+        pane = app.query_one(VoiceMixerPane)
+        stale = [
+            Button.Pressed(app.query_one(f"#voice-mixer-{name}-2", Button))
+            for name in ("minus", "plus", "base", "remove")
+        ]
+        stale_bar = app.query_one("#voice-mixer-weight-2", pane_module.WeightBar)
+        stale_select = app.query_one("#voice-mixer-voice-2", Select)
+        await _press(pilot, app, "#voice-mixer-remove-2")  # rebuilds rows 0-1
+        before = pane.draft
+        assert before.recipe == "af_nicole+af_aoede(0.2)"
+
+        for message in stale:
+            pane.post_message(message)
+        pane.post_message(pane_module.WeightBar.Stepped(stale_bar, 1))
+        pane.post_message(Select.Changed(stale_select, "am_adam"))
+        await pilot.pause()
+        await pilot.pause()
+        assert pane.draft == before
+
+
+@pytest.mark.asyncio
+async def test_preview_never_plays_over_another_screen(store_file, service, played) -> None:
+    from textual.screen import Screen
+
+    service.gate = asyncio.Event()
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        preview = app.query_one("#voice-mixer-preview", Button)
+        await _until(pilot, lambda: not preview.disabled)
+        await _set(pilot, app, "#voice-mixer-recipe", "af_sky")
+        pane = app.query_one(VoiceMixerPane)
+        preview.press()
+        await _until(pilot, lambda: len(service.requests) == 1)
+        await app.push_screen(Screen())
+        service.gate.set()
+        await _until(pilot, lambda: not pane._preview_running)
+        assert played == []
+        status = pane.query_one("#voice-mixer-preview-status", Static)
+        assert str(status.render()) == "The preview could not be played."
+
+
+@pytest.mark.asyncio
+async def test_preview_temp_file_is_removed_when_its_write_fails(
+    store_file, service, played, tmp_path, monkeypatch
+) -> None:
+    import tempfile
+
+    real = tempfile.NamedTemporaryFile
+    sample_dir = tmp_path / "samples"
+    sample_dir.mkdir()
+
+    class _FullDisk:
+        def __init__(self, handle) -> None:
+            self._handle = handle
+            self.name = handle.name
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc) -> bool:
+            self._handle.close()
+            return False
+
+        def write(self, data) -> int:
+            raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(
+        pane_module,
+        "tempfile",
+        SimpleNamespace(NamedTemporaryFile=lambda **kw: _FullDisk(real(dir=sample_dir, **kw))),
+    )
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        preview = app.query_one("#voice-mixer-preview", Button)
+        await _until(pilot, lambda: not preview.disabled)
+        await _set(pilot, app, "#voice-mixer-recipe", "af_sky")
+        preview.press()
+        await _until(
+            pilot,
+            lambda: _text(app, "#voice-mixer-preview-status") == "The preview could not be played.",
+        )
+    assert played == []
+    assert list(sample_dir.iterdir()) == []
+
+
+async def _open_saved(pilot, app: App, mix: SavedMix) -> None:
+    app.query_one("#voice-mixer-mine-select", Select).value = mix.voice_id
+    await pilot.pause()
+    await _press(pilot, app, "#voice-mixer-mine-edit")
+
+
+@pytest.mark.asyncio
+async def test_edit_over_unsaved_changes_asks_first(store_file, service) -> None:
+    mix = SavedMix("eeeeeeeeeeee", "Calm", (MixTerm("af_heart", 1.0),), 0.85)
+    _seed(store_file, mix)
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        pane = app.query_one(VoiceMixerPane)
+        await _set(pilot, app, "#voice-mixer-recipe", "af_sky+af_bella(0.5)")
+        dirty = pane.draft
+        assert pane.has_unsaved_editor_state()
+
+        await _open_saved(pilot, app, mix)
+        await _until(pilot, lambda: isinstance(app.screen, ConfirmationDialog))
+        assert app.screen.title == "Discard unsaved changes?"
+        app.screen.query_one("#cancel-button", Button).press()
+        await _until(pilot, lambda: not isinstance(app.screen, ConfirmationDialog))
+        await pilot.pause()
+        assert pane.draft == dirty
+
+        await _press(pilot, app, "#voice-mixer-starter-duplicate")
+        await _until(pilot, lambda: isinstance(app.screen, ConfirmationDialog))
+        app.screen.query_one("#cancel-button", Button).press()
+        await _until(pilot, lambda: not isinstance(app.screen, ConfirmationDialog))
+        await pilot.pause()
+        assert pane.draft == dirty
+        assert [m.name for m in load_mix_store().active()] == ["Calm"]
+
+        await _press(pilot, app, "#voice-mixer-mine-edit")
+        await _until(pilot, lambda: isinstance(app.screen, ConfirmationDialog))
+        app.screen.query_one("#confirm-button", Button).press()
+        await _until(pilot, lambda: pane.draft.recipe == "af_heart")
+        assert pane.has_unsaved_editor_state() is False
+
+
+@pytest.mark.asyncio
+async def test_edit_with_a_clean_editor_loads_at_once(store_file, service) -> None:
+    mix = SavedMix("ffffffffffff", "Calm", (MixTerm("af_heart", 1.0),), 0.85)
+    _seed(store_file, mix)
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        pane = app.query_one(VoiceMixerPane)
+        assert not pane.has_unsaved_editor_state()
+        await _open_saved(pilot, app, mix)
+        assert not isinstance(app.screen, ConfirmationDialog)
+        assert (pane.draft.recipe, pane.draft.mix_id) == ("af_heart", mix.id)
+
+
+@pytest.mark.asyncio
+async def test_deleting_the_loaded_mix_leaves_a_clean_empty_editor(store_file, service) -> None:
+    mix = SavedMix("abcabcabcabc", "Calm", (MixTerm("af_heart", 1.0),), 0.85)
+    _seed(store_file, mix)
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        pane = app.query_one(VoiceMixerPane)
+        await _open_saved(pilot, app, mix)
+        await _press(pilot, app, "#voice-mixer-minus-0")
+        assert pane.has_unsaved_editor_state()
+        await _press(pilot, app, "#voice-mixer-mine-delete")
+        await _until(pilot, lambda: isinstance(app.screen, ConfirmationDialog))
+        app.screen.query_one("#confirm-button", Button).press()
+        await _until(pilot, lambda: not pane.draft.terms)
+        assert pane.has_unsaved_editor_state() is False
+        assert pane.draft.mix_id is None
+        assert app.query_one("#voice-mixer-name", Input).value == ""

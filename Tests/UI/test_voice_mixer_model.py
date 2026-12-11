@@ -91,6 +91,24 @@ def test_steps_clamp_and_round() -> None:
     assert step_speed(draft, 40).speed == SPEED_MAX
 
 
+@pytest.mark.parametrize(
+    ("recipe", "up", "down"),
+    [
+        ("af_bella(3)+af_sky(1)", 0.4, 0.3),  # 0.333... snaps to 0.35 first
+        ("af_bella(100)+af_sky(1)", 0.05, 0.05),  # 0.01 snaps to the 0.05 floor
+    ],
+)
+def test_weight_steps_snap_loaded_weights_onto_the_grid(recipe, up, down) -> None:
+    draft = draft_from_recipe(recipe)
+    assert step_weight(draft, 1, 1).terms[1].weight == up
+    assert step_weight(draft, 1, -1).terms[1].weight == down
+
+
+def test_speed_steps_snap_onto_the_grid() -> None:
+    assert step_speed(MixerDraft(speed=0.93), 1).speed == 1.0
+    assert step_speed(MixerDraft(speed=0.93), -1).speed == 0.9
+
+
 def test_language_group_merges_english() -> None:
     assert language_group("af_bella") == language_group("bm_lewis") == "en"
     assert language_group("jf_alpha") == "ja"
