@@ -1,0 +1,57 @@
+{
+ "label": "freeze-none",
+ "scenario": "freeze",
+ "guard": "none",
+ "quit_mode": "resume",
+ "child": "minimal",
+ "argv": [
+  "<repo>/.venv/Scripts/python.exe",
+  "-u",
+  "<spike>/shell_stub.py",
+  "<scratch>/runs/freeze-none/shell.jsonl",
+  "--",
+  "<repo>/.venv/Scripts/python.exe",
+  "-u",
+  "<spike>/child_min.py"
+ ],
+ "boot_to_shell_ms": 5988.6,
+ "hello": {
+  "boot_ms": 5421.8053,
+  "guard": "none",
+  "quit_mode": "resume",
+  "textual": "8.2.8",
+  "driver": "WindowsDriver",
+  "pid": 51808
+ },
+ "console_modes": {
+  "orig_in": 503,
+  "orig_out": 7,
+  "raw_in": 504,
+  "raw_out": 7
+ },
+ "hidden_hold": {
+  "seconds": 10.0,
+  "child_ticks_during_hold": 10,
+  "expected_ticks": 200,
+  "writer_queue": 29,
+  "suspended_writes": 29,
+  "event_loop_stalled": true,
+  "shell_saw_ticks_stop": true,
+  "stall_stack_tail": [
+   "  File \"<repo>\\.venv\\Lib\\site-packages\\textual\\drivers\\windows_driver.py\", line 54, in write",
+   "    self._writer_thread.write(data)",
+   "  File \"<repo>\\.venv\\Lib\\site-packages\\textual\\drivers\\_writer_thread.py\", line 26, in write",
+   "    self._queue.put(text)",
+   "  File \"C:\\Python312\\Lib\\queue.py\", line 140, in put",
+   "    self.not_full.wait()",
+   "  File \"C:\\Python312\\Lib\\threading.py\", line 355, in wait",
+   "    waiter.acquire()"
+  ],
+  "stalled_at_tick": 10,
+  "recovers_on_show": false
+ },
+ "bytes_out": 16158,
+ "pyte_feed_errors": 0,
+ "shell_ticks_stopped_records": 1,
+ "shell_max_tick_gap_ms": 250.0
+}

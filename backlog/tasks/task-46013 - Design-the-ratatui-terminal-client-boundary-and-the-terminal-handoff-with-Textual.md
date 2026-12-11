@@ -1,0 +1,67 @@
+---
+id: TASK-46013
+title: Design the ratatui terminal client boundary and the terminal handoff with Textual
+status: In Progress
+assignee:
+- '@claude'
+created_date: 2026-12-11 15:43
+updated_date: 2026-12-11 15:43
+labels:
+- architecture
+- design
+- ratatui
+dependencies: []
+documentation:
+- backlog/decisions/385-ratatui-terminal-client-host-process-and-terminal-handoff.md
+- qa/ratatui-terminal-handoff-2026-12-11/README.md
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+On 2026-12-11 the owner asked to split the UI from the backend so that the UI can move from Textual to ratatui one destination at a time.
+
+Before any destination moves, the project needs one recorded decision on four things: which process owns the profile and all execution, how two UIs share one terminal while both exist, which protocol the new client speaks, and what must be true before a Textual screen is deleted. Without that record each migrated destination would settle those questions on its own, and the single-owner rule for agent runs (ADR-244) could be broken by a second backend.
+
+This task covers the decision and its evidence only. It builds no part of the client.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #1 A proposed ADR records the single host process, the shell as parent, the terminal handoff rules, the reuse of the existing control framing and of ADR-244's Console commands, the conditions that block deleting a Textual screen, and the alternatives rejected.
+- [x] #2 The terminal-handoff spike's code and per-run results are in the repository with local paths removed, and the ADR links them.
+- [ ] #3 The owner's answers to the ADR's five questions are recorded in the ADR.
+- [ ] #4 The handoff is verified with the full application across a streaming turn and a pending approval while Textual is hidden, and the result is recorded.
+- [ ] #5 The handoff is verified on Linux, and the result is recorded.
+- [ ] #6 Mouse input, paste and a kill of each process in the middle of a switch are checked in a hand-driven terminal window, and the terminal is usable afterwards.
+- [ ] #7 The owner has accepted or rejected the ADR, and its status line and README index row say which.
+<!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+ADR required: yes
+ADR path: backlog/decisions/385-ratatui-terminal-client-host-process-and-terminal-handoff.md
+Reason: a new client process, a new toolchain and an amendment to ADR-244's client set.
+
+1. Survey the presentation layer and the existing seams for a client that is not Textual (done).
+2. Run a terminal-handoff spike on Windows with a stand-in shell, then with a real ratatui shell (done).
+3. Draft the ADR from the survey, ADR-244, ADR-250 and the spike (done).
+4. Commit the ADR and the spike on a branch and open a draft pull request (criteria 1 and 2).
+5. Record the owner's answers to Q1 to Q5 (criterion 3).
+6. Run the remaining handoff checks: the full application with a live turn, Linux, and the hand-driven checks (criteria 4 to 6).
+7. Put the ADR to the owner for acceptance and re-verify its number at merge time (criterion 7).
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Progress on 2026-12-11, branch `docs/ratatui-terminal-client-adr` from `dev` 647f3e6484.
+
+- **ADR-385 drafted, status Proposed.** Its number is provisional: `dev`'s highest was 375 and open branches claimed up to 382 that day.
+- **Spike committed under `qa/ratatui-terminal-handoff-2026-12-11/`:** the ratatui shell (`shell-rs/`), the Python stand-in, the Textual mixin, both children, the pseudo-terminal harness and 18 result summaries. Local paths in the results are replaced by placeholders. The built binary and raw per-run logs are not committed.
+- **Verified, Windows 10 19045, Python 3.12.10, Textual 8.2.8, ratatui 0.30.2, under a pseudo-terminal:** no lost keys (600 of 600 per full run), console modes restored on every cycle, resize followed in both states, clean exits from either side, and a 180 s hidden hold. Shell to Textual took 17 to 25 ms and the return 120 to 121 ms (medians, production parts, 54 to 89% CPU). An unguarded held `App.suspend()` froze the event loop after 0.5 s.
+- **Not verified:** criteria 4 to 6. The spike child was a minimal app or production parts (driver adapter, CSS, `LogsScreen`), never the full application.
+- **Found while drafting:** ADR-244's implementation is PR #3345, open and in conflict with `dev` that day. Its `console_remote_*` modules are the Console protocol ADR-385 reuses, so the Console slice depends on it (ADR-385, Q4).
+<!-- SECTION:IMPLEMENTATION_NOTES:END -->

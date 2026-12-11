@@ -1,0 +1,4 @@
+# Build output and logs from running the spike by hand.
+shell-rs/target/
+bin/
+*.jsonl

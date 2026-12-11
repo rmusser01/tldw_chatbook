@@ -1,0 +1,196 @@
+{
+ "label": "prod-full",
+ "scenario": "main",
+ "guard": "both",
+ "quit_mode": "resume",
+ "child": "prod-parts",
+ "argv": [
+  "<repo>/.venv/Scripts/python.exe",
+  "-u",
+  "<spike>/shell_stub.py",
+  "<scratch>/runs/prod-full/shell.jsonl",
+  "--",
+  "<repo>/.venv/Scripts/python.exe",
+  "-u",
+  "<spike>/child_prod.py",
+  "--profile",
+  "<private-profiles>/handoff-spike-1"
+ ],
+ "boot_to_shell_ms": 4301.6,
+ "hello": {
+  "boot_ms": 4094.7783,
+  "guard": "both",
+  "quit_mode": "resume",
+  "textual": "8.2.8",
+  "driver": "WindowsResizeDriver/WindowsDriver",
+  "app": "ProdPartsApp",
+  "pid": 57204
+ },
+ "console_modes": {
+  "orig_in": 503,
+  "orig_out": 7,
+  "raw_in": 504,
+  "raw_out": 7
+ },
+ "hidden_hold": {
+  "seconds": 30.0,
+  "child_ticks_during_hold": 560,
+  "expected_ticks": 600,
+  "child_max_tick_gap_ms": 391.0,
+  "writer_queue": 0,
+  "suspended_writes": 0,
+  "dropped_writes": 0,
+  "event_loop_stalled": false,
+  "shell_saw_ticks_stop": false,
+  "legacy_text_chunks_while_hidden": 0,
+  "rss_mb_start": null,
+  "after_refresh_callbacks_run_while_hidden": 559,
+  "rss_mb_end": 101.8,
+  "shell_frames_seen": 265
+ },
+ "keys_while_shell_owns": {
+  "typed": 50,
+  "shell_received": 50,
+  "child_received": 0
+ },
+ "resize_while_hidden": {
+  "to": [
+   100,
+   30
+  ],
+  "shell_size": [
+   100,
+   30
+  ],
+  "legacy_size_at_shown": [
+   100,
+   30
+  ],
+  "legacy_size_after_0_5s": [
+   100,
+   30
+  ]
+ },
+ "resize_while_visible": {
+  "to": [
+   110,
+   35
+  ],
+  "legacy_followed": true,
+  "legacy_size": [
+   110,
+   35
+  ],
+  "shell_size_after_return": [
+   110,
+   35
+  ]
+ },
+ "handoff": {
+  "cycles": 30,
+  "shell_to_legacy_internal": {
+   "n": 30,
+   "median_ms": 23.6,
+   "p95_ms": 128.5,
+   "max_ms": 147.2,
+   "min_ms": 14.3
+  },
+  "shell_to_legacy_observed": {
+   "n": 30,
+   "median_ms": 46.1,
+   "p95_ms": 245.5,
+   "max_ms": 379.0,
+   "min_ms": 28.6
+  },
+  "legacy_resume_part": {
+   "n": 30,
+   "median_ms": 23.1,
+   "p95_ms": 127.6,
+   "max_ms": 146.2,
+   "min_ms": 13.3
+  },
+  "legacy_to_shell_internal": {
+   "n": 30,
+   "median_ms": 113.8,
+   "p95_ms": 640.3,
+   "max_ms": 765.4,
+   "min_ms": 104.1
+  },
+  "legacy_to_shell_observed": {
+   "n": 30,
+   "median_ms": 124.1,
+   "p95_ms": 643.3,
+   "max_ms": 755.3,
+   "min_ms": 109.5
+  },
+  "legacy_suspend_part": {
+   "n": 30,
+   "median_ms": 110.3,
+   "p95_ms": 199.0,
+   "max_ms": 471.8,
+   "min_ms": 65.3
+  },
+  "channel_and_shell_take_part": {
+   "n": 30,
+   "median_ms": 2.2,
+   "p95_ms": 293.6,
+   "max_ms": 516.7,
+   "min_ms": 1.0
+  },
+  "legacy_text_chunks_while_shell_owns": 0,
+  "shell_text_chunks_while_legacy_owns": 0,
+  "modes_shell_found_on_return": [
+   [
+    503,
+    7
+   ]
+  ],
+  "modes_found_equal_released": true
+ },
+ "key_routing": {
+  "typed_to_shell": 230,
+  "typed_to_legacy": 180,
+  "type_ahead_sent": 120,
+  "total_sent": 530,
+  "shell_received": 290,
+  "legacy_received": 240,
+  "total_received": 530,
+  "lost": 0,
+  "legacy_keys_while_suspended": 50,
+  "legacy_keys_swallowed": 0,
+  "shell_mouse_events": 0,
+  "shell_other_events": 0
+ },
+ "child_final": {
+  "n": 1050,
+  "hidden_count": 41,
+  "suspended_writes": 0,
+  "dropped_writes": 0,
+  "writer_queue": 0,
+  "max_gap_ms": 609.0,
+  "rss_mb": 106.2,
+  "after_refresh_while_hidden": 806
+ },
+ "exit": {
+  "shell_alive_after": false,
+  "shell_exit_status": 0,
+  "shell_code_logged": 0,
+  "child_code": 0,
+  "modes_after_child_exit": [
+   504,
+   7
+  ],
+  "final_modes": [
+   503,
+   7
+  ],
+  "final_modes_equal_original": true,
+  "child_exit_logged": true,
+  "child_process_left_running": false,
+  "legacy_text_chunks_after_quit": 0
+ },
+ "bytes_out": 3911693,
+ "pyte_feed_errors": 0,
+ "shell_ticks_stopped_records": 1,
+ "shell_max_tick_gap_ms": 1000.0
+}

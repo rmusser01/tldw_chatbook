@@ -1,0 +1,10 @@
+[package]
+name = "shell-rs"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "ratatui shell for the terminal-handoff spike"
+
+[dependencies]
+ratatui = "0.30"
+serde_json = "1"
