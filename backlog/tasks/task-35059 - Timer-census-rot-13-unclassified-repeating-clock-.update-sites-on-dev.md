@@ -1,9 +1,9 @@
 ---
 id: TASK-35059
 title: 'Timer census rot: 13 unclassified repeating-clock .update() sites on dev'
-status: To Do
+status: Done
 created_date: 2026-10-14 20:03
-updated_date: 2026-11-10 18:16
+updated_date: '2026-12-11 16:00'
 labels:
 - bug
 priority: medium
@@ -17,7 +17,7 @@ Tests/Architecture/test_timer_path_static_update_inventory.py is deterministical
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Every repeating-clock .update() site either passes layout=False with a geometry A/B proof or has a CLASSIFIED_SITES entry with its reason,test_timer_path_static_update_inventory.py green on dev,The classified-site rationales recorded for future reviewers
+- [x] #1 Every repeating-clock .update() site either passes layout=False with a geometry A/B proof or has a CLASSIFIED_SITES entry with its reason,test_timer_path_static_update_inventory.py green on dev,The classified-site rationales recorded for future reviewers
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -39,3 +39,11 @@ Reconciled by TASK-39129 (2026-11-10, base ae9f9e8d21): none of the 13 sites thi
 ## Renumbering provenance
 
 Renumbered from task-34992 to TASK-35027 to TASK-35059 (2026-10-15): dev minted the same id after this branch cut; per the owner rule (TASK-19601) the dev-side arrival keeps the id on merge.
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**Closed 2026-12-11: already fixed on dev; no code change.** Its own close rule (the inventory file passes on dev) is met. TASK-39129 (Done, `f5b8adbaf3`) classified the listed sites, and the last red (ProjectIndexBindingCard) was fixed by `c0f146afe5` (TASK-42147, Done). `Tests/Architecture/test_timer_path_static_update_inventory.py` now runs in the architecture-guards PR job (`.github/workflows/derived-artifacts.yml`, laned by `b81aeefa42`).
+
+Re-checked: private-profile runner on Windows, dev `82280a724f`, 2026-12-11: `Tests/Architecture/test_timer_path_static_update_inventory.py` passed. All 1 open acceptance criteria are met by the change and tests named above.
+<!-- SECTION:NOTES:END -->
