@@ -3,7 +3,7 @@ id: TASK-38932
 title: Answer side questions using bounded parent conversation context
 status: Done
 created_date: 2026-11-05 16:08
-updated_date: 2026-12-10 16:20
+updated_date: 2026-12-11 01:40
 labels:
 - console
 - side-chat
@@ -45,6 +45,7 @@ ADR required: yes
 ADR path: backlog/decisions/068-console-text-selection-and-annotations.md (accepted amendment)
 Reason: Bound parent context disclosure.
 Freeze the active transcript at opening, enforce destination and capacity, add a composer action and test independent streaming.
+PR #4071 follow-up. Repair the first-use test to open the current side-question handler with a real Console store. Keep the side-chat styling within the startup CSS limits under ADR-097 and ADR-068. Re-run the focused guardrails and mounted side-chat checks before updating the PR.
 <!-- SECTION:PLAN:END -->
 
 ## Definition of Done
@@ -58,4 +59,5 @@ Freeze the active transcript at opening, enforce destination and capacity, add a
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Added selection and composer side questions backed by an immutable, bounded snapshot of the active conversation branch. The gateway checks workspace, provider, effective endpoint and model input capacity before dispatch, reports omitted history, and keeps the request ephemeral. The mounted regression exercises a concurrently streaming main reply and is registered in the UI PR gate. The Console guide and chat-pipeline architecture document describe the behavior. Amended ADR-068 (backlog/decisions/068-console-text-selection-and-annotations.md). Verification: 151 targeted tests passed, including both UI entry points, the independent main stream, modal ownership and SQLite Notes. Ruff passed on the edited lines and new files. All repository preflight checks passed.
+PR #4071 hosted-check follow-up. The first-use probe now opens the current handler with a real chat session and verifies that history capture and retention ownership are loaded on demand. Side Chat loads its token-backed stylesheet on first open through the existing modal CSS split. The scoped Button selector is gone from startup CSS. Startup CSS measures 608,017 bytes against the 608,090-byte limit. The 94 focused checks, narrow and wide mounted checks, both CSS guardrails, and repository preflight passed.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

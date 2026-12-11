@@ -44,6 +44,7 @@ from tldw_chatbook.Agents.goal_models import (
     GoalRequest,
     GoalToolScope,
 )
+from tldw_chatbook.Chat.console_side_chat import ConsoleSideChatService
 from tldw_chatbook.Library.library_prompts_state import (
     begin_prompt_collection_catalog,
 )
@@ -78,6 +79,7 @@ from tldw_chatbook.Widgets.Console.console_prompts_modal import ConsolePromptsMo
 from tldw_chatbook.Widgets.Console.console_reaction_picker_modal import (
     ConsoleReactionPickerModal,
 )
+from tldw_chatbook.Widgets.Console.console_side_chat_modal import ConsoleSideChatModal
 from tldw_chatbook.Widgets.Console.console_system_prompt_modal import (
     ConsoleSystemPromptModal,
 )
@@ -113,11 +115,15 @@ WIDE_TIER_BUNDLE = CSS_ROOT / "tldw_cli_modular.tcss"
 
 #: Tier rules that left the boot bundle with the rest of their modal's CSS,
 #: as ``(source module, built split sheet, anchor)``. Each split claims the
-#: ``-wide-viewport`` token in ``build_css.py``, and the sheet loads with the
-#: modal: the hook review's through its ``CSS_PATH`` (1256af2d39, startup
-#: budget), the File Notes history dialog's through its ``CSS_PATH`` and the
-#: workflow run dialogs' on entry to the Workflows route (TASK-38719).
+#: ``-wide-viewport`` token in ``build_css.py``. Side Chat, the hook review
+#: and File Notes history use their modal's ``CSS_PATH``. The workflow run
+#: dialogs use the sheet loaded on entry to the Workflows route.
 WIDE_TIER_SPLITS = (
+    (
+        "features/_console.tcss",
+        "screen_modal_console_side_chat.tcss",
+        "#console-side-chat-modal",
+    ),
     (
         "features/_settings.tcss",
         "screen_agentic_settings.tcss",
@@ -651,6 +657,16 @@ _WORKFLOW_REVISION = Revision(
 _WORKFLOW_MODEL = ModelSelection("llama_cpp", "http://127.0.0.1:9", "fixture")
 
 
+def _build_side_chat_modal(_app: object) -> ConsoleSideChatModal:
+    return ConsoleSideChatModal(
+        service=ConsoleSideChatService(gateway=None),
+        provider_selection=None,
+        sidechat_model="",
+        quote="Selected conversation text",
+        auto_send_prompt=None,
+    )
+
+
 def _build_workflow_run_setup_modal(_app: object) -> WorkflowRunSetup:
     return WorkflowRunSetup(_WORKFLOW_REVISION, (_WORKFLOW_MODEL,), "fixture", ())
 
@@ -706,6 +722,7 @@ SPOT_REPRESENTATIVES: dict[str, tuple[int, tuple[int, int | None]]] = {
     "#grm-dialog": (120, (76, 96)),
     "MCPRecoveryReviewDialog #confirmation-dialog": (120, (80, 96)),
     "#file-notes-history-dialog": (150, (90, 95)),
+    "#console-side-chat-modal": (170, (92, 100)),
     ".workflow-run-dialog": (170, (100, 90)),
     "WorkflowRunSetup .workflow-run-dialog": (170, (100, 90)),
     # TASK-34000.30 N-36: base and tier both come from its own split sheet.
@@ -732,6 +749,7 @@ SPOT_BUILDERS = {
     "#grm-dialog": _build_guardian_rule_modal,
     "MCPRecoveryReviewDialog #confirmation-dialog": _build_mcp_recovery_modal,
     "#file-notes-history-dialog": _build_file_notes_history_modal,
+    "#console-side-chat-modal": _build_side_chat_modal,
     ".workflow-run-dialog": _build_workflow_run_confirmation_modal,
     "WorkflowRunSetup .workflow-run-dialog": _build_workflow_run_setup_modal,
     "#file-notes-git-diff-dialog": _build_session_git_diff_modal,

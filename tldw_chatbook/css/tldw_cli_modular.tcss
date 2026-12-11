@@ -4073,10 +4073,6 @@ App.-wide-viewport #console-citation-sources-modal {
   width: $ds-percent-85;
   max-width: $ds-size-170;
 }
-App.-wide-viewport #console-side-chat-modal {
-  width: $ds-percent-85;
-  max-width: $ds-size-170;
-}
 App.-wide-viewport #console-edit-message-modal {
   width: $ds-percent-85;
   max-width: $ds-size-170;

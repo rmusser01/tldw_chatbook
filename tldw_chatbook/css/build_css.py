@@ -377,9 +377,8 @@ CSS_MODULES = [
 #: deliberately NOT split: its generated sheet always rode the boot parse
 #: (TldwCli.CSS_PATH loads it eagerly because the Console is the initial
 #: tab), so the split indirection was dropped and the bytes ride the
-#: bundle directly (the one exception, the message-Delete receipt modal's
-#: ids, is a modal-owned split -- TASK-33628.2, below). The monolith
-#: remainder is shared agentic-shell chrome.
+#: bundle directly. The Delete receipt and Side Chat modals load their
+#: own splits below. The monolith remainder is shared agentic-shell chrome.
 
 #: Owner -> (token prefix, generated sheet). A rule block moves to a sheet
 #: only when EVERY ``#id``/``.class`` token in its selector belongs to that
@@ -404,6 +403,10 @@ MODAL_OWNED_SPLIT_SHEETS: dict[str, tuple[str, str]] = {
     "screen_modal_console_delete_receipt.tcss": (
         "tldw_chatbook.Widgets.Console.console_message_delete_receipt",
         "ConsoleMessageDeleteReceiptModal",
+    ),
+    "screen_modal_console_side_chat.tcss": (
+        "tldw_chatbook.Widgets.Console.console_side_chat_modal",
+        "ConsoleSideChatModal",
     ),
     "screen_modal_file_notes_history.tcss": (
         "tldw_chatbook.Widgets.Library.library_file_notes_workspace",
@@ -645,14 +648,19 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
     # TASK-33628.2 / ADR-097: the message-Delete receipt is a rarely opened
     # Console modal, so its `console-delete-receipt*` ids leave the boot
     # bundle (which had 2 B of headroom when it landed) for a sheet its own
-    # CSS_PATH loads on first open -- see MODAL_OWNED_SPLIT_SHEETS. Every
-    # other features/_console.tcss rule still rides the bundle (ADR-161 task
-    # 10). Owner audit 2026-10-01, repo-relative paths: the moved ids are
-    # composed only in Widgets/Console/console_message_delete_receipt.py.
+    # CSS_PATH loads on first open. Side Chat also owns a modal split
+    # (TASK-38932), including its wide-tier rule. Both prefixes are composed
+    # only in their respective modals. See MODAL_OWNED_SPLIT_SHEETS.
     ScreenOwnedSplit(
         modules=("features/_console.tcss",),
-        sheets={"console_delete_receipt": "screen_modal_console_delete_receipt.tcss"},
-        prefixes={"console_delete_receipt": ("console-delete-receipt",)},
+        sheets={
+            "console_delete_receipt": "screen_modal_console_delete_receipt.tcss",
+            "console_side_chat": "screen_modal_console_side_chat.tcss",
+        },
+        prefixes={
+            "console_delete_receipt": ("console-delete-receipt",),
+            "console_side_chat": ("console-side-chat", "-wide-viewport"),
+        },
         pinned=frozenset(),
     ),
     # TASK-36386 / ADR-097: the File Notes revision-history dialog is a
