@@ -772,6 +772,39 @@ async def test_tabbing_to_a_field_reveals_its_helper_lines_too():
 
 
 @pytest.mark.asyncio
+async def test_arrowing_onto_a_provider_reveals_its_section():
+    """AC#2 (review r2 g09v6-r2-F4): an arrow pick shows the provider's section.
+
+    At 120x40, Down then Up onto OpenAI picked it and showed its
+    Authentication box without scrolling the step, so the key field stayed
+    below the fold; only Enter's pick scrolled to it. The section appearing
+    is now revealed with the same smallest scroll, as far as it can go while
+    the list being browsed stays in view: its top edge and the highlighted
+    row (TASK-34100.6's rule for browsing).
+    """
+    async with _opened(
+        wizard_state.TRACK_QUICK, (120, 40), wizard_state.STEP_PROVIDER
+    ) as (pilot, wizard):
+        _container, step = current_step(wizard)
+        choices = step.query_one("#setup-provider-choice", OptionList)
+        assert wizard.app.focused is choices
+        for key in ("down", "up"):
+            await pilot.press(key)
+            await _settle(pilot)
+        assert step.selected_provider_key == "openai"
+        assert wizard.app.focused is choices, "browsing keeps focus on the list"
+        field = key_input(step)
+        assert _fully_visible(field) and step.region.contains_region(field.region), (
+            f"the key field at {field.region} is below the fold of {step.region} "
+            "after an arrow pick"
+        )
+        _assert_focus_visible(wizard, "120x40 Provider after Down, Up")
+        assert choices.region.y >= step.region.y, (
+            f"the list being browsed at {choices.region} left {step.region}"
+        )
+
+
+@pytest.mark.asyncio
 async def test_model_custom_input_is_on_screen_after_show_step_at_80x24():
     async with _opened(wizard_state.TRACK_QUICK, (80, 24)) as (pilot, wizard):
         await _show(pilot, wizard, wizard_state.STEP_MODEL)
