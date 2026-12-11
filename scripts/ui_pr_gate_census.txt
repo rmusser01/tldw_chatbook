@@ -4892,3 +4892,9 @@ Tests/UI/test_library_crit9_rail.py::test_saved_landing_counts_keep_the_focused_
 # (6 tests, 10.4 s serially, not bootstrap_profile), appended at the tail so
 # no existing entry changes shard.
 Tests/UI/test_personas_editor_save_in_place.py
+# Roleplay frame B3 (TASK-33910.5, RC-9): the guide's key table equals the
+# key projection, every F1 key has a guide row, and the four Roleplay pages
+# name Ctrl+Enter only for Run preview. Pure (reads the pages and
+# roleplay_frame_state; mounts nothing), whole file, appended at the tail so
+# no existing entry changes shard.
+Tests/UI/test_roleplay_guide_keys.py
