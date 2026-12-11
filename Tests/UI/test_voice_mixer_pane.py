@@ -466,17 +466,19 @@ async def test_preview_probes_the_kokoro_install_itself(store_file, service, mon
     ("use_onnx", "installed", "ready"),
     [
         (True, "kokoro_onnx", True),
-        (True, "kokoro", False),
+        (True, "kokoro", True),  # the engine falls back to PyTorch
+        (True, "nothing", False),
         (False, "kokoro", True),
-        (False, "kokoro_onnx", False),
+        (False, "kokoro_onnx", False),  # no fallback to ONNX
     ],
 )
 async def test_preview_needs_the_runtime_the_engine_switch_selects(
     store_file, service, monkeypatch, use_onnx, installed, ready
 ) -> None:
-    """ONNX needs ``kokoro_onnx``; PyTorch needs the ``kokoro`` package."""
+    """ONNX needs ``kokoro_onnx`` or, as the engine's fallback, ``kokoro``; PyTorch needs ``kokoro``."""
     from tldw_chatbook.UI.Lab_Modules import lab_speech_status
 
+    monkeypatch.setattr(pane_module, "_LOCAL_TTS_INSTALLS_KOKORO_PYTORCH", True, raising=False)
     reads: list[tuple] = []
 
     def setting(*args):
@@ -501,6 +503,31 @@ async def test_preview_needs_the_runtime_the_engine_switch_selects(
             assert "tldw_chatbook[local_tts]" in Content.from_markup(preview.tooltip).plain
     # The switch the engine reads: [app_tts] KOKORO_USE_ONNX, ONNX by default.
     assert reads == [("app_tts", "KOKORO_USE_ONNX", True)]
+
+
+@pytest.mark.asyncio
+async def test_preview_hint_says_select_onnx_where_local_tts_has_no_pytorch(
+    store_file, service, monkeypatch
+) -> None:
+    """On Python 3.13+ the local_tts extra leaves out ``kokoro``, so its hint can't help."""
+    from tldw_chatbook.UI.Lab_Modules import lab_speech_status
+
+    monkeypatch.setattr(pane_module, "_LOCAL_TTS_INSTALLS_KOKORO_PYTORCH", False, raising=False)
+    monkeypatch.setattr(pane_module, "get_cli_setting", lambda *_: False)
+    monkeypatch.setattr(
+        pane_module,
+        "speech_local_dependency_availability",
+        lab_speech_status.speech_local_dependency_availability,
+    )
+    monkeypatch.setattr(lab_speech_status, "_speech_dependency_installed", lambda name: False)
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        preview = app.query_one("#voice-mixer-preview", Button)
+        await pilot.pause()
+        assert preview.disabled
+        hint = Content.from_markup(preview.tooltip).plain
+        assert "select ONNX instead" in hint
+        assert "local_tts" not in hint
 
 
 @pytest.mark.asyncio
