@@ -146,7 +146,7 @@ _SPEECH_NAVIGATION_DESTINATIONS = {
     ),
     "voice-blends": SpeechNavigationDestination(
         "voice-blends",
-        "Voice Blends",
+        "Voice Mixer",
         "blends",
         "kokoro",
     ),
@@ -154,7 +154,7 @@ _SPEECH_NAVIGATION_DESTINATIONS = {
 
 
 def resolve_speech_navigation(destination_id: str) -> SpeechNavigationDestination:
-    """Resolve one unambiguous Voice Profiles or Voice Blends destination."""
+    """Resolve one unambiguous Voice Profiles or Voice Mixer destination."""
 
     if type(destination_id) is not str:
         raise TypeError("Speech destination ID must be a string")
@@ -1818,7 +1818,7 @@ class STTSWindow(Container):
         ):
             raise ValueError("invalid Speech navigation target")
         if (
-            self.current_view in {"profiles", "blends"}
+            self.current_view == "profiles"
             and view != self.current_view
             and self._voice_tool_origin is not None
         ):
@@ -1866,10 +1866,9 @@ class STTSWindow(Container):
         ):
             return False
         current_view = self.current_view
-        reset_current_tool = voice_tool_back_token is None and current_view in {
-            "profiles",
-            "blends",
-        }
+        reset_current_tool = (
+            voice_tool_back_token is None and current_view == "profiles"
+        )
         if reset_current_tool:
             self._invalidate_voice_tool_navigation()
         if current_view == "profiles" and (view != "profiles" or reset_current_tool):
@@ -2039,10 +2038,6 @@ class STTSWindow(Container):
             # route's pre-import closure must not grow (ADR-097 ratchet).
             from tldw_chatbook.UI.Speech.voice_mixer_pane import VoiceMixerPane
 
-            if self._voice_tool_origin is not None:
-                await content_container.mount(
-                    Button("Back to previous Speech view", id="speech-destination-back")
-                )
             await content_container.mount(
                 VoiceMixerPane(id="speech-voice-mixer-pane")
             )
@@ -2376,10 +2371,22 @@ class STTSWindow(Container):
         self,
         message: SpeechDestinationRequested,
     ) -> None:
-        """Open an exact voice tool and retain its return destination."""
+        """Open an exact voice tool and retain its return destination.
+
+        The Voice Mixer is an ordinary view with its own rail row, so it
+        keeps no origin and gets no Back button.
+        """
 
         message.stop()
         destination = resolve_speech_navigation(message.destination_id)
+        if destination.destination_id == "voice-blends":
+            self.run_worker(
+                self.request_view(destination.view),
+                group="speech-voice-tool-navigation",
+                exclusive=True,
+                exit_on_error=False,
+            )
+            return
         focused_id = getattr(self.screen.focused, "id", None)
         origin = (
             self.current_view,
@@ -2409,6 +2416,29 @@ class STTSWindow(Container):
             ):
                 self._voice_tool_origin = prior_origin
 
+    def on_kokoro_mix_use_requested(self, message: Message) -> None:
+        """Select the mixer's mix in a Kokoro playground and go there.
+
+        Named-handler dispatch, not ``@on``: the message class lives in
+        ``voice_mixer_pane``, which this module must not import at load
+        time (ADR-097 pre-import ratchet).
+        """
+
+        message.stop()
+        voice_id = getattr(message, "voice_id", None)
+        if type(voice_id) is not str or not voice_id:
+            return
+        self._playground_axis_values["tts-provider-select"] = "kokoro"
+        self._playground_axis_values["tts-voice-select"] = voice_id
+        # A model ID from the previous provider must not stick.
+        self._playground_axis_values.pop("tts-model-select", None)
+        self.run_worker(
+            self.request_view("playground"),
+            group="speech-voice-tool-navigation",
+            exclusive=True,
+            exit_on_error=False,
+        )
+
     @on(SpeechDestinationBackRequested)
     def on_speech_destination_back_requested(
         self,
@@ -2427,7 +2457,7 @@ class STTSWindow(Container):
         token = self._voice_tool_navigation_token
         self._set_voice_tool_back_disabled(True)
         view, focus_id = origin
-        if view in {"profiles", "blends"} or view not in STTS_VIEW_KEYS:
+        if view == "profiles" or view not in STTS_VIEW_KEYS:
             view, focus_id = "playground", None
         self.run_worker(
             self._return_to_speech_origin(view, focus_id, origin, token),

@@ -349,7 +349,7 @@ SETTING_LABELS: dict[str, str] = {
     "kokoro-performance-switch": "Performance Tracking",
     "kokoro-use-onnx-switch": "Use ONNX",
     "voice-profiles": "Voice Profiles",
-    "voice-blends": "Voice Blends",
+    "voice-blends": "Voice Mixer",
     "openai-api-key-input": "API Key",
     "openai-base-url-input": "Base URL",
     "openai-org-id-input": "Organization ID",
