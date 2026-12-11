@@ -132,12 +132,8 @@ from tldw_chatbook.Chat.console_settings_durability import (
 )
 from tldw_chatbook.Constants import (
     ALL_TABS,
-    LIBRARY_NAV_CONTEXT_INGEST,
-    LIBRARY_NAV_CONTEXT_NOTES_CREATE,
     TAB_CHAT,
     TAB_HOME,
-    TAB_LIBRARY,
-    TAB_SETTINGS,
     WIDE_VIEWPORT_COLUMNS,
 )
 from tldw_chatbook.css import build_css
@@ -4104,85 +4100,38 @@ class TldwCli(
 
             self.post_message(NavigateToScreen(TAB_CHAT, {}))
             return
-        exit_route = result.get("exit_route")
-        completed = result.get("completed")
-        exit_context = result.get("exit_context")
-        if exit_route is None:
-            if completed is not True or exit_context is not None:
-                return
-            self._schedule_startup_model_catalog_refresh(after_setup_completion=True)
-            return
-        if type(exit_route) is not str:
-            return
+        from tldw_chatbook.Setup.exit_routes import (
+            ExitNavigate,
+            ExitRefused,
+            admit_exit_route,
+            describe_refused_exit,
+        )
 
+        # TASK-34100.20 AC#6: Setup/exit_routes.py's table admits the payload;
+        # this method only executes the answer.
+        exit_route = result.get("exit_route")
+        admission = admit_exit_route(
+            exit_route,
+            completed=result.get("completed"),
+            context=result.get("exit_context"),
+        )
         # task-18812: consume a deferred focus request from a first-run
         # launch (--focus / focus_mode config) at the moment the wizard
         # finishes, BEFORE payload validation -- the request's fate must
         # not depend on how valid the wizard's result dict is. Focus is
         # Console-only: it applies when the exit route is Chat, and is
         # simply dropped for any other destination.
-        if getattr(self, "_deferred_focus_request", False):
+        if type(exit_route) is str and getattr(self, "_deferred_focus_request", False):
             self._deferred_focus_request = False
-            if exit_route == TAB_CHAT:
-                self.focus_mode = True
-            else:
-                self.focus_mode = False
-
-        screen_context: dict[str, object] = {}
-        if exit_route == TAB_SETTINGS:
-            if completed is not False or type(exit_context) is not dict:
-                return
-            if set(exit_context) != {"category"}:
-                return
-            category = exit_context.get("category")
-            if type(category) is not str:
-                return
-            from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
-                REQUIRED_STEP_MANUAL_SETTINGS_CATEGORIES,
-            )
-
-            if category not in set(REQUIRED_STEP_MANUAL_SETTINGS_CATEGORIES.values()):
-                return
-            screen_context = {"category": category}
-        elif exit_route in {TAB_CHAT, TAB_HOME}:
-            if completed is not True:
-                return
-            if exit_context is not None and (
-                type(exit_context) is not dict or exit_context
-            ):
-                return
-        elif exit_route == TAB_LIBRARY:
-            # task-32072: the wizard's "Add your first document" exit. The
-            # route always means Import -- the destination is fixed here
-            # rather than trusted from the wizard's payload.
-            if completed is not True:
-                return
-            if exit_context is not None and (
-                type(exit_context) is not dict or exit_context
-            ):
-                return
-            screen_context = {LIBRARY_NAV_CONTEXT_INGEST: True}
-        else:
-            from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import (
-                EXIT_ROUTE_LIBRARY_NOTES,
-            )
-
-            if exit_route != EXIT_ROUTE_LIBRARY_NOTES:
-                return
-            # task-32140: the wizard's "Write your first note" exit -- a
-            # local-first user without a provider still gets a concrete
-            # first action. Not a real tab id; rewritten to TAB_LIBRARY
-            # below (same sentinel-then-rewrite shape as the ingest exit
-            # above), since two different Library destinations both need
-            # to travel as one wizard exit_route.
-            if completed is not True:
-                return
-            if exit_context is not None and (
-                type(exit_context) is not dict or exit_context
-            ):
-                return
-            exit_route = TAB_LIBRARY
-            screen_context = {LIBRARY_NAV_CONTEXT_NOTES_CREATE: True}
+            self.focus_mode = exit_route == TAB_CHAT
+        if isinstance(admission, ExitRefused):
+            logger.warning(describe_refused_exit(exit_route, admission))
+            return
+        if not isinstance(admission, ExitNavigate):
+            self._schedule_startup_model_catalog_refresh(after_setup_completion=True)
+            return
+        exit_route, screen_context = admission.tab, admission.screen_context
+        completed = admission.completed
 
         # Dismissing a rerun over Console already uncovers that same mounted
         # Console. Replacing it here would interrupt first-chat rollback and
