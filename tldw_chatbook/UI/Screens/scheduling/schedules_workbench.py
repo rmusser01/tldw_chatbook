@@ -728,8 +728,8 @@ class SchedulesWorkbench(BaseAppScreen):
                             variant="primary",
                             classes="scheduling-queue-chip",
                             tooltip=(
-                                "Show active and paused schedules; completed "
-                                "ones stay under Completed (1)."
+                                "Show active and paused schedules (1); "
+                                "completed ones stay under Completed."
                             ),
                         )
                         yield Button(
