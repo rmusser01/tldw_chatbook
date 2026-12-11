@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-12-10T18:56:00Z'
-updated_date: '2026-12-11T00:49:51Z'
+updated_date: '2026-12-11T00:56:31Z'
 labels:
   - ci
   - dev-red
@@ -122,4 +122,6 @@ Round 5 (fifth commit; record fixes after the round-4 review `_arch-sdd/fu-DRA-r
 - Round-5 files: `Tests/Backup_Recovery/test_console_projection_config_lifetime.py`, `Tests/CI/test_ci_queue_pressure_contract.py`, `backlog/docs/lessons-testing-evidence.md`, this task, and TASK-33620.15.1.2.1 / .2.2.
 
 Replayed all seven original commits on dev ad87944714 without changing their patches. The Notes focus test now waits for ScreenResume and the Notes row reload before pressing the new row. Automatic Library search fixtures now seed saved notes before a send and return those stored results, so fixture database writes do not happen inside the search. The two original failing nodes passed locally after the changes, and the fast-lane contract passed all 175 cases. Hosted CI and broader Linux replay are separate follow-up evidence.
+
+Independent review identified that the active filter can retain settled rows during the resume-triggered browse reload. The focus fixture now waits for the Notes tree and Trash workers and the actual canvas repaint before selecting the row. The exact focus regression passed again.
 <!-- SECTION:NOTES:END -->

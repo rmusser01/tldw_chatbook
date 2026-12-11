@@ -75,6 +75,7 @@ from Tests.UI.test_library_shell import (
 )
 from tldw_chatbook.Notes.note_folder_repository import LocalNoteFolderRepository
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
+from tldw_chatbook.Widgets.Library.library_notes_canvas import LibraryNotesCanvas
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -494,13 +495,25 @@ async def test_a_pane_key_during_a_pending_down_keeps_the_users_focus(
 
         # R2-3: with a note open, F6 to its Save -- a control with a portable
         # role -- and after the landing focus is on that same control. The
-        # return from the dialog reloads the tree, so wait for the Thesis row
-        # to be mounted again before pressing it (a slow runner can be
-        # mid-redraw here).
+        # return from the dialog reloads the tree and Trash count while the
+        # active filter retains its old rows. Wait for both reads and their
+        # canvas repaint before pressing the current Thesis row.
         await _wait(
             pilot,
             lambda: not screen._library_screen_suspended
-            and not screen._library_notes_rows_reloading(screen._notes_state)
+            and not any(
+                worker.node is screen
+                and worker.group.startswith(("library_notes_tree:", "library_notes_trash"))
+                for worker in host.workers
+            ),
+            "the resumed Notes tree and Trash requests to finish",
+        )
+        canvas = screen.query_one("#library-notes-canvas", LibraryNotesCanvas)
+        await _wait(
+            pilot,
+            lambda: not canvas._recompose_required
+            and not canvas.recompose_in_flight
+            and not canvas.has_pending_recompose_callback
             and (row := _row_titled(screen, THESIS)) is not None
             and row.is_attached,
             "the tree to repaint the Thesis row after the dialog",
