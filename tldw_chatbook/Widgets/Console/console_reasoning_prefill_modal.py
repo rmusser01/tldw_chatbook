@@ -126,11 +126,13 @@ class ConsoleReasoningPrefillModal(SafeModalDismissMixin, ModalScreen[None]):
                 if self._change_model:
                     yield Button("Change model", id="reasoning-model")
                 yield Button("Close", id="reasoning-close")
-                yield Button("Discard changes", id="reasoning-discard")
+                discard = Button("Discard changes", id="reasoning-discard")
+                discard.display = False
+                yield discard
 
     def on_mount(self) -> None:
-        self.query_one("#reasoning-discard", Button).display = False
-        self.query_one("#reasoning-next_send-text", TextArea).focus()
+        for editor in self.query("#reasoning-next_send-text").results(TextArea):
+            editor.focus()
 
     def _draft(self, scope: Scope) -> tuple[str, bool]:
         return (

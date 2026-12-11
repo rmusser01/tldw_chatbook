@@ -1,11 +1,11 @@
 ---
 id: TASK-32530
 title: Qualify native reasoning prefill and Console recovery end to end
-status: In Progress
+status: Done
 assignee:
 - '@codex'
 created_date: 2026-09-13 03:22
-updated_date: 2026-12-11 19:00
+updated_date: 2026-12-11 19:48
 labels: []
 dependencies:
 - TASK-32521
@@ -57,7 +57,7 @@ Repair the four verified regressions in pin freshness, failed-owner release, too
 
 ## Implementation Notes
 
-<!-- SECTION:NOTES:BEGIN -->
+<!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Implemented and independently reviewed Console native reasoning prefill qualification and release coverage under ADR-159 (backlog/decisions/159-console-native-reasoning-prefill.md); no new ADR required. The QA helper drives the real editor, ConsoleRuntime/controller/bridge/gateway, HTTP boundary and SQLite, with explicit live opt-in, isolated profiles, bounded synthetic output and credential-free evidence. The complete provider/API inventory and user guide document supported and gated combinations.
 
 Only the exact tested localhost llama.cpp deployment is Supported: captured endpoint/model/build/template/model-path hashes, thinking unset, answer prefill disabled, tools off/on. Both streaming modes prove native boundary, exact generated-only Thinking, final answer, retry and Stop; tools use two real calculator rounds. Answer coexistence fails its rendered boundary and stays gated. The model hash identifies the reported path, not file bytes; nonstream Stop proves settlement after response bytes; retry failures are injected before real retry generation. Other targets, including hosted DeepSeek, remain gated pending live proof.
@@ -69,4 +69,6 @@ Validation used targeted release, exchange, privacy, ordinary-prefill, queue, ow
 Independent task spec/quality review and whole-branch review completed. Every final finding is addressed, including two fix-introduced regressions corrected in a bounded additional pass; final scoped review found no remaining or newly introduced issue. Tests exercise failed commit/concurrent pin revisions, zero-POST cancellation, exact post-dispatch consumption, cold disabled-pin restoration, stale/asynchronous refresh and removed-modal guards, old-backend refusal, ordinary standard-endpoint replay and tampering/redirect refusal.
 
 Main files: Helper_Scripts/QA/reasoning_prefill.py; Tests/integration/test_reasoning_prefill_end_to_end.py and test_reasoning_prefill_final_fixes.py; Console store/controller/bridge/gateway/queue modules; DeepSeek common adapter; reasoning prefill editor/host; qualification inventory/guide/evidence. Reproduction and retained live evidence: backlog/docs/console-native-reasoning-prefill-qualification.md. Updated lessons-testing-evidence.md with the observed durable-checkpoint versus actual-dispatch distinction and Textual removed-modal membership trap. Plan and all ten acceptance criteria complete.
-<!-- SECTION:NOTES:END -->
+Rebased the feature onto dev at 4d58c6e4b7. Fixed stale pins after incoming Sync, failed-response reservation retirement, bounded local identity refresh between tool rounds, and the qualified llama.cpp whitespace echo. ADR-159 records protected local continuation v4 alongside managed v2 and v3. Acceptance and recovery checks passed 93 cases. Provider, local replay and Sync checks passed 149 cases with one skip. Token governance, output and state checks passed 43 cases. Ordinary queue custody passed three checks. Live provider qualification was not repeated.
+The mounted editor and Context follow-up passed 24 checks. Verified the rebased ancestor against the current remote dev ref and ran targeted Ruff, Python compilation and Git whitespace checks. No full-suite sweep was run.
+<!-- SECTION:IMPLEMENTATION_NOTES:END -->
