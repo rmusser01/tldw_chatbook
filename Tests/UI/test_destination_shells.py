@@ -3707,8 +3707,19 @@ async def test_settings_console_paste_collapse_toggle_reflects_and_persists_conf
 
         assert toggle.value is expected_checked
 
-        toggle.scroll_visible(animate=False)
-        await pilot.pause()
+        # TASK-46101: `scroll_visible` defers the scroll past a refresh, and
+        # under -n 8 one pause could return before it landed, so the click
+        # raised OutOfBounds (5 of 30 on dev). Click once the point the pilot
+        # aims at (the toggle's top-left) is on screen and hits the toggle.
+        def _toggle_clickable() -> bool:
+            toggle.scroll_visible(animate=False)
+            region = toggle.region
+            if not region or region.offset not in screen.size.region:
+                return False
+            hit, _ = screen.get_widget_at(*region.offset)
+            return hit is toggle or toggle in hit.ancestors
+
+        await _wait_until(pilot, _toggle_clickable, "the paste toggle in view")
         clicked = await pilot.click("#settings-console-collapse-large-pastes-toggle")
         assert clicked, "checkbox click missed — widget not in view"
         await pilot.pause(0.1)
