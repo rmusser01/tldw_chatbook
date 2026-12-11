@@ -23,6 +23,7 @@ from Tests.UI.test_console_native_chat_flow import (
 )
 from Tests.UI.test_destination_shells import _wait_for_selector
 from tldw_chatbook import config as config_module
+from tldw_chatbook.Terminal import launch as launch_module
 from tldw_chatbook.Terminal.contracts import (
     TerminalLaunchRequest,
     TerminalLifecycle,
@@ -100,8 +101,21 @@ async def _send_terminal_command(
 async def test_posix_mounted_real_terminal_focus_input_and_navigation(
     tmp_path: Path,
     request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Prove real PTY I/O survives mounted Console and app lifetimes."""
+    # The terminal takes HOME from the account database, not $HOME, so the real
+    # home's shell startup files ran here (an oh-my-zsh update prompt took the
+    # input; TASK-43105). Keep the real account and shell; use the private home.
+    read_account = launch_module._read_account_values
+    monkeypatch.setattr(
+        launch_module,
+        "_read_account_values",
+        lambda platform_name: {
+            **read_account(platform_name),
+            "HOME": os.environ["HOME"],
+        },
+    )
     assert TERMINAL_CHILD.is_file()
     manager_source = Path(inspect.getfile(TerminalSessionManager)).resolve()
     assert manager_source.is_relative_to(REPOSITORY_ROOT)

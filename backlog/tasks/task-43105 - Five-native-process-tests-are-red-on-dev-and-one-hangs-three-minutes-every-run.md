@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-11-29 12:35'
-updated_date: '2026-12-11 12:21'
+updated_date: '2026-12-11 12:25'
 labels:
   - follow-up
   - architecture-review-2026-10-25
@@ -31,7 +31,7 @@ The six red nodes of `Tests/Chat/test_workflow_phase_wave_native.py` seen in the
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 Each red node has a named cause and the task notes say whether the product or the test is wrong
-- [ ] #2 Every node of the two files passes, and a fixed product defect is shown red first
+- [x] #2 Every node of the two files passes, and a fixed product defect is shown red first
 - [x] #3 No node waits for its time bound on a passing run
 - [ ] #4 The nodes run on a pull-request lane, or the task notes say why not
 <!-- AC:END -->
@@ -148,3 +148,19 @@ No node waited for its bound at head; the slowest call in these files was 31 s.
 **Docs.** `Docs/Architecture/mcp-hub.md`, failure-behaviors table: the tool-timeout row now states the hold. `backlog/docs/lessons-testing-evidence.md`: the startup-lease entry records this recurrence.
 
 **Files (round 2).** `tldw_chatbook/MCP/client.py`, `tldw_chatbook/MCP/activation.py`, `tldw_chatbook/Backup_Recovery/storage_admission.py`, `Tests/Backup_Recovery/test_activation_mcp.py`, `Tests/Backup_Recovery/test_runtime_producer_settlement.py`, `Docs/Architecture/mcp-hub.md`, `backlog/docs/lessons-testing-evidence.md`.
+
+### Round 3 (2026-12-11): the terminal test no longer runs the real home's shell startup
+
+**Ruling (coordinator).** The product is right: `Terminal/launch.py::_read_account_values` is the deliberate trusted current-account reader. The test was wrong to let the real account home reach its shell, so the fix is in the test only.
+
+**Fix.** `test_posix_mounted_real_terminal_focus_input_and_navigation` monkeypatches `launch._read_account_values` (the app path passes no `account_reader`). The patch returns the real reader's values with `HOME` set to the private-profile child's `$HOME`. The POSIX reader returns only `HOME`, `USER`, `LOGNAME` and `SHELL`, and `build_terminal_environment` passes no other home-derived key (no `ZDOTDIR`), so `HOME` is the only override. The real account and the real shell choice (`zsh -l -i` here) are kept.
+
+**Red/green on this machine, under `run.sh`.**
+- Without the patch: 1 failed, `assert '"stdin_tty":true' in "[oh-my-zsh]Wouldyouliketoupdate?[Y/n]cd'…"`.
+- With the patch: 1 passed in 19.2 s (call 17.3 s).
+
+**AC#2.** Both files together (`-n 4`), run twice: 47 passed in 47.3 s, then 47 passed in 41.8 s. The slowest call was the terminal test (19.7 s, then 15.7 s); no node waits for its bound. AC#2 is ticked. AC#4 (lanes) is the coordinator's, so the status stays In Progress.
+
+**Checks.** `ruff check --select F` on the test file: clean. `Tests/lint/ruff_gate.py`: rc 0.
+
+**Files (round 3).** `Tests/integration/test_console_terminal_lifetime.py`.
