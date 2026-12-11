@@ -51,7 +51,6 @@ from tldw_chatbook.LLM_Calls.reasoning_prefill import (
     resolve_native_prefill,
 )
 from tldw_chatbook.Provider_Contract import (
-    ChatAuthenticationError,
     ChatAPIError,
     project_provider_error,
     ChatBadRequestError,

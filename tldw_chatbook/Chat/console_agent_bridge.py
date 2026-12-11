@@ -60,10 +60,7 @@ from tldw_chatbook.Agents.activation import (
     async_worker_guard as agent_async_worker_guard,  # noqa: F401 - lazy request helper compatibility seam
 )
 
-from tldw_chatbook.Chat.reasoning_prefill import (
-    PrefillSnapshot,
-    PrefillUnsupportedError,
-)
+from tldw_chatbook.Chat.reasoning_prefill import PrefillSnapshot
 
 from tldw_chatbook.Agents.agent_models import (
     WorkOrigin,
@@ -239,7 +236,6 @@ from tldw_chatbook.Chat.console_chat_store import require_thinking_persistence_s
 from tldw_chatbook.Chat.console_session_settings import (
     CONSOLE_SETTINGS_EXECUTION_PROVIDER_KEYS,  # noqa: F401 - lazy request helper compatibility seam
 )
-from tldw_chatbook.Chat.console_chat_store import require_continuation_persistence_support
 from tldw_chatbook.Chat.console_thinking_capture import (
     ThinkingCapture,
     consume_call_thinking,  # noqa: F401 - lazy request helper compatibility seam
