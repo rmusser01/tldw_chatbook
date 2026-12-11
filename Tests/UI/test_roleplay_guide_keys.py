@@ -15,6 +15,8 @@ table with:
 
 from __future__ import annotations
 
+import contextlib
+import io
 import re
 from pathlib import Path
 
@@ -40,6 +42,11 @@ SWITCHED_OFF = (
     "Ctrl+Enter no longer sends to a Console draft: the staged card never "
     "reached the model. Use Chat now."
 )
+#: The Try-it samples' own Ctrl+Enter, the one that survives (G9c): a page
+#: names it with Run preview or the preview's name.
+RUN_PREVIEW = ("run preview", "substitution preview", "injection preview")
+#: A Markdown list item starts a sentence of its own.
+_LIST_ITEM = re.compile(r"\s*(?:[-*]|\d+\.)\s")
 #: The editor states that put ``ctrl+s save`` in the footer and F1, beside
 #: the footer sweep's states.
 _SAVE_STATES = (
@@ -48,13 +55,17 @@ _SAVE_STATES = (
 )
 
 
-def _table_rows(page: Path) -> tuple[tuple[str, str], ...]:
-    """The ``| key | action |`` rows between the markers, header left out."""
+def _marker_block(page: Path) -> str:
+    """The text between the ``roleplay-keys`` markers."""
     text = page.read_text(encoding="utf-8")
     assert text.count(BEGIN) == 1 and text.count(END) == 1, "the markers"
-    block = text.split(BEGIN, 1)[1].split(END, 1)[0]
+    return text.split(BEGIN, 1)[1].split(END, 1)[0]
+
+
+def _table_rows(page: Path) -> tuple[tuple[str, str], ...]:
+    """The ``| key | action |`` rows between the markers, header left out."""
     rows = []
-    for line in block.splitlines():
+    for line in _marker_block(page).splitlines():
         if not line.startswith("|"):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
@@ -86,6 +97,25 @@ def test_the_guide_key_table_equals_the_projection():
     assert not [cell for row in rows for cell in row if "|" in cell]
 
 
+def _regenerated_table() -> list[str]:
+    """What this module docstring's regenerate command prints, run here."""
+    (command,) = re.findall(r'python -c "(.+)"', __doc__ or "")
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        exec(command, {})
+    return printed.getvalue().splitlines()
+
+
+def test_the_marker_block_is_the_regenerate_commands_output():
+    """RC-9, whole block: the lines between the markers are exactly what the
+    docstring's command prints, the header and separator included, so a
+    dropped separator (the table stops rendering) or a line typed between
+    the markers fails, which the row comparison above skips."""
+    lines = [line for line in _marker_block(PAGE).splitlines() if line.strip()]
+    assert lines == _regenerated_table()
+    assert lines[:2] == ["| Key | Action |", "|---|---|"]
+
+
 @pytest.mark.parametrize(
     "state", [*_SWEEP_STATES, *_SAVE_STATES], ids=lambda state: ",".join(state)
 )
@@ -109,28 +139,37 @@ def test_every_f1_row_of_every_b3_context_is_in_the_guide(state):
 
 
 def _sentences(text: str) -> list[str]:
-    """The page as table rows and prose sentences (lines joined)."""
+    """The page as table rows and prose sentences (lines joined); each list
+    item is its own unit, so one item's wording never covers the next's."""
     units: list[str] = []
     for block in re.split(r"\n\s*\n", text):
         lines = block.splitlines()
         if lines and all(line.lstrip().startswith("|") for line in lines):
             units += lines
             continue
-        prose = " ".join(line.strip() for line in lines)
-        units += re.split(r"(?<=[.!?])\s+(?=[A-Z*(\"])", prose)
+        items: list[list[str]] = []
+        for line in lines:
+            if not items or _LIST_ITEM.match(line):
+                items.append([])
+            items[-1].append(line.strip())
+        for item in items:
+            units += re.split(r"(?<=[.!?])\s+(?=[A-Z*(\"])", " ".join(item))
     return units
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda page: page.name)
 def test_the_guide_documents_ctrl_enter_only_for_run_preview(page):
     """G9c: the screen-level Ctrl+Enter is retired, so a page names it only
-    for the Try-it samples' Run preview, or to say it is switched off."""
+    for the Try-it samples' Run preview (by that name or the preview's own:
+    a sentence that only says "preview" is not enough), or to say it is
+    switched off."""
     text = page.read_text(encoding="utf-8")
     mentions = [unit for unit in _sentences(text) if "ctrl+enter" in unit.lower()]
     stale = [
         unit
         for unit in mentions
-        if "preview" not in unit.lower() and " ".join(unit.split()) not in SWITCHED_OFF
+        if not any(words in unit.lower() for words in RUN_PREVIEW)
+        and " ".join(unit.split()) not in SWITCHED_OFF
     ]
     assert not stale, stale
     if page == PAGE:
