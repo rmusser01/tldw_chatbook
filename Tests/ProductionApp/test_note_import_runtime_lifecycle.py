@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -183,6 +184,99 @@ async def test_import_authority_survives_fresh_library_visit(
             }
         finally:
             release.set()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_repeat_import_review_reads_only_existing_note_metadata(
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ledger = tmp_path / "receipt.sqlite"
+    monkeypatch.setattr(
+        library_note_import_wiring, "get_notes_sync_state_db_path", lambda: ledger
+    )
+    folder = tmp_path / "Review folder"
+    folder.mkdir()
+    source = folder / "entry.md"
+    source.write_text("# Original title\n\nFirst body.", encoding="utf-8")
+    app = _production_app(monkeypatch)
+    _seed_notes(app)
+
+    async with app.run_test(size=(116, 35)) as pilot:
+        _screen, owner = await _prepared_import(app, pilot, folder)
+        await owner.approve_and_execute()
+        assert owner.snapshot.receipt.imported == 1
+        source.write_text("# Changed title\n\nDifferent body.", encoding="utf-8")
+        owner.begin_selection()
+        owner.accept_selected_path(folder, is_folder=True)
+        real_plan = owner._plan_selection
+
+        def forbid_body(action, table, column, _database, _trigger):
+            if action == sqlite3.SQLITE_READ and (table, column) == (
+                "notes",
+                "content",
+            ):
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        def plan_without_existing_bodies(selection):
+            connection = app.chachanotes_db.get_connection()
+            connection.set_authorizer(forbid_body)
+            try:
+                return real_plan(selection)
+            finally:
+                connection.set_authorizer(None)
+
+        monkeypatch.setattr(owner, "_plan_selection", plan_without_existing_bodies)
+        await owner.check()
+        item = owner.presentation_snapshot.preview_items[0]
+        assert item.target_label == "Existing note: Original title (version 1)."
+        assert item.action == "create_new"
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_library_mount_after_import_shutdown_does_not_attach(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _production_app(monkeypatch)
+    mount_waiting = asyncio.Event()
+    owner_drained = asyncio.Event()
+    mounted_without_import = asyncio.Event()
+    real_mount = LibraryScreen.on_mount
+    real_drain = app._shutdown_app_owned_lifecycles
+
+    async def delayed_mount(screen):
+        mount_waiting.set()
+        await asyncio.wait_for(owner_drained.wait(), 15)
+        owner = screen._library_note_import_controller
+        assert owner.selection_locked
+        real_mount(screen)
+        assert screen._library_note_import_view is None
+        assert not owner.is_current_view(screen._library_note_import_view)
+        mounted_without_import.set()
+
+    async def drain():
+        try:
+            await real_drain()
+        finally:
+            owner_drained.set()
+
+    monkeypatch.setattr(LibraryScreen, "on_mount", delayed_mount)
+    monkeypatch.setattr(app, "_shutdown_app_owned_lifecycles", drain)
+    async with app.run_test(size=(116, 35)) as pilot:
+        await _wait_for_condition(
+            pilot,
+            lambda: app._initial_screen_pushed,
+            message="initial route did not mount",
+        )
+        app.post_message(NavigateToScreen("search"))
+        await asyncio.wait_for(mount_waiting.wait(), 10)
+
+    assert mounted_without_import.is_set()
 
 
 @pytest.mark.asyncio

@@ -69,4 +69,6 @@ All 67 previously affected Notes preview/lifecycle tests passed after restoring 
 The whole `test_library_notes_files_sync_journey.py` file had 33 inherited failures vs. 37 on clean `dev`; all 33 node IDs and failure reasons matched. The branch fixed the four Import once cases. Whole-file cleanup is tracked by TASK-34000.30.15. Kept In Progress under the repository's broader verification requirements; no full repository sweep, manual PTY smoke, or hosted CI was run.
 
 PR preparation: rebased onto `a97a8d5a5b`. Preserved the four repaired Import once journey cases in `Tests/UI/test_library_note_import_flow.py` (all four passed); kept the legacy suite identical to `dev` pending TASK-34000.30.15. Verified the unchanged light-lane selector chooses the focused file, not the legacy whole file.
+
+Self-review of PR #4097: a pending Library Mount could reach the Notes import coordinator after app teardown drained it, failing the Skills and Search routes in the UI lane. A closed coordinator now declines the late subscription without reopening command admission. Repeat-import review selects only the existing note's title and version, not its body or keywords. A gated production mount and a real SQLite authorizer reproduced the two issues before their fixes and passed afterwards. Both changes implement the existing ADR-059 boundary.
 <!-- SECTION:NOTES:END -->
