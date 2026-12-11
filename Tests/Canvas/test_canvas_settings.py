@@ -7,6 +7,7 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
+from Tests.Backup_Recovery.config_test_support import select_config_source
 from tldw_chatbook import config as config_module
 from tldw_chatbook.Canvas.limits import CanvasLimits
 from tldw_chatbook.Canvas import config_policy as canvas_config_policy_module
@@ -376,7 +377,9 @@ def test_execution_kill_switch_uses_full_policy_strict_boolean_contract(
 
 def test_canvas_settings_persist_and_reload_from_disk(monkeypatch, tmp_path) -> None:
     target = tmp_path / "config.toml"
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(target))
+    # TASK-45911: a bare TLDW_CONFIG_PATH setenv fails the config admission
+    # (raw_source_selection_changed); select the file as a config source.
+    select_config_source(monkeypatch, str(target), globals())
     config_module.load_cli_config_and_ensure_existence(force_reload=True)
 
     assert config_module.save_settings_to_cli_config(

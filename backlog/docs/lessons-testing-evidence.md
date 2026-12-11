@@ -24252,6 +24252,30 @@ at exit after printing its summary (see "PRINTED ITS FINAL SUMMARY and then
 never exited" above). Normalise against a gated reference file timed the same
 way.
 
+**Second incident: a fixture-wide change (TASK-45911, 2026-12-11).** #2642
+(24094f23d5, merged 2026-09-16) put every config read behind the ADR-126
+participant admission. The admission refuses a read once the per-test
+`TLDW_CONFIG_PATH` redirect in `Tests/conftest.py` no longer matches the
+selection made at collection. Each laned file that hit this went red on some PR
+and was enrolled in `keep_bootstrap_profile`. Files on no lane stayed red for
+almost three months. A per-directory sweep of dev 4d35801ee9 found 38 of them
+in its first 13 directories alone, with 260 red nodes; the fix turned 244
+green. Most did not show the exception. Run code swallowed it into a status
+(`assert 'error' == 'done'`), a refused tool, a missing price or a FleetChat
+teardown fault ("parent has 4 unused turn(s)"). A probe that wrapped `RecoveryRequired.__init__` and
+logged each `raw_source_selection_changed` with its test node tied all of them
+to the one cause. Enrolling then exposed six reds the signature had hidden,
+such as a test patching `tldw_chatbook.app.uuid` after that import left app.py
+(ee257a709f, 2026-09-27).
+
+**What to do (fixture-wide changes).** A change to an autouse fixture or an
+admission rule reaches every test file, not only the laned ones. Run every
+directory under Tests/ before you merge it. Before you call a swallowed red a
+different cause, attribute it with a raise-site probe. Keep the probe to
+logging: a second hook that wrapped the config writer turned five
+`test_hook_permissions.py` nodes red, and they pass without it. After the fix,
+run each file again to find the reds the first failure hid.
+
 
 ## TASK-34785: an attached transcript can still own a composing activity stack
 

@@ -183,7 +183,7 @@ def test_opaque_and_nonlocal_tools_report_no_targets(tmp_path, name, args):
     assert provider.path_targets(f"local:{name}", args) == ()
 
 
-def _enable_builtin_file_tools(monkeypatch):
+def _enable_builtin_file_tools(monkeypatch, sandbox: Path):
     import tldw_chatbook.config as config
 
     enabled = {
@@ -198,6 +198,12 @@ def _enable_builtin_file_tools(monkeypatch):
             key in enabled if section == "tools" else default
         ),
     )
+    # TASK-45911: with the reader patched, the real sandbox-root lookup fails
+    # the config admission (config_directory_selection_unavailable).
+    monkeypatch.setattr(
+        "tldw_chatbook.Tools.file_operation_tools._resolve_sandbox_config",
+        lambda: str(sandbox),
+    )
 
 
 @pytest.mark.parametrize(
@@ -211,7 +217,7 @@ def _enable_builtin_file_tools(monkeypatch):
 def test_builtin_file_tools_map_selected_binding_targets(
     monkeypatch, tmp_path, name, argument, kind
 ):
-    _enable_builtin_file_tools(monkeypatch)
+    _enable_builtin_file_tools(monkeypatch, tmp_path / "sandbox")
     selected = tmp_path / "selected"
     selected.mkdir()
     target = selected / "src" / ("pkg" if kind == "directory" else "file.py")
@@ -237,7 +243,7 @@ def test_builtin_file_tools_map_selected_binding_targets(
 def test_builtin_other_authorized_binding_is_outside_instruction_scope(
     monkeypatch, tmp_path, name, argument
 ):
-    _enable_builtin_file_tools(monkeypatch)
+    _enable_builtin_file_tools(monkeypatch, tmp_path / "sandbox")
     selected = tmp_path / "selected"
     other = tmp_path / "other"
     selected.mkdir()
@@ -257,7 +263,7 @@ def test_builtin_other_authorized_binding_is_outside_instruction_scope(
 def test_builtin_file_tools_report_no_targets_when_instruction_scope_disabled(
     monkeypatch, tmp_path
 ):
-    _enable_builtin_file_tools(monkeypatch)
+    _enable_builtin_file_tools(monkeypatch, tmp_path / "sandbox")
     provider = BuiltinToolProvider(instruction_root=None)
 
     assert (
