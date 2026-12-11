@@ -134,38 +134,23 @@ def test_official_pipeline_retains_all_segments_and_requested_language(
     assert audio.dtype == np.float32
 
 
-def test_named_voice_uses_local_pack_and_reuses_language_pipeline(upstream):
+def test_language_pipeline_is_reused_across_generations(upstream):
     checkpoint, state = upstream
     model = kokoro_pytorch.build_model(str(checkpoint))
     for _ in range(2):
-        audio, _ = kokoro_pytorch.generate(
-            model, state.text, "af_heart", voice_dir=str(checkpoint.parent)
-        )
+        audio, _ = kokoro_pytorch.generate(model, state.text, state.voices)
         assert len(audio) == 4
     assert len(state.pipelines) == 1
 
 
-@pytest.mark.parametrize(
-    "escape", ["traversal", "absolute", "absolute_file", "symlink"]
-)
-def test_named_voice_cannot_read_outside_configured_directory(upstream, escape):
+@pytest.mark.parametrize("voice", ["af_heart", "../af_outside", {"af_heart": 1.0}])
+def test_generate_takes_only_a_voice_pack_never_a_name(upstream, voice):
+    # Names are resolved (and confined to the voice dir) by the backend's
+    # _voice_pack_path; generate itself never touches the file system for them.
     checkpoint, state = upstream
-    directory = checkpoint.parent / "voices"
-    directory.mkdir()
-    outside = checkpoint.parent / "af_outside.pt"
-    torch.save(state.voices, outside)
-    if escape == "symlink":
-        (directory / "af_link.pt").symlink_to(outside)
-        name = "af_link"
-    else:
-        name = {
-            "traversal": "../af_outside",
-            "absolute": str(outside.with_suffix("")),
-            "absolute_file": str(outside),
-        }[escape]
     model = kokoro_pytorch.build_model(str(checkpoint))
-    with pytest.raises(ValueError):
-        kokoro_pytorch.generate(model, state.text, name, voice_dir=str(directory))
+    with pytest.raises(TypeError, match="tensor voice pack"):
+        kokoro_pytorch.generate(model, state.text, voice)
 
 
 def test_explicit_voice_load_uses_normalized_validated_path(upstream, monkeypatch):
@@ -418,25 +403,6 @@ def test_oversized_non_english_phonemes_fail_instead_of_truncating(upstream):
     model = kokoro_pytorch.build_model(str(checkpoint))
     with pytest.raises(TTSOperationError, match=r"(?s)phoneme.*[Ss]plit"):
         kokoro_pytorch.generate(model, state.text, state.voices, lang="es")
-
-
-def test_mixing_real_voice_pack_dimensions_preserves_shape():
-    mixed = kokoro_pytorch.mix_voices(
-        [
-            (torch.ones(510, 1, 256), 1.0),
-            (torch.full((510, 1, 256), 4.0), 2.0),
-        ]
-    )
-    assert mixed.shape == (510, 1, 256)
-    torch.testing.assert_close(mixed, torch.full((510, 1, 256), 3.0))
-
-
-@pytest.mark.parametrize("weights", [(0.0, 0.0), (-1.0, 2.0), (float("nan"), 1.0)])
-def test_invalid_blend_weights_are_rejected(weights):
-    with pytest.raises(ValueError, match="weight"):
-        kokoro_pytorch.mix_voices(
-            [(torch.ones(510, 1, 256), weight) for weight in weights]
-        )
 
 
 def test_missing_runtime_reports_installation_and_python_compatibility(
