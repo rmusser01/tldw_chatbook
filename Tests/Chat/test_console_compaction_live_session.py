@@ -21,13 +21,17 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from loguru import logger
 
+from Tests.Agents.test_hook_permissions import hook_file as _hook_file
+from Tests.Chat.test_console_trace_rewritten_history import _context_hook
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunState
@@ -46,7 +50,9 @@ from tldw_chatbook.Chat.console_provider_gateway import (
     ConsoleProviderGateway,
     ConsoleProviderResolution,
 )
+from tldw_chatbook.Chat.console_workflow_runs import native_workflow_qualified
 from tldw_chatbook.Chat.cost_display import format_cost_amount
+from tldw_chatbook.Chat.message_metadata import MESSAGE_ORIGIN_HOOK
 from tldw_chatbook.Chat.prompt_history import PromptHistory
 from tldw_chatbook.Chat.provider_usage import ProviderUsage
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
@@ -60,6 +66,8 @@ from tldw_chatbook.LLM_Calls.pricing_catalog import get_pricing_catalog
 # tests fake the provider network, never the config getters, so they keep
 # the bootstrap profile like the console continuation suites in conftest.
 pytestmark = pytest.mark.bootstrap_profile
+
+hook_file = _hook_file
 
 _MODEL = "gpt-test-live"
 _REPLY_WORDS = 220
@@ -693,6 +701,71 @@ async def test_live_edit_to_the_latest_exchange_lifts_the_pause(
     else:
         await controller.compact_context_now("session-1", micro=True)
 
+    assert gateway.auxiliary_calls == (2 if edit else 1)
+    assert [row["failure_reason"] for row in _attempt_rows(db)] == [
+        "invalid_summary_output"
+    ] * gateway.auxiliary_calls
+
+
+def _notices(store: ConsoleChatStore) -> list[str]:
+    """SYSTEM rows other than a run hook's own (its context, a block)."""
+
+    return [
+        message.content
+        for message in store.messages_for_session("session-1")
+        if message.role is ConsoleMessageRole.SYSTEM
+        and getattr(message.metadata, "origin", None) != MESSAGE_ORIGIN_HOOK
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edit", [True, False], ids=["edited", "unchanged"])
+@pytest.mark.parametrize("hooked", [False, True], ids=["no-hook", "context-hook"])
+async def test_live_edit_to_the_latest_reply_lifts_the_pause_in_a_hook_chat(
+    tmp_path: Path, request: pytest.FixtureRequest, hooked: bool, edit: bool
+) -> None:
+    """TASK-33620.1.18.1.11 review M2: the Compact now fence in a hook chat.
+
+    A real prompt hook saves a SYSTEM row below each reply, so the lineage a
+    failed Compact now fences ends with that row. The latest exchange is still
+    complete, so it is history: an edit to its reply lifts the pause for the
+    next send that crosses the trigger, as without a hook (the ``no-hook``
+    case is the paired control). Without the edit the send stays paused. On
+    dev 5a51ea5a37 Compact now never reached its summary call in the hook chat.
+    """
+    if hooked and not native_workflow_qualified():
+        pytest.skip("native POSIX group custody required for a real run hook")
+    db, store, controller, gateway = _live_controller(
+        tmp_path, gateway=_LiveProviderGateway(summary="")
+    )
+    async with (
+        _context_hook(
+            SimpleNamespace(store=store, controller=controller),
+            request.getfixturevalue("hook_file"),
+        )
+        if hooked
+        else nullcontext()
+    ):
+        for index in range(2):
+            await controller.submit_draft(f"question-{index}.", session_id="session-1")
+        hook_rows = [
+            message
+            for message in store.messages_for_session("session-1")
+            if getattr(message.metadata, "origin", None) == MESSAGE_ORIGIN_HOOK
+        ]
+        assert len(hook_rows) == (2 if hooked else 0)
+
+        succeeded, _copy = await controller.compact_context_now("session-1")
+        assert succeeded is False
+        assert gateway.auxiliary_calls == 1
+
+        if edit:
+            store.update_message_content(
+                _latest_reply(store).id, "An edited, much shorter answer."
+            )
+        await _send_until_a_send_is_held(controller, gateway, first=2)
+
+        assert ("automatic compaction is paused" in _notices(store)[-1]) is (not edit)
     assert gateway.auxiliary_calls == (2 if edit else 1)
     assert [row["failure_reason"] for row in _attempt_rows(db)] == [
         "invalid_summary_output"

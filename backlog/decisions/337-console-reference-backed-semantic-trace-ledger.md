@@ -1957,9 +1957,11 @@ modes, by a new send and by every replay that runs the hook.
    turn that carried a hook row until TASK-33620.1.18.1.11, 2026-12-11.
    Compaction now leaves a run hook's System rows out of each turn's unit, by
    role and origin, so every unit ends at its reply and a hook chat compacts
-   as one without a hook does. The next send's rewritten tail hangs off that
-   reply, the memory's boundary, past the hook row, by the existing rules; no
-   trace rule changed.)
+   as one without a hook does. After Compact now the next send's rewritten
+   tail hangs off that reply, the memory's boundary, past the hook row. An
+   automatic fold is captured too: its send and the next one are proved as
+   rewritten tails, where a chat without a hook needs neither (measured on the
+   agent path). Both by the existing rules; no trace rule changed.)
 2. **On the wire it is still a plain user row.** The marker is for the trace
    only. The row is not runtime guidance: the provider projection does not
    treat it as a control, so a reviewed Qwen template does not wrap it in

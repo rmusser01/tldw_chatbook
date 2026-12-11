@@ -805,8 +805,10 @@ def _is_run_hook_row(message: DurableMessageSnapshot) -> bool:
     notice, or the old withholding notice (TASK-33620.1.18.1.11). Provider
     history never carries one, so it is the turn's audit row, not part of its
     exchange. It is told apart by role and origin, never by where it sits: a
-    send saves it below its reply (TASK-33620.1.18.1.8), and a send its hook
-    blocked saves only the notice, below the previous turn.
+    durable send saves it below its reply (TASK-33620.1.18.1.8), the
+    non-durable acceptance path (a temporary chat's send, for one) above the
+    reply, and a send its hook blocked saves only the notice, below the turn
+    before.
     """
 
     return message.role == "system" and message.origin == MESSAGE_ORIGIN_HOOK

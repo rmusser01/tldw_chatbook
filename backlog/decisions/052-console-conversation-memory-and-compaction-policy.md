@@ -344,13 +344,16 @@ A complete durable unit runs from a user row to the next user row, but a run
 hook's SYSTEM rows (a `UserPromptSubmit` hook's context, "Send blocked by
 hook: ...", the old withholding notice; hook origin) are left out of it,
 wherever they sit. Provider history never carries them. They are recognized
-by role and origin, never by position. A send saves its hook row below its
-reply, so grouping by position ended the first hooked turn at that row, the
-unit failed the "ends with a complete reply" check, and Compact now found no
-unit to compact. Each unit now ends at its reply, which is the memory's
-boundary and the anchor of the next send's rewritten trace tail. The rows
-stay in the durable lineage and its digests (unchanged), and they are not
-summarized. Any other SYSTEM row still leaves its turn incomplete. The
+by role and origin, never by position. Both layouts exist: a durable send
+saves its hook row below its reply (TASK-33620.1.18.1.8), and the
+non-durable acceptance path (a temporary chat's send, for one) appends it
+above the reply. Grouping by position therefore put a SYSTEM row at the end
+of the turn or inside it, the unit failed the complete-unit check, and
+compaction found no unit to compact: Compact now, and the automatic, Ask and
+micro passes that count the same units. Each unit now ends at its reply, so
+the memory's boundary is a reply; after Compact now it is also the anchor of
+the next send's rewritten trace tail. The rows stay in the durable lineage
+and its digests (unchanged), and they are not summarized. Any other SYSTEM row still leaves its turn incomplete. The
 retry fence's "unsent last turn" test reads the same rows, so a latest
 exchange followed by its hook row is history for Compact now. The
 `/rewind` summary actions still require the current leaf to end a unit, and

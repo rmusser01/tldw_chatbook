@@ -367,6 +367,84 @@ async def test_compact_now_compacts_turns_that_carry_hook_rows(
         assert len(harness.rechecks) == 1, "a plain append needs no rewrite proof"
 
 
+def _without_summary_calls(sent):
+    """The provider requests of a send, less its compaction summary call."""
+
+    return [
+        entry
+        for entry in sent
+        if not (entry and str(entry[-1]["content"]).startswith(COMPACTION_INPUT_OPEN))
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("harness", ["agent"], indirect=True)
+@pytest.mark.parametrize("hooked", [False, True], ids=["no-hook", "context-hook"])
+async def test_automatic_compaction_folds_turns_that_carry_hook_rows(
+    harness, request, hooked
+):
+    """TASK-33620.1.18.1.11 review M1: a send's automatic fold in a hook chat.
+
+    Automatic (and Ask, and micro) compaction count the same complete turns
+    as Compact now, so on dev 5a51ea5a37 a chat whose prompt hook prints
+    context never folded: every send found no complete turn. The ``no-hook``
+    case is the paired control: the hooked chat folds on the same send, into
+    a memory that ends at the same reply, and that send and the next ones are
+    sent once and captured. (After the fold the hooked chat's next send is
+    proved as a rewritten tail and the control's is a plain append; capture
+    holds both ways, so only capture is asserted.)
+    """
+    if hooked and not native_workflow_qualified():
+        pytest.skip("native POSIX group custody required for a real run hook")
+    harness.store.set_session_context_policy_overrides(
+        SESSION,
+        ConsoleContextPolicyOverrides(
+            budget_mode=ContextBudgetMode.CUSTOM,
+            custom_budget_tokens=1_800,
+            compaction_mode=ContextCompactionMode.AUTOMATIC,
+            summary_max_tokens=100,
+        ),
+    )
+    async with (
+        _context_hook(harness, request.getfixturevalue("hook_file"))
+        if hooked
+        else nullcontext()
+    ):
+        turns, fold = [], None
+        for index in range(10):
+            result, sent, reserved = await _send(harness, f"q{index}: {_LONG}")
+            _assert_captured(harness, result, _without_summary_calls(sent), reserved)
+            turns.append(result)
+            if len(_without_summary_calls(sent)) < len(sent):
+                fold = index
+                break
+
+        assert fold == 7, "the control folds on its eighth send"
+        _overrides, _global, effective = harness.controller.context_control_inputs(
+            SESSION
+        )
+        assert effective.kind is EffectiveMemoryKind.GENERATED_PREFIX
+        # The memory ends at a reply, the same one as without a hook.
+        replies = [
+            harness.store.get_message(turn.assistant_message_id).persisted_message_id
+            for turn in turns
+        ]
+        assert effective.memory.boundary_message_id in replies
+        folded = replies.index(effective.memory.boundary_message_id) + 1
+        assert folded == 7, "the fold replaces every turn before the eighth"
+        assert _summary_transcript(harness) == [
+            row
+            for index in range(folded)
+            for row in (("user", f"q{index}: {_LONG}"), ("assistant", "answer"))
+        ]
+        for prompt in ("after the fold", "and again"):
+            result, sent, reserved = await _send(harness, prompt)
+            _assert_captured(harness, result, sent, reserved)
+            contents = [row["content"] for row in sent[0]]
+            assert not any(str(content).startswith("q0:") for content in contents)
+            assert contents[-1] == (_context(prompt) if hooked else prompt)
+
+
 @pytest.mark.asyncio
 async def test_transformed_last_turn_then_edit_and_resend_keeps_capture(harness):
     """An old source pin must not shadow the independently proven edited branch."""
