@@ -22,6 +22,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from textual.screen import Screen
 from textual.widgets import Input
 
 from Tests.Wizards.provider_step_harness import (
@@ -77,6 +78,10 @@ def _refused_key(**kwargs) -> ModelDiscoveryResult:
             category="unauthorized",
         ),
     )
+
+
+async def _no_servers(_config, **_kwargs):
+    return ()
 
 
 def _wizard() -> FirstRunSetupWizard:
@@ -271,4 +276,128 @@ async def test_a_transient_line_never_moves_the_provider_list(size, source, monk
             await transient.off(pilot)
         assert placed() == resting, (
             f"{where}: after the line went, (panel top, list y) went {resting} -> {placed()}"
+        )
+
+
+# -- Re-review 3, item 2: Provider's first frame is where it settles ---------
+
+
+def _opened_on(step_id: str) -> FirstRunSetupWizard:
+    draft = wizard_state.SetupDraft(
+        version=wizard_state.SETUP_DRAFT_VERSION,
+        track=wizard_state.TRACK_QUICK,
+        active_step_id=step_id,
+        values={wizard_state.STEP_WELCOME: {"track": wizard_state.TRACK_QUICK}},
+    )
+    return FirstRunSetupWizard(app_instance(), resume_draft=draft)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ("from-welcome", "back-after-resize"))
+@pytest.mark.parametrize("size", ((220, 100), (120, 90)), ids=lambda size: f"{size[0]}x{size[1]}")
+async def test_providers_first_painted_frame_is_where_it_settles(size, path, monkeypatch):
+    """Re-review 3, item 2: no frame of Provider paints 1-2 rows off.
+
+    On arrival the panel was placed from the outgoing step's measured frame
+    (Welcome's includes its footer) and a fixed guess at Provider's head
+    (5 rows where 4 lay out at 220 columns), or, on Back after a resize on
+    Model, the head as laid out at the old width; the first fit corrected it
+    about 35 ms later, after a paint: 12 -> 14 at 220x100 from Welcome, 6 ->
+    8 at 120x90, 14 -> 13 on Back after a resize. Back here follows a resize
+    on Model to 90 or 80 columns, where the intro wraps onto a second row.
+    Every painted frame on Provider is recorded, the way the reviewer's
+    probe did.
+    """
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", _no_servers)
+    start = wizard_state.STEP_WELCOME if path == "from-welcome" else wizard_state.STEP_PROVIDER
+    wizard = _opened_on(start)
+    painted: list[tuple[int, int]] = []
+    recording = False
+    original = Screen._compositor_refresh
+
+    def record(screen: Screen) -> None:
+        original(screen)
+        if not recording or screen is not wizard:
+            return
+        _container, step = current_step(wizard)
+        if step.config is None or step.config.id != wizard_state.STEP_PROVIDER:
+            return
+        choices = provider_list(step)
+        if choices.region.height:
+            container = wizard.query_one(SetupWizardContainer)
+            painted.append((container.region.y, choices.region.y))
+
+    monkeypatch.setattr(Screen, "_compositor_refresh", record)
+    app = WizardHost(wizard)
+    async with app.run_test(size=size) as pilot:
+        await wait_for_step(pilot, wizard, start)
+        await _settle(pilot, rounds=20)
+        container = wizard.query_one(SetupWizardContainer)
+        if path == "back-after-resize":
+            container.show_step(container._step_index_for_id(wizard_state.STEP_MODEL))
+            await wait_for_step(pilot, wizard, wizard_state.STEP_MODEL)
+            await _settle(pilot, rounds=20)
+            # Narrow enough that Provider's intro wraps onto a second row.
+            size = (90 if size[0] > 150 else 80, size[1])
+            await pilot.resize_terminal(*size)
+            await _settle(pilot, rounds=20)
+            keys = "ctrl+b"
+        else:
+            keys = "ctrl+n"
+        recording = True
+        await pilot.press(keys)
+        await wait_for_step(pilot, wizard, wizard_state.STEP_PROVIDER)
+        await _settle(pilot, rounds=40)
+        recording = False
+        _container, step = current_step(wizard)
+        settled = (container.region.y, provider_list(step).region.y)
+        where = f"{size[0]}x{size[1]} {path}"
+        assert painted, f"{where}: precondition: Provider was painted"
+        assert set(painted) == {settled}, (
+            f"{where}: Provider painted at (panel top, list y) {painted}, settling at {settled}"
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("width", (80, 100, 110, 220))
+async def test_providers_computed_head_is_the_head_laid_out(width, monkeypatch):
+    """Re-review 3, item 2: the head Provider's top counts is the one on screen.
+
+    Provider's top counts its rows above the list as computed at the panel's
+    width (the step has no layout of its own on a first visit), so a paint
+    test alone cannot tell a wrong count from a right one. This pins the
+    computed rows to the laid-out distance from the step's top to the list,
+    where the intro wraps (80-100 columns) and where it does not, with and
+    without the found-engine banner above the list.
+    """
+    from tldw_chatbook.UI.Wizards.first_run_frame_tier import SetupStepViewport
+
+    found = DiscoveredLocalServer("llama_cpp", "http://127.0.0.1:9099", ("qwen",))
+
+    async def one_server(_config, **_kwargs):
+        return (found,)
+
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", one_server)
+    wizard = _opened_on(wizard_state.STEP_PROVIDER)
+    app = WizardHost(wizard)
+    async with app.run_test(size=(width, 100)) as pilot:
+        await wait_for_step(pilot, wizard, wizard_state.STEP_PROVIDER)
+        await _settle(pilot, rounds=15)
+        viewport = wizard.query_one(SetupStepViewport)
+        _container, step = current_step(wizard)
+        choices = provider_list(step)
+        banner = step.query_one("#setup-provider-detected")
+
+        def computed_and_laid_out() -> tuple[int | None, int]:
+            laid_out = choices.region.y - step.region.y + int(step.scroll_y)
+            return viewport._provider_head_rows(step, choices), laid_out + step.gutter.bottom
+
+        computed, laid_out = computed_and_laid_out()
+        assert computed == laid_out, f"{width} columns: head {computed} computed, {laid_out} laid out"
+        await pick_provider(pilot, step, "llama_cpp")
+        await wait_until(pilot, lambda: bool(banner.display))
+        await _settle(pilot, rounds=15)
+        computed, laid_out = computed_and_laid_out()
+        assert computed == laid_out, (
+            f"{width} columns, banner shown: head {computed} computed, {laid_out} laid out"
         )

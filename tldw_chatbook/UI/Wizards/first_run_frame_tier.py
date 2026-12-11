@@ -29,14 +29,16 @@ from __future__ import annotations
 import math
 from fractions import Fraction
 from pathlib import Path
-from weakref import WeakKeyDictionary
 from typing import Callable, Iterable, Literal
+from weakref import WeakKeyDictionary
 
 from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal
+from textual.css.scalar import Unit
 from textual.events import Resize
+from textual.geometry import Size
 from textual.screen import Screen
 from textual.widget import Widget
 from textual.widgets import OptionList, Static
@@ -65,9 +67,9 @@ PROVIDER_SECTION_ROWS = 24
 #: Spare rows below Provider's tallest section, for the wrapping its 24 rows
 #: were not measured at (re-review 2, item 2: 80 columns needs 2 of them).
 PROVIDER_SECTION_SLACK_ROWS = 3
-#: The step's own rows above the list until Provider first lays out: its top
-#: padding, the heading, a two-row intro and the filter row (re-review 2,
-#: item 2). The measured rows replace it in the same visit's first fit.
+#: The step's own rows above the list while the panel has no width yet (only
+#: before its first layout): its top padding, the heading, a two-row intro
+#: and the filter row (re-review 2, item 2; re-review 3, item 2).
 PROVIDER_HEAD_FALLBACK_ROWS = 5
 #: From 30 rows up to (not including) this many, the regular tier's Summary
 #: is compact too: one-row exits without spacing rows (review r2 R2-4,
@@ -640,14 +642,11 @@ class SetupStepViewport(Container):
         """Every row of the Provider panel but its list and a picked section.
 
         The frame's permanent chrome (:meth:`_chrome_rows`; never a line that
-        comes and goes below the step), the step's own padding, and what
-        sits above the list -- the heading, the intro (two rows at 100
-        columns, one at 200) and the filter row -- as laid out, so the width
-        they wrap at counts (re-review 2, item 2: a fixed 42-row reserve,
-        measured at 260 columns, left llama.cpp's section 2 rows short at
-        80x100). None of it changes with a pick or a status line, so neither
-        does the top. Until Provider first lays out,
-        :data:`PROVIDER_HEAD_FALLBACK_ROWS` stands in for the step's part.
+        comes and goes below the step) and the step's rows above the list at
+        the panel's current width (:meth:`_provider_head_rows`). None of it
+        changes with a pick or a status line, so neither does the top (re-
+        review 2, item 2: a fixed 42-row reserve, measured at 260 columns,
+        left llama.cpp's section 2 rows short at 80x100).
 
         Args:
             step: The shown Provider step.
@@ -656,21 +655,55 @@ class SetupStepViewport(Container):
         Returns:
             The rows, frame included.
         """
-        if not choices.outer_size.height:
-            return self._chrome_rows() + PROVIDER_HEAD_FALLBACK_ROWS
+        head = self._provider_head_rows(step, choices)
+        if head is None:
+            head = PROVIDER_HEAD_FALLBACK_ROWS
+        return self._chrome_rows() + head
+
+    def _provider_head_rows(self, step: Widget, choices: Widget) -> int | None:
+        """The Provider step's rows above its list, at the panel's width now.
+
+        The step's padding and each container's gutter on the way down to
+        the list, and every shown widget above the list -- the heading, the
+        intro (two rows at 100 columns, one at 200), the found-engine banner
+        while it shows, the filter row -- at the width it will wrap at: the
+        viewport's, less each container's margins and gutter (the step's
+        includes its stable scrollbar gutter). Computed rather than read
+        from the last layout (re-review 3, item 2): on a first visit the
+        step has never been laid out, and after a resize on another step it
+        was laid out at the old width, so Provider's first frame painted a
+        row or two off and the first fit moved it about 35 ms later.
+
+        Args:
+            step: The Provider step, shown or about to be.
+            choices: Its provider list.
+
+        Returns:
+            The rows, or None while the viewport has no width.
+        """
+        width = self.size.width
+        path: list[Widget] = []
+        node = choices.parent
+        while isinstance(node, Widget) and node is not step:
+            path.append(node)
+            node = node.parent
+        if width <= 0 or node is not step:
+            return None
+        path.append(step)
+        path.reverse()
+        viewport = self.screen.size
         rows = 0
-        node: Widget = choices
-        while node is not step and isinstance(node.parent, Widget):
-            parent = node.parent
+        for depth, parent in enumerate(path):
+            margin = parent.styles.margin
+            width -= margin.left + margin.right + parent.gutter.width
             rows += parent.gutter.height
+            below = path[depth + 1] if depth + 1 < len(path) else choices
             for sibling in parent.children:
-                if sibling is node:
+                if sibling is below:
                     break
                 if sibling.display:
-                    margin = sibling.styles.margin
-                    rows += sibling.outer_size.height + margin.top + margin.bottom
-            node = parent
-        return self._chrome_rows() + rows
+                    rows += _stacked_rows(sibling, width, viewport)
+        return rows
 
     def on_resize(self, event: Resize) -> None:
         del event
@@ -836,6 +869,31 @@ def provider_top(available: int, terminal_rows: int, fixed_rows: int) -> int:
     )
     other_steps_top = (available - TALL_PANEL_CAP_ROWS) // 2
     return max(0, min(available - reserve, other_steps_top))
+
+
+def _stacked_rows(widget: Widget, width: int, viewport: Size) -> int:
+    """The rows ``widget`` takes, margins included, stacked ``width`` columns wide.
+
+    As Textual's layout sizes a border-box widget whose width fills its
+    container: a fixed cell height as given, otherwise its content at the
+    width left inside its margins and gutter plus that gutter, within any
+    cell min/max height. Used for Provider's head (re-review 3, item 2),
+    whose widgets are all of that kind.
+    """
+    styles = widget.styles
+    margin = styles.margin
+    height = styles.height
+    if height is not None and height.unit is Unit.CELLS:
+        rows = int(height.value)
+    else:
+        inner = max(1, width - margin.left - margin.right - widget.gutter.width)
+        rows = widget.gutter.height + widget.get_content_height(
+            Size(width, viewport.height), viewport, inner
+        )
+    for bound, pick in ((styles.min_height, max), (styles.max_height, min)):
+        if bound is not None and bound.unit is Unit.CELLS:
+            rows = pick(rows, int(bound.value))
+    return rows + margin.top + margin.bottom
 
 
 def _is_frame_chrome(widget: Widget) -> bool:
