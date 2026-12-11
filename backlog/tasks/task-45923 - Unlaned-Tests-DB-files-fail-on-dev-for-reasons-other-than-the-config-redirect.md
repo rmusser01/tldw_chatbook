@@ -46,7 +46,7 @@ Found by the 2026-12-11 sweep of unlaned test directories (sweep2, 141 red ids i
 - [ ] #1 Each listed node passes alone and in a Tests/DB directory run
 - [x] #2 Each fix names the commit that moved the contract and which side (test or product) was wrong
 - [x] #3 Each fix group has a negative control: a temporary edit that turns the fixed test red, then a revert
-- [ ] #4 Reds with a different cause, and product bugs, are filed or fixed and never hidden
+- [x] #4 Reds with a different cause, and product bugs, are filed or fixed and never hidden
 - [ ] #5 Lane entries for the fixed files are proposed
 <!-- AC:END -->
 
@@ -111,22 +111,22 @@ Each cause was confirmed by running the nodes at the named commit and at its par
 | workflow evidence | Step 28 rewrites `workflow_plan_revisions.payload_hash` | `[26]` and `[27]` red |
 | goal restart guard | The guard statement alone, with the config path under `$HOME` and then under the temp root | rejected, then accepted |
 
-**Not fixed, for their own tasks:**
+**Filed or fixed beyond the re-pins:**
 
-- **B. `test_sqlite_source_pin_lifetime.py`, 36 of 37 nodes, red from the day it landed.**
+- **B. `test_sqlite_source_pin_lifetime.py`, 36 of 37 nodes, red from the day it landed. Filed as TASK-45924.**
   - The file was added by b5251e9a6e (2026-09-16), and at that commit 36 failed and 1 passed.
   - Nine days earlier, 61a49de2e0 (2026-09-07) had moved the POSIX source pin into a helper process: `_pin_sqlite_source` now requires `reservation=` and `deadline=` and returns early on every non-Windows platform. The test drives the in-process path, patching `_open_artifact_fd`, native allocation and `_native_close` in the parent, and that path is no longer reached.
   - The failures are of three kinds: `TypeError: missing 'reservation' and 'deadline'`, `capture_sqlite_source_changed`, and `assert removed`.
   - The in-process fd branch after the non-Windows return also looks unreachable. It is guarded by `private_paths._posix_guards_available()`, which is false on Windows (`_NOFOLLOW == 0`).
   - The follow-up should rewrite these lifetime proofs against the helper seam or retire them, and settle that branch.
-- **C. `test_private_sqlite.py` teardown ERRORs, order-dependent: 1 in the base run, 38 in sweep2.**
+- **C. `test_private_sqlite.py` teardown ERRORs, order-dependent: 1 in the base run, 38 in sweep2. Fixed on this branch.**
   - a91a9645c4 (2026-11-20, TASK-42018) added `_clear_bootstrap_console_receipts` to the `isolate_test_environment` teardown. It calls the global `sqlite3.connect`.
   - pytest tears the function's `monkeypatch` down after that finalizer, so a test that replaced `sqlite3.connect` with a forbidding stub (23 sites in this file) still has the stub in place during teardown. The error fires only once an earlier test in the same worker has left a bootstrap ChaChaNotes file.
   - Each node passes alone, and the file alone passes: 356 passed, 2 skipped.
   - **Proof**, from a temporary probe file, since deleted, that leaves the bootstrap file:
     - With `test_restore_rejects_same_source_and_destination_before_open` and `test_wrong_owner_main_database_blocks_raw_connect`: 3 passed, 2 errors (`Failed: raw SQLite connection opened` at teardown).
     - With a probe test that leaves `sqlite3.connect` patched: ERROR at teardown. The same patch scoped with `monkeypatch.context()`: clean.
-  - The fix belongs in `Tests/conftest.py`: bind the real `sqlite3.connect` once at import and use that in the helper.
+  - **Fix.** `Tests/conftest.py` binds the real `sqlite3.connect` once at import (`_REAL_SQLITE_CONNECT`), and `_clear_bootstrap_console_receipts` uses it. Tests/DB at `-n 4` afterwards: 39 failed / 3568 passed / 44 skipped / **0 errors** (544 s, under the machine's heavy load). The 39 are B's 36 and TASK-45921's 3.
 
 **Verification (2026-12-11, base dev 967ed291ad).**
 - Each of the 65 fixed node ids, 64 plus the new `[27]`, passes alone with `-p no:xdist`.
@@ -144,11 +144,11 @@ Each cause was confirmed by running the nodes at the named commit and at its par
 - `ruff check --select F` on the touched files passes, and `Tests/lint/ruff_gate.py` exits 0. `ruff format --check` flags only `test_agent_worktree_recovery.py` and `test_private_sqlite_lock_preservation.py`, which were already unformatted on base with the same hunks.
 - `scripts/preflight.sh`, run through run.sh with python3.12, passes: "all derived-artifact checks passed".
 
-**AC #1** is open for B and C only. **AC #4** is open until B and C are filed. **AC #5 (lanes).** This task edits no workflow file. Proposed lane entries:
+**AC #1** is open for B's 36 nodes only, which TASK-45924 owns. **AC #4:** B is filed as TASK-45924, and C is fixed here. **AC #5 (lanes).** This task edits no workflow file. Proposed lane entries:
 - the 18 test files this branch touches, in a bootstrap-profile step of the DB lane, with `goal_restart_child.py` going with `test_goal_restart_process.py`;
 - or, better, Tests/DB as its own job, once B and C are fixed.
 
 The directory took about 290 s locally at `-n 4`.
 
-Files: the 18 `Tests/DB` files this task's references list first. `test_sqlite_source_pin_lifetime.py` and `test_private_sqlite.py` are listed for B and C and are unchanged.
+Files: the 18 `Tests/DB` files this task's references list first. `test_sqlite_source_pin_lifetime.py` (B) is unchanged. C's fix is in `Tests/conftest.py`, and `test_private_sqlite.py` is unchanged.
 <!-- SECTION:NOTES:END -->
