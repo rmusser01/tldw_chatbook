@@ -698,38 +698,5 @@ def test_generated_template_configs_count_only_a_real_key_or_a_users_endpoint(
     assert should_offer_wizard(config, {}) is (not usable)
 
 
-# --- the Summary's keyless answer is Console readiness's verdict ---------------
-# --- (code review, item 1b) ----------------------------------------------------
-
-_KEYLESS_TEMPLATE_TABLES = tuple(
-    table for table in _TEMPLATE_TABLES if _provider_key(table) in KEYLESS_PROVIDER_KEYS
-)
-
-
-@pytest.mark.parametrize(
-    "shape", ["no_setup_table", "table_without_it", "confirmed", "template_sample"]
-)
-@pytest.mark.parametrize("table", _KEYLESS_TEMPLATE_TABLES)
-def test_the_summary_gives_readiness_verdict_for_every_keyless_provider(table, shape):
-    """Asked about one keyless provider (the Summary's rows), the predicate's
-    answer is the verdict Console readiness gives for it, whatever the
-    provenance record says, so the two cannot drift. The any-provider question
-    (the boot offer) stays confirmed-only and is pinned above."""
-    from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
-    from tldw_chatbook.Setup.entry import has_usable_chat_provider
-
-    config = _template()
-    config["first_run"] = {"setup_started": True}
-    config["chat_defaults"] = {"provider": table, "model": "m1"}
-    key = _provider_key(table)
-    if shape == "table_without_it":
-        config["provider_setup"] = {"confirmed": {"openai": True}}
-    elif shape == "confirmed":
-        config["provider_setup"] = {"confirmed": {key: True}}
-    elif shape == "template_sample":
-        config["api_settings"][table]["template_sample"] = True
-        config["provider_setup"] = {"confirmed": {key: True}}
-
-    verdict = get_provider_readiness(table, config, environ={}).ready
-    assert has_usable_chat_provider(config, {}, provider=table) is verdict
-    assert _provider_row(config, {}).ok is verdict
+# The Summary's per-provider answer equals Console readiness for every catalog
+# provider: test_setup_summary_readiness_matrix.py (re-review item 1).
