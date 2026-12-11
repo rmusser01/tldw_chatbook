@@ -167,10 +167,10 @@ class _Source:
             await wait_until(pilot, lambda: "valid address" in pinned_error(wizard))
         elif self.name == "busy-line":
             busy = wizard.query_one(SetupBusyStatus)
-            busy.start("Saving your provider settings…")
+            busy.start("Saving the OpenAI connection…")
             await wait_until(pilot, lambda: bool(busy.display))
         elif self.name == "save-status":
-            container._show_provider_save_status("Saving your provider settings…")
+            container._show_provider_save_status("Finishing save…")
         elif self.name == "returned-notice":
             self.monkeypatch.setattr(
                 container,
