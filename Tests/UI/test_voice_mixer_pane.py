@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import wave
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -657,6 +658,54 @@ async def test_edit_over_unsaved_changes_asks_first(store_file, service) -> None
         await _until(pilot, lambda: isinstance(app.screen, ConfirmationDialog))
         app.screen.query_one("#confirm-button", Button).press()
         await _until(pilot, lambda: pane.draft.recipe == "af_heart")
+        assert pane.has_unsaved_editor_state() is False
+
+
+@pytest.mark.asyncio
+async def test_edit_and_duplicate_read_the_store_after_the_discard_prompt(store_file, service) -> None:
+    """The draft is built once the user agrees, from the file as it is then."""
+    mix = SavedMix("abababababab", "Calm", (MixTerm("af_heart", 1.0),), 0.85)
+    _seed(store_file, mix)
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        pane = app.query_one(VoiceMixerPane)
+        await _set(pilot, app, "#voice-mixer-recipe", "af_sky+af_bella(0.5)")
+        await _open_saved(pilot, app, mix)
+        await _until(pilot, lambda: isinstance(app.screen, ConfirmationDialog))
+        edited = replace(mix, terms=(MixTerm("am_adam", 1.0),), speed=1.1)
+        _seed(store_file, edited)  # another app instance saves the mix meanwhile
+        app.screen.query_one("#confirm-button", Button).press()
+        await _until(pilot, lambda: pane.draft.recipe == "am_adam")
+        assert (pane.draft.speed, pane.draft.mix_id) == (1.1, mix.id)
+
+        await _set(pilot, app, "#voice-mixer-recipe", "af_sky")
+        await _press(pilot, app, "#voice-mixer-starter-duplicate")
+        await _until(pilot, lambda: isinstance(app.screen, ConfirmationDialog))
+        copy = SavedMix("cdcdcdcdcdcd", "Grace copy", (MixTerm("af_sky", 1.0),), 0.9)
+        _seed(store_file, edited, copy)
+        app.screen.query_one("#confirm-button", Button).press()
+        await _until(pilot, lambda: pane.draft.name == "Grace copy (2)")
+        assert [m.name for m in load_mix_store().active()] == ["Calm", "Grace copy", "Grace copy (2)"]
+
+
+@pytest.mark.asyncio
+async def test_saving_a_mix_another_instance_deleted_saves_a_new_mix(store_file, service) -> None:
+    mix = SavedMix("efefefefefef", "Calm", (MixTerm("af_heart", 1.0),), 0.85)
+    _seed(store_file, mix)
+    app = _Host()
+    async with app.run_test(size=(160, 50)) as pilot:
+        pane = app.query_one(VoiceMixerPane)
+        await _open_saved(pilot, app, mix)
+        await _press(pilot, app, "#voice-mixer-minus-0")
+        _seed(store_file, replace(mix, deleted=True))  # deleted by another app instance
+        await _press(pilot, app, "#voice-mixer-save")
+        store = load_mix_store()
+        (saved,) = store.active()
+        assert saved.id != mix.id
+        assert (saved.name, saved.recipe, saved.speed) == ("Calm", "af_heart(0.95)", 0.85)
+        assert store.by_voice_id(mix.voice_id).deleted
+        assert app.query_one("#voice-mixer-mine-select", Select).value == saved.voice_id
+        assert pane.draft.mix_id == saved.id
         assert pane.has_unsaved_editor_state() is False
 
 
