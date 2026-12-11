@@ -41,6 +41,10 @@ SHORT_TIER_BELOW_ROWS = 30
 #: A terminal at least this many rows tall gets the capped, centred panel.
 #: The cap itself (50 rows) is the tall-tier rule in ``_wizards.tcss``.
 TALL_TIER_FROM_ROWS = 50
+#: From 30 rows up to (not including) this many, the regular tier's Summary
+#: is compact too: one-row exits without spacing rows (review r2 R2-4,
+#: coordinator ruling C). 120x40 keeps its spaced exits.
+SNUG_TIER_BELOW_ROWS = 40
 
 #: The sheet ``build_css.py`` splits the ``setup-frame-*`` rules into; the
 #: wizard screen's ``CSS_PATH`` (``MODAL_OWNED_SPLIT_SHEETS``).
@@ -50,6 +54,8 @@ FRAME_SHEET = str(
 
 SHORT_TIER_CLASS = "setup-frame-short"
 TALL_TIER_CLASS = "setup-frame-tall"
+#: The regular tier's lower rows (30-39): only the Summary changes there.
+SNUG_TIER_CLASS = "setup-frame-snug"
 
 FrameTier = Literal["short", "regular", "tall"]
 
@@ -114,6 +120,9 @@ def apply_frame_tier(screen: Screen, rows: int) -> None:
     tier = frame_tier(rows)
     screen.set_class(tier == "short", SHORT_TIER_CLASS)
     screen.set_class(tier == "tall", TALL_TIER_CLASS)
+    screen.set_class(
+        tier == "regular" and rows < SNUG_TIER_BELOW_ROWS, SNUG_TIER_CLASS
+    )
 
 
 def tracker_line(items: Iterable[wizard_state.SetupProgressItem]) -> Text:

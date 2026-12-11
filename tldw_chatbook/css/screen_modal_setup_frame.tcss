@@ -385,10 +385,27 @@ FirstRunSetupWizard.setup-frame-short .setup-frame-nav-button {
 FirstRunSetupWizard.setup-frame-short SetupStep {
     padding: $ds-space-0 $ds-space-2;
 }
-FirstRunSetupWizard.setup-frame-short .setup-frame-exits {
+FirstRunSetupWizard.setup-frame-short .setup-frame-exits,
+FirstRunSetupWizard.setup-frame-snug .setup-frame-exits {
     padding: $ds-space-0 $ds-size-4;
 }
-FirstRunSetupWizard.setup-frame-short .setup-frame-exit-row {
+FirstRunSetupWizard.setup-frame-short .setup-frame-exit-row,
+FirstRunSetupWizard.setup-frame-snug .setup-frame-exit-row {
+    margin-bottom: $ds-space-0;
+}
+
+/* Review r2 (R2-4, coordinator ruling C): from 30 up to 40 rows the regular
+   frame left the Summary a 15-16-row step, and its spaced exits took six of
+   them (2 read-back lines on Quick, 5 on Full at 100x30, against 14 at
+   100x29). There the exits lose their spacing rows as in the short tier, and
+   the Summary its top/bottom padding and the blank rows under its title and
+   defaults note, so at least 8 read-back rows show on both tracks. 120x40
+   keeps every spacing row. */
+FirstRunSetupWizard.setup-frame-snug SummaryStep {
+    padding: $ds-space-0 $ds-space-2;
+}
+FirstRunSetupWizard.setup-frame-snug .setup-frame-summary-title,
+FirstRunSetupWizard.setup-frame-snug .setup-frame-summary-note {
     margin-bottom: $ds-space-0;
 }
 

@@ -129,11 +129,11 @@ class SummaryStep(SetupStep):
             explore Home, review settings).
         """
         with Vertical(classes="setup-summary"):
-            yield Static("Setup summary", classes="setup-title")
+            yield Static("Setup summary", classes="setup-title setup-frame-summary-title")
             yield Static(
                 "",
                 id="setup-summary-defaults-note",
-                classes="setup-subtitle",
+                classes="setup-subtitle setup-frame-summary-note",
                 markup=False,
             )
             # markup=False: row labels/details come from persisted config data
