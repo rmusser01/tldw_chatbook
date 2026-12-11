@@ -16,7 +16,7 @@ way into a markup-on surface: the shared header's status chip gets
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Literal, Protocol, get_args
 
@@ -849,6 +849,9 @@ class KeyState:
         no_match_showing: The list says nothing matches.
         marked: How many rows of the kind are marked.
         loaded_name: The name of the item the work pane shows, if any.
+        save_buttons: The open editor's Save, id -> enabled, while it and
+            every container up to its editor view are displayed.
+        stray_chip: The Ctrl+S state chip while it shows (spec 4.8 L6).
     """
 
     mode: str = "characters"
@@ -862,6 +865,8 @@ class KeyState:
     no_match_showing: bool = False
     marked: int = 0
     loaded_name: str | None = None
+    save_buttons: Mapping[str, bool] = field(default_factory=dict)
+    stray_chip: str | None = None
 
     @property
     def has_cursor(self) -> bool:
@@ -1004,6 +1009,14 @@ KEY_TABLE: tuple[KeyRow, ...] = (
         _ANYWHERE,
         group="find",
         actions=("personas_new",),
+    ),
+    KeyRow(
+        "ctrl+s",
+        ("ctrl+s",),
+        "ctrl+s",
+        "save",
+        _ANYWHERE,
+        actions=("roleplay_save",),
     ),
     KeyRow(
         "f6",
@@ -1212,11 +1225,75 @@ def marks_cleared_toast(count: int) -> str:
     return f"{plural(count, 'mark')} cleared"
 
 
+# ---- Keyboard: Ctrl+S, the editor's visible Save (frame slice B3, spec 4.6; O1) ----
+
+#: Each Ctrl+S editor region (owner decision O1): the editor view, the Save
+#: Ctrl+S presses from anywhere inside it, and the sections inside it that
+#: save themselves from B11 on and are "elsewhere" until then (R10, spec
+#: K22: a section that does not hold focus is never saved).
+SAVE_REGIONS: dict[str, tuple[str, frozenset[str]]] = {
+    "ccp-character-editor-view": (
+        "personas-char-editor-save",
+        frozenset(
+            {"personas-char-editor-visual-identity-host", "portrait-performance-editor"}
+        ),
+    ),
+    "ccp-persona-editor-view": (
+        "personas-editor-save",
+        frozenset(
+            {
+                "personas-editor-shared-visual-identity-host",
+                "personas-editor-persona-visual-pack",
+                "personas-policy-rules-editor",
+            }
+        ),
+    ),
+}
+#: The state chips of a press that saves nothing (spec 4.8 L6).
+SAVE_NOTHING_CHIP = "ctrl+s: nothing to save here"
+SAVE_NO_CHANGES_CHIP = "ctrl+s: no changes"
+
+
+@dataclass(frozen=True)
+class SaveTarget:
+    """What Ctrl+S does from here: press ``button_id``, or show ``chip``."""
+
+    button_id: str | None
+    chip: str | None = None
+
+
+def editor_save(focus: FocusFacts, state: KeyState) -> SaveTarget:
+    """The Save Ctrl+S presses from where focus is (spec 4.6; O1, R10).
+
+    Inside a character or persona Edit view, outside its self-saving
+    sections, it is that editor's Save while the Save and every container
+    up to the view are displayed and it is enabled. Anywhere else Ctrl+S
+    runs nothing and says so.
+
+    Args:
+        focus: The focused widget as plain values.
+        state: What the keys read besides focus (``save_buttons``).
+
+    Returns:
+        The button to press, or the state chip to show.
+    """
+    places = {focus.widget_id, *focus.ancestor_ids}
+    for view_id, (button_id, sections) in SAVE_REGIONS.items():
+        if view_id not in focus.ancestor_ids or not sections.isdisjoint(places):
+            continue
+        enabled = state.save_buttons.get(button_id)
+        if enabled:
+            return SaveTarget(button_id)
+        if enabled is False:
+            return SaveTarget(None, SAVE_NO_CHANGES_CHIP)
+    return SaveTarget(None, SAVE_NOTHING_CHIP)
+
+
 # ---- Keyboard: the footer (frame slice B3, spec 4.8; R23, R35) ----
 
 #: The footer context's owner on the shared footer widget.
 FOOTER_SOURCE = "personas"
-#: The editor views Ctrl+S saves from (owner decision O1).
+#: The character and persona Edit views (F1 names them "editor").
 EDITOR_VIEW_IDS: frozenset[str] = frozenset(EDITOR_CANCEL_IDS)
 #: Enter's verb where a control's own label does not say what Enter does.
 ENTER_LABELS: dict[str, str] = {
@@ -1302,8 +1379,9 @@ def footer_context(
     spec 4.8 item 2's: a state chip, a chip that resolves it, Enter, Escape,
     the context's own verbs, the kind keys, the list verbs, F6. While typing
     only non-printable keys show (item 3); with rows marked the marks line
-    (L4) leads with what clears them. ``ctrl+s save`` shows while an editor
-    holds focus (O1).
+    (L4) leads with what clears them. ``ctrl+s save`` shows where Ctrl+S
+    presses a Save (``editor_save``; O1), and a stray press's state chip
+    leads the line until the next key or focus move (L6).
 
     Args:
         ctx: The focus context.
@@ -1318,8 +1396,8 @@ def footer_context(
     esc = ShortcutAction("esc", rung.label) if rung is not None and rung.label else None
     enter = _enter_label(ctx, focus, state)
     enter_chip = ShortcutAction("enter", enter) if enter else None
-    in_editor = not EDITOR_VIEW_IDS.isdisjoint(focus.ancestor_ids)
-    save = ShortcutAction("ctrl+s", "save") if state.editing and in_editor else None
+    saves = editor_save(focus, state).button_id is not None
+    save = ShortcutAction("ctrl+s", "save") if saves else None
     slots: dict[str, list[ShortcutAction]] = {
         slot: [] for slot in ("verb", "kind", "list", "pane")
     }
@@ -1341,6 +1419,8 @@ def footer_context(
     else:
         chips = [save, enter_chip, esc, *slots["verb"], *slots["kind"]]
         chips += [*slots["list"], *slots["pane"]]
+    if state.stray_chip:
+        chips.insert(0, ShortcutAction("", state.stray_chip))
     return ShortcutContext(
         FOOTER_SOURCE, tuple(chip for chip in chips if chip is not None)
     )
@@ -1393,7 +1473,8 @@ def _help_surface(ctx: FocusContext, focus: FocusFacts) -> str:
 
 
 def _help_notes() -> tuple[str, ...]:
-    """The Escape ladder as prose (spec 4.9: never key rows) and the letter scope."""
+    """The Escape ladder as prose (spec 4.9: never key rows), the letter
+    scope and where Ctrl+S works."""
     dot = f" {resolve_glyph(_SEPARATOR)} "
     ladder = dot.join(
         (
@@ -1409,6 +1490,8 @@ def _help_notes() -> tuple[str, ...]:
         f"Escape never leaves Roleplay: {ladder}.",
         "Letters act on the kind strip, a list or a pane grip only: never "
         "while typing, never on a button. More: User Guide > Roleplay.",
+        "ctrl+s saves the character or persona editor you are in; anywhere "
+        "else it does nothing.",
     )
 
 
@@ -1506,6 +1589,9 @@ __all__ = [
     "RAIL_TITLE",
     "RAIL_TITLE_CHROME_CELLS",
     "ROLEPLAY_PANE_CLASS_NAMES",
+    "SAVE_NOTHING_CHIP",
+    "SAVE_NO_CHANGES_CHIP",
+    "SAVE_REGIONS",
     "SCENT_MAX_CELLS",
     "SCREEN_CONTENT_ID",
     "SEARCH_CHROME_CELLS",
@@ -1552,6 +1638,7 @@ __all__ = [
     "RoleplayHeaderInputs",
     "RoleplayHeaderView",
     "RoleplayHelp",
+    "SaveTarget",
     "Sequence",
     "ShortcutAction",
     "ShortcutContext",
@@ -1567,10 +1654,12 @@ __all__ = [
     "datetime",
     "delete_modal_copy",
     "dictionary_scent",
+    "editor_save",
     "ellipsize_cells",
     "empty_kind_text",
     "escape_markup",
     "escape_rung",
+    "field",
     "fit_header_item",
     "fit_items_toolbar",
     "focus_context",
