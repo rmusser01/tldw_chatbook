@@ -3137,7 +3137,7 @@ def _phase_record_model_turn(state: LoopState) -> RunOutcome | None:
         if state.first_native_continuation_batch and state.deps.continuation_owner_key:
             context = state.deps.continuation_context
             if context is None or not context.owner_message_id:
-                return _continuation_error(state, "batch_context_invalid")
+                return _continuation_error(state, "deferred_batch_owner_missing")
             assistant_row[state.deps.continuation_owner_key] = context.owner_message_id
         state.first_native_continuation_batch = False
         state.messages.append(assistant_row)
