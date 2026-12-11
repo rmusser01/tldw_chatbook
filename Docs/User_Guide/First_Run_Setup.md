@@ -328,16 +328,20 @@ Setup fits the terminal it runs in:
   row; the note is cut short with "…" first, so at 80 columns and wider the
   keys are always shown whole.
 - **50 rows or taller**, the setup panel fits itself to the step on screen,
-  up to 50 rows, and sits in the middle of the screen, so Next is right
-  under each step's content (at most two empty rows above it) and moves as
-  you go from a short step to a long one. A step longer than the panel
+  up to 50 rows, so Next is right under each step's content (at most two
+  empty rows above it) and moves as you go from a short step to a long one.
+  The panel's top stays where a full 50-row panel sits in the middle of the
+  screen, and a step grows only downward from it, so nothing you are about
+  to click moves while you are on a step (on Provider the panel starts at
+  the top row, leaving it room to grow). A step longer than the panel
   scrolls inside it. The model list shows up to 18 rows. The provider list
   is never shorter than at smaller sizes (two-fifths of the terminal's
   height) and takes any room the panel has left over; on Provider the panel
   grows past 50 rows by what that list needs. From about 70 rows the whole
-  Provider step fits without scrolling, whichever provider you pick: the
-  list, then the Authentication box, a local server's address and "Check
-  again" rows, or Azure's fields. On a shorter terminal the list keeps its
+  Provider step fits without scrolling for a cloud provider: the list, then
+  the Authentication box, or Azure's fields. A local server's section (its
+  address, "Check again" and a status line such as "Nothing is answering")
+  may scroll the step by a row. On a shorter terminal the list keeps its
   size and the step scrolls.
 
 Moving the keyboard to a control scrolls the step only as far as needed to
