@@ -1,6 +1,6 @@
 """Console ToolProvider adapters for local Library retrieval (task-1337).
 
-Covers the direct 18-tool `LibraryToolProvider` (descriptor-backed, over the
+Covers the direct `LibraryToolProvider` (one tool per contract descriptor, over the
 synchronous `LocalLibraryToolService`) and the single-tool
 `LibraryRagToolProvider` fallback (bounded adapter over the app-owned Library
 RAG search service). Both are synchronous to satisfy the `ToolProvider`
@@ -139,10 +139,14 @@ def _error_payload(tool_result: ToolResult) -> dict:
 # --------------------------------------------------------------------------
 
 
-def test_direct_catalog_lists_all_24_descriptor_tools():
+def test_direct_catalog_lists_every_descriptor_tool():
     provider = LibraryToolProvider(FakeLibraryService())
     catalog = provider.list_catalog()
-    assert len(catalog) == 24
+    # The contract table is the source of truth (its exact surface is pinned by
+    # Tests/Library/test_library_tool_contract.py); 5dd1077df6 retired the three
+    # collection tools, so a literal count here only drifted.
+    assert LIBRARY_TOOL_DESCRIPTORS
+    assert len(catalog) == len(LIBRARY_TOOL_DESCRIPTORS)
     assert [entry.name for entry in catalog] == list(LIBRARY_TOOL_DESCRIPTORS)
     for entry in catalog:
         assert entry.id == f"library:{entry.name}"
