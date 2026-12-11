@@ -96,7 +96,8 @@ _BUDGETS: dict[str, int] = {
     "tldw_chatbook/Chat/console_trace_maintenance_runtime.py": 185,
     "tldw_chatbook/DB/prompt_export.py": 241,
     # PR3346 pre-merge review: exact existing save and screen-derivation owners.
-    "tldw_chatbook/UI/Library_Modules/prompt_save_ack.py": 548,
+    "tldw_chatbook/UI/Library_Modules/prompt_save_ack.py": 197,
+    "tldw_chatbook/UI/Library_Modules/prompt_save_request.py": 438,
     # 2026-11-20, TASK-42012 (owner rule: raise by the change's own lines):
     # 401 -> 403 (+2) -- the is-current helper is False past the exit fence.
     "tldw_chatbook/UI/Library_Modules/screen_helpers.py": 403,
