@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-23T22:44:00Z'
-updated_date: '2026-12-11T00:31:11Z'
+updated_date: '2026-12-11T06:39:44Z'
 labels:
   - follow-up
   - performance
@@ -136,4 +136,6 @@ When #4070 was marked ready, the selected smoke tier included the entire cost-ch
 Finished the selected smoke replay with the same checked presentation boundary in cost, estimate-cache, and retry tests. The queued-send pricing fixture now prepares the file-backed gateway path. The local cost, retry, and estimate-cache suites passed all 46 cases, the send-price suite passed all 54, and the isolated MCP approval suite passed all 21 after one transient storage bootstrap refusal. No production changes in these fixture follow-ups.
 
 A subsequent serial smoke isolated two stale history and staged-evidence render snapshots. Both now wait for the checked control-bar render. The runtime custody test uses the neighboring keyboard-send test’s delayed fixture timer during the cancellation assertion, then restores the normal delay for the idle chat. All three passed in the final serial retry. An intermittent local parallel run also saw a storage bootstrap refusal before the staged-evidence screen mounted.
+
+The hosted smoke failure in the first-request context estimate came from an unprepared skill-trust source. Prepare it with the normal async builder before reading the capture. The staged-evidence cost test now settles the checked full presentation before each snapshot, so the comparison starts from the priced draft and measures the evidence contribution.
 <!-- SECTION:NOTES:END -->
