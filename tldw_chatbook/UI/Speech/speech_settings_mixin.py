@@ -22,7 +22,6 @@ works without editing a single test.
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
@@ -40,14 +39,11 @@ from tldw_chatbook.TTS.audio_cpp_config import AudioCppConfig
 from tldw_chatbook.TTS.legacy_catalogs import LEGACY_DEFAULT_VOICES, LEGACY_VOICE_OPTIONS
 from tldw_chatbook.TTS.voice_blend_paths import (
     kokoro_ui_blend_file,
-    write_kokoro_ui_blends,
 )
 from tldw_chatbook.Third_Party.textual_fspicker import Filters
 from tldw_chatbook.Utils.log_sanitizer import redact_user_paths
-from tldw_chatbook.Widgets.voice_blend_dialog import VoiceBlendDialog
 from tldw_chatbook.Widgets.enhanced_file_picker import (
     EnhancedFileOpen as FileOpen,
-    EnhancedFileSave as FileSave,
 )
 from tldw_chatbook.UI.stts_playground_catalog import (
     AUDIO_CPP_PROVIDER_ID,
@@ -221,9 +217,6 @@ class SpeechSettingsMixin:
                 "omnivoice",
             ]:
                 provider_select.value = preferences.provider_id
-
-            # Load voice blends
-            self._load_kokoro_voice_blends()
 
             # Load and display file paths
             self.kokoro_model_path = self._cli_setting(
@@ -400,9 +393,6 @@ class SpeechSettingsMixin:
             except Exception as e:
                 logger.debug(f"Could not set Higgs initial values: {e}")
 
-            # Load and display Kokoro voice blends
-            self._load_kokoro_voice_blends()
-
         except Exception as e:
             logger.warning(f"Failed to set initial values: {e}")
 
@@ -416,15 +406,6 @@ class SpeechSettingsMixin:
             event.stop()
         elif event.button.id == "audio-cpp-refresh-models-btn":
             self._discover_audio_cpp("refresh")
-            event.stop()
-        elif event.button.id == "add-voice-blend-btn":
-            self.run_worker(self._show_add_voice_blend_dialog)
-            event.stop()
-        elif event.button.id == "import-blends-btn":
-            self._import_voice_blends()
-            event.stop()
-        elif event.button.id == "export-blends-btn":
-            self._export_voice_blends()
             event.stop()
         elif event.button.id == "kokoro-browse-model-btn":
             self._browse_kokoro_model()
@@ -830,99 +811,6 @@ class SpeechSettingsMixin:
         except ValueError:
             return default
 
-    def _load_kokoro_voice_blends(self) -> None:
-        """Load and display Kokoro voice blends"""
-        try:
-            # Get voice blends from stored config
-            blend_list = self.query_one("#kokoro-voice-blends-list", Static)
-
-            # Load blends from config file
-            blend_file = kokoro_ui_blend_file()
-            if blend_file.exists():
-                with open(blend_file, "r") as f:
-                    blends = json.load(f)
-
-                if blends:
-                    # Format blends for display
-                    blend_text = ""
-                    for blend_name, blend_data in blends.items():
-                        voices_str = ", ".join(
-                            [
-                                f"{v[0]} ({v[1]:.2f})"
-                                for v in blend_data.get("voices", [])
-                            ]
-                        )
-                        blend_text += f"[bold]{blend_name}[/bold]: {voices_str}\n"
-                        if blend_data.get("description"):
-                            blend_text += f"  [dim]{blend_data['description']}[/dim]\n"
-                    blend_list.update(blend_text.strip())
-                else:
-                    blend_list.update("[dim]No voice blends configured[/dim]")
-            else:
-                blend_list.update("[dim]No voice blends configured[/dim]")
-
-        except Exception as e:
-            logger.error(f"Failed to load voice blends: {e}")
-            blend_list.update("[red]Error loading voice blends[/red]")
-
-    def _import_voice_blends(self) -> None:
-        """Import voice blends from file"""
-        try:
-            filters = Filters(
-                ("JSON Files", lambda p: p.suffix.lower() == ".json"),
-                ("All Files", lambda p: True),
-            )
-
-            file_picker = FileOpen(
-                title="Import Voice Blends",
-                filters=filters,
-                context="voice_blends_import",
-            )
-
-            self.app.push_screen(file_picker, self._handle_import_file)
-
-        except Exception as e:
-            logger.error(f"Failed to show import dialog: {e}")
-            self.app.notify(f"Error showing import dialog: {e}", severity="error")
-
-    def _export_voice_blends(self) -> None:
-        """Export voice blends to file"""
-        try:
-            # Load existing blends
-            blend_file = kokoro_ui_blend_file()
-
-            if not blend_file.exists():
-                self.app.notify("No voice blends to export", severity="warning")
-                return
-
-            with open(blend_file, "r") as f:
-                blends = json.load(f)
-
-            if not blends:
-                self.app.notify("No voice blends to export", severity="warning")
-                return
-
-            # Store blends temporarily for export
-            self._export_blends = blends
-
-            filters = Filters(
-                ("JSON Files", lambda p: p.suffix.lower() == ".json"),
-                ("All Files", lambda p: True),
-            )
-
-            file_picker = FileSave(
-                title="Export Voice Blends",
-                filters=filters,
-                default_filename="kokoro_voice_blends_export.json",
-                context="voice_blends_export",
-            )
-
-            self.app.push_screen(file_picker, self._handle_export_file)
-
-        except Exception as e:
-            logger.error(f"Failed to export voice blends: {e}")
-            self.app.notify(f"Error exporting voice blends: {e}", severity="error")
-
     def _browse_kokoro_model(self) -> None:
         """Browse for Kokoro model file"""
         # Create file picker for model files
@@ -1105,30 +993,6 @@ class SpeechSettingsMixin:
             self._update_file_button_labels()
             logger.info(f"Chatterbox voice directory selected: {directory}")
 
-    def _handle_export_file(self, path: Optional[str]) -> None:
-        """Handle the export file location"""
-        if not path or not hasattr(self, "_export_blends"):
-            return
-
-        try:
-            export_path = Path(path)
-
-            # Write the blends to the selected file
-            with open(export_path, "w") as f:
-                json.dump(self._export_blends, f, indent=2)
-
-            self.app.notify(
-                f"Exported {len(self._export_blends)} voice blend(s) to: {export_path.name}",
-                severity="success",
-            )
-
-            # Clean up temporary storage
-            del self._export_blends
-
-        except Exception as e:
-            logger.error(f"Failed to export voice blends: {e}")
-            self.app.notify(f"Error exporting voice blends: {e}", severity="error")
-
     def _handle_higgs_voices_dir_selection(self, path: Optional[Path]) -> None:
         """Handle the selection of Higgs voices directory"""
         if path:
@@ -1142,44 +1006,6 @@ class SpeechSettingsMixin:
             voices_input = self.query_one("#higgs-voices-dir-input", Input)
             voices_input.value = str(dir_path)
             logger.info(f"Higgs voices directory selected: {dir_path}")
-
-    def _handle_import_file(self, path: Optional[str]) -> None:
-        """Handle the imported file"""
-        if not path:
-            return
-
-        try:
-            import_path = Path(path)
-
-            # Load the import file
-            with open(import_path, "r") as f:
-                imported_blends = json.load(f)
-
-            # Load existing blends
-            blend_file = kokoro_ui_blend_file()
-
-            if blend_file.exists():
-                with open(blend_file, "r") as f:
-                    existing_blends = json.load(f)
-            else:
-                existing_blends = {}
-
-            # Merge blends (imported overwrites existing with same name)
-            existing_blends.update(imported_blends)
-
-            # Save merged blends
-            write_kokoro_ui_blends(existing_blends)
-
-            # Refresh display
-            self._load_kokoro_voice_blends()
-            self.app.notify(
-                f"Imported {len(imported_blends)} voice blend(s) successfully",
-                severity="success",
-            )
-
-        except Exception as e:
-            logger.error(f"Failed to import voice blends: {e}")
-            self.app.notify(f"Error importing voice blends: {e}", severity="error")
 
     def _handle_kokoro_model_selection(self, path: Optional[Path]) -> None:
         """Handle Kokoro model file selection"""
@@ -1198,37 +1024,3 @@ class SpeechSettingsMixin:
             # Update button label
             self._update_file_button_labels()
             logger.info(f"Kokoro voices config selected: {path}")
-
-    async def _show_add_voice_blend_dialog(self) -> None:
-        """Show dialog to add a new voice blend"""
-        try:
-            # Show the voice blend dialog
-            result = await self.app.push_screen_wait(VoiceBlendDialog())
-
-            if result:
-                # Save the blend
-                blend_file = kokoro_ui_blend_file()
-
-                # Load existing blends
-                if blend_file.exists():
-                    with open(blend_file, "r") as f:
-                        blends = json.load(f)
-                else:
-                    blends = {}
-
-                # Add new blend
-                blends[result["name"]] = result
-
-                # Save back
-                write_kokoro_ui_blends(blends)
-
-                # Refresh display
-                self._load_kokoro_voice_blends()
-                self.app.notify(
-                    f"Voice blend '{result['name']}' created successfully",
-                    severity="success",
-                )
-
-        except Exception as e:
-            logger.error(f"Failed to create voice blend: {e}")
-            self.app.notify(f"Error creating voice blend: {e}", severity="error")

@@ -348,7 +348,6 @@ SETTING_LABELS: dict[str, str] = {
     "kokoro-max-tokens-input": "Max Tokens",
     "kokoro-performance-switch": "Performance Tracking",
     "kokoro-use-onnx-switch": "Use ONNX",
-    "kokoro-voice-blends-list": "Voice Blends",
     "voice-profiles": "Voice Profiles",
     "voice-blends": "Voice Blends",
     "openai-api-key-input": "API Key",
