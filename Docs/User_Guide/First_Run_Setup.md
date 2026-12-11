@@ -846,7 +846,7 @@ The `[first_run]` table decides whether setup is offered:
 |---|---|
 | `setup_completed = true` | Setup is not offered; chatbook opens as it did on the old machine. |
 | `setup_started = true`, without `setup_completed` | The setup was left unfinished: chatbook asks "Continue setup?" when the file still holds that run's progress, and otherwise says setup isn't finished. It never restarts setup by itself. |
-| No `[first_run]` table | Setup is offered once, unless a provider is already configured (a key saved in the file, or a provider key in the environment). |
+| No `[first_run]` table | Setup is offered once, unless a provider can already be used: an API key saved in the file that the provider's `credential_source` allows, a provider key exported in the environment, or a local server you set up (an address you saved for llama.cpp, Ollama and the like; the example addresses the file ships with do not count on their own). |
 
 So copy the config of a finished setup. You can run setup again any time
 from Settings ▸ Diagnostics ▸ Run Setup Wizard.
@@ -1002,6 +1002,8 @@ it, one notice says what it found:
 Your provider settings and chat default don't change until you choose one;
 the only thing saved at launch is that the notice was shown, so it appears
 once. The full setup is still in Settings ▸ Diagnostics ▸ Run setup wizard.
+No notice appears when the config already holds a saved key or a local server
+you set up: that setup, not the exported key, is why the wizard was skipped.
 
 ## Running it again
 
