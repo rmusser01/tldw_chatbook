@@ -10,6 +10,7 @@ the sheet while it is constructed, and nothing outside the wizard can match it.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -17,9 +18,10 @@ from textual.app import App, ComposeResult
 from textual.containers import Container, Horizontal, Vertical
 from textual.widgets import Button, Input, Label, OptionList, RadioButton, RadioSet, Static
 
-from Tests.Wizards.provider_step_harness import app_instance
+from Tests.Wizards.provider_step_harness import WizardHost, app_instance, wait_for_step
 from tldw_chatbook.css import build_css
 from tldw_chatbook.UI.Wizards import first_run_frame_tier as frame_tier
+from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
 from tldw_chatbook.UI.Wizards.FirstRunSetupWizard import FirstRunSetupWizard
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -111,3 +113,72 @@ async def test_pushing_the_wizard_does_not_restyle_the_whole_app(monkeypatch):
         assert updates == [], (
             "pushing the wizard restyled the whole app to load its tier sheet"
         )
+
+
+def test_every_tier_sheet_rule_names_a_setup_frame_class():
+    """Review r1 (B-F7): "nothing outside the wizard can match" as a static
+    rule, not a sample. Every selector in the generated sheet carries a
+    ``setup-frame-*`` class (so it cannot match a node without one), and the
+    next test pins where those classes may be composed."""
+    text = Path(frame_tier.FRAME_SHEET).read_text(encoding="utf-8")
+    # build_css.py's generated preamble (the bundle's `$ds-*` variables) ends
+    # with an empty sentinel rule; the split rules follow it.
+    sentinel = ".tldw-agentic-split-preamble-end { }"
+    assert sentinel in text
+    text = text.split(sentinel, 1)[1]
+    selectors: set[str] = set()
+    for unit in build_css._split_top_level_units(text):
+        selectors |= build_css._unit_selector_set(unit)
+    assert len(selectors) >= 15, sorted(selectors)
+    unscoped = sorted(s for s in selectors if not re.search(r"\.setup-frame-[\w-]+", s))
+    assert unscoped == [], f"tier-sheet selectors with no setup-frame class: {unscoped}"
+
+
+def test_setup_frame_classes_are_composed_only_by_the_wizard():
+    """The ``setup-frame-*`` vocabulary belongs to the first-run wizard: only
+    its own modules compose it (``build_css.py`` names the split prefix)."""
+    package = Path(__file__).resolve().parents[2] / "tldw_chatbook"
+    users = {
+        path.relative_to(package).as_posix()
+        for path in package.rglob("*.py")
+        if "setup-frame" in path.read_text(encoding="utf-8", errors="ignore")
+    }
+    assert users == {
+        "UI/Wizards/FirstRunSetupWizard.py",
+        "UI/Wizards/first_run_frame_tier.py",
+        "UI/Wizards/first_run_summary_step.py",
+        "css/build_css.py",
+    }
+
+
+class _SheetFirstHost(WizardHost):
+    """The tier sheet parsed BEFORE the bundle: rule order no longer helps it."""
+
+    CSS_PATH = [frame_tier.FRAME_SHEET, WizardHost.CSS_PATH]
+
+
+@pytest.mark.asyncio
+async def test_the_size_note_wins_on_specificity_not_on_sheet_order():
+    """Review r1 (F7): the boot ``.setup-size-hint`` rule (height auto, centred)
+    and the tier rule for the note (one row, left) used to tie on
+    specificity, so only the sheet being read after the bundle made the note
+    one row. With the sheet read first, the note must still be one row."""
+    draft = wizard_state.SetupDraft(
+        version=wizard_state.SETUP_DRAFT_VERSION,
+        track=wizard_state.TRACK_QUICK,
+        active_step_id=wizard_state.STEP_WELCOME,
+        values={wizard_state.STEP_WELCOME: {"track": wizard_state.TRACK_QUICK}},
+    )
+    wizard = FirstRunSetupWizard(app_instance(), resume_draft=draft)
+    host = _SheetFirstHost(wizard)
+    async with host.run_test(size=(80, 24)) as pilot:
+        await wait_for_step(pilot, wizard, wizard_state.STEP_WELCOME)
+        for _ in range(5):
+            await pilot.pause(0.02)
+        sources = [path for path, _ in host.stylesheet.source]
+        assert sources.index(frame_tier.FRAME_SHEET) < sources.index(
+            WizardHost.CSS_PATH
+        ), "precondition: the tier sheet is read before the bundle"
+        note = wizard.query_one("#setup-size-hint", Static)
+        assert note.styles.text_align == "left"
+        assert note.region.height == 1, f"the note wraps to {note.region.height} rows"
