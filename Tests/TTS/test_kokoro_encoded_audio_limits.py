@@ -12,19 +12,14 @@ from tldw_chatbook.TTS.backends import kokoro
 
 
 @pytest.fixture
-def make_backend(tmp_path, monkeypatch):
+def make_backend(monkeypatch):
     # One second makes boundary checks cheap without synthesizing a long reply.
     monkeypatch.setattr(
         kokoro, "KOKORO_MAX_ENCODED_AUDIO_SAMPLES", 24000, raising=False
     )
 
-    def build(engine, chunks, *, voice_chunks=None):
-        backend = kokoro.KokoroTTSBackend(
-            {
-                "KOKORO_USE_ONNX": engine == "onnx",
-                "KOKORO_VOICE_BLENDS_DIR": str(tmp_path / "blends"),
-            }
-        )
+    def build(engine, chunks):
+        backend = kokoro.KokoroTTSBackend({"KOKORO_USE_ONNX": engine == "onnx"})
         backend.model_loaded = True
         backend.audio_service = SimpleNamespace(
             convert_audio=AsyncMock(return_value=b"complete encoded file")
@@ -33,9 +28,8 @@ def make_backend(tmp_path, monkeypatch):
         closed = []
 
         async def create_stream(_text, *, voice, **_kwargs):
-            source = chunks if voice_chunks is None else voice_chunks[voice]
             try:
-                for samples in source:
+                for samples in chunks:
                     calls.append(voice)
                     yield samples, 24000
             finally:
@@ -114,41 +108,3 @@ async def test_pcm_above_encoded_limit_stays_incremental(make_backend, engine):
     assert len(output) == len(calls) == 2
     assert b"".join(output) == np.int16(np.tile(samples, 2) * 32767).tobytes()
     backend.audio_service.convert_audio.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_mixed_voice_limit_stops_before_next_voice(make_backend):
-    chunks = [np.zeros(24000, dtype=np.float32), np.zeros(1)]
-    backend, request, calls, closed = make_backend("onnx", chunks)
-    backend.enable_voice_mixing = True
-    request.voice = "af_heart:0.5,af_bella:0.5"
-    output = []
-    with pytest.raises(TTSOperationError, match="Shorten.*PCM"):
-        async for chunk in backend.generate_speech_stream(request):
-            output.append(chunk)
-    assert output == []
-    assert calls == ["af_heart", "af_heart"]
-    assert closed == ["af_heart"]
-    backend.audio_service.convert_audio.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_mixed_voice_budget_is_output_length_and_retains_padding(make_backend):
-    voices = {
-        "af_heart": [np.full(24000, 0.2, dtype=np.float32)],
-        "af_bella": [np.full(12000, 0.4, dtype=np.float32)],
-        "af_nicole": [np.full(18000, 0.6, dtype=np.float32)],
-    }
-    backend, request, _, closed = make_backend(
-        "onnx", [np.zeros(1)], voice_chunks=voices
-    )
-    backend.enable_voice_mixing = True
-    request.voice = "af_heart:1,af_bella:1,af_nicole:1"
-    output = [chunk async for chunk in backend.generate_speech_stream(request)]
-    assert output == [b"complete encoded file"]
-    assert closed == list(voices)
-    actual = backend.audio_service.convert_audio.await_args.args[0]
-    expected = np.full(24000, 0.2 / 3, dtype=np.float32)
-    expected[:12000] += 0.4 / 3
-    expected[:18000] += 0.6 / 3
-    np.testing.assert_allclose(actual, expected, atol=1e-7)

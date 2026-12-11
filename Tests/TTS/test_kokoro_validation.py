@@ -13,6 +13,7 @@ import pytest_asyncio
 from tldw_chatbook.TTS.adapter_types import TTSOperationError
 from tldw_chatbook.TTS.audio_schemas import OpenAISpeechRequest
 from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend, map_voice_to_kokoro
+from tldw_chatbook.TTS.kokoro_voice_mix import MixTerm
 
 
 class TestKokoroValidation:
@@ -25,7 +26,6 @@ class TestKokoroValidation:
             "KOKORO_USE_ONNX": True,
             "KOKORO_DEVICE": "cpu",
             "KOKORO_MAX_TOKENS": 500,
-            "KOKORO_ENABLE_VOICE_MIXING": True,
             "KOKORO_TRACK_PERFORMANCE": True,
         }
         backend = KokoroTTSBackend(config)
@@ -60,6 +60,7 @@ class TestKokoroValidation:
                 yield samples, 24000
 
         instance.create_stream = mock_create_stream
+        instance.get_voice_style = lambda _voice: np.full((510, 1, 256), 0.1, np.float32)
         return instance
 
     @pytest.mark.asyncio
@@ -91,26 +92,23 @@ class TestKokoroValidation:
         assert first_chunk_time < 1.0  # First chunk should arrive quickly
 
     @pytest.mark.asyncio
-    async def test_voice_mixing(self, backend_onnx, mock_kokoro_instance):
-        """Test voice mixing functionality"""
+    async def test_recipe_voice_blending(self, backend_onnx, mock_kokoro_instance):
+        """A recipe voice resolves to weighted terms and speaks"""
         backend_onnx.kokoro_instance = mock_kokoro_instance
         backend_onnx.model_loaded = True
-        backend_onnx.enable_voice_mixing = True
 
         # Test mixed voice format
         request = OpenAISpeechRequest(
             input="Mixed voice test",
-            voice="af_bella:0.7,af_sarah:0.3",  # 70% bella, 30% sarah
+            voice="af_bella(0.7)+af_sarah(0.3)",  # 70% bella, 30% sarah
             model="kokoro",
             response_format="pcm",
         )
 
-        # Verify voice config parsing
-        voice_config = backend_onnx._parse_voice_config(request.voice)
-        assert voice_config["is_mixed"]
-        assert len(voice_config["voices"]) == 2
-        assert voice_config["voices"][0] == ("af_bella", 0.7)
-        assert voice_config["voices"][1] == ("af_sarah", 0.3)
+        # Verify recipe parsing
+        resolved = backend_onnx._resolve_voice(request.voice)
+        assert resolved.is_blend
+        assert resolved.terms == (MixTerm("af_bella", 0.7), MixTerm("af_sarah", 0.3))
 
         # Generate audio
         audio_data = b""
