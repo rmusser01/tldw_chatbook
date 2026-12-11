@@ -20,11 +20,32 @@ from tldw_chatbook.Backup_Recovery.recovery_files import _RawDeclaration
 from tldw_chatbook.Utils.platform_files import os
 
 
+def _folder_absent(root, owner):
+    """Whether a bound folder is simply not there, as opposed to unreadable.
+
+    Its parent may be gone too (a project tree removed, a volume that is not
+    mounted): a folder no backup has captured then holds nothing to keep. Any
+    other failure (a parent that cannot be read) is not absence.
+    """
+    from tldw_chatbook.Backup_Recovery.file_inventory import _inventory_root
+
+    if _inventory_root(root, owner=owner, external=False).status == "unused":
+        return True
+    try:
+        os.lstat(root)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
 class _RunLogs(_RawDeclaration):
     def discover(self, config):
         from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
         from tldw_chatbook.DB.recovery_operations import recovery_adapters
         from tldw_chatbook.Skills_Interop.recovery import default_script_output_root
+        from tldw_chatbook.Workspaces.models import RuntimeBindingKind
 
         context = discovery_context(config)
         script_output = default_script_output_root(config)
@@ -34,15 +55,23 @@ class _RunLogs(_RawDeclaration):
         roots = {selected_root}
         issues = []
         unused_runs = None
+        # A configured sandbox is evidence of prior use by itself. A folder
+        # bound to a workspace is only when it holds a run log (retained_logs):
+        # a folder can be bound before the first run creates agent_runs.db.
         bound_root = selected_root != default_root
+        bound_folders = set()
+        snapshot_roots = set()
         # Current bindings and retained change history are exact owning references,
         # not authority to execute tools or enumerate arbitrary external contents.
-        for owner, query in (
+        # Exactly local folder bindings: an ssh:// or git-worktree locator is
+        # not a local root (TASK-34100.5.3.2.1).
+        for owner, query, parameters in (
             (
                 "db.workspaces",
-                "SELECT locator FROM workspace_runtime_bindings WHERE binding_kind='local_filesystem'",
+                "SELECT locator FROM workspace_runtime_bindings WHERE binding_kind=?",
+                (RuntimeBindingKind.LOCAL_FILESYSTEM.value,),
             ),
-            ("db.agent_runs", "SELECT DISTINCT root FROM change_snapshots"),
+            ("db.agent_runs", "SELECT DISTINCT root FROM change_snapshots", ()),
         ):
             adapter = next(a for a in recovery_adapters() if a.owner_id == owner)
             item = adapter.discover(config)[0]
@@ -78,7 +107,7 @@ class _RunLogs(_RawDeclaration):
                     )
                 ) as connection:
                     connection.execute("PRAGMA trusted_schema=OFF")
-                    for row in connection.execute(query):
+                    for row in connection.execute(query, parameters):
                         if (
                             not isinstance(row[0], str)
                             or not Path(row[0]).is_absolute()
@@ -86,7 +115,9 @@ class _RunLogs(_RawDeclaration):
                         ):
                             raise ValueError("invalid_log_root")
                         roots.add(Path(row[0]))
-                        bound_root = True
+                        (
+                            bound_folders if owner == "db.workspaces" else snapshot_roots
+                        ).add(Path(row[0]))
             except (OSError, ValueError, sqlite3.Error):
                 issues.append(
                     StorageItem(
@@ -109,7 +140,8 @@ class _RunLogs(_RawDeclaration):
             or Path(name).is_absolute()
         ):
             name = "agent-runs"  # Exact RunLogWriter's safe component fallback.
-        names = {name if name.startswith(".") else "." + name, name}
+        dotted = name if name.startswith(".") else "." + name
+        names = {dotted, name}
         result = list(issues)
         retained_logs = False
         for root in sorted(roots):
@@ -117,7 +149,15 @@ class _RunLogs(_RawDeclaration):
             from tldw_chatbook.Backup_Recovery.recovery_files import _tree_member_id
 
             container = None
-            leaves = set(names)
+            # In a folder bound only to a workspace, read only the dotted log
+            # folder RunLogWriter writes there (TASK-1270): an undotted
+            # agent-runs/ in a user's project is the user's own content.
+            bound_only = (
+                root in bound_folders
+                and root not in snapshot_roots
+                and root != selected_root
+            )
+            leaves = {dotted} if bound_only else set(names)
             if root == default_root and script_output is not None:
                 leaves.add(script_output.name)
             default_item = (
@@ -125,10 +165,17 @@ class _RunLogs(_RawDeclaration):
                 if root == default_root
                 else None
             )
-            absent_default = (
+            # A bound folder that is not there (removed, or on a volume that
+            # is gone) holds nothing to keep: like an absent default sandbox
+            # it is unused, never an unavailable row that blocks capture.
+            absent = (
                 default_item is not None and default_item.status == "unused"
+            ) or (
+                root in bound_folders
+                and root != selected_root
+                and _folder_absent(root, self.owner_id)
             )
-            if default_item is not None and not absent_default:
+            if default_item is not None and not absent:
                 key = _tree_member_id(context, self.owner_id, root, root)
                 container = replace(
                     default_item,
@@ -159,7 +206,7 @@ class _RunLogs(_RawDeclaration):
                     continue
             for leaf in sorted(leaves):
                 path = root / leaf
-                if absent_default:
+                if absent:
                     result.append(
                         StorageItem(
                             self.owner_id,
