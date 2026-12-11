@@ -1035,8 +1035,19 @@ class RecoveryService:
         with self._credential_review_lock:
             if cancel is not None and cancel.is_set():
                 raise InterruptedError("cancelled")
+            # Code review item 6, timing. Findings are keyed by the plan the
+            # pass read, so a target that changed while the pass ran (its
+            # refreshed fingerprint differs) is checked again on the next
+            # Review instead of reusing the old content's findings. Two short
+            # windows remain: start_restore looks findings up by the refreshed
+            # plan, so in that case it finds none; and on a hit, a settled-only
+            # re-preview can return a plan whose fingerprint moved without
+            # re-caching. In recovery mode nothing else writes the profile, so
+            # both windows are milliseconds wide, and in each the safety copy's
+            # own equality check (after the journal) is still the backstop.
+            key = _reviewed_plan_key(plan)
             with self._lock:
-                review = self._credential_reviews.get(_reviewed_plan_key(plan))
+                review = self._credential_reviews.get(key)
             ran = review is None
             if ran:
                 with self._lock:
@@ -1073,7 +1084,7 @@ class RecoveryService:
                     raise ValueError("target_changed")
             if ran and review.unavailable is None:
                 with self._lock:
-                    self._credential_reviews[_reviewed_plan_key(refreshed)] = review
+                    self._credential_reviews[key] = review
         return refreshed, review
 
     def preview_restore(self, inspection_id, **choices):
