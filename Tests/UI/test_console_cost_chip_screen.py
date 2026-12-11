@@ -663,13 +663,16 @@ async def test_build_console_cost_state_includes_fleet_token_spend():
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-status-text")
 
-        baseline = context_spend_for_test(console)._build_console_cost_state()
+        await _settle_successful_full(console, pilot)
+        await _sync_console_control_bar_now(console)
+        baseline = context_spend_for_test(console)._last_console_cost_state
         assert baseline is not None
         assert "Sub-agents:" not in baseline.tooltip
 
         console._agent._console_agent_fleet_token_total = lambda: 4200
 
-        state = context_spend_for_test(console)._build_console_cost_state()
+        await _sync_console_control_bar_now(console)
+        state = context_spend_for_test(console)._last_console_cost_state
         assert state is not None
         assert "Sub-agents: 4.2k tok (not priced)" in state.tooltip
 
@@ -1411,8 +1414,9 @@ async def test_runtime_custody_cancels_before_validating_and_leaves_other_chat_i
         monkeypatch.setattr(type(refresh), "refresh", callback)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         composer.load_draft("runtime admitted before validating")
-        await pilot.pause(0.01)
-        assert refresh.timer is not None
+        assert await until(lambda: refresh.timer is not None, _ASYNC_SETTLE_TIMEOUT), (
+            "Source draft did not schedule a spend refresh"
+        )
         console.query_one("#console-send-message", Button).press()
         await asyncio.wait_for(entered.wait(), timeout=_ASYNC_SETTLE_TIMEOUT)
         await pilot.pause(0.3)
@@ -1430,15 +1434,17 @@ async def test_runtime_custody_cancels_before_validating_and_leaves_other_chat_i
         await console._session._activate_native_console_session(other.id)
         assert runtime.has_custodied_turns(other.id) is False
         assert runtime.has_custodied_turns() is True
+        await pilot.pause()
+        assert await until(lambda: refresh.timer is None, _ASYNC_SETTLE_TIMEOUT), (
+            "The tab switch left a spend refresh pending"
+        )
+        switch_callbacks = callback.call_count
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         composer.load_draft("other chat forecast")
-        await pilot.pause(0.01)
-        assert refresh.timer is not None
-        for _ in range(100):
-            await pilot.pause(0.01)
-            if callback.call_count and refresh.timer is None:
-                break
-        callback.assert_called()
+        assert await until(
+            lambda: callback.call_count > switch_callbacks and refresh.timer is None,
+            _ASYNC_SETTLE_TIMEOUT,
+        ), "The idle chat did not complete its spend refresh"
         assert refresh.timer is None
 
         release.set()
