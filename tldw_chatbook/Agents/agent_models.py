@@ -696,10 +696,14 @@ class ToolResult:
     # Optional refusal provenance lets the runtime distinguish a permission
     # block from an ordinary failed dispatch without interpreting payload text.
     outcome: ToolOutcome | None = None
+    # Fields added after ``outcome`` are keyword-only, so a new one never shifts
+    # a subclass's own positional fields (test_denial_provenance.py).
     # Host dispatch ownership, never inferred from a remote result body.
-    dispatch_state: Literal["not_started", "settled", "uncertain"] | None = None
+    dispatch_state: Literal["not_started", "settled", "uncertain"] | None = field(
+        default=None, kw_only=True
+    )
     approval_decision: ApprovalDecision | None = field(default=None, kw_only=True)
-    termination_reason: RunTerminationReason | None = None
+    termination_reason: RunTerminationReason | None = field(default=None, kw_only=True)
 
     @classmethod
     def blocked(

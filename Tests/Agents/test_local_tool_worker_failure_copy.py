@@ -252,7 +252,13 @@ def test_goal_stops_after_a_worker_failure_without_confirmed_effects(
     """Classifying execution failure must not allow unattended goal retries."""
     from tldw_chatbook.Agents import automatic_work_runtime
 
+    # A goal iteration's AutomaticWorkContext: the dispatch path reads
+    # `workflow` (workflow task scope, 03a5b2a69b) and `attempt_kind`
+    # (fs_write's workflow-phase CAS, e9e3587a24); without them the call is
+    # refused before the worker runs, and the failure below is never reached.
     automatic = SimpleNamespace(
+        attempt_kind="goal_iteration",
+        workflow=None,
         check=lambda: None,
         goal=SimpleNamespace(
             permits_call=lambda name: True,
