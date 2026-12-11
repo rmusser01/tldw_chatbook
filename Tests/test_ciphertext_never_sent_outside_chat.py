@@ -425,3 +425,184 @@ def test_server_client_still_sends_a_plain_token(monkeypatch):
     client = _server_client(monkeypatch, {"auth_token": "server-plain"})
 
     assert client.token == "server-plain"
+
+
+# --- Web search (TASK-34100.4.1) ----------------------------------------------
+#
+# Every engine read its key through `WebSearch_APIs.initialize_config()`, which
+# merged the raw `[SearchEngines]` table and the `load_settings` projections
+# with no screening, so an `enc:` value went out as `X-API-KEY`, `Bearer`, a
+# `key=` query parameter, ... The recorder below stands in for the transport
+# (`requests.get`/`post` and Bing's `Session`) and keeps only a redacted view of
+# each request, so a failure message never quotes a ciphertext value.
+
+
+def _search_ciphertext_free(value: object) -> object:
+    return "<ciphertext>" if "enc:" in str(value) else value
+
+
+def _search_request_recorder(monkeypatch, saved: dict) -> list[dict]:
+    """Serve ``saved`` as the profile's search settings and record each request."""
+    import tldw_chatbook.config as config_module
+    from tldw_chatbook.Web_Scraping import WebSearch_APIs as api
+    from tldw_chatbook.Web_Scraping.search_backend_settings import BACKENDS
+
+    for spec in BACKENDS.values():
+        for field in spec.fields:
+            monkeypatch.delenv(field.env_var, raising=False)
+    raw = {"SearchEngines": dict(saved)}
+    monkeypatch.setattr(
+        config_module, "load_cli_config_and_ensure_existence", lambda *a, **k: raw
+    )
+    # load_settings projects the same raw values (config.py's
+    # `search_engines_keys`), so the stranded value is there too.
+    projected = {
+        "search_engine_specific_settings": {
+            "bing_search_api_url": "https://bing.invalid/v7.0/search",
+            "google_search_api_url": "https://google.invalid/customsearch/v1",
+            "google_simp_trad_chinese": None,
+            "limit_google_search_to_country": False,
+            "google_search_country": "",
+            "google_safe_search": "",
+        },
+        "search_engines_keys": dict(saved),
+    }
+    monkeypatch.setattr(api, "load_settings", lambda *a, **k: projected)
+    sent: list[dict] = []
+
+    def _transport(method: str):
+        def send(url, **kwargs):
+            sent.append(
+                {
+                    "method": method,
+                    "url": url,
+                    "headers": {
+                        k: _search_ciphertext_free(v)
+                        for k, v in (kwargs.get("headers") or {}).items()
+                    },
+                    "params": {
+                        k: _search_ciphertext_free(v)
+                        for k, v in (kwargs.get("params") or {}).items()
+                    },
+                }
+            )
+            raise _RequestSent()
+
+        return send
+
+    class _Session:
+        verify = True
+
+        def mount(self, *_args, **_kwargs):
+            return None
+
+        get = staticmethod(_transport("get"))
+        post = staticmethod(_transport("post"))
+
+    monkeypatch.setattr(api.requests, "get", _transport("get"))
+    monkeypatch.setattr(api.requests, "post", _transport("post"))
+    monkeypatch.setattr(api.requests, "Session", _Session)
+    return sent
+
+
+def _search_call(engine: str):
+    from tldw_chatbook.Web_Scraping import WebSearch_APIs as api
+
+    return {
+        "bing": lambda: api.search_web_bing("q"),
+        "brave": lambda: api.search_web_brave("q", "US", "en", "en", 1),
+        "brave_ai": lambda: api.search_web_brave(
+            "q", "US", "en", "en", 1, search_type="ai"
+        ),
+        "google": lambda: api.search_web_google("q"),
+        "kagi": lambda: api.search_web_kagi("q"),
+        "serper": lambda: api.search_web_serper("q"),
+        "exa": lambda: api.search_web_exa("q"),
+        "tavily": lambda: api.search_web_tavily("q"),
+        "yandex": lambda: api.search_web_yandex("q"),
+    }[engine]
+
+
+# engine -> (saved key, other required saved fields, where the key travels)
+_SEARCH_ENGINES = {
+    "bing": ("bing_search_api_key", {}, ("headers", "Ocp-Apim-Subscription-Key")),
+    "brave": ("brave_search_api_key", {}, ("headers", "X-Subscription-Token")),
+    "brave_ai": ("brave_search_ai_api_key", {}, ("headers", "X-Subscription-Token")),
+    "google": (
+        "google_search_api_key",
+        {"google_search_engine_id": "cx-plain"},
+        ("params", "key"),
+    ),
+    "kagi": ("kagi_search_api_key", {}, ("headers", "Authorization")),
+    "serper": ("serper_search_api_key", {}, ("headers", "X-API-KEY")),
+    "exa": ("exa_search_api_key", {}, ("headers", "x-api-key")),
+    "tavily": ("tavily_search_api_key", {}, ("headers", "Authorization")),
+    "yandex": (
+        "yandex_search_api_key",
+        {"yandex_search_folder_id": "folder-plain"},
+        ("headers", "Authorization"),
+    ),
+}
+
+
+@pytest.mark.parametrize("engine", list(_SEARCH_ENGINES))
+def test_search_engine_plain_saved_key_reaches_the_request(monkeypatch, engine):
+    # Control: the recorder sees the request, so an empty recorder below is a
+    # statement about what was sent, not about an early exit elsewhere.
+    key_name, extra, (part, field) = _SEARCH_ENGINES[engine]
+    sent = _search_request_recorder(
+        monkeypatch, {key_name: f"plain-{engine}-key", **extra}
+    )
+
+    with pytest.raises(_RequestSent):
+        _search_call(engine)()
+
+    assert len(sent) == 1
+    assert f"plain-{engine}-key" in str(sent[0][part][field])
+
+
+@pytest.mark.parametrize("engine", list(_SEARCH_ENGINES))
+def test_search_engine_never_sends_a_still_encrypted_saved_key(monkeypatch, engine):
+    key_name, extra, _where = _SEARCH_ENGINES[engine]
+    sent = _search_request_recorder(
+        monkeypatch, {key_name: _enc(f"{engine}-real"), **extra}
+    )
+
+    with pytest.raises(ValueError) as refused:
+        _search_call(engine)()
+
+    assert sent == []
+    message_leaks_ciphertext = "enc:" in str(refused.value)
+    assert not message_leaks_ciphertext
+
+
+def test_search_env_key_wins_over_a_still_encrypted_saved_key(monkeypatch):
+    sent = _search_request_recorder(
+        monkeypatch, {"serper_search_api_key": _enc("serper-real")}
+    )
+    monkeypatch.setenv("SERPER_API_KEY", "env-serper-key")
+
+    with pytest.raises(_RequestSent):
+        _search_call("serper")()
+
+    assert [request["headers"]["X-API-KEY"] for request in sent] == ["env-serper-key"]
+
+
+def test_settings_test_search_never_sends_a_still_encrypted_saved_key(monkeypatch):
+    # The Settings "Test search" path (`probe_saved_backend`) checks the
+    # saved setup first, so it refuses with the still-encrypted copy.
+    from tldw_chatbook.Web_Scraping.search_backend_settings import (
+        probe_saved_backend,
+    )
+
+    sent = _search_request_recorder(
+        monkeypatch, {"serper_search_api_key": _enc("serper-real")}
+    )
+
+    result = probe_saved_backend("serper")
+
+    assert sent == []
+    assert result.ok is False
+    assert result.message == (
+        "Saved API key for Serper is still encrypted — re-enter or clear it."
+    )

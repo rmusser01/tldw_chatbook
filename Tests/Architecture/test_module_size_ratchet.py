@@ -2352,7 +2352,10 @@ _BUDGETS: dict[str, int] = {
     # refocus yields to TASK-41128's armed list entry. Owner decision: expand
     # limits, don't contort code.
     "tldw_chatbook/Widgets/Library/library_notes_canvas.py": 5322,
-    "tldw_chatbook/Web_Scraping/WebSearch_APIs.py": 4611,
+    # owner decision 2026-10-04 (expand limits): TASK-34100.4.1 +15
+    # (4611 -> 4626) -- initialize_config() blanks a still-encrypted `enc:`
+    # value and Tavily refuses a missing key instead of sending `Bearer `.
+    "tldw_chatbook/Web_Scraping/WebSearch_APIs.py": 4626,
     # 2026-11-03 TASK-36945.3: +9, [rag.service] constants read when used.
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 4516 -> 4605 (+89), TASK-38591 stops caching swallowed store errors; TASK-38580's

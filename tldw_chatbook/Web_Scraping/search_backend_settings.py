@@ -162,10 +162,20 @@ def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def saved_field_value(field: FieldSpec, raw: Mapping[str, object]) -> str:
-    """Return the saved value, including legacy aliases, without environment overrides."""
+def _saved_lookup(field: FieldSpec, raw: Mapping[str, object]) -> tuple[str, bool]:
+    """Return the first usable saved value and whether ciphertext was skipped.
+
+    TASK-34100.4.1: a still-encrypted ``enc:`` value (encryption off with a
+    stranded value, a copied config, or a session that never unlocked) is
+    never a credential, so it is skipped like a blank one and the next
+    section or legacy alias is tried. The screen is imported lazily: this
+    module promises no UI or provider imports at import time.
+    """
+    from tldw_chatbook.config import is_encrypted_config_value
+
     # Raw [SearchEngines] is authoritative. Normalized tables support older callers.
     keys = (field.key, *LEGACY_FIELD_ALIASES.get(field.key, ()))
+    skipped_ciphertext = False
     for section in (
         "SearchEngines",
         "search_engines_keys",
@@ -176,9 +186,33 @@ def saved_field_value(field: FieldSpec, raw: Mapping[str, object]) -> str:
         if isinstance(values, Mapping):
             for key in keys:
                 value = _text(values.get(key))
-                if value:
-                    return value
-    return ""
+                if is_encrypted_config_value(value):
+                    skipped_ciphertext = True
+                elif value:
+                    return value, skipped_ciphertext
+    return "", skipped_ciphertext
+
+
+def saved_field_value(field: FieldSpec, raw: Mapping[str, object]) -> str:
+    """Return the saved value, including legacy aliases, without environment overrides.
+
+    A still-encrypted ``enc:`` value reads as absent (TASK-34100.4.1).
+    """
+    return _saved_lookup(field, raw)[0]
+
+
+def saved_field_still_encrypted(field: FieldSpec, raw: Mapping[str, object]) -> bool:
+    """Whether the only saved value for ``field`` is still-encrypted ciphertext.
+
+    Args:
+        field: Catalog field to inspect.
+        raw: Loaded configuration mapping.
+
+    Returns:
+        True when a saved ``enc:`` value exists and no usable saved value does.
+    """
+    value, skipped_ciphertext = _saved_lookup(field, raw)
+    return skipped_ciphertext and not value
 
 
 def resolve_backend_fields(
@@ -191,11 +225,20 @@ def resolve_backend_fields(
     }
 
 
+def still_encrypted_source(field: FieldSpec) -> str:
+    """Name a saved field whose value is still ciphertext (ADR-343 wording)."""
+    return f"Saved {field.label} is still encrypted"
+
+
 def field_source(field: FieldSpec, raw: Mapping[str, object]) -> str:
     """Describe the effective source without revealing any field value."""
     if _text(os.environ.get(field.env_var)):
         return f"Environment: {field.env_var}"
-    return "Saved in local config" if saved_field_value(field, raw) else "Not set"
+    if saved_field_value(field, raw):
+        return "Saved in local config"
+    if saved_field_still_encrypted(field, raw):
+        return still_encrypted_source(field)
+    return "Not set"
 
 
 def searx_url_issue(value: str) -> str:
@@ -228,7 +271,12 @@ def setup_issues(backend_id: str, raw: Mapping[str, object]) -> list[str]:
         return ["Choose a supported search backend."]
     values = resolve_backend_fields(backend_id, raw)
     issues = [
-        f"Add {field.label} for {backend.label} (or set {field.env_var})."
+        (
+            f"Saved {field.label} for {backend.label} is still encrypted "
+            "— re-enter or clear it."
+            if saved_field_still_encrypted(field, raw)
+            else f"Add {field.label} for {backend.label} (or set {field.env_var})."
+        )
         for field in backend.fields
         if field.required and not values[field.key]
     ]

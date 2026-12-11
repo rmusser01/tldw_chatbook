@@ -204,6 +204,9 @@ class WebSearchSettings:
             )
         if source.startswith("Environment:"):
             return staged + source + " takes precedence over local values."
+        if catalog.saved_field_still_encrypted(field, self.raw):
+            # TASK-34100.4.1: "Leave blank to keep" would keep an unusable key.
+            return staged + source + " — re-enter or clear it."
         return (
             staged
             + source
