@@ -244,6 +244,9 @@ class HomeDashboardInput:
     # TASK-33005.9 (spec §5): the default connection's last connection check
     # failed (refused, timed out, key rejected), so Model reads "Not ready",
     # as every model surface does; "Not set up" stays for a missing setup.
+    # TASK-34100.5 review r2: also the default model's last first reply never
+    # started (Console's "Not ready · no reply"), with ``model_ready`` still
+    # True: Console sends, so nothing asks for a setup or a reconnect.
     model_check_failed: bool = False
     acp_ready: bool = True
     runtime_source: str = RUNTIME_SOURCE_LOCAL
@@ -911,9 +914,11 @@ def _home_idle_canvas_controls(
 
 
 def _model_word(state: HomeDashboardInput) -> str:
-    if state.model_ready:
-        return "Ready"
-    return "Not ready" if state.model_check_failed else "Not set up"
+    # A known failure wins over Ready: a 'no reply' model still sends
+    # (model_ready) but is not Ready (TASK-34100.5 review r2).
+    if state.model_check_failed:
+        return "Not ready"
+    return "Ready" if state.model_ready else "Not set up"
 
 
 def _status_summary_line(state: HomeDashboardInput) -> str:

@@ -1330,6 +1330,47 @@ def test_a_no_reply_default_is_a_working_new_chat_default(outcome, working) -> N
     assert has_working_new_chat_default(screen) is working
 
 
+# Review round r2 (G06-CR2-04): after a timed-out first reply, Home's Details
+# read "Model: Ready" while Console's header read "Not ready · no reply": AC#5's
+# snap back to Ready on one surface. Home reads the same blocker now, in its
+# own vocabulary ("Not ready"), and still offers to start a conversation:
+# 'no reply' never locks.
+
+
+@pytest.mark.parametrize(("outcome", "word"), [(None, "Ready"), ("no_reply", "Not ready")])
+@pytest.mark.usefixtures("_fresh_ledger")
+def test_home_reads_a_no_reply_default_as_not_ready(outcome, word) -> None:
+    from tldw_chatbook.Home.dashboard_state import (
+        HomeDashboardInput,
+        build_home_triage_state,
+    )
+    from tldw_chatbook.UI.Screens.home_screen import HomeScreen
+
+    if outcome == "no_reply":
+        CONSOLE_SEND_OUTCOMES.record_no_reply("openai", "gpt-4o")
+    config = {
+        **OPENAI,
+        "chat_defaults": {"provider": "openai", "model": "gpt-4o"},
+    }
+    home = SimpleNamespace(app_instance=SimpleNamespace(app_config=config), app=None)
+
+    ready, not_ready = HomeScreen._home_console_model_state(
+        home, background_credentials=False, allow_fresh_load=False
+    )
+    triage = build_home_triage_state(
+        HomeDashboardInput(
+            model_ready=ready, model_check_failed=not_ready, console_ready=ready
+        )
+    )
+
+    assert ready is True  # 'no reply' never locks: Console still sends
+    assert triage.header_line == f"Home | {word} · Local"
+    assert triage.details_lines[0].startswith(f"Model: {word} |")
+    assert f"Agent readiness: Model {word.lower()}," in "\n".join(triage.details_lines)
+    # No "Set up" or "Reconnect Console model" over a model that still sends.
+    assert triage.canvas.next_action.action_id != "fix_model_setup"
+
+
 @pytest.mark.usefixtures("_fresh_ledger")
 def test_the_switcher_judges_the_timed_out_model_on_its_own_row() -> None:
     CONSOLE_SEND_OUTCOMES.record_no_reply("openai", "gpt-4o")

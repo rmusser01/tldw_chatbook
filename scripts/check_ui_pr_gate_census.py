@@ -1625,6 +1625,8 @@ MINIMUM_FILES = 3207
 MINIMUM_FILES = 3213
 # TASK-34100.5 review r2 (2026-12-10): register the 'no reply' new-chat default file.
 MINIMUM_FILES = 3214
+# TASK-34100.5 review r2 (2026-12-10): register the Home 'no reply' readiness file.
+MINIMUM_FILES = 3215
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
 

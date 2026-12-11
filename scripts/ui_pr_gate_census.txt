@@ -4586,3 +4586,5 @@ Tests/UI/test_model_catalog_consent_launch.py
 Tests/UI/test_setup_entry_failure.py
 # TASK-34100.5 review r2 (2026-12-10): a 'no reply' model is still a working new-chat default.
 Tests/UI/test_console_no_reply_new_chat_default.py
+# TASK-34100.5 review r2 (2026-12-10): Home reads a timed-out first reply as Not ready.
+Tests/UI/test_home_no_reply_readiness.py

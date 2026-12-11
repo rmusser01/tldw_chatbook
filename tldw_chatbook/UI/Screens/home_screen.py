@@ -168,6 +168,14 @@ _HOME_AUTO_REFRESH_INTERVAL_SECONDS = ACTIVE_WORK_CACHE_TTL_SECONDS
 # hermetic test config must be honored verbatim.
 _HOME_LIVE_CONFIG_MARKER_SECTIONS = ("general", "logging")
 
+#: The default pair's blockers that make Home's Model word read "Not ready":
+#: those a connection test produces (the Console's own set, TASK-33005.9) and
+#: a first reply that never started (TASK-34100.5 review r2: Console's "Not
+#: ready · no reply"; it never locks, so Console still counts as ready).
+_HOME_NOT_READY_BLOCKERS = frozenset(
+    {"endpoint_unreachable", "credential_rejected", "no_reply_on_send"}
+)
+
 
 async def _await_home_seam_result(awaitable: Any) -> Any:
     """Await a seam's awaitable inside the worker thread's private loop."""
@@ -767,8 +775,8 @@ class HomeScreen(BaseAppScreen):
                 cheap without a per-compose ``load_settings()`` disk hit.
 
         Returns:
-            (ready to send, the blocker is a failed connection check: the
-            Model word then reads "Not ready", not "Not set up").
+            (new chats can start and send, the Model word reads "Not ready":
+            a failed connection check, or a first reply that never started).
         """
         app_config = getattr(self.app_instance, "app_config", {}) or {}
         config: Mapping[str, object] = (
@@ -797,8 +805,7 @@ class HomeScreen(BaseAppScreen):
         except Exception as exc:
             logger.debug(f"Home Console readiness check failed: {exc}")
             return False, False
-        # The blockers a connection test produces (the Console's own set).
-        failed = readiness.blocker in {"endpoint_unreachable", "credential_rejected"}
+        failed = readiness.blocker in _HOME_NOT_READY_BLOCKERS
         return bool(readiness.accepts_new_chats), failed
 
     def _build_dashboard_input(self) -> HomeDashboardInput:
