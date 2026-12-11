@@ -115,6 +115,11 @@ _RECOVERY_COPY = {
         "console",
         "Lower the response maximum or choose another model",
     ),
+    # TASK-34100.5 code review item 3: 'no reply' (a slow first reply, often a
+    # cold local load) needs no fix: the button reads as when Ready, and the
+    # "none" target keeps the empty chat from offering one. The detail lists
+    # the options (send again, wait longer, another model).
+    "send_again": ("Configure", "none", "Configure Console settings"),
 }
 _ENDPOINT_COPY = {
     "not_tested": "Not tested",

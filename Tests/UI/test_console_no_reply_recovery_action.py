@@ -1,0 +1,76 @@
+"""'No reply' offers no model switch as its fix (TASK-34100.5 code review, item 3).
+
+A model whose last first reply never started reads "Not ready · no reply".
+Its readiness carried the 404's recovery, "Choose model", so the Chat settings
+header's button and the empty chat's recovery button both pushed a model
+switch. The common cause is a cold local load that answers quickly next time,
+so the right move is to send again, and Console has no send-again recovery
+action. The header's button now reads "Configure", as it does when Ready, and
+the empty chat offers no recovery button; the line above it lists the options.
+A missing model (404) keeps "Choose model".
+"""
+
+from __future__ import annotations
+
+import pytest
+from textual.widgets import Button
+
+from Tests.private_profile import private_profile_test
+
+pytestmark = pytest.mark.asyncio
+
+_SAVED_LLAMA = "http://127.0.0.1:9099"
+
+
+@pytest.mark.parametrize(
+    ("outcome", "header", "empty_action"),
+    [("no_reply", "Configure", None), ("404", "Choose model", "Choose model")],
+)
+@private_profile_test
+async def test_no_reply_offers_no_model_switch_on_the_header_or_empty_chat(
+    request, outcome, header, empty_action
+) -> None:
+    from Tests.UI.test_console_setup_card_switcher import (
+        _console_app,
+        _Harness,
+        _until,
+        _wait_for_selector,
+    )
+    from tldw_chatbook.Chat.console_session_settings import CONSOLE_SEND_OUTCOMES
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    app = _console_app(
+        {
+            "chat_defaults": {"provider": "llama_cpp", "model": "model-a"},
+            "api_settings.llama_cpp": {"api_url": _SAVED_LLAMA, "model": "model-a"},
+        },
+        {"llama_cpp": ["model-a", "model-b"]},
+    )
+    harness = _Harness(app)
+    async with harness.run_test(size=(211, 44)) as pilot:
+        console = harness.screen
+        assert isinstance(console, ChatScreen)
+        await _wait_for_selector(console, pilot, "#console-settings-open")
+        if outcome == "no_reply":
+            CONSOLE_SEND_OUTCOMES.record_no_reply("llama_cpp", "model-a")
+        else:
+            CONSOLE_SEND_OUTCOMES.record_status("llama_cpp", "model-a", None, 404)
+        _settings, readiness = console._active_console_settings_readiness()
+        assert readiness.blocker == (  # the precondition
+            "no_reply_on_send" if outcome == "no_reply" else "model_unavailable"
+        )
+        console._sync_console_settings_summary()
+        console._sync_console_transcript_guidance()
+        button = console.query_one("#console-settings-open", Button)
+        await _until(
+            pilot, lambda: str(button.label) == header, f"the header to read {header}"
+        )
+        await pilot.pause()
+        actions = [
+            str(action.label)
+            for action in console.query("#console-empty-provider-action").results(
+                Button
+            )
+        ]
+
+    assert actions == ([] if empty_action is None else [empty_action])

@@ -1347,6 +1347,60 @@ def test_a_no_reply_default_is_a_working_new_chat_default(outcome, working) -> N
     assert has_working_new_chat_default(screen) is working
 
 
+# Code review item 3 (2026-12-10, on 312b3ce9c3): 'no reply' had the 404's fix,
+# "Choose model", on the Chat settings header and the empty chat. Its common
+# cause is a cold local load that answers fast next time, so the right move is
+# to send again; Console has no send-again recovery action, so 'no reply'
+# offers no fix button anywhere and its detail lists the options.
+
+
+@pytest.mark.usefixtures("_fresh_ledger")
+def test_no_reply_offers_no_model_switch_as_its_fix() -> None:
+    from tldw_chatbook.Chat.console_session_settings import (
+        ConsoleSettingsContextEstimate,
+        build_console_settings_summary_state,
+    )
+    from tldw_chatbook.Widgets.Console.console_settings_summary import (
+        build_console_readiness_presentation,
+    )
+
+    estimate = ConsoleSettingsContextEstimate(10, 128_000, "10 / 128k")
+    settings = ConsoleSessionSettings(provider="openai", model="gpt-4o")
+    ready = _timeout_readiness()
+    CONSOLE_SEND_OUTCOMES.record_no_reply("openai", "gpt-4o")
+    timed_out = _timeout_readiness()
+    presentation = build_console_readiness_presentation(timed_out)
+
+    assert timed_out.blocker == "no_reply_on_send"
+    assert timed_out.recovery_action != "select_model"
+    # The Chat settings header's button reads as it does when Ready.
+    assert presentation.action_label == "Configure"
+    assert presentation.action_label == build_console_readiness_presentation(
+        ready
+    ).action_label
+    assert build_console_settings_summary_state(
+        settings, estimate, timed_out
+    ).action_label == "Configure"
+    # No fix button: the empty chat's recovery action is suppressed by it.
+    assert presentation.action_target == "none"
+    # The detail lists the options instead, sending again first.
+    assert "Send again" in timed_out.detail
+    assert "choose another model" in timed_out.detail
+
+
+@pytest.mark.usefixtures("_fresh_ledger")
+def test_a_missing_model_keeps_choose_model_as_its_fix() -> None:
+    from tldw_chatbook.Widgets.Console.console_settings_summary import (
+        build_console_readiness_presentation,
+    )
+
+    CONSOLE_SEND_OUTCOMES.record_status("openai", "gpt-4o", KEY, 404)
+    missing = _timeout_readiness()
+
+    assert missing.recovery_action == "select_model"
+    assert build_console_readiness_presentation(missing).action_label == "Choose model"
+
+
 # Review round r2 (G06-CR2-04): after a timed-out first reply, Home's Details
 # read "Model: Ready" while Console's header read "Not ready · no reply": AC#5's
 # snap back to Ready on one surface. Home reads the same blocker now, in its

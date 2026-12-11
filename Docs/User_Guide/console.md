@@ -452,7 +452,11 @@ replaces an earlier "model not found". "No reply" says the model was slow,
 not that it is missing: it can still be made the default for new chats
 (**Ctrl+N**, or **Make default for new chats** in Chat settings), and Home
 still offers to start a conversation, though its Model word reads "Not
-ready" too. Saving
+ready" too. Nothing offers a fix for it, since there is nothing to fix: the
+Chat settings button reads **Configure**, as when the model is ready, the
+empty chat shows no recovery button, and the reason lists the options
+(send again, wait longer by raising the first-token setting, or choose
+another model). Saving
 anything else, such as another provider or the app's own state when you
 visit a screen, keeps them. A 403 changes nothing, because it is often
 about one message or model rather than the key.

@@ -195,6 +195,9 @@ ConsoleSettingsRecoveryAction = Literal[
     "retry_connection",
     "wait_for_active_run",
     "adjust_model_limits",
+    # TASK-34100.5 code review item 3: 'no reply' has nothing to fix; the
+    # next send is the retry, so no surface offers a fix button.
+    "send_again",
 ]
 _CONSOLE_OPERABILITY_VALUES = frozenset({"ready_to_send", "not_ready"})
 _CONSOLE_SETTINGS_BLOCKER_VALUES = frozenset(
@@ -228,6 +231,7 @@ _CONSOLE_SETTINGS_RECOVERY_VALUES = frozenset(
         "retry_connection",
         "wait_for_active_run",
         "adjust_model_limits",
+        "send_again",
     }
 )
 _BLOCKER_RECOVERY_ACTION = {
@@ -244,7 +248,7 @@ _BLOCKER_RECOVERY_ACTION = {
     "capacity_exhausted": "adjust_model_limits",
     "key_rejected_on_send": "configure_credential",
     "model_unavailable": "select_model",
-    "no_reply_on_send": "select_model",
+    "no_reply_on_send": "send_again",
 }
 #: Model-level blockers (TASK-34100.2): the provider is set up and keyed, but
 #: this model cannot take a turn. The switcher groups such a provider with the
@@ -2143,7 +2147,7 @@ def build_console_settings_readiness(
     elif send_outcome == "not_found":
         blocker, recovery_action = "model_unavailable", "select_model"
     elif send_outcome == "no_reply":
-        blocker, recovery_action = "no_reply_on_send", "select_model"
+        blocker, recovery_action = "no_reply_on_send", "send_again"
     else:
         blocker, recovery_action = None, None
 

@@ -13935,12 +13935,12 @@ class ChatScreen(BaseAppScreen):
         blocker_copy = self._console_provider_blocker_copy(
             settings_readiness=settings_readiness
         )
-        action_label, _action_target, action_tooltip = (
+        action_label, action_target, action_tooltip = (
             self._console_provider_recovery_action(
                 settings_readiness=settings_readiness
             )
         )
-        if blocker_copy:
+        if blocker_copy and action_target != "none":  # 'no reply': no fix button
             empty_action_label, empty_action_tooltip = (
                 self._console_empty_recovery_action_copy(
                     blocker_copy,
@@ -19909,7 +19909,7 @@ class ChatScreen(BaseAppScreen):
             from ..Console_Modules.connection_probe import retry_console_connection
 
             return await retry_console_connection(self)
-        if target in {"console", "hidden"} and getattr(self, "is_mounted", False):
+        if target in {"console", "hidden", "none"} and getattr(self, "is_mounted", False):
             from ..Console_Modules.model_switcher import open_card_recovery_switcher
 
             if open_card_recovery_switcher(self):  # The card's Choose provider/model.
