@@ -47,4 +47,7 @@ Lane D part 2 (Qodo copy sync, 2026-09-11): synced the same two pages plus `Firs
 
 **User Guide verification record (moved here by TASK-41101, which removed the pages' "Verified against" stamps):**
 - `Docs/User_Guide/mcp.md and console/agent-runs-and-tools.md`: Docs pass (including the 2026-09-11 Qodo docs pass recorded as 32290 Lane D part 2) against code and tests, not a live screen.
+
+**User Guide verification record, moved from First_Run_Setup.md (TASK-34100.15 AC#7), 2026-12-11** (the page's "Verified against" stamps were deleted; the text below is the stamp as it stood on dev 967ed291ad):
+- `Docs/User_Guide/First_Run_Setup.md` (line 1032): Tools step verified against `fix/approval-wave-b-card` @ e7409210cc and `fix/approval-wave-c-hub` @ a999fcf6e6 — 2026-09-10 (task-32290, against code and tests, not a live screen): the step's own copy, the read-class "Asks before running unless you approve a longer scope." descriptions, and the summary's "all off; turn them on under MCP ▸ Servers ▸ Tool gates" destination, which replaces this page's older "there is no Tools category" pointer. Read-class wording updated 2026-09-11 (task-32290 part 2, Qodo follow-up to task-32284/32289): the blurb's old closing sentence is gone, replaced by the "approve a longer scope" wording quoted above, once the wizard's copy moved onto `GateableTool.blurb` alongside the rest of the tool row.
 <!-- SECTION:NOTES:END -->

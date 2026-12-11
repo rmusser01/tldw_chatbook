@@ -194,10 +194,9 @@ STAMP_RE = re.compile(
     re.IGNORECASE,
 )
 ITALIC_STAMP_RE = re.compile(r"^\*(?:re-?)?verified\b", re.IGNORECASE | re.MULTILINE)
-#: Pages whose stamps other tasks remove: TASK-34100.15 AC#7 and
-#: TASK-33910.18 AC#4. Drop a name here when its task lands.
+#: Pages whose stamps other tasks remove: TASK-33910.18 AC#4.
+#: Drop a name here when its task lands.
 STAMP_EXEMPT_PAGES = frozenset({
-    "First_Run_Setup.md",
     "roleplay-chat-dictionaries.md",
     "roleplay-chat-dictionaries/characters-and-personas.md",
     "roleplay-chat-dictionaries/chat-dictionaries.md",

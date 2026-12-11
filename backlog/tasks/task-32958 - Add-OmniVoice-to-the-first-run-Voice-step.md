@@ -42,4 +42,7 @@ Spec: Docs/superpowers/specs/2026-09-25-wizard-omnivoice-voice-option-design.md;
 - Live UAT (scratch profile, 80×24 then 200×60): model_missing → consent → 1.1 GB download → ready; sample transcribed by faster-whisper base as exactly "The meeting has been moved to Thursday afternoon."; config gained `[OmniVoiceSettings] seed` and `[app_tts] default_provider = "omnivoice"`; Lab ▸ Speech opened on OmniVoice (Local) / int8hq / Default, "ready". Not verified: a concurrent Parakeet + OmniVoice install.
 - Test evidence: Tests/Wizards/test_first_run_voice_omnivoice.py (new), Tests/Wizards/test_first_run_voice_step_state.py, Tests/TTS/test_omnivoice_artifact_catalog.py; the 115 failures in test_first_run_setup_wizard.py and 31 setup errors in test_first_run_setup_integration.py (RecoveryRequired) reproduce by name on pristine origin/dev.
 - Diagnostic inventory re-pinned after reading the added statements: three static `logger.opt(exception=True)` messages in the OmniVoice install/state paths, same shape as the Speech step's.
+
+**User Guide verification record, moved from First_Run_Setup.md (TASK-34100.15 AC#7), 2026-12-11** (the page's "Verified against" stamps were deleted; the text below is the stamp as it stood on dev 967ed291ad):
+- `Docs/User_Guide/First_Run_Setup.md` (header blockquote, line 3, as the "Previously:" half of TASK-32959's stamp): feat/wizard-omnivoice-tts, 2026-09-26 (task-32958: OmniVoice as a fourth Voice service).
 <!-- SECTION:NOTES:END -->
