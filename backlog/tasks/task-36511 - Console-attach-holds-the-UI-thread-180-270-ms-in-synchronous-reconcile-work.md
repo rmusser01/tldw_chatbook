@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude'
 created_date: '2026-10-23T22:44:00Z'
-updated_date: '2026-12-10T23:48:59Z'
+updated_date: '2026-12-11T00:11:18Z'
 labels:
   - follow-up
   - performance
@@ -130,4 +130,6 @@ Tool-cost hydration now queues the existing checked full Console refresh after i
 Hosted Linux run 48666583993 reproduced the same tool-cost callback lock wait in compose and mount. The probes ran 262 ms and 305 ms after queuing. The follow-up preserves the paint order inside checked configuration admission and uses whole-sync replay when admission refuses. The materialization tests await the real attach and checked presentation before inspecting the cost output. All 17 compact cases and four tool-cost tests passed locally. The six related cost-chip cases passed with those four tests on replay.
 
 Kept the fully deferred repaint after the immediate checked variant missed one compact deadline (missing_providers) on Linux run 48671555198. The selected production code and Perf Guard inputs match passing combined Linux run 48668621463. The two pricing fixtures now prepare the same off-loop skill-trust dependency used by normal Console sends. The final 26-case compact and pricing selection passed under four local workers. The PR lane already runs the compact gates. The broader UI-thread and 20-round criteria stay open.
+
+When #4070 was marked ready, the selected smoke tier included the entire cost-chip screen file. The original file reproduced 17 failures locally. It replaced the native send fixture’s file-backed ChaChaNotes database with an in-memory one, preventing durable trace capture. Kept the factory database and synchronized the tests with the checked cost render and actual Send action. The tab test checks billed spend separately from the asynchronously refreshed context estimate. All 37 cost-chip cases passed with four workers. Ruff F checks, Bandit on context_spend.py, and git diff --check passed.
 <!-- SECTION:NOTES:END -->
