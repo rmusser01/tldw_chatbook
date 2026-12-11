@@ -1,9 +1,10 @@
 ---
 id: TASK-1214
 title: DestinationHeader.on_mount queries children that may not be mounted
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-07-28 14:45'
+updated_date: '2026-12-11 14:45'
 labels:
   - bug
   - ui
@@ -20,7 +21,28 @@ DestinationHeader.on_mount calls sync_state, which query_one()s #workbench-heade
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Mounting a DestinationHeader never raises NoMatches from on_mount, under repeated runs
-- [ ] #2 The header still shows its title, subtitle and status once mounted
-- [ ] #3 A regression test mounts the header and fails on the unguarded version
+- [x] #1 Mounting a DestinationHeader never raises NoMatches from on_mount, under repeated runs
+- [x] #2 The header still shows its title, subtitle and status once mounted
+- [x] #3 A regression test mounts the header and fails on the unguarded version
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Confirm `DestinationHeader.on_mount` -> `sync_state` -> unguarded `query_one` is still the shape on origin/dev.
+2. Find the ordering that leaves `on_mount` without children on Textual 8.2.8 and force it in a test (no reliance on load).
+3. Make `sync_state` hold the state when the children are absent (compose builds them from `self.state`, `on_mount` syncs again) without changing the task-15452 / TASK-36012 gating.
+4. Put the tests in a new file (open PR #4009 edits `Tests/UI/test_destination_headers.py`).
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Cause, read from Textual 8.2.8: `mount()` registers the header at once; its own message loop later dispatches `Compose` (mounts the children) and then `Mount` (`MessagePump._pre_process`). `Widget.mount` returns an empty `AwaitMount` when the header is `_pruning` or `_closing`, so a header removed (or an app exiting) between the two steps runs `on_mount` with no children, and `query_one` raised `NoMatches` into `App._handle_exception`. A caller's `sync_state` before `Compose` hit the same lookup.
+
+Fix (`tldw_chatbook/UI/Workbench/workbench_widgets.py`): `sync_state` still adopts `self.state` and still updates only the Statics whose copy changed, but looks all of them up first; on `NoMatches` it returns without recording `_synced_state`. `compose()` already builds the Statics from `self.state`, and the `on_mount` sync then applies the copy and the status / density / empty-subtitle classes. The SimpleNamespace doubles in `Tests/UI/test_workbench_widgets.py` keep their call counts.
+
+Test: new `Tests/UI/test_destination_header_mount_order.py` (not `test_destination_headers.py`, which open PR #4009 edits). It forces the orderings: `host.mount(header)` then `header.remove()` before `Compose` (the `on_mount` path), and `host.mount(header)` then `header.sync_state(new)` before `Compose` (title, subtitle, chip text and classes must show the new state once mounted), plus a normal mount and re-sync.
+
+Verified on base `82280a724f` (origin/dev): unfixed, 2 of 3 fail with `NoMatches: No nodes match '#workbench-header-title'`, the first raised from `DestinationHeader.on_mount` -> `sync_state`; fixed, 3 of 3 pass, and 30 of 30 with the file run 10 times at `-n 2`. `Tests/UI/test_workbench_widgets.py` (the sync_state doubles) passes. The full-app header files (`test_destination_headers.py`, `test_destination_header_compact_floor.py`, `test_lab_mode_strip.py`, `test_lab_frame.py`, `test_schedules_workbench.py`, ...) fail on this Windows machine with `RecoveryRequired: raw_source_selection_changed`; three of them were run alone on unchanged origin/dev and failed with the same counts (8, 7, 3), and the two other failing nodes (`test_warm_send_transitions_lay_out_no_same_size_rail_widget`, `test_folded_screens_box_owning_destination_in_nav`) fail on origin/dev too, so Linux CI is the evidence for those files. Ruff gate, markup check and `Tests/Architecture/test_module_size_ratchet.py` pass.
+<!-- SECTION:NOTES:END -->

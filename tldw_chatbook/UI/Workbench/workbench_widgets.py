@@ -10,6 +10,7 @@ from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.content import Content
+from textual.css.query import NoMatches
 from textual.message import Message
 from textual.message_pump import NoActiveAppError
 from textual.widget import Widget
@@ -251,6 +252,12 @@ class DestinationHeader(Vertical):
         `Static.update` has no equality check of its own, so an ungated
         re-push invalidates layout for three Statics per call -- and the
         Console runs this on every printable keystroke.
+
+        Safe before the ``compose()`` children exist (TASK-1214): the state is
+        held, ``compose()`` builds the Statics from it, and ``on_mount`` syncs
+        again. Textual registers the header before its own ``Compose`` runs,
+        and a header pruned (or an app closing) in that gap gets no children
+        at all yet still runs ``on_mount``.
         """
         self.state = state
         synced = self._synced_state
@@ -258,6 +265,7 @@ class DestinationHeader(Vertical):
             return
         # TASK-36012: and per Static -- a Console send changes the status and
         # subtitle, never the title, so the title keeps its layout.
+        updates: list[tuple[str, str]] = []
         for widget_id, read in (
             ("#workbench-header-title", lambda s: s.title),
             ("#workbench-header-subtitle", lambda s: s.subtitle),
@@ -268,7 +276,15 @@ class DestinationHeader(Vertical):
         ):
             copy = read(state)
             if synced is _UNSYNCED or copy != read(synced):
-                self.query_one(widget_id, Static).update(copy)
+                updates.append((widget_id, copy))
+        try:
+            targets = [(self.query_one(i, Static), copy) for i, copy in updates]
+        except NoMatches:
+            # Not composed (yet, or ever): leave _synced_state as it is so
+            # the on_mount sync applies the copy and the classes.
+            return
+        for widget, copy in targets:
+            widget.update(copy)
         self.set_class(not state.subtitle, "has-empty-subtitle")
         _sync_status_classes(self, state.status)
         _sync_density_classes(self, state.density)
