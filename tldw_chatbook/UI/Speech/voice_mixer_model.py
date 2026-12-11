@@ -96,12 +96,17 @@ def make_base(draft: MixerDraft, index: int) -> MixerDraft:
 
 
 def _step(value: float, steps: int, step: float, low: float, high: float) -> float:
-    """Snap ``value`` to the ``step`` grid, move ``steps`` along it, clamp.
+    """Move ``steps`` grid points the way pressed, clamped to ``[low, high]``.
 
-    Loaded values can sit off the grid (``a(3)+b(1)`` gives 0.333...); snapping
-    first keeps every stepped value on it.
+    Loaded values can sit off the grid (``a(3)+b(1)`` gives 0.333...) or
+    outside the range (a stored speed of 2.0); the first step goes to the
+    nearest grid point that way. A press never moves against its direction:
+    with no grid point that way inside the range, the value stays.
     """
-    return round(min(max((round(value / step) + steps) * step, low), high), 2)
+    grid = value / step
+    n = (math.floor(grid + 1e-9) if steps > 0 else math.ceil(grid - 1e-9)) + steps
+    moved = round(min(max(n * step, low), high), 2)
+    return moved if (moved - value) * steps > 0 else value
 
 
 def step_weight(draft: MixerDraft, index: int, steps: int) -> MixerDraft:
