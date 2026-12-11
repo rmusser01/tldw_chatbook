@@ -1239,8 +1239,10 @@ async def _settle_meetings_prepare(screen, pilot) -> None:
     retirement ("Native app workers remain uncertain"). On a macOS dev venv
     the first prepare in a process runs about 4-5 s: faster-whisper's cold
     import (ctranslate2, torch, transformers) and the Swift tap helper in the
-    test's fresh data dir. CI's Linux base install has neither, so there the
-    wait ends at once. The real owner and its prepare still run.
+    test's fresh data dir. CI's light tier runs Linux and installs neither
+    (only the base package, plus `.[embeddings_rag]` and CPU torch for RAG
+    targets), so there the wait ends at once. The real owner and its prepare
+    still run.
     """
     await _wait_until(
         pilot,

@@ -18888,7 +18888,7 @@ class SettingsScreen(BaseAppScreen):
 
         TASK-46101: 409fdb98b4 made the label dynamic and dropped the
         button's outcome tooltip, which every destination action carries
-        (TASK-532). The reason row is runtime text, so it is escaped
+        (#205, 534cf2268f). The reason row is runtime text, so it is escaped
         (TASK-1513).
 
         Args:
@@ -24030,7 +24030,7 @@ class SettingsScreen(BaseAppScreen):
                 id="settings-title",
                 classes="ds-destination-header",
             )
-            # TASK-46101: both shell buttons explain their outcome (TASK-532).
+            # TASK-46101: both shell buttons explain their outcome (#205).
             yield Button(
                 "Plugins — installation and marketplaces",
                 id="settings-open-plugins",
