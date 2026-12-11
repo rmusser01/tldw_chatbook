@@ -1270,3 +1270,29 @@ async def capture_received_library_policy(controller, coordinator, session_id):
             controller, session_id, require_current=current_library
         )
     return await coordinator.capture_for_execution(session_id, **kwargs)
+
+
+def release_unbound_reasoning_prefill(self, record, *, accepted, recover_before_acceptance):
+    """Release the undispatched seed when no preparation owns the recovered draft."""
+    if (
+        not accepted
+        and recover_before_acceptance
+        and (record.request is None or record.request.reasoning_prefill is None)
+        and self._chat_store is not None
+        and any(
+            session.id == record.session_id
+            for session in self._chat_store.sessions()
+        )
+    ):
+        preparation = self._chat_store.preparation_for_session(
+            record.session_id
+        )
+        if preparation is None:
+            self._chat_store.reasoning_prefill_state(
+                record.session_id
+            ).settle(
+                record.turn_id,
+                attempt_id=None,
+                outcome="released",
+                dispatched=False,
+            )

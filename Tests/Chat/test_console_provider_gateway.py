@@ -2547,7 +2547,7 @@ async def test_real_resolution_pins_provider_continuation_protocol_before_prepar
     )
     assert resolution.thinking_stream_disposition == expected_disposition
     assert resolution.thinking_round_trip_version == (
-        2 if expected_disposition != "ignored" else None
+        1 if expected_disposition != "ignored" else None
     )
     assert resolution.may_emit_thinking is (expected_disposition != "ignored")
     prepared = gateway.prepare_chat_request(
@@ -3212,7 +3212,7 @@ async def test_same_llamacpp_endpoint_resolves_model_specific_thinking_replay():
 
     assert reasoner.base_url == plain.base_url == endpoint
     assert reasoner.thinking_stream_disposition == "displayable"
-    assert reasoner.thinking_round_trip_version == 2
+    assert reasoner.thinking_round_trip_version == 1
     assert (
         str(reasoner_request.messages_payload).count("SAME-ENDPOINT-THINKING-CANARY")
         == 1
@@ -3223,7 +3223,7 @@ async def test_same_llamacpp_endpoint_resolves_model_specific_thinking_replay():
     assert disabled_reasoner.thinking_stream_disposition == "ignored"
     assert disabled_reasoner.thinking_round_trip_version is None
     assert configured_custom_reasoner.thinking_stream_disposition == "displayable"
-    assert configured_custom_reasoner.thinking_round_trip_version == 2
+    assert configured_custom_reasoner.thinking_round_trip_version == 1
     await gateway.aclose()
 
 

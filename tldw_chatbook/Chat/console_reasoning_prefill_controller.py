@@ -1,0 +1,654 @@
+"""Console native reasoning prefill admission, retry and stream ownership."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, Literal
+from uuid import uuid4
+
+from tldw_chatbook.Agents.agent_models import WorkOrigin
+
+from .console_action_capture import saved_rows
+from .console_chat_models import ConsoleRunState
+from .console_chat_store import (
+    ConsoleThinkingCompatibilityError,
+    require_thinking_persistence_support,
+)
+from .console_trace_provenance import ConsoleRequestRoute
+from .console_turn_context import ConsoleTurnExecutionContext
+from .console_turn_preparation import ConsoleTurnPreparationState
+
+if TYPE_CHECKING:
+    from .console_chat_controller import (
+        ConsoleChatController,
+        ConsoleCitationRepairSession,
+        ConsoleSubmitResult,
+    )
+    from .console_chat_start import AgentChatStartAuthorization
+    from .console_fleet_wake import AgentWakeAuthorization
+    from .console_prepared_request import PreparedConsoleRequest
+    from .console_provider_gateway import ConsoleProviderStreamSignals
+    from .console_trace_provenance import ConsoleTraceCaptureMode
+    from .console_turn_context import (
+        ConsoleTurnConfigurationSnapshot,
+        ConsoleTurnCustodyRequest,
+    )
+    from .reasoning_prefill import PrefillTarget
+
+
+def reasoning_prefill_target(
+    self: ConsoleChatController,
+    configuration: ConsoleTurnConfigurationSnapshot,
+    *,
+    resolution: Any | None = None,
+) -> PrefillTarget:
+    from tldw_chatbook.LLM_Calls.reasoning_prefill import (
+        prefill_target_from_endpoint,
+    )
+
+    project = getattr(self.provider_gateway, "reasoning_prefill_target", None)
+    if callable(project):
+        return project(configuration, resolution=resolution)
+    selection = configuration.provider_selection
+    return prefill_target_from_endpoint(
+        configuration,
+        provider=getattr(resolution, "provider", selection.provider),
+        endpoint=getattr(resolution, "base_url", selection.base_url),
+        model=getattr(resolution, "model", configuration.effective_model),
+        api_mode=getattr(resolution, "api_mode", None) or "chat_completions",
+    )
+
+
+async def prepare_reasoning_prefill_admission(
+    self: ConsoleChatController,
+    session_id: str,
+    configuration: ConsoleTurnConfigurationSnapshot,
+    *,
+    use_next: bool = True,
+) -> None:
+    """Refresh local readiness before synchronous native custody begins."""
+    from .reasoning_prefill import PrefillUnsupportedError
+    from .reasoning_prefill_persistence import PrefillUnavailableError
+
+    origin = self.store.active_session_id
+    origin_epoch = self.store.active_session_epoch()
+    try:
+        await self.store.refresh_reasoning_prefill_for_admission(
+            session_id, creator=self, reads=self._preparation_reads
+        )
+    except PrefillUnavailableError as exc:
+        raise PrefillUnsupportedError(str(exc)) from None
+    state = self.store.reasoning_prefill_state(session_id)
+    inspection = state.inspect()
+    if not (
+        (use_next and inspection["next_enabled"] and not inspection["next_leased"])
+        or inspection["pinned_enabled"]
+    ):
+        return
+    target = self._reasoning_prefill_target(configuration)
+    if target.provider != "llama_cpp":
+        return
+    from tldw_chatbook import config
+
+    session = next(item for item in self.store.sessions() if item.id == session_id)
+    settings_revision = session.generation_settings_revision
+    selection = self._provider_selection_for_session(session_id)
+    config_generation = config.get_runtime_config_generation()
+    values = (state.next_value, state.pinned_value)
+    status = replace(self.store.reasoning_prefill_pin_status(session_id))
+    resolution = await self._resolve_for_send_bounded(configuration.provider_selection)
+    if not resolution.ready:
+        raise PrefillUnsupportedError("Native reasoning prefill provider is not ready.")
+    refresh_identity = getattr(
+        self.provider_gateway, "refresh_native_continuation_identity", None
+    )
+    if callable(refresh_identity):
+        await refresh_identity(resolution)
+        try:
+            await self.store.refresh_reasoning_prefill_for_admission(
+                session_id, creator=self, reads=self._preparation_reads
+            )
+        except PrefillUnavailableError as exc:
+            raise PrefillUnsupportedError(str(exc)) from None
+    # Consumption may clear a value without advancing its editor revision.
+    if (
+        self.store.active_session_id != origin
+        or self.store.reasoning_prefill_state(session_id) is not state
+        or state.inspect() != inspection
+        or (state.next_value, state.pinned_value) != values
+        or self.store.reasoning_prefill_pin_status(session_id) != status
+        or self.store.active_session_epoch() != origin_epoch
+        or not any(item is session for item in self.store.sessions())
+        or session.generation_settings_revision != settings_revision
+        or self._provider_selection_for_session(session_id) != selection
+        or config.get_runtime_config_generation() != config_generation
+    ):
+        raise PrefillUnsupportedError(
+            "Reasoning prefill changed while checking readiness. Send again."
+        )
+    current = self._reasoning_prefill_target(configuration, resolution=resolution)
+    # Metadata refresh may add identity; endpoint/model/config may not move.
+    if replace(
+        current, server_version=None, template_sha256=None, served_model_sha256=None
+    ) != replace(
+        target, server_version=None, template_sha256=None, served_model_sha256=None
+    ):
+        raise PrefillUnsupportedError("Native reasoning prefill destination changed.")
+
+
+def capture_reasoning_prefill_request(
+    self: ConsoleChatController,
+    request: ConsoleTurnCustodyRequest,
+    *,
+    use_next: bool = True,
+) -> ConsoleTurnCustodyRequest:
+    """Synchronously freeze qualified native input before accepting custody."""
+    from .reasoning_prefill import PrefillUnsupportedError, require_native_prefill
+    from .reasoning_prefill_state import PrefillReservationLimitError
+    from tldw_chatbook.LLM_Calls.reasoning_prefill import resolve_native_prefill
+
+    if request.reasoning_prefill is not None:
+        return request
+    state = self.store.reasoning_prefill_state(request.session_id)
+    status = self.store.reasoning_prefill_pin_status(request.session_id)
+    inspection = state.inspect()
+    active = bool(
+        (use_next and inspection["next_enabled"] and not inspection["next_leased"])
+        or inspection["pinned_enabled"]
+    )
+    if status.metadata_status in {"invalid", "unknown", "unavailable"} or (
+        active
+        and (
+            status.metadata_status == "unsupported"
+            or status.save_status in {"pending", "failed"}
+        )
+    ):
+        raise PrefillUnsupportedError(
+            "Reasoning prefill settings require recovery before sending."
+        )
+    if not active:
+        return request
+    try:
+        snapshot = state.reserve(request.turn_id, use_next=use_next)
+    except PrefillReservationLimitError as exc:
+        raise PrefillUnsupportedError(str(exc)) from None
+    try:
+        if snapshot is None:
+            state.settle(
+                request.turn_id,
+                attempt_id=None,
+                outcome="released",
+                dispatched=False,
+            )
+            return request
+        target = self._reasoning_prefill_target(request.configuration)
+        if request.one_shot_prefill:
+            target = replace(target, response_prefill=True)
+        capability = getattr(
+            self.provider_gateway,
+            "resolve_reasoning_prefill",
+            resolve_native_prefill,
+        )(target)
+        require_native_prefill(target, capability)
+        try:
+            require_thinking_persistence_support(
+                self.store.persistence,
+                persistent=(
+                    self.store.persistence is not None
+                    and not self.store.session_is_ephemeral(request.session_id)
+                ),
+                may_emit_thinking=True,
+                required_version=2,
+            )
+        except ConsoleThinkingCompatibilityError:
+            raise PrefillUnsupportedError(
+                "This persistent backend cannot preserve native thinking version 2."
+            ) from None
+        return replace(
+            request, reasoning_prefill=snapshot, reasoning_prefill_target=target
+        )
+    except BaseException:
+        state.settle(
+            request.turn_id, attempt_id=None, outcome="released", dispatched=False
+        )
+        raise
+
+
+async def refresh_native_continuation_identity(
+    self: ConsoleChatController,
+    session_id: str,
+    resolution: Any,
+    *,
+    has_prefill: bool = False,
+) -> None:
+    """Refresh only sends with a native seed or saved native continuation."""
+    from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
+        normalize_provider_key_for_contract,
+    )
+
+    refresh = getattr(
+        self.provider_gateway, "refresh_native_continuation_identity", None
+    )
+    provider = getattr(resolution, "execution_key", None) or getattr(
+        resolution, "provider", ""
+    )
+    if (
+        not getattr(resolution, "ready", False)
+        or not callable(refresh)
+        or normalize_provider_key_for_contract(provider) != "llama_cpp"
+    ):
+        return
+    if has_prefill or any(
+        item.checkpoint.native_target is not None
+        for item in self._provider_continuation_sidecar_for_session(session_id)
+    ):
+        await refresh(resolution)
+
+
+def revalidate_reasoning_prefill(
+    self: ConsoleChatController,
+    configuration: ConsoleTurnConfigurationSnapshot,
+    target: PrefillTarget,
+    resolution: Any,
+) -> None:
+    from .reasoning_prefill import PrefillUnsupportedError, require_native_prefill
+    from tldw_chatbook.LLM_Calls.reasoning_prefill import resolve_native_prefill
+
+    current = self._reasoning_prefill_target(configuration, resolution=resolution)
+    # One-shot response prefill is custody, outside configuration settings.
+    current = replace(current, response_prefill=target.response_prefill)
+    if current != target:
+        raise PrefillUnsupportedError(
+            "Reasoning prefill destination changed. Start a new generation or discard this turn."
+        )
+    require_native_prefill(
+        target,
+        getattr(
+            self.provider_gateway,
+            "resolve_reasoning_prefill",
+            resolve_native_prefill,
+        )(current),
+    )
+
+
+def settle_reasoning_prefill_attempt(
+    self: ConsoleChatController,
+    context: ConsoleTurnExecutionContext,
+    *,
+    terminal_status: Literal["complete", "stopped", "failed", "unknown", "released"],
+    provider_started: bool,
+) -> bool:
+    """Settle only the captured submission and attempt after its entire run."""
+    native = context.reasoning_prefill
+    if native is None or not any(
+        session.id == context.session_id for session in self.store.sessions()
+    ):
+        return False
+    return self.store.reasoning_prefill_state(context.session_id).settle(
+        native.submission_id,
+        attempt_id=context.library_authority.attempt_id,
+        outcome=terminal_status,
+        dispatched=provider_started,
+    )
+
+
+def release_reasoning_prefill(
+    self: ConsoleChatController, session_id: str, submission_id: str
+) -> bool:
+    """Abandon only an undispatched or explicitly failed native owner."""
+    state = self.store.reasoning_prefill_state(session_id)
+    retained = next(
+        (
+            context
+            for context in self._reasoning_prefill_retry_contexts.values()
+            if context.session_id == session_id
+            and context.reasoning_prefill is not None
+            and context.reasoning_prefill.submission_id == submission_id
+        ),
+        None,
+    )
+    return state.settle(
+        submission_id,
+        attempt_id=retained.library_authority.attempt_id if retained else None,
+        outcome="released",
+        dispatched=False,
+    )
+
+
+def retire_deleted_prefill_owners(
+    self: ConsoleChatController, session_id: str, message_ids: tuple[str, ...]
+) -> None:
+    for message_id in message_ids:
+        context = self._reasoning_prefill_retry_contexts.pop(message_id, None)
+        if context is None or context.reasoning_prefill is None:
+            continue
+        self._settle_reasoning_prefill_attempt(
+            context, terminal_status="released", provider_started=False
+        )
+
+
+async def retry_message_body(
+    self: ConsoleChatController,
+    message_id,
+    resolution,
+    turn_context,
+    hook_rows,
+    *,
+    resend_cleanup: Callable[[], str | None] | None = None,
+):
+    from .console_chat_controller import ConsoleSubmitResult
+    from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
+
+    session_id = turn_context.session_id
+    self._set_run_state(
+        ConsoleRunState.retrying("Retrying failed response."), session_id=session_id
+    )
+    retained = self._reasoning_prefill_retry_contexts.get(message_id)
+    if retained is not None and retained.reasoning_prefill is not None:
+        resolution = await self._resolve_for_send_bounded(retained.provider_selection)
+        turn_context = replace(
+            retained,
+            library_authority=replace(
+                retained.library_authority, attempt_id=str(uuid4())
+            ),
+        )
+        if getattr(resolution, "ready", False):
+            try:
+                await self._refresh_native_continuation_identity(
+                    session_id, resolution, has_prefill=True
+                )
+                self._revalidate_reasoning_prefill(
+                    turn_context.configuration,
+                    turn_context.reasoning_prefill_target,
+                    resolution,
+                )
+            except (PrefillUnsupportedError, PrefillValidationError) as exc:
+                self._set_run_state(
+                    ConsoleRunState.blocked(str(exc)), session_id=session_id
+                )
+                return ConsoleSubmitResult(
+                    False, False, str(exc), session_id=session_id
+                )
+    if not getattr(resolution, "ready", False):
+        visible_copy = self._blocked_visible_copy(
+            getattr(resolution, "visible_copy", "")
+        )
+        return self._block(session_id, visible_copy)
+    assert turn_context is not None
+    thinking_block = self._thinking_persistence_preflight(
+        session_id=session_id,
+        resolution=resolution,
+        reasoning_prefill=turn_context.reasoning_prefill,
+    )
+    if thinking_block is not None:
+        return thinking_block
+    from .console_retry_capture import freeze_retry_capture, stream_retry
+
+    prefill = (
+        retained.reasoning_prefill_response_prefix
+        if retained is not None and retained.reasoning_prefill is not None
+        else self._pinned_prefill_for_session(session_id)
+    )
+    capture, refusal = freeze_retry_capture(
+        self, session_id, message_id, prefill=prefill, hook_rows=hook_rows
+    )
+    if refusal:
+        return self._block(session_id, refusal)  # TASK-42555
+
+    provider_messages = self._provider_messages_for_session(
+        session_id,
+        before_message_id=message_id,
+        annotate_ids=True,
+        turn_context=turn_context,
+    )
+    mixin_anchor_id = self._ensure_user_continuation_instruction(
+        provider_messages, attempt_id=turn_context.library_authority.attempt_id
+    )
+    trace_source = saved_rows(provider_messages)
+    (
+        provider_messages,
+        refuse,
+        skill_notes,
+        skill_bindings,
+        skill_bundle_block,
+    ) = await self._apply_skill_substitution(provider_messages, turn_context)
+    if refuse is not None:
+        return self._block(session_id, refuse)
+    provider_messages = await self._apply_chat_dictionaries(
+        provider_messages, session_id, turn_context
+    )
+    provider_messages = await self._apply_world_info(
+        provider_messages, session_id, turn_context
+    )
+    provider_messages = [*provider_messages, *hook_rows]
+    from tldw_chatbook.Chat.console_compaction_gate import refuse_turn_action
+
+    if refusal := await refuse_turn_action(
+        self,
+        session_id,
+        resolution,
+        provider_messages,
+        "resent" if resend_cleanup is not None else "retried",
+        turn_context=turn_context,
+        mixin_anchor_id=mixin_anchor_id,
+        capture_mode=capture[0],
+        prefill=prefill,
+        turn_skill_bindings=skill_bindings,
+        existing_reply_id=message_id,
+    ):
+        return refusal  # TASK-33621.4: no new attempt to fail
+    if resend_cleanup is not None and (refusal := resend_cleanup()):
+        return self._block(session_id, refusal)
+    return await stream_retry(
+        self,
+        capture=capture,
+        trace_source_messages=trace_source,
+        notes=skill_notes,  # shown once it is sent, never an abort
+        route=ConsoleRequestRoute.RETRY,
+        mixin_anchor_id=mixin_anchor_id,
+        resolution=resolution,
+        provider_messages=provider_messages,
+        assistant_message_id=message_id,
+        prepare_retry=True,
+        prefill=prefill,
+        prefill_from_one_shot=(
+            retained.reasoning_prefill_response_from_one_shot
+            if retained is not None and retained.reasoning_prefill is not None
+            else False
+        ),
+        one_shot_prefill_revision=(
+            retained.reasoning_prefill_response_revision
+            if retained is not None and retained.reasoning_prefill is not None
+            else None
+        ),
+        skill_bindings=skill_bindings,
+        skill_bundle_block=skill_bundle_block,
+        turn_context=turn_context,
+    )
+
+
+async def stream_assistant_response(
+    self: ConsoleChatController,
+    *,
+    resolution: Any,
+    provider_messages: list[dict[str, str]],
+    assistant_message_id: str,
+    route: ConsoleRequestRoute = ConsoleRequestRoute.FRESH,
+    prepare_retry: bool = False,
+    variant_mode: bool = False,
+    prefill: str | None = None,
+    prefill_from_one_shot: bool = False,
+    one_shot_prefill_revision: int | None = None,
+    skill_bindings: tuple[str, ...] = (),
+    skill_bundle_block: str = "",
+    citation_repair_session: ConsoleCitationRepairSession | None = None,
+    turn_context: ConsoleTurnExecutionContext | None = None,
+    preparation_id: str | None = None,
+    stream_signals: ConsoleProviderStreamSignals | None = None,
+    generation_token: int | None = None,
+    before_provider_dispatch: Callable[[], Awaitable[None]] | None = None,
+    capture_mode_override: ConsoleTraceCaptureMode | None = None,
+    trace_request: PreparedConsoleRequest | None = None,
+    propagate_trace_call_persistence_errors: bool = False,
+    trusted_profile_user_message_id: str | None = None,
+    mixin_anchor_id: str | None = None,
+    mixin_attempt_id: str | None = None,
+    mixin_retry_of_attempt_id: str | None = None,
+    mixin_replaces_attempt_id: str | None = None,
+    mixin_observation_revision: int | None = None,
+    work_origin: WorkOrigin = WorkOrigin.MANUAL,
+    work_chain_id: str | None = None,
+    compaction_ask_bypassed: bool = False,
+    wake_authorization: AgentWakeAuthorization | None = None,
+    chat_start_authorization: AgentChatStartAuthorization | None = None,
+) -> ConsoleSubmitResult:
+    from .console_chat_controller import ConsoleSubmitResult
+    from tldw_chatbook.Agents.automatic_work_runtime import manual_work_scope
+
+    from .console_pre_provider_stop import AcceptedStopAuthority
+
+    destination_authority = (
+        AcceptedStopAuthority(self, turn_context.session_id)
+        if isinstance(turn_context, ConsoleTurnExecutionContext)
+        else None
+    )
+    scope = (
+        nullcontext() if work_origin is WorkOrigin.AUTOMATIC else manual_work_scope()
+    )
+    if work_origin is WorkOrigin.AUTOMATIC and turn_context is not None:
+        turn_context = replace(
+            turn_context, reasoning_prefill=None, reasoning_prefill_target=None
+        )
+    native = turn_context.reasoning_prefill if turn_context is not None else None
+    native_state = (
+        self.store.reasoning_prefill_state(turn_context.session_id)
+        if native is not None
+        else None
+    )
+    native_attempt = (
+        turn_context.library_authority.attempt_id if native is not None else None
+    )
+    native_dispatch = threading.Event()
+    native_outcome = "failed"
+    native_before = before_provider_dispatch
+    if native is not None:
+        self._revalidate_reasoning_prefill(
+            turn_context.configuration,
+            turn_context.reasoning_prefill_target,
+            resolution,
+        )
+        if not native_state.begin_attempt(native.submission_id, native_attempt):
+            return ConsoleSubmitResult(
+                False, False, "Reasoning prefill requires explicit recovery."
+            )
+
+        async def enter_native_dispatch():
+            if native_before is not None:
+                await native_before()
+            elif preparation_id is not None and not self._transition_preparation(
+                preparation_id,
+                ConsoleTurnPreparationState.ACCEPTED,
+                ConsoleTurnPreparationState.DISPATCH_STARTED,
+            ):
+                raise RuntimeError("Prepared turn changed before provider dispatch.")
+
+        if native_before is None:
+            before_provider_dispatch = enter_native_dispatch
+    if native is not None:
+        turn_context = replace(
+            turn_context,
+            reasoning_prefill_response_prefix=prefill,
+            reasoning_prefill_response_from_one_shot=prefill_from_one_shot,
+            reasoning_prefill_response_revision=one_shot_prefill_revision,
+        )
+    if native is not None:
+        self._reasoning_prefill_retry_contexts[assistant_message_id] = turn_context
+    try:
+        with scope:
+            result = await self._stream_assistant_response_inner(
+                resolution=resolution,
+                work_origin=work_origin,
+                work_chain_id=work_chain_id,
+                wake_authorization=wake_authorization,
+                chat_start_authorization=chat_start_authorization,
+                provider_messages=provider_messages,
+                assistant_message_id=assistant_message_id,
+                route=route,
+                prepare_retry=prepare_retry,
+                variant_mode=variant_mode,
+                prefill=prefill,
+                prefill_from_one_shot=prefill_from_one_shot,
+                one_shot_prefill_revision=one_shot_prefill_revision,
+                skill_bindings=skill_bindings,
+                skill_bundle_block=skill_bundle_block,
+                citation_repair_session=citation_repair_session,
+                turn_context=turn_context,
+                preparation_id=preparation_id,
+                stream_signals=stream_signals,
+                generation_token=generation_token,
+                before_provider_dispatch=before_provider_dispatch,
+                native_provider_dispatched=native_dispatch.set
+                if native is not None
+                else None,
+                capture_mode_override=capture_mode_override,
+                trace_request=trace_request,
+                propagate_trace_call_persistence_errors=(
+                    propagate_trace_call_persistence_errors
+                ),
+                trusted_profile_user_message_id=trusted_profile_user_message_id,
+                mixin_anchor_id=mixin_anchor_id,
+                mixin_attempt_id=mixin_attempt_id,
+                mixin_retry_of_attempt_id=mixin_retry_of_attempt_id,
+                mixin_replaces_attempt_id=mixin_replaces_attempt_id,
+                mixin_observation_revision=mixin_observation_revision,
+                compaction_ask_bypassed=compaction_ask_bypassed,
+            )
+            try:
+                message_status = self.store.get_message(assistant_message_id).status
+            except KeyError:
+                message_status = "stopped"
+            native_outcome = {
+                "complete": "complete",
+                "stopped": "stopped",
+                "failed": "failed",
+            }.get(message_status, "failed")
+            return result
+    except asyncio.CancelledError:
+        native_outcome = "stopped"
+        raise
+    finally:
+        if native is not None:
+            recovery = self.store.dispatch_recovery_for_session(turn_context.session_id)
+            if (
+                recovery is not None
+                and recovery.assistant_message_id == assistant_message_id
+                and native_dispatch.is_set()
+            ):
+                native_outcome = "unknown"
+            self._settle_reasoning_prefill_attempt(
+                turn_context,
+                terminal_status=native_outcome,
+                provider_started=native_dispatch.is_set(),
+            )
+        if (
+            native_outcome not in {"failed", "unknown"}
+            and self._reasoning_prefill_retry_contexts.get(assistant_message_id)
+            is turn_context
+        ):
+            self._reasoning_prefill_retry_contexts.pop(assistant_message_id, None)
+
+        if destination_authority is not None and destination_authority.is_current(self):
+            try:
+                destination_authority.store.settle_session_library_destination(
+                    turn_context.session_id,
+                    expected_attempt_id=turn_context.library_authority.attempt_id,
+                    expected_message_id=assistant_message_id,
+                )
+            except KeyError:
+                pass
+        if citation_repair_session is not None:
+            citation_repair_session.clear_governed_state()

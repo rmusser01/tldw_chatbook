@@ -79,7 +79,7 @@ def _complete_group(owner="owner", *, provider="llama_cpp", answer="answer"):
     checkpoint = replace(
         checkpoint,
         provider=provider,
-        schema_version=2 if provider == "llama_cpp" else 1,
+        schema_version=checkpoint.schema_version if provider == "llama_cpp" else 1,
         native_target=checkpoint.native_target if provider == "llama_cpp" else None,
         state="complete",
         rounds=rounds,

@@ -31,8 +31,6 @@ import httpx
 from loguru import logger
 from rich.markup import escape as escape_markup  # noqa: F401 -- live recovery-copy dependency
 
-from tldw_chatbook.Metrics.metrics_logger import log_counter
-
 from tldw_chatbook.Provider_Contract import (
     ChatAPIError,
     project_provider_error,
@@ -60,7 +58,6 @@ from tldw_chatbook.Chat.console_project_instructions import (
 )
 from tldw_chatbook.Chat.console_library_destination import resolve_console_destination
 from tldw_chatbook.Chat.console_provider_endpoints import (
-    CONFIG_READING_LOCAL_EXECUTION_KEYS,
     URL_BASED_PROVIDER_KEYS,
     adapter_api_base_url,
     console_own_table_endpoint,
@@ -74,7 +71,6 @@ from tldw_chatbook.Chat.console_provider_endpoints import (
 )
 from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
     endpoint_refusal,
-    normalize_provider_key_for_contract,
     read_schemeless_loopback,
 )
 from tldw_chatbook.Chat.console_prepared_request import (
@@ -128,11 +124,7 @@ from tldw_chatbook.Chat.console_trace_errors import (  # ADR-097 boot ratchet
 from tldw_chatbook.Chat.local_reasoning import (
     ReasoningReplayPolicy,
     effective_replay_policy,
-    reasoning_mode_setting,
-    reasoning_override_key,
-    resolve_reasoning_policy,
     supports_local_reasoning,
-    reasoning_template_kwargs,
 )
 from tldw_chatbook.Chat.console_thinking_history import (
     ProviderThinkingSidecar,
@@ -146,18 +138,13 @@ from tldw_chatbook.Chat.console_history_budget import (
     provider_continuation_owner_groups as provider_continuation_owner_groups,
 )
 from tldw_chatbook.Provider_Contract.provider_continuation import (
-    ContinuationConflictError,
-    continuation_round_messages,
-    project_provider_continuation,
     ContinuationRestoreTarget,
-    NativeContinuationTarget,
     ProviderContinuationCheckpoint,
     validate_continuation_restore as validate_continuation_restore,
 )
 from tldw_chatbook.Chat.console_provider_support import (
     CUSTOM_OPENAI_EXECUTION_KEYS,
     ConsoleProviderIdentity,
-    build_local_thinking_payload_fields,
     resolve_console_provider_identity,
 )
 from tldw_chatbook.Chat.console_session_settings import (
@@ -211,6 +198,7 @@ from tldw_chatbook.Utils.sensitive_llm_logging import (
 from tldw_chatbook.Utils.tls_trust import build_httpx_async_client
 if TYPE_CHECKING:
     from .reasoning_prefill import PrefillCapability, PrefillSnapshot, PrefillTarget
+    from tldw_chatbook.Provider_Contract.provider_continuation import ContinuationOwnerGroup
     from tldw_chatbook.Chat.response_rules.resources import RuleHelperLease
     from tldw_chatbook.Chat.console_context_window import (
         ContextWindowCache,
@@ -674,6 +662,7 @@ class ProviderThinkingDelta:
         object.__setattr__(self, "model", "")
         object.__setattr__(self, "protocol", "")
         object.__setattr__(self, "source_format", "")
+        object.__setattr__(self, "prefill_replay_eligible", False)
         valid = (
             type(prefill_replay_eligible) is bool
             and _is_valid_provider_thinking_text(text)
@@ -683,7 +672,7 @@ class ProviderThinkingDelta:
             and _is_valid_provider_thinking_identity(source_format)
         )
         if not valid:
-            del text, provider, model, protocol, source_format
+            del text, provider, model, protocol, source_format, prefill_replay_eligible
             raise ValueError("Invalid provider thinking event.")
         object.__setattr__(self, "prefill_replay_eligible", prefill_replay_eligible)
         object.__setattr__(self, "text", text)
@@ -2350,138 +2339,6 @@ class ProviderToolCalls:
     metadata: ProviderTurnMetadata | None = field(default=None, repr=False)
 
 
-class _NativePrefillCallOutput:
-    """One completed native call's generated display and protected tool record."""
-
-    def __init__(
-        self, prepared: PreparedProviderRequest, resolution: ConsoleProviderResolution
-    ):
-        from .reasoning_prefill_output import PrefillOutputProjector
-
-        active = [
-            group.checkpoint
-            for group in prepared.continuation_groups
-            if group.checkpoint.state == "active"
-        ]
-        if len(active) > 1:
-            raise ContinuationConflictError("Multiple active continuation owners.")
-        self.current = active[0] if active else None
-        self.enabled = prepared.reasoning_prefill is not None or (
-            self.current is not None
-            and self.current.provider in {"llama_cpp", "deepseek"}
-        )
-        self.projector = None
-        native_target = self.current.native_target if self.current else None
-        if prepared.reasoning_prefill is not None:
-            capability = prepared.reasoning_prefill_capability
-            assert capability is not None
-            self.projector = PrefillOutputProjector(
-                prepared.reasoning_prefill.value.text,
-                capability.echo,
-                echo_prefix_rule=capability.echo_prefix_rule,
-            )
-            if capability.target.provider == "llama_cpp":
-                native_target = NativeContinuationTarget(
-                    **{
-                        key: getattr(capability.target, key)
-                        for key in (
-                            "endpoint_key",
-                            "server_version",
-                            "template_sha256",
-                            "served_model_sha256",
-                        )
-                    }
-                )
-        self.target = ContinuationRestoreTarget(
-            provider=resolution.execution_key or resolution.provider,
-            model=resolution.model or "",
-            protocol=_thinking_protocol(resolution),
-            api_base_url=resolution.base_url,
-            native_target=native_target,
-            selected_provider=resolution.selected_provider or resolution.provider,
-        )
-        self.reasoning = []
-        self.answer = []
-        self.terminal = False
-
-    def feed(self, item: ProviderStreamItem) -> ProviderStreamItem | None:
-        if not self.enabled:
-            return item
-        if isinstance(item, ProviderThinkingDelta):
-            self.reasoning.append(item.text)
-            if self.projector is not None:
-                text = self.projector.feed(item.text)
-                return (
-                    replace(item, text=text, prefill_replay_eligible=False)
-                    if text
-                    else None
-                )
-        elif isinstance(item, str):
-            self.answer.append(item)
-        elif isinstance(item, ProviderToolCalls):
-            self.terminal = True
-            return replace(
-                item, metadata=self._metadata(item.tool_calls, item.metadata)
-            )
-        return item
-
-    def _metadata(
-        self, calls: tuple[dict, ...], prior: ProviderTurnMetadata | None = None
-    ) -> ProviderTurnMetadata:
-        from .reasoning_prefill import PrefillUnsupportedError
-
-        from tldw_chatbook.Chat.provider_continuation import (
-            build_native_tool_continuation,
-        )
-
-        if not calls and not "".join(self.answer).strip():
-            raise PrefillUnsupportedError(
-                "Native reasoning response has no final answer."
-            )
-        if self.projector is not None:
-            self.projector.finish()
-        candidate = build_native_tool_continuation(
-            current=self.current,
-            target=self.target,
-            assistant_content="".join(self.answer),
-            reasoning_text=self.projector.continuation_text
-            if self.projector
-            else "".join(self.reasoning),
-            tool_calls=list(calls),
-        )
-        if prior is not None and prior.provider_continuation is not None:
-            # Hosted adapters also report their terminal usage and canonical
-            # checkpoint. The native projection owns the authored boundary.
-            if (
-                self.target.provider != "deepseek"
-                or prior.provider_continuation.provider != "deepseek"
-                or prior.provider_continuation.protocol != self.target.protocol
-            ):
-                raise ValueError("Native continuation has conflicting ownership.")
-        return ProviderTurnMetadata(
-            finish_reason=prior.finish_reason
-            if prior
-            else ("tool_calls" if calls else "stop"),
-            provider_continuation=candidate,
-            usage=prior.usage if prior else None,
-        )
-
-    def finish(self) -> ProviderToolCalls | None:
-        from .reasoning_prefill import PrefillUnsupportedError
-
-        if not self.enabled:
-            return None
-        if self.projector is not None:
-            self.projector.finish()
-        if not self.terminal and not "".join(self.answer).strip():
-            raise PrefillUnsupportedError(
-                "Native reasoning response has no final answer."
-            )
-        if not self.terminal and self.current is not None:
-            return ProviderToolCalls((), metadata=self._metadata(()))
-        return None
-
-
 ProviderStreamItem = (
     str
     | ProviderToolCalls
@@ -3159,126 +3016,26 @@ def build_llamacpp_chat_payload(
     thinking_budget_tokens: int | None = None,
     reasoning_replay: ReasoningReplayPolicy | None = None,
 ) -> dict[str, Any]:
-    """Build the OpenAI-compatible llama.cpp chat completion payload.
+    """Build the OpenAI-compatible llama.cpp chat completion payload."""
+    from . import console_gateway_payloads
 
-    Args:
-        native_prefill_request: Immutable native owner whose projected last row
-            is verified and retained without the legacy answer-prefill toggle.
-        model: Model identifier to send to llama.cpp.
-        messages: OpenAI-compatible chat messages.
-        stream: Whether llama.cpp should stream chunks.
-        temperature: Optional sampling temperature.
-        top_p: Optional nucleus sampling value.
-        min_p: Optional min-p sampling value.
-        top_k: Optional top-k sampling value.
-        max_tokens: Optional response token limit.
-        seed: Optional deterministic generation seed.
-        presence_penalty: Optional presence penalty value.
-        frequency_penalty: Optional frequency penalty value.
-        reasoning_effort: Optional thinking level forwarded as llama.cpp
-            ``chat_template_kwargs.reasoning_effort`` (``none`` additionally
-            sets ``enable_thinking`` false).
-        thinking_budget_tokens: Optional thinking token budget sent as the
-            top-level ``reasoning_budget_tokens`` field.
-
-    Returns:
-        Request payload for the llama.cpp chat completions endpoint.
-
-    A trailing ``assistant`` message in ``messages`` is a response prefill:
-    the Console's response-prefill send path (a one-shot ``/prefill`` or a
-    pinned prefill applied to submit/retry/regenerate) appends the pending
-    prefill text as the last message so llama.cpp continues generating from
-    it. This is distinct from "continue from here", which never sends a
-    trailing-assistant message -- it instead appends a synthetic user
-    instruction asking the model to continue its prior reply. llama.cpp
-    rejects prefilled requests when the chat template's thinking mode is
-    enabled (``Assistant response prefill is incompatible with
-    enable_thinking``), and forcing the response's opening text is
-    incoherent with a thinking-first template regardless. Prefilled
-    requests therefore disable thinking mode via ``chat_template_kwargs``,
-    which templates that lack the kwarg -- and older servers that drop
-    unknown fields -- simply ignore. When both a prefill and explicit
-    thinking controls are present the precedence is
-    ``prefill > none > effort``: the prefill's ``enable_thinking: False``
-    always wins over the requested effort level, and an effort of ``none``
-    itself disables thinking.
-    """
-    from .reasoning_prefill import PrefillUnsupportedError
-    from tldw_chatbook.LLM_Calls.reasoning_prefill import build_native_prefill_payload
-
-    payload: dict[str, Any] = {
-        "model": model,
-        "messages": [
-            {
-                key: value
-                for key, value in message.items()
-                if key != EPHEMERAL_ORIGIN_KEY
-            }
-            for message in messages
-        ],
-        "stream": stream,
-    }
-    if temperature is not None:
-        payload["temperature"] = temperature
-    if top_p is not None:
-        payload["top_p"] = top_p
-    if min_p is not None:
-        payload["min_p"] = min_p
-    if top_k is not None:
-        payload["top_k"] = top_k
-    if max_tokens is not None:
-        payload["max_tokens"] = max_tokens
-    if seed is not None:
-        payload["seed"] = seed
-    if presence_penalty is not None:
-        payload["presence_penalty"] = presence_penalty
-    if frequency_penalty is not None:
-        payload["frequency_penalty"] = frequency_penalty
-    payload.update(
-        build_local_thinking_payload_fields(
-            "llama_cpp", reasoning_effort, thinking_budget_tokens
-        )
+    return console_gateway_payloads.build_llamacpp_chat_payload(
+        native_prefill_request=native_prefill_request,
+        model=model,
+        messages=messages,
+        stream=stream,
+        temperature=temperature,
+        top_p=top_p,
+        min_p=min_p,
+        top_k=top_k,
+        max_tokens=max_tokens,
+        seed=seed,
+        presence_penalty=presence_penalty,
+        frequency_penalty=frequency_penalty,
+        reasoning_effort=reasoning_effort,
+        thinking_budget_tokens=thinking_budget_tokens,
+        reasoning_replay=reasoning_replay,
     )
-    if (
-        native_prefill_request is None
-        and messages
-        and messages[-1].get("role") == "assistant"
-    ):
-        template_kwargs = dict(payload.get("chat_template_kwargs") or {})
-        template_kwargs["enable_thinking"] = False
-        payload["chat_template_kwargs"] = template_kwargs
-    template_options = reasoning_template_kwargs("llama_cpp", reasoning_replay)
-    if template_options:
-        payload["chat_template_kwargs"] = {
-            **payload.get("chat_template_kwargs", {}),
-            **template_options,
-        }
-    if native_prefill_request is not None:
-        owner = native_prefill_request
-        if payload["messages"] != [thaw_json(row) for row in owner.messages] or (
-            owner.reasoning_prefill is None
-            and not any(
-                group.checkpoint.schema_version == 4
-                for group in owner.continuation_groups
-            )
-        ):
-            raise PrefillUnsupportedError(
-                "Native local prefill owner does not match messages."
-            )
-        if owner.tools:
-            payload["tools"] = thaw_json(owner.tools)
-        if owner.reasoning_prefill is not None:
-            if owner.reasoning_prefill_capability is None:
-                raise PrefillUnsupportedError("Native local capability is unavailable.")
-            payload["messages"] = payload["messages"][:-1]
-            payload = build_native_prefill_payload(
-                payload,
-                target=owner.reasoning_prefill_capability.target,
-                capability=owner.reasoning_prefill_capability,
-                seed=owner.reasoning_prefill,
-                response_prefill=owner.response_prefill,
-            )
-    return payload
 
 
 def _adapter_api_base_url(resolution: ConsoleProviderResolution) -> str | None:
@@ -4057,10 +3814,10 @@ class ConsoleProviderGateway:
     def expand_provider_continuation(
         checkpoint: ProviderContinuationCheckpoint,
     ) -> list[dict[str, Any]]:
-        """Project validated recovery state after the host's explicit Resume gate."""
-        if checkpoint.native_target is not None or checkpoint.provider == "deepseek":
-            return continuation_round_messages(checkpoint.rounds, require_results=False)
-        return project_provider_continuation(checkpoint)
+        """Project validated recovery state after the explicit Resume gate."""
+        from . import console_gateway_reasoning
+
+        return console_gateway_reasoning.expand_provider_continuation(checkpoint)
 
     @staticmethod
     def resolve_reasoning_prefill(target: PrefillTarget) -> PrefillCapability:
@@ -4075,62 +3832,12 @@ class ConsoleProviderGateway:
         *,
         resolution: ConsoleProviderResolution | None = None,
     ) -> PrefillTarget:
-        """Project endpoint facts once; asynchronous readiness revalidates them."""
-        from tldw_chatbook.LLM_Calls.reasoning_prefill import (
-            prefill_target_from_endpoint,
-        )
+        """Project exact qualification facts for the selected destination."""
+        from . import console_gateway_reasoning
 
-        selection = configuration.provider_selection
-        app_config = self._config_provider() or {}
-        entry = entry_for(app_config, selection.provider)
-        provider = (
-            family_execution_key(entry.family)
-            if entry is not None
-            else normalize_provider_key_for_contract(selection.provider.lower())
+        return console_gateway_reasoning.reasoning_prefill_target(
+            self, configuration, resolution=resolution
         )
-        settings = (
-            custom_endpoint_provider_settings(app_config, selection.provider) or {}
-            if entry is not None
-            else console_provider_settings(app_config, provider, strict=True)
-        )
-        endpoint = effective_provider_endpoint(
-            provider,
-            entry.base_url if entry is not None else selection.base_url,
-            settings,
-        )
-        model = (
-            configuration.effective_model
-            or settings.get("model")
-            or settings.get("api_model")
-        )
-        api_mode = settings.get("api_mode") or "chat_completions"
-        if resolution is not None:
-            provider = getattr(resolution, "execution_key", None) or resolution.provider
-            endpoint = resolution.base_url
-            model = resolution.model
-            api_mode = getattr(resolution, "api_mode", None) or api_mode
-        target = prefill_target_from_endpoint(
-            configuration,
-            provider=provider,
-            endpoint=endpoint,
-            model=model,
-            api_mode=api_mode,
-        )
-        if normalize_provider_key_for_contract(provider) == "llama_cpp":
-            local_resolution = resolution or ConsoleProviderResolution(
-                provider=provider,
-                execution_key=provider,
-                base_url=endpoint or "",
-                model=model,
-                ready=True,
-                reasoning_effort=selection.reasoning_effort,
-            )
-            return self._local_prefill_target(
-                local_resolution,
-                tools_enabled=target.tools_enabled,
-                response_prefill=target.response_prefill,
-            )
-        return target
 
     def _local_prefill_target(
         self,
@@ -4139,31 +3846,11 @@ class ConsoleProviderGateway:
         tools_enabled: bool = False,
         response_prefill: bool = False,
     ) -> PrefillTarget:
-        """Project only unexpired server observations, never user/history overrides."""
-        from tldw_chatbook.LLM_Calls.reasoning_prefill import build_prefill_target
+        from . import console_gateway_reasoning
 
-        provider = normalize_provider_key_for_contract(
-            resolution.execution_key or resolution.provider
-        )
-        key = reasoning_override_key(
-            provider, resolution.base_url, resolution.model or ""
-        )
-        cached = self._native_metadata_cache.get(key)
-        facts = cached[1:] if cached and monotonic() < cached[0] else (None, None, None)
-        options = build_local_thinking_payload_fields(
-            provider, resolution.reasoning_effort, resolution.thinking_budget_tokens
-        )
-        return build_prefill_target(
-            provider=provider,
-            api_mode=resolution.api_mode or "chat_completions",
-            request_url=f"{normalize_llamacpp_base_url(resolution.base_url).rstrip('/')}/v1/chat/completions",
-            model=resolution.model or "",
-            server_version=facts[0],
-            template_sha256=facts[1],
-            served_model_sha256=facts[2],
-            thinking_enabled=options.get("chat_template_kwargs", {}).get(
-                "enable_thinking"
-            ),
+        return console_gateway_reasoning.local_prefill_target(
+            self,
+            resolution,
             tools_enabled=tools_enabled,
             response_prefill=response_prefill,
         )
@@ -4171,62 +3858,18 @@ class ConsoleProviderGateway:
     async def refresh_native_continuation_identity(
         self, resolution: ConsoleProviderResolution
     ) -> None:
-        """Renew an expired observation without changing frozen call settings."""
-        from .local_reasoning import reasoning_override_key
+        """Renew expired metadata for the frozen destination."""
+        from . import console_gateway_reasoning
 
-        provider = normalize_provider_key_for_contract(
-            resolution.execution_key or resolution.provider
-        )
-        if provider != "llama_cpp" or self._local_prefill_target(resolution).server_version:
-            return
-        key = reasoning_override_key(provider, resolution.base_url, resolution.model or "")
-        task = self._schedule_reasoning_metadata_refresh(resolution, key)
-        if task.get_loop() is asyncio.get_running_loop():
-            await asyncio.shield(task)
-        elif task.get_loop().is_running():
-            # A provider call can live on a different loop from readiness.
-            # Await the same bounded probe without moving its HTTP client.
-            async def wait_for_observation() -> None:
-                await asyncio.shield(task)
-
-            waiter = wait_for_observation()
-            try:
-                result = asyncio.run_coroutine_threadsafe(waiter, task.get_loop())
-            except RuntimeError:
-                waiter.close()
-                return
-            try:
-                await asyncio.wait_for(asyncio.wrap_future(result), timeout=2)
-            except (TimeoutError, RuntimeError):
-                return
+        await console_gateway_reasoning.refresh_native_continuation_identity(self, resolution)
 
     def continuation_restore_target(
         self, resolution: ConsoleProviderResolution
     ) -> ContinuationRestoreTarget:
-        """Resolve current continuation identity through the normal metadata owner."""
-        provider = resolution.execution_key or resolution.provider
-        native = None
-        if normalize_provider_key_for_contract(provider) == "llama_cpp":
-            current = self._local_prefill_target(resolution)
-            native = NativeContinuationTarget(
-                **{
-                    key: getattr(current, key)
-                    for key in (
-                        "endpoint_key",
-                        "server_version",
-                        "template_sha256",
-                        "served_model_sha256",
-                    )
-                }
-            )
-        return ContinuationRestoreTarget(
-            provider=provider,
-            model=resolution.model or "",
-            protocol=_thinking_protocol(resolution),
-            api_base_url=resolution.base_url,
-            selected_provider=resolution.selected_provider or resolution.provider,
-            native_target=native,
-        )
+        """Resolve the current provider continuation identity."""
+        from . import console_gateway_reasoning
+
+        return console_gateway_reasoning.continuation_restore_target(self, resolution)
 
     def _validate_local_native_owner(
         self,
@@ -4238,58 +3881,25 @@ class ConsoleProviderGateway:
         protocol: str,
         reasoning_effort: str | None,
     ) -> None:
-        """Recheck current metadata at the final local adapter admission boundary."""
-        from .reasoning_prefill import PrefillUnsupportedError
+        from . import console_gateway_reasoning
 
-        if owner is None:
-            return
-        current = self._local_prefill_target(
-            ConsoleProviderResolution(
-                provider=provider,
-                base_url=base_url,
-                model=model,
-                ready=True,
-                api_mode=protocol,
-                reasoning_effort=reasoning_effort,
-            ),
-            tools_enabled=bool(owner.tools),
-            response_prefill=bool(owner.response_prefill),
+        console_gateway_reasoning.validate_local_native_owner(
+            self,
+            owner,
+            provider=provider,
+            base_url=base_url,
+            model=model,
+            protocol=protocol,
+            reasoning_effort=reasoning_effort,
         )
-        if owner.reasoning_prefill is not None and (
-            owner.reasoning_prefill_capability is None
-            or current != owner.reasoning_prefill_capability.target
-        ):
-            raise PrefillUnsupportedError("Native local prefill destination changed.")
-        self._validate_local_continuations(owner.continuation_groups, current, base_url)
 
     @staticmethod
     def _validate_local_continuations(
-        groups, current: PrefillTarget, base_url: str
+        groups: Sequence[ContinuationOwnerGroup], current: PrefillTarget, base_url: str
     ) -> None:
-        for group in groups:
-            if group.checkpoint.native_target is None:
-                continue
-            native_target = NativeContinuationTarget(
-                **{
-                    key: getattr(current, key)
-                    for key in (
-                        "endpoint_key",
-                        "server_version",
-                        "template_sha256",
-                        "served_model_sha256",
-                    )
-                }
-            )
-            validate_continuation_restore(
-                group.checkpoint,
-                ContinuationRestoreTarget(
-                    provider=current.provider,
-                    model=current.model,
-                    protocol=current.api_mode,
-                    api_base_url=base_url,
-                    native_target=native_target,
-                ),
-            )
+        from . import console_gateway_reasoning
+
+        console_gateway_reasoning.validate_local_continuations(groups, current, base_url)
 
     def _native_prefill_target(
         self,
@@ -4298,30 +3908,11 @@ class ConsoleProviderGateway:
         tools_enabled: bool = False,
         response_prefill: bool = False,
     ) -> PrefillTarget:
-        """Resolve exact candidate facts through the existing adapter route."""
-        from .reasoning_prefill import PrefillUnsupportedError
-        from tldw_chatbook.LLM_Calls.reasoning_prefill import deepseek_prefill_target
+        from . import console_gateway_reasoning
 
-        provider = normalize_provider_key_for_contract(
-            resolution.execution_key or resolution.provider
-        )
-        if provider == "llama_cpp":
-            return self._local_prefill_target(
-                resolution,
-                tools_enabled=tools_enabled,
-                response_prefill=response_prefill,
-            )
-        if provider != "deepseek":
-            raise PrefillUnsupportedError(
-                "Native reasoning prefill transport is not qualified."
-            )
-        return deepseek_prefill_target(
-            request_url=resolution.base_url.rstrip("/") + "/chat/completions",
-            model=resolution.model or "",
-            api_mode=resolution.api_mode,
-            effort=resolution.thinking_effort
-            if resolution.thinking_effort is not None
-            else resolution.reasoning_effort,
+        return console_gateway_reasoning.native_prefill_target(
+            self,
+            resolution,
             tools_enabled=tools_enabled,
             response_prefill=response_prefill,
         )
@@ -4761,54 +4352,9 @@ class ConsoleProviderGateway:
     async def _resolve_reasoning_history(
         self, resolution: ConsoleProviderResolution, app_config: Mapping[str, object]
     ) -> ConsoleProviderResolution:
-        """Read bounded optional template metadata; failure never blocks chat."""
-        if not supports_local_reasoning(resolution.provider, resolution.model or ""):
-            return resolution
-        console = app_config.get("console", {})
-        console = console if isinstance(console, Mapping) else {}
-        mode = reasoning_mode_setting(
-            console,
-            provider=resolution.provider,
-            endpoint=resolution.base_url,
-            model=resolution.model or "",
-        )
-        key = reasoning_override_key(
-            resolution.provider, resolution.base_url, resolution.model or ""
-        )
-        cached = self._reasoning_metadata_cache.get(key)
-        now = monotonic()
-        template, native_tools = cached[1:] if cached else (None, False)
-        if resolution.ready and (cached is None or now >= cached[0]):
-            # task-33081: template metadata is best-effort input to the
-            # reasoning policy -- a slow /props or /tokenizer_info must never
-            # block the send. Serve the last known facts (defaults on a cold
-            # cache, exactly what a failed fetch already produced) and
-            # refresh in the background; the next send picks up the facts.
-            self._schedule_reasoning_metadata_refresh(resolution, key)
-        overrides = console.get("reasoning_native_tool_overrides", {})
-        if isinstance(overrides, Mapping) and overrides.get(key) is True:
-            native_tools = True
-        policy = resolve_reasoning_policy(
-            mode, template=template, native_tools=native_tools
-        )
-        self.reasoning_policies[key] = policy
-        while len(self.reasoning_policies) > REASONING_METADATA_CACHE_SIZE:
-            self.reasoning_policies.pop(next(iter(self.reasoning_policies)))
-        return replace(
-            resolution,
-            reasoning_replay=policy,
-            local_structured_thinking="kimi" not in (resolution.model or "").lower(),
-            **(
-                {
-                    "thinking_stream_disposition": "displayable",
-                    "thinking_round_trip_version": THINKING_ENVELOPE_VERSION,
-                }
-                if policy.verified
-                and resolution.reasoning_effort != "none"
-                and "kimi" not in (resolution.model or "").lower()
-                else {}
-            ),
-        )
+        from . import console_gateway_reasoning
+
+        return await console_gateway_reasoning.resolve_reasoning_history(self, resolution, app_config)
 
     def _schedule_reasoning_metadata_refresh(
         self, resolution: ConsoleProviderResolution, key: str
@@ -4832,62 +4378,9 @@ class ConsoleProviderGateway:
     async def _refresh_reasoning_metadata(
         self, resolution: ConsoleProviderResolution, key: str
     ) -> None:
-        from .local_reasoning import _LOCAL_FAMILIES
-        from .local_reasoning_metadata import read_local_reasoning_metadata
+        from . import console_gateway_reasoning
 
-        family = _LOCAL_FAMILIES.get(resolution.provider.lower())
-        # Ollama exposes Go templates; until reviewed, use its server default.
-        route = {
-            "llama_cpp": "/props",
-            "vllm": "/tokenizer_info",
-            "strata": "/props",
-            "polystrata": "/props",
-        }.get(family)
-        if not route:
-            return
-        base = resolution.base_url.rstrip("/").removesuffix("/chat/completions")
-        base = base.removesuffix("/v1")
-        cached = self._reasoning_metadata_cache.get(key)
-        template, native_tools = cached[1:] if cached else (None, False)
-
-        def observe_identity(build, template, model_path):
-            self._native_metadata_cache.pop(key, None)
-            if all(isinstance(value, str) and value.strip() for value in (build, template, model_path)):
-                self._native_metadata_cache[key] = (
-                    monotonic() + REASONING_METADATA_TTL_SECONDS,
-                    build,
-                    hashlib.sha256(template.encode()).hexdigest(),
-                    hashlib.sha256(model_path.encode()).hexdigest(),
-                )
-                while len(self._native_metadata_cache) > REASONING_METADATA_CACHE_SIZE:
-                    self._native_metadata_cache.pop(next(iter(self._native_metadata_cache)))
-
-        try:
-            template, tools_supported = await read_local_reasoning_metadata(
-                self._active_http_client(),
-                base + route,
-                headers=self._authorization_headers(resolution.api_key),
-                model=resolution.model if family in {"strata", "polystrata"} else None,
-                **({"observe_identity": observe_identity} if family == "llama_cpp" else {}),
-            )
-            native_tools = (
-                family in {"llama_cpp", "strata", "polystrata"} and tools_supported
-            )
-            ttl = REASONING_METADATA_TTL_SECONDS
-        except Exception:  # noqa: BLE001 -- background metadata must never raise
-            self._native_metadata_cache.pop(key, None)
-            # Back off missing routes and keep the last successful facts.
-            # Preferences are reapplied per send, never cached with metadata.
-            ttl = REASONING_METADATA_RETRY_SECONDS
-        self._reasoning_metadata_cache[key] = (
-            monotonic() + ttl,
-            template,
-            native_tools,
-        )
-        while len(self._reasoning_metadata_cache) > REASONING_METADATA_CACHE_SIZE:
-            self._reasoning_metadata_cache.pop(
-                next(iter(self._reasoning_metadata_cache))
-            )
+        await console_gateway_reasoning.refresh_reasoning_metadata(self, resolution, key)
 
     async def resolve_for_send(
         self, selection: ConsoleProviderSelection, *,
@@ -6605,53 +6098,9 @@ class ConsoleProviderGateway:
         request: AuxiliaryCompletionRequest,
         resolution: ConsoleProviderResolution,
     ) -> dict[str, Any]:
-        """Build the isolated, tool-free kwargs for one auxiliary adapter."""
+        from . import console_gateway_payloads
 
-        payload = cast(list[dict[str, Any]], _thaw_auxiliary_value(request.messages))
-        system_parts: list[str] = []
-        while payload and payload[0].get("role") == "system":
-            content = cast(str, payload.pop(0).get("content"))
-            if content:
-                system_parts.append(content)
-        kwargs: dict[str, Any] = {
-            "api_endpoint": resolution.execution_key,
-            "api_base_url": _adapter_api_base_url(resolution),
-            "system_message": "\n\n".join(system_parts) or None,
-            "messages_payload": payload,
-            "api_key": resolution.api_key,
-            "model": resolution.model,
-            "streaming": False,
-            "temp": resolution.temperature,
-            "topp": resolution.top_p,
-            "maxp": resolution.top_p,
-            "topk": resolution.top_k,
-            "minp": resolution.min_p,
-            "max_tokens": request.max_output_tokens,
-            "seed": resolution.seed,
-            "presence_penalty": resolution.presence_penalty,
-            "frequency_penalty": resolution.frequency_penalty,
-            "reasoning_effort": resolution.reasoning_effort,
-            "reasoning_summary": resolution.reasoning_summary,
-            "verbosity": resolution.verbosity,
-            "thinking_effort": resolution.thinking_effort,
-            "thinking_budget_tokens": resolution.thinking_budget_tokens,
-            "response_format": (
-                _thaw_auxiliary_value(request.response_format)
-                if request.response_format is not None
-                else None
-            ),
-            "request_timeout": resolution.request_timeout,
-            "request_retries": resolution.request_retries,
-            "request_retry_delay": resolution.request_retry_delay,
-        }
-        if resolution.execution_key in {"qwencloud", "deepseek"}:
-            kwargs["api_mode"] = resolution.api_mode
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-        elif resolution.execution_key in (
-            _CUSTOM_CREDENTIAL_DECISION_PROVIDERS | {"strata", "polystrata"}
-        ):
-            kwargs["api_key_resolved"] = True
-        return {key: value for key, value in kwargs.items() if value is not None}
+        return console_gateway_payloads.auxiliary_chat_api_kwargs(request, resolution)
 
     async def stream_chat(
         self,
@@ -6804,7 +6253,9 @@ class ConsoleProviderGateway:
                 raise PrefillUnsupportedError(
                     "Native prefill does not match the prepared request."
                 )
-            native_output = _NativePrefillCallOutput(prepared, resolution)
+            from .console_gateway_reasoning import NativePrefillCallOutput
+
+            native_output = NativePrefillCallOutput(prepared, resolution)
             local_protected_owner = (
                 prepared
                 if (
@@ -8571,145 +8022,17 @@ class ConsoleProviderGateway:
 
     def _chat_api_kwargs_from_prepared(
         self,
-        resolution: ConsoleProviderResolution,
-        request: PreparedProviderRequest,
+        resolution: ConsoleProviderResolution | PreparedProviderRequest,
+        request: PreparedProviderRequest | None = None,
     ) -> dict[str, Any]:
-        """Build adapter kwargs without re-serializing the prepared payload."""
+        from .console_gateway_payloads import chat_api_kwargs_from_prepared
 
-        from .reasoning_prefill import PrefillUnsupportedError
-
-        kwargs = {
-            "api_endpoint": resolution.execution_key,
-            "system_message": request.system_message,
-            "messages_payload": [thaw_json(item) for item in request.messages_payload],
-            "api_key": resolution.api_key,
-            "model": resolution.model,
-            "streaming": resolution.streaming,
-            "temp": resolution.temperature,
-            "topp": resolution.top_p,
-            "maxp": resolution.top_p,
-            "topk": resolution.top_k,
-            "minp": resolution.min_p,
-            "max_tokens": resolution.max_tokens,
-            "seed": resolution.seed,
-            "presence_penalty": resolution.presence_penalty,
-            "frequency_penalty": resolution.frequency_penalty,
-            "reasoning_effort": resolution.reasoning_effort,
-            "reasoning_summary": resolution.reasoning_summary,
-            "verbosity": resolution.verbosity,
-            "thinking_effort": resolution.thinking_effort,
-            "thinking_budget_tokens": resolution.thinking_budget_tokens,
-            "tools": thaw_json(request.tools) if request.tools else None,
-            "response_format": (
-                thaw_json(request.response_format)
-                if request.response_format is not None
-                else None
-            ),
-            "prompt_caching": resolution.prompt_caching,
-        }
-        if request.semantic.clean_history_message_index is not None:
-            if (
-                resolution.execution_key == "anthropic"
-                and request.cache_boundary is not None
-            ):
-                kwargs["console_cache_boundary"] = request.cache_boundary
-            else:
-                log_counter(
-                    "console_clean_history_cache_unavailable",
-                    labels={"reason": "adapter_capability_or_mapping"},
-                )
-        if request.reasoning_prefill is not None:
-            capability = request.reasoning_prefill_capability
-            current_target = self._native_prefill_target(
-                resolution,
-                tools_enabled=bool(request.tools),
-                response_prefill=bool(request.response_prefill),
-            )
-            if capability is None or capability.target != current_target:
-                raise PrefillUnsupportedError("Native prefill destination changed.")
-            kwargs["native_prefill_request"] = request
-            kwargs["api_base_url"] = resolution.base_url
-            kwargs["api_mode"] = resolution.api_mode or "chat_completions"
-        elif resolution.provider == "deepseek" and request.continuation_groups:
-            target = ContinuationRestoreTarget(
-                provider=resolution.provider,
-                model=resolution.model,
-                protocol=resolution.api_mode or "chat_completions",
-                api_base_url=resolution.base_url,
-                selected_provider=resolution.selected_provider or resolution.provider,
-            )
-            for group in request.continuation_groups:
-                validate_continuation_restore(group.checkpoint, target)
-            kwargs["native_prefill_request"] = request
-            kwargs["api_base_url"] = resolution.base_url
-            kwargs["api_mode"] = resolution.api_mode or "chat_completions"
-        local = supports_local_reasoning(
-            resolution.execution_key or resolution.provider, resolution.model or ""
+        # Ordinary callers can still use the original class-level projection.
+        if isinstance(self, ConsoleProviderResolution):
+            return chat_api_kwargs_from_prepared(self, cast(PreparedProviderRequest, resolution))
+        return chat_api_kwargs_from_prepared(
+            cast(ConsoleProviderResolution, resolution), request, gateway_instance=self
         )
-        template_options = reasoning_template_kwargs(
-            resolution.execution_key or resolution.provider, resolution.reasoning_replay
-        )
-        if template_options:
-            kwargs["chat_template_kwargs"] = template_options
-        if local:
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-            kwargs["api_key_resolved"] = True
-        elif resolution.execution_key in {"qwencloud", "deepseek"}:
-            kwargs["api_mode"] = resolution.api_mode
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-        elif resolution.execution_key in (
-            _ENGINE_EXECUTION_KEYS - CUSTOM_OPENAI_EXECUTION_KEYS
-        ):
-            # Engine-driven presets outside the custom family (ADR-179, Qodo
-            # finding 2): pin the resolved endpoint so the engine's
-            # record/settings defaults never shadow a session-selected or
-            # alias-configured URL. The custom family keeps its own branch
-            # below (it also pins the gateway credential decision).
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-        elif resolution.execution_key in {"moonshot", "zai"}:
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-            kwargs["request_timeout"] = resolution.request_timeout
-            kwargs["request_retries"] = resolution.request_retries
-            kwargs["request_retry_delay"] = resolution.request_retry_delay
-            if request.continuation_groups:
-                kwargs["provider_continuations"] = [
-                    group.checkpoint for group in request.continuation_groups
-                ]
-        elif resolution.execution_key in {
-            "anthropic",
-            "mistral",
-            "mistralai",
-            "vllm",
-            "local_vllm",
-        } | CUSTOM_OPENAI_EXECUTION_KEYS | CONFIG_READING_LOCAL_EXECUTION_KEYS:
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-            if resolution.execution_key in _CUSTOM_CREDENTIAL_DECISION_PROVIDERS:
-                kwargs["api_key_resolved"] = True
-        elif (
-            resolution.execution_key == "openai" and request.response_format is not None
-        ):
-            # Evaluator-only structured-output requests pin the endpoint that
-            # was resolved and capability-checked. Ordinary Console sends have
-            # no response_format and retain their existing adapter behavior.
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-        elif _meaningful_adapter_base_url(resolution) is not None:
-            # TASK-2117: the remaining first-party cloud adapters get the
-            # resolved endpoint pinned whenever it carries a configured or
-            # session-selected URL (unconditional forwarding would shadow the
-            # adapters' own fallbacks in the default case -- see helper).
-            kwargs["api_base_url"] = _meaningful_adapter_base_url(resolution)
-        if (
-            resolution.execution_key in _ENGINE_EXECUTION_KEYS
-            and request.continuation_groups
-        ):
-            # Engine-driven presets (ADR-179, Qodo finding 3): continuation
-            # checkpoints ride to the handler for every engine key (the
-            # custom-hosted branch above cannot carry them on its own), so a
-            # restored round-trip reaches the engine's continuation seam.
-            kwargs["provider_continuations"] = [
-                group.checkpoint for group in request.continuation_groups
-            ]
-        return {key: value for key, value in kwargs.items() if value is not None}
 
     @staticmethod
     def _chat_api_kwargs(
@@ -8717,86 +8040,9 @@ class ConsoleProviderGateway:
         messages: list[Mapping[str, Any]],
         tools: list | None = None,
     ) -> dict[str, Any]:
-        # Extract the contiguous LEADING system rows into chat_api_call's
-        # `system_message` parameter (PR #1112 Qodo finding 3): Anthropic and
-        # Gemini adapters accept system content only via their dedicated
-        # parameter and do not honor `role="system"` rows in the message
-        # array, so a payload-only system prompt (and the task-1531 folded
-        # greeting riding it) would never reach those providers. The
-        # OpenAI-compatible adapters prepend `system_message` as a system row
-        # themselves when the payload has none, so the extraction is
-        # provider-neutral. Mid-array system rows never occur on this path
-        # (`_provider_message_payloads` emits user/assistant only).
-        #
-        # The join deliberately normalizes: each row is `.strip()`ed and the
-        # rows are joined with "\n\n". The result is therefore NOT byte-verbatim
-        # with respect to the source rows -- but it IS a pure function of them,
-        # so the same rows always produce the same bytes. That determinism is
-        # what Anthropic prefix caching needs (a stable system block across
-        # consecutive turns); see the cache-stability test in
-        # Tests/Chat/test_console_provider_gateway.py.
-        payload = list(messages)
-        system_parts: list[str] = []
-        while payload and payload[0].get("role") == "system":
-            content = str(payload[0].get("content") or "").strip()
-            if content:
-                system_parts.append(content)
-            payload = payload[1:]
-        kwargs = {
-            "api_endpoint": resolution.execution_key,
-            "system_message": "\n\n".join(system_parts) or None,
-            "messages_payload": payload,
-            "api_key": resolution.api_key,
-            "model": resolution.model,
-            "streaming": resolution.streaming,
-            "temp": resolution.temperature,
-            "topp": resolution.top_p,
-            "maxp": resolution.top_p,
-            "topk": resolution.top_k,
-            "minp": resolution.min_p,
-            "max_tokens": resolution.max_tokens,
-            "seed": resolution.seed,
-            "presence_penalty": resolution.presence_penalty,
-            "frequency_penalty": resolution.frequency_penalty,
-            "reasoning_effort": resolution.reasoning_effort,
-            "reasoning_summary": resolution.reasoning_summary,
-            "verbosity": resolution.verbosity,
-            "thinking_effort": resolution.thinking_effort,
-            "thinking_budget_tokens": resolution.thinking_budget_tokens,
-            "tools": tools,
-            # None for every non-Anthropic resolution, so the strip below
-            # removes the key entirely and other providers' kwargs are byte
-            # for byte what they were before prompt caching existed.
-            "prompt_caching": resolution.prompt_caching,
-        }
-        if resolution.execution_key in {"qwencloud", "deepseek"}:
-            kwargs["api_mode"] = resolution.api_mode
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-        elif resolution.execution_key in (
-            _ENGINE_EXECUTION_KEYS - CUSTOM_OPENAI_EXECUTION_KEYS
-        ):
-            # Engine-driven presets outside the custom family (ADR-179,
-            # Qodo finding 2): pin the resolved endpoint on the plain-message
-            # path too; the custom family keeps its branch below.
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-        elif resolution.execution_key in {
-            "anthropic",
-            "mistral",
-            "mistralai",
-        } | CUSTOM_OPENAI_EXECUTION_KEYS | CONFIG_READING_LOCAL_EXECUTION_KEYS:
-            # These adapters otherwise consult process-global config after
-            # Console has resolved a provider-scoped endpoint and credential.
-            # Pinning the resolved base keeps that pair intact, including the
-            # custom aliases and distinct mistral config owners.
-            kwargs["api_base_url"] = _adapter_api_base_url(resolution)
-            if resolution.execution_key in _CUSTOM_CREDENTIAL_DECISION_PROVIDERS:
-                kwargs["api_key_resolved"] = True
-        elif _meaningful_adapter_base_url(resolution) is not None:
-            # TASK-2117: mirror the prepared-path conditional pin here so the
-            # three kwargs builders agree for these providers (the auxiliary
-            # path already pins unconditionally).
-            kwargs["api_base_url"] = _meaningful_adapter_base_url(resolution)
-        return {key: value for key, value in kwargs.items() if value is not None}
+        from . import console_gateway_payloads
+
+        return console_gateway_payloads.chat_api_kwargs(resolution, messages, tools)
 
     @staticmethod
     def _raise_for_sse_error(line: str) -> None:

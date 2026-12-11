@@ -3495,37 +3495,20 @@ class ConsoleCompactionPreflight:
                 provider_messages,
             )
 
-        native_kwargs = (
-            {"reasoning_prefill": reasoning_prefill, "response_prefill": response_prefill}
-            if reasoning_prefill is not None else {}
+        from .console_compaction_native_prefill import (
+            compaction_accounting, compaction_memory_provenance, native_compaction_options,
         )
-        native_agent = reasoning_prefill is not None and agent_tools_enabled
-
-        def prepare_exact_native_agent(rows):
-            payload = native_agent_preview(messages=rows) if native_agent_preview else None
-            if payload is None:
-                return None
-            request = payload[0]
-            owner_key = self.read_global_NATIVE_MESSAGE_ID_KEY()
-            return prepare(
-                resolution,
-                request["messages"],
-                tools=request.get("tools", []),
-                apply_safety_window=False,
-                continuation_sidecar=continuation_sidecar,
-                continuation_target=continuation_target,
-                continuation_owner_key=owner_key if continuation_sidecar else None,
-                thinking_sidecar=thinking_sidecar,
-                thinking_owner_key=owner_key if thinking_sidecar else None,
-                thinking_policy=thinking_policy,
-                **native_kwargs,
-            )
-
+        native_kwargs, prepare_exact_native_agent = native_compaction_options(
+            prepare, resolution, reasoning_prefill, response_prefill, native_agent_preview,
+            owner_key=self.read_global_NATIVE_MESSAGE_ID_KEY(), continuation_sidecar=continuation_sidecar,
+            continuation_target=continuation_target, thinking_sidecar=thinking_sidecar,
+            thinking_policy=thinking_policy, agent_tools_enabled=agent_tools_enabled,
+        )
         prepared_before = prepare(
             resolution,
             surface.request_messages(retained_messages),
             tools=list(surface.tools),
-            **(native_kwargs if not native_agent else {}),
+            **native_kwargs,
             apply_safety_window=False,
             continuation_target=continuation_target,
             continuation_sidecar=continuation_sidecar,
@@ -3542,21 +3525,7 @@ class ConsoleCompactionPreflight:
         )
         semantic = prepared_before.semantic
         if memory_rows:
-            memory_provenance = (
-                self.read_global_replace()(
-                    semantic.provenance,
-                    memory=(
-                        self.read_global_ProviderArtifactTraceProvenance()(
-                            self.read_global_TraceProvenanceSource().CONVERSATION_MEMORY,
-                            self.read_global_frozen_policy_from_provenance()(
-                                semantic.provenance
-                            ),
-                        ),
-                    ),
-                )
-                if semantic.provenance is not None
-                else None
-            )
+            memory_provenance = compaction_memory_provenance(self, semantic)
             semantic = self.read_global_replace()(
                 semantic,
                 memory=memory_rows,
@@ -3567,9 +3536,9 @@ class ConsoleCompactionPreflight:
                 semantic,
                 apply_safety_window=False,
                 continuation_target=continuation_target,
-                **(native_kwargs if not native_agent else {}),
+                **native_kwargs,
             )
-        if native_agent:
+        if prepare_exact_native_agent is not None:
             exact = await self.read_global_asyncio().to_thread(
                 prepare_exact_native_agent, flatten_preflight_messages(semantic)
             )
@@ -3584,28 +3553,9 @@ class ConsoleCompactionPreflight:
         capacity = prepared_before.capacity
         # TASK-26019: this accounting IS the request's own (AC#2); the
         # breakdown surface reads the latest copy, no re-estimation.
-        accounting = prepared_before.accounting
-        if surface.system_prompt is not None:
-            # Count only the original prompt, never history or a second send.
-            # The live estimate already includes this prompt; remember only
-            # the signed rendering delta (fenced tools/runtime guidance).
-            original_system = []
-            for row in retained_messages:
-                if row.get("role") != "system":
-                    break
-                original_system.append(row)
-            original = prepare(
-                resolution,
-                [*original_system, {"role": "user", "content": ""}],
-                apply_safety_window=False,
-            )
-            accounting = self.read_global_replace()(
-                accounting,
-                system_prompt_delta_tokens=(
-                    accounting.system_tokens - original.accounting.system_tokens
-                ),
-            )
-        self.read_controller__context_accounting_by_session()[session_id] = accounting
+        self.read_controller__context_accounting_by_session()[session_id] = compaction_accounting(
+            self, prepare, resolution, prepared_before, surface, retained_messages,
+        )
         mandatory_tokens = (
             prepared_before.accounting.non_compactable_tokens
             - prepared_before.accounting.memory_tokens
@@ -3628,7 +3578,7 @@ class ConsoleCompactionPreflight:
         )
 
         def prepare_main(request: self.read_global_PreparedConsoleRequest()):
-            if native_agent:
+            if prepare_exact_native_agent is not None:
                 from .reasoning_prefill import PrefillUnsupportedError
 
                 exact = prepare_exact_native_agent(flatten_preflight_messages(request))

@@ -152,6 +152,11 @@ class ConsolePromptQueueCoordinator:
         }
     )
 
+    def active_chain_turn_id(self, session_id: str) -> str | None:
+        """Return the turn identity owned by this session's active prompt chain."""
+        chain = self._chains.get(session_id)
+        return getattr(getattr(chain, "request", None), "turn_id", None)
+
     def __init__(
         self,
         *,

@@ -2444,6 +2444,12 @@ class ConsolePromptsController:
             ),
         )
 
+    async def open_reasoning_prefill(self, _parse: CommandParse) -> None:
+        """Open the Console's native reasoning prefill editor."""
+        from .reasoning_prefill import open_editor
+
+        open_editor(self._screen)
+
     async def _console_command_apply_system(self, parse: CommandParse) -> None:
         """Resolve and apply a saved prompt's ``system_prompt`` for `/system`.
 

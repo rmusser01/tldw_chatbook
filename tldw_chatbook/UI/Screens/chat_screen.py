@@ -11096,10 +11096,7 @@ class ChatScreen(BaseAppScreen):
             return state.safe_input_ceiling_tokens, state.response_max_tokens
 
         from ..Console_Modules.inspector_data import build_mixin_snapshot_loader
-
         from ..Console_Modules.reasoning_prefill import inspector_bindings
-
-        native_bindings = inspector_bindings(self, snapshot_factory)
         inspector = ConsoleConversationInspector(
             mixin_snapshot_loader=build_mixin_snapshot_loader(
                 controller, captured_session_id, target_is_current
@@ -11114,7 +11111,7 @@ class ChatScreen(BaseAppScreen):
             totals=totals,
             turns=turns,
             exchanges_loader=exchanges_loader,
-            **native_bindings,
+            **inspector_bindings(self, snapshot_factory),
             token_estimate=token_estimate,
             estimate_factory=estimate_factory,
             payload_estimate=payload_estimate,
@@ -18635,7 +18632,7 @@ class ChatScreen(BaseAppScreen):
                 self._console_command_fewer_permission_prompts
             ),
             PREFILL_COMMAND_HANDLER_ID: self._console_command_prefill,
-            REASONING_PREFILL_COMMAND_NAME: self._console_command_reasoning_prefill,
+            REASONING_PREFILL_COMMAND_NAME: self._prompts.open_reasoning_prefill,
             GENERATE_IMAGE_COMMAND_HANDLER_ID: self._console_command_generate_image,
             GENERATE_VIDEO_COMMAND_HANDLER_ID: self._console_command_generate_video,
             STREAM_VIDEO_COMMAND_HANDLER_ID: self._console_command_stream_video,
@@ -18873,11 +18870,6 @@ class ChatScreen(BaseAppScreen):
     async def _console_command_apply_system(self, parse: CommandParse) -> None:
         """Delegate to `ConsolePromptsController` (wave-3 console decomposition, task 3)."""
         await self._prompts._console_command_apply_system(parse)
-
-    async def _console_command_reasoning_prefill(self, parse: CommandParse) -> None:
-        from ..Console_Modules.reasoning_prefill import open_editor
-
-        open_editor(self)
 
     async def _console_command_prefill(self, parse: CommandParse) -> None:
         """Set, pin, clear, or report the Console response prefill (`/prefill`).
