@@ -214,11 +214,13 @@ From another screen, press **Ctrl+P** and choose **Library: Import…** or
   failed, 2 skipped." with a **Review** button back to the queue.
   Pressing "Start import" scrolls the Queue heading into view, so the
   freshly queued rows are the first thing you see after a submit. Queue
-  updates keep keyboard focus on the current action. If that action disappears
-  or becomes unavailable, focus returns to the source field; a newer focus
-  choice takes precedence. The exception is "Cancel remaining": once nothing
-  is left to cancel, focus moves to the next control under that batch's
-  header, so the pane does not jump back to the top.
+  updates keep keyboard focus on the current action; a newer focus choice
+  takes precedence. When a row's control disappears — "Cancel remaining" once
+  nothing is left to cancel, a row's Cancel as its file finishes, a Retry
+  folded into a group of identical failures — focus moves to the next control
+  at or below it, so the pane does not jump back to the top. Only queue-level
+  actions (Clear finished, Analyze N skipped) and controls that become
+  unavailable return focus to the source field.
 - **Fold indicator** — while the form is taller than the pane, a pinned
   "▼ more — scroll for the rest" row holds the bottom edge; it disappears
   once everything fits. Tab and Shift+Tab reveal focused controls above both
