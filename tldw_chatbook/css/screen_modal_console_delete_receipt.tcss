@@ -308,12 +308,6 @@ $ds-approval-compact-body-height: 6;
 
 $ds-opacity-full: 100%;
 
-$ds-document-language-width: 14;
-
-$ds-document-problems-height: 5;
-
-$ds-document-button-min-width: 5;
-
 
 .tldw-agentic-split-preamble-end { }
 

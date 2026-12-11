@@ -2108,7 +2108,7 @@ class LibraryScreen(LibraryDocumentActionsMixin, BaseAppScreen):
         min-height: 0;
         margin: 0;
         overflow-x: hidden;
-        overflow-y: hidden;
+        overflow-y: auto;
     }
 
     #library-shell-grid.library-notes-compact #library-note-title-row,

@@ -30,6 +30,7 @@ class DocumentDiagnostics(Vertical):
 
     def __init__(self, *, temporary: bool = False, **kwargs) -> None:
         super().__init__(**kwargs)
+        self.add_class("document-diagnostics")
         self.temporary = temporary
         self._mode: str | None = None
         self._presented = False
@@ -43,11 +44,16 @@ class DocumentDiagnostics(Vertical):
                 compact=True,
                 classes="document-language",
             )
-            yield Button("Check", name="check", classes="document-check", compact=True)
+            yield Button(
+                "Check",
+                name="check",
+                classes="document-action document-check",
+                compact=True,
+            )
             yield Button(
                 "Format document",
                 name="format",
-                classes="document-format",
+                classes="document-action document-format",
                 compact=True,
                 disabled=True,
             )

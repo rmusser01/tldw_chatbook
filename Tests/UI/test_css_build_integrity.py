@@ -182,7 +182,7 @@ _LIBRARY_NOTES_COMPACT_GEOMETRY = {
     "#library-shell-grid.library-notes-compact #library-note-editor-region": {
         "height": "1fr",
         "min-height": "0",
-        "overflow-y": "hidden",
+        "overflow-y": "auto",
         "overflow-x": "hidden",
     },
     "#library-shell-grid.library-notes-compact #library-note-body": {
