@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from enum import Enum
-from itertools import islice
+from functools import lru_cache
+from itertools import groupby, islice
 from pathlib import Path
 from types import MappingProxyType
 from uuid import uuid4
@@ -42,6 +44,7 @@ from tldw_chatbook.Notes.note_import_plan_models import (
     ImportSource,
     NoteImportPlan,
     planned_change_count,
+    planned_plan_change_count,
 )
 from tldw_chatbook.Notes.note_import_planner import (
     PriorImportObservation,
@@ -50,8 +53,10 @@ from tldw_chatbook.Notes.note_import_planner import (
 from tldw_chatbook.Notes.notes_device_state_schema import (
     LATEST_NOTES_DEVICE_SCHEMA_VERSION,
     NotesDeviceSchemaError,
+    inspect_notes_device_schema,
 )
 from tldw_chatbook.Notes.notes_device_state_store import NotesDeviceStateStore
+from tldw_chatbook.Utils.private_paths import PrivatePathError, PrivatePathStatus
 
 _SCHEMA_VERSION = LATEST_NOTES_DEVICE_SCHEMA_VERSION
 _MIN_BATCH_SIZE = 1
@@ -132,6 +137,10 @@ EFFECT_STATE_TRANSITIONS: Mapping[ImportEffectState, frozenset[ImportEffectState
 
 class ImportReceiptError(RuntimeError):
     """Base class for bounded receipt-ledger failures."""
+
+
+class ImportReceiptSessionMissing(KeyError):
+    """The selected durable ledger has no session for this approval."""
 
 
 class ImportReceiptConflictError(ImportReceiptError):
@@ -236,6 +245,14 @@ class ImportSessionSnapshot:
             f"ImportSessionSnapshot(state={self.state!r}, "
             f"batch_size={self.batch_size!r}, items={len(self.items)!r})"
         )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class VerifiedImportReceipt:
+    """An exact durable session identity and its verified counted receipt."""
+
+    session_id: str = field(repr=False)
+    receipt: ImportExecutionReceipt = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -452,6 +469,7 @@ class NoteImportReceiptRepository:
         self._database_path = Path(":memory:") if self.is_memory_db else lexical_path(database_path)
 
         self._store = NotesDeviceStateStore(self._database_path)
+        self._retry = threading.local()
 
     @property
     def db_path(self) -> Path:
@@ -459,6 +477,10 @@ class NoteImportReceiptRepository:
 
     def __repr__(self) -> str:
         return "NoteImportReceiptRepository(<private>)"
+
+    def close(self) -> None:
+        """Release the connections this receipt owner opened."""
+        self._store.close()
 
     def _connect(
         self,
@@ -491,6 +513,20 @@ class NoteImportReceiptRepository:
 
         try:
             with self._store.transaction(immediate=immediate) as connection:
+                retry = getattr(self._retry, "binding", None)
+                if retry is not None:
+                    approval_id, expected = retry
+                    seen = connection.execute(
+                        "SELECT session_id, plan_digest, batch_size FROM import_sessions "
+                        "WHERE approval_id = ?",
+                        (approval_id,),
+                    ).fetchone()
+                    if seen is None:
+                        raise ImportReceiptSessionMissing("Import receipt session was not found.")
+                    if seen != expected:
+                        raise ImportReceiptConflictError(
+                            "Import receipt session no longer matches its authority."
+                        )
                 yield connection
         except NotesDeviceSchemaError as error:
             message = str(error)
@@ -505,12 +541,14 @@ class NoteImportReceiptRepository:
         approved: ApprovedNoteImportPlan,
         *,
         batch_size: int,
+        on_admitted: Callable[[str], None] | None = None,
     ) -> ImportSessionSnapshot:
         """Create or durably reopen one exact approved import session.
 
         Args:
             approved: Opaque authority for the exact plan to seed or reopen.
             batch_size: Bounded number of effects processed per executor batch.
+            on_admitted: Optional notification after commit, before reloading rows.
 
         Returns:
             The durable snapshot bound to the approval and batch size.
@@ -524,6 +562,8 @@ class NoteImportReceiptRepository:
         """
 
         validated_batch_size = _validate_batch_size(batch_size)
+        if on_admitted is not None and not callable(on_admitted):
+            raise TypeError("on_admitted must be callable.")
         if type(approved) is not ApprovedNoteImportPlan:
             raise TypeError("approved must be an ApprovedNoteImportPlan.")
         approval_id = approved.approval_id
@@ -538,14 +578,16 @@ class NoteImportReceiptRepository:
 
         with self.transaction(immediate=True) as connection:
             existing = connection.execute(
-                "SELECT plan_digest, batch_size FROM import_sessions WHERE approval_id = ?",
+                "SELECT plan_digest, batch_size, session_id FROM import_sessions "
+                "WHERE approval_id = ?",
                 (approval_id,),
             ).fetchone()
             if existing is not None:
-                if existing != (plan_digest, validated_batch_size):
+                if existing[:2] != (plan_digest, validated_batch_size):
                     raise ImportReceiptConflictError(
                         "The approval is already bound to different receipt authority."
                     )
+                session_id = existing[2]
             else:
                 try:
                     self._seed_blueprint(connection, blueprint)
@@ -555,7 +597,108 @@ class NoteImportReceiptRepository:
                     raise ImportReceiptError(
                         "The approved import receipt could not be seeded safely."
                     ) from None
+                session_id = blueprint.session[0]
+        if on_admitted is not None:
+            on_admitted(session_id)
         return self.get_session(approval_id)
+
+    def inspect_approved_read_only(
+        self, approved: ApprovedNoteImportPlan
+    ) -> VerifiedImportReceipt | None:
+        """Read an exact approval without creating or modifying its ledger."""
+        self._validate_existing_approval(approved)
+        try:
+            connection = self._connect(read_only=True, must_exist=True)
+        except PrivatePathError as error:
+            if (
+                error.result.status is PrivatePathStatus.OPERATION_FAILED
+                and error.result.reason == "missing_sqlite_artifact"
+                and error.result.lexical_path == self.db_path
+            ):
+                return None
+            raise ImportReceiptError("Private receipt observations are unavailable.") from None
+        try:
+            connection.execute("BEGIN")
+            if not inspect_notes_device_schema(connection):
+                return None
+            try:
+                snapshot = self._load_snapshot(connection, approved.approval_id)
+            except ImportReceiptSessionMissing:
+                return None
+            self._require_same_approval(approved, snapshot)
+            receipt = self._build_receipt(snapshot, ())
+            return VerifiedImportReceipt(snapshot.session_id, receipt)
+        except (NotesDeviceSchemaError, sqlite3.Error, TypeError, ValueError):
+            raise ImportReceiptError(
+                "The private receipt schema or session could not be read safely."
+            ) from None
+        finally:
+            connection.close()
+
+    @contextmanager
+    def reopen_existing(
+        self,
+        approved: ApprovedNoteImportPlan,
+        *,
+        batch_size: int,
+        expected_session_id: str | None = None,
+    ) -> Iterator[ImportSessionSnapshot]:
+        """Pin a valid existing session on one finite, must-exist connection."""
+        self._validate_existing_approval(approved)
+        batch_size = _validate_batch_size(batch_size)
+        if expected_session_id is not None:
+            _validate_id(expected_session_id, field_name="session_id")
+        try:
+            with self._store._borrow_existing_connection():
+                with self.transaction(immediate=True) as connection:
+                    if not inspect_notes_device_schema(connection):
+                        raise ImportReceiptSessionMissing("Import receipt session was not found.")
+                    snapshot = self._load_snapshot(connection, approved.approval_id)
+                    self._require_same_approval(approved, snapshot)
+                    if snapshot.batch_size != batch_size or (
+                        expected_session_id is not None
+                        and snapshot.session_id != expected_session_id
+                    ):
+                        raise ImportReceiptConflictError(
+                            "Import receipt session no longer matches its authority."
+                        )
+                    self._build_receipt(snapshot, ())
+                self._retry.binding = (
+                    approved.approval_id,
+                    (snapshot.session_id, snapshot.plan_digest, snapshot.batch_size),
+                )
+                try:
+                    yield snapshot
+                finally:
+                    del self._retry.binding
+        except PrivatePathError as error:
+            if (
+                error.result.status is PrivatePathStatus.OPERATION_FAILED
+                and error.result.reason == "missing_sqlite_artifact"
+                and error.result.lexical_path == self.db_path
+            ):
+                raise ImportReceiptSessionMissing("Import receipt session was not found.") from None
+            raise ImportReceiptError("The private receipt ledger is unavailable.") from None
+
+    @staticmethod
+    def _validate_existing_approval(approved: ApprovedNoteImportPlan) -> None:
+        if type(approved) is not ApprovedNoteImportPlan:
+            raise TypeError("approved must be an ApprovedNoteImportPlan.")
+        _validate_id(approved.approval_id, field_name="approval_id")
+
+    @staticmethod
+    def _require_same_approval(
+        approved: ApprovedNoteImportPlan, snapshot: ImportSessionSnapshot
+    ) -> None:
+        _validate_id(snapshot.session_id, field_name="session_id")
+        _validate_batch_size(snapshot.batch_size)
+        if (
+            snapshot.plan_digest != approved._private_plan_digest()
+            or snapshot.total != planned_plan_change_count(approved.plan)
+        ):
+            raise ImportReceiptConflictError(
+                "Import approval no longer matches its durable receipt authority."
+            )
 
     @staticmethod
     def _build_seed_blueprint(
@@ -841,7 +984,7 @@ class NoteImportReceiptRepository:
             (approval_id,),
         ).fetchone()
         if session_row is None:
-            raise KeyError("Import receipt session was not found.")
+            raise ImportReceiptSessionMissing("Import receipt session was not found.")
         session_id = session_row[0]
         item_rows = connection.execute(
             """
@@ -1878,9 +2021,15 @@ class NoteImportReceiptRepository:
             if session_row is None:
                 raise KeyError("Import receipt session was not found.")
             session_id = session_row[0]
+            retry = getattr(self._retry, "binding", None)
             if (
                 ImportSessionState(session_row[1])
                 is not ImportSessionState.NEEDS_ATTENTION
+                and not (
+                    retry is not None
+                    and (approval_id, session_id) == (retry[0], retry[1][0])
+                    and session_row[1] == ImportSessionState.RUNNING.value
+                )
             ):
                 raise ImportReceiptTransitionError(
                     "Retry resets require a session that needs attention."
@@ -2173,6 +2322,7 @@ class NoteImportReceiptRepository:
         connection: sqlite3.Connection | None = None
         try:
             connection = self._connect(read_only=True, must_exist=True)
+            connection.execute("BEGIN")
             if not self._read_only_schema_is_available(connection):
                 return ()
             return self._prior_observations_for_plan(plan, nullcontext(connection))
@@ -2252,6 +2402,7 @@ class NoteImportReceiptRepository:
         connection: sqlite3.Connection | None = None
         try:
             connection = self._connect(read_only=True, must_exist=True)
+            connection.execute("BEGIN")
             if not self._read_only_schema_is_available(connection):
                 return {}
             return self._prior_observations(sources, nullcontext(connection))
@@ -2284,16 +2435,31 @@ class NoteImportReceiptRepository:
         if not digest_items:
             return {}
 
-        # digest -> (ordering, session_id, {item rowid: its payload rows}).
-        # task-32541: every payload row of an item is read, not just index 0,
-        # so a source that created several notes is one observation covering
-        # all of them -- rebuilt from the per-record digests the ledger has
-        # always stored, so receipts written before the fix count too.
-        latest: dict[
-            str,
-            tuple[tuple[int, int], str, dict[int, list[tuple[object, ...]]]],
-        ] = {}
+        # A source may create several notes. Keep its full record group from
+        # the newest completed session that isn't positively verified filing.
+        latest: dict[str, tuple[tuple[object, ...], ...]] = {}
         with connection_context as connection:
+            @lru_cache(maxsize=16)
+            def filed_item_ids(approval_id: str) -> frozenset[str]:
+                try:
+                    snapshot = self._load_snapshot(connection, approval_id)
+                    receipt = self._build_receipt(snapshot, ())
+                except (ImportReceiptError, KeyError, TypeError, ValueError):
+                    # A corrupt newer row blocks reuse of older evidence.
+                    return frozenset()
+                if receipt.state is not ImportSessionState.COMPLETED:
+                    return frozenset()
+                payload_items = {effect.item_id for effect in snapshot.payload_effects}
+                membership_items = {effect.item_id for effect in snapshot.membership_effects}
+                return frozenset(
+                    item.item_id
+                    for item in snapshot.items
+                    if item.selected_action is ImportAction.UPDATE_EXISTING
+                    and item.outcome is ImportItemOutcome.UPDATED
+                    and item.item_id not in payload_items
+                    and item.item_id in membership_items
+                )
+
             digests = tuple(digest_items)
             chunk_size = _prior_observation_chunk_size(connection)
             for offset in range(0, len(digests), chunk_size):
@@ -2306,7 +2472,8 @@ class NoteImportReceiptRepository:
                            payload.payload_index, payload.payload_digest,
                            payload.target_note_id, payload.observed_version,
                            payload.state, payload.reason_code, payload.retryable,
-                           session.updated_at, session.rowid, item.rowid
+                           session.updated_at, session.rowid, item.rowid,
+                           session.approval_id, item.item_id
                     FROM import_items AS item
                     JOIN import_sessions AS session
                       ON session.session_id = item.session_id
@@ -2315,38 +2482,48 @@ class NoteImportReceiptRepository:
                      AND payload.item_id = item.item_id
                     WHERE item.source_locator_digest IN ({placeholders})
                       AND session.state = ?
+                    ORDER BY item.source_locator_digest, session.updated_at DESC,
+                             session.rowid DESC, item.rowid, payload.payload_index
                     """,
                     (*chunk, ImportSessionState.COMPLETED.value),
-                ).fetchall()
-                for row in rows:
-                    digest = str(row[0])
-                    session_id = str(row[1])
-                    updated_at = row[12]
-                    session_rowid = row[13]
-                    item_rowid = row[14]
+                )
+                for (digest, _session_id), group in groupby(
+                    rows, key=lambda row: (row[0], row[1])
+                ):
+                    if digest in latest or len(digest_items[digest]) != 1:
+                        continue
+                    item_rows = tuple(islice(group, MAX_RECEIPT_LEDGER_ROWS + 1))
                     if (
-                        type(updated_at) is not int
-                        or type(session_rowid) is not int
-                        or type(item_rowid) is not int
+                        len(item_rows) > MAX_RECEIPT_LEDGER_ROWS
+                        or len({row[14] for row in item_rows}) != 1
+                    ):
+                        latest[digest] = ()
+                        continue
+                    first = item_rows[0]
+                    if (
+                        type(first[12]) is not int
+                        or type(first[13]) is not int
+                        or type(first[14]) is not int
                     ):
                         raise ImportReceiptError(
                             "Prior import observations could not be ordered safely."
                         )
-                    ordering = (updated_at, session_rowid)
-                    existing = latest.get(digest)
-                    if existing is None or ordering > existing[0]:
-                        latest[digest] = (ordering, session_id, {item_rowid: [tuple(row)]})
-                    elif ordering == existing[0] and existing[1] == session_id:
-                        existing[2].setdefault(item_rowid, []).append(tuple(row))
+                    if (
+                        len(item_rows) == 1
+                        and first[2:5] == (1, ImportItemOutcome.UPDATED.value, ImportAction.UPDATE_EXISTING.value)
+                        and first[5] is None
+                        and first[16] in filed_item_ids(first[15])
+                    ):
+                        continue
+                    latest[digest] = item_rows
 
         observations: dict[str, PriorImportObservation] = {}
         for digest, items in digest_items.items():
             if len(items) != 1:
                 continue
-            latest_group = latest.get(digest)
-            if latest_group is None or len(latest_group[2]) != 1:
+            item_rows = latest.get(digest)
+            if not item_rows:
                 continue
-            (item_rows,) = latest_group[2].values()
             outcome_count = item_rows[0][2]
             outcome = item_rows[0][3]
             selected_action = item_rows[0][4]
@@ -3059,9 +3236,11 @@ __all__ = [
     "ImportItemRecord",
     "ImportReceiptConflictError",
     "ImportReceiptError",
+    "ImportReceiptSessionMissing",
     "ImportReceiptTransitionError",
     "ImportSessionSnapshot",
     "ItemTransition",
     "NoteImportReceiptRepository",
     "ReceiptSchemaSnapshot",
+    "VerifiedImportReceipt",
 ]

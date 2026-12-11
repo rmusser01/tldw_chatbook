@@ -516,7 +516,7 @@ from textual.css.query import NoMatches, QueryError
 from textual.widget import Widget
 from textual.widgets import Button, Input, OptionList, Static, TextArea
 
-from ...DB.ChaChaNotes_DB import CharactersRAGDB, ConflictError
+from ...DB.ChaChaNotes_DB import ConflictError
 from ...Chat.chat_handoff_models import ChatHandoffPayload
 from ...config import get_cli_setting
 from ...Library.library_browse_location import (
@@ -564,7 +564,6 @@ from ...Library.library_shell_state import (
     build_library_shell_state,
 )
 from ...Notes.note_folder_models import NoteFolderChildPage
-from ...Notes.note_folder_repository import LocalNoteFolderRepository
 from ...Third_Party.textual_fspicker import FileSave, SelectDirectory
 from ...Utils.adaptive_reader_state import (
     AdaptiveReaderEffectiveLayout,
@@ -646,6 +645,7 @@ from .screen_constants import (
     LIBRARY_NOTES_SOURCE_FILES,
     LIBRARY_NOTE_BLANK_SEED_TITLE,
 )
+from .screen_helpers import _library_screen_is_current
 from .screen_support_types import (
     LibraryEntryReconcileResult,
     _LibraryNotesRecomposeCapture,
@@ -653,8 +653,6 @@ from .screen_support_types import (
 )
 
 if TYPE_CHECKING:
-    from ...Notes.note_import_executor import NoteImportExecutor
-    from ...Notes.note_import_receipts import NoteImportReceiptRepository
     from ..Screens.library_screen import LibraryScreen
 
 
@@ -919,7 +917,6 @@ class LibraryNotesController:
         request_library_notes_tree_initial_load,
         request_library_notes_tree_slice,
         return_to_library_database_notes,
-        run_library_note_import_execution,
         run_library_service_call,
         save_library_note,
         schedule_library_note_autosave,
@@ -1041,7 +1038,6 @@ class LibraryNotesController:
         self._request_library_notes_tree_initial_load_fn = request_library_notes_tree_initial_load
         self._request_library_notes_tree_slice_fn = request_library_notes_tree_slice
         self._return_to_library_database_notes_fn = return_to_library_database_notes
-        self._run_library_note_import_execution_fn = run_library_note_import_execution
         self._run_library_service_call_fn = run_library_service_call
         self._save_library_note_fn = save_library_note
         self._schedule_library_note_autosave_fn = schedule_library_note_autosave
@@ -1493,10 +1489,6 @@ class LibraryNotesController:
     @property
     def _return_to_library_database_notes(self) -> Any:
         return self._return_to_library_database_notes_fn
-
-    @property
-    def _run_library_note_import_execution(self) -> Any:
-        return self._run_library_note_import_execution_fn
 
     @property
     def _run_library_service_call(self) -> Any:
@@ -2568,7 +2560,8 @@ class LibraryNotesController:
                 NoteImportPhase.DESTINATION: "import-destination",
                 NoteImportPhase.CHECKING: "import-cancel",
                 NoteImportPhase.REVIEW: "import-execute",
-                NoteImportPhase.IMPORTING: "import-cancel",
+                NoteImportPhase.IMPORTING: "import-body",
+                NoteImportPhase.INTERRUPTED: "import-body",
                 NoteImportPhase.RECEIPT: "import-retry",
             }[phase]
             return (
@@ -3073,7 +3066,7 @@ class LibraryNotesController:
         if self._library_notes_view != "import":
             return False
         snapshot = getattr(self, "_library_note_import_snapshot", None)
-        return getattr(snapshot, "phase", "") in {"review", "importing"}
+        return getattr(snapshot, "phase", "") in {"review", "importing", "interrupted"}
     def _set_library_notes_source(
         self,
         source: Literal["database", "files"],
@@ -6503,49 +6496,30 @@ class LibraryNotesController:
             "notes",
             then=self._focus_library_notes_filter_input,
         )
-    def _library_note_import_database(self) -> CharactersRAGDB:
-        """Return the current local Database Notes authority or fail closed."""
-        database = getattr(self.app_instance, "chachanotes_db", None)
-        if not isinstance(database, CharactersRAGDB):
-            raise RuntimeError("Local Database Notes are unavailable.")
-        return database
-    def _library_note_import_folder_repository(self) -> LocalNoteFolderRepository:
-        """Return the current app-owned local folder repository."""
-        service = getattr(self.app_instance, "notes_scope_service", None)
-        repository = getattr(service, "folder_repository", None)
-        if not isinstance(repository, LocalNoteFolderRepository):
-            raise RuntimeError("Local Database Notes folders are unavailable.")
-        if repository.db is not self._library_note_import_database():
-            raise RuntimeError("Local Database Notes authority changed.")
-        return repository
-    @staticmethod
-    def _build_library_note_import_executor(
-        database: CharactersRAGDB,
-        repository: LocalNoteFolderRepository,
-        receipts: NoteImportReceiptRepository,
-    ) -> NoteImportExecutor:
-        """Build one executor from exact current local authorities."""
-        from ...Notes.note_import_executor import (
-            LocalNoteImportTarget,
-            NoteImportExecutor,
-        )
-
-        return NoteImportExecutor(
-            target=LocalNoteImportTarget(db=database, folder_repository=repository),
-            receipt_repository=receipts,
-        )
     def _publish_library_note_import_snapshot(
         self, snapshot: LibraryNoteImportSnapshot
     ) -> None:
         """Retain completion while patching the DOM only on its visible route."""
         owned_before = self._import_review_owns_the_pane()
+        previous = self._library_note_import_snapshot
         self._library_note_import_snapshot = snapshot
         if (
-            self.is_mounted
+            _library_screen_is_current(self._screen)
             and self._library_notes_source == LIBRARY_NOTES_SOURCE_DATABASE
             and self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
-            and self._library_notes_view == "import"
         ):
+            if self._library_notes_view == "list":
+                if (
+                    previous.phase != snapshot.phase
+                    or previous.reopen_label != snapshot.reopen_label
+                ):
+                    _sync_library_canvas(self, "notes")
+                return
+            if self._library_notes_view != "import":
+                return
+            canvases = self.query(LibraryNoteImportCanvas)
+            if canvases and canvases.first().snapshot == snapshot:
+                return
             # Entering or leaving the review changes who owns the pane
             # (task-32250 AC#6), and only this seam sees that transition.
             if self._import_review_owns_the_pane() != owned_before:
@@ -6635,17 +6609,21 @@ class LibraryNotesController:
     async def handle_library_notes_add_from_files(self, event: Button.Pressed) -> None:
         """Open the one authority chooser before any source picker."""
         event.stop()
-        if self._library_note_import_execution_active():
+        owner = self._library_note_import_controller
+        reopen = bool(owner.reopen_label)
+        if self._library_notes_writer_held() or (self._library_notes_mutation_fenced() and not reopen):
+            return
+        note_flush = await self._flush_library_note_save()
+        if note_flush.kind is not NoteFlushOutcomeKind.PERMITTED:
+            return
+        if reopen or owner.reopen_label:
+            if not owner.reopen_label and owner.snapshot.can_revisit_receipt:
+                owner.revisit_receipt()
             self._library_notes_view = "import"
             self._apply_library_notes_footer_context()
             _sync_library_canvas(
                 self, "notes", then=self._focus_library_note_import_control
             )
-            return
-        if self._library_notes_mutation_fenced():
-            return
-        note_flush = await self._flush_library_note_save()
-        if note_flush.kind is not NoteFlushOutcomeKind.PERMITTED:
             return
         self._supersede_library_notes_navigation()
         # task-32142 AC#4: see the matching comment in
@@ -6671,6 +6649,10 @@ class LibraryNotesController:
         # runtime (``begin_add_from_files``), so let a lazily scheduled start
         # settle first -- bounded, because this is the cheap no-root probe.
         await self._settle_library_notes_sync_start()
+        if owner.reopen_label:
+            self._library_notes_view = "import"
+            _sync_library_canvas(self, "notes", then=self._focus_library_note_import_control)
+            return
         self._library_notes_sync_controller.begin_add_from_files()
         self._library_notes_lasting_origin = "setup"
         self._library_notes_view = "lasting_add"
@@ -6685,6 +6667,8 @@ class LibraryNotesController:
         """Keep the inert chooser honest and reuse the incumbent import flow."""
 
         event.stop()
+        if self._library_notes_view != "lasting_add" or self._library_note_import_controller.selection_locked:
+            return
         route = self._library_notes_sync_controller.choose_relationship(
             event.relationship
         )
@@ -7080,6 +7064,8 @@ class LibraryNotesController:
             event: The canvas request raised by *Clear*.
         """
         event.stop()
+        if self._library_note_import_controller.selection_locked:
+            return
         self._library_note_import_controller.clear_selection()
     @on(LibraryNoteImportCanvas.GroupActionRequested)
     def handle_library_note_import_group_action(
@@ -7151,6 +7137,8 @@ class LibraryNotesController:
         self, event: LibraryNoteImportCanvas.CollisionNameChanged
     ) -> None:
         event.stop()
+        if self._library_note_import_controller.selection_locked:
+            return
         self._library_note_import_controller.set_collision_name(event.name)
     @on(LibraryNoteImportCanvas.CollisionChoiceRequested)
     def handle_library_note_import_collision_choice(
@@ -7181,22 +7169,13 @@ class LibraryNotesController:
             )
         except (TypeError, ValueError):
             self._notify_library_note_import_failure()
-    @on(LibraryNoteImportCanvas.ItemChoiceRequested)
-    def handle_library_note_import_item_choice(
-        self, event: LibraryNoteImportCanvas.ItemChoiceRequested
-    ) -> None:
-        event.stop()
-        try:
-            self._library_note_import_controller.set_item_choice(
-                event.item_id, event.choice, event.enabled
-            )
-        except (TypeError, ValueError):
-            self._notify_library_note_import_failure()
     @on(LibraryNoteImportCanvas.PageRequested)
     def handle_library_note_import_page(
         self, event: LibraryNoteImportCanvas.PageRequested
     ) -> None:
         event.stop()
+        if self._library_note_import_controller.selection_locked:
+            return
         current = self._library_note_import_controller.snapshot.page.page_number
         self._library_note_import_controller.set_page(current + event.delta)
     @on(LibraryNoteImportCanvas.ViewImportedNotesRequested)
@@ -7311,8 +7290,16 @@ class LibraryNotesController:
         self, event: LibraryNoteImportCanvas.RetryRequested
     ) -> None:
         event.stop()
+        if (
+            not _library_screen_is_current(self._screen)
+            or self._library_notes_view != "import"
+            or self._library_notes_mutation_fenced()
+        ):
+            return
         try:
-            execution = self._library_note_import_controller.admit_execution(retry=True)
+            self._library_note_import_controller.admit_execution(
+                retry=True, expected_revision=event.revision
+            )
         except Exception as exc:  # noqa: BLE001 - publish only bounded recovery
             logger.warning(
                 "Notes import retry admission failed; error_type={}",
@@ -7320,19 +7307,18 @@ class LibraryNotesController:
             )
             self._notify_library_note_import_failure()
             return
-        if execution is None:
-            return
-        self.run_worker(
-            self._run_library_note_import_execution(execution),
-            exclusive=True,
-            group="library_note_import_execute",
-        )
     @on(LibraryNoteImportCanvas.CancelRequested)
     def handle_library_note_import_cancel(
         self, event: LibraryNoteImportCanvas.CancelRequested
     ) -> None:
         event.stop()
-        self._library_note_import_controller.cancel()
+        owner = self._library_note_import_controller
+        if (
+            _library_screen_is_current(self._screen)
+            and self._library_notes_view == "import"
+            and event.revision == owner.snapshot.revision
+        ):
+            owner.cancel()
     @on(Button.Pressed, "#library-notes-export")
     async def handle_library_notes_export(self, event: Button.Pressed) -> None:
         """Open the export canvas scoped to Notes.

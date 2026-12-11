@@ -431,7 +431,6 @@ _NOTES_CLUSTER_METHOD_NAMES: tuple[str, ...] = (
     "_apply_library_notes_stage_legs",
     "_begin_library_note_load",
     "_begin_library_notes_operation",
-    "_build_library_note_import_executor",
     "_capture_library_notes_recompose_state",
     "_commit_library_note_widgets_before_recompose",
     "_compact_library_notes_stage",
@@ -461,9 +460,7 @@ _NOTES_CLUSTER_METHOD_NAMES: tuple[str, ...] = (
     "_invalidate_library_note_autosave",
     "_library_note_editor_active",
     "_library_note_editor_state",
-    "_library_note_import_database",
     "_library_note_import_execution_active",
-    "_library_note_import_folder_repository",
     "_library_note_meta_base_line",
     "_library_note_presentation_state",
     "_library_note_session_is_unsafe",
@@ -566,7 +563,6 @@ _NOTES_CLUSTER_METHOD_NAMES: tuple[str, ...] = (
     "handle_library_note_import_confirm_match",
     "handle_library_note_import_destination",
     "handle_library_note_import_item_action",
-    "handle_library_note_import_item_choice",
     "handle_library_note_import_page",
     "handle_library_note_import_retry",
     "handle_library_note_keywords_changed",
@@ -610,7 +606,6 @@ _NOTES_CLUSTER_METHOD_NAMES: tuple[str, ...] = (
 
 _NOTES_CLUSTER_STATICMETHOD_NAMES: frozenset[str] = frozenset(
     {
-        "_build_library_note_import_executor",
         "_library_notes_widget_is_within",
         "_note_word_count",
     }
@@ -711,7 +706,6 @@ _NOTES_CONTROLLER_BOUND_NAMES: tuple[str, ...] = (
     "_request_library_notes_tree_initial_load",
     "_request_library_notes_tree_slice",
     "_return_to_library_database_notes",
-    "_run_library_note_import_execution",
     "_run_library_service_call",
     "_save_library_note",
     "_schedule_library_note_autosave",
@@ -737,8 +731,8 @@ def test_notes_cluster_method_names_are_genuinely_notes_named() -> None:
         n for n in _NOTES_CLUSTER_METHOD_NAMES if "note" not in n.lower()
     ]
     assert not not_notes_named, f"non-notes-named cluster entries: {not_notes_named!r}"
-    assert len(_NOTES_CLUSTER_METHOD_NAMES) == 185, (
-        f"expected 185 moved names, got {len(_NOTES_CLUSTER_METHOD_NAMES)}"
+    assert len(_NOTES_CLUSTER_METHOD_NAMES) == 181, (
+        f"expected 181 moved names, got {len(_NOTES_CLUSTER_METHOD_NAMES)}"
     )
     assert len(set(_NOTES_CLUSTER_METHOD_NAMES)) == len(_NOTES_CLUSTER_METHOD_NAMES), (
         "duplicate entries in _NOTES_CLUSTER_METHOD_NAMES"
@@ -945,8 +939,8 @@ THREE of these names appear in NO moved body at all and would be missed by
         LibraryNotesController,
     )
 
-    assert len(_NOTES_CONTROLLER_BOUND_NAMES) == 102, (
-        f"expected 102 bound names, got {len(_NOTES_CONTROLLER_BOUND_NAMES)}"
+    assert len(_NOTES_CONTROLLER_BOUND_NAMES) == 101, (
+        f"expected 101 bound names, got {len(_NOTES_CONTROLLER_BOUND_NAMES)}"
     )
     assert len(set(_NOTES_CONTROLLER_BOUND_NAMES)) == len(
         _NOTES_CONTROLLER_BOUND_NAMES
