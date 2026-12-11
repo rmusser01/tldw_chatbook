@@ -338,7 +338,25 @@ async def test_excluded_capture_is_explicitly_empty(
 
 
 @pytest.mark.asyncio
-async def test_custom_initial_capture_keeps_its_original_sync_route(owned_capture_case):
+@pytest.mark.parametrize(
+    "native_custody", [True, False], ids=["native-custody", "unqualified"]
+)
+async def test_custom_initial_capture_keeps_its_original_sync_route(
+    owned_capture_case, monkeypatch, native_custody
+):
+    from tldw_chatbook.Chat.console_configuration_preparation import (
+        original_mcp_capture_matches,
+    )
+    from tldw_chatbook.Utils import platform_files
+
+    # Under a managed Console runtime, 11d71e5db5 (TASK-39147, #3480) leaves
+    # an unadmitted synchronous capture pending for native custody: the
+    # ordinary tree reads the definitions at admission. A platform without
+    # native process groups admits no tree, so it still reads them here
+    # (TASK-41061). Both routes run on every OS.
+    monkeypatch.setattr(
+        platform_files, "supports_native_process_groups", lambda: native_custody
+    )
     case = owned_capture_case
     original = case.controller.resolve_runtime_turn_configuration_snapshot
     owner_loop, owner_thread = asyncio.get_running_loop(), threading.current_thread()
@@ -357,6 +375,18 @@ async def test_custom_initial_capture_keeps_its_original_sync_route(owned_captur
         )
     assert calls == [(case.session.id, owner_loop, owner_thread)]
     assert captured.mcp_definition_capture == "captured"
+    if native_custody:
+        # Nothing is read at capture, and the original source stays witnessed
+        # for the ordinary tree that resolves it.
+        assert captured.mcp_capture_pending
+        assert not captured.mcp_definition_maximum
+        assert not probe.permission_calls and not probe.read_threads
+        assert not probe.leases
+        assert original_mcp_capture_matches(
+            case.controller, case.session, captured, pending=True
+        )
+        return
+    assert not captured.mcp_capture_pending
     assert "local:one::first" in captured.mcp_definition_maximum
     assert probe.permission_threads and probe.read_threads
     assert all(

@@ -557,19 +557,39 @@ async def test_unrelated_custom_catalog_descriptor_is_not_read_by_preparation(
             )
             assert "local:one::first" in captured.mcp_definition_maximum
         else:
+            from dataclasses import replace
+
             from Tests.Chat.test_console_local_review_hook import (
                 _test_execution_context,
             )
 
+            # Wave2's _compose_local_provider_async never existed on dev
+            # (TASK-42656). The run start's composer is the consumer: with an
+            # empty frozen MCP maximum it reads no catalog, so the unrelated
+            # descriptor must not route the switch read to the loop
+            # (TASK-45830 AC #9; dev's stock pin is
+            # test_conditional_consumers_do_only_required_native_work[local-only]).
             context = _test_execution_context(
                 case.controller._scratch_spaces.snapshot(case.session.id),
                 session_id=case.session.id,
                 tool_configuration={"local_tools_enabled": True},
             )
-            local, review = await case.controller._compose_local_provider_async(
-                session_id=case.session.id, turn_context=context, admitted_roots=()
+            context = replace(
+                context,
+                configuration=replace(
+                    context.configuration, mcp_tool_maximum=frozenset()
+                ),
             )
-            assert local is not None and callable(review)
+            mcp, _, local, review = (
+                await case.controller._compose_agent_request_providers(
+                    session_id=case.session.id,
+                    project_selection=None,
+                    project_authority_guard=None,
+                    turn_context=context,
+                    admitted_roots=(),
+                )
+            )
+            assert mcp is None and local is not None and callable(review)
     assert not observed, "unrelated custom catalog property was dereferenced"
     assert probe.permission_calls and all(
         thread is not threading.current_thread() for _, thread in probe.permission_calls
@@ -637,56 +657,30 @@ def _require_stock_empty_route(case):
     assert composition is not None, "fixture did not qualify the stock MCP route"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("publish_counts", [True, False], ids=["dispatch", "preview"])
-async def test_empty_stock_mcp_maximum_skips_catalog_work(
-    snapshot_case, publish_counts, record_property
-):
-    """An empty stock bound must avoid construction and real catalog reads."""
-    case = snapshot_case
-    _loop_projection(case)
-    _require_stock_empty_route(case)
-    case.app.console_mcp_tool_count = 3
-    case.app.console_mcp_not_connected_count = 1
-    probe = _EmptyMCPCompositionProbe(case)
-    with probe.installed():
-        provider = await case.controller._compose_mcp_provider(
-            case.session.id,
-            publish_counts=publish_counts,
-            maximum_tool_ids=frozenset(),
-            plugin_maximum=None,
-        )
-    record_property("mcp_provider_constructions", probe.provider_constructions)
-    record_property("mcp_catalog_preparations", probe.catalog_preparations)
-    record_property("mcp_catalog_source_reads", len(probe.read_threads))
-    assert provider is None
-    assert (
-        case.app.console_mcp_tool_count,
-        case.app.console_mcp_not_connected_count,
-    ) == ((None, None) if publish_counts else (3, 1))
-    assert probe.provider_constructions == 0
-    assert probe.catalog_preparations == 0
-    assert probe.read_threads == []
-
-
-@pytest.mark.asyncio
-async def test_empty_mcp_live_clears_previous_counts(snapshot_case):
-    case = snapshot_case
-    _loop_projection(case)
-    _require_stock_empty_route(case)
-    with _EmptyMCPCompositionProbe(case).installed() as original:
-        populated = await case.controller._compose_mcp_provider(case.session.id)
-    assert populated is not None and populated.list_catalog()
-    assert original.provider_constructions == 1 and original.read_threads
-    assert case.app.console_mcp_tool_count > 0
-    with _EmptyMCPCompositionProbe(case).installed() as empty:
-        provider = await case.controller._compose_mcp_provider(
-            case.session.id, maximum_tool_ids=frozenset()
-        )
-    assert provider is None
-    assert case.app.console_mcp_tool_count is None
-    assert case.app.console_mcp_not_connected_count is None
-    assert empty.provider_constructions == 0 and not empty.read_threads
+# Retired (owner, 2026-12-11; TASK-45830 AC #9) as superseded by dev's run-start
+# tool design (console_run_start_tools: prepare_console_tools +
+# adopt_console_preparation; 077e5bfa09 maximum_needs_external_catalog). Wave2
+# (3e618d7119) returned before constructing MCPToolProvider; dev constructs it
+# and prepares once off the loop, skipping only the external catalog read.
+# - test_empty_stock_mcp_maximum_skips_catalog_work[dispatch|preview]: an empty
+#   bound yields no provider, no external catalog read, and counts published on
+#   dispatch only. Dev pins: Tests/Chat/test_console_shared_tool_preparation.py::
+#   test_conditional_consumers_do_only_required_native_work[local-only|
+#   no-consumers|killed-local] (empty maximum: no MCP, 0 catalog reads) and
+#   ::test_shared_counts_preserve_live_and_disposable_preview (dispatch vs
+#   preview counts); Tests/MCP/test_console_tool_preparation.py::
+#   test_external_catalog_requirement_is_conservative (an empty frozenset needs
+#   no external catalog) and ::test_frozen_maximum_omits_only_unneeded_catalog_read;
+#   Tests/Chat/test_console_composition_tool_ceiling.py::
+#   test_legacy_none_and_explicit_empty_keep_their_meaning[bound1]; and
+#   test_empty_mcp_maximum_keeps_ordinary_bounds[custom-empty-set] below (the
+#   direct composer: one construction, one preparation, no external read). Zero
+#   constructions and zero preparations are wave2's design and have no dev pin.
+# - test_empty_mcp_live_clears_previous_counts: an empty bound clears counts a
+#   previous live run published. Dev pins None counts for an empty catalog
+#   (Tests/Chat/test_console_agent_swap.py::
+#   test_compose_mcp_provider_publishes_none_counts_when_catalog_empty), but
+#   from unset counts: no dev test starts from published counts.
 
 
 class _CustomEmptyMaximum(frozenset):
@@ -706,19 +700,28 @@ class _CustomEmptyMaximum(frozenset):
 async def test_empty_mcp_maximum_keeps_ordinary_bounds(
     snapshot_case, maximum, has_provider
 ):
+    from tldw_chatbook.Chat.console_run_start_tools import LocalKillSwitchRead
+
     case = snapshot_case
     _loop_projection(case)
     _require_stock_empty_route(case)
+    switch = LocalKillSwitchRead()
     with _EmptyMCPCompositionProbe(case).installed() as probe:
         provider = await case.controller._compose_mcp_provider(
-            case.session.id, maximum_tool_ids=maximum
+            case.session.id, maximum_tool_ids=maximum, local_kill_switch=switch
         )
     assert (provider is not None) is has_provider
     assert probe.provider_constructions == 1
     # The ordinary stock route prepares the catalog once, through the shared
-    # preparation that compose_run_mcp_provider adopts (3e618d7119), and
-    # reads the catalog sources.
-    assert probe.console_preparations == 1 and probe.read_threads
+    # preparation that compose_run_mcp_provider adopts (3e618d7119).
+    assert probe.console_preparations == 1
+    # The preparation was adopted, not refused: a refusal ("MCP preparation
+    # failed; skipping MCP this run") records its error on the switch read.
+    assert switch.read and switch.error is None and switch.value is False
+    # A frozenset-subclass empty bound behaves like the equal plain frozenset
+    # (owner, 2026-12-11): no external catalog read (077e5bfa09). The other
+    # bounds need one.
+    assert bool(probe.read_threads) is (type(maximum) is not _CustomEmptyMaximum)
     assert all(lease not in storage_admission._live_leases for lease in probe.leases)
 
 

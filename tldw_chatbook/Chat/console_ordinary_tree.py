@@ -21,6 +21,7 @@ from tldw_chatbook.Agents.execution_capacity import (
 )
 from tldw_chatbook.Agents.ordinary_tree import (
     OrdinaryTurn as _OrdinaryTurn,
+    capture_ordinary_local_sources,
     capture_ordinary_personal_service as _capture_personal_service,
     encode_ordinary_receipt as _json,  # noqa: F401 - original receipt encoder import
 )
@@ -618,6 +619,7 @@ def _capture_maximum(tree, *, hook_read=None):
                         )
                     }
                     opaque |= "opaque" in tree.local_maximum.values()
+                    opaque |= not capture_ordinary_local_sources(tree)
                     raw = getattr_static(tree.app, "raw_cli_runtime", None)
                     if (
                         raw is not None
@@ -956,6 +958,15 @@ def _capture_other_providers(tree):
                     resolve_effective_state_by_key,
                 )
 
+                from tldw_chatbook.Tools.workspace_tool_executor import (
+                    virtual_source_records,
+                )
+
+                # A replaced provider, parser or executor source is OPAQUE
+                # before it runs (ADR-285; TASK-45831).
+                sources, _functions, native = virtual_source_records()
+                tree.local_source_values += sources
+                opaque |= not native
                 tree.other_maximum["virtual_cli"] = frozenset({"virtual_cli"})
                 tree.virtual_commands = frozenset(
                     command

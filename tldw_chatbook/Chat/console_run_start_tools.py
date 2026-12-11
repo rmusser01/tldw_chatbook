@@ -136,10 +136,20 @@ def capture_run_tool_read(controller, session_id, turn_context, project_guard, *
 
     app = controller.app
     service = getattr(app, "unified_mcp_service", None)
+    maximum = turn_context.mcp_tool_maximum if turn_context is not None else None
+    include_mcp = not (type(maximum) is frozenset and not maximum)
+    # An empty frozen maximum reads no catalog, so an unrelated custom catalog
+    # descriptor must not send the switch read back to the loop, nor be read
+    # (TASK-45830 AC #9). console_tool_inventory._capture_mcp_sources does the same.
+    qualifier = (
+        snapshot.standard_console_catalog_sources
+        if include_mcp
+        else snapshot.standard_console_sources
+    )
     if (
         not original_methods()
         or not providers.controller_factory_current(owner.MCPToolProvider)
-        or not snapshot.standard_console_catalog_sources(service)
+        or not qualifier(service)
     ):
         return result
     app_config = getattr(app, "app_config", None)
@@ -166,13 +176,12 @@ def capture_run_tool_read(controller, session_id, turn_context, project_guard, *
         ):
             raise RecoveryRequired("console_snapshot_owner_changed")
 
-    maximum = turn_context.mcp_tool_maximum if turn_context is not None else None
     enabled = (
         turn_context.tool_configuration.get("local_tools_enabled", owner.LOCAL_TOOLS_DEFAULT_ENABLED)
         if turn_context is not None else
         owner.get_cli_setting("console", "local_tools_enabled", owner.LOCAL_TOOLS_DEFAULT_ENABLED)
     )
-    result._include_mcp = not (type(maximum) is frozenset and not maximum)
+    result._include_mcp = include_mcp
     result._need_local = owner.coerce_bool_setting(enabled, owner.LOCAL_TOOLS_DEFAULT_ENABLED)
     result._share = True
     result._current = current
