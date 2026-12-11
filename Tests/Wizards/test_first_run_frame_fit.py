@@ -1156,7 +1156,8 @@ async def test_tall_tier_double_click_picks_the_provider_clicked(size, provider)
     rows (50-56 at 100 columns) a keyed provider's double-click misfires on
     dev too, and still does here (8 or 9 of these 14 at 200 columns, 7 to 9
     at 100): the picked section's key field starts below the fold there, so
-    revealing it has to scroll the step. That is filed as TASK-34100.12.5.
+    revealing it has to scroll the step. That is filed as TASK-34100.12.5;
+    the band's edge is pinned by the two keyed double-click tests below.
     """
     async with _opened(
         wizard_state.TRACK_QUICK, size, wizard_state.STEP_PROVIDER
@@ -1177,6 +1178,70 @@ async def test_tall_tier_double_click_picks_the_provider_clicked(size, provider)
         assert choices.region.y == list_y, (
             f"{where}: the list moved from row {list_y} to {choices.region.y}"
         )
+
+
+async def _keyed_double_click_misfires(size: tuple[int, int], monkeypatch) -> list[str]:
+    """Double-click each of the 14 rows on a fresh visit; the ones that misfire."""
+    from tldw_chatbook.Chat import local_server_discovery
+
+    async def no_servers(_config, **_kwargs):
+        return ()
+
+    # Nothing found, so no found-server row shifts the list (TASK-34100.12.7).
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", no_servers)
+    missed: list[str] = []
+    for provider in DOUBLE_CLICK_PROVIDERS:
+        async with _opened(
+            wizard_state.TRACK_QUICK, size, wizard_state.STEP_PROVIDER
+        ) as (pilot, wizard):
+            _container, step = current_step(wizard)
+            choices = step.query_one("#setup-provider-choice", OptionList)
+            x = choices.content_region.x + 4
+            y = _option_row_y(choices, f"provider-{provider}")
+            await pilot.click(offset=(x, y))
+            await pilot.pause(0.15)
+            await pilot.click(offset=(x, y))
+            await _settle(pilot, rounds=10)
+            if step.selected_provider_key != provider:
+                missed.append(f"{provider} -> {step.selected_provider_key!r}")
+    return missed
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "TASK-34100.12.5: below 55 rows (57 at 100 columns) a keyed provider's "
+        "key field starts below the fold, so the pick's reveal scrolls the step "
+        "and the list moves up under the second click"
+    ),
+)
+@pytest.mark.parametrize("size", ((200, 54), (100, 56)), ids=("200x54", "100x56"))
+async def test_keyed_double_clicks_at_the_band_edge_pick_the_provider_clicked(
+    size, monkeypatch
+):
+    """TASK-34100.12.5: RED until that task lands; strict, so a fix announces itself.
+
+    The tallest sizes that still misfire, re-measured 2026-12-12: 9 of the 14
+    rows at 200x54 and at 100x56 (clicks 0.15 s apart, a fresh visit each).
+    Remove the xfail mark when the task lands.
+    """
+    missed = await _keyed_double_click_misfires(size, monkeypatch)
+    assert not missed, f"{size[0]}x{size[1]}: {len(missed)} of 14 misfired: {missed}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", ((200, 55), (100, 57)), ids=("200x55", "100x57"))
+async def test_keyed_double_clicks_just_above_the_band_pick_the_provider_clicked(
+    size, monkeypatch
+):
+    """TASK-34100.12.5's band ends here: one row taller, all 14 pick the row clicked.
+
+    Pairs with the strict xfail above (200x54, 100x56), so the band's upper
+    edge is pinned from both sides.
+    """
+    missed = await _keyed_double_click_misfires(size, monkeypatch)
+    assert not missed, f"{size[0]}x{size[1]}: {len(missed)} of 14 misfired: {missed}"
 
 
 @pytest.mark.asyncio
