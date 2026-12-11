@@ -39,5 +39,7 @@ On origin/dev 647f3e6484 the test still failed, for a different reason: since e7
 
 Verified (Windows, private-profile runner, base 647f3e6484): unmarked, 2 of 2 runs fail at setup with RecoveryRequired. Marked, the provider assertion (`active_session.settings.provider == "llama_cpp"`) and the workspace assertions passed in 6 of 6 runs. The whole test passed in 2 of them. The other 4 failed later, at `_wait_for_reply`'s 4 s budget, with the reply still "Generating..." while machine CPU was at 99% from other sessions. Repeating the node inside one process fails by design (the shared bootstrap data home already holds "Workspace A"). The file's other marked tests fail in the same load-timing way with and without this test selected (5-6 of 14), so the marker does not cause them.
 
+Probe (not committed): with `_wait_for_reply`'s budget temporarily raised from 80 to 1200 polls, the marked test passed 1 of 1 (call 27 s at 99% CPU), so the send completes and the 4 s failures are load timing. Status stays In Progress: AC #1 still needs a run that passes at the test's own 4 s budget on a quiet machine or in Linux CI. This file is not in scripts/ui_pr_gate_census.txt, so the PR's light CI may not run it.
+
 Files: Tests/UI/test_console_native_chat_flow.py (one marker line).
 <!-- SECTION:NOTES:END -->
