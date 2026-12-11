@@ -486,8 +486,10 @@ class SetupStepViewport(Container):
     ``max-height`` to that budget; the stylesheet's 36 rows hold until then.
 
     The provider list is the one exception to the cap (review r2, coordinator
-    ruling A). It takes the step's leftover rows but is never shorter than
-    dev's ``40vh``, and a 50-row panel cannot hold dev's list and a picked
+    ruling A). It is dev's ``40vh`` for the whole visit -- never shorter, and
+    no longer stretched to the step's leftover rows, which changed with
+    content that arrives on its own and moved the list under the pointer
+    (re-review 2, item 4) -- and a 50-row panel cannot hold dev's list and a picked
     provider's own section (the Authentication box, a local server's address
     and "Check again" rows, Azure's fields) together. So on Provider the
     panel grows past 50 rows, up to the terminal, by exactly what dev's list
@@ -697,10 +699,12 @@ class SetupStepViewport(Container):
         rows: int | None = None
         if shown is not None and choices is not None:
             self._watch_step(shown)  # a step remounted after a failed compose
-            dev_rows = math.ceil(screen.size.height * PROVIDER_LIST_SHARE)
-            padding = shown.gutter.height + shown.scrollbar_size_horizontal
-            other = shown.virtual_size.height - choices.outer_size.height
-            rows = max(dev_rows, budget - padding - other)
+            # Dev's 40vh, for the whole visit: sizing the list to the step's
+            # leftover rows let content that arrives on its own (local
+            # discovery's "Looked on this computer" block) shrink it under the
+            # pointer, 31 -> 22 rows at 160x52; the pinned top already leaves
+            # the room for the tallest section (re-review 2, item 4).
+            rows = math.ceil(screen.size.height * PROVIDER_LIST_SHARE)
             # The whole ceiling, as _place_panel set it before any pick: the
             # panel still hugs the content, so it passes the cap only by what
             # dev's list and the picked section need.

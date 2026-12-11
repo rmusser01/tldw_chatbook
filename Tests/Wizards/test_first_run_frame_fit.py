@@ -1172,6 +1172,51 @@ async def test_tall_tier_double_click_picks_the_provider_clicked(size, provider)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("size", ((160, 52), (200, 60)), ids=("160x52", "200x60"))
+async def test_the_tall_provider_list_keeps_one_height_while_discovery_arrives(
+    size, monkeypatch
+):
+    """Nothing moves within a step: the provider list keeps its height.
+
+    The tall tier sized the list to the larger of dev's 40vh and the step's
+    leftover rows, and the leftover changed with content that arrives on
+    its own: the list opened at 31 rows at 160x52 (32 at 200x60) and shrank
+    to dev's height when local discovery's "Looked on this computer ..."
+    block appeared, moving every row below it -- and a highlight scrolled
+    into view just before landed outside the list (the flaky legacy-reveal
+    test after re-review 2's stable gutter changed the timing). Provider's
+    pinned top already leaves room for the tallest section, so the list is
+    dev's height from the first frame to the last.
+    """
+    import threading
+
+    from tldw_chatbook.Chat import local_server_discovery
+
+    gate = threading.Event()  # the scan runs on a worker's own event loop
+
+    async def held_scan(_config, **_kwargs):
+        await asyncio.to_thread(gate.wait, 10)
+        return ()
+
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", held_scan)
+    async with _opened(
+        wizard_state.TRACK_QUICK, size, wizard_state.STEP_PROVIDER
+    ) as (pilot, wizard):
+        _container, step = current_step(wizard)
+        choices = step.query_one("#setup-provider-choice", OptionList)
+        before = choices.region.height
+        gate.set()
+        block = step.query_one("#setup-provider-no-server")
+        await wait_until(pilot, lambda: bool(block.display and block.region.height))
+        await _settle(pilot, rounds=10)
+        assert (before, choices.region.height) == (_dev_list_rows(size[1]),) * 2, (
+            f"{size[0]}x{size[1]}: the list was {before} rows, then "
+            f"{choices.region.height} once discovery answered "
+            f"(dev's height: {_dev_list_rows(size[1])})"
+        )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "size",
     ((200, 66), (200, 67), (200, 68), (260, 70)),
