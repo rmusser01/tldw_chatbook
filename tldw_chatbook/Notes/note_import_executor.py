@@ -138,6 +138,14 @@ class LocalTargetFolder:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class LocalTargetNoteMetadata:
+    """Only the existing note fields needed by the import review."""
+
+    title: str
+    version: int
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class LocalTargetNote:
     """Private-safe immutable note state used only for reconciliation."""
 
@@ -271,6 +279,25 @@ class LocalNoteImportTarget:
         if translated_error is not None:
             raise translated_error from None
         raise ImportTargetInternalError from None  # pragma: no cover
+
+    def read_note_metadata(self, note_id: str) -> LocalTargetNoteMetadata | None:
+        """Read an active note's title and version without reading its content."""
+        try:
+            _validate_opaque_id(note_id)
+            with self._db.transaction() as cursor:
+                row = cursor.execute(
+                    "SELECT title, version FROM notes WHERE id = ? AND deleted = 0",
+                    (note_id,),
+                ).fetchone()
+            if row is None:
+                return None
+            title, version = row
+            if not isinstance(title, str) or type(version) is not int or version < 1:
+                raise _ImportTargetContractError
+            return LocalTargetNoteMetadata(title=title, version=version)
+        except Exception as exc:  # noqa: BLE001 - translate target boundary failures
+            translated_error = _translate_exception(exc)
+        raise translated_error from None
 
     def create_note(
         self, *, note_id: str, payload: ParsedNotePayload

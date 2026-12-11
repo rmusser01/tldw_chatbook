@@ -214,10 +214,11 @@ class LibraryNoteImportController:
             NoteImportPhase.INTERRUPTED,
         }
 
-    def attach_view(self, publish, refresh) -> object:
-        """Attach presentation for the current Library visit only."""
+    def attach_view(self, publish, refresh) -> object | None:
+        """Attach the current Library visit, unless import admission closed."""
         if self._closed:
-            raise RuntimeError("Notes import is closed.")
+            # Textual can deliver Mount after the app-owned drain has closed.
+            return None
         self._view = object()
         self._publish_snapshot = publish
         self._refresh_after_settlement = refresh
@@ -583,13 +584,10 @@ class LibraryNoteImportController:
             return ()
         reader = self._review_note_reader
         if reader is None:
-            target = LocalNoteImportTarget(
+            reader = LocalNoteImportTarget(
                 db=binding.database,
                 folder_repository=binding.folders,
-            )
-
-            def reader(note_id: str) -> Any:
-                return target.read_note(note_id=note_id)
+            ).read_note_metadata
 
         effects: list[NoteImportReviewEffect] = []
         for item in matched:
