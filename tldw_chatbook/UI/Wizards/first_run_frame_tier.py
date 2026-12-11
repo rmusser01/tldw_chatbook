@@ -26,6 +26,7 @@ by ``FirstRunSetupWizard.py``; ``BaseWizard.py`` stays untouched.
 
 from __future__ import annotations
 
+import itertools
 import math
 from fractions import Fraction
 from pathlib import Path
@@ -347,6 +348,11 @@ def reveal_after_refresh(widget: Widget) -> None:
 
 #: The latest focus reveal asked for on each screen (re-review 2, item 3).
 _REVEAL_TOKENS: WeakKeyDictionary[Screen, int] = WeakKeyDictionary()
+#: The layout wait each subscriber is owed (TASK-34100.12 final check, item
+#: 1), from a counter that never repeats, so a callback still queued from an
+#: earlier wait can never pass for a newer one.
+_LAYOUT_WAIT_TOKENS: WeakKeyDictionary[Widget, int] = WeakKeyDictionary()
+_LAYOUT_WAIT_COUNTER = itertools.count(1)
 
 
 def run_after_next_layout(
@@ -371,7 +377,14 @@ def _after_next_layout(screen: Screen, widget: Widget, callback: Callable[[], No
 
     Textual's ``Signal.subscribe`` appends a node's callbacks, so the node's
     earlier subscription is dropped first: a later call for ``widget``
-    replaces the earlier one rather than running beside it.
+    replaces the earlier one rather than running beside it. A published
+    signal reaches ``widget`` through ``call_next``, so the callback runs
+    some time after the publish; each wait carries a token, and a callback
+    whose wait is no longer the subscriber's latest -- it already ran on an
+    earlier publish, or a newer wait replaced it while it sat in the queue
+    -- does nothing (TASK-34100.12 final check, item 1: two publishes in
+    that window ran it twice, and the older callback unsubscribed the newer
+    wait and ran in its place).
 
     Args:
         screen: The screen whose layout is awaited.
@@ -379,8 +392,13 @@ def _after_next_layout(screen: Screen, widget: Widget, callback: Callable[[], No
         callback: What to run once the layout has landed.
     """
     signal = screen.screen_layout_refresh_signal
+    token = next(_LAYOUT_WAIT_COUNTER)
+    _LAYOUT_WAIT_TOKENS[widget] = token
 
     def once(_screen: Screen) -> None:
+        if _LAYOUT_WAIT_TOKENS.get(widget) != token:
+            return  # ran already, or a newer wait for this subscriber took over
+        del _LAYOUT_WAIT_TOKENS[widget]
         signal.unsubscribe(widget)
         callback()
 
