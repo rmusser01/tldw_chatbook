@@ -85,7 +85,11 @@ class WorkflowConsoleContext(Vertical):
     def apply_context(self, item: HomeActiveWorkItem | None) -> None:
         """Update only stable labels/buttons; draft and focus remain attached."""
         self.item = item
-        if not self.is_mounted:
+        # TASK-46101: `is_mounted` stays True while a removal prunes this
+        # region, and its children exit before it detaches. A late adapter
+        # read (the first-entry recompose removes the placeholder's region)
+        # must not query them; same liveness test as `_controls_live`.
+        if not self.is_mounted or not self.is_attached or self._pruning:
             return
         status = "No active workflow run"
         if item:
