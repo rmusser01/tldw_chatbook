@@ -815,7 +815,7 @@ def test_prompt_branch_returns_true_to_defer_lower_priority_startup_offers(
     top of the recovery dialog.
     """
     from tldw_chatbook.app import TldwCli
-    import tldw_chatbook.UI.Wizards.first_run_setup_state as state_module
+    import tldw_chatbook.Setup.entry as state_module
 
     monkeypatch.setattr(
         state_module, "setup_recovery_action", lambda app_config, environ: "prompt"

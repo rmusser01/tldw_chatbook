@@ -2843,9 +2843,7 @@ class TldwCli(
             self._deferred_focus_request = _focus_requested
             return TAB_HOME
         try:
-            from tldw_chatbook.UI.Wizards.first_run_setup_state import (
-                setup_recovery_action,
-            )
+            from tldw_chatbook.Setup.entry import setup_recovery_action
 
             if setup_recovery_action(self.app_config, os.environ) in {
                 "offer",
@@ -3716,7 +3714,7 @@ class TldwCli(
         if getattr(self, "_first_run_startup_action_scheduled", False):
             return False
         try:
-            from tldw_chatbook.UI.Wizards.first_run_setup_state import (
+            from tldw_chatbook.Setup.entry import (
                 env_keys_that_silenced_first_run,
                 setup_recovery_action,
                 should_show_resume_toast,
@@ -3933,7 +3931,7 @@ class TldwCli(
         if result == "later":
             return
 
-        from tldw_chatbook.UI.Wizards import first_run_setup_state as wizard_state
+        from tldw_chatbook.Setup import entry as wizard_state
         from tldw_chatbook.UI.Wizards.setup_entry import ORIGIN_RECOVERY, open_setup_wizard
         from tldw_chatbook.config import save_settings_to_cli_config
 
