@@ -39,6 +39,13 @@ def test_missing_keyring_status_reads_marker_without_backup_catalogs(tmp_path):
             'tldw_chatbook.DB.recovery_workflow_schema',
         })
         assert not unexpected, unexpected
+        # A send can resolve the profile without starting the interview workflow.
+        interview_modules = {
+            'tldw_chatbook.Personal_Context.' + name
+            for name in ('interview_coordinator', 'interview_diff',
+                         'interview_draft_repository', 'interview_provider')
+        }
+        assert not (loaded_interviews := interview_modules.intersection(sys.modules)), sorted(loaded_interviews)
         print('locked status preserved without backup catalogs')
         '''
     )
@@ -62,3 +69,30 @@ def test_restore_marker_owner_refuses_writable_creation(tmp_path):
     with pytest.raises(ValueError, match="read-only"):
         connect_private_sqlite("personal_context.restore_marker", destination)
     assert not destination.exists()
+
+
+def test_package_interview_exports_resolve_to_their_original_objects():
+    from importlib import import_module
+
+    import tldw_chatbook.Personal_Context as package
+
+    exports = {
+        "interview_coordinator": (
+            "InterviewCommitOutcomeUnknownError", "InterviewCommitReceipt",
+            "InterviewSession", "ProfileInterviewCoordinator",
+        ),
+        "interview_diff": ("InterviewDiff", "InterviewDiffChange", "build_interview_diff"),
+        "interview_draft_repository": (
+            "InterviewDraftConflictError", "InterviewDraftExpiredError",
+            "InterviewDraftRepository", "StoredInterviewDraft",
+        ),
+        "interview_provider": (
+            "ConfiguredModelQuestionProvider", "FixedQuestionProvider",
+            "InterviewProviderError", "InterviewProviderRequest", "InterviewQuestionProvider",
+        ),
+    }
+    for module, names in exports.items():
+        for name in names:
+            assert name in dir(package) and name in package.__all__
+            public = getattr(package, name)
+            assert public is getattr(import_module("." + module, package.__name__), name)
