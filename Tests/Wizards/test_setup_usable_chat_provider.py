@@ -122,14 +122,27 @@ class TestCasesThatKeepTodaysAnswer:
         assert row.detail == "llama_cpp"
 
     def test_use_this_server_then_skip_model_still_reads_ticked(self):
-        """c394a7c584: a Model skip saves the connection and no [chat_defaults]."""
+        """c394a7c584: a Model skip saves the connection and no [chat_defaults].
+
+        The kept answer is the one on screen: dev's Summary already reads
+        "✓ Provider — llama.cpp (connection saved)" here, through the
+        model-skip overlay (``first_run_model_skip``), which rewrites the row
+        in the run that skipped. The raw row under it read ✗ on dev (the skip
+        leaves chat_defaults at the template's OpenAI); the one predicate
+        ticks it too, so a later run without the overlay agrees (delta 4).
+        """
         config = _llama_save(_template(), endpoint=TEMPLATE_LLAMA_URL, model="")
         config["first_run"] = {"setup_started": True}
 
         assert config["chat_defaults"]["provider"] == "OpenAI"  # untouched
         assert config["provider_setup"]["confirmed"] == {"llama_cpp": True}
         assert _usable(config, {}) is True
-        assert _provider_row(config, {}).ok is True
+        row = _provider_row(config, {})
+        assert row.ok is True
+        # Known limitation (review g08-r1-02), not a choice: the raw detail
+        # still names chat_defaults' provider, as dev's row did for a key; the
+        # row's owner decides the wording (TASK-34100.20 notes, delta 4).
+        assert row.detail == "OpenAI"
 
 
 # --- template values never count ---------------------------------------------
@@ -253,12 +266,57 @@ class TestBehaviourDeltas:
         assert should_offer_wizard(config, {"OPENAI_API_KEY": "sk-g08-env"}) is True
 
     def test_another_providers_saved_server_ticks_the_summary_row(self):
-        """The row now asks the one predicate: any usable provider."""
+        """The row now asks the one predicate: any usable provider.
+
+        Its detail still names chat_defaults' provider (dev did the same when
+        another provider held the key). Review g08-r1-02 found that it can now
+        name a provider that cannot chat; the row's owner settles the wording
+        (TASK-34100.20 notes, delta 4), so this pins today's text.
+        """
         config = _llama_save(_template(), endpoint=USER_LLAMA_URL, model="")
         config["first_run"] = {"setup_started": True}
         config["chat_defaults"] = {"provider": "anthropic", "model": ""}
 
-        assert _provider_row(config, {}).ok is True
+        row = _provider_row(config, {})
+        assert row.ok is True
+        assert row.detail == "anthropic"
+
+    @pytest.mark.parametrize(
+        "edit",
+        ["model_at_template_endpoint", "chat_defaults_names_it", "older_template_endpoint"],
+    )
+    def test_dev_legacy_provenance_counts_a_keyless_edit_with_no_setup_table(self, edit):
+        """Delta 5 (review g08-r1-01): with no [provider_setup] table (no
+        provider save has run on this profile), the keyless rule is dev's
+        legacy provenance fallback, ``provider_setup_is_explicitly_configured``.
+        That fallback counts any owned value differing from today's template,
+        so a model edit at the template endpoint, chat_defaults naming the
+        provider with a model, and an older template's endpoint (llama.cpp's
+        pre-2026-07-23 ``/completion`` URL, 8180a63dd5) all count. Under owner
+        question 1's default (a) that skips the boot offer and the env-key
+        notice."""
+        config = _template()
+        config.pop("first_run", None)
+        if edit == "model_at_template_endpoint":
+            config["api_settings"]["ollama"]["model"] = "llama3"
+        elif edit == "chat_defaults_names_it":
+            config["chat_defaults"] = {"provider": "llama_cpp", "model": "qwen2.5"}
+        else:
+            config["api_settings"]["llama_cpp"]["api_url"] = (
+                "http://localhost:8080/completion"
+            )
+        environ = {"OPENAI_API_KEY": "sk-g08-env"}
+
+        assert "provider_setup" not in config
+        assert _usable(config, {}) is True
+        assert should_offer_wizard(config, {}) is False
+        assert env_keys_that_silenced_first_run(config, environ) == ()
+
+        # Once any provider save has written [provider_setup], only
+        # confirmed.<key> counts, and the same edits are template values again.
+        config["provider_setup"] = {"confirmed": {}}
+        assert _usable(config, {}) is False
+        assert should_offer_wizard(config, {}) is True
 
 
 # --- the env-key notice follows the same gate ----------------------------------
@@ -350,7 +408,7 @@ def _template_configs(draw):
 )
 @given(
     config=_template_configs(),
-    addition=st.sampled_from(("neither", "key", "endpoint")),
+    addition=st.sampled_from(("neither", "key", "endpoint", "model")),
     keyed=st.sampled_from(_KEYED_TABLES),
     keyless=st.sampled_from(_KEYLESS_URL_TABLES),
     confirmed=st.booleans(),
@@ -372,6 +430,16 @@ def test_generated_template_configs_count_only_a_real_key_or_a_users_endpoint(
         table[field_name] = f"http://127.0.0.1:{port}/v1"
         if confirmed:
             config["provider_setup"] = {"confirmed": {_provider_key(keyless): True}}
+    elif addition == "model":
+        # Delta 5: a model typed at the template endpoint counts only through
+        # dev's legacy provenance, i.e. while no [provider_setup] table exists.
+        table = config["api_settings"].setdefault(
+            keyless, deepcopy(DEFAULT_CONFIG_FROM_TOML["api_settings"][keyless])
+        )
+        table["model"] = f"user-model-{port}"
+        if confirmed:
+            config["provider_setup"] = {"confirmed": {}}
 
-    assert _usable(config, {}) is (addition != "neither")
-    assert should_offer_wizard(config, {}) is (addition == "neither")
+    usable = addition in ("key", "endpoint") or (addition == "model" and not confirmed)
+    assert _usable(config, {}) is usable
+    assert should_offer_wizard(config, {}) is (not usable)
