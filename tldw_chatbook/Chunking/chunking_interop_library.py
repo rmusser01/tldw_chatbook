@@ -20,6 +20,17 @@ from tldw_chatbook.Utils.timestamps import utc_now_iso
 
 logger = logging.getLogger(__name__)
 
+# The template a Media row was chunked with: the TOP-LEVEL ``template`` key
+# of its ``chunking_config`` JSON. Both readers below (usage lookup and
+# statistics) use this one expression, so they can never disagree about
+# which documents use a template, whatever the stored separators, key order
+# or escaping (TASK-19645). ``CASE`` (not ``AND``) guarantees a non-JSON row
+# never reaches ``json_extract``, which raises ``malformed JSON`` on it.
+_STORED_TEMPLATE_NAME_SQL = (
+    "CASE WHEN json_valid(chunking_config) "
+    "THEN json_extract(chunking_config, '$.template') END"
+)
+
 
 class ChunkingTemplateError(Exception):
     """Base exception for chunking template related errors."""
@@ -573,6 +584,11 @@ class ChunkingInteropService:
         """
         Get all documents using a specific template.
 
+        Matches the stored ``chunking_config``'s top-level ``template`` key
+        exactly (case-sensitive, no wildcards), the same expression
+        ``get_template_statistics`` groups by; rows whose config is not
+        JSON never match.
+
         Args:
             template_name: Template name to search for
 
@@ -582,13 +598,9 @@ class ChunkingInteropService:
         try:
             conn = self.media_db.get_connection()
             cursor = conn.execute(
-                """
-                SELECT id, title, author, type, chunking_config
-                FROM Media
-                WHERE chunking_config LIKE ?
-                AND deleted = 0
-            """,
-                (f'%"template": "{template_name}"%',),
+                "SELECT id, title, author, type, chunking_config FROM Media "
+                f"WHERE {_STORED_TEMPLATE_NAME_SQL} = ? AND deleted = 0",
+                (template_name,),
             )
 
             documents = []
@@ -706,9 +718,9 @@ class ChunkingInteropService:
             doc_stats = cursor.fetchone()
 
             # Get most used templates
-            cursor = conn.execute("""
+            cursor = conn.execute(f"""
                 SELECT
-                    json_extract(chunking_config, '$.template') as template_name,
+                    {_STORED_TEMPLATE_NAME_SQL} as template_name,
                     COUNT(*) as usage_count
                 FROM Media
                 WHERE chunking_config IS NOT NULL

@@ -1543,8 +1543,8 @@ class TestAutoChainPdfSeam:
             plan_db.close_connection()
 
     def test_auto_template_tier_config_satisfies_both_readers(self, media_db, tmp_path):
-        """Reader 1 (LIKE) and reader 2 (json_extract) round-trip the
-        template-tier row exactly as #2's do."""
+        """Both readers (one shared ``$.template`` expression since
+        TASK-19645) round-trip the template-tier row exactly as #2's do."""
         from tldw_chatbook.Chunking.chunking_interop_library import (
             get_chunking_service,
         )
@@ -1553,11 +1553,6 @@ class TestAutoChainPdfSeam:
         _seed_classifier_template(media_db)
         media_id = self._auto_ingest(_minimal_app(media_db), media_db, source)
 
-        cursor = media_db.execute_query(
-            "SELECT id FROM Media WHERE chunking_config LIKE ? AND deleted = 0",
-            (f'%"template": "{AUTO_PDF_TEMPLATE_NAME}"%',),
-        )
-        assert [row["id"] for row in cursor.fetchall()] == [media_id]
         cursor = media_db.execute_query(
             "SELECT json_extract(chunking_config, '$.template') AS t FROM Media "
             "WHERE id = ?",
