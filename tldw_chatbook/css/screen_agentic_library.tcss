@@ -1,10 +1,10 @@
 /* ========================================
  * GENERATED FILE - DO NOT EDIT DIRECTLY
  * ========================================
- * library-owned rules split out of features/_library.tcss + features/_library_panels.tcss + features/_library_notes_panels.tcss + features/_library_artifacts.tcss
+ * library-owned rules split out of features/_library.tcss + features/_library_panels.tcss + features/_library_prompt_studio.tcss + features/_library_notes_panels.tcss + features/_library_artifacts.tcss
  * by build_css.py (TASK-25812/TASK-24459). Loaded via the owning screen's
  * CSS_PATH, so these bytes are parsed on first visit instead of before
- * first paint. Edit features/_library.tcss + features/_library_panels.tcss + features/_library_notes_panels.tcss + features/_library_artifacts.tcss and re-run build_css.py.
+ * first paint. Edit features/_library.tcss + features/_library_panels.tcss + features/_library_prompt_studio.tcss + features/_library_notes_panels.tcss + features/_library_artifacts.tcss and re-run build_css.py.
  * ======================================== */
 
 $ds-surface-panel: $panel;
@@ -4455,6 +4455,7 @@ LibraryIngestCanvas #library-ingest-latest-batch {
     height: auto;
     text-style: bold;
 }
+/* Prompt Studio dialogs, loaded with the Library screen stylesheet. */
 
 StudioDialog.library-studio-dialog {
     align: center middle;

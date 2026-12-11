@@ -141,7 +141,7 @@ WIDE_TIER_SPLITS = (
         ".workflow-run-dialog",
     ),
     (
-        "features/_library_panels.tcss",
+        "features/_library_prompt_studio.tcss",
         "screen_agentic_library.tcss",
         "StudioDialog.library-studio-dialog > VerticalScroll",
     ),
