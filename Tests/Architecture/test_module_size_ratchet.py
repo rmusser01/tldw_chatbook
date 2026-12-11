@@ -1229,10 +1229,10 @@ _BUDGETS: dict[str, int] = {
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # TASK-41630, 2026-11-18 (owner rule: a fix raises the row by its own
     # lines): 7010 -> 7012, the rail gets the Console's MCP off reason.
-    # 2026-12-10, owner decision (expand limits, never contort code),
-    # TASK-41905, 2026-12-10: 7012 -> 7018, the canvas-delete disarm returns
-    # once the workbench is pruning or its Servers canvas has gone.
-    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 7018,
+    # TASK-41905, 2026-12-10 (owner decision: expand limits, never contort
+    # code): 7012 -> 7020, the canvas-delete disarm returns once the
+    # workbench is pruning or its Servers canvas has gone.
+    "tldw_chatbook/UI/MCP_Modules/mcp_workbench.py": 7020,
     # Tier-2 review S03/S04: the two largest TTS modules had no row at all,
     # though both are larger in CLASS terms than every row above them
     # (TTSProfileRepository 4,880 lines / 118 methods; TTSService 2,825 / 93)

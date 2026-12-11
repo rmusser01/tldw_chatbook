@@ -61,5 +61,5 @@ The race exists on dev (2fc70869d4), and this change fixes it. It shipped in TAS
   - `scripts/ui_pr_gate_census.txt` gains both deep-link nodes and the forcing test.
   - `MINIMUM_FILES` goes from 3139 to 3142, the census checker's count.
   - Both nodes ran 10 times at `-n 4`: 10 of 10 passed, 2 of 2 each run, load 18 to 25.
-- **Ratchet**: `Tests/Architecture/test_module_size_ratchet.py` row for `mcp_workbench.py` goes from 7012 to 7018, with the dated owner-decision comment (expand limits, never contort code).
+- **Ratchet**: `Tests/Architecture/test_module_size_ratchet.py` row for `mcp_workbench.py` goes from 7012 to 7020, with the dated owner-decision comment (expand limits, never contort code).
 <!-- SECTION:NOTES:END -->

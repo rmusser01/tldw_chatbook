@@ -4126,8 +4126,10 @@ class MCPWorkbench(Container):
         # `show_detail()` -- same DuplicateIds hazard the lock exists for.
         async with self._sync_children_lock:
             # TASK-41905: Textual prunes this workbench's children before its
-            # Unmount cancels this worker, so the lock can come back with the
-            # Servers canvas, or its toolbar, already gone.
+            # Unmount cancels this worker, so the lock can come back mid-prune
+            # with the Servers canvas, or its toolbar, already gone; the
+            # `_pruning` return covers that. The canvas is composed eagerly and
+            # the workbench never recomposes, so the lookup is only defensive.
             if not self.is_attached or self._pruning:
                 return
             servers = self.query(MCPServersMode)

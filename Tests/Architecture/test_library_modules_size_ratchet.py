@@ -1176,11 +1176,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-18, TASK-41500 (owner decision 2026-10-04, same rule): 2056 ->
     # 2061 (+5). The scope recovery block mounts nothing once the app's exit
     # fence has detached its container (the boot-with-search MountError).
-    # 2026-12-10, TASK-44962: owner decision (expand limits, never contort
-    # code), TASK-44962, 2026-12-10: 2061 -> 2070 (+9 over the row, +13 over
-    # the measured 2057). The query-status refresh looks its controls and Run
-    # up with query() and returns whether they are still live, so a panel
-    # refresh that lands mid-prune ends quietly instead of raising NoMatches.
+    # 2026-12-10, TASK-44962 (owner decision: expand limits, never contort
+    # code): 2061 -> 2070 (+9). The query-status refresh looks its controls
+    # and Run up with query() and returns whether they are still live, so a
+    # panel refresh that lands mid-prune ends quietly instead of NoMatches.
     "tldw_chatbook/UI/Library_Modules/library_rag_search_controller.py": 2070,
     "tldw_chatbook/UI/Library_Modules/library_skill_import_controller.py": 805,
     # 2026-09-25, TASK-32954 (built-in skills): +3 lines threading the

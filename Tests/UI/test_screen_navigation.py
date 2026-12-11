@@ -1610,6 +1610,33 @@ def _hold_removal_window(screen) -> SimpleNamespace:
     return window
 
 
+def _hold_exit_after_detach(monkeypatch, node) -> tuple[asyncio.Event, asyncio.Event]:
+    """Hold ``node``'s removal just after it has left the DOM (TASK-44962).
+
+    Textual removes a subtree leaf first: ``Widget._message_loop_exit``
+    gathers the node's child tasks, dispatches its Unmount and then unlinks it
+    from its parent, and every ancestor's own exit gathers this one before the
+    ancestor's Unmount runs, which is what cancels that ancestor's workers.
+    Holding the exit after the original returns keeps every ancestor attached
+    and ``_pruning`` while ``node`` is already gone: the window a worker's late
+    read lands in.
+
+    Returns:
+        ``(gone, release)``: ``gone`` is set once ``node`` has left the DOM;
+        set ``release`` to let the removal finish.
+    """
+    finish_exit = node._message_loop_exit
+    gone, release = asyncio.Event(), asyncio.Event()
+
+    async def leave_then_hold() -> None:
+        await finish_exit()
+        gone.set()
+        await release.wait()
+
+    monkeypatch.setattr(node, "_message_loop_exit", leave_then_hold)
+    return gone, release
+
+
 @pytest.mark.asyncio
 async def test_workflows_and_schedules_updates_during_removal_touch_no_controls():
     """TASK-41501 review r16nv-rev1: the ``_pruning`` half of the check.
@@ -1772,15 +1799,7 @@ async def test_workflows_console_context_read_landing_mid_prune_ends_quietly(
         assert await _settle(pilot, read_started.is_set, timeout=30)
         (worker,) = context_workers()
         status = context.query_one("#workflows-run-status")
-        finish_exit = status._message_loop_exit
-        status_gone, release_prune = asyncio.Event(), asyncio.Event()
-
-        async def leave_then_hold():
-            await finish_exit()
-            status_gone.set()
-            await release_prune.wait()
-
-        monkeypatch.setattr(status, "_message_loop_exit", leave_then_hold)
+        status_gone, release_prune = _hold_exit_after_detach(monkeypatch, status)
         try:
             app.post_message(NavigateToScreen("schedules"))
             await asyncio.wait_for(status_gone.wait(), timeout=15)
@@ -1826,15 +1845,7 @@ async def test_workflows_layout_before_the_authoring_panes_mount_is_quiet(
         screen = app.screen
         assert isinstance(screen, WorkflowsScreen) and screen.controller is None
         content = screen.query_one("#screen-content")
-        finish_exit = content._message_loop_exit
-        content_gone, release_prune = asyncio.Event(), asyncio.Event()
-
-        async def leave_then_hold():
-            await finish_exit()
-            content_gone.set()
-            await release_prune.wait()
-
-        monkeypatch.setattr(content, "_message_loop_exit", leave_then_hold)
+        content_gone, release_prune = _hold_exit_after_detach(monkeypatch, content)
         errors = []
         try:
             release.set()
@@ -5008,7 +5019,7 @@ async def test_research_workspace_runs_round_trip_restores_independent_context(
     "held_read", ["receipts-read", "owner-read", "owner-failure", "owner-denied"]
 )
 async def test_sources_refresh_landing_after_the_screen_began_unmounting_ends_quietly(
-    held_read,
+    monkeypatch, held_read
 ):
     """TASK-44962 AC#1: Textual prunes a screen's children before the screen's
     Unmount cancels its workers. A Sources refresh whose read returns in that
@@ -5089,8 +5100,6 @@ async def test_sources_refresh_landing_after_the_screen_began_unmounting_ends_qu
             await self.push_screen(screen)
 
     app = _ScreenHost()
-    receipts_gone = asyncio.Event()
-    release_prune = asyncio.Event()
 
     async with app.run_test(size=(120, 30)) as pilot:
         assert await _settle(
@@ -5107,14 +5116,7 @@ async def test_sources_refresh_landing_after_the_screen_began_unmounting_ends_qu
         receipts = region.query_one(
             "#research-source-receipts", ResearchSourceReceiptList
         )
-        finish_exit = receipts._message_loop_exit
-
-        async def leave_then_hold() -> None:
-            await finish_exit()
-            receipts_gone.set()
-            await release_prune.wait()
-
-        receipts._message_loop_exit = leave_then_hold
+        receipts_gone, release_prune = _hold_exit_after_detach(monkeypatch, receipts)
         try:
             popping = app.pop_screen()
             await asyncio.wait_for(receipts_gone.wait(), timeout=15)
@@ -5700,8 +5702,9 @@ async def test_mcp_deep_link_with_explicit_context_lands_on_tools_hub(request):
         assert settings.active_category == SettingsCategoryId.TOOLS.value
         pane = settings.query_one("#settings-tools-hub", ToolsHubPanel)
         # TASK-44962: the hub panel mounts before it builds its workbench.
-        await _settle(pilot, lambda: pane.workbench is not None, timeout=30)
-        assert pane.workbench is not None
+        assert await _settle(
+            pilot, lambda: pane.workbench is not None, timeout=30
+        ), "the hub never built its workbench"
         # The caller's mode lands too: the hub pane applies the initial view
         # state at the end of the workbench's initial reload worker (see
         # test_panel_view_state_round_trip), so poll for the mode.
@@ -5755,8 +5758,9 @@ async def test_tools_settings_deep_link_with_profile_payload_lands(request):
         assert settings.active_category == SettingsCategoryId.TOOLS.value
         pane = settings.query_one("#settings-tools-hub", ToolsHubPanel)
         # TASK-44962: the hub panel mounts before it builds its workbench.
-        await _settle(pilot, lambda: pane.workbench is not None, timeout=30)
-        assert pane.workbench is not None
+        assert await _settle(
+            pilot, lambda: pane.workbench is not None, timeout=30
+        ), "the hub never built its workbench"
         deadline = time.monotonic() + 5.0
         while (
             time.monotonic() < deadline
@@ -5820,15 +5824,7 @@ async def test_mcp_canvas_delete_disarm_landing_mid_prune_ends_quietly(
             if gone == "servers-canvas"
             else servers.query_one("#mcp-detail-toolbar")
         )
-        finish_exit = target._message_loop_exit
-        target_gone, release_prune = asyncio.Event(), asyncio.Event()
-
-        async def leave_then_hold():
-            await finish_exit()
-            target_gone.set()
-            await release_prune.wait()
-
-        monkeypatch.setattr(target, "_message_loop_exit", leave_then_hold)
+        target_gone, release_prune = _hold_exit_after_detach(monkeypatch, target)
         lock = workbench._sync_children_lock
         await lock.acquire()
         held = True
@@ -6198,7 +6194,7 @@ async def test_rag_query_status_refresh_ends_quietly_when_its_controls_left_mid_
     outcome or an answer landing) can run while the panel's children are
     being pruned. It checked only that the panel was present, then looked the
     query controls and Run up with ``query_one``: NoMatches, a WorkerFailed.
-    The refresh is held behind the panel lock while a mode change's recompose
+    The refresh is held behind the panel lock while ``sync_state``'s recompose
     prunes the children, and the pruned target's exit is held after it left
     the DOM, so the panel stays mounted with that control gone.
     """
@@ -6234,15 +6230,7 @@ async def test_rag_query_status_refresh_ends_quietly_when_its_controls_left_mid_
         monkeypatch.setattr(
             screen, "_refresh_library_rag_query_status_widgets", recorded_status_refresh
         )
-        finish_exit = target._message_loop_exit
-        target_gone, release_prune = asyncio.Event(), asyncio.Event()
-
-        async def leave_then_hold():
-            await finish_exit()
-            target_gone.set()
-            await release_prune.wait()
-
-        monkeypatch.setattr(target, "_message_loop_exit", leave_then_hold)
+        target_gone, release_prune = _hold_exit_after_detach(monkeypatch, target)
 
         try:
             async with screen._rag_search_state.panel_refresh_lock:
@@ -6278,7 +6266,7 @@ async def test_rag_query_status_refresh_stops_when_a_prune_starts_during_its_rem
     monkeypatch,
 ):
     """TASK-44962 AC#2, the prune landing inside the refresh: the query-status
-    refresh awaits each old callout's removal, and a mode change's recompose
+    refresh awaits each old callout's removal, and ``sync_state``'s recompose
     can start pruning the panel's children meanwhile. The refresh must report
     the controls as going, so the panel refresh stops before it looks up the
     already-removed scope region (NoMatches).
@@ -6326,15 +6314,7 @@ async def test_rag_query_status_refresh_stops_when_a_prune_starts_during_its_rem
 
         monkeypatch.setattr(callout, "remove", held_remove)
         run_button = panel.query_one("#library-rag-run-query")
-        finish_exit = run_button._message_loop_exit
-        run_gone, release_prune = asyncio.Event(), asyncio.Event()
-
-        async def leave_then_hold():
-            await finish_exit()
-            run_gone.set()
-            await release_prune.wait()
-
-        monkeypatch.setattr(run_button, "_message_loop_exit", leave_then_hold)
+        run_gone, release_prune = _hold_exit_after_detach(monkeypatch, run_button)
 
         try:
             worker = screen.run_worker(
