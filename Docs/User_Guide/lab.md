@@ -181,8 +181,10 @@ internet connection.
   voice's language (English when the mixer is empty).
 - **▶ Preview** speaks the **Sample** line with the current mix and speed,
   without saving it first, and plays it while you stay in the mixer. Only one
-  preview runs at a time. When Kokoro isn't ready, Preview is disabled and the
-  reason is shown below it.
+  preview runs at a time. Preview follows Kokoro's **Use ONNX** setting in
+  global Settings: it needs the ONNX runtime when that is on, and the PyTorch
+  runtime when it is off. When that runtime isn't installed, or Kokoro isn't
+  ready, Preview is disabled and the reason is shown below it.
 
 **Recipes.** The **Recipe** field shows the current mix as text, and pasting
 a recipe into it loads that mix. A recipe is one to five voice IDs joined by
