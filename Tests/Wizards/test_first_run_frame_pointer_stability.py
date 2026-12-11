@@ -23,7 +23,7 @@ from types import SimpleNamespace
 
 import pytest
 from textual.screen import Screen
-from textual.widgets import Input
+from textual.widgets import Button, Input
 
 from Tests.Wizards.provider_step_harness import (
     WizardHost,
@@ -515,6 +515,50 @@ async def test_double_clicking_a_found_engines_row_picks_it(size, monkeypatch):
 # -- Re-review 4, item 1: a scrolled Provider step under a double-click ------
 
 
+async def _open_a_local_servers_whole_section(pilot, wizard) -> None:
+    """Click llama.cpp, open both of its collapsibles and press Find local servers.
+
+    The reviewer's set-up for re-review 5's item 1: the section is then tall
+    enough that the step scrolls, with the shared API key field (inside
+    Authentication) sitting below the fold.
+    """
+    from textual.widgets import Collapsible
+
+    from Tests.Wizards.provider_step_harness import click_provider_row
+
+    _container, step = current_step(wizard)
+    await click_provider_row(pilot, step, "provider-llama_cpp")
+    await _settle(pilot, rounds=15)
+    for selector in ("#setup-provider-no-server-help", "#setup-provider-auth-toggle"):
+        collapsible = step.query_one(selector, Collapsible)
+        if collapsible.display and collapsible.collapsed:
+            collapsible.collapsed = False
+            await _settle(pilot, rounds=15)
+    results = step.query_one("#setup-provider-detection-results")
+    results.add_class("hidden")  # shown again when this Find answers
+    step.query_one("#setup-provider-detect", Button).press()
+    await wait_until(pilot, lambda: not results.has_class("hidden"))
+    await _settle(pilot, rounds=15)
+
+
+def _reveal_before_layout(monkeypatch, step) -> None:
+    """Run any key-field reveal the step schedules at once, as if no layout landed.
+
+    Re-review 5, item 1: the reveal a pick schedules with call_after_refresh
+    ran, about twice in 150 tries under load, before the pick's layout; the
+    shared key field still had the region of the section before the pick.
+    """
+    scheduled = step.call_after_refresh
+
+    def at_once(callback, *args, **kwargs):
+        if getattr(callback, "__name__", "") == "_reveal_after_layout":
+            callback(*args, **kwargs)
+            return True
+        return scheduled(callback, *args, **kwargs)
+
+    monkeypatch.setattr(step, "call_after_refresh", at_once)
+
+
 async def _scroll_provider_to_its_key_field(pilot, wizard, *, refused: bool) -> int:
     """The reviewer's flow: llama.cpp, Authentication open, Find, then the key.
 
@@ -544,12 +588,20 @@ async def _scroll_provider_to_its_key_field(pilot, wizard, *, refused: bool) -> 
     return int(step.scroll_y)
 
 
+_SCROLLED_FLOWS = [
+    pytest.param(size, flow, id=f"{size[0]}x{size[1]}-{flow}")
+    for size in ((220, 100), (120, 90), (210, 80))
+    for flow in ("find", "find-refused")
+] + [
+    # Re-review 5, item 1: no Tab; the pick's own key-field reveal runs first.
+    pytest.param(size, "stale-key", id=f"{size[0]}x{size[1]}-stale-key")
+    for size in ((200, 60), (210, 80))
+]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("which", ("first", "middle", "last"))
-@pytest.mark.parametrize("flow", ("find", "find-refused"))
-@pytest.mark.parametrize(
-    "size", ((220, 100), (120, 90), (210, 80)), ids=lambda size: f"{size[0]}x{size[1]}"
-)
+@pytest.mark.parametrize(("size", "flow"), _SCROLLED_FLOWS)
 async def test_a_scrolled_provider_step_never_moves_the_list_under_a_double_click(
     size, flow, which, monkeypatch
 ):
@@ -563,6 +615,12 @@ async def test_a_scrolled_provider_step_never_moves_the_list_under_a_double_clic
     clamped and the list moved down 2-3 rows under the second click. Dev
     picks the row clicked. The list's screen row must not change between
     the clicks, and the clicked provider must be picked.
+
+    ``stale-key`` (re-review 5, item 1): the same section open, no Tab, and
+    the reveal a pick schedules for the shared API key field run before the
+    pick's layout lands, as it did about twice in 150 tries under load. It
+    scrolled to where the field sat in llama.cpp's section, 2 rows below the
+    fold, and the second click picked the next provider down.
     """
     monkeypatch.setattr(local_server_discovery, "discover_local_servers", _no_servers)
     # The harness's app has no catalog service, as in the reviewer's probe:
@@ -572,9 +630,15 @@ async def test_a_scrolled_provider_step_never_moves_the_list_under_a_double_clic
     async with app.run_test(size=size) as pilot:
         await wait_for_step(pilot, wizard, wizard_state.STEP_PROVIDER)
         await _settle(pilot, rounds=15)
-        scrolled = await _scroll_provider_to_its_key_field(
-            pilot, wizard, refused=flow == "find-refused"
-        )
+        if flow == "stale-key":
+            await _open_a_local_servers_whole_section(pilot, wizard)
+            _container, step = current_step(wizard)
+            scrolled = int(step.scroll_y)
+            _reveal_before_layout(monkeypatch, step)
+        else:
+            scrolled = await _scroll_provider_to_its_key_field(
+                pilot, wizard, refused=flow == "find-refused"
+            )
         _container, step = current_step(wizard)
         choices = provider_list(step)
         region = choices.content_region
@@ -889,3 +953,99 @@ async def test_found_servers_arriving_mid_double_click_leave_the_row_clicked(
             f"{target}'s row moved {first} -> {_row_y(choices, target)} and the "
             f"double-click picked {step.selected_provider_key!r}"
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "size", ((200, 60), (210, 80)), ids=lambda size: f"{size[0]}x{size[1]}"
+)
+async def test_a_picks_key_reveal_waits_for_the_picks_layout(size, monkeypatch):
+    """Re-review 5, item 1: the key field is revealed where the pick puts it.
+
+    The API key field is one widget shared by every provider, so it always
+    has a region once it has shown, and the reveal a pick scheduled took
+    that region for "laid out after this pick". Run before the pick's layout
+    -- the field still 2 rows below the fold in llama.cpp's open section --
+    it scrolled the step 2 rows, though the cloud provider's field lands in
+    view. Here the pick and its reveal run back to back with no layout
+    between: the step's scroll must not change until the layout lands, and
+    once it has, the field shows whole without any scroll it did not need.
+    """
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", _no_servers)
+    wizard = _opened_on(wizard_state.STEP_PROVIDER)
+    app = WizardHost(wizard)
+    async with app.run_test(size=size) as pilot:
+        await wait_for_step(pilot, wizard, wizard_state.STEP_PROVIDER)
+        await _settle(pilot, rounds=15)
+        await _open_a_local_servers_whole_section(pilot, wizard)
+        _container, step = current_step(wizard)
+        field = key_input(step)
+        before = int(step.scroll_y)
+        assert field.region.bottom > step.scrollable_content_region.bottom, (
+            "precondition: the shared key field sits below the fold before the pick"
+        )
+        _reveal_before_layout(monkeypatch, step)
+        step.select_provider("cloudflare")
+        step._focus_key_after_pick()
+        assert int(step.scroll_y) == before, "the reveal scrolled before the layout"
+        await _settle(pilot, rounds=15)
+        shown = step.scrollable_content_region
+        where = f"{size[0]}x{size[1]}"
+        assert shown.y <= field.region.y and field.region.bottom <= shown.bottom, (
+            f"{where}: the key field {field.region} is not wholly in view {shown}"
+        )
+        assert int(step.scroll_y) == before, (
+            f"{where}: the step scrolled {before} -> {int(step.scroll_y)} although "
+            f"the picked provider's key field lands in view"
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("first", "second"),
+    (("groq", "groq"), ("groq", "mistralai"), ("groq", None)),
+    ids=("same-provider", "same-height", "no-pick"),
+)
+async def test_a_picks_key_reveal_runs_once_when_the_pick_changes_no_size(
+    first, second, monkeypatch
+):
+    """Re-review 5, item 1: a pick with no relayout of its own still reveals, once.
+
+    The key-field reveal now waits for the screen's next layout pass, so a
+    pick that changes no size -- picking the same provider again, or one
+    whose section is exactly as tall (Groq then Mistral AI, 12 rows each at
+    220x100) -- must still get that pass, reveal exactly once, and not leave
+    a reveal waiting for a layout that never comes. ``no-pick`` asks for the
+    reveal with nothing changed at all, so only the reveal's own layout
+    request can bring the pass it waits for.
+    """
+    monkeypatch.setattr(local_server_discovery, "discover_local_servers", _no_servers)
+    wizard = _opened_on(wizard_state.STEP_PROVIDER)
+    app = WizardHost(wizard)
+    async with app.run_test(size=(220, 100)) as pilot:
+        await wait_for_step(pilot, wizard, wizard_state.STEP_PROVIDER)
+        await _settle(pilot, rounds=15)
+        _container, step = current_step(wizard)
+        await pick_provider(pilot, step, first)
+        await _settle(pilot, rounds=15)
+        field = key_input(step)
+        height = step.virtual_size.height
+        reveals: list[bool] = []
+        scroll_visible = field.scroll_visible
+
+        def counted(*args, **kwargs):
+            reveals.append(bool(kwargs.get("immediate")))
+            return scroll_visible(*args, **kwargs)
+
+        monkeypatch.setattr(field, "scroll_visible", counted)
+        if second is not None:
+            step.select_provider(second)
+        step._focus_key_after_pick()
+        await _settle(pilot, rounds=15)
+        assert step.virtual_size.height == height, "precondition: the pick changed no size"
+        assert (reveals, wizard.app.focused is field) == ([True], True), (
+            f"{first} then {second}: the key field was revealed {len(reveals)} times "
+            f"and focus is on {wizard.app.focused!r}"
+        )
+        await _settle(pilot, rounds=30)
+        assert reveals == [True], f"{first} then {second}: a late reveal ran: {reveals}"
