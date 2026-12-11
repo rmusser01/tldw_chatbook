@@ -1,5 +1,11 @@
 # Lessons: what counts as evidence a change works
 
+## A fake processor result with a top-level title hid that blank-title imports never read PDF metadata (TASK-34000.33, 2026-12-03)
+
+**Incident.** Every PDF imported with Title blank was filed under its file name and authored "Unknown". Two causes stacked: the stem was filled in before `process_pdf` ran, and the normaliser read `result["title"]`/`result["author"]`, while the real `process_pdf` reports them only under `result["metadata"]`. The tests stayed green because their fakes (`_make_pdf_result` in `Tests/Local_Ingestion/test_local_file_ingestion.py`, the parse-worker stub) returned a top-level `title` the real function never returns.
+
+**What to do.** Build a processor fake from the processor's own return statement, not from what the consumer reads, and keep one real-library arm (`pytest.importorskip`) beside it. A fake shaped like the consumer's expectation pins the bug in place.
+
 ## A truncated pytest diff of two thread lists was filed as "a read still made on the main thread"; it was one read too many (TASK-42575, 2026-12-11)
 
 **Incident.** TASK-42575 listed `test_builtin_only_schema_fallback_keeps_external_catalog_unused` as failing on "a read still made on the main thread", and the dispatch for #4086's smoke reds repeated it as a possible product defect. The failure line was `assert [<_MainThread... 8321080704)>] == [<_MainThread... 8321080704)>]`. pytest had cut both reprs to the same text; the next line, `Left contains one more item`, showed the real mismatch: three manifest reads where the test expected two, all on the loop, which is where the test requires them. The extra read was run start's catalog fingerprint (3aee8ca85f), so the node was test drift.
