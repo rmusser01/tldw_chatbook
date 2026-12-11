@@ -12,9 +12,9 @@ machine by default.
 
 ![tldw_chatbook Console showing a grounded conversation with sources and tool activity](Docs/static/tldw-chatbook-console.png)
 
-> **New here?** Follow the [five-minute quick start](#quick-start), then use
-> [Your first conversation](#your-first-conversation). The
-> [User Guide](Docs/User_Guide/index.md) covers every major screen and workflow.
+> **New here?** [Install Chatbook](#quick-start), then follow
+> [Your first session](Docs/User_Guide/getting-started.md) to send a message or save a note.
+> For a specific task, open the [User Guide index](Docs/User_Guide/index.md).
 
 ## Alpha status
 
@@ -68,8 +68,8 @@ OpenAI-compatible endpoint.
   image, has 3.40.1)
 - Windows, macOS, or Linux
 - A terminal with Unicode support
-- Either an API key for a hosted provider or a separately running local model
-  server
+- For chat, an API key for a hosted provider or a running local model server.
+  You can write and keep Library notes with the core install alone.
 
 ### 1. Clone the repository
 
@@ -119,15 +119,15 @@ python -m pip install -e .
 tldw-cli
 ```
 
-The first-run wizard opens on a new profile. Choose **Quick setup** to connect a
-provider, select a model, and keep the remaining features at their recommended
-defaults. The full setup track also covers RAG, tools, notes sync, appearance,
-speech, and key protection.
+When the first-run wizard opens, choose **Quick setup** to connect a provider
+and choose a model. **Full setup** also offers search, dictation, tools, and
+appearance. To start with notes, skip setup and open **Library** with **Ctrl+3**.
+[Write your first note](Docs/User_Guide/getting-started.md#keep-a-note-without-a-model)
 
 ### 5. Send a message
 
-Finish the wizard, open **Console** with **Ctrl+2**, type in the composer, and
-send. Press **F1** for screen-specific shortcuts or **Ctrl+P** for the command
+Choose **Start chatting** on the wizard's Summary, or open **Console** with
+**Ctrl+2**. Type a question in the message box and press **Enter**. Press **F1** for screen-specific shortcuts or **Ctrl+P** for the command
 palette.
 
 If setup was skipped or interrupted, open
@@ -748,7 +748,8 @@ boundaries.
 
 ## Documentation
 
-- [User Guide](Docs/User_Guide/index.md) — task-oriented application guidance
+- [Your first session](Docs/User_Guide/getting-started.md) — send and reopen a chat, or write a local note
+- [User Guide index](Docs/User_Guide/index.md) — find a guide by task or screen
 - [First-Run Setup](Docs/User_Guide/First_Run_Setup.md) — wizard tracks and recovery
 - [Console](Docs/User_Guide/console.md) — conversations, context, tools, and runs
 - [Library](Docs/User_Guide/library.md) — local content, ingestion, search, and RAG
@@ -758,7 +759,7 @@ boundaries.
 - [Contributing](CONTRIBUTING.md) — development and pull-request guidance
 
 The User Guide tracks the `dev` branch. If a label differs in an older
-checkout, compare the installed version and the guide’s verification note.
+checkout, use the guide bundled with that version.
 
 ## Inspiration
 

@@ -73,6 +73,19 @@ def test_index_nav_table_matches_the_shell_shortcut_map() -> None:
             assert (INDEX.parent / target).is_file(), f"{key} row links to {target}"
 
 
+def test_index_links_to_every_published_user_guide() -> None:
+    published = {
+        page.relative_to(GUIDE).as_posix()
+        for page in GUIDE.rglob("*.md")
+        if page != INDEX and not page.name.startswith("_")
+    }
+    linked = {
+        target for _, target in LINK_RE.findall(INDEX.read_text(encoding="utf-8"))
+    }
+    missing = sorted(published - linked)
+    assert not missing, f"User guides missing from the index: {missing}"
+
+
 def _readme_destination_table() -> dict[str, str]:
     """Map each row of the README's "Application destinations" table to its destination cell."""
     section = README.read_text(encoding="utf-8").split("## Application destinations", 1)[1]

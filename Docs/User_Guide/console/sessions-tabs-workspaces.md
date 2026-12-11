@@ -190,7 +190,7 @@ match both `saved` and `open`. This keeps a lifecycle detail from hiding an
 otherwise relevant agent or destination.
 
 When a nonblank Active search has no match, the switcher automatically widens
-that search to local **History** and labels the widened scope. Press **F3** (or
+that search to local **History** and labels the widened scope. Press **Shift+F3** (or
 choose a mode button) to cycle **Active**, **History**, and **Character chats**.
 Active and History share one query. Character chats keeps its own Keyword query,
 never widens a zero-match search, and searches local chats in the current Data
@@ -450,7 +450,7 @@ conversation.
 
 **Find an old conversation**
 
-1. Press Ctrl+K, press F3 for **History** (or type a title and let a zero-match
+1. Press Ctrl+K, press Shift+F3 for **History** (or type a title and let a zero-match
    Active search widen automatically), then press Enter to open the highlighted
    match — or,
 2. For a named-workspace conversation, search in **Workspaces**, disclose its
@@ -514,7 +514,7 @@ for authority, privacy, limits, key routing, cleanup, and platform support.
 | Ctrl+T | New Console tab |
 | Ctrl+K | Open the Active/History/Character chats switchboard |
 | Ctrl+K, Enter | Toggle to the most recently used other open tab when the query is blank |
-| F3 (in switcher) | Cycle Active/History/Character chats; Active and History share a query while Character chats keeps its own |
+| Shift+F3 (in switcher) | Cycle Active/History/Character chats; Active and History share a query while Character chats keeps its own |
 | F2 (focused open-agent result) | Rename that exact open tab |
 | Alt+1 … Alt+9 | Jump to tab 1–9 |
 | Alt+W | "Change Workspace" switcher |

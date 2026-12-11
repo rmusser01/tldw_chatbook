@@ -258,7 +258,7 @@ the executor's actual authority; a scratch directory is not an operating-system
 sandbox for arbitrary script code. The real CLI qualification for this release
 covers the POSIX skill path. The finite local Qwen endpoint demonstration did not
 successfully use tools and paused safely; it does not certify that model for
-successful goal execution. See the [qualification evidence](../../superpowers/qa/native-goals/task5/README.md).
+successful goal execution. See the [goal-runs qualification report](../../superpowers/reviews/2026-09-09-goal-runs-qualification.md).
 
 ## Layout tour — what you see during a run
 

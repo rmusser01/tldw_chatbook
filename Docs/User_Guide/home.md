@@ -8,11 +8,9 @@ what is running, and what recently finished — with one suggested next action �
 and hands you off to the screen that owns each item. Nothing is created or
 edited here.
 
-Two things to know before trusting it:
-
-- **The app does not open on Home.** A normal launch lands on
-  [Console](console.md) (the `default_tab` config default); Home greets you
-  only on a first run, underneath the setup wizard. Reach it with **Ctrl+1**.
+- **Finding Home.** Press **Ctrl+1**. On a fresh profile you may first see the
+  setup wizard. On later launches the default destination is Console unless
+  you change it. [Your first session](getting-started.md)
 - **Home refreshes itself while you watch it.** Active work re-syncs on a
   short timer (paced to the underlying data cache, a few seconds), so an
   import progressing queued → parsing → writing moves on screen on its own;
@@ -172,7 +170,7 @@ Palette entries that land here: "Tab Navigation: Switch to Home".
 
 - Where the work comes from: [Library ▸ Import & export](library/import-and-export.md)
   (import jobs), [Watchlists](watchlists.md) 🚧 (runs and notifications),
-  [Artifacts](artifacts.md) 🚧 (Chatbooks), Study (flashcards),
+  [Artifacts](artifacts.md) (Chatbooks), Study (flashcards),
   [Console](console.md) (conversations, agent runs).
 - [Settings ▸ Providers & Models](settings.md) — what "Model: Ready" *should*
   reflect; [Settings ▸ Storage](settings.md) — where the databases behind the

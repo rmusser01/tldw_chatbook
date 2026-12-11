@@ -1,39 +1,6 @@
 # Settings — Saved defaults for providers, appearance, storage, and app behavior.
 
-## Goal policy in Console behavior
-
-**F4 → Console Behavior → Goal runs** stages changes with the existing **Save**
-and **Revert** controls. Saving updates the `[agents]` section in the same atomic
-batch as the other Console settings. Named Agents and fleet wake controls keep
-their existing meaning.
-
-| Setting | Initial value |
-|---|---:|
-| Enable goal runs | Off |
-| Goal iterations (`max_goal_generations`) | 3 |
-| Model calls, including helpers (`max_goal_model_calls`) | 32 |
-| Budget tokens (`max_goal_budget_tokens`) | 500000 |
-| Output tokens per call (`max_goal_output_tokens`) | 8192 |
-| Elapsed seconds (`max_goal_wall_seconds`) | 900 |
-
-Limits are finite, nonnegative integers; zero disables admission rather than
-meaning unlimited. Each iteration also has at most 8 model turns, 64 steps and
-240 seconds, narrowed by remaining goal allowance and executor limits. Live
-reductions apply to saved goals; increases cannot exceed their launch snapshots.
-Pauses and waits consume elapsed time. Environment overrides retain precedence.
-See [Goal runs](console/agent-runs-and-tools.md#goal-runs) for launch and review.
-
-## Workflow policy in Console behavior
-
-**F4 → Console behavior → Workflow runs** uses the existing **Save** and
-**Revert** controls. The feature starts off. Saved limits are eight accepted
-planning/execution attempts, twelve task launches, 32 provider calls including
-helpers, 500000 tokens, 8192 output tokens per call and 900 cumulative active
-seconds. Zero refuses admission. Limits intersect the run's original ceilings
-and live reductions. Physically drained review waits consume no active time.
-Each phase and any revision still needs its own approval.
-
-[Run a phased workflow](console/agent-runs-and-tools.md#run-a-phased-workflow-in-this-chat)
+To connect a model, press **F4** to open Settings and choose **Providers & Models**. To walk through setup again, choose **Diagnostics** ▸ **Run Setup Wizard**. [First-run setup](First_Run_Setup.md) · [Provider settings](#core--providers--models)
 
 ## What this screen is for
 
@@ -2171,6 +2138,41 @@ a note on what would have to exist before Settings could own a default.
 | **Watchlists** (view) | [Watchlists](watchlists.md) 🚧 | Waits on persisted polling/notification settings. |
 | **Workflows** (view) | [Workflows](workflows.md) 🚧 | Waits on a persisted execution-safety contract. |
 | **ACP Defaults** (view) | [ACP](acp.md) 🚧 | Waits on a persisted runtime/session preference contract. |
+
+## Goal policy in Console behavior
+
+**F4 → Console Behavior → Goal runs** stages changes with the existing **Save**
+and **Revert** controls. Saving updates the `[agents]` section in the same atomic
+batch as the other Console settings. Named Agents and fleet wake controls keep
+their existing meaning.
+
+| Setting | Initial value |
+|---|---:|
+| Enable goal runs | Off |
+| Goal iterations (`max_goal_generations`) | 3 |
+| Model calls, including helpers (`max_goal_model_calls`) | 32 |
+| Budget tokens (`max_goal_budget_tokens`) | 500000 |
+| Output tokens per call (`max_goal_output_tokens`) | 8192 |
+| Elapsed seconds (`max_goal_wall_seconds`) | 900 |
+
+Limits are finite, nonnegative integers; zero disables admission rather than
+meaning unlimited. Each iteration also has at most 8 model turns, 64 steps and
+240 seconds, narrowed by remaining goal allowance and executor limits. Live
+reductions apply to saved goals; increases cannot exceed their launch snapshots.
+Pauses and waits consume elapsed time. Environment overrides retain precedence.
+See [Goal runs](console/agent-runs-and-tools.md#goal-runs) for launch and review.
+
+## Workflow policy in Console behavior
+
+**F4 → Console behavior → Workflow runs** uses the existing **Save** and
+**Revert** controls. The feature starts off. Saved limits are eight accepted
+planning/execution attempts, twelve task launches, 32 provider calls including
+helpers, 500000 tokens, 8192 output tokens per call and 900 cumulative active
+seconds. Zero refuses admission. Limits intersect the run's original ceilings
+and live reductions. Physically drained review waits consume no active time.
+Each phase and any revision still needs its own approval.
+
+[Run a phased workflow](console/agent-runs-and-tools.md#run-a-phased-workflow-in-this-chat)
 
 ## Common tasks
 
