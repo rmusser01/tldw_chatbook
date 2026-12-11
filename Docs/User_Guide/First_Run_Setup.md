@@ -321,11 +321,11 @@ Setup fits the terminal it runs in:
   hints). Below 100 columns or 30 rows a "Small terminal" note shares that
   row; the note is cut short with "…" first, so at 80 columns and wider the
   keys are always shown whole.
-- **50 rows or taller**, the setup panel stops growing at 50 rows and sits
-  in the middle of the screen. The panel keeps the same height on every
-  step, so Next stays in one place: right under the content on a long step
-  such as Provider, with some empty rows above it on a short one such as
-  Welcome. The provider and model lists show up to 18 rows, which still
+- **50 rows or taller**, the setup panel fits itself to the step on screen,
+  up to 50 rows, and sits in the middle of the screen, so Next is right
+  under each step's content (at most two empty rows above it) and moves as
+  you go from a short step to a long one. A step longer than the panel
+  scrolls inside it. The provider and model lists show up to 18 rows, which still
   fits a whole Provider step (with its Authentication box) or Model step in
   the panel.
 

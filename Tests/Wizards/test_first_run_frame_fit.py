@@ -52,9 +52,11 @@ WELCOME_HINTS = "Enter / Ctrl+N next · Ctrl+B back · Esc skip setup"
 STEP_HINTS = "Enter / Ctrl+N next · Ctrl+B back · Esc exit setup"
 _GLYPHS = ("✓", "✗", "–", "!")
 
-#: Rows between Welcome's last line and Next at 200x60 and 260x70 (24 today):
-#: the fixed-height, 50-row panel's trade-off, pinned so it cannot widen.
-WELCOME_NEXT_GAP_MAX = 25
+#: Blank rows allowed between a step's last painted row and the nav bar in
+#: the tall tier, on every step of both tracks (review r2 R2-3/F2,
+#: coordinator ruling B: the panel sizes to its step, so Next sits right
+#: under the content; a fixed 50-row panel left 23-31 here at 260x70).
+CONTENT_NAV_GAP_MAX = 2
 
 #: The tall tier's list cap (``_wizards.tcss``): the most rows a list can
 #: take while a whole Provider step (a cloud provider picked) or Model step
@@ -759,33 +761,72 @@ async def test_hints_and_small_terminal_note_share_the_last_row(size, step_id):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("track", TRACKS)
 @pytest.mark.parametrize("size", ((200, 60), (260, 70)), ids=("200x60", "260x70"))
-async def test_tall_tier_caps_and_centres_the_panel(size):
-    async with _opened(wizard_state.TRACK_QUICK, size) as (pilot, wizard):
+async def test_tall_tier_panel_hugs_every_step_capped_and_centred(track, size):
+    """AC#10 (review r2 R2-3/F2, coordinator ruling B): Next near the content.
+
+    The panel sizes to its step, up to the 50-row cap, and stays centred
+    above the hints row, so the nav sits right under the content on every
+    step of both tracks (Next moving between steps is accepted). The
+    widest gap is reported; a fixed 50-row panel left Protect keys 30-31
+    blank rows and Welcome 23-24 at 260x70.
+    """
+    async with _opened(track, size) as (pilot, wizard):
         container = wizard.query_one(SetupWizardContainer)
         hints = wizard.query_one("#setup-key-hints", Static)
-        region = container.region
-        assert region.height <= 50, f"the panel is {region.height} rows at {size}"
-        # Centred in the rows above the hints, which stay the last row.
-        assert hints.region.y == size[1] - 1
-        assert abs(region.y - (hints.region.y - region.bottom)) <= 1, (
-            f"the panel at {region} is not centred above the hints row "
-            f"{hints.region}"
+        nav = container.query_one(".wizard-navigation")
+        gaps: dict[str, int] = {}
+        for step_id in wizard_state.active_step_ids(track, key_entered=False):
+            await _show(pilot, wizard, step_id)
+            _container, step = current_step(wizard)
+            region = container.region
+            where = f"{size[0]}x{size[1]} {track} {step_id}"
+            assert region.height <= 50, f"{where}: the panel is {region.height} rows"
+            # Centred in the rows above the hints, which stay the last row.
+            assert hints.region.y == size[1] - 1, where
+            assert abs(region.y - (hints.region.y - region.bottom)) <= 1, (
+                f"{where}: the panel at {region} is not centred above the "
+                f"hints row {hints.region}"
+            )
+            assert nav.region.bottom <= region.bottom, where
+            gaps[step_id] = nav.region.y - _last_content_row(wizard, step) - 1
+        widest = max(gaps, key=gaps.__getitem__)
+        assert gaps[widest] <= CONTENT_NAV_GAP_MAX, (
+            f"{size[0]}x{size[1]} {track}: {gaps[widest]} blank rows between "
+            f"{widest}'s content and the nav bar (every step: {gaps})"
         )
-        next_button = wizard.query_one("#wizard-next", Button)
-        assert next_button.region.bottom <= region.bottom
-        # Review r1 (F2): the gap that matters, measured. Welcome is the
-        # shortest step, so this is the widest gap between content and Next.
-        # The frame keeps one height on every step (Next does not move from
-        # step to step), so blank rows remain here by design; the cap is what
-        # bounds them (dev: Next 37 rows under Welcome's last line at 200x60,
-        # 43 at 260x70).
+
+
+@pytest.mark.asyncio
+async def test_tall_tier_capped_step_keeps_the_nav_when_an_error_line_pins():
+    """Ruling B: the cap holds while the frame around the step grows.
+
+    Tools is taller than the 50-row panel at 260x70 and scrolls inside it. A
+    pinned error adds two rows of frame, so the step's row budget must
+    shrink by two, or the panel overflows its cap and the nav is cut off;
+    and with the error gone, a step taller than the cap gets all 50 rows.
+    """
+    async with _opened(
+        wizard_state.TRACK_FULL, (260, 70), wizard_state.STEP_TOOLS
+    ) as (pilot, wizard):
+        container = wizard.query_one(SetupWizardContainer)
         _container, step = current_step(wizard)
-        last_line = _last_content_row(wizard, step)
-        assert next_button.region.y - last_line <= WELCOME_NEXT_GAP_MAX, (
-            f"Next at row {next_button.region.y} is "
-            f"{next_button.region.y - last_line} rows under Welcome's last line "
-            f"(row {last_line}) at {size}"
+        assert step.max_scroll_y > 0, "precondition: Tools scrolls at 260x70"
+        step.show_step_error("Couldn't save the tool settings. Try again.")
+        await _settle(pilot)
+        strip = wizard.query_one("#setup-step-error-pinned", Static)
+        assert strip.display and strip.region.height
+        assert container.region.height <= 50, container.region
+        for button_id in ("#wizard-back", "#wizard-next"):
+            button = wizard.query_one(button_id, Button)
+            assert _fully_visible(button) and container.region.contains_region(
+                button.region
+            ), f"{button_id} at {button.region} left the panel {container.region}"
+        step.clear_step_error()
+        await _settle(pilot)
+        assert container.region.height == 50, (
+            f"Tools scrolls inside a {container.region.height}-row panel"
         )
 
 
