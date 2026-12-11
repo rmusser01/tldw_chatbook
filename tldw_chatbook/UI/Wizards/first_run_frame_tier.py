@@ -8,8 +8,10 @@ set from Python on mount and on every resize (the tracker's ``-compact`` and
   title and 4-row tracker give way to one header row (:class:`SetupFrameHeader`),
   the nav and the Summary exits take one row each, and the outer border goes,
   so a step keeps about 19 of 24 rows at 80x24 (review finding a11y-01).
-* ``setup-frame-tall`` from :data:`TALL_TIER_FROM_ROWS` rows. The panel is
-  capped and centred and the choice lists grow (a11y-04).
+* ``setup-frame-tall`` from :data:`TALL_TIER_FROM_ROWS` rows. The panel
+  sizes to the shown step up to :data:`TALL_PANEL_CAP_ROWS` rows and stays
+  centred, so the nav sits right under the content (a11y-04; review r2,
+  coordinator ruling B), and the choice lists grow.
 
 The rules live in ``css/features/_wizards.tcss`` under the ``setup-frame-*``
 prefix, which ``build_css.py`` splits into the sheet
@@ -39,8 +41,11 @@ from tldw_chatbook.UI.Wizards.first_run_provider_list import ProviderChoiceList
 #: A terminal shorter than this many rows gets the short layout.
 SHORT_TIER_BELOW_ROWS = 30
 #: A terminal at least this many rows tall gets the capped, centred panel.
-#: The cap itself (50 rows) is the tall-tier rule in ``_wizards.tcss``.
 TALL_TIER_FROM_ROWS = 50
+#: The tall tier's panel cap, outer rows. The tall-tier rule in
+#: ``_wizards.tcss`` holds the same number for the frame before the panel
+#: is first fitted to its step.
+TALL_PANEL_CAP_ROWS = 50
 #: From 30 rows up to (not including) this many, the regular tier's Summary
 #: is compact too: one-row exits without spacing rows (review r2 R2-4,
 #: coordinator ruling C). 120x40 keeps its spaced exits.
@@ -123,6 +128,10 @@ def apply_frame_tier(screen: Screen, rows: int) -> None:
     screen.set_class(
         tier == "regular" and rows < SNUG_TIER_BELOW_ROWS, SNUG_TIER_CLASS
     )
+    for viewport in screen.query(SetupStepViewport).results(SetupStepViewport):
+        if tier != "tall":
+            viewport.release_panel()  # before the next frame, not after it
+        viewport.schedule_fit()  # the cap and room follow the terminal
 
 
 def tracker_line(items: Iterable[wizard_state.SetupProgressItem]) -> Text:
@@ -271,10 +280,83 @@ class SetupStepViewport(Container):
     at y=26, off screen). This area changes size on a terminal resize and
     also when the pinned step error, the busy line or the save status shows
     or hides, so one handler covers all of them.
+
+    In the tall tier the panel, this area and the step are ``auto`` height
+    (``_wizards.tcss``), so the panel hugs the shown step in the same layout
+    pass and the nav sits right under the content (review r2, coordinator
+    ruling B: a fixed 50-row panel left Next 23-31 blank rows under a short
+    step at 260x70). What layout cannot know is how many rows the 50-row cap
+    leaves the step -- the cap less the frame around it, which changes (a
+    pinned error line, Welcome's footer) -- so :meth:`_fit` sets each step's
+    ``max-height`` to that budget; the stylesheet's 36 rows hold until then.
     """
+
+    _fit_pending = False
+    #: The step budget (rows) last set; None while the stylesheet's holds.
+    _budget: int | None = None
+
+    def on_mount(self) -> None:
+        container = self.parent
+        if isinstance(container, Widget):
+            # The panel's content height moves when the frame around the step
+            # changes (an error line, Welcome's footer) or another step shows.
+            self.watch(container, "virtual_size", self._on_panel_layout, init=False)
+        self.schedule_fit()
 
     def on_resize(self, event: Resize) -> None:
         del event
         focused = self.screen.focused
         if focused is not None and self in focused.ancestors:
             reveal_after_refresh(focused)
+        self.schedule_fit()
+
+    def _on_panel_layout(self, old: object, new: object) -> None:
+        del old, new
+        self.schedule_fit()
+
+    def schedule_fit(self) -> None:
+        """Fit the step budget to the panel once the next layout lands."""
+        if self._fit_pending or not self.is_attached:
+            return
+        self._fit_pending = True
+        self.call_after_refresh(self._fit)
+
+    def release_panel(self) -> None:
+        """Hand the steps' height back to the stylesheet (left the tall tier)."""
+        if self._budget is None:
+            return
+        self._budget = None
+        for step in self.children:
+            step.styles.max_height = None
+
+    def _fit(self) -> None:
+        self._fit_pending = False
+        container = self.parent
+        if not self.is_attached or not isinstance(container, Widget):
+            return
+        screen = self.screen
+        if not screen.has_class(TALL_TIER_CLASS):
+            self.release_panel()
+            return
+        if not container.size.height:
+            return
+        bottom = sum(
+            row.outer_size.height
+            for row in screen.query(SetupFrameBottomRow).results(SetupFrameBottomRow)
+            if row.display
+        )
+        limit = min(TALL_PANEL_CAP_ROWS, screen.size.height - bottom)
+        # The rows the panel spends around the step: border, title, tracker,
+        # an error or busy line, the nav, Welcome's footer. The panel's
+        # virtual height is its whole content even while the cap clips it.
+        frame = (
+            container.gutter.height
+            + container.virtual_size.height
+            - self.outer_size.height
+        )
+        budget = max(1, limit - frame)
+        if budget == self._budget:
+            return
+        self._budget = budget
+        for step in self.children:
+            step.styles.max_height = budget
