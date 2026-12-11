@@ -84,7 +84,7 @@ _RUNS_ON_EDITOR_ID = "scheduling-detail-runs-on-editor"
 _RUNS_ON_CANCEL_ID = "scheduling-detail-runs-on-cancel"
 _RUNS_ON_RETRY_ID = "scheduling-detail-runs-on-retry"
 # TASK-46101: the Runs-on row's own transfer actions explain their outcome,
-# like every destination action (TASK-532). The automation pane reuses them.
+# like every destination action (#205). The automation pane reuses them.
 _RUNS_ON_CANCEL_TOOLTIP = "Drop this queued move; nothing further is sent."
 _RUNS_ON_RETRY_TOOLTIP = "Resubmit the move the server rejected."
 

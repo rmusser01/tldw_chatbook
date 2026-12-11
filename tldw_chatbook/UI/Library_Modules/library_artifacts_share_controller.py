@@ -36,7 +36,7 @@ class _ShareStrip(Horizontal):
             classes="status-label",
             markup=False,
         )
-        # Every destination action explains its outcome (TASK-532); these two
+        # Every destination action explains its outcome (#205); these two
         # shipped without one (TASK-46101).
         yield Button(
             "Manage",
