@@ -1628,13 +1628,8 @@ class TLDWAPIClient:
     async def create_server_note(
         self, request_data: NoteCreateRequest
     ) -> Dict[str, Any]:
-        return await self._request(
-            "POST",
-            "/api/v1/notes/",
-            json_data=request_data.model_dump(
-                exclude_none=True, exclude_defaults=True, mode="json"
-            ),
-        )
+        from .notes_api import create_server_note
+        return await create_server_note(self, request_data)
 
     async def update_server_note(
         self,
@@ -1642,12 +1637,13 @@ class TLDWAPIClient:
         request_data: NoteUpdateRequest,
         expected_version: int,
     ) -> Dict[str, Any]:
-        return await self._request(
-            "PUT",
-            f"/api/v1/notes/{note_id}",
-            json_data=request_data.model_dump(exclude_none=True, mode="json"),
-            headers={"expected-version": str(expected_version)},
-        )
+        from .notes_api import update_server_note
+        return await update_server_note(self, note_id, request_data, expected_version)
+
+    async def get_notes_language_capability(self) -> Any:
+        """Fetch explicit authenticated support without stale caching."""
+        from .notes_api import get_notes_language_capability
+        return await get_notes_language_capability(self)
 
     async def delete_server_note(
         self, note_id: str, expected_version: int

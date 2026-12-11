@@ -495,6 +495,8 @@ class _CoreAdapter:
             CHACHANOTES_V90_SCHEMAS,
             CHACHANOTES_V91_SCHEMAS,
             CHACHANOTES_V92_SCHEMAS,
+            CHACHANOTES_V93_SCHEMAS,
+            CHACHANOTES_LANGUAGE_V92_TO_V93_SQL,
             CHACHANOTES_MIXINS_V85_TO_V86_SQL,
             CHACHANOTES_CHILD_SEGMENTS_V86_TO_V87_SQL,
             CHACHANOTES_LOCATOR_INDEXES_V87_TO_V88_SQL,
@@ -557,8 +559,9 @@ class _CoreAdapter:
             schemas += tuple((89, schema) for schema in CHACHANOTES_V89_SCHEMAS)
             schemas += tuple((90, schema) for schema in CHACHANOTES_V90_SCHEMAS)
             schemas += tuple((91, schema) for schema in CHACHANOTES_V91_SCHEMAS)
-            schemas += tuple((92, schema) for schema in CHACHANOTES_V92_SCHEMAS[2:])
-            versions += (91, 90, 89, 88, 87, 86, 85, 84, 83, 82, 81, 80, 79, 78, 77, 76, 75)
+            schemas += tuple((92, schema) for schema in CHACHANOTES_V92_SCHEMAS)
+            schemas += tuple((93, schema) for schema in CHACHANOTES_V93_SCHEMAS[2:])
+            versions += (92, 91, 90, 89, 88, 87, 86, 85, 84, 83, 82, 81, 80, 79, 78, 77, 76, 75)
             migrations = (
                 (76, 77, CHACHANOTES_NATIVE_V76_TO_V77_SQL),
                 (77, 78, CHACHANOTES_FLEET_V77_TO_V78_SQL),
@@ -576,6 +579,7 @@ class _CoreAdapter:
                 (89, 90, CHACHANOTES_TRACE_CALL_RUN_INDEX_V89_TO_V90_SQL),
                 (90, 91, CHACHANOTES_SEQUENCE_LINEAGE_V90_TO_V91_SQL),
                 (91, 92, CHACHANOTES_TOOL_OVERRIDES_V91_TO_V92_SQL),
+                (92, 93, CHACHANOTES_LANGUAGE_V92_TO_V93_SQL),
             )
         elif self.owner_id == "db.library_collections":
             versions = (5, 4)

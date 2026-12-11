@@ -1498,6 +1498,8 @@ _SUBSCRIPTIONS_SCHEMA += (
 
 def _subscriptions_chachanotes_stamps(schema):
     """Return embedded stamps for a matched complete Subscription catalog."""
+    if schema in _SUBSCRIPTIONS_NOTE_LANGUAGE_V93_SCHEMAS:
+        return ((93,),)
     if schema in _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS:
         return ((92,),)
     if schema in _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS:
@@ -1690,6 +1692,7 @@ from .recovery_core_schema import (
     CHACHANOTES_V90_SCHEMAS,
     CHACHANOTES_V91_SCHEMAS,
     CHACHANOTES_V92_SCHEMAS,
+    CHACHANOTES_V93_SCHEMAS,
     _installed_schema_order,
 )
 
@@ -1706,6 +1709,7 @@ from .recovery_core_schema import (
     _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS,
     _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS,
     _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS,
+    _SUBSCRIPTIONS_NOTE_LANGUAGE_V93_SCHEMAS,
 ) = (
     tuple(
         tuple(
@@ -1738,6 +1742,7 @@ from .recovery_core_schema import (
         CHACHANOTES_V90_SCHEMAS,
         CHACHANOTES_V91_SCHEMAS,
         CHACHANOTES_V92_SCHEMAS,
+        CHACHANOTES_V93_SCHEMAS,
     )
 )
 _SUBSCRIPTIONS_SCHEMA += tuple(
@@ -1755,6 +1760,7 @@ _SUBSCRIPTIONS_SCHEMA += tuple(
         + _SUBSCRIPTIONS_TRACE_CALL_RUN_INDEX_V90_SCHEMAS
         + _SUBSCRIPTIONS_SEQUENCE_LINEAGE_V91_SCHEMAS
         + _SUBSCRIPTIONS_TOOL_OVERRIDES_V92_SCHEMAS
+        + _SUBSCRIPTIONS_NOTE_LANGUAGE_V93_SCHEMAS
     )
 )
 

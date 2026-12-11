@@ -42,6 +42,7 @@ from Tests.UI.library_quit_guard_support import (
     _no_autosave,
     _open_note,
     _prompt_title,
+    _refuse_draft_recovery,
     _scaled_autosave,
     _settings_without_splash,
     _type,
@@ -120,8 +121,9 @@ async def test_ctrl_q_on_a_new_note_keeps_its_typed_title_and_body(
 # --- AC#2 + the N-07 core guard: one refused draft ---------------------------
 
 
+@pytest.mark.parametrize("refusal", ["title", "draft"])
 async def test_a_refused_save_keeps_the_typist_in_place_and_ctrl_q_asks(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, refusal
 ):
     """A title the save refuses (over the length limit) vetoes every save.
 
@@ -146,11 +148,14 @@ async def test_a_refused_save_keeps_the_typist_in_place_and_ctrl_q_asks(
     app, profile = _library_app(
         tmp_path, monkeypatch, events, lambda notes: notes.note(notes.note_id)
     )
-    long_title = _TITLE + "x" * (301 - len(_TITLE))
+    long_title = _TITLE if refusal == "draft" else _TITLE + "x" * (301 - len(_TITLE))
+    expected_autosave = "error" if refusal == "draft" else "validation"
     with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
         async with app.run_test(size=SIZE) as pilot:
             screen = await _library(app, pilot)
             body = await _open_note(screen, pilot, _TITLE, profile.note_id)
+            if refusal == "draft":
+                _refuse_draft_recovery(monkeypatch, screen)
             title = screen.query_one("#library-note-title", Input)
             title.value = long_title  # the save refuses it; Changed drives the draft
             body.focus()
@@ -160,13 +165,13 @@ async def test_a_refused_save_keeps_the_typist_in_place_and_ctrl_q_asks(
             burst = "abcdefghijkl"  # ~3 s of steady keys: past the 2 s max wait
             await _type_steadily(pilot, burst, lambda: None)
             # Typing stopped, so the armed autosave fires and is vetoed; its
-            # "validation" state then stays until the next key. Stop waiting
+            # "error" state then stays until the next key. Stop waiting
             # early if focus already left the body (or keys reached the title):
             # that is the defect itself, and the asserts below name it.
             await _until(
                 pilot,
                 lambda: (
-                    screen._notes_state.autosave_state == "validation"
+                    screen._notes_state.autosave_state == expected_autosave
                     or screen.focused is not body
                     or title.value != long_title
                 ),
@@ -182,11 +187,12 @@ async def test_a_refused_save_keeps_the_typist_in_place_and_ctrl_q_asks(
             assert title.value == long_title, (
                 f"keys typed into the body landed in the title: {title.value!r}"
             )
-            assert screen._notes_state.autosave_state == "validation", (
+            assert screen._notes_state.autosave_state == expected_autosave, (
                 "no autosave was vetoed: the focus guard was never exercised"
             )
             status = screen._library_note_session.snapshot.status_message
-            assert "shorten it to save" in status, status
+            expected_message = "draft storage failed" if refusal == "draft" else "shorten it to save"
+            assert expected_message in status, status
             await _type(pilot, "xyz")
             assert body.text == _BODY + burst + "xyz", (
                 "keys typed during the burst landed outside the body"

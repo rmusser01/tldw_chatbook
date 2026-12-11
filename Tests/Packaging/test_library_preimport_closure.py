@@ -41,6 +41,14 @@ deferred = {
         "skills",
     )
 }
+from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.Sync_Interop.domain_adapters.notes_m1 import NotesM1SyncAdapter
+assert callable(CharactersRAGDB._migrate_from_v92_to_v93)
+assert callable(NotesM1SyncAdapter().apply)
+deferred.update({
+    "tldw_chatbook.DB.note_language",
+    "tldw_chatbook.Sync_Interop.notes_local_store",
+})
 assert not deferred.intersection(sys.modules), sorted(deferred.intersection(sys.modules))
 
 # Static state restoration can precede construction on a fresh route.

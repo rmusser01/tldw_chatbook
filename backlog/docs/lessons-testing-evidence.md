@@ -20183,6 +20183,8 @@ that test asserts against the scaffold and would pass with the migration's DDL
 deleted. The tell that you need this: your new code writes to the table from a
 method a fixture calls, not only from the migration.
 
+**Follow-up, structured Notes (TASK-45741).** A language-column scaffold let current writers seed historical fixtures, but adding it twice broke rollback and replay. The current integration seeds old layouts through test-only SQL and asserts that the language column is absent before migration. The post-upgrade census compares the actual successor schema.
+
 ## `cursor.execute()` returns the cursor, so a follow-up write rewrites the `rowcount` you were about to check (TASK-32186, 2026-09-11)
 
 **What happened.** Adding note-link maintenance to
@@ -27655,3 +27657,35 @@ selector after `build_css.py`; claim a shared token in the split exactly (the
 Roleplay split's `input--placeholder` is the precedent) and keep every such
 selector anchored to the screen, as `Tests/UI/test_css_generated_comments.py`
 now checks for the Library split.
+
+## Bound merge-marker headers to one physical line before trusting a prepared port
+
+**Incident (TASK-45751, 2026-12-10).** The structured Notes current-dev port used a temporary regex with DOTALL and `.*` in conflict-marker headers. It consumed trailing source in three uncommitted foundation files and a runtime-test append. Receipt040 reached three intended missing-seam failures, but the fourth stopped on a truncated docstring; that attempt was not four meaningful RED controls. The original full current/base/feature inputs and merge outputs were retained. Explicit `[^\n]*` marker headers rebuilt all four files;043 then reached the missing draft-recovery property and045 passed all four controls. Preservation receipt046 also compared exact merged prefixes/tails, retained every current function, and verified every function untouched by the approved feature against current dev. No accepted storage commit was affected.
+
+**What to do.** Preserve all merge inputs before resolving a conflict mechanically. Bound marker headers to a physical line, assert the expected conflict count, and verify the complete suffix and unrelated current functions for every file processed by the resolver. A preparation or collection failure does not establish the behavior's RED; rerun only the affected control after repairing the harness.
+
+## F5 draft recovery: pause storage and requests before trusting currentness
+
+The Chatbook and server F5 draft recovery review found that new recovery awaits reused captured
+snapshots after typing or changing sessions, and browser queue completion read
+note B's live editor while acknowledging note A. Immediate storage/API mocks had
+missed those windows. Fix-round deferred-owner controls produced seven C failures
+and five browser failures: generation/revision loss, A-to-B completion, overlapping
+ordinary-save/queue POST and PUT, and mode-baseline errors. Pause the actual
+coordinator's storage boundary or hook's request, edit or navigate while paused,
+then release it and assert both the editor identity/revision and queued source.
+Checking only the acknowledgement status would have missed the cross-note write.
+
+
+## A round-trip parser label is not proof of source preservation
+
+During E2 / TASK-45745 qualification (2026-10-07), ruamel.yaml 0.19.1's actual
+round-trip load/dump changed `-0` to `0`, `1e400` to `.inf`, and a high-precision
+decimal's digits. The accepted engine instead compares raw scalar tokens,
+comments, and symbolic parse events after whitespace edits. A separate nested
+sequence probe caught zero-width EOF tokens inserting indentation after the final
+newline, breaking idempotence. Keep real numeric/comment/graph positive controls,
+explicit refusal cases, and exact EOF/idempotence checks when qualifying a formatter;
+plain object equality or a library's “round-trip” description misses these losses.
+See `Docs/superpowers/reviews/2026-09-27-document-engine-python.md` for the fixture
+outcomes and resource observations.

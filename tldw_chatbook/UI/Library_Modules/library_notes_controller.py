@@ -553,7 +553,7 @@ from ...Library.library_notes_state import (
     LibraryNotesOperationState,
     build_library_note_editor_state,
     build_library_notes_trash_state,
-    build_note_export_content,
+    build_note_export_content as build_note_export_content,
     notes_autosave_status_text,
 )
 from ...Library.library_notes_tree_paging import NotesBranchKey
@@ -565,7 +565,7 @@ from ...Library.library_shell_state import (
 )
 from ...Notes.note_folder_models import NoteFolderChildPage
 from ...Notes.note_folder_repository import LocalNoteFolderRepository
-from ...Third_Party.textual_fspicker import FileSave, SelectDirectory
+from ...Third_Party.textual_fspicker import FileSave as FileSave, SelectDirectory
 from ...Utils.adaptive_reader_state import (
     AdaptiveReaderEffectiveLayout,
     AdaptiveReaderLayoutPreferences,
@@ -654,6 +654,7 @@ from .screen_support_types import (
 
 if TYPE_CHECKING:
     from ...Notes.note_import_executor import NoteImportExecutor
+    from ...Widgets.document_editor_controller import DocumentEditorController
     from ...Notes.note_import_receipts import NoteImportReceiptRepository
     from ..Screens.library_screen import LibraryScreen
 
@@ -739,8 +740,8 @@ def _is_framework_focus_landing(host: Any, focused: Any) -> bool:
 class LibraryNotesController:
     """Owns the Library Notes cluster (185 methods).
 
-    Holds no state of its own beyond what it reads and writes through
-    ``LibraryNotesState`` (via the injected accessor) and the shared
+    Owns an ephemeral source-check controller lease, never a note/save copy.
+    Other state is read and written through ``LibraryNotesState`` (via the injected accessor) and the shared
     shell/framework/wiring bindings below. ``LibraryScreen`` constructs
     exactly one of these, in ``__init__`` right after
     ``self._media_controller``, and keeps a one-line delegator for every one
@@ -829,6 +830,7 @@ class LibraryNotesController:
         screen: "LibraryScreen",
         *,
         notes_state_accessor,
+        document_authority_accessor,
         # -- shared shell state this cluster READS (group (b), getter-only).
         library_canvas_projection_depth_accessor,
         library_lifecycle_accessor,
@@ -962,6 +964,8 @@ class LibraryNotesController:
         self._library_lifecycle_accessor = library_lifecycle_accessor
         self._library_note_dirty_accessor = library_note_dirty_accessor
         self._library_note_version_accessor = library_note_version_accessor
+        self._document_authority_accessor = document_authority_accessor
+        self._document_editor: DocumentEditorController | None = None
         self._library_onboarding_all_empty_accessor = library_onboarding_all_empty_accessor
         self._library_rail_collapsed_accessor = library_rail_collapsed_accessor
         self._library_snapshot_state_generation_accessor = library_snapshot_state_generation_accessor
@@ -1633,6 +1637,33 @@ class LibraryNotesController:
         if snapshot.status_message:
             return snapshot.status_message
         return "Unsaved changes" if snapshot.dirty else "Saved"
+
+    def retire_document_editor(self) -> None:
+        """Revoke the active local source lease before an owner transition."""
+        if self._document_editor is not None:
+            self._document_editor.retire()
+            self._document_editor = None
+
+    def _document_snapshot(self):
+        from .library_note_source_editor import document_snapshot
+        return document_snapshot(self)
+
+    def _document_source_exact(self) -> bool:
+        from .library_note_source_editor import document_source_exact
+        return document_source_exact(self)
+
+    def _document_editable(self) -> bool:
+        from .library_note_source_editor import document_editable
+        return document_editable(self)
+
+    def synchronize_document_editor(self) -> None:
+        from .library_note_source_editor import synchronize_document_editor
+        synchronize_document_editor(self)
+
+    async def handle_document_action(self, event) -> None:
+        from .library_note_source_editor import handle_document_action
+        await handle_document_action(self, event)
+
     def _library_note_presentation_state(self) -> LibraryNotePresentationState:
         """Project the canonical session into presentation-only canvas state."""
         snapshot = self._library_note_session.snapshot
@@ -2066,6 +2097,7 @@ class LibraryNotesController:
 
         self._apply_library_notes_stage_visibility()
         self._apply_library_notes_footer_context()
+        self.synchronize_document_editor()
     def _library_notes_focus_region(
         self,
     ) -> Literal[
@@ -2277,7 +2309,11 @@ class LibraryNotesController:
             return
         try:
             title = self.query_one("#library-note-title", Input).value
-            body = self.query_one("#library-note-body", TextArea).text
+            body = (
+                self.query_one("#library-note-body", TextArea).text
+                if self._document_source_exact()
+                else self._library_note_session.snapshot.body
+            )
             keywords_selector = (
                 "#library-note-context-keywords"
                 if self._library_note_context
@@ -4198,10 +4234,12 @@ class LibraryNotesController:
         followed link came from; every other open passes none and clears it.
         """
         navigation_generation = self._supersede_library_notes_navigation()
+        if not self._library_note_session.close_session():
+            return
         self._reset_library_note_facts()
         self._notes_state.link_origin = link_origin
-        self._library_note_session.close_session()
         self._clear_finished_library_notes_operation()
+        self.retire_document_editor()
         self._selected_note_id = note_id
         self._library_notes_view = "editor"
         self._notes_state.clear_vetoed_field()  # TASK-34000.10 fix round 1 (M-6): a mark never crosses notes
@@ -4448,8 +4486,10 @@ class LibraryNotesController:
         selection so every exit from the editor leaves save/autosave/
         conflict tracking in a clean ``idle`` state for the next note.
         """
+        if not self._library_note_session.close_session():
+            return
+        self.retire_document_editor()
         self._dispatch_database_note_identity_cleared()
-        self._library_note_session.close_session()
         if self._library_notes_view != "import":
             self._library_notes_view = "list"
         self._selected_note_id = ""
@@ -4543,6 +4583,13 @@ class LibraryNotesController:
             self._library_note_presentation_syncing
             or not self._library_note_editor_armed
         ):
+            return
+        if not self._document_source_exact():
+            return
+        try:
+            if event.text_area is not self.query_one("#library-note-body", TextArea):
+                return
+        except (NoMatches, QueryError):
             return
         if self._library_note_session.mutate(body=event.text_area.text):
             self._library_note_pending_blank_gc_id = None
@@ -5734,69 +5781,23 @@ class LibraryNotesController:
         except (NoMatches, QueryError):
             return
     async def _export_library_note(self, export_format: str) -> None:
-        """Push the Export dialog for the open Library note.
+        from .library_note_source_editor import export_library_note
+        await export_library_note(self, export_format)
 
-        Mirrors the retired standalone Notes screen's export dialog flow --
-        a ``FileSave`` prompt pre-filled with a sanitized default filename,
-        whose callback writes the built export content once a path is
-        chosen. The export reads the *live* editor widgets (via
-        ``_read_library_note_editor_fields``), never the DB, so unlike
-        Save there is nothing to flush first.
+    @on(Button.Pressed, "#library-note-context-export-source")
+    @on(Button.Pressed, "#library-note-export-source")
+    async def handle_library_note_download_source(self, event: Button.Pressed) -> None:
+        """Download captured canonical source without document conversion."""
+        event.stop()
+        await self._export_library_note("source")
 
-        Note: the real ``Third_Party.textual_fspicker.FileSave`` dialog
-        only accepts ``location``/``title``/``default_file`` (not the
-        ``default_filename``/``context`` kwargs the retired screen passed
-        it, which would have raised ``TypeError`` if that path ever
-        actually ran) -- this uses the dialog's real constructor shape.
+    @on(Button.Pressed, "#library-note-context-export-portable")
+    @on(Button.Pressed, "#library-note-export-portable")
+    async def handle_library_note_export_portable(self, event: Button.Pressed) -> None:
+        """Export the captured source and language in the reviewed envelope."""
+        event.stop()
+        await self._export_library_note("portable")
 
-        Args:
-            export_format: ``"markdown"`` for the frontmatter export
-                (Export .md), or ``"text"`` for the plain-text export
-                (Export .txt).
-        """
-        if self._library_notes_view != "editor" or not self._selected_note_id:
-            return
-        fields = self._read_library_note_editor_fields()
-        if fields is None:
-            return
-        operation = self._begin_library_notes_operation("export")
-        if operation is None:
-            return
-        title, content, keywords_text = fields
-        note_id = self._selected_note_id
-        safe_title = (
-            "".join(
-                char
-                for char in (title.strip() or "note")
-                if char.isalnum() or char in (" ", "-", "_")
-            ).rstrip()
-            or "note"
-        )
-        default_filename = f"{safe_title}.{'md' if export_format == 'markdown' else 'txt'}"
-        dialog_title = (
-            "Export Note as Markdown"
-            if export_format == "markdown"
-            else "Export Note as Text"
-        )
-        from .library_file_export import library_export_picker_location  # lazy, TASK-34000.3
-
-        await self.app.push_screen(
-            FileSave(
-                location=library_export_picker_location(self.app),
-                title=dialog_title,
-                default_file=default_filename,
-            ),
-            callback=lambda path: self.call_after_refresh(
-                self._write_library_note_export_file,
-                path,
-                export_format,
-                title,
-                content,
-                keywords_text,
-                note_id,
-                operation,
-            ),
-        )
     @on(Button.Pressed, "#library-note-context-export-md")
     @on(Button.Pressed, "#library-note-export-md")
     async def handle_library_note_export_markdown(self, event: Button.Pressed) -> None:
@@ -5820,63 +5821,8 @@ class LibraryNotesController:
     @on(Button.Pressed, "#library-note-context-copy")
     @on(Button.Pressed, "#library-note-copy")
     def handle_library_note_copy(self, event: Button.Pressed) -> None:
-        """Copy the open Library note to the clipboard as markdown.
-
-        Uses the app's ``copy_to_clipboard`` seam (the same
-        ``getattr``-gated pattern every other Library handoff/action in
-        this screen already uses) rather than importing ``pyperclip``
-        directly the way the retired standalone Notes screen's copy action
-        did -- that makes this testable via a recorded fake the way the
-        rest of this screen's actions are, and doesn't add a hard runtime
-        dependency on a package that isn't always installed/working.
-
-        Args:
-            event: Button press event emitted by the editor's Copy action.
-        """
-        event.stop()
-        notify = getattr(self.app_instance, "notify", None)
-        if self._library_notes_view != "editor" or not self._selected_note_id:
-            return
-        fields = self._read_library_note_editor_fields()
-        if fields is None:
-            return
-        operation = self._begin_library_notes_operation("copy")
-        if operation is None:
-            return
-        title, content, keywords_text = fields
-        note_id = self._selected_note_id
-        export_content = build_note_export_content(
-            title, content, keywords_text, note_id, "markdown"
-        )
-        copy_to_clipboard = getattr(self.app_instance, "copy_to_clipboard", None)
-        if not callable(copy_to_clipboard):
-            if callable(notify):
-                notify(
-                    "Clipboard copy is unavailable in this runtime.", severity="warning"
-                )
-            self._finish_library_notes_operation(
-                operation,
-                success=False,
-                failure_next_action="enable clipboard access and try again",
-            )
-            return
-        try:
-            copy_to_clipboard(export_content)
-        except Exception as exc:
-            logger.opt(exception=True).warning(
-                f"Failed to copy Library note {note_id!r} to clipboard."
-            )
-            if callable(notify):
-                notify(f"Error copying note: {type(exc).__name__}", severity="error")
-            self._finish_library_notes_operation(
-                operation,
-                success=False,
-                failure_next_action="check clipboard access and try again",
-            )
-            return
-        if callable(notify):
-            notify("Note copied to clipboard as markdown!", severity="information")
-        self._finish_library_notes_operation(operation, success=True)
+        from .library_note_source_editor import copy_library_note
+        copy_library_note(self, event)
     def _selected_library_note_handoff_payload(self) -> ChatHandoffPayload | None:
         """Build the Console handoff payload for the open Library note.
 
@@ -7126,6 +7072,17 @@ class LibraryNotesController:
             exclusive=True,
             group="library_note_import_check",
         )
+
+    @on(LibraryNoteImportCanvas.SourceModeToggled)
+    def handle_library_note_import_source_mode(
+        self, event: LibraryNoteImportCanvas.SourceModeToggled
+    ) -> None:
+        event.stop()
+        try:
+            self._library_note_import_controller.set_source_mode(event.enabled)
+        except (TypeError, ValueError):
+            self._notify_library_note_import_failure()
+
     @on(LibraryNoteImportCanvas.ObsidianModeToggled)
     def handle_library_note_import_obsidian_mode(
         self, event: LibraryNoteImportCanvas.ObsidianModeToggled

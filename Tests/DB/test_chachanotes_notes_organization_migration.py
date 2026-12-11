@@ -10,6 +10,7 @@ import pytest
 
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB, SchemaError
 from Tests.ChaChaNotesDB.historical_bootstrap import chachanotes_db_at_version
+from Tests.ChaChaNotesDB.historical_notes import seed_historical_note
 
 
 RESOURCE_TABLES = ("keywords", "keyword_collections", "note_folders")
@@ -86,7 +87,7 @@ def _seed_real_v57(
                  7, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
             """
         )
-        note_id = str(db.add_note("Membership target", "Body"))
+        note_id = str(seed_historical_note(db, "Membership target", "Body"))
         connection.execute(
             """
             INSERT INTO note_folder_memberships(
@@ -402,7 +403,7 @@ def test_notes_organization_indexes_have_stats_free_query_plans(
                 """
             )
 
-        note_id = str(db.add_note("Suppressed", "Body"))
+        note_id = str(seed_historical_note(db, "Suppressed", "Body"))
         connection.execute(
             """
             INSERT INTO note_folder_sync_suppressions(note_id, folder_sync_id, created_at)

@@ -1,0 +1,9 @@
+{
+  "published_head": "5afd95ddf931b4a0c5a856f7ca9edb6018c7fd0a",
+  "source_module": "tldw_chatbook/DB/ChaChaNotes_DB.py",
+  "source_module_sha256": "a837bee12048d9895deeabe82f6406279342c2ea409bc460cf4ace8d717a09e2",
+  "seed_receipt": "012-published-seed.json",
+  "uncompressed_sha256": "8dec8e36b3f6dd9d8ef3196b39e42be4ea50ce3b4753ef25ae26100b28aedf44",
+  "schema_sha256": "1eb1049be67d6e7a52d9ffacff61064e3cb1a7d32d7bba70b7b7301f7a245b80",
+  "scope": "actual published-build schema81 with exact structured source, no native response-rule objects"
+}

@@ -49,7 +49,7 @@ from tldw_chatbook.Library.library_structural_wait import (
 from tldw_chatbook.Library.library_shell_state import (
     LIBRARY_DISABLED_ACTION_MARKER,
     LIBRARY_EDITOR_SAVE_NO_CHANGES,
-    back_cue_label,
+    back_cue_label as back_cue_label,
     library_disabled_action_label,
 )
 from tldw_chatbook.Notes.file_notes_git_service import (
@@ -155,6 +155,11 @@ from tldw_chatbook.Widgets.Library.library_file_notes_events import (
 if TYPE_CHECKING:
     # TASK-34000.30 (N-36): imported where used, never at boot (ADR-097).
     from tldw_chatbook.Notes.file_notes_git_diff import SessionGitDiff
+    from tldw_chatbook.Document_Editing.models import DocumentRequest, FormatResult
+    from tldw_chatbook.Widgets.document_diagnostics import DocumentDiagnostics
+    from tldw_chatbook.Widgets.document_editor_controller import (
+        DocumentEditorController,
+    )
 
 FileNotesPathTask = Literal["none", "new", "move", "save_copy"]
 FileNotesWorkMode = Literal["edit", "manage"]
@@ -1742,6 +1747,10 @@ class LibraryFileNotesWorkspace(Vertical):
         self._search_debounce_timer: Timer | None = None
         self._navigator_refs: Any = None
         self._restore_expanded_folders: set[str] = set()
+        self._document_editor: DocumentEditorController | None = None
+        self._document_revision = 0
+        self._document_language_revision = 0
+        self._document_language: str | None = None
         self._opened: OpenedFileNote | None = None
         self._current_path = ""
         self._selected_deleted_path = ""
@@ -1905,7 +1914,7 @@ class LibraryFileNotesWorkspace(Vertical):
             # was the only thing on the pane not saying so, which reads as a
             # folder whose contents went missing.
             Static(
-                "Lists .md, .markdown, .txt and .text. Other files stay on disk.",
+                "Lists .md .markdown .txt .text .yaml .yml .json .jsonl. Other files stay on disk.",
                 id="file-notes-tree-scope",
                 markup=False,
             ),
@@ -1925,237 +1934,8 @@ class LibraryFileNotesWorkspace(Vertical):
         )
 
     def _build_reader_work_pane(self) -> Widget:
-        """Build the retained incumbent Folder work role once."""
-        back = Button(
-            back_cue_label("Files"),
-            id="file-notes-back",
-            compact=True,
-        )
-        back.display = False
-        preview_status = Static(
-            "",
-            id="file-notes-preview-status",
-            markup=False,
-        )
-        preview_status.display = False
-        keep = Button(
-            "Keep editing",
-            id="file-notes-resolution-keep",
-            compact=True,
-        )
-        keep.tooltip = "Close these choices and leave the conflict open"
-        save_new = Button(
-            "Save draft as new note",
-            id="file-notes-resolution-save-new",
-            compact=True,
-        )
-        save_new.tooltip = (
-            "Write the complete draft to the Target path without replacing "
-            "an existing file"
-        )
-        discard = Button(
-            "Discard draft and load disk",
-            id="file-notes-resolution-discard",
-            compact=True,
-        )
-        discard.tooltip = (
-            "Open a separate confirmation before replacing the editor with "
-            "the current disk file"
-        )
-        path_task = Vertical(
-            Static(
-                self._path_field_label_copy(),
-                id="file-notes-path-label",
-                classes="file-notes-field-label",
-                markup=False,
-            ),
-            Input(
-                placeholder="relative/path.md",
-                id="file-notes-path",
-                value="",
-            ),
-            Horizontal(
-                Button("Continue", id="file-notes-path-submit", compact=True),
-                Button("Cancel", id="file-notes-path-cancel", compact=True),
-                classes="file-notes-toolbar",
-            ),
-            id="file-notes-path-task",
-        )
-        path_task.display = False
-        editor_pane = Vertical(
-            back,
-            Horizontal(
-                Static(
-                    "No file selected",
-                    id="file-notes-breadcrumb",
-                    markup=False,
-                ),
-                Horizontal(
-                    Button("Edit", id="file-notes-edit", compact=True),
-                    Button("Manage", id="file-notes-manage", compact=True),
-                    id="file-notes-mode-controls",
-                    classes="file-notes-toolbar",
-                ),
-                id="file-notes-work-header",
-            ),
-            Static(
-                _SAVE_STATE_COPY["idle"],
-                id="file-notes-save-status",
-                markup=False,
-            ),
-            # task-32615 AC#3: this is where an action RECEIPT belongs -- it
-            # was the pane's last child, so "Committed 1 session note as
-            # c1db79e…; unrelated changes untouched." and "Commit review
-            # ready." both painted directly under the Manage region's
-            # "Danger" heading (B caps 44/47/48). Under the breadcrumb and
-            # the save state, above both regions, it reads as what it is at
-            # every one of the three sizes.
-            Static("", id="file-notes-action-status", markup=False),
-            preview_status,
-            Vertical(
-                self._editor_widget,
-                Horizontal(
-                    Button("Restore", id="file-notes-restore", compact=True),
-                    Button(
-                        "Export deleted copy",
-                        id="file-notes-export-deleted",
-                        compact=True,
-                    ),
-                    Button("Compare", id="file-notes-compare", compact=True),
-                    Button(
-                        "Resolve conflict",
-                        id="file-notes-resolve-conflict",
-                        compact=True,
-                    ),
-                    Button(
-                        "Retry save",
-                        id="file-notes-recovery-retry",
-                        compact=True,
-                    ),
-                    Button(
-                        "Reload from disk",
-                        id="file-notes-recovery-reload",
-                        compact=True,
-                    ),
-                    Button(
-                        "Save Copy",
-                        id="file-notes-recovery-save-copy",
-                        compact=True,
-                    ),
-                    id="file-notes-contextual-actions",
-                    classes="file-notes-toolbar",
-                ),
-                Static(
-                    "Choose a safe next step. No option overwrites the disk file.",
-                    id="file-notes-resolution-copy",
-                    markup=False,
-                ),
-                Horizontal(
-                    keep,
-                    save_new,
-                    discard,
-                    id="file-notes-resolution-actions",
-                    classes="file-notes-toolbar",
-                ),
-                Static(
-                    (
-                        self._reload_confirmation_copy()
-                        if self.reload_confirmation_active
-                        else ""
-                    ),
-                    id="file-notes-reload-confirm-copy",
-                    markup=False,
-                ),
-                Horizontal(
-                    Button("Cancel", id="file-notes-reload-cancel", compact=True),
-                    Button(
-                        "Discard draft and load disk",
-                        id="file-notes-reload-confirm",
-                        compact=True,
-                    ),
-                    id="file-notes-reload-confirm-actions",
-                    classes="file-notes-toolbar",
-                ),
-                id="file-notes-edit-region",
-            ),
-            Vertical(
-                Static(
-                    "File details & path", classes="destination-section", markup=False
-                ),
-                Static("No file selected", id="file-notes-exact-path", markup=False),
-                Static("", id="file-notes-save-detail", markup=False),
-                Static("File actions", classes="destination-section", markup=False),
-                Horizontal(
-                    Button("Move", id="file-notes-move", compact=True),
-                    Button("Reload", id="file-notes-reload", compact=True),
-                    Button("Save copy", id="file-notes-save-copy", compact=True),
-                    Button(
-                        "More file actions",
-                        id="file-notes-maintenance-toggle",
-                        compact=True,
-                    ),
-                    id="file-notes-file-actions",
-                    classes="file-notes-toolbar",
-                ),
-                Horizontal(
-                    Button("Protect", id="file-notes-protect", compact=True),
-                    Button("History", id="file-notes-history", compact=True),
-                    Button("Refresh", id="file-notes-refresh", compact=True),
-                    id="file-notes-maintenance-actions",
-                    classes="file-notes-toolbar",
-                ),
-                Static("Session Git", classes="destination-section", markup=False),
-                Button(
-                    "Review session changes (0)",
-                    id="file-notes-session-changes",
-                    compact=True,
-                ),
-                self._git_panel_widget,
-                Static("Danger", classes="destination-section", markup=False),
-                Horizontal(
-                    Static("", id="file-notes-delete-spacer"),
-                    Button("Delete", id="file-notes-delete", compact=True),
-                    classes="file-notes-toolbar",
-                ),
-                id="file-notes-manage-region",
-            ),
-            path_task,
-            id="file-notes-editor-pane",
-        )
-        # TASK-34000.30 (N-37, owner approval 2026-12-03, scope A): before a
-        # folder is linked the work column holds one centred empty state in
-        # place of the editor, beside the Library rail.
-        editor_pane.display = self._root is not None
-        self._unlinked_choose = Button(
-            "Choose folder…",
-            id="file-notes-empty-choose",
-            classes="console-action-primary",
-            compact=True,
-        )
-        use_configured = Button(
-            "Use folder", id="file-notes-empty-use-sync-folder", compact=True
-        )
-        use_configured.display = False
-        reason = Static("", id="file-notes-unlinked-reason", markup=False)
-        reason.display = False
-        unlinked = Vertical(
-            Static("No folder linked", id="file-notes-unlinked-title", markup=False),
-            Static(
-                FOLDER_FILES_EMPTY_COPY,
-                id="file-notes-unlinked-copy",
-                classes="destination-purpose",
-                markup=False,
-            ),
-            reason,
-            Horizontal(
-                self._unlinked_choose,
-                use_configured,
-                id="file-notes-unlinked-actions",
-            ),
-            id="file-notes-unlinked-empty",
-        )
-        unlinked.display = self._root is None
-        return Vertical(editor_pane, unlinked, id="file-notes-work")
+        from .file_notes_document_editor import build_reader_work_pane
+        return build_reader_work_pane(self)
 
     def configure_reader_shell(
         self,
@@ -2375,6 +2155,36 @@ class LibraryFileNotesWorkspace(Vertical):
             return None
         return Path(value).expanduser().resolve(strict=False)
 
+    def retire_document_editor(self) -> None:
+        """Permanently revoke pending source work before losing file authority."""
+        if self._document_editor is not None:
+            self._document_editor.retire()
+            self._document_editor = None
+
+    def _document_snapshot(self) -> DocumentRequest | None:
+        from .file_notes_document_editor import document_snapshot
+        return document_snapshot(self)
+
+    def _document_editable(self) -> bool:
+        from .file_notes_document_editor import document_editable
+        return document_editable(self)
+
+    def synchronize_document_editor(self) -> None:
+        from .file_notes_document_editor import synchronize_document_editor
+        synchronize_document_editor(self)
+
+    @staticmethod
+    def _map_document_format(result: FormatResult, request: DocumentRequest) -> FormatResult:
+        from .file_notes_document_editor import map_document_format
+        return map_document_format(result, request)
+
+    async def _document_action(self, event: DocumentDiagnostics.Action) -> None:
+        from .file_notes_document_editor import document_action
+        await document_action(self, event)
+
+    async def on_document_action(self, event: DocumentDiagnostics.Action) -> None:
+        await self._document_action(event)
+
     @property
     def root(self) -> Path | None:
         """Return the canonical configured root."""
@@ -2468,6 +2278,7 @@ class LibraryFileNotesWorkspace(Vertical):
         lease = self._session_owner.try_acquire_transition(binding, kind)
         if lease is None:
             return False
+        self.retire_document_editor()
         return lease.release
 
     @property
@@ -3043,6 +2854,7 @@ class LibraryFileNotesWorkspace(Vertical):
     def on_unmount(self) -> None:
         """Pause timers; Textual cancels node workers during removal."""
         self._pairing_review_generation += 1
+        self.retire_document_editor()
         self._active = False
         # Source and breakpoint transitions keep this workspace mounted, but
         # an explicit host removal still lets Textual prune the composed shell.
@@ -3081,6 +2893,7 @@ class LibraryFileNotesWorkspace(Vertical):
 
     async def shutdown(self) -> None:
         """Permanently close this workspace's owned replica once."""
+        self.retire_document_editor()
         with self._runtime_lock:
             if self._shutdown:
                 return
@@ -6086,6 +5899,8 @@ class LibraryFileNotesWorkspace(Vertical):
         self._save_detail = detail
         if changed and self.is_attached:
             self.post_message(FileNotesSaveStateChanged(state))
+        if state == "conflict":
+            self.retire_document_editor()
         if state != "conflict":
             self._conflict_resolution_active = False
         if state == "saved" and self._root_action_reason == ROOT_CHANGE_DRAFT_COPY:
@@ -6146,6 +5961,7 @@ class LibraryFileNotesWorkspace(Vertical):
             not lease._released and lease.editor is editor and lease.binding == binding
             for lease in self._editor_read_only_leases.values()
         )
+        was_read_only = editor.read_only
         editor.read_only = (
             self._root_transitioning
             or self._path_transitioning
@@ -6154,6 +5970,10 @@ class LibraryFileNotesWorkspace(Vertical):
             or self.reload_confirmation_active
             or leased
         )
+        if editor.read_only and not was_read_only:
+            self.retire_document_editor()
+        if self.is_attached:
+            self.synchronize_document_editor()
 
     async def _settle_commit_editor(
         self,
@@ -6301,6 +6121,7 @@ class LibraryFileNotesWorkspace(Vertical):
     def _update_controls(self) -> None:
         if not self._active or not self.is_mounted:
             return
+        self.synchronize_document_editor()
         self._update_static_content(
             self.query_one("#file-notes-path-label", Static),
             self._path_field_label_copy(),
@@ -7025,6 +6846,17 @@ class LibraryFileNotesWorkspace(Vertical):
         if not self._active:
             return
         self._dismiss_reload_confirmation(focus_opener=False)
+        self.retire_document_editor()
+        self._document_revision = 0
+        self._document_language_revision = 0
+        self._document_language = {
+            ".yaml": "yaml",
+            ".yml": "yaml",
+            ".json": "json",
+            ".jsonl": "jsonl",
+            ".md": "markdown",
+            ".markdown": "markdown",
+        }.get(Path(opened.relative_path).suffix.lower(), "text")
         self._opened = opened
         self._current_path = opened.relative_path
         self._selected_deleted_path = ""
@@ -7066,6 +6898,7 @@ class LibraryFileNotesWorkspace(Vertical):
         keep_restore_path: bool = False,
         announce_identity_cleared: bool = True,
     ) -> None:
+        self.retire_document_editor()
         had_identity = self._opened is not None
         self._dismiss_reload_confirmation(focus_opener=False)
         self._opened = None
@@ -7541,6 +7374,8 @@ class LibraryFileNotesWorkspace(Vertical):
             or self._save_state == "conflict"
         ):
             return
+        self._document_revision += 1
+        self.synchronize_document_editor()
         self._set_delete_confirmation()
         self._set_save_state("dirty")
         self._arm_autosave()

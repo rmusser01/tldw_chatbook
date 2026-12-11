@@ -800,7 +800,9 @@ from ..Library_Modules.screen_support_types import (
     _LibraryNotesDeletedFolderReceipt,
     _ParakeetV2NoPendingReportError,
 )
-from ..Library_Modules.note_session_port import _LibraryDatabaseNoteSessionPort
+from ..Library_Modules.note_session_port import (
+    _LibraryDatabaseNoteSessionPort, LibraryDocumentActionsMixin, capture_note_session_authority,
+)
 from ..Library_Modules.canvas_sync import (
     _move_library_choice_strip_focus,
     _move_library_list_row_focus,
@@ -1071,7 +1073,7 @@ class _Forward:
         return getattr(owner if obj is None else obj, self.name)
 
 
-class LibraryScreen(BaseAppScreen):
+class LibraryScreen(LibraryDocumentActionsMixin, BaseAppScreen):
     """Source material, imports/exports, conversations, and Search/RAG entry."""
 
     #: TASK-25812: Library-owned rules split out of
@@ -3264,6 +3266,7 @@ class LibraryScreen(BaseAppScreen):
         self._notes_controller = LibraryNotesController(
             self,
             notes_state_accessor=lambda: self._notes_state,
+            document_authority_accessor=self._read_library_document_authority,
             # -- shared shell state this cluster READS (getter-only).
             library_canvas_projection_depth_accessor=(
                 lambda: self._library_canvas_projection_depth
@@ -3871,10 +3874,12 @@ class LibraryScreen(BaseAppScreen):
         # A Library screen may be replaced while the accepted mutation keeps
         # running, so screen construction must never reset that shared receipt.
         self._skills_state.reader_mode = coerce_skill_reader_mode(None)
+        note_current, note_recovery, note_scope = capture_note_session_authority(self, app_instance)
         note_session_port = _LibraryDatabaseNoteSessionPort(
             run_service_call=self._run_library_service_call,
             notes_scope_service=getattr(app_instance, "notes_scope_service", None),
             notes_service=getattr(app_instance, "notes_service", None),
+            is_current=note_current,
             user_id=getattr(app_instance, "notes_user_id", None) or "default_user",
             clock=lambda: datetime.now(timezone.utc),
             # task-32604: the note side's change producer for lasting sync.
@@ -3894,6 +3899,8 @@ class LibraryScreen(BaseAppScreen):
         )
         self._library_note_session = DatabaseNoteSessionCoordinator(
             note_session_port,
+            recovery=note_recovery,
+            recovery_scope=note_scope,
             clock=lambda: datetime.now(timezone.utc),
         )
         self._library_rail_collapsed: bool = False
@@ -6172,6 +6179,10 @@ class LibraryScreen(BaseAppScreen):
         """
         self._notes_state.stage_applied_signature = None
         self._apply_library_notes_stage_legs()
+        self._notes_controller.synchronize_document_editor()
+        workspace = self._notes_state.file_notes_workspace
+        if workspace is not None:
+            workspace.synchronize_document_editor()
         self._notes_state.stage_applied_signature = (
             self._library_notes_stage_signature()
         )
@@ -9314,6 +9325,10 @@ class LibraryScreen(BaseAppScreen):
         self._artifacts_share_controller.suspend()
         if self._artifacts_controller is not None:
             self._artifacts_controller.suspend()
+        self._notes_controller.retire_document_editor()
+        workspace = self._notes_state.file_notes_workspace
+        if workspace is not None:
+            workspace.retire_document_editor()
         self._unavailable_navigation.clear_character_return(self)
         self._disarm_library_list_entry_focus()
         self._withdraw_library_notes_pending_focus_handoffs()
@@ -9372,6 +9387,10 @@ class LibraryScreen(BaseAppScreen):
         self.call_after_refresh(self._artifacts_navigation.resume)
         if self._artifacts_controller is not None:
             self._artifacts_controller.resume()
+        self._notes_controller.synchronize_document_editor()
+        workspace = self._notes_state.file_notes_workspace
+        if workspace is not None:
+            workspace.synchronize_document_editor()
         # task-32039 AC#1: a new visit's auto-refresh (below) re-issues the
         # same scope; the fault episode must not read that as a consecutive
         # Retry and prepend the reopen recovery step on a first failure.
@@ -9729,6 +9748,7 @@ class LibraryScreen(BaseAppScreen):
         ``False`` after removal) -- so this call is what actually closes
         the window, not the guard.
         """
+        self._notes_controller.retire_document_editor()
         if self._media_state.analyze_running:
             # task-28007 AC#4: this screen owns the bulk-Analyze worker, so
             # Textual cancels it here (Widget._on_unmount -> cancel_node),
@@ -18967,6 +18987,7 @@ class LibraryScreen(BaseAppScreen):
         ):
             return
         self._notes_state.editor_armed = True
+        self._notes_controller.synchronize_document_editor()
 
     @on(LibraryNoteWorkPane.EditorReady)
     def handle_library_note_work_pane_editor_ready(
@@ -20215,6 +20236,7 @@ class LibraryScreen(BaseAppScreen):
     def handle_library_note_title_changed(self, event: Input.Changed) -> None:
         return self._notes_controller.handle_library_note_title_changed(event)
 
+
     @on(TextArea.Changed, "#library-note-body")
     def handle_library_note_body_changed(self, event: TextArea.Changed) -> None:
         return self._notes_controller.handle_library_note_body_changed(event)
@@ -20572,87 +20594,21 @@ class LibraryScreen(BaseAppScreen):
         return await self._notes_controller._export_library_note(export_format)
 
     def _write_library_note_export_file(
-        self,
-        selected_path: Path | None,
-        export_format: str,
-        title: str,
-        content: str,
-        keywords_text: str,
-        note_id: str,
-        operation: LibraryNotesOperationState | None = None,
+        self, selected_path: Path | None, export_format: str, title: str,
+        content: str, keywords_text: str, note_id: str,
+        operation: LibraryNotesOperationState | None = None, *,
+        content_language: str | None = None,
     ) -> None:
-        """Write the exported note content to the path chosen via ``FileSave``.
-
-        Runs the dialog-returned path through ``validate_path_simple``
-        before writing: ``FileSave`` lets the user pick any absolute
-        destination, so there is no fixed base directory to constrain it
-        to the way ``validate_path``/``safe_join_path`` require -- this is
-        the same base-directory-free validator the rest of this codebase
-        already uses for user-chosen save/output paths (e.g. this screen's
-        note import path, ``settings_screen``'s
-        storage-location fields). It rejects null bytes and traversal
-        patterns (shell metacharacters are legal file-name characters and
-        pass since TASK-38227); a rejected path is a quiet
-        warning notice with no write and no crash, same as any other
-        failure in this method. The write itself is
-        ``library_file_export.export_library_note_file`` (TASK-34000.3): it
-        asks before replacing an existing file, writes atomically, and
-        reports the full path. This method awaits nothing, so it is a plain
-        method rather than a coroutine -- Textual's ``call_after_refresh``
-        (its only caller, via ``_export_library_note``'s ``FileSave``
-        callback) accepts either.
-
-        Args:
-            selected_path: The chosen destination, or ``None`` if the
-                dialog was cancelled.
-            export_format: ``"markdown"`` or ``"text"`` (see
-                ``build_note_export_content``).
-            title: The note title captured when Export was pressed.
-            content: The note body captured when Export was pressed.
-            keywords_text: The note's keywords, as a comma-separated string.
-            note_id: The note's id.
-        """
-        active_operation = operation or self._begin_library_notes_operation("export")
-        if active_operation is None:
-            return
-        notify = getattr(self.app_instance, "notify", None)
-        if not selected_path:
-            # TASK-34000.29 (N-12): a dismissed dialog is the user's cancel,
-            # not a failure -- the toast is its one signal.
-            if callable(notify):
-                notify("Note export cancelled.", severity="information", markup=False)
-            self._notes_controller._cancel_library_notes_operation(active_operation)
-            return
-        try:
-            validated_path = validate_path_simple(selected_path, require_exists=False)
-        except ValueError as exc:
-            logger.warning(
-                f"Rejected Library note export path {selected_path!r} for {note_id!r}: {exc}"
-            )
-            if callable(notify):
-                notify(f"Rejected export path: {exc}", severity="warning")
-            self._finish_library_notes_operation(
-                active_operation,
-                success=False,
-                failure_next_action="choose another destination and try again",
-            )
-            return
-        # Lazy: keeps the export seam off the Library preimport closure.
-        from ..Library_Modules.library_file_export import export_library_note_file
-
-        export_library_note_file(
-            self,
-            validated_path,
-            export_format,
-            title,
-            content,
-            keywords_text,
-            note_id,
-            active_operation,
+        from ..Library_Modules.library_note_source_editor import write_library_note_export_file
+        write_library_note_export_file(
+            self, selected_path, export_format, title, content, keywords_text,
+            note_id, operation, content_language=content_language,
         )
 
-    @on(Button.Pressed, "#library-note-context-export-md")
-    @on(Button.Pressed, "#library-note-export-md")
+
+
+    @on(Button.Pressed, '#library-note-context-export-md')
+    @on(Button.Pressed, '#library-note-export-md')
     async def handle_library_note_export_markdown(self, event: Button.Pressed) -> None:
         return await self._notes_controller.handle_library_note_export_markdown(event)
 

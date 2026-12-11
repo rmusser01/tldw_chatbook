@@ -281,7 +281,7 @@ _BUDGETS: dict[str, int] = {
     # the local MCP control service gets a storage provider (+1), which
     # reports the DBs unavailable before the bundle is published (+1).
     # 2026-12-07, PR #3742 (controlled audio ownership service wiring): +19 -> 3,723.
-    "tldw_chatbook/app_service_wiring.py": 3723,
+    "tldw_chatbook/app_service_wiring.py": 3661,
     # TASK-33011: TldwCli's lifecycle, shutdown and quit flow moved verbatim
     # out of app.py (LifecycleMixin); governed there, so governed here.
     # TASK-33621.13: 2,140 -> 2,134 (keep-alive dead-pump handling moved
@@ -1633,7 +1633,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-10, TASK-34000.30 final review (same owner decision): Use
     # <folder> hands focus back like Choose folder… (N-1), and View diff
     # refuses while a Stage/Unstage is admitted (M6): 10335 -> 10354 (measured).
-    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 10354,
+    "tldw_chatbook/Widgets/Library/library_file_notes_workspace.py": 10189,
     # 2026-11-02: +3 shared store-error import (TASK-36949.5).
     # TASK-38714 re-review, 2026-11-05: 9429 -> 9436 (+7). A failed
     # connection build closes the connection it opened instead of leaking it.
@@ -2207,7 +2207,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-11-21, PR #3423: 5317 -> 5322 (+5). TASK-34000.29 N-14's list-mode
     # refocus yields to TASK-41128's armed list entry. Owner decision: expand
     # limits, don't contort code.
-    "tldw_chatbook/Widgets/Library/library_notes_canvas.py": 5322,
+    "tldw_chatbook/Widgets/Library/library_notes_canvas.py": 4856,
     "tldw_chatbook/Web_Scraping/WebSearch_APIs.py": 4611,
     # 2026-11-03 TASK-36945.3: +9, [rag.service] constants read when used.
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
