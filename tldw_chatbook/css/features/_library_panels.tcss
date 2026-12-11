@@ -1796,7 +1796,7 @@
    and it changes only when the download starts or ends. */
 #library-ingest-queue-counts {
     width: $ds-width-full;
-    height: 1;
+    height: $ds-size-1;
     text-wrap: nowrap;
     text-overflow: ellipsis;
     color: $ds-text-muted;
@@ -2983,7 +2983,7 @@ LibraryIngestCanvas .library-ingest-batch-header-row {
     margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
 }
 LibraryIngestCanvas .library-ingest-batch-header {
-    width: 1fr;
+    width: $ds-width-fill;
     height: auto;
     text-style: bold;
 }
@@ -2992,7 +2992,7 @@ LibraryIngestCanvas .library-ingest-batch-header-row Button {
 }
 LibraryIngestCanvas #library-ingest-latest-batch {
     width: $ds-width-full;
-    height: 1;
+    height: $ds-size-1;
     text-wrap: nowrap;
     text-overflow: ellipsis;
     text-style: bold;
