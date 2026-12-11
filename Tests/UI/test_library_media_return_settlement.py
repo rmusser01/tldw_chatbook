@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from functools import partial
 from types import SimpleNamespace
 from typing import get_type_hints
 
@@ -71,6 +72,21 @@ DEEP_ROW_SCROLL_Y = 28
 #: offset and the tests below compare against that; this constant keeps the
 #: absolute number pinned so a silent clamp cannot pass as a deep scroll.
 COMPACT_ROW_SCROLL_Y = 29
+
+
+def _timer_deadline_body(timer) -> partial:
+    """The callable a Textual timer dispatches, to run it at a chosen moment.
+
+    ``set_timer`` stores ``partial(call_next, callback)``: calling the stored
+    callback only queues ``callback`` behind whatever the pump already holds,
+    so the moment it runs is not the caller's to pick.
+    """
+    dispatch = timer._callback
+    assert isinstance(dispatch, partial), dispatch
+    assert getattr(dispatch.func, "__name__", None) == "call_next", dispatch
+    (body,) = dispatch.args
+    assert isinstance(body, partial), body
+    return body
 
 
 def _park_row_scroll(owner) -> tuple[int, int]:
@@ -1190,7 +1206,19 @@ async def test_post_exact_direct_ingest_route_synchronously_disarms_lifecycle() 
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_old_media_deadline_cannot_cancel_new_prompts_list_focus_arm() -> None:
-    """A stale Media timer cannot disarm a newer destination's focus arm."""
+    """A stale Media timer cannot disarm a newer destination's focus arm.
+
+    The stale deadline runs synchronously, right after the Prompts arm and
+    before anything of the destination's own can run. TASK-45867: it used to
+    be queued through the timer's ``call_next`` and followed by a pause, and
+    that pause also ran Prompts' first entry attempt. A cold Prompts list
+    whose rows have not mounted lands that attempt on its filter, and the
+    landing ends the arm (TASK-32301): pending False, generation one higher,
+    the same shape a disarm by the Media deadline would leave, so the test
+    failed whenever the filter won that race, while the deadline itself
+    returned at its generation fence. Where Prompts' entry lands is not this
+    test's subject, so the test no longer waits for it.
+    """
     app = _build_media_test_app()
     _seed_conversations(app, _two_conversations(), media=_many_media_items())
     app.prompt_scope_service = _FakePromptScopeServiceWithList(
@@ -1234,8 +1262,13 @@ async def test_old_media_deadline_cannot_cancel_new_prompts_list_focus_arm() -> 
         )
         old_media_timer = screen._library_list_entry_focus_timer
         assert old_media_timer is not None
-        old_media_deadline_callback = old_media_timer._callback
-        assert callable(old_media_deadline_callback)
+        old_media_deadline = _timer_deadline_body(old_media_timer)
+        assert (
+            old_media_deadline.func.__name__
+            == "_expire_library_media_return_settlement"
+        )
+        media_generation = screen._library_list_entry_focus_generation
+        assert old_media_deadline.args[1] == media_generation
 
         await screen._select_library_rail_row(
             library_screen_module.LIBRARY_ROW_BROWSE_PROMPTS
@@ -1246,6 +1279,7 @@ async def test_old_media_deadline_cannot_cancel_new_prompts_list_focus_arm() -> 
         assert destination_timer is not old_media_timer
         assert screen._library_pending_list_entry_focus is True
         assert screen._library_pending_list_entry_media_return is None
+        assert screen._library_list_entry_focus_generation > media_generation
         destination_state = (
             screen._library_pending_list_entry_focus,
             screen._library_pending_list_entry_media_return,
@@ -1262,8 +1296,9 @@ async def test_old_media_deadline_cannot_cancel_new_prompts_list_focus_arm() -> 
             screen._library_notes_programmatic_focus_target,
         )
 
-        old_media_deadline_callback()
-        await pilot.pause()
+        # Nothing is awaited from here to the comparison, so the Prompts
+        # entry's own first attempt cannot run in between (see the docstring).
+        old_media_deadline()
 
         assert (
             screen._library_pending_list_entry_focus,
@@ -1280,16 +1315,6 @@ async def test_old_media_deadline_cannot_cancel_new_prompts_list_focus_arm() -> 
             screen._media_state.successful_focus_ownership,
             screen._library_notes_programmatic_focus_target,
         ) == destination_state
-        await _wait_for_selector(screen, pilot, ".library-prompt-row")
-        await screen.recompose()
-        await _wait_for_condition(
-            pilot,
-            lambda: screen.focused is not None
-            and screen.focused.has_class("library-prompt-row"),
-            message="Prompt list focus did not settle after the stale Media deadline.",
-        )
-        assert screen._library_pending_list_entry_focus is True
-        assert screen._library_list_entry_focus_timer is destination_timer
 
 
 @pytest.mark.asyncio
