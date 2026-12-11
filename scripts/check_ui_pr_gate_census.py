@@ -1661,6 +1661,10 @@ MINIMUM_FILES = 3232
 # measured entry count (re-counted 2026-12-11 after rebasing onto B3 101509dc77,
 # and 2026-12-17 after rebasing onto B3 406f27824a).
 MINIMUM_FILES = 3235
+# TASK-44962 AC#5: register the two Workflows teardown-race regressions. The floor is
+# the measured entry count (re-counted 2026-12-11 after rebasing onto B3 101509dc77,
+# and 2026-12-17 after rebasing onto B3 406f27824a).
+MINIMUM_FILES = 3237
 
 
 
