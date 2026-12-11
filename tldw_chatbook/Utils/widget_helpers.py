@@ -149,7 +149,10 @@ def show_feature_alert(
     """
     from .optional_deps import DEPENDENCIES_AVAILABLE
 
-    # Check if already available (in case it was installed since startup)
+    # Check if already available (in case it was installed since startup).
+    # A raw read is safe here (TASK-25704): the caller has already decided the
+    # feature is missing, so only a True -- positively established by a
+    # checker -- changes anything. An unprobed False just lets the alert show.
     if DEPENDENCIES_AVAILABLE.get(feature_key, False):
         return
 
@@ -186,12 +189,14 @@ def show_feature_alert(
 
 def alert_embeddings_not_available(parent) -> None:
     """Show alert for missing embeddings/RAG dependencies."""
-    from .optional_deps import DEPENDENCIES_AVAILABLE
+    from ..Library.ingest_capabilities import _module_present
+    from .optional_deps import EMBEDDINGS_RAG_REQUIRED_MODULES
 
-    missing = []
-    for dep in ["torch", "transformers", "numpy", "chromadb", "sentence_transformers"]:
-        if not DEPENDENCIES_AVAILABLE.get(dep, False):
-            missing.append(dep)
+    # find_spec probes, not DEPENDENCIES_AVAILABLE: those flags stay False
+    # until a checker runs, which would list installed packages (TASK-25704).
+    missing = [
+        dep for dep in EMBEDDINGS_RAG_REQUIRED_MODULES if not _module_present(dep)
+    ]
 
     show_feature_alert(
         parent,
@@ -228,13 +233,14 @@ def alert_pdf_not_available(parent) -> None:
 
 def alert_audio_not_available(parent) -> None:
     """Show alert for missing audio processing dependencies."""
-    from .optional_deps import DEPENDENCIES_AVAILABLE
+    from ..Library.ingest_capabilities import _module_present
 
-    missing = []
-    if not DEPENDENCIES_AVAILABLE.get("soundfile", False):
-        missing.append("soundfile")
-    if not DEPENDENCIES_AVAILABLE.get("faster_whisper", False):
-        missing.append("faster-whisper")
+    # find_spec probes, not the lazily populated registry (TASK-25704).
+    missing = [
+        package
+        for package in ("soundfile", "faster-whisper")
+        if not _module_present(package)
+    ]
 
     show_feature_alert(
         parent,
@@ -335,8 +341,11 @@ def alert_subscriptions_not_available(parent) -> None:
 def check_feature_availability(feature_key: str) -> bool:
     """
     Check if a feature is available and return bool.
-    This is a convenience wrapper around DEPENDENCIES_AVAILABLE.
-    """
-    from .optional_deps import DEPENDENCIES_AVAILABLE
 
-    return DEPENDENCIES_AVAILABLE.get(feature_key, False)
+    Trusts a True in DEPENDENCIES_AVAILABLE and otherwise falls back to a
+    memoised find_spec probe, because the registry's False also means "not
+    checked yet" (TASK-25704).
+    """
+    from ..Library.ingest_capabilities import _is_installed
+
+    return _is_installed(feature_key)
