@@ -83,7 +83,8 @@ SWEEP_IDS = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 99]
 
 
 def _reference_used_by(db: CharactersRAGDB, dictionary_id: int) -> list[dict[str, Any]]:
-    """The pre-task-15469 implementation, verbatim, as the parity oracle."""
+    """The pre-task-15469 implementation, as the parity oracle: verbatim except
+    the explicit row order below."""
     did = int(dictionary_id)
     conn = db.get_connection()
     rows = conn.execute(
