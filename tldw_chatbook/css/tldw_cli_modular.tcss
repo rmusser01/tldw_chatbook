@@ -17741,9 +17741,6 @@ Input.speech-setting-control:focus {
     margin-right: $ds-space-0;
 }
 
-
-
-
 .voice-mixer-row,
 .voice-mixer-header,
 .voice-mixer-actions,
@@ -17755,7 +17752,6 @@ Input.speech-setting-control:focus {
 #voice-mixer-rows {
     height: auto;
 }
-
 
 .voice-mixer-cell,
 .voice-mixer-base-col {
@@ -17770,7 +17766,6 @@ Input.speech-setting-control:focus {
 .voice-mixer-weight {
     width: $ds-size-10;
 }
-
 
 .voice-mixer-weight:focus {
     outline: none;
@@ -17793,7 +17788,6 @@ Input.speech-setting-control:focus {
     min-width: $ds-size-0;
     margin-left: $ds-space-1;
 }
-
 
 .voice-mixer-error,
 .voice-mixer-status {
