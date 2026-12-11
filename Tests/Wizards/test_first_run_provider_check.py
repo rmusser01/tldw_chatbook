@@ -117,7 +117,7 @@ async def _type_key(pilot, step, value: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_small_terminal_guidance_is_fully_painted():
+async def test_small_terminal_note_shares_the_row_and_truncates_before_the_hints():
     """Re-pinned by TASK-34100.12 (a11y-03): the note shares the bottom row
     with the key hints and is the one cut short. At 80x24 it used to wrap to
     two rows and cover the hints entirely; now the hints are painted whole

@@ -9,7 +9,10 @@ typed in off screen).
 Every walk iterates the active-track registry (``active_step_ids``), never a
 hard-coded step list, so ADR-217's track changes keep these honest. The real
 app stylesheet and the wizard's own sheet load through ``WizardHost`` and the
-wizard's ``CSS_PATH``. Each test was RED on dev de1e1eca1b (Implementation
+wizard's ``CSS_PATH``. Each test was RED on dev de1e1eca1b except the
+standing guards, which pass there by design: the 120x40 and 200x60 rows of
+the size matrix, Welcome at 100x30, the keyword guard, the 120x40 guard, the
+100x30 Summary guard and Provider's first paint at 100x30 (Implementation
 Notes record the failures).
 """
 
@@ -443,34 +446,38 @@ async def test_summary_lines_put_attention_first_at_every_size(size, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_short_tier_focused_nav_button_differs_without_colour():
-    """AC#1: one-row buttons still show which one has focus under NO_COLOR."""
+async def test_short_tier_focused_nav_button_differs_without_colour(monkeypatch):
+    """AC#1: a one-row button shows focus by shape, not colour, under NO_COLOR.
+
+    Review r1 (F3/F1): the first version compared focused Cancel with Back,
+    which is disabled on Welcome and paints no attributes at all, so it passed
+    whatever focus looked like. Now the same enabled button is read unfocused
+    and focused through the app's NO_COLOR line filters: it must gain a text
+    attribute without moving, and differ from the enabled, unfocused Next.
+    """
+    monkeypatch.setenv("NO_COLOR", "1")
     async with _opened(wizard_state.TRACK_QUICK, (80, 24)) as (pilot, wizard):
-        back = wizard.query_one("#wizard-back", Button)
+        assert wizard.app.no_color
+        next_button = wizard.query_one("#wizard-next", Button)
         cancel = wizard.query_one("#wizard-cancel", Button)
+        assert not next_button.disabled and not cancel.disabled
+        next_button.focus()
+        await _settle(pilot)
+        region = cancel.region
+        assert region.height == next_button.region.height == 1
+        unfocused = _text_attributes(wizard, cancel)
         cancel.focus()
         await _settle(pilot)
-        assert back.region.height == cancel.region.height == 1
-
-        def text_attributes(button: Button) -> set[str]:
-            line = wizard._compositor.render_strips()[button.region.y]
-            attributes: set[str] = set()
-            x = 0
-            for segment in line:
-                end = x + segment.cell_length
-                if segment.style and x < button.region.right and end > button.region.x:
-                    style = segment.style
-                    for name in ("bold", "underline", "reverse", "italic"):
-                        if getattr(style, name):
-                            attributes.add(name)
-                x = end
-            return attributes
-
-        focused = text_attributes(cancel)
-        assert focused - text_attributes(back), (
-            "the focused button must differ from an unfocused one in a "
-            f"non-colour attribute (focused {focused}, unfocused "
-            f"{text_attributes(back)})"
+        assert wizard.app.focused is cancel
+        assert cancel.region == region, "focus changed the button's size or place"
+        focused = _text_attributes(wizard, cancel)
+        assert focused - unfocused, (
+            "focus adds no non-colour attribute to the one-row button "
+            f"(focused {focused}, unfocused {unfocused})"
+        )
+        other = _text_attributes(wizard, next_button)
+        assert focused - other, (
+            f"focused Cancel {focused} looks like the unfocused Next {other}"
         )
 
 
@@ -499,39 +506,94 @@ async def test_provider_key_field_stays_visible_with_a_pinned_error_at_80x24():
 
 
 @pytest.mark.asyncio
+async def test_the_key_field_comes_back_when_the_pinned_error_clears():
+    """AC#14 (review r1 B-F6): the other direction -- the error hides.
+
+    With the step scrolled to its top the focused field sits below the fold;
+    clearing the pinned error grows the viewport, and that size change must
+    bring the field back. At 80x18 the field starts below where the grown
+    viewport ends, so growing alone cannot uncover it (at 80x24 it can, which
+    is why this runs one size down).
+    """
+    async with _opened(
+        wizard_state.TRACK_QUICK, (80, 18), wizard_state.STEP_PROVIDER
+    ) as (pilot, wizard):
+        _container, step = current_step(wizard)
+        await pick_provider(pilot, step, "openai")
+        field = key_input(step)
+        field.focus()
+        await _settle(pilot)
+        step.show_step_error("OpenAI rejected this key (401). Check it and try again.")
+        await _settle(pilot)
+        assert _fully_visible(field), "the shrink direction re-reveals the field"
+        strip = wizard.query_one("#setup-step-error-pinned", Static)
+        freed = strip.outer_size.height
+        assert freed > 0
+        step.scroll_home(animate=False, immediate=True)
+        await _settle(pilot)
+        assert field.region.y >= step.region.bottom + freed, (
+            f"precondition: the field at {field.region} must sit below where "
+            f"the viewport {step.region} ends once it grows by {freed} rows"
+        )
+        step.clear_step_error()
+        await _settle(pilot)
+        assert wizard.app.focused is field
+        assert step.region.contains_region(field.region) and _fully_visible(field), (
+            f"the key field at {field.region} stayed out of {step.region} once "
+            "the pinned error cleared"
+        )
+
+
+@pytest.mark.asyncio
 async def test_choice_labels_keep_their_keyword_at_80x24():
     """AC#1: a cut-short choice label never hides its keyword.
 
     A standing guard rather than a RED test: Welcome, Provider and Voice
     already lead with the keyword on dev, and no label needed changing. Every
-    radio choice on the Full track is scrolled into view and its painted row
-    must still contain the words before its first ' — ', ' · ' or ' ('.
+    radio choice and checkbox on the Full track (both are ``ToggleButton``)
+    is scrolled into view, and so is every provider in Provider's list (an
+    ``OptionList``, review r1 F3); each painted row must still contain the
+    words before the label's first ' — ', ' · ' or ' ('.
     """
-    from textual.widgets import RadioButton
-
     async with _opened(wizard_state.TRACK_FULL, (80, 24)) as (pilot, wizard):
-        checked = 0
+        checked = providers = 0
         for step_id in wizard_state.active_step_ids(
             wizard_state.TRACK_FULL, key_entered=False
         ):
             await _show(pilot, wizard, step_id)
             _container, step = current_step(wizard)
-            for button in step.query(RadioButton):
+            for button in step.query("ToggleButton"):
                 if not button.display or not button.region.width:
                     continue
                 label = str(button.label).strip()
-                keyword = label
-                for cut in (" — ", " · ", " ("):
-                    keyword = keyword.split(cut)[0]
                 button.scroll_visible(animate=False, immediate=True)
                 await pilot.pause()
-                region = button.region
+                region = button.content_region  # a checkbox has a tall border
                 row = _row_text(wizard, region.y)[region.x : region.right]
-                assert keyword.strip() in row, (
+                assert _keyword(label) in row, (
                     f"{step_id}: {label!r} is painted as {row.strip()!r}"
                 )
                 checked += 1
+            for choices in step.query(OptionList):
+                if not choices.display or not choices.region.width:
+                    continue
+                choices.focus()
+                await pilot.pause()
+                for index, option in enumerate(choices.options):
+                    if option.disabled:
+                        continue
+                    label = str(option.prompt).strip()
+                    choices.highlighted = index
+                    await pilot.pause()
+                    region = _highlighted_row(choices)
+                    assert region is not None
+                    row = _row_text(wizard, region.y)[region.x : region.right]
+                    assert _keyword(label) in row, (
+                        f"{step_id}: {label!r} is painted as {row.strip()!r}"
+                    )
+                    providers += 1
         assert checked >= 10, f"only {checked} choices were checked"
+        assert providers >= 20, f"only {providers} list options were checked"
 
 
 # -- AC#2: first paint and focus scrolling ---------------------------------
