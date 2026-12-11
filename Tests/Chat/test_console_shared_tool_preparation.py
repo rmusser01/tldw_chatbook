@@ -650,7 +650,12 @@ async def test_builtin_only_controller_ceiling_keeps_policy_without_external_rea
         1,
         0,
     )
-    assert inventory_calls == [True]
+    # This fixture's manifest provider is custom, so run start takes its
+    # catalog fingerprint before composing (3aee8ca85f, TASK-33620.15.1; kept
+    # for custom readers by b0a7c03e21, TASK-33620.15.38). The fingerprint's
+    # manifest read is separate real work (ADR-230); the second read is the
+    # builtin inventory the composition needs. Both stay on the loop.
+    assert inventory_calls == [True, True]
     assert len(probe.permission_threads) == 1
     assert all(
         thread is not threading.current_thread() for thread in probe.permission_threads
@@ -698,8 +703,16 @@ async def test_builtin_only_schema_fallback_keeps_external_catalog_unused(
     assert mcp is not None and local is not None
     assert len(mcp.list_catalog()) == 1
     assert mcp.load_schema(mcp.list_catalog()[0].id).parameters == schema
-    assert inventory_threads == [threading.current_thread()] * 2
-    assert len(probe.permission_threads) == 4
+    # The custom manifest is read on the loop three times: by run start's
+    # catalog fingerprint (see the controller-ceiling test above), by the
+    # shared preparation that declines the oversized schema, and by the
+    # ordinary fallback that composes it.
+    assert inventory_threads == [threading.current_thread()] * 3
+    # The same three permission loads as the unset maximum's ordinary
+    # fallback (test_large_valid_schema_retains_full_tools_through_ordinary_
+    # fallback): the declined preparation's, then the fallback's switch and
+    # effective states.
+    assert len(probe.permission_threads) == 3
     assert not probe.read_threads
     assert all(lease not in storage_admission._live_leases for lease in probe.leases)
 
@@ -761,8 +774,6 @@ async def test_ordinary_builtin_ceiling_preserves_custom_routes(
     assert [hub.tool_id for hub, _ in provider._entry_by_llm_name.values()] == (
         ["local:one::first", "builtin:tldw_chatbook::sample_builtin"]
         if kind == "unset"
-        else []
-        if kind == "catalog-callback"
         else ["builtin:tldw_chatbook::sample_builtin"]
     )
     # The ceiling is decided from the provider's normalized maximum, so a set
@@ -773,9 +784,12 @@ async def test_ordinary_builtin_ceiling_preserves_custom_routes(
         0 if kind in {"stock", "set", "frozen-subclass"} else 1
     )
     assert len(probe.permission_threads) == 2
-    # A custom service keeps the original worker inventory route; this
-    # fixture's loop-only governance declines that optional inventory.
-    assert inventory_calls == ([] if kind == "catalog-callback" else [True])
+    # A custom catalog route composes without captured sources, so every
+    # source it reads, the builtin inventory included, is read on the calling
+    # loop with a yield after each (3aee8ca85f, TASK-33620.15.1; c67f5c907a,
+    # TASK-33620.15.5). 077e5bfa09 added this param expecting a worker
+    # inventory read that dev's composition does not make.
+    assert inventory_calls == [True]
     assert catalog_calls == ([True] if kind == "catalog-callback" else [])
     assert all(lease not in storage_admission._live_leases for lease in probe.leases)
 
