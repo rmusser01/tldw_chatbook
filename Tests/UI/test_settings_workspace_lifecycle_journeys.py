@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from textual.widgets import Button, Input, Select, Static
+from textual.widgets import Button, Input, Select, Static, TextArea
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
@@ -13,6 +13,32 @@ from Tests.UI.test_settings_provider_keyboard_journeys import _settle
 from Tests.UI.test_settings_speech_tts_panel import _StyledDestinationHarness
 from Tests.UI.test_settings_workspace_memory_confirmation import _press
 from tldw_chatbook.Widgets.workspace_persona_default import WorkspacePersonaChoice
+
+
+@private_profile_test
+async def test_workspace_details_save_and_clear_preserve_concurrent_rename(request):
+    app = _build_test_app()
+    registry = app.workspace_registry_service
+    registry.create_workspace(
+        workspace_id="editable", name="Opened", description="Earlier"
+    )
+    host = _StyledDestinationHarness(app, "settings")
+    async with host.run_test(size=(100, 32)) as pilot:
+        await _category(host, pilot, "Workspaces")
+        await _press(host, pilot, "#settings-workspace-row-editable")
+        editor = host.screen.query_one("#settings-workspace-description", TextArea)
+        assert editor.text == "Earlier"
+        editor.load_text("Line one\nRésumé")
+        registry.rename_workspace("editable", "Changed elsewhere")
+        await _press(host, pilot, "#settings-workspace-rename-apply")
+        updated = registry.get_workspace("editable")
+        assert (updated.name, updated.description) == (
+            "Changed elsewhere",
+            "Line one\nRésumé",
+        )
+        host.screen.query_one("#settings-workspace-description", TextArea).load_text("")
+        await _press(host, pilot, "#settings-workspace-rename-apply")
+        assert registry.get_workspace("editable").description == ""
 
 
 @pytest.mark.parametrize(

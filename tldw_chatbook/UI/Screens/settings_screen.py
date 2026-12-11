@@ -19110,6 +19110,9 @@ class SettingsScreen(BaseAppScreen):
                         with Horizontal(classes="settings-action-row"):
                             yield Button("Prompts and recipes…", id="settings-prompts")
                             yield Button("Review prompt changes…", id="settings-prompts-review")
+                        with Horizontal(classes="settings-action-row"):
+                            yield Button("Owned workspaces…", id="settings-owned-workspaces")
+                            yield Button("Review workspace changes…", id="settings-owned-workspaces-review")
             with Collapsible(
                 title="Advanced / Diagnostics",
                 collapsed=self._overview_sync_details_collapsed,
@@ -21937,7 +21940,7 @@ class SettingsScreen(BaseAppScreen):
             # task-1585: rendering nothing here left the center pane a
             # near-empty box -- say what selecting does instead.
             yield Static(
-                "Select a workspace above to rename it, set it active, "
+                "Select a workspace above to edit its details, set it active, "
                 "archive it, or bind folders.",
                 id="settings-workspace-card-hint",
                 classes="settings-detail-row",
@@ -21980,15 +21983,9 @@ class SettingsScreen(BaseAppScreen):
                 )
                 yield self._workspace_lifecycle_result_widget()
                 return
-            with Horizontal(classes="settings-input-row"):
-                yield Input(
-                    value=record.name,
-                    id="settings-workspace-rename-input",
-                    classes="settings-compact-input",
-                )
-                yield Button(
-                    "Rename", id="settings-workspace-rename-apply", compact=True
-                )
+            from ..Settings_Modules.workspace_details import render_workspace_metadata
+
+            yield from render_workspace_metadata(record)
             if record.workspace_id == active_id:
                 yield Static("This workspace is active.", classes="settings-detail-row")
             else:
@@ -26931,6 +26928,8 @@ class SettingsScreen(BaseAppScreen):
     @on(Button.Pressed, "#settings-personal-collections-review")
     @on(Button.Pressed, "#settings-prompts")
     @on(Button.Pressed, "#settings-prompts-review")
+    @on(Button.Pressed, "#settings-owned-workspaces")
+    @on(Button.Pressed, "#settings-owned-workspaces-review")
     def handle_reading_bookmarks(self, event: Button.Pressed) -> None:
         event.stop()
         self._prepare_reading_bookmarks(event.button.id.removeprefix("settings-").removeprefix("reading-"))
@@ -27264,28 +27263,9 @@ class SettingsScreen(BaseAppScreen):
 
     @on(Button.Pressed, "#settings-workspace-rename-apply")
     def handle_workspace_rename_apply(self, event: Button.Pressed) -> None:
-        event.stop()
-        workspace_id = self._settings_selected_workspace_id
-        if not workspace_id:
-            return
-        registry = getattr(self.app_instance, "workspace_registry_service", None)
-        if registry is None:
-            return
-        try:
-            rename_input = self.query_one("#settings-workspace-rename-input", Input)
-        except QueryError:
-            return
-        try:
-            registry.rename_workspace(workspace_id, rename_input.value)
-        except WorkspaceRegistryServiceError as exc:
-            self._set_settings_workspaces_result(
-                str(exc), control_id="settings-workspace-rename-apply"
-            )
-            return
-        self._set_settings_workspaces_result(
-            "Workspace renamed.", control_id="settings-workspace-rename-apply"
-        )
-        self._refresh_settings_workspaces_pane()
+        from ..Settings_Modules.workspace_details import save_workspace_metadata
+
+        save_workspace_metadata(self, event)
 
     @on(Button.Pressed, "#settings-workspace-set-active")
     def handle_workspace_set_active(self, event: Button.Pressed) -> None:

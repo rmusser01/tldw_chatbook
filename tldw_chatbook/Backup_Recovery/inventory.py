@@ -178,10 +178,9 @@ def _sqlite_sidecars(declared, adapters):
         if item.owner == "db.media.primary" and stat.S_ISREG(main.st_mode):
             sidecars.extend(media_download_cache(main_path, logical_prefix))
         suffixes = ("-wal", "-shm")
-        sync_suffix = {
-            "db.library_collections": ".reading-sync.lock", "db.prompts.primary": ".prompt-sync.lock",
-        }.get(item.owner)
+        sync_suffix = profile_paths.PRODUCT_SYNC_LOCK_SUFFIXES.get(item.owner)
         if sync_suffix:
+            sync_suffix = "." + sync_suffix
             suffixes += (sync_suffix,)
         for suffix in suffixes:
             path = main_path.with_name(main_path.name + suffix)

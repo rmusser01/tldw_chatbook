@@ -77,6 +77,10 @@ Settings enrolls named personal collections separately on each device. The nativ
 
 Settings binds `prompt_artifacts_v1` to the active Prompt Library file and personal home. Its native transaction records edits to the prompt or its keywords. The first exchange discovers existing rows on both sides and holds identity or naming conflicts for review. The server's native Prompts API and web Home library read the same SQLite rows. The wire preserves exact stored definition text, including the distinct server and Chatbook recipe formats. [Prompt Library guide](../Development/Prompt-Library-sync.md) · [Native replica](../../tldw_chatbook/Prompt_Management/prompt_sync.py)
 
+### Owned named workspaces
+
+`owned_workspaces_v1` binds a device's selected WorkspaceDB to one authenticated personal home. The local registry and native server workspace store each map portable UUIDs to their own row IDs. Sync applies names, descriptions and archive state on the original row. Existing memberships and server grants keep pointing to it. Local Research reads the same registry as Settings. [Workspace sync](../Development/Owned-workspace-sync.md) · [Workspace ownership](../../backlog/decisions/382-owned-workspace-sync.md)
+
 ### First link for populated Database Notes libraries
 
 `ServerSyncService.run_notes_first_link` takes the attached `NotesPublication` for the local product database. A caller can set `max_pages=1`, release its handles, then call the service again with the same enrollment. The result includes the current phase, initial server frontier, applied cursor and any reason the run is held. A private same-ID comparison is available through `review_notes_first_link_collision`. Pass the displayed review ID, frontier and choice to commit it. [Service](../../tldw_chatbook/Sync_Interop/server_sync_service.py) · [Companion examples](../../Tests/Sync_Interop/test_notes_first_link_run_companion.py)

@@ -1172,12 +1172,17 @@ def test_populated_historical_archive_restores_all_chachanotes_aliases(
 @pytest.mark.parametrize("owner,key,suffix", [
     ("db.library_collections", "library_collections_db_path", "reading-sync.lock"),
     ("db.prompts.primary", "prompts_db_path", "prompt-sync.lock"),
+    ("db.workspaces", "workspaces_db_path", "workspace-sync.lock"),
 ])
 def test_detached_library_sync_lock_is_excluded_only_when_empty(tmp_path, content, owner, key, suffix):
     from tldw_chatbook.Backup_Recovery.profile_paths import database_leaf
 
     source, root, _ = _base_profile(tmp_path, core_owners={owner})
     name = database_leaf(key)
+    if owner == "db.workspaces":
+        from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+
+        WorkspaceDB(root / name, "workspace-inventory").close()
     lock = root / (name + "." + suffix)
     lock.write_bytes(content)
     if content:

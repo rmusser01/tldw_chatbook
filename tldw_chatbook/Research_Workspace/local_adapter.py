@@ -187,17 +187,21 @@ class LocalResearchWorkspaceAdapter:
         ref: QualifiedWorkspaceRef,
         *,
         name: str | None = None,
+        description: str | None = None,
         expected_version: int | None = None,
     ) -> ResearchWorkspaceSummary:
         self._require_local_ref(ref)
         require_capability(_LOCAL_CAPABILITIES, "update")
-        if name is None:
+        if name is None and description is None:
             current = await self.get_workspace(ref)
             if current is None:
                 raise ValueError(f"Workspace not found: {ref.workspace_id}")
             return current
         record = await asyncio.to_thread(
-            self._service.rename_workspace, ref.workspace_id, name
+            self._service.update_workspace_metadata,
+            ref.workspace_id,
+            name=name,
+            description=description,
         )
         return self._matching_summary(ref, record)
 

@@ -292,6 +292,8 @@ details. **Where changes happen** explains which destination owns each change.
 | **Sync Notes now** | Sends pending Database Notes and receives new server changes after confirmation. Run it again if Settings reports more work. |
 | **Prepare Notes organization** | Sets up the separate folder and keyword sync workflow on compatible homes and opens adoption review when needed. |
 | **Run manual sync** | Applies the enrolled changes on other supported profiles after confirmation. |
+| **Owned workspaces…** | Enable or sync names, descriptions and archive state for workspaces you own on the selected home, including those you share. [Workspace sync](../Development/Owned-workspace-sync.md) |
+| **Review workspace changes…** | Compare independent edits or inspect a workspace held after a name collision or server deletion. |
 
 Use **Local → Library → Notes** to create or edit Database Notes on this device. Switch back to the enrolled Server to run **Sync Notes now**. If Settings reports that the home’s deletion ledger is unavailable, its operator must recover that ledger before sync can resume. [Database Notes on a home server](library/notes.md#sync-database-notes-with-a-home-server)
 

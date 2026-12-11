@@ -1029,6 +1029,14 @@ class _Restrictions:
                 )
                 return sqlite3.SQLITE_OK if allowed else sqlite3.SQLITE_DENY
             if self.migration_owner == "db.workspaces" and source is None:
+                sync_tables = {
+                    "workspace_sync_home",
+                    "workspace_sync_selections",
+                    "workspace_sync_ids",
+                    "workspace_sync_state",
+                    "workspace_sync_receipts",
+                    "workspace_sync_reviews",
+                }
                 allowed = (
                     action == sqlite3.SQLITE_ALTER_TABLE
                     and (first, second, database) == ("main", "workspace_records", None)
@@ -1036,6 +1044,14 @@ class _Restrictions:
                     and (
                         action == sqlite3.SQLITE_INSERT
                         and first in {"schema_version", "sqlite_master"}
+                        or action == sqlite3.SQLITE_CREATE_TABLE
+                        and first in sync_tables
+                        or action == sqlite3.SQLITE_CREATE_INDEX
+                        and second in sync_tables
+                        and first.startswith(f"sqlite_autoindex_{second}_")
+                        or action == sqlite3.SQLITE_CREATE_TRIGGER
+                        and (first, second)
+                        == ("workspace_sync_metadata_changed", "workspace_records")
                         or action == sqlite3.SQLITE_UPDATE
                         and first == "sqlite_master"
                         and second in {"type", "name", "tbl_name", "rootpage", "sql"}

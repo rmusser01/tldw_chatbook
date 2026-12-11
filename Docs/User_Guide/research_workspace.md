@@ -38,6 +38,8 @@ screen shows recovery. It does not fall back to Local.
 The **Processing** status is separate. Local data ownership does not imply that
 future inference will run on-device.
 
+An enrolled **Owned workspaces** exchange lets Local Research open and rename the same named workspace you own on the home server. Open Settings to sync its name, description and archive state. [Sync owned workspaces](../Development/Owned-workspace-sync.md)
+
 ## Collapse Sources and Studio
 
 Sources and Studio are independently collapsible around the central Grounded

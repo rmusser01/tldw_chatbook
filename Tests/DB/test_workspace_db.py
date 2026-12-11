@@ -34,24 +34,27 @@ def test_failed_workspace_initialization_closes_owned_native_connection(
             connection.close()
 
 
+def _installed_workspace_predecessor(path, version):
+    """Run only the installed migrations available when this database was created."""
+    with pytest.MonkeyPatch.context() as historical:
+        for start in range(version, WorkspaceDB._CURRENT_SCHEMA_VERSION):
+            historical.setattr(
+                WorkspaceDB, f"_migrate_v{start}_to_v{start + 1}", lambda self: None
+            )
+        db = WorkspaceDB(path)
+    assert db.get_schema_version() == version
+    return db
+
+
 def test_v8_explicit_none_migration_rolls_back_when_version_write_fails(tmp_path):
     """A failed migration must leave the previous workspace schema and rows intact."""
     path = tmp_path / "v7.sqlite"
-    db = WorkspaceDB(path)
-    registry = LocalWorkspaceRegistryService(db)
-    registry.create_workspace(workspace_id="prior", name="Prior")
+    db = _installed_workspace_predecessor(path, 7)
     with db.transaction() as connection:
         connection.execute(
-            "ALTER TABLE workspace_records DROP COLUMN assistant_defaults_explicit_none"
+            """INSERT INTO workspace_records(workspace_id,name,authority,sync_status,created_at,updated_at)
+               VALUES('prior','Prior','local-only','not-configured','2026-01-01','2026-01-01')"""
         )
-        for (name,) in connection.execute(
-            "SELECT name FROM sqlite_schema WHERE type='trigger' AND name LIKE 'workspace_binding_authority_%'"
-        ).fetchall():
-            connection.execute(f'DROP TRIGGER "{name}"')
-        connection.execute("DROP TABLE workspace_binding_authority")
-        connection.execute("ALTER TABLE workspace_records DROP COLUMN archived_at")
-        connection.execute("ALTER TABLE workspace_records DROP COLUMN archive_revision")
-        connection.execute("DELETE FROM schema_version WHERE version >= 8")
         connection.execute("""CREATE TRIGGER refuse_v8 BEFORE INSERT ON schema_version
             WHEN NEW.version = 8 BEGIN SELECT RAISE(ABORT, 'version failure'); END""")
     db.close()
@@ -934,17 +937,8 @@ def test_operation_table_rejects_invalid_raw_enum_status_and_guard_values(
 
 def test_v9_authority_witness_migration_rolls_back(tmp_path):
     path = tmp_path / "witness.sqlite"
-    db = WorkspaceDB(path)
-    assert db.get_schema_version() == WorkspaceDB._CURRENT_SCHEMA_VERSION
+    db = _installed_workspace_predecessor(path, 8)
     with db.transaction() as conn:
-        for (name,) in conn.execute(
-            "SELECT name FROM sqlite_schema WHERE type='trigger' AND name LIKE 'workspace_binding_authority_%'"
-        ).fetchall():
-            conn.execute(f'DROP TRIGGER "{name}"')
-        conn.execute("DROP TABLE workspace_binding_authority")
-        conn.execute("ALTER TABLE workspace_records DROP COLUMN archived_at")
-        conn.execute("ALTER TABLE workspace_records DROP COLUMN archive_revision")
-        conn.execute("DELETE FROM schema_version WHERE version>=9")
         conn.execute(
             "CREATE TRIGGER refuse_v9 BEFORE INSERT ON schema_version WHEN NEW.version=9 BEGIN SELECT RAISE(ABORT, 'version failure'); END"
         )
@@ -966,14 +960,12 @@ def test_v9_authority_witness_migration_rolls_back(tmp_path):
 
 def test_v10_archive_chronology_migrates_unknown_history_and_rolls_back(tmp_path):
     path = tmp_path / "v9-archive.sqlite"
-    db = WorkspaceDB(path)
-    registry = LocalWorkspaceRegistryService(db)
-    registry.create_workspace(workspace_id="old", name="Old archive")
-    registry.archive_workspace("old")
+    db = _installed_workspace_predecessor(path, 9)
     with db.transaction() as conn:
-        conn.execute("ALTER TABLE workspace_records DROP COLUMN archived_at")
-        conn.execute("ALTER TABLE workspace_records DROP COLUMN archive_revision")
-        conn.execute("DELETE FROM schema_version WHERE version = 10")
+        conn.execute(
+            """INSERT INTO workspace_records(workspace_id,name,authority,sync_status,archived,created_at,updated_at)
+               VALUES('old','Old archive','local-only','not-configured',1,'2026-01-01','2026-01-01')"""
+        )
         conn.execute("""CREATE TRIGGER refuse_v10 BEFORE INSERT ON schema_version
             WHEN NEW.version = 10 BEGIN SELECT RAISE(ABORT, 'version failure'); END""")
     db.close()

@@ -225,7 +225,7 @@ class ServerNotesWorkspaceService:
         }
 
     def normalize_workspace(self, workspace: Mapping[str, Any]) -> dict[str, Any]:
-        return {
+        normalized = {
             "id": workspace.get("id"),
             "name": workspace.get("name") or "",
             "archived": bool(workspace.get("archived", False)),
@@ -237,6 +237,9 @@ class ServerNotesWorkspaceService:
             "audio_speed": workspace.get("audio_speed"),
             "version": int(workspace.get("version") or 1),
         }
+        if workspace.get("description") is not None:
+            normalized["description"] = workspace["description"]
+        return normalized
 
     def normalize_workspace_source(self, source: Mapping[str, Any]) -> dict[str, Any]:
         return {

@@ -215,10 +215,22 @@ class ServerResearchWorkspaceAdapter:
         ref: QualifiedWorkspaceRef,
         *,
         name: str | None = None,
+        description: str | None = None,
         expected_version: int | None = None,
     ) -> ResearchWorkspaceSummary:
         context = self._context_for_ref(ref)
         require_capability(self._capabilities_for_context(context), "update")
+        if description is not None:
+            raise CapabilityUnavailableError(
+                ResearchCapability(
+                    available=False,
+                    reason_code="server_field_unavailable",
+                    owner="server",
+                    user_message="This connection does not advertise workspace description editing.",
+                    recovery_action="Edit the description in the home workspace editor.",
+                    capability_revision=self._capability_revision(context),
+                )
+            )
         version = self._require_version(expected_version, context)
         row = await self._server_call(
             self._service.save_workspace(

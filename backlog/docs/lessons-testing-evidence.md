@@ -1,5 +1,9 @@
 # Lessons: what counts as evidence a change works
 
+## A Settings confirmation can reach the top of the screen stack while its buttons are still mounting (TASK-1602.16, 2026-12-11)
+
+During the workspace sync qualification, two personal-library Settings tests reached a `ConfirmationDialog` and then raised `NoMatches` for its Cancel or Confirm button. Individual reruns passed. The private-profile child logs showed the failure at the button query. Wait until the intended control is mounted on the expected dialog before pressing it, and wait for dismissal before starting another action. [Mounted Settings tests](../../Tests/UI/test_settings_reading_sync.py)
+
 ## A truncated pytest diff of two thread lists was filed as "a read still made on the main thread"; it was one read too many (TASK-42575, 2026-12-11)
 
 **Incident.** TASK-42575 listed `test_builtin_only_schema_fallback_keeps_external_catalog_unused` as failing on "a read still made on the main thread", and the dispatch for #4086's smoke reds repeated it as a possible product defect. The failure line was `assert [<_MainThread... 8321080704)>] == [<_MainThread... 8321080704)>]`. pytest had cut both reprs to the same text; the next line, `Left contains one more item`, showed the real mismatch: three manifest reads where the test expected two, all on the loop, which is where the test requires them. The extra read was run start's catalog fingerprint (3aee8ca85f), so the node was test drift.

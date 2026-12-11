@@ -578,6 +578,7 @@ def _owner_items(source, selected, root, config, context, owners, normal, cancel
     from .profile_paths import (
         DATABASE_PATHS,
         LOCAL_COMMAND_RUN_LOG_CONTAINER,
+        PRODUCT_SYNC_LOCK_SUFFIXES,
         database_path,
     )
     from .recovery_files import _RawDeclaration
@@ -1017,7 +1018,7 @@ def _owner_items(source, selected, root, config, context, owners, normal, cancel
             raise ValueError("detached_media_download_cache_invalid")
         items.extend(downloads)
         original.update(item.path for item in downloads)
-    for owner_id, suffix in (("db.library_collections", "reading-sync.lock"), ("db.prompts.primary", "prompt-sync.lock")):
+    for owner_id, suffix in PRODUCT_SYNC_LOCK_SUFFIXES.items():
         database = sqlite_paths[owner_id]
         sync_lock = database.with_name(f"{database.name}.{suffix}")
         if sync_lock.exists():
@@ -1089,7 +1090,9 @@ def _declared_layout(source, selected, root, config, observation=None):
     """Reject unknown durable members before any owner opens application data."""
     from .config_adapter import _CONFIG_HISTORY, _Definition
     from .owner_registry import install_adapters
-    from .profile_paths import DATABASE_PATHS, LOCAL_COMMAND_RUN_LOG_CONTAINER, database_path
+    from .profile_paths import (
+        DATABASE_PATHS, LOCAL_COMMAND_RUN_LOG_CONTAINER, PRODUCT_SYNC_LOCK_SUFFIXES, database_path,
+    )
 
     owners = {owner.owner_id: owner for owner in install_adapters()}
     from .profile_paths import DATA_ROOT_LOCK_NAME
@@ -1101,9 +1104,10 @@ def _declared_layout(source, selected, root, config, observation=None):
         source / "home" / DATA_ROOT_LOCK_NAME,
         root / ".generated_videos.capacity.lock",
     }
-    for key, suffix in (("library_collections_db_path", "reading-sync.lock"), ("prompts_db_path", "prompt-sync.lock")):
-        database = database_path(config, key)
-        known.add(database.with_name(f"{database.name}.{suffix}"))
+    for owner_id, key, *_ in DATABASE_PATHS:
+        if suffix := PRODUCT_SYNC_LOCK_SUFFIXES.get(owner_id):
+            database = database_path(config, key)
+            known.add(database.with_name(f"{database.name}.{suffix}"))
     known.update(_restored_cache_paths(config, root))
     known.update(path for paths in _pet_members(source, selected) for path in paths)
     known.update(
