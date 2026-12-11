@@ -27,6 +27,13 @@ pytestmark = pytest.mark.bootstrap_profile
 @pytest.fixture
 def dispatch_case(review_case, monkeypatch, tmp_path):
     c = review_case
+    from tldw_chatbook.Tools import workspace_file_roots
+
+    # A run resolves its log root through the process-wide file-tools
+    # registry, whose WorkspaceDB nothing closes. Each case gets its own and
+    # closes it; monkeypatch then restores any instance cached before
+    # (TASK-45641).
+    monkeypatch.setattr(workspace_file_roots, "_default_registry_instance", None)
     from tldw_chatbook.Utils import token_counter
     real_window = token_counter.resolve_context_window
     monkeypatch.setattr(token_counter, "resolve_context_window", lambda provider, model, **kwargs: token_counter.ContextWindowResolution(32768, "scripted model metadata", True) if model == "verify" or model.startswith(("review-model-", "fallback-model")) else real_window(provider, model, **kwargs))
@@ -281,6 +288,9 @@ def dispatch_case(review_case, monkeypatch, tmp_path):
     code_review_helpers.install_check_handoff(c)
     yield c
     c.db.close()
+    owned = workspace_file_roots._default_registry_instance
+    if owned is not None:
+        owned.db.close()
 
 
 @pytest.mark.parametrize("kind", ["working_tree", "commit_range"])

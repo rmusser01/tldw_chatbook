@@ -40,6 +40,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -57,6 +58,7 @@ from Tests.private_profile import private_profile_test
 from tldw_chatbook.Chat import console_fleet_wake
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_agent_bridge import (
+    FleetChildSettled,
     FleetDrained,
     SettledChild,
 )
@@ -1120,6 +1122,238 @@ async def test_a_queued_intake_read_past_the_grace_keeps_agent_runs_unretired(
             await asyncio.gather(intake, return_exceptions=True)
         runs_db.close()
         chacha.close()
+
+
+def _with_app_services(app):
+    """Publish the app's marks service as production does (ADR-250 ``app.services``)."""
+    app.services = SimpleNamespace(
+        chat=SimpleNamespace(
+            conversation_local_marks_service=app.conversation_local_marks_service
+        )
+    )
+    return app
+
+
+def _excluded_settlement(conversation_id, run_id):
+    """A child settling after its turn with a status no wake delivers."""
+    return FleetChildSettled(
+        conversation_id, _survivor(run_id, status="stuck", session_id=conversation_id)
+    )
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_child_settlements_attention_read_keeps_agent_runs_unretired(
+    tmp_path, request, monkeypatch
+):
+    """TASK-45640 #1/#2: an excluded child's attention read is a tracked call.
+
+    The settlement arrives on its child's thread, as the bridge delivers it,
+    and its AgentRuns read is held through the whole of Console disposal.
+    Disposal must not retire AgentRuns under it; the refusal names the intake.
+    """
+    from tldw_chatbook.DB.base_db import SqliteRetirementIncomplete
+
+    chacha, app, runs_db, store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    _with_app_services(app)
+    runtime = _runtime_for(app, store, controller, runs_db)
+    wake = controller.fleet_wake
+    wake.capture_loop_if_running()
+    retirements = _spy_retirement(monkeypatch)
+    entered, release, returned = (threading.Event() for _ in range(3))
+    original_read = runs_db.undelivered_wake_runs
+
+    def held_read(*args):
+        try:
+            with runs_db.connection():
+                entered.set()
+                assert release.wait(10), "the held AgentRuns read was not released"
+            return original_read(*args)
+        finally:
+            returned.set()
+
+    monkeypatch.setattr(runs_db, "undelivered_wake_runs", held_read)
+    _, stuck = _terminal_subagent_run(runs_db, session.id, status="stuck")
+    child = threading.Thread(
+        target=wake.on_child_settled, args=(_excluded_settlement(session.id, stuck),)
+    )
+    child.start()
+    refusal = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        try:
+            await runtime.dispose(timeout_seconds=0.2)
+        except SqliteRetirementIncomplete as exc:
+            refusal = str(exc)
+        assert retirements == [], "AgentRuns was retired under the attention read"
+        assert refusal == "sqlite_retirement_incomplete:AgentRuns (fleet-wake intake)"
+    finally:
+        release.set()
+        # The settlement thread's read, then its clear, end before it does.
+        await asyncio.to_thread(child.join, 10)
+        assert not child.is_alive(), "the child settlement did not finish"
+        assert await asyncio.to_thread(returned.wait, 10)
+        runs_db.close()
+        chacha.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_child_settlement_starts_no_attention_read_after_the_agent_runs_fence(
+    tmp_path, request, monkeypatch
+):
+    """TASK-45640 #1: past the AgentRuns fence an excluded child reads nothing."""
+    chacha, _app, runs_db, _store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    wake = controller.fleet_wake
+    wake.capture_loop_if_running()
+    reads, refused = [], []
+    original_read = runs_db.undelivered_wake_runs
+    agent_runs_owner = wake._agent_runs_owner
+
+    def recorded_read(*args):
+        reads.append(args)
+        return original_read(*args)
+
+    @contextmanager
+    def recorded_owner(path):
+        try:
+            with agent_runs_owner(path):
+                yield
+        except console_fleet_wake.AgentRunsClosed:
+            refused.append(path)
+            raise
+
+    monkeypatch.setattr(runs_db, "undelivered_wake_runs", recorded_read)
+    monkeypatch.setattr(wake, "_agent_runs_owner", recorded_owner)
+    _, stuck = _terminal_subagent_run(runs_db, session.id, status="stuck")
+    wake.close_agent_runs()
+    try:
+        wake.on_child_settled(_excluded_settlement(session.id, stuck))
+        assert await _settle(lambda: reads or refused)
+        assert reads == [], "the attention read started after the AgentRuns fence"
+        assert refused == ["intake"]
+    finally:
+        await _close_controller_rig(chacha, runs_db, controller)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+@pytest.mark.parametrize("owed", [False, True], ids=["nothing-owed", "a-wake-run-owed"])
+async def test_an_excluded_child_clears_attention_exactly_when_no_wake_run_is_owed(
+    tmp_path, request, monkeypatch, owed
+):
+    """TASK-45640 #3: outside disposal, the attention rule is unchanged."""
+    from tldw_chatbook.Chat.console_fleet_attention import (
+        fleet_unseen_conversation_ids,
+        set_fleet_unseen_completion,
+    )
+
+    chacha, app, runs_db, _store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    wake = controller.fleet_wake
+    wake.capture_loop_if_running()
+    read_ids = []
+    original_read = runs_db.undelivered_wake_runs
+
+    def recorded_read(*args):
+        rows = original_read(*args)
+        read_ids.append([row["id"] for row in rows])
+        return rows
+
+    monkeypatch.setattr(runs_db, "undelivered_wake_runs", recorded_read)
+    owed_ids = [_terminal_subagent_run(runs_db, session.id)[1]] if owed else []
+    _, stuck = _terminal_subagent_run(runs_db, session.id, status="stuck")
+    assert set_fleet_unseen_completion(app, session.id)
+    try:
+        # on_child_settled returns after its read and clear.
+        wake.on_child_settled(_excluded_settlement(session.id, stuck))
+        assert read_ids == [owed_ids]
+        assert (session.id in fleet_unseen_conversation_ids(app)) is owed
+    finally:
+        await _close_controller_rig(chacha, runs_db, controller)
+
+
+@pytest.mark.asyncio
+@private_profile_test
+@pytest.mark.parametrize("receipts", [False, True], ids=["plain-mark", "receipt-service"])
+async def test_an_excluded_last_child_leaves_its_drains_badge(
+    tmp_path, request, monkeypatch, receipts
+):
+    """TASK-45640 #3: the excluded last child's clear still precedes its drain.
+
+    The bridge fires ``FleetChildSettled`` and then, for the last child,
+    ``FleetDrained`` on that child's thread
+    (``ConsoleAgentBridge._on_fleet_child_settled``). Here a stuck survivor
+    settles, then a superseded last child; neither is owed a wake. The
+    attention consumer marks the drain, and the badge stays: the last child's
+    clear ran before that mark, as it always has.
+    """
+    from tldw_chatbook.Chat.console_activity_receipts import (
+        ConsoleActivityReceiptService,
+    )
+    from tldw_chatbook.Chat.console_fleet_attention import (
+        ConsoleFleetAttentionConsumer,
+        fleet_unseen_conversation_ids,
+    )
+
+    chacha, app, runs_db, _store, session, _gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    _with_app_services(app)
+    wake = controller.fleet_wake
+    wake.capture_loop_if_running()
+    service = None
+    if receipts:
+        service = ConsoleActivityReceiptService(
+            runs_db, app.conversation_local_marks_service
+        )
+        service.hydrate_from_storage()
+        app.console_runtime = SimpleNamespace(activity_receipts=service)
+    attention = ConsoleFleetAttentionConsumer(app, receipt_service=service)
+    read_ids = []
+    original_read = runs_db.undelivered_wake_runs
+
+    def recorded_read(*args):
+        rows = original_read(*args)
+        read_ids.append([row["id"] for row in rows])
+        return rows
+
+    monkeypatch.setattr(runs_db, "undelivered_wake_runs", recorded_read)
+    _, stuck = _terminal_subagent_run(runs_db, session.id, status="stuck")
+    _, superseded = _terminal_subagent_run(runs_db, session.id, status="superseded")
+    first = _survivor(stuck, status="stuck", session_id=session.id)
+    last = _survivor(superseded, status="superseded", session_id=session.id)
+
+    def settle_the_last_child():
+        wake.on_child_settled(FleetChildSettled(session.id, last))
+        attention(_drain(session.id, first, last))
+
+    try:
+        wake.on_child_settled(FleetChildSettled(session.id, first))
+        child = threading.Thread(target=settle_the_last_child)
+        child.start()
+        # Joined on the loop, so nothing the loop runs (a clear hopped there)
+        # can come between the drain's mark and this check.
+        child.join(10)
+        assert not child.is_alive(), "the last child's settlement did not finish"
+        # Both reads have run: on_child_settled returns after its read and
+        # clear, so this holds at once; a read deferred to the loop runs here.
+        assert await _settle(lambda: len(read_ids) == 2)
+        assert read_ids == [[], []]
+        assert session.id in fleet_unseen_conversation_ids(app), (
+            "the excluded last child cleared the badge its own drain set"
+        )
+        # Nothing handed to the loop clears it afterwards either.
+        assert await _quiet(lambda: session.id not in fleet_unseen_conversation_ids(app)), (
+            "a clear the loop ran after the drain removed the drain's badge"
+        )
+    finally:
+        await _close_controller_rig(chacha, runs_db, controller)
 
 
 @pytest.mark.asyncio

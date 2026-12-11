@@ -17,6 +17,7 @@ import threading
 import time
 import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -34,11 +35,15 @@ from tldw_chatbook.Chat.console_fleet_attention import (
     clear_fleet_unseen_completion,
     set_fleet_unseen_completion,
 )
+from tldw_chatbook.Chat.conversation_local_marks_service import (
+    ConversationLocalMarksService,
+)
 from tldw_chatbook.DB.base_db import (
     operation_owned_connection,
     run_owned_db_call,
     run_owned_db_call_to_end,
 )
+from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
 if TYPE_CHECKING:  # pragma: no cover -- typing only
     from tldw_chatbook.Agents.fleet_messages import MessageIdentity
@@ -1901,12 +1906,28 @@ class ConsoleFleetWakeCoordinator:
         Raises:
             AgentRunsClosed: ``close_agent_runs`` has run; nothing started.
         """
+        with self._agent_runs_owner(path):
+            return await run_owned_db_call_to_end(database, operation, *args, **kwargs)
+
+    @contextmanager
+    def _agent_runs_owner(self, path):
+        """Register one AgentRuns call's owner category while it runs.
+
+        ``_agent_runs_call`` wraps its await in this. A read that must stay on
+        the calling thread uses it directly (TASK-45640).
+
+        Args:
+            path: The owner category, as for ``_agent_runs_call``.
+
+        Raises:
+            AgentRunsClosed: ``close_agent_runs`` has run; nothing started.
+        """
         with self._registry_lock:
             if self._agent_runs_closed:
                 raise AgentRunsClosed(path)
             self._agent_runs_calls.append(path)
         try:
-            return await run_owned_db_call_to_end(database, operation, *args, **kwargs)
+            yield
         finally:
             with self._registry_lock:
                 self._agent_runs_calls.remove(path)
@@ -2048,12 +2069,33 @@ class ConsoleFleetWakeCoordinator:
             )
         self._release_exact_wakes(conversation_id, run_ids)
         if clear_attention and idle and self._app is not None:
+            # Tracked, but on this (child) thread, so the clear still runs
+            # before the bridge's FleetDrained fan-out: a read past the grace
+            # keeps AgentRuns unretired, and none starts after the fence
+            # (TASK-45640). A direct native child has no storage stack, so
+            # this owns the handles it opens, as the attention consumer does.
+            runs_db = self._runs_db()
             try:
-                eligible = self._runs_db().undelivered_wake_runs(conversation_id)
-            except Exception:  # noqa: BLE001 - retain attention on an unreadable ledger
+                with self._agent_runs_owner("intake"), operation_owned_connection(runs_db):
+                    eligible = runs_db.undelivered_wake_runs(conversation_id)
+            except Exception:  # noqa: BLE001 - retain attention on an unreadable ledger, or at the fence
                 return
             if not eligible:
-                clear_fleet_unseen_completion(self._app, conversation_id)
+                try:  # the app's marks service (ADR-250 services)
+                    marks = self._app.services.chat.conversation_local_marks_service
+                except AttributeError:
+                    marks = None
+                marks_db = (
+                    vars(marks)["db"]
+                    if type(marks) is ConversationLocalMarksService
+                    else None
+                )
+                with (
+                    operation_owned_connection(marks_db)
+                    if type(marks_db) is CharactersRAGDB and not marks_db.is_memory_db
+                    else nullcontext()
+                ):
+                    clear_fleet_unseen_completion(self._app, conversation_id)
 
     def _publish_active_wakes(
         self, conversation_id: str, run_ids: Sequence[str]

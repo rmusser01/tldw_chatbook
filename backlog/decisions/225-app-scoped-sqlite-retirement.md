@@ -119,7 +119,11 @@ change the logging rule above: the refusal still names owner categories only.
   worker thread), disposal does not retire AgentRuns at all: no handle is
   closed, and retirement is reported incomplete with that call's category,
   as when a handle is in use. With none registered, retirement runs as
-  before.
+  before. A child settlement's attention read (TASK-45640) is one such call:
+  it runs on the settlement thread, before the bridge's `FleetDrained`
+  fan-out, and disposal never waits for it. If it is still registered at
+  the fence, AgentRuns is not retired and the refusal names
+  `fleet-wake intake`; once the fence is closed it does not start.
 - **The fence stays closed when retirement is skipped.** Reopening it would
   let a settlement write AgentRuns after disposal has reported its outcome,
   during app teardown, which TASK-45340's criterion #3 forbids. So a settlement still running at the fence loses its remaining
