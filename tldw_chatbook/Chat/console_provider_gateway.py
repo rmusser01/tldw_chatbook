@@ -50,7 +50,6 @@ from tldw_chatbook.LLM_Calls.reasoning_prefill import (
     prefill_target_from_endpoint,
     resolve_native_prefill,
 )
-from tldw_chatbook.LLM_Calls.reasoning_prefill import resolve_native_prefill, prefill_target_from_endpoint
 from tldw_chatbook.Provider_Contract import (
     ChatAuthenticationError,
     ChatAPIError,
@@ -164,6 +163,8 @@ from tldw_chatbook.Chat.console_history_budget import (
     provider_continuation_owner_groups as provider_continuation_owner_groups,
 )
 from tldw_chatbook.Provider_Contract.provider_continuation import (
+    ContinuationConflictError,
+    continuation_round_messages,
     project_provider_continuation,
     ContinuationRestoreTarget,
     NativeContinuationTarget,
@@ -1208,6 +1209,9 @@ class ConsoleProviderCallSignals:
     # TASK-41636: the provider's whole reply arrived (the generic stream read
     # its terminal item), so a later stop cannot make its usage unknown.
     reply_received: bool = field(default=False, init=False, repr=False)
+    provider_dispatch_callback: Callable[[], None] | None = field(
+        default=None, repr=False, kw_only=True
+    )
 
     @property
     def synthetic_fallback_emitted(self) -> bool:
@@ -2408,6 +2412,7 @@ class _NativePrefillCallOutput:
             protocol=_thinking_protocol(resolution),
             api_base_url=resolution.base_url,
             native_target=native_target,
+            selected_provider=resolution.selected_provider or resolution.provider,
         )
         self.reasoning = []
         self.answer = []
@@ -2457,7 +2462,14 @@ class _NativePrefillCallOutput:
             tool_calls=list(calls),
         )
         if prior is not None and prior.provider_continuation is not None:
-            raise ValueError("Native continuation has conflicting ownership.")
+            # Hosted adapters also report their terminal usage and canonical
+            # checkpoint. The native projection owns the authored boundary.
+            if (
+                self.target.provider != "deepseek"
+                or prior.provider_continuation.provider != "deepseek"
+                or prior.provider_continuation.protocol != self.target.protocol
+            ):
+                raise ValueError("Native continuation has conflicting ownership.")
         return ProviderTurnMetadata(
             finish_reason=prior.finish_reason
             if prior
@@ -3402,6 +3414,7 @@ class ConsoleProviderGateway:
         # refresh instead of racing an older probe against a newer one
         # (Qodo round).
         self._context_window_refreshes: set[asyncio.Task[None]] = set()
+        self._reasoning_metadata_lock = threading.Lock()
         self._reasoning_metadata_refreshes: dict[str, asyncio.Task[None]] = {}
         self._context_window_target_memo: dict[
             tuple[str, str, str], tuple[float, "ContextWindowTarget"]
@@ -3652,6 +3665,11 @@ class ConsoleProviderGateway:
 
     def _note_provider_dispatch(self, signals: object) -> None:
         """Count one admitted provider call of a bound run (TASK-33621.6)."""
+        with contextlib.suppress(Exception):
+            if isinstance(signals, ConsoleProviderCallSignals) and (
+                callback := signals.provider_dispatch_callback
+            ) is not None:
+                callback()
         with contextlib.suppress(Exception):
             run = getattr(signals, "_aggregate", signals)
             if (callback := getattr(run, "provider_dispatch_callback", None)) is not None:
@@ -4047,6 +4065,8 @@ class ConsoleProviderGateway:
         checkpoint: ProviderContinuationCheckpoint,
     ) -> list[dict[str, Any]]:
         """Project validated recovery state after the host's explicit Resume gate."""
+        if checkpoint.native_target is not None or checkpoint.provider == "deepseek":
+            return continuation_round_messages(checkpoint.rounds, require_results=False)
         return project_provider_continuation(checkpoint)
 
     @staticmethod
@@ -4072,7 +4092,7 @@ class ConsoleProviderGateway:
         settings = (
             custom_endpoint_provider_settings(app_config, selection.provider) or {}
             if entry is not None
-            else _provider_settings(app_config, provider)
+            else console_provider_settings(app_config, provider, strict=True)
         )
         endpoint = effective_provider_endpoint(
             provider,
@@ -4151,8 +4171,33 @@ class ConsoleProviderGateway:
         self, resolution: ConsoleProviderResolution
     ) -> None:
         """Renew an expired observation without changing frozen call settings."""
-        if self._local_prefill_target(resolution).server_version is None:
-            await self._resolve_reasoning_history(resolution, self._config_provider() or {})
+        from .local_reasoning import reasoning_override_key
+
+        provider = normalize_provider_key_for_contract(
+            resolution.execution_key or resolution.provider
+        )
+        if provider != "llama_cpp" or self._local_prefill_target(resolution).server_version:
+            return
+        key = reasoning_override_key(provider, resolution.base_url, resolution.model or "")
+        task = self._schedule_reasoning_metadata_refresh(resolution, key)
+        if task.get_loop() is asyncio.get_running_loop():
+            await asyncio.shield(task)
+        elif task.get_loop().is_running():
+            # A provider call can live on a different loop from readiness.
+            # Await the same bounded probe without moving its HTTP client.
+            async def wait_for_observation() -> None:
+                await asyncio.shield(task)
+
+            waiter = wait_for_observation()
+            try:
+                result = asyncio.run_coroutine_threadsafe(waiter, task.get_loop())
+            except RuntimeError:
+                waiter.close()
+                return
+            try:
+                await asyncio.wait_for(asyncio.wrap_future(result), timeout=2)
+            except (TimeoutError, RuntimeError):
+                return
 
     def continuation_restore_target(
         self, resolution: ConsoleProviderResolution
@@ -4178,21 +4223,9 @@ class ConsoleProviderGateway:
             model=resolution.model or "",
             protocol=_thinking_protocol(resolution),
             api_base_url=resolution.base_url,
+            selected_provider=resolution.selected_provider or resolution.provider,
             native_target=native,
         )
-
-    @staticmethod
-    def expand_provider_continuation(
-        checkpoint: ProviderContinuationCheckpoint,
-    ) -> list[dict]:
-        """Recover exact native tool rows; runtime owns pending-call admission."""
-        from tldw_chatbook.Chat.provider_continuation import continuation_round_messages
-
-        if checkpoint.provider not in {"llama_cpp", "deepseek"}:
-            raise ContinuationConflictError(
-                "Continuation replay support is unavailable."
-            )
-        return continuation_round_messages(checkpoint.rounds, require_results=False)
 
     def _validate_local_native_owner(
         self,
@@ -4231,7 +4264,7 @@ class ConsoleProviderGateway:
         groups, current: PrefillTarget, base_url: str
     ) -> None:
         for group in groups:
-            if group.checkpoint.schema_version != 2:
+            if group.checkpoint.native_target is None:
                 continue
             native_target = NativeContinuationTarget(
                 **{
@@ -4773,27 +4806,22 @@ class ConsoleProviderGateway:
 
     def _schedule_reasoning_metadata_refresh(
         self, resolution: ConsoleProviderResolution, key: str
-    ) -> None:
-        """Refresh /props or /tokenizer_info template facts off the send path."""
-        in_flight = self._reasoning_metadata_refreshes.get(key)
-        if in_flight is not None and not in_flight.done():
-            # An unfinished refresh for this exact target already holds the
-            # facts; a second concurrent probe could only finish out of
-            # order and clobber the newer result (Qodo round).
-            return
-        try:
-            task = asyncio.create_task(
-                self._refresh_reasoning_metadata(resolution, key)
-            )
-        except RuntimeError:  # no running loop -- the next call reschedules
-            return
-        self._reasoning_metadata_refreshes[key] = task
+    ) -> asyncio.Task[None]:
+        """Share one bounded metadata read per exact target across sends."""
+        with self._reasoning_metadata_lock:
+            in_flight = self._reasoning_metadata_refreshes.get(key)
+            if in_flight is not None and not in_flight.done():
+                return in_flight
+            task = asyncio.create_task(self._refresh_reasoning_metadata(resolution, key))
+            self._reasoning_metadata_refreshes[key] = task
 
-        def _release(finished: asyncio.Task[None]) -> None:
-            if self._reasoning_metadata_refreshes.get(key) is finished:
-                self._reasoning_metadata_refreshes.pop(key, None)
+        def release(finished: asyncio.Task[None]) -> None:
+            with self._reasoning_metadata_lock:
+                if self._reasoning_metadata_refreshes.get(key) is finished:
+                    self._reasoning_metadata_refreshes.pop(key, None)
 
-        task.add_done_callback(_release)
+        task.add_done_callback(release)
+        return task
 
     async def _refresh_reasoning_metadata(
         self, resolution: ConsoleProviderResolution, key: str
@@ -4815,6 +4843,7 @@ class ConsoleProviderGateway:
         base = base.removesuffix("/v1")
         cached = self._reasoning_metadata_cache.get(key)
         template, native_tools = cached[1:] if cached else (None, False)
+
         def observe_identity(build, template, model_path):
             self._native_metadata_cache.pop(key, None)
             if all(isinstance(value, str) and value.strip() for value in (build, template, model_path)):
@@ -5100,6 +5129,7 @@ class ConsoleProviderGateway:
                     provider=identity.execution_key,
                     readiness_key=identity.readiness_key,
                     execution_key=identity.execution_key,
+                    continuation_protocol="chat_completions",
                     selected_provider=(
                         selection.provider
                         if split_custom_endpoint_id(selection.provider)
@@ -5365,7 +5395,7 @@ class ConsoleProviderGateway:
         # check was skipped and checkpoints never round-tripped.
         continuation_protocol = (
             "chat_completions"
-            if identity.execution_key in {"moonshot", "zai"}
+            if identity.execution_key in {"moonshot", "zai", "llama_cpp"}
             else api_mode
             if identity.execution_key == "deepseek"
             else engine_record.continuation_protocol
@@ -8592,6 +8622,7 @@ class ConsoleProviderGateway:
                 model=resolution.model,
                 protocol=resolution.api_mode or "chat_completions",
                 api_base_url=resolution.base_url,
+                selected_provider=resolution.selected_provider or resolution.provider,
             )
             for group in request.continuation_groups:
                 validate_continuation_restore(group.checkpoint, target)

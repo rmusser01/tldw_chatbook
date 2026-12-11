@@ -1167,8 +1167,9 @@ Enabled, Save, and Clear controls. Save keeps the editor open and preserves the
 other draft. Disable retains text. Clearing or disabling Next send reveals an
 enabled pin. A reserved Next send belongs to its accepted turn; editing it does
 not alter that turn. Completion consumes its captured revision, while failure
-retains recovery ownership. Use the run's retry/release controls for failed
-requests and explicit discard for unknown delivery.
+retains recovery ownership. Retry a failed response to reuse its captured input,
+or delete the failed response to release it. Use explicit discard when delivery
+is unknown.
 
 A failed or stale save keeps both drafts. **Refresh / review** shows current
 state and lets you explicitly retry; it does not apply your drafts. Close or
@@ -1176,7 +1177,7 @@ Escape guards either unsaved section. An unreadable or unknown stored pin is
 preserved until **Reset unreadable pin** is explicitly chosen.
 
 Context summaries show source, enabled/reserved state, length, and compatibility
-without text excerpts. The explicit **Next Send** view shows exact input under
+without text excerpts. The Inspector's **Context** tab shows exact input under
 **User-authored reasoning prefill**. Its total input token count is an estimate;
 when runtime inputs cannot be determined, it says the estimate is unavailable.
 The disposable body is omitted from Context JSON and Copy/Save exports. Next-send
@@ -1188,4 +1189,4 @@ or change model without losing your text. Tools, answer prefill, and thinking
 mode must be supported together. Only an exact reviewed local llama.cpp deployment
 is currently qualified; other targets and answer-prefix coexistence stay gated.
 See the [qualification inventory](../../../backlog/docs/console-native-reasoning-prefill-qualification.md)
-for tested settings and limits. The editor does not imply provider support.
+for tested settings and limits.

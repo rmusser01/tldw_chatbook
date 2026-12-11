@@ -201,7 +201,7 @@ ADR-090: suffix-only display data is not treated as a complete replay record.
 When replay requires a seed that cannot be reconstructed from the compatible
 owner, Auto omits that optional block and Include reports incompatibility before
 send. Never reconstruct it from today's pinned value. Required replay takes
-precedence over optional Include/Exclude policy as it does today. Local native tool replay extends that protected owner with checkpoint v2 and exact fresh target hashes; hosted v1 remains unchanged. Peers must advertise `chat.provider_continuation.v2` for that local record and `chat.thinking.v2` for replay-ineligible display suffixes. Refuse or retain pending incompatible intent without stripping new semantics; see ADR-159 for the bounded fields.
+precedence over optional Include/Exclude policy as it does today. Local native tool replay extends that protected owner with checkpoint v4 and exact fresh target hashes. Managed continuations keep their existing contracts. Peers must advertise `chat.provider_continuation.v4` for that local record and `chat.thinking.v2` for replay-ineligible display suffixes. Refuse or retain pending incompatible intent without stripping new semantics; see ADR-159 for the bounded fields.
 
 Budget from the same serialized projection sent to the backend. Count the seed
 once as input, never as model-generated output. Mandatory continuation and its

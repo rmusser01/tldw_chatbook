@@ -2606,11 +2606,6 @@ class AgentService:
             Callable[[str, str, str, ToolResult], object] | None
         ) = None,
         on_run_terminal: Callable[[str], object] | None = None,
-        child_model_scope: (
-            Callable[[], "contextlib.AbstractContextManager"] | None
-        ) = None,
-        primary_model_scope: Callable[[], contextlib.AbstractContextManager]
-        | None = None,
         child_model_scope: Callable[[], "contextlib.AbstractContextManager"]
         | None = None,
         on_child_settled: Callable[[str | None, str], None] | None = None,
@@ -2901,7 +2896,6 @@ class AgentService:
         # Fleet scopes also drive background-completion counters. Inline
         # children use a separate scope so delayed model cleanup remains
         # owned without creating an unmatched fleet-settlement notification.
-        self._primary_model_scope = primary_model_scope or contextlib.nullcontext
         self._child_model_scope = child_model_scope or contextlib.nullcontext
         self._inline_child_model_scope = (
             inline_child_model_scope or contextlib.nullcontext

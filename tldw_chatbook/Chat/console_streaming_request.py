@@ -4,6 +4,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from .console_chat_store import require_continuation_persistence_support
+from .reasoning_prefill import PrefillUnsupportedError
+
+from tldw_chatbook.Provider_Contract.provider_continuation import (
+    validate_continuation_restore,
+)
+
 if TYPE_CHECKING:
     from .console_agent_bridge import (
         ConsoleProviderCallSignals,
@@ -114,6 +121,42 @@ def chat_call_impl(
         if attributed is not None
         else self._is_subagent(transport_messages)
     )
+    if self._reasoning_prefill is not None and attributed is None:
+        raise PrefillUnsupportedError("Native reasoning requires an explicit runtime scope.")
+    native_primary = (
+        self._reasoning_prefill is not None
+        and attributed is not None
+        and attributed[1] == bridge.AGENT_KIND_PRIMARY
+    )
+    if native_primary and (
+        rerouted
+        or (model and model != self._resolution.model)
+        or (execution_provider and execution_provider != parent_execution_key)
+        or (api_base_url and api_base_url != self._resolution.base_url)
+        or any(
+            getattr(self._resolution, field) != value
+            for field, value in sampling_overlays.items()
+        )
+    ):
+        raise PrefillUnsupportedError("Native primary destination cannot change during a run.")
+    if native_primary and self._native_primary_dispatched and sum(
+        group.owner_message_id == self._assistant_message_id
+        and group.checkpoint.state == "active"
+        for group in continuation_groups
+    ) != 1:
+        raise PrefillUnsupportedError(
+            "Native primary cannot retry without its required continuation owner."
+        )
+    call_seed = (
+        self._reasoning_prefill
+        if native_primary and not self._native_primary_dispatched
+        else None
+    )
+    native_kwargs = (
+        {"reasoning_prefill": call_seed, "response_prefill": self._response_prefill}
+        if call_seed is not None
+        else {}
+    )
     # Resolve sidecars after the trace factory has built the neutral request.
     # The reserved canonical key is valid only once its groups are attached.
     # This temporary scalar also keeps mandatory continuation ownership separate.
@@ -154,9 +197,10 @@ def chat_call_impl(
     )
     request_count = int(getattr(self._thread_loop, "request_count", 0))
     self._thread_loop.request_count = request_count + 1
+    first_request = call_seed is not None if native_primary else request_count == 0
     route = (
         bridge.ConsoleRequestRoute.AGENT_FIRST
-        if request_count == 0
+        if first_request
         else bridge.ConsoleRequestRoute.TOOL_LOOP
     )
     route_actor_id = getattr(self._thread_loop, "route_actor_id", None)
@@ -165,7 +209,7 @@ def chat_call_impl(
         recover_route = getattr(self._gateway, "_trace_recovery_route_identity", None)
         recovered = (
             recover_route(self._provider_stream_signals)
-            if request_count == 0 and not is_subagent and callable(recover_route)
+            if first_request and not is_subagent and callable(recover_route)
             else None
         )
         if recovered is None:
@@ -265,6 +309,7 @@ def chat_call_impl(
     received_item = False
     native_calls: list[dict] = []
     terminal_metadata: ProviderTurnMetadata | None = None
+    prepared_input_tokens: int | None = None
     call_signals: ConsoleProviderCallSignals | None = None
     live_provider_usage_enabled = True
     gateway_signals: (
@@ -277,13 +322,24 @@ def chat_call_impl(
         call_signals = aggregate_signals.new_usage_call()
         gateway_signals = call_signals
 
+    if call_seed is not None:
+        if call_signals is None:
+            raise PrefillUnsupportedError("Native prefill requires provider dispatch admission.")
+
+        def mark_native_dispatch() -> None:
+            self._native_primary_dispatched = True
+            if self._native_provider_dispatched is not None:
+                self._native_provider_dispatched()
+
+        call_signals.provider_dispatch_callback = mark_native_dispatch
+
     async def _consume_body() -> None:
         nonlocal \
             any_streamed, \
             terminal_metadata, \
             effective_resolution, \
             live_provider_usage_enabled
-        nonlocal received_item, call_continuation_target
+        nonlocal received_item, call_continuation_target, prepared_input_tokens
         if rerouted:
             # Task 6B: the child names a provider other than the
             # parent's -- re-resolve through the gateway's send seam
@@ -355,6 +411,25 @@ def chat_call_impl(
                 "Every continuation group must attach to one request owner."
             )
         semantic_messages = transport_messages
+        native_local_continuation = (
+            call_seed is not None and effective_resolution.execution_key == "llama_cpp"
+            or any(group.checkpoint.schema_version == 4 for group in call_groups)
+            or (
+                not is_subagent
+                and any(
+                    item.owner_message_id in message_owners
+                    and item.checkpoint.schema_version == 4
+                    for item in self._continuation_sidecar
+                )
+            )
+        )
+        if native_local_continuation:
+            await self._gateway.refresh_native_continuation_identity(effective_resolution)
+            call_continuation_target = self._gateway.continuation_restore_target(
+                effective_resolution
+            )
+        if call_seed is not None and not callable(prepare_request):
+            raise PrefillUnsupportedError("Native prefill requires one prepared request.")
         if not is_subagent and self._continuation_sidecar:
             from tldw_chatbook.Chat.console_history_budget import (
                 provider_continuation_owner_groups,
@@ -431,6 +506,7 @@ def chat_call_impl(
                 thinking_owner_key=call_thinking_owner_key,
                 capture_mode=self._capture_mode,
                 **review_prepare_kwargs,
+                **native_kwargs,
             )
             if is_subagent:
                 self._trace_request_factory.verify_child_route(dispatch_messages)
@@ -439,7 +515,7 @@ def chat_call_impl(
                     dispatch_messages, live_native_custody=self._live_native_custody
                 )
             stream_kwargs.pop("tools", None)
-        elif call_groups and callable(prepare_request):
+        elif (call_groups or call_seed is not None) and callable(prepare_request):
             dispatch_messages = prepare_request(
                 effective_resolution,
                 bridge.build_console_request(
@@ -457,6 +533,7 @@ def chat_call_impl(
                 thinking_owner_key=call_thinking_owner_key,
                 capture_mode=self._capture_mode,
                 **review_prepare_kwargs,
+                **native_kwargs,
             )
             stream_kwargs.pop("tools", None)
         elif (
@@ -501,6 +578,8 @@ def chat_call_impl(
                 )
                 stream_kwargs.pop("tools", None)
             review_admission(dispatch_messages)
+        if isinstance(dispatch_messages, bridge.PreparedProviderRequest):
+            prepared_input_tokens = dispatch_messages.accounting.total_input_tokens
         if gateway_signals is not None:
             stream_kwargs["signals"] = gateway_signals
         emission_synthetic: bool | None = None
@@ -514,15 +593,23 @@ def chat_call_impl(
         owner_session_id = self._session_id or self._store.session_id_for_message(
             self._assistant_message_id
         )
+        if native_local_continuation and (
+            (call_seed is not None and tools)
+            or any(group.checkpoint.schema_version == 4 for group in call_groups)
+        ):
+            require_continuation_persistence_support(
+                self._store.persistence,
+                persistent=not self._store.session_is_ephemeral(owner_session_id),
+            )
         bridge.require_thinking_persistence_support(
             self._store.persistence,
             persistent=(
                 self._store.persistence is not None
                 and not self._store.session_is_ephemeral(owner_session_id)
             ),
-            may_emit_thinking=bool(
-                getattr(effective_resolution, "may_emit_thinking", False)
-            ),
+            may_emit_thinking=native_primary
+            or bool(getattr(effective_resolution, "may_emit_thinking", False)),
+            required_version=2 if native_primary else 1,
         )
         # A Retry's start, as its request goes out: its own run's (review round 1).
         entry = self._before_provider_dispatch
@@ -902,22 +989,26 @@ def chat_call_impl(
         terminal_metadata is not None
         and terminal_metadata.provider_continuation is not None
     ):
-        target = bridge.ContinuationRestoreTarget(
-            provider=effective_resolution.execution_key,
-            protocol=effective_resolution.continuation_protocol,
-            model=effective_resolution.model or "",
-            api_base_url=effective_resolution.base_url,
-            selected_provider=effective_resolution.selected_provider
-            or effective_resolution.provider,
-        )
-        terminal_metadata = bridge.dataclass_replace(
-            terminal_metadata,
-            provider_continuation=bridge.bind_continuation_to_target(
-                terminal_metadata.provider_continuation, target
-            ),
-        )
+        checkpoint = terminal_metadata.provider_continuation
+        if checkpoint.schema_version == 4:
+            if call_continuation_target is None:
+                raise PrefillUnsupportedError("Native continuation requires a pinned target.")
+            validate_continuation_restore(checkpoint, call_continuation_target)
+        else:
+            target = bridge.ContinuationRestoreTarget(
+                provider=effective_resolution.execution_key,
+                protocol=effective_resolution.continuation_protocol,
+                model=effective_resolution.model or "",
+                api_base_url=effective_resolution.base_url,
+                selected_provider=effective_resolution.selected_provider
+                or effective_resolution.provider,
+            )
+            terminal_metadata = bridge.dataclass_replace(
+                terminal_metadata,
+                provider_continuation=bridge.bind_continuation_to_target(checkpoint, target),
+            )
     result = bridge._StreamingProviderResponse(
-        response, terminal_metadata, call_envelope
+        response, terminal_metadata, call_envelope, prepared_input_tokens
     )
     if not is_subagent:
         self._failed_call_rollback = None

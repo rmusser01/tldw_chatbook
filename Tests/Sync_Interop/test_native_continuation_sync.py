@@ -1,4 +1,4 @@
-"""Actual local continuation V2 source intent and encrypted exchange boundaries."""
+"""Actual local continuation V4 source intent and encrypted exchange boundaries."""
 
 from dataclasses import replace
 
@@ -12,6 +12,7 @@ from tldw_chatbook.Chat.provider_continuation import (
     dump_provider_continuation_json,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.Sync_Interop.chat_sync_source import chat_sync_source_for
 from tldw_chatbook.Sync_Interop.chat_outbox_producer import ChatSyncV2OutboxProducer
 from tldw_chatbook.Sync_Interop.crypto import generate_dataset_key
 from tldw_chatbook.Sync_Interop.envelope_applier import SyncEnvelopeApplier
@@ -19,9 +20,9 @@ from tldw_chatbook.Sync_Interop.hashing import canonical_payload_hash
 from tldw_chatbook.tldw_api import SyncV2Envelope
 
 
-@pytest.mark.parametrize("peer_v2,writer_version", [(False, 2), (True, 2), (True, 1)])
-def test_local_v2_source_intent_waits_for_peer_and_round_trips_whole_owner(
-    tmp_path, peer_v2, writer_version
+@pytest.mark.parametrize("peer_v4,writer_version", [(False, 4), (True, 4), (True, 1)])
+def test_local_v4_source_intent_waits_for_peer_and_round_trips_whole_owner(
+    tmp_path, peer_v4, writer_version
 ):
     source = CharactersRAGDB(tmp_path / "source.db", client_id="source-device")
     repository = _sync_repository(tmp_path)
@@ -72,7 +73,9 @@ def test_local_v2_source_intent_waits_for_peer_and_round_trips_whole_owner(
                 "assistant_generation_state": "complete",
             }
         )
-        intent = source.read_committed_chat_sync_intent(
+        intent_source = chat_sync_source_for(source)
+        assert intent_source is not None
+        intent = intent_source.read_committed_chat_sync_intent(
             message_id=message_id,
             message_version=row["version"],
             payload_hash=payload_hash,
@@ -84,21 +87,21 @@ def test_local_v2_source_intent_waits_for_peer_and_round_trips_whole_owner(
             device_id="source-device",
             dataset_id="dataset-1",
             capabilities={
-                "compatibility_flags": {"chat.provider_continuation.v2": peer_v2}
+                "compatibility_flags": {"chat.provider_continuation.v4": peer_v4}
             },
         )
         dataset_key = generate_dataset_key()
         result = ChatSyncV2OutboxProducer(
             state_repository=repository,
             dataset_keys={"dataset-1": dataset_key},
-            source=source,
+            source=intent_source,
         ).reconcile_chat_message_intent(
             **scope,
             message_id=message_id,
             message_version=row["version"],
             payload_hash=payload_hash,
         )
-        if not peer_v2:
+        if not peer_v4:
             assert result == {
                 "status": "skipped",
                 "reason": "peer_continuation_unsupported",
@@ -108,7 +111,7 @@ def test_local_v2_source_intent_waits_for_peer_and_round_trips_whole_owner(
                 == []
             )
             assert (
-                source.read_committed_chat_sync_intent(
+                intent_source.read_committed_chat_sync_intent(
                     message_id=message_id,
                     message_version=row["version"],
                     payload_hash=payload_hash,

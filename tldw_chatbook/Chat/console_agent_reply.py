@@ -44,6 +44,8 @@ async def _run_agent_reply(
     preparation_id: str | None = None,
     generation_token: int | None = None,
     before_provider_dispatch: host.Callable[[], host.Awaitable[None]] | None = None,
+    native_provider_dispatched: host.Callable[[], None] | None = None,
+    response_prefill: str | None = None,
     capture_mode_override: host.ConsoleTraceCaptureMode | None = None,
     trace_request: host.PreparedConsoleRequest | None = None,
     propagate_trace_call_persistence_errors: bool = False,
@@ -118,6 +120,7 @@ async def _run_agent_reply(
     thinking_block = self._thinking_persistence_preflight(
         session_id=session_id,
         resolution=resolution,
+        reasoning_prefill=turn_context.reasoning_prefill,
     )
     if thinking_block is not None:
         return thinking_block
@@ -799,6 +802,11 @@ async def _run_agent_reply(
         )
         provider_worker = self._run_maintenance_agent_call(
             self._agent_bridge.run_reply,
+            **({
+                'reasoning_prefill': turn_context.reasoning_prefill,
+                'response_prefill': response_prefill,
+                'native_provider_dispatched': native_provider_dispatched,
+            } if turn_context.reasoning_prefill is not None else {}),
             work_origin=work_origin,
             work_chain_id=work_chain_id,
             conversation_id=work_conversation_id,

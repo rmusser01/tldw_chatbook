@@ -3768,6 +3768,7 @@ class ConsoleRuntime:
                 if (
                     not accepted
                     and recover_before_acceptance
+                    and (record.request is None or record.request.reasoning_prefill is None)
                     and self._chat_store is not None
                     and any(
                         session.id == record.session_id

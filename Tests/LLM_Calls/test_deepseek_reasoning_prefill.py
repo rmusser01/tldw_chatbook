@@ -1,5 +1,6 @@
 """Native seed qualification must survive the real Console/common/HTTP route."""
 
+import json
 from copy import deepcopy
 from dataclasses import replace
 
@@ -18,8 +19,11 @@ from tldw_chatbook.Chat.reasoning_prefill import (
     PrefillUnsupportedError,
     PrefillValue,
 )
-from tldw_chatbook.LLM_Calls import LLM_API_Calls
+from tldw_chatbook.LLM_Calls import deepseek, provider_sessions
 from tldw_chatbook.LLM_Calls import reasoning_prefill as native
+
+pytestmark = pytest.mark.bootstrap_profile
+
 
 SEED = PrefillSnapshot(
     "turn-a", PrefillValue(text=" First,\n\tCANARY-native-π "), "next_send", 1
@@ -92,33 +96,7 @@ def test_projection_preserves_literal_and_detaches_all_inputs():
 
 
 @pytest.mark.parametrize("streaming", [False, True])
-def test_real_gateway_common_caller_final_post(monkeypatch, streaming):
-    calls = []
-    response = requests.Response()
-    response.status_code = 200
-    response._content_consumed = True
-    response._content = (
-        b'{"choices":[{"message":{"content":"Answer","reasoning_content":"Suffix"}}]}'
-    )
-    response.iter_lines = lambda **kwargs: iter(
-        ['data: {"choices":[{"delta":{"reasoning_content":"Suffix"}}]}']
-    )
-
-    class Session:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            pass
-
-        def mount(self, *args):
-            pass
-
-        def post(self, url, **kwargs):
-            calls.append((url, deepcopy(kwargs)))
-            return response
-
-    monkeypatch.setattr(LLM_API_Calls, "create_default_session", Session)
+def test_real_gateway_common_caller_final_post(monkeypatch, wire_http, streaming):
     gateway = ConsoleProviderGateway(config_provider=dict)
     monkeypatch.setattr(
         gateway, "resolve_reasoning_prefill", lambda value: capability(value)
@@ -134,15 +112,15 @@ def test_real_gateway_common_caller_final_post(monkeypatch, streaming):
         assert "Suffix" in "".join(result)
     else:
         assert result["choices"][0]["message"]["reasoning_content"] == "Suffix"
-    assert calls[0][0] == URL + "/chat/completions"
-    assert calls[0][1]["allow_redirects"] is False
-    assert calls[0][1]["json"]["messages"][-1] == {
+    assert wire_http.calls[0][0] == URL + "/chat/completions"
+    assert wire_http.calls[0][1]["allow_redirects"] is False
+    assert wire_http.calls[0][1]["json"]["messages"][-1] == {
         "role": "assistant",
         "content": "",
         "prefix": True,
         "reasoning_content": SEED.value.text,
     }
-    assert len(calls[0][1]["json"]["messages"]) == 2
+    assert len(wire_http.calls[0][1]["json"]["messages"]) == 2
     assert SEED.value.text not in repr(prepared)
 
 
@@ -186,15 +164,6 @@ def wire_http(monkeypatch):
             self.replacements = []
             self.provider_error = None
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            pass
-
-        def mount(self, *args):
-            pass
-
         def post(self, url, **kwargs):
             self.calls.append((url, deepcopy(kwargs)))
             if self.error:
@@ -202,39 +171,75 @@ def wire_http(monkeypatch):
             response = requests.Response()
             response.status_code = self.status
             response._content_consumed = True
-            response._content = b'{"choices":[{"message":{"content":"Answer","reasoning_content":"Suffix"}}]}'
             response.headers["Location"] = (
                 "https://replacement.invalid/beta/chat/completions"
             )
             if 300 <= self.status < 400 and kwargs.get("allow_redirects", True):
                 self.replacements.append(response.headers["Location"])
-            if self.provider_error is not None:
-                import json
 
-                response._content = json.dumps(
-                    {"error": {"message": self.provider_error}}
-                ).encode()
+            body = {
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": "Answer",
+                            "reasoning_content": "Suffix",
+                        },
+                        "finish_reason": "stop",
+                    }
+                ]
+            }
+            if self.provider_error is not None:
+                body = {"error": {"message": self.provider_error}}
+            response._content = json.dumps(body).encode()
             if self.status >= 400:
                 response.reason = SEED.value.text
                 response._content = SEED.value.text.encode()
 
-            def lines(**kwargs):
-                if self.provider_error is not None:
-                    import json
+            def frame(value):
+                return f"data: {json.dumps(value)}\n\n".encode()
 
-                    yield "data: " + json.dumps(
-                        {"error": {"message": self.provider_error}}
-                    )
+            def chunks(**kwargs):
+                if self.provider_error is not None:
+                    yield frame(body)
                     return
-                yield 'data: {"choices":[{"delta":{"reasoning_content":"Suffix","content":"Answer"}}]}'
+                yield frame(
+                    {
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {
+                                    "reasoning_content": "Suffix",
+                                    "content": "Answer",
+                                },
+                                "finish_reason": None,
+                            }
+                        ]
+                    }
+                )
                 if self.stream_error:
                     raise self.stream_error
+                yield frame(
+                    {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+                )
+                yield frame(
+                    {
+                        "choices": [],
+                        "usage": {
+                            "prompt_tokens": 3,
+                            "completion_tokens": 2,
+                            "total_tokens": 5,
+                        },
+                    }
+                )
+                yield b"data: [DONE]\n\n"
 
-            response.iter_lines = lines
+            response.iter_content = chunks
             return response
 
     http = HTTP()
-    monkeypatch.setattr(LLM_API_Calls, "create_default_session", lambda: http)
+    monkeypatch.setattr(provider_sessions, "get_session", lambda *args: http)
     return http
 
 
@@ -317,7 +322,7 @@ def test_changed_destination_never_contacts_replacement(
 
 
 @pytest.mark.parametrize("streaming", [False, True])
-@pytest.mark.parametrize("failure", ["redirect", "http", "network", "stream"])
+@pytest.mark.parametrize("failure", ["redirect", "http", "retryable", "network", "stream"])
 def test_seeded_errors_are_private_and_redirects_never_follow(
     monkeypatch, wire_http, streaming, failure
 ):
@@ -333,8 +338,8 @@ def test_seeded_errors_are_private_and_redirects_never_follow(
     wire_http.calls.clear()
     if failure == "redirect":
         wire_http.status = 307
-    elif failure == "http":
-        wire_http.status = 400
+    elif failure in {"http", "retryable"}:
+        wire_http.status = 400 if failure == "http" else 503
     elif failure == "network":
         wire_http.error = requests.ConnectionError(SEED.value.text)
     else:
@@ -454,7 +459,7 @@ def test_private_errors_do_not_retain_raw_exception_context(
 @pytest.mark.parametrize("streaming", [False, True])
 def test_no_seed_wire_keeps_ordinary_behavior(monkeypatch, wire_http, streaming):
     gateway = ConsoleProviderGateway(config_provider=dict)
-    selected = resolution(streaming=streaming, reasoning_effort="off")
+    selected = resolution(streaming=streaming, reasoning_effort="none", model="deepseek-flash")
     original = [{"role": "user", "content": "Ordinary"}]
     prepared = gateway.prepare_chat_request(selected, original)
     result = Chat_Functions.chat_api_call(
@@ -466,7 +471,7 @@ def test_no_seed_wire_keeps_ordinary_behavior(monkeypatch, wire_http, streaming)
     assert "allow_redirects" not in options
     assert options["json"]["messages"] == original
     assert "thinking" not in options["json"]
-    assert "reasoning_effort" not in options["json"]
+    assert options["json"]["reasoning_effort"] == "none"
 
 
 @pytest.mark.parametrize(
@@ -678,10 +683,6 @@ async def test_provider_200_error_objects_cannot_echo_seed_into_gateway(
 ):
     from loguru import logger
 
-    from tldw_chatbook.Chat.console_provider_gateway import (
-        UNSUPPORTED_PROVIDER_RESPONSE_COPY,
-    )
-
     gateway, selected, prepared = prepared_gateway(
         monkeypatch, resolution(streaming=streaming)
     )
@@ -694,16 +695,12 @@ async def test_provider_200_error_objects_cannot_echo_seed_into_gateway(
     logs = []
     sink = logger.add(lambda event: logs.append(str(event)))
     try:
-        if streaming:
-            with pytest.raises(ChatProviderError) as raised:
-                _ = [item async for item in gateway.stream_chat(selected, prepared)]
-            error = raised.value
-            while error is not None:
-                assert SEED.value.text not in str(error)
-                error = error.__context__
-        else:
-            chunks = [item async for item in gateway.stream_chat(selected, prepared)]
-            assert chunks == [UNSUPPORTED_PROVIDER_RESPONSE_COPY]
+        with pytest.raises(ChatProviderError) as raised:
+            _ = [item async for item in gateway.stream_chat(selected, prepared)]
+        error = raised.value
+        while error is not None:
+            assert SEED.value.text not in str(error)
+            error = error.__context__
         assert SEED.value.text not in "".join(logs)
     finally:
         logger.remove(sink)
@@ -807,7 +804,7 @@ def test_required_tool_continuation_preserves_prepared_transport(
         list(initial)
     prepared = completed_deepseek_request(gateway, selected)
     monkeypatch.setattr(
-        LLM_API_Calls,
+        deepseek,
         "get_runtime_config_snapshot",
         lambda: type(
             "Config",

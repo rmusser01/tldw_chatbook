@@ -2278,7 +2278,10 @@ def _expand_restore_history(
             rows[index] = {**row, "content": original}
     if state.restore_history_start is None:
         state.restore_history_start = len(state.messages)
-    if state.deps.continuation_owner_key and rows:
+    if (
+        rows and state.deps.continuation_owner_key
+        and (checkpoint.native_target is not None or checkpoint.provider == "deepseek")
+    ):
         context = state.deps.continuation_context
         if context is None or not context.owner_message_id:
             return False
@@ -2999,7 +3002,10 @@ def _phase_persist_tool_batch(state: LoopState) -> RunOutcome | None:
         )
         if not _persist_continuation(state, batch_event):
             return _continuation_error(state, "batch_persist_failed")
-        state.first_native_continuation_batch = state.continuation_checkpoint is None
+        state.first_native_continuation_batch = (
+            state.continuation_checkpoint is None
+            and (candidate.native_target is not None or candidate.provider == "deepseek")
+        )
         state.continuation_checkpoint = candidate
         state.ephemeral_continuation = bool(
             context is not None and context.durability == "ephemeral"

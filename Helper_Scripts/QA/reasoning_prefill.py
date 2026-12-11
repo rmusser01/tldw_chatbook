@@ -316,6 +316,7 @@ async def capture_target(harness, session_id: str):
     )
     if not resolution.ready:
         raise ValueError("configured_target_unreachable_or_not_ready")
+    await harness.gateway.refresh_native_continuation_identity(resolution)
     return harness.gateway.reasoning_prefill_target(
         configuration, resolution=resolution
     )

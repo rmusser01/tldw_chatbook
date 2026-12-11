@@ -736,6 +736,7 @@ class ServerSyncService:
                         "chat.reasoning_prefill.v1": True,
                         "chat.thinking.v2": True,
                         "chat.provider_continuation.v2": True,
+                        "chat.provider_continuation.v4": True,
                     },
                 },
             )

@@ -214,56 +214,70 @@ def make_call_model(
                 for group in continuation_groups
                 if group.owner_message_id != continuation_owner_message_id
             ) + (current_group,)
-            native_batches = [
-                [
-                    {
-                        "id": call.call_id,
-                        "type": "function",
-                        "function": {
-                            "name": call.name,
-                            "arguments": call.arguments,
-                        },
-                    }
-                    for call in round_.calls
-                ]
-                for round_ in current_continuation.rounds
-            ]
-            anchor = next(
-                (
-                    index
-                    for index in range(len(payload_messages) - 1, -1, -1)
-                    if native_batches[-1]
-                    and payload_messages[index].get("role") == "assistant"
-                    and payload_messages[index].get("tool_calls") == native_batches[-1]
-                ),
-                None,
-            )
-            if anchor is None or (
-                continuation_owner_key in payload_messages[anchor]
-                and payload_messages[anchor][continuation_owner_key]
-                != continuation_owner_message_id
+            if (
+                current_continuation.schema_version == 4
+                or current_continuation.provider == "deepseek"
             ):
-                raise ValueError(
-                    "Active provider continuation requires its exact native batch."
-                )
-            # The checkpoint owns all rounds, but attaches only at the newest
-            # batch in this send copy. Leave malformed/duplicate/foreign echoes
-            # marked so the existing request-owner guard still refuses them.
-            for batch in native_batches[:-1]:
-                echoes = [
-                    message
-                    for message in payload_messages[:anchor]
-                    if batch
-                    and message.get("role") == "assistant"
-                    and message.get(continuation_owner_key)
-                    == continuation_owner_message_id
-                    and message.get("tool_calls") == batch
+                owners = [
+                    row
+                    for row in payload_messages
+                    if row.get(continuation_owner_key) == continuation_owner_message_id
                 ]
-                if len(echoes) == 1:
-                    echoes[0].pop(continuation_owner_key)
-            payload_messages[anchor][continuation_owner_key] = (
-                continuation_owner_message_id
-            )
+                if len(owners) != 1 or owners[0].get("role") != "assistant":
+                    raise ValueError(
+                        "Active provider continuation requires one exact owner."
+                    )
+            else:
+                native_batches = [
+                    [
+                        {
+                            "id": call.call_id,
+                            "type": "function",
+                            "function": {
+                                "name": call.name,
+                                "arguments": call.arguments,
+                            },
+                        }
+                        for call in round_.calls
+                    ]
+                    for round_ in current_continuation.rounds
+                ]
+                anchor = next(
+                    (
+                        index
+                        for index in range(len(payload_messages) - 1, -1, -1)
+                        if native_batches[-1]
+                        and payload_messages[index].get("role") == "assistant"
+                        and payload_messages[index].get("tool_calls") == native_batches[-1]
+                    ),
+                    None,
+                )
+                if anchor is None or (
+                    continuation_owner_key in payload_messages[anchor]
+                    and payload_messages[anchor][continuation_owner_key]
+                    != continuation_owner_message_id
+                ):
+                    raise ValueError(
+                        "Active provider continuation requires its exact native batch."
+                    )
+                # The checkpoint owns all rounds, but attaches only at the newest
+                # batch in this send copy. Leave malformed/duplicate/foreign echoes
+                # marked so the existing request-owner guard still refuses them.
+                for batch in native_batches[:-1]:
+                    echoes = [
+                        message
+                        for message in payload_messages[:anchor]
+                        if batch
+                        and message.get("role") == "assistant"
+                        and message.get(continuation_owner_key)
+                        == continuation_owner_message_id
+                        and message.get("tool_calls") == batch
+                    ]
+                    if len(echoes) == 1:
+                        echoes[0].pop(continuation_owner_key)
+                payload_messages[anchor][continuation_owner_key] = (
+                    continuation_owner_message_id
+                )
         raw_payload = [{"role": "system", "content": system_content}] + payload_messages
         if config.review_binding is not None:
             raw_payload = self._review_history_for_request(
@@ -274,6 +288,62 @@ def make_call_model(
         gateway_prepares_continuation = bool(
             effective_groups and self.prepare_provider_continuation_request
         )
+        from tldw_chatbook.Chat.console_prepared_request import (
+            CONTINUATION_OWNER_KEY,
+        )
+
+        owner_key = continuation_owner_key or "id"
+        group_owner_ids = {group.owner_message_id for group in effective_groups}
+
+        def accounting_rows(rows: list[dict]) -> list[dict]:
+            if owner_key == CONTINUATION_OWNER_KEY:
+                return rows
+            normalized = []
+            for row in rows:
+                copied = dict(row)
+                owner = copied.pop(owner_key, None)
+                if type(owner) is str and owner in group_owner_ids:
+                    if CONTINUATION_OWNER_KEY in copied:
+                        raise ValueError("Continuation owner keys conflict.")
+                    copied[CONTINUATION_OWNER_KEY] = owner
+                normalized.append(copied)
+            return normalized
+
+        def retained_groups(rows: list[dict]) -> tuple[ContinuationOwnerGroup, ...]:
+            owners = {
+                row[owner_key] for row in rows if type(row.get(owner_key)) is str
+            }
+            if any(
+                group.checkpoint.state == "active"
+                and group.owner_message_id not in owners
+                for group in effective_groups
+            ):
+                raise ValueError("Active continuation owner cannot be evicted.")
+            return tuple(
+                group for group in effective_groups if group.owner_message_id in owners
+            )
+
+        # Validate before eviction can remove a malformed historical attachment.
+        if gateway_prepares_continuation:
+            runtime.count_model_messages(
+                accounting_rows(raw_payload),
+                config.model,
+                api_endpoint,
+                reasoning_replay=config.reasoning_replay,
+                continuation_groups=effective_groups,
+            )
+
+        def count_candidate(rows: list[dict], _model: str) -> int:
+            return runtime.count_model_messages(
+                accounting_rows(rows) if gateway_prepares_continuation else rows,
+                config.model,
+                api_endpoint,
+                reasoning_replay=config.reasoning_replay,
+                continuation_groups=(
+                    retained_groups(rows) if gateway_prepares_continuation else ()
+                ),
+            )
+
         payload = runtime.bound_history_for_send(
             raw_payload,
             model=config.model,
@@ -281,17 +351,13 @@ def make_call_model(
             native=native,
             enabled=effective_log_active and evict_requested,
             min_recent_rounds=min_recent_rounds,
-            count_fn=lambda rows, _model: runtime.count_model_messages(
-                rows,
-                config.model,
-                api_endpoint,
-                reasoning_replay=config.reasoning_replay,
-            ),
+            count_fn=count_candidate,
             continuation_groups=(
                 () if gateway_prepares_continuation else effective_groups
             ),
-            continuation_owner_key=continuation_owner_key or "id",
+            continuation_owner_key=owner_key,
         )
+        selected_groups = retained_groups(payload) if gateway_prepares_continuation else ()
         planning = getattr(self, "_workflow_planning_preparation", None)
         if planning is not None:
             planning.require_seed_in_payload(payload)
@@ -305,7 +371,7 @@ def make_call_model(
                 for message in payload
             ]
         if gateway_prepares_continuation:
-            call_kwargs["continuation_groups"] = effective_groups
+            call_kwargs["continuation_groups"] = selected_groups
         receipt = staged.get("receipt")
         if receipt is not None:
             request = runtime.ModelRequest(
@@ -509,13 +575,21 @@ def make_call_model(
             est_model = (
                 config.model.split("/", 1)[-1] if "/" in config.model else config.model
             )
-            tokens = runtime.count_model_messages(
-                payload,
-                config.model,
-                api_endpoint,
-                reasoning_replay=config.reasoning_replay,
-                tokenizer_model=est_model,
-            ) + runtime.estimate_tokens(text, est_model, provider=api_endpoint)
+            input_tokens = getattr(resp, "prepared_input_tokens", None)
+            if input_tokens is None:
+                input_tokens = runtime.count_model_messages(
+                    accounting_rows(payload) if gateway_prepares_continuation else payload,
+                    config.model,
+                    api_endpoint,
+                    reasoning_replay=config.reasoning_replay,
+                    tokenizer_model=est_model,
+                    continuation_groups=selected_groups,
+                )
+            elif type(input_tokens) is not int or input_tokens < 0:
+                raise ValueError("Provider request accounting is malformed.")
+            tokens = input_tokens + runtime.estimate_tokens(
+                text, est_model, provider=api_endpoint
+            )
         thinking_envelope = getattr(resp, "thinking_envelope", None)
         thinking_echo = None
         if thinking_envelope is not None:
@@ -557,6 +631,8 @@ def make_call_model(
             }
             if (
                 provider_continuation is not None
+                and provider_continuation.schema_version != 4
+                and provider_continuation.provider != "deepseek"
                 and continuation_owner_key
                 and continuation_owner_message_id
             ):

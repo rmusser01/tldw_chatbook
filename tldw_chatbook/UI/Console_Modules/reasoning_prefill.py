@@ -164,7 +164,9 @@ def open_editor(screen, *, session_id: str | None = None) -> None:
 
     def change_model():
         if origin_current():
-            screen.run_worker(screen.action_open_console_model_popover())
+            from .model_switcher import _open_switcher
+
+            _open_switcher(screen, parent_modal=modal)
 
     modal = ConsoleReasoningPrefillModal(
         session_id=session_id,
@@ -182,8 +184,8 @@ def open_editor(screen, *, session_id: str | None = None) -> None:
 
 def inspector_bindings(screen, snapshot_factory) -> dict:
     """Keep exact authored preview outside serializable Context and export owners."""
-    store = screen._console_chat_store
-    session_id = store.active_session_id if store is not None else None
+    store = screen._ensure_console_chat_controller().store
+    session_id = store.active_session_id
     preview = [None, ""]
     body_visible = False
     view_revision = 0
@@ -203,10 +205,12 @@ def inspector_bindings(screen, snapshot_factory) -> dict:
         state = store.reasoning_prefill_state(session_id)
         revision = state.editor_revision
         payload_revision = store.payload_revision(session_id)
-        controller = screen._ensure_console_chat_controller()
-        configuration = controller.resolve_turn_configuration_snapshot(session_id)
+        from tldw_chatbook import config
+
+        config_generation = config.get_runtime_config_generation()
         selected = state.preview_snapshot()
         result = await snapshot_factory()
+        payload = getattr(result, "snapshot", result).next_send_payload
         if not body_visible or captured_view_revision != view_revision:
             return result
         preview[:] = [None, summary(screen, session_id) if body_visible else ""]
@@ -216,17 +220,16 @@ def inspector_bindings(screen, snapshot_factory) -> dict:
             and state.editor_revision == revision
             and state.preview_snapshot() == selected
             and store.payload_revision(session_id) == payload_revision
-            and controller.resolve_turn_configuration_snapshot(session_id)
-            == configuration
+            and config.get_runtime_config_generation() == config_generation
             and selected is not None
         ):
             preview[0] = selected.value.text
         else:
             if (
                 selected is not None
-                or result.next_send_payload.get("reasoning_prefill") is not None
+                or payload.get("reasoning_prefill") is not None
             ):
-                result.next_send_payload["reasoning_prefill"] = {
+                payload["reasoning_prefill"] = {
                     "source": None,
                     "input_tokens": None,
                     "preview_only": True,

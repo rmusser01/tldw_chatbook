@@ -3377,6 +3377,9 @@ class ConsoleCompactionPreflight:
         uncommitted_user_message_id: str | None = None,
         ask_bypassed: bool = False,
         turn_skill_bindings: tuple[str, ...] = (),
+        reasoning_prefill: object | None = None,
+        response_prefill: str | None = None,
+        native_agent_preview: Callable[..., Any] | None = None,
     ) -> tuple[list[dict[str, Any]], ConsoleSubmitResult | None]:
         """Revalidate memory and optionally run one automatic summary call.
 
@@ -3492,10 +3495,37 @@ class ConsoleCompactionPreflight:
                 provider_messages,
             )
 
+        native_kwargs = (
+            {"reasoning_prefill": reasoning_prefill, "response_prefill": response_prefill}
+            if reasoning_prefill is not None else {}
+        )
+        native_agent = reasoning_prefill is not None and agent_tools_enabled
+
+        def prepare_exact_native_agent(rows):
+            payload = native_agent_preview(messages=rows) if native_agent_preview else None
+            if payload is None:
+                return None
+            request = payload[0]
+            owner_key = self.read_global_NATIVE_MESSAGE_ID_KEY()
+            return prepare(
+                resolution,
+                request["messages"],
+                tools=request.get("tools", []),
+                apply_safety_window=False,
+                continuation_sidecar=continuation_sidecar,
+                continuation_target=continuation_target,
+                continuation_owner_key=owner_key if continuation_sidecar else None,
+                thinking_sidecar=thinking_sidecar,
+                thinking_owner_key=owner_key if thinking_sidecar else None,
+                thinking_policy=thinking_policy,
+                **native_kwargs,
+            )
+
         prepared_before = prepare(
             resolution,
             surface.request_messages(retained_messages),
             tools=list(surface.tools),
+            **(native_kwargs if not native_agent else {}),
             apply_safety_window=False,
             continuation_target=continuation_target,
             continuation_sidecar=continuation_sidecar,
@@ -3537,7 +3567,20 @@ class ConsoleCompactionPreflight:
                 semantic,
                 apply_safety_window=False,
                 continuation_target=continuation_target,
+                **(native_kwargs if not native_agent else {}),
             )
+        if native_agent:
+            exact = await self.read_global_asyncio().to_thread(
+                prepare_exact_native_agent, flatten_preflight_messages(semantic)
+            )
+            if exact is None:
+                self.read_controller__context_accounting_by_session()[session_id] = None
+                result = (
+                    blocked("Exact native input accounting requires live runtime admission.")
+                    if manual_action or force_compaction else None
+                )
+                return flatten_preflight_messages(semantic), result
+            prepared_before = exact
         capacity = prepared_before.capacity
         # TASK-26019: this accounting IS the request's own (AC#2); the
         # breakdown surface reads the latest copy, no re-estimation.
@@ -3585,11 +3628,19 @@ class ConsoleCompactionPreflight:
         )
 
         def prepare_main(request: self.read_global_PreparedConsoleRequest()):
+            if native_agent:
+                from .reasoning_prefill import PrefillUnsupportedError
+
+                exact = prepare_exact_native_agent(flatten_preflight_messages(request))
+                if exact is None:
+                    raise PrefillUnsupportedError("Exact native input accounting is unavailable.")
+                return exact
             return prepare(
                 resolution,
                 request,
                 apply_safety_window=False,
                 continuation_target=continuation_target,
+                **native_kwargs,
             )
 
         units = (

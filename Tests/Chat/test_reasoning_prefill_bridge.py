@@ -70,6 +70,7 @@ def native_harness(tmp_path, streaming, reply, ordinary_call=None):
             ConsoleProviderResolution(
                 provider="llama_cpp",
                 execution_key="llama_cpp",
+                continuation_protocol="chat_completions",
                 model="alias",
                 base_url="http://localhost:9099",
                 ready=True,
@@ -114,6 +115,8 @@ def native_harness(tmp_path, streaming, reply, ordinary_call=None):
         db.close()
         chat_db.close()
         asyncio.run(client.aclose())
+
+pytestmark = pytest.mark.bootstrap_profile
 
 
 def wire_reply(payload, message, usage=None):
@@ -220,7 +223,7 @@ def test_actual_native_bridge_owns_first_seed_and_all_completed_tool_rounds(
         assert outcome.total_tokens == expected_tokens
         saved = h.store.get_message(h.aid)
         assert saved.provider_continuation.state == "complete"
-        assert saved.provider_continuation.schema_version == 2
+        assert saved.provider_continuation.schema_version == 4
         assert len(saved.provider_continuation.rounds) == 3
         assert SEED.value.text not in "".join(
             block.text for block in saved.thinking.blocks
@@ -333,17 +336,23 @@ def test_child_before_primary_cannot_consume_native_first_call(
 
     from tldw_chatbook.Chat.console_agent_bridge import _StreamingModelAdapter
 
-    original_scope = _StreamingModelAdapter.primary_scope
+    original_scope = _StreamingModelAdapter.run_scope
     children = []
 
     @contextmanager
-    def child_before_primary(adapter):
-        with original_scope(adapter):
+    def child_before_primary(adapter, run_id, agent_kind):
+        with original_scope(adapter, run_id, agent_kind):
+            if agent_kind != "primary":
+                yield
+                return
             errors = []
 
             def run_child():
                 try:
-                    with adapter.child_lifeline():
+                    with (
+                        adapter.child_lifeline(),
+                        original_scope(adapter, "fixture-child", "subagent"),
+                    ):
                         adapter.chat_call(
                             messages_payload=[
                                 {"role": "user", "content": "early child"}
@@ -375,11 +384,11 @@ def test_child_before_primary_cannot_consume_native_first_call(
             assert len(errors) == (0 if child_failure is None else 1)
             if errors:
                 assert isinstance(errors[0], child_failure)
-            assert adapter._thread_loop.native_scope is adapter._native_primary_token
+            assert adapter._thread_loop.run_scope == (run_id, "primary")
             yield
-        assert getattr(adapter._thread_loop, "native_scope", None) is None
+        assert getattr(adapter._thread_loop, "run_scope", None) is None
 
-    monkeypatch.setattr(_StreamingModelAdapter, "primary_scope", child_before_primary)
+    monkeypatch.setattr(_StreamingModelAdapter, "run_scope", child_before_primary)
 
     def ordinary_call(**kwargs):
         children.append(kwargs)
@@ -853,7 +862,7 @@ async def test_native_memory_preflight_scopes_seed_to_main_preparation():
     assert all(SEED.value.text not in repr(messages) for messages, _ in auxiliary)
 
 
-@pytest.mark.parametrize("backend_version", [1, 2])
+@pytest.mark.parametrize("backend_version", [1, 4])
 def test_local_native_selected_generation_keeps_exact_owner_and_thinking(
     tmp_path, backend_version
 ):
@@ -892,7 +901,7 @@ def test_local_native_selected_generation_keeps_exact_owner_and_thinking(
         before = h.store.persistence.db.get_message_by_id(h.aid)
         h.store.persistence.db.continuation_round_trip_version = lambda: backend_version
         if backend_version == 1:
-            with pytest.raises(RuntimeError, match="continuation version 2"):
+            with pytest.raises(RuntimeError, match="provider continuation version"):
                 h.store.select_variant(h.aid, 0)
             assert h.store.get_message(h.aid) == alternative
             assert h.store.persistence.db.get_message_by_id(h.aid) == before

@@ -68,6 +68,8 @@ from tldw_chatbook.Chat.local_reasoning import (
 )
 from tldw_chatbook.Provider_Contract.provider_continuation import (ContinuationOwnerGroup, continuation_round_messages)
 from tldw_chatbook.Provider_Contract.thinking_blocks import ThinkingHistoryPolicy
+from tldw_chatbook.Chat.reasoning_prefill import PrefillCapability, PrefillSnapshot
+from tldw_chatbook.LLM_Calls.reasoning_prefill import build_native_prefill_payload
 
 MIXIN_ATTEMPT_KEY = "_tldw_mixin_attempt"
 

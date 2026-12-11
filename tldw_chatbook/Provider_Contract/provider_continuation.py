@@ -464,7 +464,6 @@ def _checkpoint_value(checkpoint: ProviderContinuationCheckpoint) -> dict[str, o
                 "served_model_sha256",
             )
         }
-    return value
 
     if checkpoint.schema_version == 3:
         value["selected_provider"] = checkpoint.selected_provider
@@ -799,7 +798,7 @@ def validate_continuation_target(target: ContinuationRestoreTarget) -> None:
     try:
         if type(target) is not ContinuationRestoreTarget:
             _fail()
-        if (target.provider, target.protocol) not in _PAIRINGS:
+        if (target.provider, target.protocol) not in _PAIRINGS | {("llama_cpp", "chat_completions")}:
             _fail()
         for value in (target.model, target.api_base_url):
             _bounded_utf8(_exact_string(value, nonblank=True), _MAX_IDENTITY_BYTES)
@@ -879,7 +878,7 @@ def validate_continuation_execution_target(
     ):
         raise ContinuationValidationError(_INVALID_MESSAGE) from None
     if (
-        canonical.schema_version == 2
+        canonical.schema_version == 4
         and target.native_target != canonical.native_target
     ):
         raise ContinuationConflictError(

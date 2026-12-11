@@ -8,10 +8,12 @@ from Tests.UI.test_chat_screen_context_modal import (
     app_instance as _app_instance_fixture,
 )
 
-app_instance = _app_instance_fixture
 from tldw_chatbook.Widgets.Console.console_reasoning_prefill_modal import (
     ConsoleReasoningPrefillModal,
 )
+
+app_instance = _app_instance_fixture
+pytestmark = pytest.mark.bootstrap_profile
 
 
 @pytest.mark.asyncio
@@ -110,6 +112,9 @@ async def test_context_disposable_exact_body_never_enters_snapshot_or_export(
         store = screen._ensure_console_chat_controller().store
         owner = store.ensure_session(title="Preview")
         state = store.reasoning_prefill_state(owner.id)
+        from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+
+        store.append_message(owner.id, role=ConsoleMessageRole.USER, content="Question")
         seed = "PRIVATE-NATIVE-CANARY\n  exact seed "
         state.set_next(PrefillValue(text=seed))
         before = state.inspect()
@@ -119,9 +124,6 @@ async def test_context_disposable_exact_body_never_enters_snapshot_or_export(
         assert isinstance(inspector, ConsoleConversationInspector)
         from textual.widgets import TabbedContent
 
-        inspector.query_one(
-            "#console-inspector-next-send-tabs", TabbedContent
-        ).active = "console-inspector-next-send-payload"
         await pilot.pause()
         await inspector._load_snapshot()
         await pilot.pause()
@@ -301,21 +303,17 @@ async def test_costs_only_never_acquires_seed_and_leaving_explicit_view_clears_i
         store.reasoning_prefill_state(owner.id).set_next(
             PrefillValue(text="COSTS-PRIVATE-CANARY")
         )
-        screen._open_console_cost_breakdown()
+        screen._context_spend._open_console_cost_breakdown()
         await pilot.pause()
         inspector = app.screen
-        assert inspector.snapshot.next_send_payload.get("model")
+        assert inspector.snapshot.next_send_payload == {}
         assert inspector._reasoning_prefill_body is None
         assert all(
             "COSTS-PRIVATE-CANARY" not in area.text
             for area in inspector.query(TextArea)
         )
         outer = inspector.query_one("#console-inspector-tabs", TabbedContent)
-        inner = inspector.query_one("#console-inspector-next-send-tabs", TabbedContent)
         outer.active = TAB_NEXT_SEND
-        await pilot.pause()
-        assert inspector._reasoning_prefill_body is None
-        inner.active = "console-inspector-next-send-payload"
         await pilot.pause()
         assert inspector._reasoning_prefill_body == "COSTS-PRIVATE-CANARY"
         await pilot.click(outer.get_tab(TAB_COSTS))
@@ -363,7 +361,7 @@ async def test_mounted_reserved_owner_survives_clear_until_failure_release(
         )
         modal.query_one("#reasoning-refresh", Button).press()
         await pilot.pause()
-        assert "retry/release failed" in str(
+        assert "delete the failed response" in str(
             modal.query_one("#reasoning-summary", Static).render()
         )
         assert state.settle(
@@ -473,7 +471,10 @@ async def test_wrapper_never_captures_costs_body_and_discards_late_completion(
         started.clear()
         gate.clear()
         pending = asyncio.create_task(bindings["snapshot_factory"]())
-        await started.wait()
+        try:
+            await asyncio.wait_for(started.wait(), 3)
+        finally:
+            gate.set()
         bindings["reasoning_prefill_set_visible"](False)
         gate.set()
         await pending
@@ -499,9 +500,6 @@ async def test_return_from_editor_rebuilds_explicit_native_preview(
         screen.action_view_chat_context()
         await pilot.pause()
         inspector = app.screen
-        inspector.query_one(
-            "#console-inspector-next-send-tabs", TabbedContent
-        ).active = "console-inspector-next-send-payload"
         await pilot.pause()
         assert inspector._reasoning_prefill_body == "OLD-PRIVATE-A"
         inspector.query_one("#console-reasoning-prefill-edit", Button).press()
@@ -557,9 +555,6 @@ async def test_delayed_preview_completion_cannot_repopulate_suspended_inspector(
         screen.action_view_chat_context()
         await pilot.pause()
         inspector = app.screen
-        inspector.query_one(
-            "#console-inspector-next-send-tabs", TabbedContent
-        ).active = "console-inspector-next-send-payload"
         await pilot.pause()
         original = inspector._snapshot_factory
         started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()

@@ -40,7 +40,6 @@ from uuid import uuid4
 import weakref
 
 from loguru import logger
-from rich.markup import escape as escape_markup
 
 from tldw_chatbook.Chat.reasoning_prefill import (
     PrefillSnapshot,
@@ -49,6 +48,7 @@ from tldw_chatbook.Chat.reasoning_prefill import (
     PrefillValidationError,
     require_native_prefill,
 )
+from tldw_chatbook.Chat.reasoning_prefill_persistence import PrefillUnavailableError
 from tldw_chatbook.Chat.reasoning_prefill_state import PrefillReservationLimitError
 from tldw_chatbook.LLM_Calls.reasoning_prefill import prefill_target_from_endpoint, resolve_native_prefill
 from tldw_chatbook.Utils.input_validation import escape_markup
@@ -6276,7 +6276,14 @@ class ConsoleChatController:
         use_next: bool = True,
     ) -> None:
         """Refresh local readiness before synchronous native custody begins."""
-        self.store.refresh_reasoning_prefill_for_admission(session_id)
+        origin = self.store.active_session_id
+        origin_epoch = self.store.active_session_epoch()
+        try:
+            await self.store.refresh_reasoning_prefill_for_admission(
+                session_id, creator=self, reads=self._preparation_reads
+            )
+        except PrefillUnavailableError as exc:
+            raise PrefillUnsupportedError(str(exc)) from None
         state = self.store.reasoning_prefill_state(session_id)
         inspection = state.inspect()
         if not (
@@ -6289,17 +6296,30 @@ class ConsoleChatController:
             return
         from tldw_chatbook import config
 
-        origin = self.store.active_session_id
-        origin_epoch = self.store.active_session_epoch()
         session = next(item for item in self.store.sessions() if item.id == session_id)
         settings_revision = session.generation_settings_revision
         selection = self._provider_selection_for_session(session_id)
         config_generation = config.get_runtime_config_generation()
         values = (state.next_value, state.pinned_value)
-        status = self.store.reasoning_prefill_pin_status(session_id)
+        status = replace(self.store.reasoning_prefill_pin_status(session_id))
         resolution = await self._resolve_for_send_bounded(
             configuration.provider_selection
         )
+        if not resolution.ready:
+            raise PrefillUnsupportedError(
+                "Native reasoning prefill provider is not ready."
+            )
+        refresh_identity = getattr(
+            self.provider_gateway, "refresh_native_continuation_identity", None
+        )
+        if callable(refresh_identity):
+            await refresh_identity(resolution)
+            try:
+                await self.store.refresh_reasoning_prefill_for_admission(
+                    session_id, creator=self, reads=self._preparation_reads
+                )
+            except PrefillUnavailableError as exc:
+                raise PrefillUnsupportedError(str(exc)) from None
         # Consumption may clear a value without advancing its editor revision.
         if (
             self.store.active_session_id != origin
@@ -6315,10 +6335,6 @@ class ConsoleChatController:
         ):
             raise PrefillUnsupportedError(
                 "Reasoning prefill changed while checking readiness. Send again."
-            )
-        if not resolution.ready:
-            raise PrefillUnsupportedError(
-                "Native reasoning prefill provider is not ready."
             )
         current = self._reasoning_prefill_target(configuration, resolution=resolution)
         # Metadata refresh may add identity; endpoint/model/config may not move.
@@ -6337,7 +6353,6 @@ class ConsoleChatController:
         """Synchronously freeze qualified native input before accepting custody."""
         if request.reasoning_prefill is not None:
             return request
-        self.store.refresh_reasoning_prefill_for_admission(request.session_id)
         state = self.store.reasoning_prefill_state(request.session_id)
         status = self.store.reasoning_prefill_pin_status(request.session_id)
         inspection = state.inspect()
@@ -6558,6 +6573,11 @@ class ConsoleChatController:
                 one_shot_prefill_revision=one_shot_prefill_revision,
             )
             try:
+                await self.prepare_reasoning_prefill_admission(session_id, configuration)
+                if _before_admission is not None:
+                    _before_admission()
+                if mixin_current is not None:
+                    mixin_current()
                 request = self.capture_reasoning_prefill_request(request)
             except (PrefillUnsupportedError, PrefillValidationError) as exc:
                 return self._invalid_queue_mutation(session_id, str(exc))
@@ -7431,9 +7451,17 @@ class ConsoleChatController:
             )
             return False
         assert turn_context is not None
-        from . import console_continuation_binding as binding
-
-        target = binding.continuation_restore_target_for_resolution(resolution)
+        if checkpoint.native_target is not None:
+            refresh_identity = getattr(self.provider_gateway, "refresh_native_continuation_identity", None)
+            if callable(refresh_identity):
+                await refresh_identity(resolution)
+                if not self._provider_continuation_recovery_target_is_current(
+                    session_id=session_id,
+                    message_id=message.id,
+                    expected_message_version=expected_message_version,
+                ):
+                    return False
+        target = self._provider_continuation_target_for_resolution(resolution)
         if target is None:
             self.store.set_provider_continuation_warning(
                 message.id,
@@ -9677,7 +9705,10 @@ class ConsoleChatController:
             else contextlib.nullcontext()
         )
         if (
-            (reasoning_prefill_custody is None or reasoning_prefill_custody.reasoning_prefill is None)
+            (
+                reasoning_prefill_custody is None
+                or reasoning_prefill_custody.reasoning_prefill is None
+            )
             and _resume_preparation_id is None
             and origin is ConsoleSubmissionOrigin.MANUAL
         ):
@@ -9721,7 +9752,7 @@ class ConsoleChatController:
             captured_one_shot_prefill = reasoning_prefill_custody.one_shot_prefill
             captured_one_shot_prefill_revision = (
                 reasoning_prefill_custody.one_shot_prefill_revision
-        )
+            )
         try:
             async with scope, send_diagnostic_scope("controller_submit") as diagnostic:
                 if configuration is None and _resume_preparation_id is None:
@@ -9755,7 +9786,7 @@ class ConsoleChatController:
                     else "accepted"
                     if result.accepted
                     else "refused"
-            )
+                )
                 if result.terminal_status is ConsoleRunStatus.BLOCKED:
                     # TASK-33621.23: a blocked send always names its cause; a site
                     # with no code of its own (a refusal inside the turn) logs the
@@ -18941,8 +18972,6 @@ class ConsoleChatController:
                     return ConsoleSubmitResult(
                         False, False, str(exc), session_id=session_id
                     )
-        else:
-            resolution, turn_context = await self._capture_and_resolve_turn_execution_context(session_id)
         if not getattr(resolution, "ready", False):
             visible_copy = self._blocked_visible_copy(
                 getattr(resolution, "visible_copy", "")
@@ -19455,6 +19484,9 @@ class ConsoleChatController:
 
         prefill = self._pinned_prefill_for_session(session_id)
         try:
+            await self.prepare_reasoning_prefill_admission(
+                session_id, turn_context.configuration, use_next=False
+            )
             native_request = self.capture_reasoning_prefill_request(
                 ConsoleTurnCustodyRequest(
                     turn_id=str(uuid4()),
@@ -25458,6 +25490,9 @@ class ConsoleChatController:
         uncommitted_user_message_id: str | None = None,
         ask_bypassed: bool = False,
         turn_skill_bindings: tuple[str, ...] = (),
+        reasoning_prefill: PrefillSnapshot | None = None,
+        response_prefill: str | None = None,
+        native_turn_context: ConsoleTurnExecutionContext | None = None,
     ) -> tuple[list[dict[str, Any]], ConsoleSubmitResult | None]:
         """Forward to the documented compaction preflight implementation."""
         return await self._compaction_preflight._apply_conversation_memory_preflight(
@@ -25477,6 +25512,19 @@ class ConsoleChatController:
             uncommitted_user_message_id=uncommitted_user_message_id,
             ask_bypassed=ask_bypassed,
             turn_skill_bindings=turn_skill_bindings,
+            **({
+                "reasoning_prefill": reasoning_prefill,
+                "response_prefill": response_prefill,
+                "native_agent_preview": (
+                    functools.partial(
+                        self._native_agent_preview_request,
+                        session_id=session_id,
+                        resolution=resolution,
+                        turn_context=native_turn_context,
+                    )
+                    if native_turn_context is not None else None
+                ),
+            } if reasoning_prefill is not None else {}),
         )
 
     @checked_generation
@@ -25569,7 +25617,8 @@ class ConsoleChatController:
                         "Prepared turn changed before provider dispatch."
                     )
 
-            before_provider_dispatch = enter_native_dispatch
+            if native_before is None:
+                before_provider_dispatch = enter_native_dispatch
         if native is not None:
             turn_context = replace(
                 turn_context,
@@ -25577,7 +25626,7 @@ class ConsoleChatController:
                 reasoning_prefill_response_from_one_shot=prefill_from_one_shot,
                 reasoning_prefill_response_revision=one_shot_prefill_revision,
             )
-        if turn_context is not None:
+        if native is not None:
             self._reasoning_prefill_retry_contexts[assistant_message_id] = turn_context
         try:
             with scope:
@@ -25947,6 +25996,11 @@ class ConsoleChatController:
                 thinking_policy=thinking_policy,
                 # TASK-34350: the user already answered this send's hold.
                 ask_bypassed=compaction_ask_bypassed,
+                **({
+                    "reasoning_prefill": turn_context.reasoning_prefill,
+                    "response_prefill": prefill,
+                    "native_turn_context": turn_context,
+                } if turn_context.reasoning_prefill is not None else {}),
             )
             if context_block is not None:
                 return context_block
@@ -26179,13 +26233,15 @@ class ConsoleChatController:
                 raise AutomaticWorkRefused("native_goal_required")
             from .console_plugin_context import _native_provider_entries
 
-            direct_before = before_provider_dispatch
+            if native_provider_dispatched is not None:
+                previous_callback = stream_signals.provider_dispatch_callback
 
-            async def enter_direct_dispatch():
-                if direct_before is not None:
-                    await direct_before()
-                if native_provider_dispatched is not None:
+                def mark_native_dispatch() -> None:
                     native_provider_dispatched()
+                    if previous_callback is not None:
+                        previous_callback()
+
+                stream_signals.provider_dispatch_callback = mark_native_dispatch
 
             return await self._run_direct_provider_reply(
                 reasoning_prefill=turn_context.reasoning_prefill,
@@ -26207,9 +26263,7 @@ class ConsoleChatController:
                 character_emote_snapshot=character_emote_snapshot,
                 preparation_id=preparation_id,
                 generation_token=generation_token,
-                before_provider_dispatch=enter_direct_dispatch
-                if native_provider_dispatched is not None
-                else direct_before,
+                before_provider_dispatch=before_provider_dispatch,
                 capture_mode_override=capture_mode_override,
                 trace_request=trace_request,
                 plugin_context=_native_provider_entries(
@@ -27222,6 +27276,10 @@ class ConsoleChatController:
             )
             if not deferred_boundary:
                 await enter_provider_dispatch()
+                if reasoning_prefill is not None:
+                    callback = stream_signals.provider_dispatch_callback
+                    if callback is not None:
+                        callback()
             gateway_options: dict[str, Any] = {
                 "capture_mode": capture_mode,
                 "ephemeral": self.store.session_is_ephemeral(owner_id),
@@ -27930,6 +27988,8 @@ class ConsoleChatController:
         preparation_id: str | None = None,
         generation_token: int | None = None,
         before_provider_dispatch: Callable[[], Awaitable[None]] | None = None,
+        native_provider_dispatched: Callable[[], None] | None = None,
+        response_prefill: str | None = None,
         capture_mode_override: ConsoleTraceCaptureMode | None = None,
         trace_request: PreparedConsoleRequest | None = None,
         propagate_trace_call_persistence_errors: bool = False,
@@ -27979,6 +28039,8 @@ class ConsoleChatController:
             preparation_id=preparation_id,
             generation_token=generation_token,
             before_provider_dispatch=before_provider_dispatch,
+            native_provider_dispatched=native_provider_dispatched,
+            response_prefill=response_prefill,
             capture_mode_override=capture_mode_override,
             trace_request=trace_request,
             propagate_trace_call_persistence_errors=propagate_trace_call_persistence_errors,
@@ -28946,9 +29008,7 @@ class ConsoleChatController:
             raise ContinuationConflictError(
                 "Active continuation requires explicit recovery."
             )
-        from . import console_continuation_binding as binding
-
-        target = binding.continuation_restore_target_for_resolution(resolution)
+        target = self._provider_continuation_target_for_resolution(resolution)
         if target is None:
             return (), None
         owner_ids = {
@@ -28960,6 +29020,18 @@ class ConsoleChatController:
             target,
         )
 
+    def _provider_continuation_target_for_resolution(
+        self, resolution: Any
+    ) -> ContinuationRestoreTarget | None:
+        from .console_continuation_binding import continuation_restore_target_for_resolution
+
+        target = continuation_restore_target_for_resolution(resolution)
+        if target is not None and target.provider == "llama_cpp":
+            project = getattr(self.provider_gateway, "continuation_restore_target", None)
+            if callable(project):
+                return project(resolution)
+        return target
+
     def _provider_continuation_resume_history_for_resolution(
         self,
         session_id: str,
@@ -28970,9 +29042,7 @@ class ConsoleChatController:
         tuple[ProviderContinuationSidecar, ...], ContinuationRestoreTarget | None
     ]:
         """Select policy-retained completed history before an active owner."""
-        from . import console_continuation_binding as binding
-
-        target = binding.continuation_restore_target_for_resolution(resolution)
+        target = self._provider_continuation_target_for_resolution(resolution)
         if target is None:
             return (), None
         # TASK-19170: preserved-thinking retention follows the versioned kimi

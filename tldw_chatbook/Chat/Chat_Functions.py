@@ -440,10 +440,8 @@ PROVIDER_PARAM_MAP = {
         "api_mode": "api_mode",
         "api_key": "api_key",
         "api_base_url": "api_base_url",
-        "api_mode": "api_mode",
         "native_prefill_request": "native_prefill_request",
         "thinking_effort": "thinking_effort",
-        "reasoning_effort": "reasoning_effort",
         "messages_payload": "input_data",
         "temp": "temp",  # generic name is 'temp' — 'temperature' was a dead key (temp silently dropped)
         "system_message": "system_message",

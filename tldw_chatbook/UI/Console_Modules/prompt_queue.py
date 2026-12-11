@@ -1637,6 +1637,14 @@ class ConsolePromptQueueUIController:
                 raise RuntimeError("Pressed Console launch changed.")
             else:
                 with prepared():
+                    prepare_native = getattr(
+                        controller, "prepare_reasoning_prefill_admission", None
+                    )
+                    if callable(prepare_native):
+                        configuration = await self._capture_configuration_for_dispatch(
+                            session_id, controller
+                        )
+                        await prepare_native(session_id, configuration)
                     self._launch_chain(draft, session_id)
         except (RuntimeError, ValueError) as exc:
             detail = _preparation_refusal_detail(exc)

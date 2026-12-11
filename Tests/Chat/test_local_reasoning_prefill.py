@@ -20,6 +20,9 @@ from tldw_chatbook.Chat.reasoning_prefill import (
 )
 from tldw_chatbook.LLM_Calls.reasoning_prefill import build_native_prefill_payload
 
+pytestmark = pytest.mark.bootstrap_profile
+
+
 SEED = PrefillSnapshot("turn", PrefillValue(text=" First,\nλ "), "next_send", 1)
 TARGET = PrefillTarget(
     provider="llama_cpp",
@@ -118,6 +121,7 @@ async def test_fresh_metadata_reaches_prepared_and_actual_local_wire(streaming):
                 [{"role": "user", "content": "Solve"}],
                 reasoning_prefill=SEED,
             )
+        await gateway.refresh_native_continuation_identity(resolution)
         resolution = await gateway._resolve_reasoning_history(resolution, {})
         assert "/private/model.gguf" not in repr(gateway._native_metadata_cache)
         prepared = gateway.prepare_chat_request(
@@ -189,7 +193,7 @@ async def test_identity_expiry_failure_and_replacement_refuse_old_owner(
             ready=True,
             streaming=False,
         )
-        await gateway._resolve_reasoning_history(resolution, {})
+        await gateway.refresh_native_continuation_identity(resolution)
         prepared = gateway.prepare_chat_request(
             resolution, [{"role": "user", "content": "Solve"}], reasoning_prefill=SEED
         )
@@ -197,7 +201,7 @@ async def test_identity_expiry_failure_and_replacement_refuse_old_owner(
         if change in props:
             props[change] += "-changed"
         if change != "expired":
-            await gateway._resolve_reasoning_history(resolution, {})
+            await gateway.refresh_native_continuation_identity(resolution)
         with pytest.raises(PrefillUnsupportedError):
             _ = [item async for item in gateway.stream_chat(resolution, prepared)]
     assert posts == []
@@ -243,7 +247,7 @@ async def test_stream_fallback_preserves_same_native_owner():
             base_url="http://localhost:9099",
             ready=True,
         )
-        await gateway._resolve_reasoning_history(resolution, {})
+        await gateway.refresh_native_continuation_identity(resolution)
         output = [
             item
             async for item in gateway.stream_chat(
@@ -357,7 +361,7 @@ async def test_capture_on_retains_native_wire_and_excludes_runtime_owner():
             ready=True,
             streaming=False,
         )
-        await gateway._resolve_reasoning_history(resolution, {})
+        await gateway.refresh_native_continuation_identity(resolution)
         control = _capture_on_prepared_request(gateway, resolution)
         prepared = gateway.prepare_chat_request(
             resolution,
@@ -492,7 +496,7 @@ async def test_final_local_boundary_refuses_redirects_private_errors_and_expiry(
             ready=True,
             streaming=streaming,
         )
-        await gateway._resolve_reasoning_history(resolution, {})
+        await gateway.refresh_native_continuation_identity(resolution)
         prepared = gateway.prepare_chat_request(
             resolution, [{"role": "user", "content": "Solve"}], reasoning_prefill=SEED
         )
@@ -618,7 +622,7 @@ async def test_ui_dispatch_bootstraps_local_identity_before_atomic_acceptance(qu
             arm_queue(controller, session_id)
             state = store.reasoning_prefill_state(session_id)
             state.set_next(None)
-            controller.queue_prompt(
+            await controller.queue_prompt(
                 session_id,
                 text="Already waiting",
                 expected_revision=controller.prompt_queue_registry.snapshot(
@@ -712,6 +716,7 @@ async def test_success_status_provider_failures_do_not_retain_private_error_data
             ready=True,
             streaming=streaming,
         )
+        await gateway.refresh_native_continuation_identity(resolution)
         resolution = await gateway._resolve_reasoning_history(resolution, {})
         prepared = gateway.prepare_chat_request(
             resolution, [{"role": "user", "content": "Solve"}], reasoning_prefill=SEED

@@ -3751,7 +3751,6 @@ class _StreamingModelAdapter:
         self._native_tools = native_tools
         self._reasoning_prefill = reasoning_prefill
         self._response_prefill = response_prefill
-        self._native_primary_token = object()
         self._native_primary_dispatched = False
         self._native_provider_dispatched = native_provider_dispatched
         self._provider_stream_signals = provider_stream_signals
@@ -3862,16 +3861,6 @@ class _StreamingModelAdapter:
         return self._loop if child_loop is None else child_loop
 
     @contextlib.contextmanager
-    def primary_scope(self):
-        """Bind accepted native input to the actual primary runtime role."""
-        previous = getattr(self._thread_loop, "native_scope", None)
-        self._thread_loop.native_scope = self._native_primary_token
-        try:
-            yield
-        finally:
-            self._thread_loop.native_scope = previous
-
-    @contextlib.contextmanager
     def child_lifeline(self):
         """Own a private model-call lifeline for ONE fleet child's run.
 
@@ -3929,14 +3918,12 @@ class _StreamingModelAdapter:
         native_previous = {
             key: getattr(self._thread_loop, key, missing_native_value)
             for key in (
-                "native_scope",
                 "request_count",
                 "route_actor_id",
                 "route_chain_id",
             )
         }
         if self._reasoning_prefill is not None:
-            self._thread_loop.native_scope = object()
             self._thread_loop.request_count = 0
             self._thread_loop.route_actor_id = None
             self._thread_loop.route_chain_id = None
@@ -6284,8 +6271,6 @@ class ConsoleAgentBridge:
         resolution: Any,
         fallback_model: str,
         native_tools_enabled: bool | None = None,
-        fork_chat_enabled: bool = False,
-        new_chat_enabled: bool = False,
         session_system_prompt: str,
         agent_messages: list[dict],
         mcp_provider: Any | None = None,
@@ -6426,18 +6411,8 @@ class ConsoleAgentBridge:
         ):
             # As the run itself: a temporary chat's inbox opens after it plans.
             config = offer_progress_reader(config, runtime_schemas)
-        request, snapshot = service.build_project_instruction_request(
-            candidate=candidate,
-            config=config,
-            api_endpoint=plan.api_endpoint,
-            runtime_schemas=runtime_schemas,
-            messages=list(plan.messages),
-            active_schemas=plan.schemas.active_schemas,
-            input_budget_tokens=plan.schemas.schema_input_budget_tokens,
-            log_active=False,
-        )
         request_options = {
-            "config": plan.config,
+            "config": config,
             "api_endpoint": plan.api_endpoint,
             "runtime_schemas": runtime_schemas,
             "messages": list(plan.messages),
@@ -6449,7 +6424,9 @@ class ConsoleAgentBridge:
             snapshot = None
         else:
             request, snapshot = service.build_project_instruction_request(
-                candidate=candidate, **request_options
+                candidate=candidate,
+                input_budget_tokens=plan.schemas.schema_input_budget_tokens,
+                **request_options
             )
         payload: dict[str, Any] = {
             "model": plan.config.model,
@@ -6796,6 +6773,9 @@ class ConsoleAgentBridge:
             code_review_provider=code_review_provider,
             on_tool_surface_selected=on_tool_surface_selected,
             session_disabled_tools=session_disabled_tools,
+            native_provider_dispatched=native_provider_dispatched,
+            reasoning_prefill=reasoning_prefill,
+            response_prefill=response_prefill,
         ) as prepared:
             result = prepared.run_primary()
         return result
@@ -6915,6 +6895,9 @@ class ConsoleAgentBridge:
         on_tool_surface_selected: Callable[[int], None] | None = None,
         session_disabled_tools: Collection[str] = (),
         _workflow_preparation: Any | None = None,
+        native_provider_dispatched: Callable[[], None] | None = None,
+        reasoning_prefill: PrefillSnapshot | None = None,
+        response_prefill: str | None = None,
     ):
         from . import console_agent_preparation
 
@@ -7003,6 +6986,9 @@ class ConsoleAgentBridge:
             on_tool_surface_selected=on_tool_surface_selected,
             session_disabled_tools=session_disabled_tools,
             _workflow_preparation=_workflow_preparation,
+            native_provider_dispatched=native_provider_dispatched,
+            reasoning_prefill=reasoning_prefill,
+            response_prefill=response_prefill,
         ) as prepared:
             yield prepared
 

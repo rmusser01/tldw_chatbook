@@ -18,6 +18,9 @@ from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.reasoning_prefill import PrefillCapability, PrefillValue
 
 
+pytestmark = pytest.mark.bootstrap_profile
+
+
 def _arm_controller(gateway):
     controller, store, session_id = _base_arm_controller(gateway)
     controller._agent_runtime_enabled = False
@@ -58,14 +61,15 @@ def arm_queue(controller, session_id):
     assert result.applied
 
 
-def test_queue_acceptance_reserves_only_one_next_seed():
+@pytest.mark.asyncio
+async def test_queue_acceptance_reserves_only_one_next_seed():
     controller, store, session_id = _arm_controller(SeedGateway())
     arm_queue(controller, session_id)
     state = store.reasoning_prefill_state(session_id)
     state.set_pinned(PrefillValue(text="Pin"))
     state.set_next(PrefillValue(text="Once"))
-    first = _queue(controller, session_id, "First")
-    second = _queue(controller, session_id, "Second")
+    first = await _queue(controller, session_id, "First")
+    second = await _queue(controller, session_id, "Second")
     assert state.snapshot(first).value.text == "Once"
     assert state.snapshot(second).value.text == "Pin"
     entries = controller.prompt_queue_registry._states[session_id].waiting
@@ -76,24 +80,26 @@ def test_queue_acceptance_reserves_only_one_next_seed():
     ]
 
 
-def test_failed_queue_insertion_releases_exact_next_revision():
+@pytest.mark.asyncio
+async def test_failed_queue_insertion_releases_exact_next_revision():
     controller, store, session_id = _arm_controller(SeedGateway())
     arm_queue(controller, session_id)
     state = store.reasoning_prefill_state(session_id)
     state.set_next(PrefillValue(text="Once"))
-    refused = controller.queue_prompt(session_id, text="No", expected_revision=0)
+    refused = await controller.queue_prompt(session_id, text="No", expected_revision=0)
     assert not refused.applied
     assert state.inspect()["reservation_count"] == 0
-    owner = _queue(controller, session_id, "Yes")
+    owner = await _queue(controller, session_id, "Yes")
     assert state.snapshot(owner).value.text == "Once"
 
 
-def test_queue_removal_releases_owned_seed():
+@pytest.mark.asyncio
+async def test_queue_removal_releases_owned_seed():
     controller, store, session_id = _arm_controller(SeedGateway())
     arm_queue(controller, session_id)
     state = store.reasoning_prefill_state(session_id)
     state.set_next(PrefillValue(text="Once"))
-    owner = _queue(controller, session_id, "First")
+    owner = await _queue(controller, session_id, "First")
     assert state.snapshot(owner).value.text == "Once"
     result = controller.remove_queued_prompt(
         session_id,
@@ -229,7 +235,7 @@ async def test_runtime_custody_canceled_during_readiness_releases_seed():
     )
     owner = runtime.accept_turn(request)
     await asyncio.wait_for(gateway.started[0].wait(), 5)
-    assert state.snapshot(owner).value.text == "Once"
+    assert state.next_value.text == "Once"
     runtime._turn_custody[owner].task.cancel()
     await asyncio.gather(runtime._turn_custody[owner].task, return_exceptions=True)
     assert not store.messages_for_session(session_id)
@@ -334,7 +340,8 @@ async def test_regenerate_uses_current_pin_without_claiming_next():
     assert state.next_value.text == "Next"
 
 
-def test_queue_registry_exception_rolls_back_reservation(monkeypatch):
+@pytest.mark.asyncio
+async def test_queue_registry_exception_rolls_back_reservation(monkeypatch):
     controller, store, session_id = _arm_controller(SeedGateway())
     arm_queue(controller, session_id)
     state = store.reasoning_prefill_state(session_id)
@@ -345,16 +352,17 @@ def test_queue_registry_exception_rolls_back_reservation(monkeypatch):
 
     monkeypatch.setattr(controller.prompt_queue_registry, "admit", fail)
     with pytest.raises(RuntimeError, match="insertion failed"):
-        controller.queue_prompt(session_id, text="Hello", expected_revision=1)
+        await controller.queue_prompt(session_id, text="Hello", expected_revision=1)
     assert state.inspect()["reservation_count"] == 0
 
 
-def test_editing_queued_prompt_preserves_accepted_seed_and_submission():
+@pytest.mark.asyncio
+async def test_editing_queued_prompt_preserves_accepted_seed_and_submission():
     controller, store, session_id = _arm_controller(SeedGateway())
     arm_queue(controller, session_id)
     state = store.reasoning_prefill_state(session_id)
     state.set_next(PrefillValue(text="Once"))
-    owner = _queue(controller, session_id, "Hello")
+    owner = await _queue(controller, session_id, "Hello")
     state.set_next(PrefillValue(text="Later"))
     result = controller.edit_queued_prompt(
         session_id,
@@ -464,7 +472,7 @@ async def test_queued_target_change_pauses_without_releasing_frozen_owner():
     await asyncio.wait_for(gateway.started[0].wait(), 5)
     state = store.reasoning_prefill_state(session_id)
     state.set_next(PrefillValue(text="Once"))
-    owner = _queue(controller, session_id, "Second")
+    owner = await _queue(controller, session_id, "Second")
     frozen = state.snapshot(owner)
     gateway.changed = True
     gateway.release[0].set()
@@ -553,7 +561,7 @@ async def test_cold_recovery_never_reconstructs_seed_from_current_pin(
         )
         refused = await cold_controller.retry_dispatch_recovery(cold_session)
         assert not refused.accepted
-        assert "reconstruct" in refused.visible_copy
+        assert "rebuilt exactly" in refused.visible_copy
         assert len(gateway.user_turns) <= 1
         assert (
             cold_store.reasoning_prefill_state(cold_session).inspect()[
@@ -568,15 +576,16 @@ async def test_cold_recovery_never_reconstructs_seed_from_current_pin(
         db.close_connection()
 
 
-def test_duplicate_queue_identity_cannot_release_an_existing_reservation(monkeypatch):
+@pytest.mark.asyncio
+async def test_duplicate_queue_identity_cannot_release_an_existing_reservation(monkeypatch):
     controller, store, session_id = _arm_controller(SeedGateway())
     arm_queue(controller, session_id)
     state = store.reasoning_prefill_state(session_id)
     state.set_next(PrefillValue(text="Once"))
-    owner = _queue(controller, session_id, "First")
+    owner = await _queue(controller, session_id, "First")
     frozen = state.snapshot(owner)
     monkeypatch.setattr(controller.prompt_queue_registry, "_id_factory", lambda: owner)
-    result = controller.queue_prompt(session_id, text="Second", expected_revision=2)
+    result = await controller.queue_prompt(session_id, text="Second", expected_revision=2)
     assert not result.applied
     assert state.snapshot(owner) == frozen
     assert state.inspect()["next_leased"]
@@ -698,7 +707,8 @@ async def test_seeded_direct_submission_uses_the_captured_configuration_once():
     assert gateway.temperature == original.provider_selection.temperature
 
 
-def test_queue_publication_error_keeps_already_inserted_native_owner(monkeypatch):
+@pytest.mark.asyncio
+async def test_queue_publication_error_keeps_already_inserted_native_owner(monkeypatch):
     controller, store, session_id = _arm_controller(SeedGateway())
     arm_queue(controller, session_id)
     state = store.reasoning_prefill_state(session_id)
@@ -709,7 +719,7 @@ def test_queue_publication_error_keeps_already_inserted_native_owner(monkeypatch
 
     monkeypatch.setattr(controller.prompt_queue_coordinator, "_changed", fail)
     with pytest.raises(RuntimeError, match="publication failed"):
-        controller.queue_prompt(session_id, text="Hello", expected_revision=1)
+        await controller.queue_prompt(session_id, text="Hello", expected_revision=1)
     entry = controller.prompt_queue_registry.snapshot(session_id).entries[0]
     assert state.snapshot(entry.entry_id).value.text == "Once"
 
@@ -768,7 +778,7 @@ async def test_seeded_queue_edit_dispatches_original_answer_prefix(accepted):
     await asyncio.wait_for(gateway.started[0].wait(), 5)
     store.set_session_one_shot_prefill(session_id, accepted)
     store.reasoning_prefill_state(session_id).set_next(PrefillValue(text="Native"))
-    owner = _queue(controller, session_id, "Hello")
+    owner = await _queue(controller, session_id, "Hello")
     original = controller.prompt_queue_registry.custody_request(session_id, owner)
     store.set_session_one_shot_prefill(session_id, "New:")
     result = controller.edit_queued_prompt(
@@ -907,9 +917,8 @@ async def test_native_retry_target_refusal_restores_nonbusy_state_and_can_retry(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("already_owned", [False, True])
-@pytest.mark.parametrize("rearm_during_transfer", [False, True])
 async def test_runtime_stale_attachment_rolls_back_only_new_native_owner(
-    already_owned, rearm_during_transfer, monkeypatch
+    already_owned, monkeypatch
 ):
     from types import SimpleNamespace
 
@@ -937,23 +946,20 @@ async def test_runtime_stale_attachment_rolls_back_only_new_native_owner(
     store.add_pending_attachment(session_id, attachment)
     state.set_pinned(PrefillValue(text="Pin"))
     other = state.reserve("other-owner", use_next=False)
-    if rearm_during_transfer:
-        transfer = store.transfer_pending_attachments_to_turn
+    def unexpected_transfer(*args):
+        pytest.fail("An invalid receipt reached attachment transfer.")
 
-        def rearm_then_transfer(*args):
-            state.set_next(PrefillValue(text="Later"))
-            return transfer(*args)
-
-        monkeypatch.setattr(
-            store, "transfer_pending_attachments_to_turn", rearm_then_transfer
-        )
+    monkeypatch.setattr(store, "transfer_pending_attachments_to_turn", unexpected_transfer)
+    accepted = []
+    owner = runtime.accept_turn(request, terminal_callback=accepted.append)
     with pytest.raises(RuntimeError, match="Pending attachments changed"):
-        runtime.accept_turn(request)
+        await runtime._turn_custody[owner].task
+    assert accepted == [False]
     assert store.pending_attachments(session_id) == [attachment]
     assert runtime._turn_custody == {}
     assert not store.messages_for_session(session_id)
     assert state.snapshot("other-owner") == other
     assert (state.snapshot(request.turn_id) is not None) is already_owned
     assert state.next_value.text == (
-        "Later" if already_owned or rearm_during_transfer else "Native"
+        "Later" if already_owned else "Native"
     )

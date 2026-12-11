@@ -610,16 +610,16 @@ def require_continuation_persistence_support(
     persistence: ConsoleChatPersistence | None,
     *,
     persistent: bool,
-    required_version: int = 2,
+    required_version: int = 4,
 ) -> None:
     """Refuse required local replay before a backend can lose its semantics."""
     if not persistent or required_version == 1:
         return
     reader = getattr(persistence, "continuation_round_trip_version", None)
     version = reader() if callable(reader) else None
-    if type(version) is not int or version != 2 or version < required_version:
+    if type(version) is not int or version < required_version:
         raise RuntimeError(
-            "This persistent backend cannot preserve provider continuation version 2. "
+            "This persistent backend cannot preserve the required provider continuation version. "
             "Upgrade it before sending."
         )
 
@@ -2294,7 +2294,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             int, Callable[[tuple[str, str]], None]
         ] = {}
         self._next_message_completed_subscriber_id = 1
-        self.on_message_subtree_deleted: Callable[[str, tuple[str, ...]], None] | None = None
+        self.on_message_subtree_deleted: (
+            Callable[[str, tuple[str, ...]], None] | None
+        ) = None
         self._speech_preference_epochs: dict[str, int] = {}
         # Final-review fix wave (Finding 2): conversation ids whose persisted
         # ``console_agent_handoff`` metadata key is still owed a clear. The
@@ -4619,7 +4621,7 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         except RuntimeError:
             message.provider_continuation_actions_enabled = False
             message.provider_continuation_warning = (
-                "This backend cannot preserve provider continuation version 2."
+                "This backend cannot preserve the required provider continuation version."
             )
             return
         try:
@@ -19585,7 +19587,9 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         status.save_status = "clean"
         return status
 
-    def refresh_reasoning_prefill_for_admission(self, session_id: str) -> None:
+    async def refresh_reasoning_prefill_for_admission(
+        self, session_id: str, *, creator: object, reads: set
+    ) -> None:
         """Read the saved pin before selecting input for a new submission."""
         session = self._session_or_raise(session_id)
         status = self.reasoning_prefill_pin_status(session_id)
@@ -19595,16 +19599,47 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
             or not self.supports_reasoning_prefill_pin(session_id)
         ):
             return
+        state = self.reasoning_prefill_state(session_id)
+        revision = state.pinned_revision
+        persistence = self.persistence
+        conversation_id = session.persisted_conversation_id
+
+        def require_current() -> None:
+            if (
+                self._sessions.get(session_id) is not session
+                or self.persistence is not persistence
+                or session.persisted_conversation_id != conversation_id
+                or self._reasoning_prefill_states.get(session_id) is not state
+                or state.pinned_revision != revision
+                or status.save_status in {"pending", "failed", "staged"}
+            ):
+                raise PrefillUnavailableError("Reasoning prefill changed during admission.")
+
+        def read_saved_pin():
+            from tldw_chatbook.DB.base_db import operation_owned_connection
+
+            with operation_owned_connection(persistence.db, read_only=True):
+                return persistence.read_reasoning_prefill(conversation_id)
+
+        from .console_preparation_reads import run_preparation_read
+
         try:
-            read, version = self.persistence.read_reasoning_prefill(
-                session.persisted_conversation_id
+            read, version = await run_preparation_read(
+                read_saved_pin,
+                creator=creator,
+                session_id=session_id,
+                reads=reads,
+                require_current=require_current,
             )
+        except PrefillUnavailableError:
+            raise
         except Exception:  # noqa: BLE001 - provider admission fails closed
+            require_current()
             status.metadata_status = "unavailable"
             return
+        require_current()
         if version == status.conversation_version and read.status == status.metadata_status:
             return
-        state = self.reasoning_prefill_state(session_id)
         if state.pinned_value != read.value or status.metadata_status != read.status:
             state.set_pinned(read.value)
             self._bump_payload_revision(session_id)
@@ -21591,7 +21626,6 @@ class ConsoleChatStore(ConsoleReceivedTurnAdmissionMixin, ConsoleReceivedIntentI
         )
 
         checkpoint, content = continuation_event_value(message, event)
-        checkpoint, content = self._continuation_event_value(message, event)
         require_continuation_persistence_support(
             persistence, persistent=True, required_version=checkpoint.schema_version
         )
