@@ -26,6 +26,7 @@ class _PermissionProbe(controls._MaximumProbe):
         self.interval = None
         self.acquisitions = []
         self.paths = []
+        self.members = []
         self.parent_fds = []
         self.witnesses = 0
         self.contexts = 0
@@ -48,6 +49,14 @@ class _PermissionProbe(controls._MaximumProbe):
                 and code is storage.StorageLease.execution_context.__code__
             ):
                 self.contexts += 1
+            if (
+                event == "call"
+                and code is storage.acquire_storage.__code__
+                and frame.f_back.f_code is raw_participants.scope.__wrapped__.__code__
+            ):
+                self.members.append(
+                    (frame.f_locals["path"], *frame.f_locals["related_paths"])
+                )
             if (
                 event == "return"
                 and code is storage.acquire_storage.__code__
@@ -86,7 +95,12 @@ async def test_real_permission_read_keeps_every_gate_and_retires_owners(
     assert payload == expected
     assert probe.interval <= 0.001 and sys.getswitchinterval() == previous
     assert probe.witnesses == witnesses and probe.contexts == contexts
-    assert len(probe.paths) == 3 and len(probe.acquisitions) == 12
+    # The installed permission source's three members share one original
+    # acquisition (TASK-34563.20/.21; a6cf09dc62, ported by TASK-45830 into
+    # raw_participants.scope), so scope() acquires once for all three and the
+    # read makes 10 acquisitions instead of 12 per-member ones.
+    assert len(probe.paths) == 1 and len(probe.acquisitions) == 10
+    assert [len(set(members)) for members in probe.members] == [3]
     assert all(lease not in storage._live_leases for lease in probe.acquisitions)
     assert not any(
         state.source is case.permissions for state in raw_participants._states.values()
