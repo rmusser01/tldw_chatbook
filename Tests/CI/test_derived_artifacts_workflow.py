@@ -1034,21 +1034,32 @@ def test_watchlists_run_nightly_only_and_once_per_file():
     assert argv[:2] == ["pytest", "Tests/Watchlists"]
     assert "-n" in argv and "--timeout=300" in argv
     ignored = {arg.split("=", 1)[1] for arg in argv if arg.startswith("--ignore=")}
+    deselected = {
+        arg.split("=", 1)[1] for arg in argv if arg.startswith("--deselect=")
+    }
     elsewhere = {
-        path
+        path.rstrip("/")
         for name, other in jobs.items()
         if name != "watchlists-dev"
         for step in other.get("steps", [])
         for path in shlex.split(
             str(step.get("run", "")).replace("\\\n", " "), comments=True
         )
-        if path.startswith("Tests/Watchlists/")
+        if path.startswith("Tests/Watchlists")
     }
-    assert ignored == elsewhere, "ignore exactly the Watchlists files laned elsewhere"
+    assert "Tests/Watchlists" not in elsewhere, "the directory runs here only"
+    # A file laned elsewhere is ignored here; a single node needs --deselect.
+    assert ignored == {path for path in elsewhere if "::" not in path}
+    assert deselected == {path for path in elsewhere if "::" in path}
     install = next(
         s for s in job["steps"] if s.get("name") == "Install fast-lane dependencies"
     )
-    assert "pytest-xdist" in shlex.split(install["run"])
+    fast = next(
+        s
+        for s in jobs["pr-fast-lane"]["steps"]
+        if s.get("name") == "Install fast-lane dependencies"
+    )
+    assert shlex.split(install["run"]) == [*shlex.split(fast["run"]), "pytest-xdist"]
 
 
 def test_library_shell_shards_partition_the_kept_nodes():
